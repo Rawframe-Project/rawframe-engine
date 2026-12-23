@@ -75,12 +75,12 @@ MRHI_NODISCARD static bool AreVulkanStructsValid(const mrhiDeviceDef* def)
 }
 
 // Whether the def's budgets for the device's bookkeeping are usable.
-MRHI_NODISCARD static bool AreBudgetsValid(const mrhiDeviceBudgets* budgets)
+MRHI_NODISCARD static bool AreBudgetsValid(const mrhiDeviceBudgets* budgets, bool fills)
 {
     return budgets->notifications >= 2 && budgets->samplers != 0 && budgets->buffers != 0 &&
            budgets->textures != 0 && budgets->views != 0 && budgets->surfaces != 0 &&
            budgets->frameResources != 0 && budgets->framePasses != 0 &&
-           budgets->framePasses <= UINT32_MAX - MRHI_LIBRARY_PASSES &&
+           budgets->framePasses <= (UINT32_MAX - MRHI_LIBRARY_PASSES) / (fills ? 2u : 1u) &&
            budgets->frameAccesses != 0 &&
            budgets->frameAccesses <= UINT32_MAX - budgets->frameResources &&
            budgets->frameBarriers != 0 &&
@@ -102,7 +102,7 @@ static mrhiDiagnosticCode DeviceDefFault(const mrhiDeviceDef* def, mrhiResult ch
     {
         return mrhi_diagnosticChainedStruct;
     }
-    if (!AreBudgetsValid(&def->budgets))
+    if (!AreBudgetsValid(&def->budgets, def->fillTransients))
     {
         return mrhi_diagnosticDeviceBudgets;
     }
@@ -322,13 +322,19 @@ static uint64_t BoxesOfOne(const mrhiDeviceDef* def)
     return (runs < mips ? runs : mips) * (runs < layers ? runs : layers) * 2;
 }
 
+// The passes a frame holds: the program's, and the library's own.
+static uint32_t PassesOf(const mrhiDeviceDef* def)
+{
+    return def->budgets.framePasses * (def->fillTransients ? 2u : 1u) + MRHI_LIBRARY_PASSES;
+}
+
 // Lays out the tables of the open frame, sized by the device's budgets.
 static FrameParts AddFrameParts(mrhiLayout* layout, const mrhiDeviceDef* def)
 {
     const mrhiDeviceBudgets* limits = &def->budgets;
-    size_t passes = (size_t)limits->framePasses + MRHI_LIBRARY_PASSES;
-    // The first pass's use and clear of each fresh buffer a frame imports,
-    // at most one a resource.
+    size_t passes = (size_t)PassesOf(def);
+    // The library's use and clear of each fresh object a frame imports, or
+    // its fill of each it declares, at most one a resource.
     size_t clears = limits->frameResources;
     // And a barrier each, for the first use after the clear.
     size_t barriers = (size_t)limits->frameBarriers + limits->frameResources;
@@ -339,8 +345,12 @@ static FrameParts AddFrameParts(mrhiLayout* layout, const mrhiDeviceDef* def)
         .programChunks = limits->frameCommandBytes / MRHI_CHUNK_BYTES,
         .barrierLimit = barriers,
     };
-    parts.chunkCount =
-        parts.programChunks + (uint32_t)((clears + MRHI_CHUNK_COMMANDS - 1) / MRHI_CHUNK_COMMANDS);
+    // Each pass that fills has a chunk of its own at least.
+    uint32_t filling = def->fillTransients ? limits->framePasses : 0;
+    parts.chunkCount = mrhiLayoutPlus32(
+        layout,
+        parts.programChunks + (uint32_t)((clears + MRHI_CHUNK_COMMANDS - 1) / MRHI_CHUNK_COMMANDS),
+        filling < clears ? filling : (uint32_t)clears);
     parts.resources = mrhiLayoutAdd(layout, limits->frameResources, sizeof(mrhiFrameResource),
                                     alignof(mrhiFrameResource));
     parts.passes = mrhiLayoutAdd(layout, passes, sizeof(mrhiFramePass), alignof(mrhiFramePass));
@@ -470,7 +480,7 @@ static mrhiResult OpenDriver(mrhiInstance* instance, const mrhiDriverAdapter* ad
     mrhiDropLabel(&driverDef.label, &driverDef.labelLength);
     // A frame holds the library's passes and their barriers beside the
     // program's.
-    driverDef.budgets.framePasses += MRHI_LIBRARY_PASSES;
+    driverDef.budgets.framePasses = PassesOf(def);
     driverDef.budgets.frameBarriers += def->budgets.frameResources;
     instance->allocatorGuard.busy = true;
     mrhiResult status = instance->driver.vtable->createDevice(
@@ -535,6 +545,7 @@ mrhiResult mrhiCreateDevice(mrhiInstance* instance, const mrhiDeviceDef* def,
     device->limits = def->limits;
     device->adapterLimits = adapter->limits;
     device->budgets = def->budgets;
+    device->fillTransients = def->fillTransients;
     device->state = mrhi_deviceOpening;
     // Taken once the driver opens, so a refused device takes no id.
     device->request = mrhiPeekRequest(instance);

@@ -89,6 +89,8 @@ typedef struct mrhiD3d12Frames
     uint32_t clearLimit;
     uint32_t readbackLimit;
     uint64_t uploadBytes;
+    uint64_t placesAt;
+    uint32_t placeLimit;
     uint64_t scratchBytes;
     ID3D12Resource* readback;
     uint8_t* readbackBytes;
@@ -105,6 +107,9 @@ typedef struct mrhiD3d12Frames
     ID3D12PipelineState* guard;
     uint32_t workgroupsPerDimension;
     ID3D12Resource* zeros;
+    // Whether the device fills transients, and the set bytes it then has.
+    bool fills;
+    ID3D12Resource* ones;
     // The frame being recorded's state, kept here for its size.
     mrhiD3d12Recorder recorder;
     mrhiD3d12Lanes lanes;

@@ -199,7 +199,8 @@ typedef struct mrhiVulkanFrames
     VkDeviceMemory zerosMemory;
     VkBuffer zeros;
     // Their bytes: MRHI_VULKAN_ZERO_BYTES, or a row of blocks of the
-    // widest texture the device takes where that is more.
+    // widest texture the device takes where that is more. As many set
+    // bytes follow on a device that fills transients.
     uint64_t zeroBytes;
     VkDeviceMemory readbackMemory;
     VkBuffer readback;
@@ -237,10 +238,11 @@ void mrhiVulkanFramesLanes(mrhiVulkanFrames* frames, const uint32_t families[MRH
 // Makes each slot's command pools on the lanes' families, its buffer,
 // staging and guard buffer, the readback buffer, the zeros, and the
 // kernel guarding indirect dispatches, for a device with these limits
-// whose textures are at most `widest` texels across: mrhi_success, or
-// the error.
+// whose textures are at most `widest` texels across, with as many set
+// bytes after the zeros when it fills transients: mrhi_success, or the
+// error.
 mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, const mrhiDeviceBudgets* limits,
-                                uint32_t widest);
+                                uint32_t widest, bool fills);
 
 // Destroys everything the frames hold, the retiring objects included,
 // on an idle device.

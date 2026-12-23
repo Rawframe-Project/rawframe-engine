@@ -88,16 +88,31 @@ typedef enum mrhiCommandType
     // device's readback ring (object 0), placed and pitched as uploads.
     mrhiCommandReadBuffer,
     mrhiCommandReadTexture,
-    // Zeros a buffer's range. a: the frame resource's slot plus one;
-    // c: the offset; d: the bytes, a positive multiple of 4.
+    // Clears a buffer's range. a: the frame resource's slot plus one;
+    // b: mrhiClearZeros or mrhiClearOnes; c: the offset; d: the bytes, a
+    // positive multiple of 4.
     mrhiCommandClearBuffer,
-    // Zeros a whole texture, every mip, layer or depth slice and aspect,
+    // Clears a whole texture, every mip, layer or depth slice and aspect,
     // in the copy destination state. a: the frame resource's slot plus
-    // one, an imported texture.
+    // one; b: an mrhiClearKind; c, d: for mrhiClearColor, an mrhiColor.
+    // With mrhiClearZeros it is an imported texture no frame has run with
+    // yet, and otherwise one the frame declares.
     mrhiCommandClearTexture,
     // One past the last type.
     mrhiCommandTypeEnd,
 } mrhiCommandType;
+
+// What a clear writes.
+typedef enum mrhiClearKind
+{
+    mrhiClearZeros,
+    // Every bit set, for a buffer, or for a texture of one sample whose
+    // format is not a depth format.
+    mrhiClearOnes,
+    // A color, or for a depth format the depth in its red and the stencil
+    // in its green: for a texture with the render target usage.
+    mrhiClearColor,
+} mrhiClearKind;
 
 typedef struct mrhiCommand
 {

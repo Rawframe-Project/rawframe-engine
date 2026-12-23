@@ -408,11 +408,9 @@ mrhiResult mrhiDevice_GetFrameUsage(mrhiDevice* device, mrhiFrameUsage* usageOut
         return mrhiDeviceMisuse(device, mrhi_diagnosticNullArgument);
     }
     const mrhiDeviceBudgets* limits = &device->budgets;
-    // Before the first frame no pass is counted, not even the library's.
     // A refused take may have counted past the room, which was then full.
-    // Once the frame compiled, the library's own pass had recorded first,
+    // Once the frame compiled, the library's own passes had recorded first,
     // into the chunks past the program's.
-    uint32_t libraryPasses = device->framePassCount > 0 ? MRHI_LIBRARY_PASSES : 0;
     uint64_t staged = atomic_load_explicit(&device->stagingTaken, memory_order_relaxed);
     uint32_t chunks = atomic_load_explicit(&device->frameChunksTaken, memory_order_relaxed);
     uint32_t libraryChunks =
@@ -420,7 +418,7 @@ mrhiResult mrhiDevice_GetFrameUsage(mrhiDevice* device, mrhiFrameUsage* usageOut
     chunks = chunks < device->frameChunkLimit ? chunks : device->frameChunkLimit;
     const mrhiFrameUsage usage = {
         .frameResourceCount = device->frameResourceCount,
-        .framePassCount = device->framePassCount - libraryPasses,
+        .framePassCount = mrhiProgramPasses(device),
         .frameAccessCount = device->frameUseCount,
         .frameBarrierCount = device->frameBarrierCount - device->frameLibraryBarriers,
         .frameCommandBytes = (chunks - libraryChunks) * MRHI_CHUNK_BYTES,

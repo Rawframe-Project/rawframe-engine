@@ -154,12 +154,14 @@ mrhiResult mrhiMakePipeline(mrhiDevice* device, uint32_t index1,
     mrhiResult status = compute != nullptr
                             ? vtable->createComputePipeline(self, compute, tag, &slot->handle)
                             : vtable->createGraphicsPipeline(self, graphics, tag, &slot->handle);
-    status = mrhiDriverStatus(device, status);
     if (status != mrhi_success)
     {
+        // Refused before its request was taken or counted: a loss answers
+        // the pending pipelines, and this one is none.
+        slot->state = mrhiPipelineFailed;
         mrhiDropKept(device, index1);
     }
-    return status;
+    return mrhiDriverStatus(device, status);
 }
 
 void mrhiOpenBuild(mrhiDevice* device, uint32_t index1, uint32_t generation)

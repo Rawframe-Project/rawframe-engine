@@ -247,11 +247,32 @@ MRHI_NODISCARD static bool TakeClearViews(mrhiD3d12Recorder* recorder,
     return true;
 }
 
-// Zeroes a buffer's range with ClearUnorderedAccessViewUint, many times
-// faster than copies of zeros, on the lists that take it: every lane but
+// The buffer whose bytes a clear copies.
+static ID3D12Resource* SourceOf(const mrhiD3d12Recorder* recorder, const mrhiCommand* command)
+{
+    return command->b == mrhiClearOnes ? recorder->ones : recorder->zeros;
+}
+
+// Copies a clear's bytes over a buffer's range.
+static void CopyBytes(const mrhiD3d12Recorder* recorder, ID3D12Resource* source,
+                      ID3D12Resource* target, uint64_t offset, uint64_t bytes)
+{
+    // The source is read where buffers promote to a copy source on their
+    // own.
+    for (uint64_t done = 0; done < bytes; done += MRHI_D3D12_ZERO_BYTES)
+    {
+        uint64_t piece =
+            bytes - done < MRHI_D3D12_ZERO_BYTES ? bytes - done : MRHI_D3D12_ZERO_BYTES;
+        ID3D12GraphicsCommandList_CopyBufferRegion(recorder->list, target, offset + done, source, 0,
+                                                   piece);
+    }
+}
+
+// Clears a buffer's range with ClearUnorderedAccessViewUint, many times
+// faster than copies, on the lists that take it: every lane but
 // the copy lane, which no pass that clears runs on. A clear
 // past the slot's views, or of more words than one view holds, copies
-// zeros instead. Either way it ends in the copy destination state the
+// bytes instead. Either way it ends in the copy destination state the
 // frame's plan gives it, so the frame's next use of the buffer waits
 // for it.
 static void Clear(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
@@ -267,7 +288,7 @@ static void Clear(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         ID3D12Resource* target =
             BufferOf(recorder, command->a, false, D3D12_RESOURCE_STATE_COPY_DEST);
         mrhiD3d12FlushBarriers(recorder);
-        mrhiD3d12CopyZeros(recorder, target, command->c, command->d);
+        CopyBytes(recorder, SourceOf(recorder, command), target, command->c, command->d);
         return;
     }
     ID3D12Resource* target =
@@ -280,15 +301,21 @@ static void Clear(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
     };
     ID3D12Device_CreateUnorderedAccessView(recorder->device, target, nullptr, &desc, cpu);
     ID3D12Device_CreateUnorderedAccessView(recorder->device, target, nullptr, &desc, visible);
-    static const UINT zeros[4] = {0, 0, 0, 0};
-    ID3D12GraphicsCommandList_ClearUnorderedAccessViewUint(recorder->list, gpu, cpu, target, zeros,
+    const UINT word = command->b == mrhiClearOnes ? UINT32_MAX : 0;
+    const UINT values[4] = {word, word, word, word};
+    ID3D12GraphicsCommandList_ClearUnorderedAccessViewUint(recorder->list, gpu, cpu, target, values,
                                                            0, nullptr);
     (void)BufferOf(recorder, command->a, false, D3D12_RESOURCE_STATE_COPY_DEST);
     mrhiD3d12FlushBarriers(recorder);
 }
 
-bool mrhiD3d12ClearsOnDirect(const mrhiTextureDef* def)
+bool mrhiD3d12ClearsOnDirect(const mrhiCommand* command, const mrhiTextureDef* def)
 {
+    // A transient's def says nothing of its usages, which its color takes.
+    if (command->b != mrhiClearZeros)
+    {
+        return command->b == mrhiClearColor;
+    }
     return mrhiFormatHasDepth(def->format) || (def->usage & mrhi_textureRenderTarget) != 0;
 }
 
@@ -306,10 +333,18 @@ static uint32_t LayersOf(const mrhiTextureDef* def)
     return def->kind == mrhi_texture3d ? 1 : def->depthOrLayers;
 }
 
+// The color of a clear, zeros but for mrhiClearColor.
+static mrhiColor ColorOf(const mrhiCommand* command)
+{
+    mrhiColor color = {0};
+    memcpy(&color, &command->c, command->b == mrhiClearColor ? sizeof(color) : 0);
+    return color;
+}
+
 // Clears a depth texture's mip, both its planes, through a view of every
 // layer.
-static void ClearDepthMip(const mrhiD3d12Recorder* recorder, ID3D12Resource* resource,
-                          const mrhiTextureDef* def, uint32_t mip)
+static void ClearDepthMip(const mrhiD3d12Recorder* recorder, const mrhiCommand* command,
+                          ID3D12Resource* resource, const mrhiTextureDef* def, uint32_t mip)
 {
     D3D12_DEPTH_STENCIL_VIEW_DESC desc = {.Format = mrhiD3d12Format(def->format)};
     if (def->sampleCount > 1)
@@ -327,14 +362,15 @@ static void ClearDepthMip(const mrhiD3d12Recorder* recorder, ID3D12Resource* res
     D3D12_CLEAR_FLAGS flags =
         D3D12_CLEAR_FLAG_DEPTH |
         (mrhiFormatHasStencil(def->format) ? D3D12_CLEAR_FLAG_STENCIL : (D3D12_CLEAR_FLAGS)0);
-    ID3D12GraphicsCommandList_ClearDepthStencilView(recorder->list, view, flags, 0.0F, 0, 0,
-                                                    nullptr);
+    mrhiColor value = ColorOf(command);
+    ID3D12GraphicsCommandList_ClearDepthStencilView(recorder->list, view, flags, value.red,
+                                                    (UINT8)value.green, 0, nullptr);
 }
 
 // Clears a render target's mip through a view of every layer or depth
 // slice.
-static void ClearColorMip(const mrhiD3d12Recorder* recorder, ID3D12Resource* resource,
-                          const mrhiTextureDef* def, uint32_t mip)
+static void ClearColorMip(const mrhiD3d12Recorder* recorder, const mrhiCommand* command,
+                          ID3D12Resource* resource, const mrhiTextureDef* def, uint32_t mip)
 {
     D3D12_RENDER_TARGET_VIEW_DESC desc = {.Format = mrhiD3d12Format(def->format)};
     if (def->kind == mrhi_texture3d)
@@ -354,8 +390,9 @@ static void ClearColorMip(const mrhiD3d12Recorder* recorder, ID3D12Resource* res
     }
     D3D12_CPU_DESCRIPTOR_HANDLE view = PastRing(&recorder->targets);
     ID3D12Device_CreateRenderTargetView(recorder->device, resource, &desc, view);
-    static const FLOAT zero[4] = {0.0F, 0.0F, 0.0F, 0.0F};
-    ID3D12GraphicsCommandList_ClearRenderTargetView(recorder->list, view, zero, 0, nullptr);
+    mrhiColor value = ColorOf(command);
+    const FLOAT color[4] = {value.red, value.green, value.blue, value.alpha};
+    ID3D12GraphicsCommandList_ClearRenderTargetView(recorder->list, view, color, 0, nullptr);
 }
 
 // Clears a storage texture's mip through a view of every layer or depth
@@ -387,12 +424,13 @@ static void ClearStorageMip(mrhiD3d12Recorder* recorder, ID3D12Resource* resourc
                                                            zeros, 0, nullptr);
 }
 
-// Copies the device's zeros over a mip's layer or depth slice, in boxes
+// Copies the device's zeros or set bytes over a mip's layer or depth slice, in boxes
 // of as many rows of blocks as the zeros hold at D3D12's row pitch:
 // they hold a row of the widest texture D3D12 takes, 16384 texels of 16
 // bytes.
-static void CopyZerosToMip(const mrhiD3d12Recorder* recorder, ID3D12Resource* resource,
-                           const mrhiTextureDef* def, uint32_t mip, uint32_t z)
+static void CopyZerosToMip(const mrhiD3d12Recorder* recorder, ID3D12Resource* source,
+                           ID3D12Resource* resource, const mrhiTextureDef* def, uint32_t mip,
+                           uint32_t z)
 {
     mrhiFormatBlock block = mrhiGetFormatBlock(def->format);
     bool volume = def->kind == mrhi_texture3d;
@@ -411,23 +449,23 @@ static void CopyZerosToMip(const mrhiD3d12Recorder* recorder, ID3D12Resource* re
         const uint32_t origin[3] = {0, y * block.height, volume ? z : 0};
         const uint32_t size[3] = {across * block.width,
                                   (down - y < rows ? down - y : rows) * block.height, 1};
-        CopyBox(recorder, true, recorder->zeros, 0, pitch, resource, def, mrhi_aspectAll,
-                subresource, origin, size);
+        CopyBox(recorder, true, source, 0, pitch, resource, def, mrhi_aspectAll, subresource,
+                origin, size);
     }
 }
 
-// Zeroes a texture's mip in the state its clear takes.
-static void ZeroMip(mrhiD3d12Recorder* recorder, const mrhiD3d12Object* object,
-                    D3D12_RESOURCE_STATES state, uint32_t mip)
+// Clears a texture's mip in the state its clear takes.
+static void ClearMip(mrhiD3d12Recorder* recorder, const mrhiCommand* command,
+                     const mrhiD3d12Object* object, D3D12_RESOURCE_STATES state, uint32_t mip)
 {
     const mrhiTextureDef* def = object->texture;
     switch (state)
     {
     case D3D12_RESOURCE_STATE_DEPTH_WRITE:
-        ClearDepthMip(recorder, object->resource, def, mip);
+        ClearDepthMip(recorder, command, object->resource, def, mip);
         break;
     case D3D12_RESOURCE_STATE_RENDER_TARGET:
-        ClearColorMip(recorder, object->resource, def, mip);
+        ClearColorMip(recorder, command, object->resource, def, mip);
         break;
     case D3D12_RESOURCE_STATE_UNORDERED_ACCESS:
         ClearStorageMip(recorder, object->resource, def, mip);
@@ -438,19 +476,20 @@ static void ZeroMip(mrhiD3d12Recorder* recorder, const mrhiD3d12Object* object,
         uint32_t slices = def->kind == mrhi_texture3d ? depth : def->depthOrLayers;
         for (uint32_t z = 0; z < slices; ++z)
         {
-            CopyZerosToMip(recorder, object->resource, def, mip, z);
+            CopyZerosToMip(recorder, SourceOf(recorder, command), object->resource, def, mip, z);
         }
         break;
     }
     }
 }
 
-// Zeroes a new texture whole, every mip, layer and plane, in the copy
+// Clears a texture whole, every mip, layer and plane, in the copy
 // destination state the frame's plan gives it, by the usage it was made
 // with: a render target and a depth texture through views of each mip,
 // on the direct list that alone clears them; a storage texture through
-// views of each mip while the slot's views last; any other by copies of
-// zeros, which take no usage.
+// views of each mip while the slot's views last; any other by copies,
+// which take no usage. Set bits go to a target as to any other, since a
+// target's view takes them as a color.
 static void ClearTexture(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
 {
     MRHI_ASSERT(command->a != 0 && command->a <= recorder->frame->resourceCount);
@@ -458,11 +497,11 @@ static void ClearTexture(mrhiD3d12Recorder* recorder, const mrhiCommand* command
     const mrhiTextureDef* def = object->texture;
     bool depth = mrhiFormatHasDepth(def->format);
     D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COPY_DEST;
-    if (mrhiD3d12ClearsOnDirect(def))
+    if (mrhiD3d12ClearsOnDirect(command, def))
     {
         state = depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
     }
-    else if ((def->usage & mrhi_textureStorage) != 0 &&
+    else if (command->b == mrhiClearZeros && (def->usage & mrhi_textureStorage) != 0 &&
              recorder->clears.capacity - recorder->clears.taken >= def->mipLevels &&
              recorder->views.capacity - recorder->views.taken >= def->mipLevels)
     {
@@ -473,7 +512,7 @@ static void ClearTexture(mrhiD3d12Recorder* recorder, const mrhiCommand* command
     mrhiD3d12FlushBarriers(recorder);
     for (uint32_t mip = 0; mip < def->mipLevels; ++mip)
     {
-        ZeroMip(recorder, object, state, mip);
+        ClearMip(recorder, command, object, state, mip);
     }
     mrhiD3d12Transition(recorder, object->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, state,
                         D3D12_RESOURCE_STATE_COPY_DEST);
@@ -523,13 +562,5 @@ void mrhiD3d12Copy(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
 void mrhiD3d12CopyZeros(const mrhiD3d12Recorder* recorder, ID3D12Resource* target, uint64_t offset,
                         uint64_t bytes)
 {
-    // The zeros are read where buffers promote to a copy source on their
-    // own.
-    for (uint64_t done = 0; done < bytes; done += MRHI_D3D12_ZERO_BYTES)
-    {
-        uint64_t piece =
-            bytes - done < MRHI_D3D12_ZERO_BYTES ? bytes - done : MRHI_D3D12_ZERO_BYTES;
-        ID3D12GraphicsCommandList_CopyBufferRegion(recorder->list, target, offset + done,
-                                                   recorder->zeros, 0, piece);
-    }
+    CopyBytes(recorder, recorder->zeros, target, offset, bytes);
 }

@@ -2213,7 +2213,7 @@
                 },
                 "d3d12": {
                   "class": "emulated",
-                  "note": "ExecuteIndirect with a count buffer, records first expanded by a compute pass for pipelines reading their first vertex or instance",
+                  "note": "ExecuteIndirect with a count buffer, records expanded by a compute pass before the pass's first draw for pipelines reading their first vertex or instance",
                   "cost": "for such pipelines, a dispatch and scratch per draw"
                 },
                 "metal": {
@@ -6948,6 +6948,11 @@
               "name": "pipeline_cache_bytes",
               "type": "size",
               "doc": "Its size."
+            },
+            {
+              "name": "fill_transients",
+              "type": "bool",
+              "doc": "For debugging: fills every declared buffer and texture the frame keeps just before the first pass that uses it, in every frame, so that a part no pass wrote shows; false by default. mrhiTransientFill says with what. It costs GPU time and memory for the device's tables; without it neither is taken."
             }
           ],
           "mapping": {
@@ -7298,7 +7303,7 @@
               "mapping": {
                 "vulkan": {
                   "class": "direct",
-                  "note": "VK_ERROR_DEVICE_LOST without VK_EXT_device_fault"
+                  "note": "VK_ERROR_DEVICE_LOST, whatever its cause"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -7320,8 +7325,8 @@
               "doc": "The GPU stopped making progress, often a shader that never ends.",
               "mapping": {
                 "vulkan": {
-                  "class": "direct",
-                  "note": "VK_EXT_device_fault's fault"
+                  "class": "restricted",
+                  "note": "mrhi_lossUnknown: Vulkan names no cause"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -7329,7 +7334,7 @@
                 },
                 "metal": {
                   "class": "direct",
-                  "note": "MTLCommandBufferErrorTimeout"
+                  "note": "MTLCommandBufferErrorTimeout, and MTLCommandBufferErrorAccessRevoked, which follows too many of them"
                 },
                 "web_gpu": {
                   "class": "restricted",
@@ -7344,15 +7349,15 @@
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
-                  "note": "VK_ERROR_DEVICE_LOST after a reset"
+                  "note": "mrhi_lossUnknown: Vulkan names no cause"
                 },
                 "d3d12": {
                   "class": "direct",
                   "note": "DXGI_ERROR_DEVICE_RESET"
                 },
                 "metal": {
-                  "class": "direct",
-                  "note": "MTLCommandBufferErrorBlacklisted or a reset"
+                  "class": "restricted",
+                  "note": "mrhi_lossUnknown: Metal names no reset"
                 },
                 "web_gpu": {
                   "class": "restricted",
@@ -7367,19 +7372,19 @@
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
-                  "note": "VK_ERROR_DEVICE_LOST with the adapter gone"
+                  "note": "mrhi_lossUnknown: Vulkan names no cause"
                 },
                 "d3d12": {
                   "class": "direct",
                   "note": "DXGI_ERROR_DEVICE_REMOVED"
                 },
                 "metal": {
-                  "class": "direct",
-                  "note": "MTLCommandBufferErrorDeviceRemoved"
+                  "class": "restricted",
+                  "note": "mrhi_lossUnknown: only a Mac without Apple silicon can tell it"
                 },
                 "web_gpu": {
-                  "class": "direct",
-                  "note": "\"destroyed\" by the browser"
+                  "class": "restricted",
+                  "note": "\"unknown\" with its message"
                 }
               }
             },
@@ -7390,15 +7395,15 @@
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
-                  "note": "VK_EXT_device_fault's vendor data"
+                  "note": "mrhi_lossUnknown: Vulkan names no cause"
                 },
                 "d3d12": {
                   "class": "direct",
                   "note": "DXGI_ERROR_DRIVER_INTERNAL_ERROR"
                 },
                 "metal": {
-                  "class": "direct",
-                  "note": "MTLCommandBufferErrorInternal"
+                  "class": "restricted",
+                  "note": "mrhi_lossUnknown: MTLCommandBufferErrorInternal is Metal's word for any error that fits no other"
                 },
                 "web_gpu": {
                   "class": "restricted",
@@ -7486,15 +7491,15 @@
           "mapping": {
             "vulkan": {
               "class": "restricted",
-              "note": "VK_EXT_device_fault's fault info, where present"
+              "note": "VK_ERROR_DEVICE_LOST, with no cause"
             },
             "d3d12": {
               "class": "direct",
-              "note": "the DRED breadcrumbs and page fault data"
+              "note": "GetDeviceRemovedReason, as the reason and in the message"
             },
             "metal": {
               "class": "direct",
-              "note": "the command buffer's error and its encoders' information"
+              "note": "the failed command buffer's error, as the reason and the message"
             },
             "web_gpu": {
               "class": "direct",
@@ -12428,7 +12433,7 @@
           "mapping": {
             "vulkan": {
               "class": "direct",
-              "note": "a command buffer and a fence for each frame in flight"
+              "note": "command buffers for each frame in flight, and a value of the frames' timeline semaphore"
             },
             "d3d12": {
               "class": "direct",
@@ -12543,11 +12548,11 @@
           "mapping": {
             "vulkan": {
               "class": "direct",
-              "note": "the frame slot's fence checked, never waited on, and its command pool reset"
+              "note": "the frame slot's timeline value checked, never waited on; its command pools are reset at the submission"
             },
             "d3d12": {
               "class": "direct",
-              "note": "the frame slot's fence value checked and its allocator reset"
+              "note": "the frame slot's fence value checked; its allocators are reset at the submission"
             },
             "metal": {
               "class": "direct",
@@ -12662,7 +12667,7 @@
           "mapping": {
             "vulkan": {
               "class": "direct",
-              "note": "vkWaitForFences with the deadline"
+              "note": "vkWaitSemaphores on the frames' timeline with the deadline"
             },
             "d3d12": {
               "class": "direct",
@@ -12737,7 +12742,7 @@
           "mapping": {
             "vulkan": {
               "class": "direct",
-              "note": "vkWaitForFences on the oldest running frame's fence with the deadline"
+              "note": "vkWaitSemaphores on the frames' timeline, for the oldest running frame, with the deadline"
             },
             "d3d12": {
               "class": "direct",
@@ -13622,7 +13627,7 @@
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "PRESERVE"
+                  "note": "nothing: the contents stay"
                 },
                 "metal": {
                   "class": "direct",
@@ -13645,7 +13650,7 @@
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "CLEAR"
+                  "note": "ClearRenderTargetView, or ClearDepthStencilView"
                 },
                 "metal": {
                   "class": "direct",
@@ -13668,7 +13673,7 @@
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "DISCARD"
+                  "note": "nothing: the contents stay"
                 },
                 "metal": {
                   "class": "direct",
@@ -13700,7 +13705,7 @@
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "PRESERVE"
+                  "note": "nothing: the contents stay"
                 },
                 "metal": {
                   "class": "direct",
@@ -13723,7 +13728,7 @@
                 },
                 "d3d12": {
                   "class": "direct",
-                  "note": "DISCARD"
+                  "note": "nothing: the contents stay"
                 },
                 "metal": {
                   "class": "direct",
@@ -13995,7 +14000,7 @@
             },
             "d3d12": {
               "class": "direct",
-              "note": "D3D12_RENDER_PASS_DEPTH_STENCIL_DESC"
+              "note": "a depth stencil view of its mip and layer, set with OMSetRenderTargets"
             },
             "metal": {
               "class": "direct",
@@ -14109,7 +14114,7 @@
             },
             "d3d12": {
               "class": "direct",
-              "note": "BeginRenderPass for a pass with targets; none otherwise"
+              "note": "OMSetRenderTargets for a pass with targets; none otherwise"
             },
             "metal": {
               "class": "direct",
@@ -14704,6 +14709,29 @@
           }
         },
         {
+          "kind": "enum",
+          "name": "transient_fill",
+          "doc": "What a device made with fillTransients put in a declared resource before the first kept pass that uses it.",
+          "values": [
+            {
+              "name": "transient_fill_none",
+              "value": 0,
+              "doc": "Nothing: the device was made without fillTransients, the resource is imported or unused, its first pass clears it whole and keeps that, or it is a transient texture, which no pass reads."
+            },
+            {
+              "name": "transient_fill_loud",
+              "value": 1,
+              "doc": "Every bit of a buffer, and of a texture whose format is floating point, integer or compressed: NaN, the greatest unsigned integer or -1. Magenta (1, 0, 1, 1) in a normalized format. A depth of 0.8 and a stencil of 205."
+            },
+            {
+              "name": "transient_fill_zeros",
+              "value": 2,
+              "doc": "Zeros: a buffer a kept pass reads indirect arguments from, whose greatest integers could hang the GPU."
+            }
+          ],
+          "library": "a record of the library's plan"
+        },
+        {
           "kind": "struct",
           "name": "resource_plan",
           "doc": "What a compiled frame does with a resource.",
@@ -14726,7 +14754,7 @@
             {
               "name": "first_pass",
               "type": "id.pass_id",
-              "doc": "The first kept pass using it, or a null id when none does; for a new buffer, the library's own pass that zeroes it."
+              "doc": "The first kept pass using it, or a null id when none does; for a new buffer, the library's own pass that zeroes it, and for a filled resource the one that fills it."
             },
             {
               "name": "last_pass",
@@ -14742,6 +14770,11 @@
               "name": "memory_bytes",
               "type": "uint64",
               "doc": "The bytes it takes there; 0 for an imported object, an unused resource, or a transient texture the GPU keeps on chip."
+            },
+            {
+              "name": "fill",
+              "type": "enum.transient_fill",
+              "doc": "What the library filled it with before its first pass, on a device made with fillTransients."
             }
           ],
           "library": "a record of the library's plan"
@@ -19887,12 +19920,12 @@
               "note": "vkGetPipelineCacheData in the library's envelope"
             },
             "d3d12": {
-              "class": "direct",
-              "note": "ID3D12PipelineLibrary::Serialize in the library's envelope"
+              "class": "restricted",
+              "note": "an empty cache: the GPU's driver keeps its own"
             },
             "metal": {
-              "class": "direct",
-              "note": "an MTLBinaryArchive serialized, in the library's envelope"
+              "class": "restricted",
+              "note": "an empty cache: Metal keeps its own"
             },
             "web_gpu": {
               "class": "restricted",
@@ -20299,7 +20332,7 @@
             },
             "d3d12": {
               "class": "direct",
-              "note": "BeginRenderPass for a pass with targets, after the pass's barriers"
+              "note": "OMSetRenderTargets for a pass with targets, after the pass's barriers"
             },
             "metal": {
               "class": "direct",
@@ -20344,7 +20377,7 @@
             },
             "d3d12": {
               "class": "direct",
-              "note": "EndRenderPass for a pass with targets"
+              "note": "ResolveSubresource for each target the pass resolves"
             },
             "metal": {
               "class": "direct",
@@ -20885,8 +20918,8 @@
             },
             "d3d12": {
               "class": "emulated",
-              "note": "ExecuteIndirect with a draw command signature, which for a pipeline reading its vertex or instance index first sets their offsets from a copy of the arguments' first vertex and instance",
-              "cost": "for such a pipeline, two buffer copies and two barriers per draw"
+              "note": "ExecuteIndirect with a draw command signature, which for a pipeline reading its vertex or instance index first sets their offsets from a copy of the arguments' first vertex and instance, made by a compute pass of the library's before the pass's first draw",
+              "cost": "for such a pipeline, the scratch of a record per draw, and a dispatch for the draws that follow one another and read one buffer"
             },
             "metal": {
               "class": "direct",
@@ -20941,8 +20974,8 @@
             },
             "d3d12": {
               "class": "emulated",
-              "note": "ExecuteIndirect with an indexed draw command signature, which for a pipeline reading its vertex or instance index first sets their offsets from a copy of the arguments' first vertex and instance",
-              "cost": "for such a pipeline, two buffer copies and two barriers per draw"
+              "note": "ExecuteIndirect with an indexed draw command signature, which for a pipeline reading its vertex or instance index first sets their offsets from a copy of the arguments' first vertex and instance, made by a compute pass of the library's before the pass's first draw",
+              "cost": "for such a pipeline, the scratch of a record per draw, and a dispatch for the draws that follow one another and read one buffer"
             },
             "metal": {
               "class": "direct",
@@ -21018,7 +21051,7 @@
             },
             "d3d12": {
               "class": "emulated",
-              "note": "ExecuteIndirect with the count buffer, or none without a count; for a pipeline reading its vertex or instance index, the records first expanded by a compute pass of the library's, each after its first vertex and instance",
+              "note": "ExecuteIndirect with the count buffer, or none without a count; for a pipeline reading its vertex or instance index, the records expanded by a compute pass of the library's before the pass's first draw, each after its first vertex and instance",
               "cost": "for such a pipeline, a dispatch and the most records' scratch per draw"
             },
             "metal": {
@@ -21090,7 +21123,7 @@
             },
             "d3d12": {
               "class": "emulated",
-              "note": "ExecuteIndirect with the count buffer, or none without a count; for a pipeline reading its vertex or instance index, the records first expanded by a compute pass of the library's, each after its first vertex and instance",
+              "note": "ExecuteIndirect with the count buffer, or none without a count; for a pipeline reading its vertex or instance index, the records expanded by a compute pass of the library's before the pass's first draw, each after its first vertex and instance",
               "cost": "for such a pipeline, a dispatch and the most records' scratch per draw"
             },
             "metal": {
@@ -23499,6 +23532,11 @@
               "doc": "Its commands, a clear for each new buffer among them."
             },
             {
+              "name": "fills",
+              "type": "uint32",
+              "doc": "Its fills of declared resources but those with zeros, on a device made with fillTransients."
+            },
+            {
               "name": "records",
               "type": "uint32",
               "doc": "Its records, commands and their payloads."
@@ -23686,5 +23724,5 @@
       ]
     }
   ],
-  "contract_version": 55
+  "contract_version": 57
 }

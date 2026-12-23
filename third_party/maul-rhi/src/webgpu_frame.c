@@ -18,6 +18,7 @@
 #include "capabilities_core.h"
 #include "invariant.h"
 #include "web_js.h"
+#include "webgpu_fill.h"
 #include "webgpu_names.h"
 
 #include "maul-rhi/encoder.h"
@@ -868,10 +869,19 @@ static void Copy(int state, const mrhiDriverFrame* frame, const mrhiCommand* com
         break;
     }
     case mrhiCommandClearBuffer:
+        if (command->b == mrhiClearOnes)
+        {
+            mrhiWebGpuFillBuffer(state, command);
+            break;
+        }
         mrhiJsClearBuffer(state, command->a, (double)command->c, (double)command->d);
         break;
     case mrhiCommandClearTexture:
         // WebGPU gives every new texture zeros already.
+        if (command->b != mrhiClearZeros)
+        {
+            mrhiWebGpuFillTexture(state, TextureOf(frame, command->a), command);
+        }
         break;
     default:
         CopyWithTexture(state, frame, command);

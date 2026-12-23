@@ -35,13 +35,9 @@ static mrhiFramePass* Find(mrhiDevice* device, mrhiPassId id, mrhiResult* status
         *statusOut = mrhi_errorState;
         return nullptr;
     }
-    if (id.generation != device->frameSerial || id.index1 <= MRHI_LIBRARY_PASSES ||
-        id.index1 > device->framePassCount)
-    {
-        *statusOut = mrhi_errorStale;
-        return nullptr;
-    }
-    return &device->framePasses[id.index1 - 1];
+    mrhiFramePass* pass = mrhiFindPass(device, id);
+    *statusOut = pass == nullptr ? mrhi_errorStale : *statusOut;
+    return pass;
 }
 
 bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass, uint32_t object,

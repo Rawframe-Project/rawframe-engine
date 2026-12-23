@@ -563,40 +563,58 @@ static void Occlusion(const mrhiMetalEncoder* encoder, const mrhiCommand* comman
                                       offset:(NSUInteger)command->a * 8];
 }
 
-// Zeroes a new texture whole: a depth texture, which every one is made
-// to take a render pass, and a render target of one layer by render
-// passes that clear each mip and layer, faster than copies; any other by
-// copies of zeros, which take no usage. The pass's blit encoder is open
-// after.
-// Whether a texture is cleared by render passes rather than copies.
-static bool ClearedByPasses(const mrhiTextureDef* def)
+// Whether a texture is cleared by render passes rather than copies: with
+// a color always, with set bits never, and with zeros a depth texture,
+// which every one is made to take a render pass, and a render target of
+// one layer, faster than copies.
+static bool ClearedByPasses(const mrhiCommand* command, const mrhiTextureDef* def)
 {
+    if (command->b != mrhiClearZeros)
+    {
+        return command->b == mrhiClearColor;
+    }
     bool depth = mrhiFormatHasDepth(def->format);
     bool target = (def->usage & mrhi_textureRenderTarget) != 0 && def->kind != mrhi_texture3d &&
                   def->depthOrLayers == 1;
     return depth || target;
 }
 
+// Clears a texture whole: by render passes that clear each mip and layer
+// or depth slice, or by copies, which take no usage. The pass's blit
+// encoder is open after.
 static void ClearTexture(mrhiMetalEncoder* encoder, const mrhiCommand* command)
 {
     const mrhiTextureDef* def = encoder->frame->resources[command->a - 1].texture;
     bool depth = mrhiFormatHasDepth(def->format);
-    if (!ClearedByPasses(def))
+    if (!ClearedByPasses(command, def))
     {
         encoder->worked = true;
         mrhiMetalCopyZeros(encoder, command);
         return;
     }
     id<MTLTexture> texture = encoder->objects[command->a - 1];
+    mrhiColor color = {0};
+    memcpy(&color, &command->c, command->b == mrhiClearColor ? sizeof(color) : 0);
     EndEncoder(encoder);
     for (uint32_t mip = 0; mip < def->mipLevels; ++mip)
     {
-        for (uint32_t layer = 0; layer < def->depthOrLayers; ++layer)
+        uint32_t slices =
+            def->kind == mrhi_texture3d ? def->depthOrLayers >> mip : def->depthOrLayers;
+        for (uint32_t layer = 0; layer < (slices > 0 ? slices : 1); ++layer)
         {
             MTLRenderPassDescriptor* descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
-            descriptor.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
-            descriptor.depthAttachment.clearDepth = 0.0;
-            descriptor.stencilAttachment.clearStencil = 0;
+            // Metal checks the depth of a pass that has none, too.
+            if (depth)
+            {
+                descriptor.depthAttachment.clearDepth = (double)color.red;
+                descriptor.stencilAttachment.clearStencil = (uint32_t)color.green;
+            }
+            else
+            {
+                descriptor.colorAttachments[0].clearColor =
+                    MTLClearColorMake((double)color.red, (double)color.green, (double)color.blue,
+                                      (double)color.alpha);
+            }
             MTLRenderPassAttachmentDescriptor* attachments[2] = {
                 depth ? (MTLRenderPassAttachmentDescriptor*)descriptor.depthAttachment
                       : descriptor.colorAttachments[0],
@@ -657,7 +675,7 @@ static uint32_t Starts(const mrhiMetalEncoder* encoder, const mrhiDriverPass* pa
                 blit = outside;
             }
             if (command->type == mrhiCommandClearTexture &&
-                ClearedByPasses(encoder->frame->resources[command->a - 1].texture))
+                ClearedByPasses(command, encoder->frame->resources[command->a - 1].texture))
             {
                 starts += 1;
                 blit = true;

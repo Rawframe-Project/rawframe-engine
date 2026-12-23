@@ -30,6 +30,9 @@ if(NOT MAUL_RHI_LABELS)
     # Labels are still checked, then dropped: every target here sees it.
     add_compile_definitions(MAUL_RHI_LABELS=0)
 endif()
+# A check of the library, never a release build's: nothing may trust the
+# contents of memory it did not write.
+option(MAUL_RHI_REUSE_MEMORY "Hand the C library's freed blocks out again as they are" OFF)
 option(MAUL_RHI_COVERAGE "Instrument for gcov coverage" OFF)
 option(MAUL_RHI_FUZZ "Build the libFuzzer targets (Clang)" OFF)
 option(MAUL_RHI_SEAM "Build the check against Maul Window, fetched for it (test only)" OFF)
@@ -106,6 +109,7 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/d3d12_external.c
     src/metal_external.c
     src/compile.c
+    src/fill.c
     src/container.c
     src/container_table.c
     src/container_interface.c
@@ -172,8 +176,18 @@ endif()
 if(MAUL_RHI_TEST_DRIVER OR MAUL_RHI_VALIDATION)
     target_sources(maul-rhi PRIVATE src/frame_walk.c)
 endif()
+if(MAUL_RHI_REUSE_MEMORY)
+    target_sources(maul-rhi PRIVATE test/reused_memory.c)
+    set(maul_rhi_reused "${PROJECT_SOURCE_DIR}/test/reused_memory.h")
+    if(MSVC)
+        set(maul_rhi_reused "/FI${maul_rhi_reused}")
+    else()
+        list(PREPEND maul_rhi_reused -include)
+    endif()
+    set_property(SOURCE src/allocator.c APPEND PROPERTY COMPILE_OPTIONS ${maul_rhi_reused})
+endif()
 if(MAUL_RHI_VULKAN_DRIVER)
-    target_sources(maul-rhi PRIVATE src/driver_vulkan.c src/vulkan_adapter.c src/vulkan_api.c
+    target_sources(maul-rhi PRIVATE src/driver_vulkan.c src/vulkan_adapter.c src/vulkan_api.c src/vulkan_clear.c
                                    src/vulkan_device.c src/vulkan_facts.c src/vulkan_frame.c src/vulkan_graphics.c
                                    src/vulkan_heap.c src/vulkan_label.c src/vulkan_lanes.c src/vulkan_layout.c
                                    src/vulkan_memory.c src/vulkan_object.c src/vulkan_pass.c src/vulkan_pipeline.c
@@ -230,7 +244,7 @@ if(MAUL_RHI_D3D12_DRIVER)
                                    src/d3d12_view.c src/d3d12_kept.c src/d3d12_pipeline.c src/d3d12_root.c
                                    src/d3d12_graphics.c src/d3d12_frame.c src/d3d12_lanes.c
                                    src/d3d12_record.c src/d3d12_barrier.c src/d3d12_copy.c
-                                   src/d3d12_bind.c src/d3d12_draw.c src/d3d12_heap.c
+                                   src/d3d12_bind.c src/d3d12_draw.c src/d3d12_expand.c src/d3d12_heap.c
                                    src/d3d12_surface.c src/d3d12_swapchain.c src/d3d12_timing.c
                                    src/d3d12_transient.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_D3D12_DRIVER)
@@ -307,6 +321,9 @@ if(MAUL_RHI_BUILD_TESTS)
             target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
             target_link_libraries(test_${test} PRIVATE d3d12 dxgi)
         endforeach()
+        # The triangle sample's container, for a pipeline that reads the
+        # vertex's number.
+        target_include_directories(test_d3d12_barriers PRIVATE ${PROJECT_SOURCE_DIR}/samples)
         # Acquired images and present times, from a fake DXGI swapchain, and
         # the views kept for tables.
         foreach(test d3d12_kept d3d12_swapchain d3d12_timing)
@@ -372,6 +389,7 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(buffer)
         maul_add_test(zero)
         maul_add_test(zero_texture)
+        maul_add_test(fill)
         maul_add_test(texture)
         maul_add_test(view)
         maul_add_test(surface)
