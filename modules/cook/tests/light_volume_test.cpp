@@ -52,7 +52,7 @@ RAWFRAME_TEST(ALightVolumeIsCookedByWhatStandsRoundIt) {
     writeText(kLevel / "room.volume.rfmeta", sidecar("000000000000000000000000000000f4", "", "rawframe.light_volume"));
     static const std::array<Importer, 2> kImporters = {audioImporter(), lightVolumeImporter()};
     // What the first of its places sees straight up, of 255, and what of all
-    // it meets is the back of something, of 128.
+    // it sees is the back of something.
     int backs = 0;
     const auto kUp = [&kProject, &backs](std::size_t cooked) -> int {
         const auto kReport = cookSources(CookRequest{

@@ -10,8 +10,8 @@ namespace {
 
 /// The rays asked across a way, evenly over its square.
 constexpr std::size_t kRaysAcross = 4;
-/// How often the backs close by in a way count against how far a place sees there: a
-/// quarter of the way takes all of it.
+/// How often the backs close by in a way count against how far a place sees
+/// there: a quarter of the way takes all of it.
 constexpr double kBackCounts = 4;
 constexpr std::size_t kAcross = kWaysAcross * kRaysAcross;
 /// How many panes a ray goes through before it is taken as stopped.
@@ -114,8 +114,7 @@ Seen seenFrom(const Tracer& tracer, std::span<const Skin> skins, const Vector3& 
     std::array<double, kWays> distance{};
     std::array<std::array<double, 2>, kWays> from{};
     std::array<double, kWays> nearBacks{};
-    double met = 0;
-    double behind = 0;
+    double backs = 0;
     for (std::size_t each = 0; each < rays().each.size(); ++each) {
         const Way& kRay = rays().each.at(each);
         Vector3 start = at;
@@ -133,9 +132,8 @@ Seen seenFrom(const Tracer& tracer, std::span<const Skin> skins, const Vector3& 
             if (kSkin.through <= 0 || pane == kMostPanes) {
                 comes = 0;
                 first = std::min(gone + kMet->along, farthest);
-                met += kRay.share;
                 if (kMet->back && !kSkin.sheet) {
-                    behind += kRay.share;
+                    backs += kRay.share;
                     near = first < farthest / 2 ? kRay.share : 0;
                 }
                 break;
@@ -155,7 +153,7 @@ Seen seenFrom(const Tracer& tracer, std::span<const Skin> skins, const Vector3& 
         distance.at(kWay) += double{first} * kRay.share;
         nearBacks.at(kWay) += near;
     }
-    Seen seen{.backs = static_cast<std::uint8_t>(met > 0 ? std::lround(128 * behind / met) : 0)};
+    Seen seen{.backs = in255ths(backs)};
     for (std::size_t way = 0; way < kWays; ++way) {
         seen.outside.at(way) = in255ths(outside.at(way) / ways().at(way).share);
         const auto kSixteenths = [&](std::size_t axis) {

@@ -146,8 +146,8 @@ void light(uint3 id : SV_DispatchThreadID)
         terms[7] += comes * (1.092548 * 0.25 * way.x * way.z);
         terms[8] += comes * (0.546274 * 0.25 * (way.x * way.x - way.y * way.y));
     }
-    // A place that meets more backs than fronts stands in a wall or outside,
-    // and counts only where no other does.
+    // A place that sees many backs lies inside something, and counts only
+    // where no other does.
     const float counts = (seen[words + 54u] & 255u) > 64u ? 1e-4 : 1.0;
     uint packed[32];
     for (uint pair = 0u; pair < 14u; ++pair)
