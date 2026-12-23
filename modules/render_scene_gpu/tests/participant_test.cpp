@@ -2,8 +2,8 @@
 // the test's own: it takes every iteration's frames while the view's
 // picture stands, so a burst in a render texture is drawn once; one whose
 // frame was not planned is in the next; and so while a tool's frame is drawn in
-// place of the view's. A material's program that the device refuses is said
-// once. Skips where no
+// place of the view's. A tool's frame is captured once it is whole, or never.
+// A material's program that the device refuses is said once. Skips where no
 // adapter answers, unless RAWFRAME_REQUIRE_GPU is set.
 
 #include "fixture.h"
@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <memory>
@@ -104,6 +105,27 @@ private:
     std::multimap<std::uint32_t, render::FrameRecorder*> joined_;
 };
 
+/// A mesh whose upload takes more than one frame, and a texture the scene gives
+/// anew each time it is asked for it, so no frame that samples it is ever whole.
+constexpr std::uint64_t kLarge = 0xB1;
+constexpr std::uint64_t kNeverTheSame = 0xB2;
+
+/// A tool's frame of a box of `mesh` that glows in no other light, its color
+/// `texture`'s.
+render_scene::SceneFrame glowing(std::uint64_t mesh, std::uint64_t texture) {
+    render_scene::SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    frame.lights.sun = frame.lights.sky = frame.lights.ground = {0, 0, 0};
+    render_scene::MaterialBlob glows = render_scene::noMaterial();
+    glows[8] = 1000;
+    frame.draws = {box(4, 1.5F, {1, 1, 1, 1}, mesh)};
+    frame.draws.front().material = 1;
+    frame.materials = {render_scene::noMaterial(), glows};
+    frame.textures.resize(2);
+    frame.textures[1].base.id = texture;
+    return frame;
+}
+
 /// A view that shows nothing moving, and a render texture whose view sees
 /// an emitter.
 class StillScene final : public render_scene::SceneFrames {
@@ -173,10 +195,10 @@ public:
         return {};
     }
     std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const override {
-        return render_scene::engineMesh(id);
+        return id == kLarge ? large_ : render_scene::engineMesh(id);
     }
-    std::shared_ptr<const texture::Texture> texture(std::uint64_t /*id*/) const override {
-        return nullptr;
+    std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const override {
+        return id == kNeverTheSame ? cubeOf({}) : nullptr;
     }
 
     /// The view's frame, whose box is drawn by a program of no shader at all,
@@ -209,6 +231,16 @@ public:
     }
 
 private:
+    /// A box with more vertices than one frame uploads, none of them drawn.
+    static std::shared_ptr<const mesh::Mesh> larger() {
+        auto made = std::make_shared<mesh::Mesh>(*render_scene::engineMesh(render_scene::kBox));
+        const std::size_t kVertices = render::kFrameUploadBytes / sizeof(mesh::Vector3);
+        made->positions.resize(kVertices, made->positions.front());
+        made->shading.resize(kVertices, made->shading.front());
+        return made;
+    }
+
+    std::shared_ptr<const mesh::Mesh> large_ = larger();
     particles::Particles particles_;
     render_scene::SceneFrame still_ = looking();
     render_scene::SceneFrame seen_ = looking();
@@ -309,13 +341,15 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
                                                                    .lent = kLending}};
     RAWFRAME_EXPECT(composition.start().has_value() && captures != nullptr);
     std::uint64_t iteration = 0;
+    execution::MonotonicInstant now;
     // The particles in the last of `frames` iterations' frames, and whether
     // the device took every one.
     const auto kRun = [&](int frames) {
         bool took = true;
         for (int frame = 0; frame < frames; ++frame) {
             scene.queue();
-            composition.runHostPhase(composition::HostPhase::Present, composition::HostFrame{.iteration = ++iteration});
+            composition.runHostPhase(composition::HostPhase::Present,
+                                     composition::HostFrame{.iteration = ++iteration, .now = now});
             took = took && scene.took;
             if (planned.plans) {
                 planned.draw();
@@ -369,6 +403,31 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
     RAWFRAME_EXPECT(captures != nullptr && captures->capture(looking()));
     ++scene.emitters[0].emitter.bursts;
     RAWFRAME_EXPECT(kRun(4) == (std::pair{std::size_t{30}, true}));
+    // Its light is read, and the next is of a mesh whose upload takes more
+    // than a frame: it shows the mesh all the same. One that never has all it
+    // draws with is given up, and the next is captured as ever.
+    const auto kCaptured = [&] {
+        auto taken = captures->captured();
+        for (int second = 0; second < 130 && taken.has_value() && !taken->has_value(); ++second) {
+            static_cast<void>(kRun(1));
+            now = now + execution::MonotonicDuration::fromSeconds(1);
+            taken = captures->captured();
+        }
+        return taken;
+    };
+    RAWFRAME_EXPECT(kCaptured().value_or(std::nullopt).has_value());
+    for (const auto& [kMesh, kTexture] : {std::pair{kLarge, std::uint64_t{0}},
+                                          std::pair{render_scene::kBox, kNeverTheSame},
+                                          std::pair{render_scene::kBox, std::uint64_t{0}}}) {
+        RAWFRAME_EXPECT(captures->capture(glowing(kMesh, kTexture)));
+        const auto kTaken = kCaptured();
+        RAWFRAME_EXPECT(kTaken.has_value() == (kTexture == 0));
+        if (kTexture == 0 && kTaken.has_value() && kTaken->has_value()) {
+            const float kLight = (*kTaken)->light[((std::size_t{kSide} / 2 * kSide) + (kSide / 2)) * 3];
+            std::printf("captured %.0f\n", static_cast<double>(kLight));
+            RAWFRAME_EXPECT(kLight > 900);
+        }
+    }
     composition.stop();
     captures = nullptr;
 }
