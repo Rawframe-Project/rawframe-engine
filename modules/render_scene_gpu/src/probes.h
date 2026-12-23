@@ -85,9 +85,10 @@ public:
     /// that are the same: it is made once and read by both. A room the mirror
     /// alone shows is lit as without its volume.
     void shareRooms(const render_scene::SceneFrame& frame) noexcept;
-    /// The blocks' buffer declared, with `behind` more bytes after them for
-    /// the places' light, and what the upload pass writes added to `writes`.
-    result::Status declareBlocks(std::uint64_t behind, std::vector<mrhiAccess>& writes);
+    /// The blocks' buffer declared: `kept`, of `bytes`, which holds the
+    /// places' light behind them, or where that is none one for the blocks
+    /// alone; and what the upload pass writes added to `writes`.
+    result::Status declareBlocks(mrhiBufferId kept, std::uint64_t bytes, std::vector<mrhiAccess>& writes);
 
     /// The atlas joined to the open frame, none where no probe of the frame
     /// or of its mirror has a cube in it; its probes' blocks, and how many of
@@ -95,6 +96,8 @@ public:
     [[nodiscard]] mrhiResourceId atlas() const noexcept;
     [[nodiscard]] mrhiResourceId blocks() const noexcept;
     [[nodiscard]] std::uint64_t blockBytes() const noexcept;
+    /// The bytes the blocks alone take.
+    [[nodiscard]] std::uint64_t ownBytes() const noexcept;
     /// The rooms `air` lies in given to it: the boxes of `frame`'s probes, in
     /// their order, their air lit as their pictures are on the mean, of
     /// which it gives `albedo` on. None for a frame without air.
@@ -149,7 +152,7 @@ private:
     /// Whether one of them has a cube.
     bool read_ = false;
     mrhiResourceId blocksResource_{};
-    std::uint64_t behind_ = 0;
+    std::uint64_t bytes_ = 0;
     std::size_t drawn_ = 0;
     /// Whether the open frame may take cubes from the atlas.
     bool joined_ = false;

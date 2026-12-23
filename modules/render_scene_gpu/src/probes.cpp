@@ -87,7 +87,6 @@ ProbeAtlas::declare(const render_scene::SceneFrame& frame, bool made, const rend
     ++frame_;
     fills_.clear();
     drawn_ = 0;
-    behind_ = 0;
     atlas_ = {};
     // The atlas joins only a frame with probes to draw: a frame without
     // leaves its every face and mip out of the frame's tracking.
@@ -171,11 +170,14 @@ void ProbeAtlas::shareRooms(const render_scene::SceneFrame& frame) noexcept {
     }
 }
 
-result::Status ProbeAtlas::declareBlocks(std::uint64_t behind, std::vector<mrhiAccess>& writes) {
-    behind_ = behind;
+result::Status ProbeAtlas::declareBlocks(mrhiBufferId kept, std::uint64_t bytes, std::vector<mrhiAccess>& writes) {
+    const bool kKeeps = kept.index1 != 0;
+    bytes_ = kKeeps ? bytes : ownBytes();
     mrhiBufferDef def = mrhiDefaultBufferDef();
-    def.size = blockBytes();
-    if (const mrhiResult kOutcome = mrhiDeclareBuffer(native_, &def, &blocksResource_); kOutcome != mrhi_success) {
+    def.size = bytes_;
+    if (const mrhiResult kOutcome = kKeeps ? mrhiImportBuffer(native_, kept, &blocksResource_)
+                                           : mrhiDeclareBuffer(native_, &def, &blocksResource_);
+        kOutcome != mrhi_success) {
         return failed("the reflection probes could not be declared", kOutcome);
     }
     writes.push_back(wholeOf(blocksResource_, mrhi_accessCopyDestination));
@@ -215,8 +217,12 @@ mrhiResourceId ProbeAtlas::blocks() const noexcept {
     return blocksResource_;
 }
 
+std::uint64_t ProbeAtlas::ownBytes() const noexcept {
+    return blocks_.size() * sizeof(ProbeBlock);
+}
+
 std::uint64_t ProbeAtlas::blockBytes() const noexcept {
-    return (blocks_.size() * sizeof(ProbeBlock)) + behind_;
+    return bytes_;
 }
 
 void ProbeAtlas::giveRooms(render::AirBlock& air,

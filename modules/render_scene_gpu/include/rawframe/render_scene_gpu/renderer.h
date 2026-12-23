@@ -157,6 +157,9 @@ struct RendererStatistics {
     std::uint64_t probesDrawn = 0;
     /// The rooms lit by the places of a light volume, a frame each.
     std::uint64_t roomsLitByPlace = 0;
+    /// The places given their light anew, summed over the frames: of the rooms
+    /// near the eye, and of one far off a frame.
+    std::uint64_t placesLit = 0;
     /// Frames whose models' passes were multisampled.
     std::uint64_t framesMultisampled = 0;
     /// Post processes run, summed over the frames, and those left out: by

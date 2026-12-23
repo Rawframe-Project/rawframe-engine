@@ -249,6 +249,27 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
         }
     }
 
+    // Rooms far off for their size are lit all at first, then one a frame, and
+    // keep their light; all again as the sky is another.
+    const render_scene::SceneProbe kFar{.position = kPanel, .half = {0.15F, 0.15F, 0.15F}, .places = open};
+    std::vector<render_scene::SceneProbe> far(3, kFar);
+    far[1].position[0] += 2;
+    far[2].position[0] -= 2;
+    frame.draws = {kPanelUp(0)};
+    const auto kPlacesLit = [&] {
+        return (*made)->statistics().placesLit;
+    };
+    for (const float kSky : {4000.0F, 1000.0F}) {
+        frame.lights.sky = {kSky, kSky, kSky};
+        const std::array<float, 3> kBare = kSeen({}, false);
+        for (int again = 0; again < 4; ++again) {
+            const std::uint64_t kBefore = kPlacesLit();
+            const std::array<float, 3> kKept = kSeen(far, true);
+            RAWFRAME_EXPECT(kPlacesLit() - kBefore == open->seen.size() * (again == 0 ? 3 : 1));
+            RAWFRAME_EXPECT(std::abs(kKept[1] - kBare[1]) < 0.008F);
+        }
+    }
+
     // As its probe's picture is taken, the closed room is dark: its old
     // picture is not in it, nor does the sky come through its walls.
     static_cast<void>(kSeen({green}, true));

@@ -681,10 +681,9 @@ struct SceneRenderer::State {
                                                          return probe.places != nullptr;
                                                      }),
                                  Effect::Places));
-        RAWFRAME_TRY(
-            places->declare(*frame, kPlacing, now.block, probeAtlas->rooms(), probeAtlas->blockBytes(), writes));
+        RAWFRAME_TRY(places->declare(*frame, kPlacing, now.block, probeAtlas->rooms(), probeAtlas->ownBytes(), writes));
         probeAtlas->shareRooms(*frame);
-        RAWFRAME_TRY(probeAtlas->declareBlocks(places->litBytes(), writes));
+        RAWFRAME_TRY(probeAtlas->declareBlocks(places->buffer(), places->bytes(), writes));
         probeAtlas->giveRooms(now.block.air, *frame, frame->air.albedo);
         now.sky.air = skyAirOf(now.block.air, now.block.environment[3] > 0.5F);
         RAWFRAME_TRY(occlusion->declare(*frame, kSurfaces && kOccluding, now.block, open.width, open.height, writes));
@@ -1145,6 +1144,7 @@ struct SceneRenderer::State {
             statistics.framesMultisampled += models->samples() > 1 ? 1 : 0;
             statistics.probesDrawn += probeAtlas->drawn();
             statistics.roomsLitByPlace += places->rooms();
+            statistics.placesLit += places->placesLit();
             statistics.postProcessesRun += post->run();
             statistics.postProcessesLeftOut += post->leftOut();
             statistics.emittersDrawn += particles->emittersDrawn();
