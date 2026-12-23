@@ -177,6 +177,10 @@ void showOf(const vfx::Emitter& emitter, bool apart, Held& held, mvfxEmitterDef&
     }
     const std::array<float, 4> kColor = brightened(emitter.color, emitter.brightness);
     made.color.kind = mvfx_sourceRange;
+    if (emitter.brightnessParameter.has_value()) {
+        made.color.kind = mvfx_sourceParameter;
+        made.color.parameter = static_cast<std::int32_t>(*emitter.brightnessParameter);
+    }
     std::ranges::copy(kColor, made.color.min);
     std::ranges::copy(kColor, made.color.max);
     const bool kWorn = emitter.wear.has_value() && !apart;
@@ -423,7 +427,10 @@ mvfxResult createEffect(
     }
     std::vector<float> parameters;
     for (const vfx::Parameter& kParameter : effect.parameters) {
-        parameters.insert(parameters.end(), 4, kParameter.value);
+        // A size and a color's light take one for each of their three; a
+        // color's opacity is left as it is.
+        parameters.insert(parameters.end(), 3, kParameter.value);
+        parameters.push_back(1);
     }
     mvfxEffectDef def = mvfxDefaultEffectDef();
     def.emitters = emitters.data();

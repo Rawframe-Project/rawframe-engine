@@ -195,9 +195,13 @@ void Particles::Playback::giveParameters(mvfxInstanceId playing, const VfxInstan
     for (std::size_t at = 0; at < std::min(kValues.size(), effect.parameters.size()); ++at) {
         // What the entity does not give is the document's own.
         const float kGiven = at < instance.player.given ? kValues.at(at) : effect.parameters[at].value;
-        // A size takes one for each of its axes.
-        const std::array<float, 4> kValue = {kGiven, kGiven, kGiven, kGiven};
-        if (std::isfinite(kGiven)) {
+        // A size takes one for each of its axes, a color one for each of its
+        // three, and its opacity is left as it is.
+        const std::array<float, 4> kValue = {kGiven, kGiven, kGiven, 1};
+        // No light is below nought: the value before stays, as it does for
+        // one that is no number.
+        const bool kDark = kGiven < 0 && std::ranges::contains(effect.emitters, at, &vfx::Emitter::brightnessParameter);
+        if (std::isfinite(kGiven) && !kDark) {
             static_cast<void>(
                 mvfxInstance_SetParameter(context_, playing, static_cast<std::int32_t>(at), kValue.data()));
         }
