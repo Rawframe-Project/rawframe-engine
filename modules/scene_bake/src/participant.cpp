@@ -123,7 +123,12 @@ public:
             }
             return;
         }
-        follow(wanted_[at_]);
+        if (!follow(wanted_[at_])) {
+            missed(wanted_[at_], "a reflection probe was gone before its picture was whole: it is not baked");
+            face_ = 0;
+            ++at_;
+            return;
+        }
         const float kAspect = static_cast<float>(scene_->width()) / static_cast<float>(std::max(scene_->height(), 1U));
         const render_scene::SceneCamera kCamera = faceCameras(wanted_[at_].position, kAspect, exposure_)[face_];
         const render_scene::SceneFrame* queued = scene_->queueFrom(kCamera);
@@ -176,14 +181,17 @@ private:
     }
 
     /// A room may move while it and those before it are taken, a carriage's
-    /// for one: each face looks from where its probe is by then.
-    void follow(Wanted& probe) const {
+    /// for one: each face looks from where its probe is by then. False for
+    /// one that is gone.
+    [[nodiscard]] bool follow(Wanted& probe) const {
         const auto& kProbes = scene_->probes();
         const auto kNow = std::ranges::find(kProbes, probe.entity, &render_scene::ProbeInstance::entity);
-        if (kNow != kProbes.end()) {
-            probe.position = kNow->position;
-            probe.rotation = kNow->rotation;
+        if (kNow == kProbes.end()) {
+            return false;
         }
+        probe.position = kNow->position;
+        probe.rotation = kNow->rotation;
+        return true;
     }
 
     /// The probe has no picture from this bake, for `why`.
