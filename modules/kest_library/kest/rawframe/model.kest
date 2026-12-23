@@ -583,9 +583,10 @@ struct PostProcess {
 // and slowed by `drag` (a second); each one's life, speed, and size varied
 // by up to `variation` of them (nought to one). Each step up `bursts` takes,
 // `burstCount` more leave at once; one taken back shows nothing, nor does the
-// same one again within half a second. The particles in the air when a value
-// changes keep the way they move, and take its size, color, flipbook, and
-// streak. A nought `seed` takes one from the entity. A particle takes
+// same one again within half a second. So let it run on into a new life: set
+// back to nought, its first half second may show nothing. The particles in the
+// air when a value changes keep the way they move, and take its size, color,
+// flipbook, and streak. A nought `seed` takes one from the entity. A particle takes
 // `inherit` (nought to one) of the emitter's own velocity at its birth, so
 // a moving emitter's particles keep up with it.
 // With `columns` and `rows` above one, its material's texture is a
