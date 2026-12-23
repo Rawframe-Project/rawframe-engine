@@ -9,12 +9,26 @@
 import air;
 import light;
 
+// The most rooms a view's particles know.
+static const uint kMostLitRooms = 32u;
+
+// A room of its own light: its box's middle relative to the eye, its half
+// sides, its turn, and the light in it, as `Light` has the open's.
+struct LitRoom
+{
+    float4 place;
+    float4 extent;
+    float4 turn;
+    float4 around[4];
+}
+
 // The light a lit particle takes, in physical units: the way to the sun, and
 // its shadows' cascades (nought where it casts none); the sun's illuminance,
 // and how far its shadows go; the luminance from all around, what a surface
 // takes whichever way it faces, and what one facing +X, +Y or +Z takes more;
-// the eye's forward; each cascade's far end; and what sees the World relative to
-// the eye through each.
+// the eye's forward; each cascade's far end; what sees the World relative to
+// the eye through each; and the rooms whose light is their own, as many as the
+// first of what comes from all around has in its fourth.
 struct Light
 {
     float4 toSun;
@@ -23,6 +37,7 @@ struct Light
     float4 forward;
     float4 cascadeFar;
     float4x4 cascades[4];
+    LitRoom rooms[kMostLitRooms];
 }
 
 // The view: its projection of the World relative to the eye;
@@ -149,6 +164,9 @@ struct Corner
     // The light the air before it adds, and how much of its own arrives
     // through it. Taken at the corners: smoke lies in many layers.
     [[vk::location(9)]] float4 air;
+    // Of a lit particle: the two rooms that hold most of its middle, each the
+    // room's place and how much of the particle it holds.
+    [[vk::location(10)]] nointerpolation float4 rooms;
 }
 
 // The quads a streak is cut into.
@@ -216,6 +234,35 @@ float sunlit(float3 placed)
     return lerp(1.0, reached, clamp((most - ahead) / (0.1 * most), 0.0, 1.0));
 }
 
+// The two rooms that hold most of `here`, and how much of it each does. All of
+// a point is held in a room's box, and less of it across a tenth of the box's
+// size past it; each room over what those before it leave, as a surface there
+// takes them. Where more than two hold it, the two have what all do.
+float4 roomsAt(float3 here)
+{
+    const uint count = min(uint(view.light.around[0].w), kMostLitRooms);
+    float4 most = float4(0.0);
+    float open = 1.0;
+    for (uint at = 0u; at < count && open > 0.0; ++at)
+    {
+        const float3 extent = view.light.rooms[at].extent.xyz;
+        const float3 past = (abs(unturned(view.light.rooms[at].turn, here - view.light.rooms[at].place.xyz)) - extent) /
+                            (0.1 * extent);
+        const float share = open * clamp(1.0 - max(max(past.x, past.y), past.z), 0.0, 1.0);
+        open -= share;
+        if (share > most.y)
+        {
+            most = float4(float(at), share, most.xy);
+        }
+        else if (share > most.w)
+        {
+            most.zw = float2(float(at), share);
+        }
+    }
+    const float scale = (1.0 - open) / max(most.y + most.w, 1e-6);
+    return most * float4(1.0, scale, 1.0, scale);
+}
+
 // A signed byte of `word`, `at` bytes up, from minus one to one.
 float signedByte(uint word, uint at)
 {
@@ -256,6 +303,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     corner.across = float3(0.0);
     corner.lit = float3(0.0);
     corner.angled = float2(1.0, 0.0);
+    corner.rooms = float4(0.0);
     const float streak = emitter.shown.x;
     if (streak > 0.0)
     {
@@ -308,6 +356,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         const uint body = particle.cell.y;
         corner.body = 1.25 * float3(signedByte(body, 0u), signedByte(body, 1u), signedByte(body, 2u));
         corner.across = 2.0 * (view.right.xyz * turned.x + view.up.xyz * turned.y);
+        corner.rooms = roomsAt(here);
         // Light spreads sideways in a body, so the edge of the World's shadow
         // crosses it as softly as the particle is large.
         float reached = sunlit(lerp(here, placed, 0.5));
@@ -359,6 +408,7 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
     corner.across = float3(0.0);
     corner.lit = float3(0.0);
     corner.angled = float2(1.0, 0.0);
+    corner.rooms = float4(0.0);
     return corner;
 }
 
@@ -380,10 +430,17 @@ static const float kDeep = 2.0;
 // How much of its color the light from around loses, scattered about.
 static const float kMixed = 0.65;
 
+// What `around` gives a surface that faces `normal`.
+float3 facing(float4 around[4], float3 normal)
+{
+    return max(around[0].rgb + around[1].rgb * normal.x + around[2].rgb * normal.y + around[3].rgb * normal.z,
+               float3(0.0));
+}
+
 // The light a white particle gives back toward the eye, in physical units:
 // the sun's around its body's side and its own, what the body leaves of it,
 // and more of it through its thin parts where the sun is behind; and the sky's
-// and the ground's from all around. `bent` is the normal its material's
+// and the ground's from all around, or that of the rooms it is in. `bent` is the normal its material's
 // texture gives, in the particle's own axes (right, up, and toward the eye);
 // a ball's where it has none.
 float3 lightOn(Corner corner, float3 bent, float opacity)
@@ -412,9 +469,15 @@ float3 lightOn(Corner corner, float3 bent, float opacity)
     const float ahead = straight * (kAhead * exp(-depth) * (1.0 - 0.5 * opacity) + kOwnAhead * thin * thin * exp(-0.6 * depth));
     const float3 sun = view.light.sun.rgb *
                        ((lerp(wrapped, 1.0, kWithin) + ahead) * corner.lit.x / 3.14159265);
-    const float3 around = max(view.light.around[0].rgb + view.light.around[1].rgb * normal.x +
-                                  view.light.around[2].rgb * normal.y + view.light.around[3].rgb * normal.z,
-                              float3(0.0));
+    float3 around = facing(view.light.around, normal) * (1.0 - corner.rooms.y - corner.rooms.w);
+    if (corner.rooms.y > 0.0)
+    {
+        around += facing(view.light.rooms[uint(corner.rooms.x)].around, normal) * corner.rooms.y;
+    }
+    if (corner.rooms.w > 0.0)
+    {
+        around += facing(view.light.rooms[uint(corner.rooms.z)].around, normal) * corner.rooms.w;
+    }
     const float3 mixed = lerp(around, float3(dot(around, float3(0.2126, 0.7152, 0.0722))), kMixed);
     return sun + mixed * corner.lit.y;
 }

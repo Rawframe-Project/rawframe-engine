@@ -12,25 +12,19 @@ namespace rawframe::render_scene_gpu {
 
 namespace {
 
-/// The light from all around, as a surface takes it (candela per square
-/// meter): what one gets whichever way it faces, and how much more one that
-/// faces +X, +Y or +Z does. Of a sky's picture, its harmonics' first four;
-/// steam scatters the finer ones away.
-std::array<std::array<float, 4>, 4> aroundOf(const render_scene::SceneFrame& frame, const FrameBlock& block) noexcept {
-    std::array<std::array<float, 4>, 4> made{};
+/// The light from all around in the open, by its picture or the sky's and the
+/// ground's color, with what the game adds from above and from below.
+std::array<std::array<float, 4>, 4> openOf(const render_scene::SceneFrame& frame, const FrameBlock& block) noexcept {
+    const bool kPictured = block.environment[3] >= 0.5F;
+    std::array<std::array<float, 4>, 4> made =
+        kPictured ? aroundOf(block.irradiance, frame.lights.sky) : std::array<std::array<float, 4>, 4>{};
     for (std::size_t channel = 0; channel < 3; ++channel) {
         const float kSky = frame.lights.sky.at(channel);
         const float kGround = frame.lights.ground.at(channel);
-        if (block.environment[3] < 0.5F) {
+        if (!kPictured) {
             made[0].at(channel) = (kSky + kGround) / 2;
             made[2].at(channel) = (kSky - kGround) / 2;
-        } else {
-            made[0].at(channel) = kSky * block.irradiance[0].at(channel) * 0.282095F;
-            made[1].at(channel) = kSky * block.irradiance[3].at(channel) * 0.488603F;
-            made[2].at(channel) = kSky * block.irradiance[1].at(channel) * 0.488603F;
-            made[3].at(channel) = kSky * block.irradiance[2].at(channel) * 0.488603F;
         }
-        // What the game adds from above and from below.
         made[0].at(channel) += (block.above.at(channel) + block.below.at(channel)) / 2;
         made[2].at(channel) += (block.above.at(channel) - block.below.at(channel)) / 2;
     }
@@ -43,13 +37,25 @@ particles_gpu::LightBlock lightOf(const render_scene::SceneFrame& frame, const F
     return particles_gpu::LightBlock{
         .toSun = {frame.lights.toSun[0], frame.lights.toSun[1], frame.lights.toSun[2], block.shadow[0]},
         .sun = {frame.lights.sun[0], frame.lights.sun[1], frame.lights.sun[2], block.shadow[1]},
-        .around = aroundOf(frame, block),
+        .around = openOf(frame, block),
         .forward = block.forward,
         .cascadeFar = block.cascadeFar,
         .cascades = block.cascades};
 }
 
 } // namespace
+
+std::array<std::array<float, 4>, 4> aroundOf(const std::array<std::array<float, 4>, 9>& irradiance,
+                                             const std::array<float, 3>& scale) noexcept {
+    std::array<std::array<float, 4>, 4> made{};
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        made[0].at(channel) = scale.at(channel) * irradiance[0].at(channel) * 0.282095F;
+        made[1].at(channel) = scale.at(channel) * irradiance[3].at(channel) * 0.488603F;
+        made[2].at(channel) = scale.at(channel) * irradiance[1].at(channel) * 0.488603F;
+        made[3].at(channel) = scale.at(channel) * irradiance[2].at(channel) * 0.488603F;
+    }
+    return made;
+}
 
 particles_gpu::ViewBlock particleViewOf(const render_scene::SceneFrame& frame, const FrameBlock& block) noexcept {
     // The eye's right and up: the view's first two rows.

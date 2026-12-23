@@ -39,23 +39,6 @@ namespace {
 
 constexpr std::uint64_t kPicture = 0x51c7e0a2b9d34f68ULL;
 
-/// A cube of one level, each face one light: +X, -X, +Y, -Y, +Z, -Z.
-std::shared_ptr<const texture::Texture> cubeOf(const std::array<std::array<float, 3>, 6>& faces) {
-    texture::Texture made{.format = texture::Format::Rgba16Float, .faces = 6};
-    texture::Level level{.width = 4, .height = 4};
-    for (const std::array<float, 3>& kFace : faces) {
-        for (std::uint32_t texel = 0; texel < 16; ++texel) {
-            for (const float kChannel : {kFace[0], kFace[1], kFace[2], 1.0F}) {
-                const std::uint16_t kHalf = base::halfOf(kChannel);
-                level.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
-                level.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
-            }
-        }
-    }
-    made.levels.push_back(std::move(level));
-    return std::make_shared<const texture::Texture>(std::move(made));
-}
-
 /// A view along `yaw` and `pitch` with the sky's picture, bright enough to
 /// read, and neither sun nor ground.
 SceneFrame facing(float yaw, float pitch) {

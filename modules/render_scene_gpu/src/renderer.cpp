@@ -759,9 +759,11 @@ struct SceneRenderer::State {
         const auto kKey = [](mrhiResourceId resource) {
             return render::requestKey(resource.index1, resource.generation);
         };
+        particles_gpu::ViewBlock particleView = particleViewOf(*frame, now.block);
+        probeAtlas->giveRooms(particleView.light, *frame);
         RAWFRAME_TRY(particles->declare(frame->particles,
                                         particleMaterialsOf(now.materials, frame->textures, *textures, *pipelines),
-                                        particleViewOf(*frame, now.block),
+                                        particleView,
                                         {.picture = kKey(models->scene()),
                                          .exposure = kKey(metering->exposure()),
                                          .depth = kKey(models->depth()),

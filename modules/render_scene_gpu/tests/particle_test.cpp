@@ -480,6 +480,59 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     const int kBuried = kFacing(-100, 0x4800);
     std::printf("lit: toward the sun %d, between %d, away %d, buried %d\n", kToward, kBetween, kAway, kBuried);
     RAWFRAME_EXPECT(kToward > kBetween + 10 && kBetween > kAway + 10 && kAway > kBuried + 5 && kBuried > 0);
+    // In a room of its own light, in place of the sky's: red from the right
+    // and green from above, in the World's axes though the room is turned a
+    // quarter about the eye's way; half of it where the room's side ends a
+    // twentieth of its size before the particle.
+    const auto kRoom = cubeOf({{{0, 1, 0}, {0, 0, 0}, {0, 0, 0}, {1, 0, 0}, {0, 0, 0}, {0, 0, 0}}});
+    const render_scene_gpu::TextureSource kTextures = [&kRoom](std::uint64_t id) {
+        return id == 0xc0be ? kRoom : nullptr;
+    };
+    const auto kIndoors = [&](std::array<std::int8_t, 4> body, float shift, bool closets = false) {
+        SceneFrame given = frame;
+        given.lights.sun = {0, 0, 0};
+        given.lights.sky = {0, 0, 20000};
+        given.lights.ground = {0, 0, 20000};
+        given.particles.records[0].body = body;
+        const std::array<float, 3> kPlace = given.particles.records[0].place;
+        given.probes = {{.position = {kPlace[0] + shift, kPlace[1], kPlace[2]},
+                         .turn = {0, 0, 0.70710678F, 0.70710678F},
+                         .half = {10, 10, 10},
+                         .environment = 0xc0be,
+                         .intensity = 20000}};
+        // Two closets in it, one on either side of the particle, that each
+        // hold a twentieth of it.
+        for (const float kAside : {-1.095F, 1.095F}) {
+            if (closets) {
+                given.probes.insert(given.probes.begin(), given.probes.back());
+                given.probes.front().position[0] = kPlace[0] + kAside;
+                given.probes.front().half = {1, 1, 1};
+            }
+        }
+        const auto kPixels = drawnWith(
+            **framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn, kTextures);
+        return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{-1, -1, -1};
+    };
+    const auto kRight = kIndoors({100, 0, 0, 0}, 0);
+    const auto kAbove = kIndoors({0, 100, 0, 0}, 0);
+    const auto kEdge = kIndoors({0, 100, 0, 0}, 10.5F);
+    const auto kClosets = kIndoors({0, 100, 0, 0}, 0, true);
+    std::printf("indoors %d %d %d, %d %d %d, at the side %d %d %d, between closets %d %d %d\n",
+                kRight[0],
+                kRight[1],
+                kRight[2],
+                kAbove[0],
+                kAbove[1],
+                kAbove[2],
+                kEdge[0],
+                kEdge[1],
+                kEdge[2],
+                kClosets[0],
+                kClosets[1],
+                kClosets[2]);
+    RAWFRAME_EXPECT(kRight[0] > kRight[1] + 10 && kAbove[1] > kAbove[0] + 5);
+    RAWFRAME_EXPECT(kEdge[2] > kAbove[2] + 10 && kEdge[1] > 0);
+    RAWFRAME_EXPECT(std::abs(kClosets[1] - kAbove[1]) < 3 && std::abs(kClosets[2] - kAbove[2]) < 3);
     // In a wall's shadow, darker, and as bright as before past where the
     // shadows go.
     frame.lights = looking().lights;

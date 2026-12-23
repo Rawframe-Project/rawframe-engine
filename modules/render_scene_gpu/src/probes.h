@@ -2,6 +2,7 @@
 
 #include "blocks.h"
 #include "pipelines.h"
+#include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render/textures.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/result/result.h"
@@ -83,6 +84,9 @@ public:
     /// which it gives `albedo` on. None for a frame without air.
     void
     giveRooms(render::AirBlock& air, const render_scene::SceneFrame& frame, const std::array<float, 3>& albedo) const;
+    /// The rooms `light` falls in given to it: the boxes of `frame`'s probes
+    /// whose light is known, in their order, as a surface in them takes it.
+    void giveRooms(particles_gpu::LightBlock& light, const render_scene::SceneFrame& frame) const;
     [[nodiscard]] std::size_t drawn() const noexcept;
 
     /// Its passes: each new picture drawn into its cube's faces and mips.
