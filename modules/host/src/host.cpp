@@ -10,6 +10,7 @@
 #include "rawframe/execution/executor.h"
 #include "rawframe/execution/time.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -473,7 +474,7 @@ struct Host::State {
             return false;
         }
         const composition::HostFrame kFrame{.iteration = iteration,
-                                            .now = clock.now(),
+                                            .now = stepped(),
                                             .suspended = request.suspended != nullptr &&
                                                          request.suspended->load(std::memory_order_acquire)};
         for (std::size_t phase = 0; phase < composition::kHostPhaseCount; ++phase) {
@@ -508,6 +509,18 @@ struct Host::State {
             next = kNow;
         }
         return true;
+    }
+
+    /// MEASURING, never pushed: with RF_STEP each iteration is one period after the last, however long it took.
+    execution::MonotonicInstant stepped() {
+        static const bool kSteps = std::getenv("RF_STEP") != nullptr;
+        static const execution::MonotonicInstant kFirst = clock.now();
+        if (!kSteps) {
+            return clock.now();
+        }
+        execution::MonotonicInstant at = kFirst;
+        at.nanoseconds += static_cast<std::int64_t>(iteration) * period.nanoseconds;
+        return at;
     }
 
     /// The memory attribution, once a second while running:

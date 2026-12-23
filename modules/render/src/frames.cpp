@@ -10,6 +10,10 @@
 #include "rawframe/render/registrar.h"
 #include "shared_ring.h"
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -221,6 +225,17 @@ public:
         now_ = frame.now;
         if (devices_ == nullptr || failed_ || joined_.recorders().empty()) {
             return;
+        }
+        // MEASURING, never pushed: a stepped run draws every iteration, and waits for the device.
+        static const bool kSteps = std::getenv("RF_STEP") != nullptr;
+        while (kSteps && framer_ != nullptr) {
+            const auto kRoom = framer_->done();
+            if (!kRoom.has_value() || *kRoom) {
+                restJudged_ = frame.iteration;
+                rest_ = Rest::None;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds{200});
         }
         // How the last frame keeps up with the device, seen in every
         // iteration, the frame limit's too.
@@ -643,6 +658,26 @@ private:
             readWidth_ = picture->width;
             readHeight_ = picture->height;
             ++readBacks_;
+            // MEASURING, never pushed: every picture to the program RF_FILM names; with when it came, unless RF_FILM_RAW.
+#if defined(_WIN32)
+            static std::FILE* const kFilm = std::getenv("RF_FILM") != nullptr ? ::_popen(std::getenv("RF_FILM"), "wb") : nullptr;
+#else
+            static std::FILE* const kFilm = std::getenv("RF_FILM") != nullptr ? ::popen(std::getenv("RF_FILM"), "w") : nullptr;
+#endif
+            static const std::uint64_t kFilmFrom = std::getenv("RF_FILM_FROM") != nullptr ? std::strtoull(std::getenv("RF_FILM_FROM"), nullptr, 10) : 0;
+            static const bool kFilmRaw = std::getenv("RF_FILM_RAW") != nullptr;
+            static const bool kFilmSteps = std::getenv("RF_STEP") != nullptr;
+            if (kFilm != nullptr && readBacks_ > kFilmFrom) {
+                if (!kFilmRaw) {
+                    const double kAt = kFilmSteps ? static_cast<double>(readBacks_) * 1000.0 / 60.0
+                                                  : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                    const std::array<std::uint32_t, 2> kSides = {readWidth_, readHeight_};
+                    static_cast<void>(std::fwrite(&kAt, sizeof kAt, 1, kFilm));
+                    static_cast<void>(std::fwrite(kSides.data(), sizeof kSides, 1, kFilm));
+                }
+                static_cast<void>(std::fwrite(pixels.data(), 1, pixels.size(), kFilm));
+                std::fflush(kFilm);
+            }
             // What a picture covers and its colors, for a run's records and
             // the capture; a picture read back only to be streamed, each
             // frame, is not scanned twice more over: its 33 MB at 4K.
