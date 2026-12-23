@@ -6,8 +6,8 @@
 // RAWFRAME_REQUIRE_GPU is set.
 
 #include "rawframe/render/device.h"
-#include "rawframe/render/errors.h"
 #include "rawframe/render/textures.h"
+#include "rawframe/test/device.h"
 #include "rawframe/test/test.h"
 
 #include <cstdio>
@@ -19,31 +19,7 @@ using namespace rawframe;
 
 namespace {
 
-std::unique_ptr<render::Device> opened() {
-    auto device = render::Device::request({.adapters = render::Adapters::Any});
-    RAWFRAME_EXPECT(device.has_value());
-    if (!device.has_value()) {
-        return nullptr;
-    }
-    for (int poll = 0; poll < 1000; ++poll) {
-        const auto kOpen = (*device)->open();
-        if (!kOpen.has_value()) {
-            const char* kRequired = std::getenv("RAWFRAME_REQUIRE_GPU");
-            const bool kNoAdapter = kOpen.error().domain() == render::kRenderDomain &&
-                                    kOpen.error().code() == render::code(render::RenderError::NoAdapter);
-            RAWFRAME_EXPECT(kNoAdapter && (kRequired == nullptr || kRequired[0] == '\0'));
-            if (kNoAdapter) {
-                std::puts("skip: no adapter");
-            }
-            return nullptr;
-        }
-        if (*kOpen) {
-            return std::move(*device);
-        }
-    }
-    RAWFRAME_EXPECT(false);
-    return nullptr;
-}
+using test::opened;
 
 std::shared_ptr<const texture::Texture> picture(std::uint32_t side, std::byte value) {
     texture::Texture made{.format = texture::Format::Rgba8Srgb};

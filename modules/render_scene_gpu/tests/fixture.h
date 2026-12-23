@@ -9,6 +9,7 @@
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
+#include "rawframe/test/device.h"
 #include "rawframe/test/test.h"
 #include "rawframe/texture/texture.h"
 
@@ -31,32 +32,7 @@ namespace rawframe::scene_fixture {
 /// alone; past this, a frame that never ends still fails.
 inline constexpr std::uint64_t kFrameWait = 60'000'000'000;
 
-/// Whether a device must answer: skipping is failing (the check sets it).
-inline bool required() {
-    const char* value = std::getenv("RAWFRAME_REQUIRE_GPU");
-    return value != nullptr && value[0] != '\0';
-}
-
-/// The one device, opened on any adapter, software too, with `settings`;
-/// none where no adapter answers.
-inline std::unique_ptr<render::Device> opened(render::DeviceSettings settings = {.adapters = render::Adapters::Any}) {
-    auto device = render::Device::request(settings);
-    if (!device.has_value()) {
-        return nullptr;
-    }
-    for (int poll = 0; poll < 1000; ++poll) {
-        const auto kOpen = (*device)->open();
-        if (!kOpen.has_value()) {
-            RAWFRAME_EXPECT(!required());
-            std::puts("skip: no adapter");
-            return nullptr;
-        }
-        if (*kOpen) {
-            return std::move(*device);
-        }
-    }
-    return nullptr;
-}
+using test::opened;
 
 /// The target's side, in pixels.
 inline constexpr std::uint32_t kSide = 64;

@@ -9,6 +9,7 @@
 #include "../src/present.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/errors.h"
+#include "rawframe/test/device.h"
 #include "rawframe/test/test.h"
 
 #include <array>
@@ -21,7 +22,6 @@
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/surface.h>
-#include <memory>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -46,33 +46,7 @@ bool vulkanRequired() {
     return required() && drivers != nullptr && drivers[0] != '\0';
 }
 
-/// A device opened, or none where no adapter answers and none is required.
-std::unique_ptr<render::Device> opened(const render::DeviceSettings& settings = {.adapters = render::Adapters::Any}) {
-    auto device = render::Device::request(settings);
-    RAWFRAME_EXPECT(device.has_value());
-    if (!device.has_value()) {
-        return nullptr;
-    }
-    // Natively the answers come at once; a bound keeps a broken layer from
-    // spinning the test.
-    for (int poll = 0; poll < 1000; ++poll) {
-        const auto kOpen = (*device)->open();
-        if (!kOpen.has_value()) {
-            const bool kNoAdapter = kOpen.error().domain() == render::kRenderDomain &&
-                                    kOpen.error().code() == render::code(render::RenderError::NoAdapter);
-            RAWFRAME_EXPECT(kNoAdapter && !required());
-            if (kNoAdapter) {
-                std::puts("skip: no adapter");
-            }
-            return nullptr;
-        }
-        if (*kOpen) {
-            return std::move(*device);
-        }
-    }
-    RAWFRAME_EXPECT(false);
-    return nullptr;
-}
+using test::opened;
 
 /// A runtime that makes the Vulkan objects on the first device the
 /// loader lists, as an OpenXR runtime does on the one it presents from, or
