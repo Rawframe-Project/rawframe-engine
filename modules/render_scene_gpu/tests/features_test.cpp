@@ -613,7 +613,9 @@ RAWFRAME_TEST(ASurfaceOfNoSpecularWeightReflectsNothingAtAGrazingAngle) {
     red[5] = red[6] = 0;
     frame.materials = {render_scene::noMaterial(), none, red};
     const auto kSeen = [&](std::uint32_t material) {
-        SceneDraw floor = box(20, 1, {0, 0, 0, 1});
+        // It ends a meter before the eye: SwiftShader draws a triangle with a
+        // corner exactly in the eye's plane as if all of it were one corner.
+        SceneDraw floor = box(21, 1, {0, 0, 0, 1});
         floor.material = material;
         floor.model[0] = floor.model[10] = 20;
         floor.model[13] = -1.5F;
