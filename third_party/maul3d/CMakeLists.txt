@@ -101,6 +101,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/spherical_joint_params.c
     src/state_prefix.c
     src/step_scratch.c
+    src/submerged.c
     src/tree_rebuild.c
     src/triangle_contact.c
     src/vehicle.c
