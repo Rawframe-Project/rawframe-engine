@@ -78,10 +78,11 @@ RAWFRAME_TEST(ALightVolumeIsCookedByWhatStandsRoundIt) {
     writeText(kLevel / "roof.gltf", roof(100));
     writeText(kLevel / "room.volume", "volume 1\nbox 1 1 1\napart 1\nmesh roof.gltf 0 2 0\nclear Pane 0.5\n");
     RAWFRAME_EXPECT(kUp(1) == 128);
-    // Below the places it turns its back to them, as the inside of something
+    // Close below the places it turns its back to them, as the inside of something
     // does; not where its material is double sided, or it is a sheet.
     const auto kBelow = [&](std::string_view line) {
-        writeText(kLevel / "room.volume", "volume 1\nbox 1 1 1\napart 1\n" + std::string{line} + " roof.gltf 0 -2 0\n");
+        writeText(kLevel / "room.volume",
+                  "volume 1\nbox 1 1 1\napart 1\n" + std::string{line} + " roof.gltf 0 -1.2 0\n");
         return kUp(1) == 255 ? backs : -1;
     };
     RAWFRAME_EXPECT(kBelow("mesh") > 64);
