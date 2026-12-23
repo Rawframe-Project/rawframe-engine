@@ -12,6 +12,11 @@
 #include "rawframe/render_scene_gpu/states.h"
 #include "rawframe/view/preview.h"
 
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <string>
+#include <vector>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -122,6 +127,33 @@ public:
                     }
                 }
                 preview_->passesTimed(std::move(timed));
+            }
+        }
+        if (static const char* const kInto = std::getenv("RF_PASS_TIMES"); kInto != nullptr) { // MEASURING, never committed
+            frames_->timePasses(true);
+            static std::map<std::string, std::vector<double>> kept;
+            static int calls = 0;
+            std::map<std::string, double> now;
+            for (const render::PassTime& kEach : frames_->passTimes()) {
+                now[std::string{kEach.pass}] += static_cast<double>(kEach.nanoseconds) / 1e6;
+            }
+            double all = 0;
+            for (const auto& [kName, kTime] : now) {
+                kept[kName].push_back(kTime);
+                all += kTime;
+            }
+            if (!now.empty()) {
+                kept["ALL"].push_back(all);
+            }
+            if (++calls % 200 == 0) {
+                if (std::FILE* into = std::fopen(kInto, "w"); into != nullptr) {
+                    for (const auto& [kName, kTimes] : kept) {
+                        std::vector<double> last(kTimes.end() - std::min<std::ptrdiff_t>(300, std::ssize(kTimes)), kTimes.end());
+                        std::ranges::sort(last);
+                        std::fprintf(into, "%-24s median %.3f  p99 %.3f  n %zu\n", kName.c_str(), last[last.size() / 2], last[last.size() * 99 / 100], last.size());
+                    }
+                    std::fclose(into);
+                }
             }
         }
         // Joined once the device is ready and there is something to draw,
