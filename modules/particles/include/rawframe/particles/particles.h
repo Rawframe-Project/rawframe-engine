@@ -182,6 +182,9 @@ struct WearDraw {
     friend bool operator==(const WearDraw&, const WearDraw&) = default;
 };
 
+/// The lit bodies of a view whose thicknesses are told apart.
+inline constexpr std::uint32_t kBodyChannels = 4;
+
 /// An emitter a frame draws: its material's place among the view's
 /// materials; its particles among the frame's, at least one, in the order to
 /// draw; its flipbook's columns and rows, one each for none; and the
@@ -203,6 +206,10 @@ struct EmitterDraw {
     /// Whether light falls on it: its particles know their body and what
     /// light is left them.
     bool lit = false;
+    /// Which of `kBodyChannels` its body's thickness is told apart in: the
+    /// same for as long as the body is lit, and shared by two only where more
+    /// bodies are lit than there are.
+    std::uint32_t channel = 0;
     std::optional<WearDraw> wear;
 
     friend bool operator==(const EmitterDraw&, const EmitterDraw&) = default;
@@ -428,6 +435,9 @@ private:
 
     /// The lit emitters' particles given their light, body by body.
     void lightBodies(Frame& frame, std::span<Placed> drawn, const Viewer& viewer);
+    /// Each lit body's channel: a new one takes the one fewest have, and
+    /// none changes while it is lit, which would be seen.
+    void giveChannels(std::span<Placed> drawn);
     void makeRibbons(Frame& frame,
                      std::span<const TrailInstance> trails,
                      std::span<const BeamInstance> beams,
@@ -442,6 +452,8 @@ private:
     std::unique_ptr<Playback> playback_;
     double clock_ = 0;
     std::map<Key, std::deque<TrailPoint>> trails_;
+    /// The channel of each body that was lit last.
+    std::map<std::uint64_t, std::uint32_t> channels_;
 };
 
 } // namespace rawframe::particles

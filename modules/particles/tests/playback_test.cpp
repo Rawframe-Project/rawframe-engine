@@ -609,6 +609,43 @@ RAWFRAME_TEST(ALitEffectKnowsItsBody) {
     RAWFRAME_EXPECT(turned.frame.shadowCells == rig.frame.shadowCells);
 }
 
+RAWFRAME_TEST(ABodyKeepsItsChannelWhileItIsLit) {
+    Rig rig{effectOf({steam()})};
+    rig.viewer.sun = Vector{1, 0, 0};
+    rig.viewer.lit = [](std::uint32_t) {
+        return true;
+    };
+    for (const double kAhead : {-10.0, -20.0, -30.0, -40.0, -50.0}) {
+        static_cast<void>(rig.place(kAhead));
+    }
+    // The channel of each, by how far ahead it stands.
+    const auto kChannels = [&rig] {
+        std::map<int, std::uint32_t> made;
+        for (const EmitterDraw& kDraw : rig.frame.emitters) {
+            const float kAhead = rig.frame.records[kDraw.first].place[2] + static_cast<float>(rig.viewer.eye[2]);
+            made[static_cast<int>(std::lround(kAhead / 10))] = kDraw.channel;
+        }
+        return made;
+    };
+    static_cast<void>(rig.run(4, 0.125F));
+    const std::map<int, std::uint32_t> kFirst = kChannels();
+    std::array<int, kBodyChannels> have{};
+    for (const auto& [kAhead, kChannel] : kFirst) {
+        ++have.at(kChannel);
+    }
+    std::ranges::sort(have);
+    RAWFRAME_EXPECT(kFirst.size() == 5 && have == (std::array{1, 1, 1, 2}));
+    // The eye goes past them all and looks at them from the other side: the
+    // farthest are the nearest now, and none has another channel.
+    rig.viewer.eye[2] = -60;
+    rig.viewer.forward = Vector{0, 0, 1};
+    rig.viewer.sees = [](const Vector&, float) {
+        return true;
+    };
+    static_cast<void>(rig.update(0.125F));
+    RAWFRAME_EXPECT(kChannels() == kFirst);
+}
+
 RAWFRAME_TEST(APausedWorldIsShadedForTheEyeItIsSeenBy) {
     vfx::Emitter thin = steam();
     thin.color = 0xFFFFFF30;

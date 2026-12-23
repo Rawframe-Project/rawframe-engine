@@ -120,7 +120,7 @@ EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
                   emitter.lifetime,
                   static_cast<float>(emitter.columns),
                   static_cast<float>(emitter.rows)},
-        .lit = {emitter.lit ? 1.0F : 0.0F, kWear.wear.after, 0, 0},
+        .lit = {emitter.lit ? 1.0F : 0.0F, kWear.wear.after, static_cast<float>(emitter.channel), 0},
         .wear = {kWear.wear.from,
                  kWear.wear.to - kWear.wear.from,
                  1 / kWear.across,
@@ -156,7 +156,15 @@ struct Drawn {
     std::uint32_t count = 0;
     std::uint32_t material = 0;
     std::uint32_t corners = 6;
+    /// Whether light falls on it, by how thick all that are lit are together.
+    bool lit = false;
 };
+
+static_assert(particles::kBodyChannels == 4, "a body's thickness is one of a texel's four channels");
+
+/// The picture of how thick the lit bodies are, its cells across and down
+/// whatever the view's: the light asks for it softer than this.
+constexpr std::array<std::uint32_t, 2> kThicknessSides = {240, 135};
 
 /// A streak's corners: eight quads, as the shaders cut it.
 constexpr std::uint32_t kStreakCorners = 8 * 6;
@@ -188,6 +196,8 @@ struct Programs {
     mrhiTextureId billows{};
     mrhiTextureId noBillows{};
     mrhiSamplerId billowsSampler{};
+    mrhiGraphicsPipelineId thickness{};
+    Asked thicknessAsked{};
     bool billowsFilled = false;
 
     Programs() = default;
@@ -204,6 +214,7 @@ struct Programs {
                 static_cast<void>(mrhiDestroyGraphicsPipeline(native, kPipeline));
             }
         }
+        static_cast<void>(mrhiDestroyGraphicsPipeline(native, thickness));
         static_cast<void>(mrhiDestroyComputePipeline(native, billowsPipeline));
         static_cast<void>(mrhiDestroyShader(native, billowsShader));
         static_cast<void>(mrhiDestroySampler(native, billowsSampler));
@@ -339,6 +350,35 @@ struct Programs {
         return {};
     }
 
+    /// The pipeline that adds up how thick the lit particles are.
+    result::Status askThickness() {
+        mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+        constexpr std::string_view kLabel = "rawframe.particles.thickness";
+        def.label = kLabel.data();
+        def.labelLength = kLabel.size();
+        def.shader = shader;
+        constexpr std::string_view kVertex = "thickVs";
+        constexpr std::string_view kFragment = "thick";
+        def.vertexEntry = kVertex.data();
+        def.vertexEntryLength = kVertex.size();
+        def.fragmentEntry = kFragment.data();
+        def.fragmentEntryLength = kFragment.size();
+        def.cullMode = mrhi_cullNone;
+        def.colorTargetCount = 1;
+        def.colorTargets[0].format = mrhi_formatRgba16Float;
+        def.colorTargets[0].blend = true;
+        def.colorTargets[0].color = {
+            .srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOne, .operation = mrhi_blendAdd};
+        def.colorTargets[0].alpha = def.colorTargets[0].color;
+        mrhiRequestId request{};
+        if (const mrhiResult kMade = mrhiCreateGraphicsPipeline(native, &def, &thickness, &request);
+            kMade != mrhi_success) {
+            return failed("the particles' thickness pipeline could not be asked for", kMade);
+        }
+        thicknessAsked = Asked{.request = render::requestKey(request.index1, request.generation), .asked = true};
+        return {};
+    }
+
     /// Whether a pipeline asked for is made, looking for its answer.
     result::Result<bool> answered(Asked& asked) {
         if (asked.made || !asked.asked) {
@@ -353,26 +393,38 @@ struct Programs {
         return asked.made;
     }
 
-    /// Whether every pipeline the frame draws with is made: asked for the
-    /// first time one is wanted.
-    result::Result<bool> ready(const std::array<bool, kBlends>& wanted) {
+    /// Which of the pipelines are made.
+    struct Made {
+        std::array<bool, kBlends> particles{};
+        std::array<bool, kBlends> ribbons{};
+        bool thickness = false;
+    };
+
+    /// The pipelines of the blends `wanted`, asked for the first time one is,
+    /// and which of all are made. A scene's first particles ask for the
+    /// thickness too, lit or not, so the first lit ones seldom wait for it.
+    result::Result<Made> ready(const std::array<bool, kBlends>& wanted) {
         if (!made) {
             RAWFRAME_TRY(makeShader());
         }
-        bool all = true;
+        Made now;
+        if (target == Target::Light && !thicknessAsked.asked) {
+            RAWFRAME_TRY(askThickness());
+        }
+        RAWFRAME_TRY_ASSIGN(now.thickness, answered(thicknessAsked));
         for (std::size_t blend = 0; blend < kBlends; ++blend) {
             if (!wanted.at(blend)) {
                 continue;
             }
             for (const bool kRibbon : {false, true}) {
-                if (!(kRibbon ? ribbonsAsked : particlesAsked).at(blend).asked) {
+                Asked& asked = (kRibbon ? ribbonsAsked : particlesAsked).at(blend);
+                if (!asked.asked) {
                     RAWFRAME_TRY(askDrawing(static_cast<Blend>(blend), kRibbon));
                 }
-                RAWFRAME_TRY_ASSIGN(const bool kMade, answered((kRibbon ? ribbonsAsked : particlesAsked).at(blend)));
-                all = all && kMade;
+                RAWFRAME_TRY_ASSIGN((kRibbon ? now.ribbons : now.particles).at(blend), answered(asked));
             }
         }
-        return all;
+        return now;
     }
 };
 
@@ -464,11 +516,14 @@ struct Particles::State {
     mrhiResourceId sunMap{};
     mrhiResourceId exposure{};
     mrhiResourceId billows{};
+    mrhiResourceId thickness{};
+    std::optional<mrhiPassId> thicknessPass;
     std::optional<mrhiPassId> billowsPass;
     /// Whether the open frame draws what wears; and whether it leaves some
     /// out for what is still being made.
     bool wearing = false;
     bool waits = false;
+    Programs::Made pipelines;
     std::optional<mrhiPassId> uploadPass;
     std::optional<mrhiPassId> depthPass;
     std::optional<mrhiPassId> drawPass;
@@ -486,8 +541,11 @@ struct Particles::State {
         for (std::size_t at = 0; at < frame.emitters.size(); ++at) {
             particles::EmitterDraw emitter = frame.emitters[at];
             const std::uint32_t kCount = fits.counts[at];
-            // What wears waits for its noise; the others do not.
-            if (emitter.wear.has_value() && !wearing) {
+            // Each waits for what it is drawn with alone: its blend's
+            // pipeline, its noise if it wears, the thickness if it is lit.
+            if (!pipelines.particles.at(static_cast<std::size_t>(materials[placeOf(emitter.material)].blend)) ||
+                (emitter.wear.has_value() && !wearing) || (emitter.lit && !pipelines.thickness)) {
+                waits = true;
                 continue;
             }
             leftOut += emitter.count - kCount;
@@ -506,14 +564,15 @@ struct Particles::State {
             drawing.push_back(Drawn{.first = emitter.first,
                                     .count = kCount,
                                     .material = placeOf(emitter.material),
-                                    .corners = emitter.streak > 0 ? kStreakCorners : 6});
+                                    .corners = emitter.streak > 0 ? kStreakCorners : 6,
+                                    // A streak is lit by nothing.
+                                    .lit = emitter.lit && emitter.streak <= 0});
         }
         emitting = !drawing.empty();
     }
 
     void declareRibbons(const particles::Frame& frame, const Fitting& fits) {
-        ribboned = fits.ribbons;
-        if (!ribboned) {
+        if (!fits.ribbons) {
             return;
         }
         points.reserve(frame.ribbonPoints.size());
@@ -532,6 +591,10 @@ struct Particles::State {
                               0});
         }
         for (const particles::Ribbon& kRibbon : frame.ribbons) {
+            if (!pipelines.ribbons.at(static_cast<std::size_t>(materials[placeOf(kRibbon.material)].blend))) {
+                waits = true;
+                continue;
+            }
             const std::size_t kAt = ribbonBlocks.size();
             ribbonBlocks.resize(kAt + kBlockStride);
             const std::array<std::uint32_t, 4> kRange = {kRibbon.first, kRibbon.count, 0, 0};
@@ -539,6 +602,7 @@ struct Particles::State {
             ribbonCounts.push_back(kRibbon.count);
             ribbonMaterials.push_back(placeOf(kRibbon.material));
         }
+        ribboned = !ribbonCounts.empty();
     }
 
     /// A buffer of `bytes` the open frame makes, written by the upload pass.
@@ -612,6 +676,7 @@ struct Particles::State {
         ribbonBlocks.clear();
         ribbonCounts.clear();
         ribbonMaterials.clear();
+        thicknessPass.reset();
         billowsPass.reset();
         uploadPass.reset();
         depthPass.reset();
@@ -625,8 +690,7 @@ struct Particles::State {
         if (materials.empty()) {
             materials.emplace_back();
         }
-        // The pipelines of the blends the frame draws with: until they are
-        // made, the frame draws none.
+        // The pipelines of the blends the frame draws with.
         std::array<bool, kBlends> wanted{};
         for (const particles::EmitterDraw& kEmitter : frame.emitters) {
             wanted.at(static_cast<std::size_t>(materials[placeOf(kEmitter.material)].blend)) = true;
@@ -634,17 +698,12 @@ struct Particles::State {
         for (const particles::Ribbon& kRibbon : frame.ribbons) {
             wanted.at(static_cast<std::size_t>(materials[placeOf(kRibbon.material)].blend)) = true;
         }
-        RAWFRAME_TRY_ASSIGN(const bool kReady, programs->ready(wanted));
-        if (!kReady) {
-            waits = true;
-            return {};
-        }
+        RAWFRAME_TRY_ASSIGN(pipelines, programs->ready(wanted));
         wearing = std::ranges::any_of(frame.emitters, [](const particles::EmitterDraw& each) {
             return each.wear.has_value();
         });
         if (wearing) {
             RAWFRAME_TRY_ASSIGN(wearing, programs->wears());
-            waits = !wearing;
         }
         const Fitting kFits = fittingOf(frame, drawingWith.uploadBytes);
         declareEmitters(frame, kFits);
@@ -740,6 +799,8 @@ struct Particles::State {
                 reads.push_back(wholeOf(resourceOf(kTexture), mrhi_accessSampled));
             }
         }
+        RAWFRAME_TRY(declareThickness(reads));
+        reads.push_back(wholeOf(thickness, mrhi_accessSampled));
         mrhiPassDef drawDef = mrhiDefaultPassDef();
         drawDef.colorTargets[0].resource = resourceOf(with.picture);
         drawDef.colorTargets[0].load = mrhi_loadKeep;
@@ -754,6 +815,70 @@ struct Particles::State {
             render::timePass(*with.timed, drawDef, "particles");
         }
         return addPass(drawDef, drawPass);
+    }
+
+    /// The picture of how thick the lit particles are together, one cell of
+    /// nought where none is lit.
+    result::Status declareThickness(const std::vector<mrhiAccess>& reads) {
+        const bool kLit = std::ranges::any_of(drawing, &Drawn::lit);
+        mrhiTextureDef def = mrhiDefaultTextureDef();
+        def.format = mrhi_formatRgba16Float;
+        def.width = kLit ? kThicknessSides[0] : 1;
+        def.height = kLit ? kThicknessSides[1] : 1;
+        if (const mrhiResult kDeclared = mrhiDeclareTexture(native, &def, &thickness); kDeclared != mrhi_success) {
+            return failed("the particles' thickness could not be declared", kDeclared);
+        }
+        mrhiPassDef pass = mrhiDefaultPassDef();
+        pass.colorTargets[0].resource = thickness;
+        pass.colorTargets[0].load = mrhi_loadClear;
+        pass.colorTargets[0].store = mrhi_storeKeep;
+        pass.colorTargetCount = 1;
+        if (kLit) {
+            pass.accesses = reads.data();
+            pass.accessCount = static_cast<std::uint32_t>(reads.size());
+            if (with.timed != nullptr) {
+                render::timePass(*with.timed, pass, "particle-thickness");
+            }
+        }
+        return addPass(pass, thicknessPass);
+    }
+
+    result::Status recordThickness() {
+        const mrhiPassId kPass = *thicknessPass;
+        if (const mrhiResult kOutcome = mrhiPass_Begin(native, kPass); kOutcome != mrhi_success) {
+            return failed("the particles' thickness could not begin", kOutcome);
+        }
+        std::array<mrhiBinding, 16> table = tableOf();
+        table[1].resource = blocksResource;
+        table[2] = bufferAt(2, recordsResource, recordBytes());
+        bool begun = false;
+        for (std::size_t at = 0; at < drawing.size(); ++at) {
+            const Drawn& kDrawn = drawing[at];
+            if (!kDrawn.lit) {
+                continue;
+            }
+            if (!begun) {
+                if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native, kPass, programs->thickness);
+                    kOutcome != mrhi_success) {
+                    return failed("the particles' thickness has no pipeline", kOutcome);
+                }
+                begun = true;
+            }
+            table[1].offset = at * kBlockStride;
+            bindMaterial(table, materials[kDrawn.material], kDrawn.material);
+            // It cannot read what it writes: any texture stands there.
+            table[15].resource = table[6].resource;
+            if (mrhiResult outcome = mrhi_success;
+                (outcome = mrhiPass_SetBindings(native, kPass, 0, table.data(), table.size())) != mrhi_success ||
+                (outcome = mrhiPass_Draw(native, kPass, kDrawn.corners, kDrawn.count, 0, kDrawn.first)) !=
+                    mrhi_success) {
+                return failed("the particles' thickness could not be drawn", outcome);
+            }
+        }
+        if (const mrhiResult kOutcome = mrhiPass_End(native, kPass); kOutcome != mrhi_success) {
+            return failed("the particles' thickness could not end", kOutcome);
+        }
+        return {};
     }
 
     result::Status recordUpload() {
@@ -787,8 +912,32 @@ struct Particles::State {
         return {};
     }
 
+    /// What every draw binds, its emitter or ribbon and its material aside.
+    [[nodiscard]] std::array<mrhiBinding, 16> tableOf() const noexcept {
+        std::array<mrhiBinding, 16> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
+                                             bufferAt(1, {}, sizeof(EmitterBlock)),
+                                             bufferAt(2, {}, 0),
+                                             bufferAt(3, exposure, 16),
+                                             bufferAt(4, materialsResource, sizeof(MaterialBlock)),
+                                             depthAt(5, depth),
+                                             textureAt(6),
+                                             samplerAt(7),
+                                             textureAt(8),
+                                             samplerAt(9),
+                                             depthAt(10, sunMap),
+                                             textureAt(11),
+                                             samplerAt(12),
+                                             textureAt(13),
+                                             samplerAt(14),
+                                             textureAt(15)};
+        table[13].resource = billows;
+        table[13].viewKind = mrhi_texture3d;
+        table[14].sampler = programs->billowsSampler;
+        return table;
+    }
+
     /// A draw's material bound: its block, and its textures.
-    static void bindMaterial(std::array<mrhiBinding, 15>& table, const Material& material, std::uint32_t place) {
+    static void bindMaterial(std::array<mrhiBinding, 16>& table, const Material& material, std::uint32_t place) {
         table[4].offset = place * kBlockStride;
         table[6].resource = resourceOf(material.color.texture);
         table[7].sampler = samplerOf(material.color.sampler);
@@ -818,24 +967,8 @@ struct Particles::State {
                 return failed("the particles' region could not be set", outcome);
             }
         }
-        std::array<mrhiBinding, 15> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
-                                             bufferAt(1, {}, sizeof(EmitterBlock)),
-                                             bufferAt(2, {}, 0),
-                                             bufferAt(3, exposure, 16),
-                                             bufferAt(4, materialsResource, sizeof(MaterialBlock)),
-                                             depthAt(5, depth),
-                                             textureAt(6),
-                                             samplerAt(7),
-                                             textureAt(8),
-                                             samplerAt(9),
-                                             depthAt(10, sunMap),
-                                             textureAt(11),
-                                             samplerAt(12),
-                                             textureAt(13),
-                                             samplerAt(14)};
-        table[13].resource = billows;
-        table[13].viewKind = mrhi_texture3d;
-        table[14].sampler = programs->billowsSampler;
+        std::array<mrhiBinding, 16> table = tableOf();
+        table[15].resource = thickness;
         if (ribboned) {
             table[1].resource = ribbonsResource;
             table[2] = bufferAt(2, pointsResource, points.size() * kPointBytes);
@@ -905,6 +1038,7 @@ struct Particles::State {
                                       (outcome = mrhiPass_End(native, *depthPass)) != mrhi_success)) {
             return failed("the particles' depth could not be cleared", outcome);
         }
+        RAWFRAME_TRY(recordThickness());
         return recordDraws();
     }
 };

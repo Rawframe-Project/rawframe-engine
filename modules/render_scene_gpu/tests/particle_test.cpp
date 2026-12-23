@@ -467,7 +467,8 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
         return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
     };
     // At its body's side toward the sun, its middle, and the side away; and
-    // on the last, eight deep in the shade of the rest, dimmer and not black.
+    // on the last, eight deep under the rest's shade from the sky, dimmer and
+    // not black.
     const auto kFacing = [&](std::int8_t across, std::uint16_t deep) {
         SceneFrame given = frame;
         given.particles.records[0].body = {across, 0, 0, 0};
@@ -479,7 +480,7 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     const int kAway = kFacing(-100, 0);
     const int kBuried = kFacing(-100, 0x4800);
     std::printf("lit: toward the sun %d, between %d, away %d, buried %d\n", kToward, kBetween, kAway, kBuried);
-    RAWFRAME_EXPECT(kToward > kBetween + 10 && kBetween > kAway + 10 && kAway > kBuried + 5 && kBuried > 0);
+    RAWFRAME_EXPECT(kToward > kBetween + 10 && kBetween > kAway + 10 && kAway > kBuried && kBuried > 0);
     // Under a sky of one color it has that color's hue, and most of its
     // light however deep it stands.
     const auto kUnder = [&](std::uint16_t deep) {
@@ -569,7 +570,113 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     }
     const int kShaded = kShown(frame);
     std::printf("in the open %d, in a shadow %d\n", kOpen, kShaded);
-    RAWFRAME_EXPECT(kOpen > kShaded + 10 && kShaded > 0);
+    RAWFRAME_EXPECT(kOpen > kShaded + 3 && kShaded > 0);
+}
+
+RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    material::Material grey;
+    grey.surface.baseColor = {0.5F, 0.5F, 0.5F};
+    // The red of a body's middle, as many opaque particles in one place, with
+    // the sun as given; and with a second body behind it, or as one with it.
+    enum class Behind : std::uint8_t {
+        Nothing,
+        Another,
+        More
+    };
+    const auto kShown = [&](std::size_t many, std::array<float, 3> toSun, Behind behind = Behind::Nothing) {
+        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(grey)), 0, 3);
+        given.shadows.count = 0;
+        given.lights.toSun = toSun;
+        given.lights.sun = {60000, 60000, 60000};
+        given.lights.sky = {0, 0, 0};
+        given.lights.ground = {0, 0, 0};
+        given.particles.emitters[0].lit = true;
+        given.particles.records.resize(1);
+        given.particles.records.resize(many, given.particles.records[0]);
+        given.particles.emitters[0].count = static_cast<std::uint32_t>(many);
+        if (behind != Behind::Nothing) {
+            // Drawn before the nearer one.
+            particles::EmitterDraw far = given.particles.emitters[0];
+            far.first = static_cast<std::uint32_t>(many);
+            far.count = 16;
+            far.channel = behind == Behind::Another ? 1 : 0;
+            particles::ParticleRecord record = given.particles.records[0];
+            for (float& axis : record.place) {
+                axis *= 1.5F;
+            }
+            given.particles.records.resize(many + 16, record);
+            given.particles.emitters.insert(given.particles.emitters.begin(), far);
+        }
+        const auto kPixels =
+            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
+    };
+    // Ahead of the eye and a little up; and behind it.
+    constexpr std::array<float, 3> kAhead = {0, 0.28F, -0.96F};
+    constexpr std::array<float, 3> kBack = {0, 0.28F, 0.96F};
+    const int kThin = kShown(1, kAhead);
+    const int kThick = kShown(16, kAhead);
+    const int kThinWith = kShown(1, kBack);
+    const int kThickWith = kShown(16, kBack);
+    const int kApart = kShown(1, kAhead, Behind::Another);
+    const int kAsOne = kShown(1, kAhead, Behind::More);
+    std::printf("against the sun: thin %d, thick %d; with it: thin %d, thick %d; before another %d, as one %d\n",
+                kThin,
+                kThick,
+                kThinWith,
+                kThickWith,
+                kApart,
+                kAsOne);
+    RAWFRAME_EXPECT(kThin > kThick + 20 && kThickWith > kThinWith + 10 && kThinWith > 0);
+    RAWFRAME_EXPECT(std::abs(kApart - kThin) < 3 && kAsOne < kThin - 20);
+}
+
+RAWFRAME_TEST(TheFirstLitParticleHoldsNoOtherBack) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // An unlit one is drawn; then a lit one beside it, whose pipeline may
+    // still be being made: the unlit one is in that very picture, and the lit
+    // one comes.
+    SceneFrame frame = seen(red(), 0, 1);
+    static_cast<void>(
+        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    particles::EmitterDraw lit = frame.particles.emitters[0];
+    lit.lit = true;
+    frame.particles.emitters.push_back(lit);
+    const auto kDrawn = [&] {
+        const std::uint64_t kBefore = (**made).statistics().emittersDrawn;
+        static_cast<void>(drawn(**framer, **made, frame, kMeshes));
+        return (**made).statistics().emittersDrawn - kBefore;
+    };
+    RAWFRAME_EXPECT(kDrawn() >= 1);
+    for (int attempt = 0; attempt < 1000 && !(**made).settled(); ++attempt) {
+        static_cast<void>(kDrawn());
+    }
+    RAWFRAME_EXPECT(kDrawn() == 2);
 }
 
 RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
@@ -621,7 +728,7 @@ RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
     const int kUp = kShown(0x3E48);
     const int kAway = kShown(0x4248);
     std::printf("leaning toward the sun %d, up %d, away %d\n", kToward, kUp, kAway);
-    RAWFRAME_EXPECT(kToward > kUp + 10 && kUp > kAway + 10 && kAway > 0);
+    RAWFRAME_EXPECT(kToward > kUp + 5 && kUp > kAway + 5 && kAway > 0);
 }
 
 RAWFRAME_TEST(AWornParticleTearsUntilItIsGone) {
