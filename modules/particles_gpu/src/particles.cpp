@@ -179,12 +179,14 @@ struct Programs {
     std::array<mrhiGraphicsPipelineId, kBlends> ribbons{};
     std::array<Asked, kBlends> particlesAsked{};
     std::array<Asked, kBlends> ribbonsAsked{};
-    /// The noise smoke wears away by: what fills it, once, the first frame
-    /// that draws any that wears; any texture until then.
+    /// The noise smoke wears away by, and what fills it, once: made for the
+    /// first frame that draws any that wears. A frame that draws none binds
+    /// `noBillows`, one cell nothing reads.
     mrhiShaderId billowsShader{};
     mrhiComputePipelineId billowsPipeline{};
     Asked billowsAsked{};
     mrhiTextureId billows{};
+    mrhiTextureId noBillows{};
     mrhiSamplerId billowsSampler{};
     bool billowsFilled = false;
 
@@ -206,6 +208,7 @@ struct Programs {
         static_cast<void>(mrhiDestroyShader(native, billowsShader));
         static_cast<void>(mrhiDestroySampler(native, billowsSampler));
         static_cast<void>(mrhiDestroyTexture(native, billows));
+        static_cast<void>(mrhiDestroyTexture(native, noBillows));
         static_cast<void>(mrhiDestroyShader(native, shader));
     }
 
@@ -222,8 +225,32 @@ struct Programs {
         if (const mrhiResult kMade = mrhiCreateShader(native, &def, &shader); kMade != mrhi_success) {
             return failed("the particles' shader could not be made", kMade);
         }
-        RAWFRAME_TRY(makeBillows());
+        mrhiSamplerDef samplerDef = mrhiDefaultSamplerDef();
+        samplerDef.magFilter = mrhi_filterLinear;
+        samplerDef.minFilter = mrhi_filterLinear;
+        samplerDef.addressU = mrhi_addressRepeat;
+        samplerDef.addressV = mrhi_addressRepeat;
+        samplerDef.addressW = mrhi_addressRepeat;
+        if (const mrhiResult kMade = mrhiCreateSampler(native, &samplerDef, &billowsSampler); kMade != mrhi_success) {
+            return failed("the billows' sampler could not be made", kMade);
+        }
+        RAWFRAME_TRY(makeNoise(1, mrhi_textureSampled, noBillows));
         made = true;
+        return {};
+    }
+
+    /// A noise's texture, `side` cells a side.
+    result::Status makeNoise(std::uint32_t side, mrhiTextureUsage usage, mrhiTextureId& noise) {
+        mrhiTextureDef def = mrhiDefaultTextureDef();
+        def.kind = mrhi_texture3d;
+        def.format = mrhi_formatRgba8Unorm;
+        def.width = side;
+        def.height = side;
+        def.depthOrLayers = side;
+        def.usage = usage;
+        if (const mrhiResult kMade = mrhiCreateTexture(native, &def, &noise); kMade != mrhi_success) {
+            return failed("the billows could not be made", kMade);
+        }
         return {};
     }
 
@@ -245,27 +272,17 @@ struct Programs {
             kMade != mrhi_success) {
             return failed("the billows' pipeline could not be asked for", kMade);
         }
+        RAWFRAME_TRY(makeNoise(kBillowsSide, mrhi_textureSampled | mrhi_textureStorage, billows));
         billowsAsked = Asked{.request = render::requestKey(request.index1, request.generation), .asked = true};
-        mrhiTextureDef textureDef = mrhiDefaultTextureDef();
-        textureDef.kind = mrhi_texture3d;
-        textureDef.format = mrhi_formatRgba8Unorm;
-        textureDef.width = kBillowsSide;
-        textureDef.height = kBillowsSide;
-        textureDef.depthOrLayers = kBillowsSide;
-        textureDef.usage = mrhi_textureSampled | mrhi_textureStorage;
-        if (const mrhiResult kMade = mrhiCreateTexture(native, &textureDef, &billows); kMade != mrhi_success) {
-            return failed("the billows could not be made", kMade);
-        }
-        mrhiSamplerDef samplerDef = mrhiDefaultSamplerDef();
-        samplerDef.magFilter = mrhi_filterLinear;
-        samplerDef.minFilter = mrhi_filterLinear;
-        samplerDef.addressU = mrhi_addressRepeat;
-        samplerDef.addressV = mrhi_addressRepeat;
-        samplerDef.addressW = mrhi_addressRepeat;
-        if (const mrhiResult kMade = mrhiCreateSampler(native, &samplerDef, &billowsSampler); kMade != mrhi_success) {
-            return failed("the billows' sampler could not be made", kMade);
-        }
         return {};
+    }
+
+    /// Whether what wears can be drawn, asked for the first time one is.
+    result::Result<bool> wears() {
+        if (!billowsAsked.asked) {
+            RAWFRAME_TRY(makeBillows());
+        }
+        return answered(billowsAsked);
     }
 
     /// The particles' or the ribbons' pipeline for `blend` asked for:
@@ -342,7 +359,7 @@ struct Programs {
         if (!made) {
             RAWFRAME_TRY(makeShader());
         }
-        RAWFRAME_TRY_ASSIGN(bool all, answered(billowsAsked));
+        bool all = true;
         for (std::size_t blend = 0; blend < kBlends; ++blend) {
             if (!wanted.at(blend)) {
                 continue;
@@ -448,6 +465,8 @@ struct Particles::State {
     mrhiResourceId exposure{};
     mrhiResourceId billows{};
     std::optional<mrhiPassId> billowsPass;
+    /// Whether the open frame draws what wears.
+    bool wearing = false;
     std::optional<mrhiPassId> uploadPass;
     std::optional<mrhiPassId> depthPass;
     std::optional<mrhiPassId> drawPass;
@@ -465,6 +484,10 @@ struct Particles::State {
         for (std::size_t at = 0; at < frame.emitters.size(); ++at) {
             particles::EmitterDraw emitter = frame.emitters[at];
             const std::uint32_t kCount = fits.counts[at];
+            // What wears waits for its noise; the others do not.
+            if (emitter.wear.has_value() && !wearing) {
+                continue;
+            }
             leftOut += emitter.count - kCount;
             if (kCount == 0) {
                 continue;
@@ -538,14 +561,13 @@ struct Particles::State {
 
     /// The noise smoke wears away by, joined to the open frame, and filled in
     /// it where one that wears is the first to be drawn.
-    result::Status declareBillows(const particles::Frame& frame) {
-        if (const mrhiResult kImported = mrhiImportTexture(native, programs->billows, &billows);
+    result::Status declareBillows() {
+        if (const mrhiResult kImported =
+                mrhiImportTexture(native, wearing ? programs->billows : programs->noBillows, &billows);
             kImported != mrhi_success) {
             return failed("the billows could not join the frame", kImported);
         }
-        if (programs->billowsFilled || std::ranges::none_of(frame.emitters, [](const particles::EmitterDraw& each) {
-                return each.wear.has_value();
-            })) {
+        if (programs->billowsFilled || !wearing) {
             return {};
         }
         const mrhiAccess kWrites = wholeOf(billows, mrhi_accessStorageWrite);
@@ -613,6 +635,12 @@ struct Particles::State {
         if (!kReady) {
             return {};
         }
+        wearing = std::ranges::any_of(frame.emitters, [](const particles::EmitterDraw& each) {
+            return each.wear.has_value();
+        });
+        if (wearing) {
+            RAWFRAME_TRY_ASSIGN(wearing, programs->wears());
+        }
         const Fitting kFits = fittingOf(frame, drawingWith.uploadBytes);
         declareEmitters(frame, kFits);
         declareRibbons(frame, kFits);
@@ -625,7 +653,7 @@ struct Particles::State {
         for (std::size_t at = 0; at < materials.size(); ++at) {
             std::memcpy(materialBlocks.data() + (at * kBlockStride), &materials[at].block, sizeof(MaterialBlock));
         }
-        RAWFRAME_TRY(declareBillows(frame));
+        RAWFRAME_TRY(declareBillows());
         // The upload pass writes what the others read.
         std::vector<mrhiAccess> writes;
         RAWFRAME_TRY(declareBuffer(materialBlocks.size(), materialsResource, writes));

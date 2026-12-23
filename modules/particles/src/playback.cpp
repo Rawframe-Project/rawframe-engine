@@ -568,10 +568,13 @@ void Particles::Playback::draw(Frame& frame,
                         static_cast<float>(((bounds.min[axis] + bounds.max[axis]) / 2) - viewer.eye.at(axis));
                     half.at(axis) = (bounds.max[axis] - bounds.min[axis]) / 2;
                 }
-                if (!viewer.sees(middle, static_cast<float>(std::hypot(half[0], half[1], half[2])))) {
+                const vfx::Emitter& kEmitter = kEffect.emitters[at];
+                // One that wears moves the effect's noise, seen or not, so
+                // that every view of the effect has the noise at one place.
+                const bool kSeen = viewer.sees(middle, static_cast<float>(std::hypot(half[0], half[1], half[2])));
+                if (!kSeen && !kEmitter.wear.has_value()) {
                     continue;
                 }
-                const vfx::Emitter& kEmitter = kEffect.emitters[at];
                 const std::size_t kFirst = frame.records.size();
                 const auto kCount = static_cast<std::size_t>(stats.live);
                 frame.records.resize(kFirst + kCount);
@@ -593,13 +596,19 @@ void Particles::Playback::draw(Frame& frame,
                 std::optional<WearDraw> wear;
                 if (kEmitter.wear.has_value()) {
                     wear = wearOf(*kEmitter.wear, *kKept.player, viewer);
-                    for (const ParticleRecord& kRecord : std::span{frame.records}.subspan(kFirst)) {
-                        const double kEaten = kEmitter.wear->at(kRecord.through);
+                    const bool kApart = wearsApart(kEffect, at);
+                    for (ParticleRecord& record : std::span{frame.records}.subspan(kFirst)) {
+                        const float kEaten = kEmitter.wear->at(record.through);
                         for (std::size_t axis = 0; axis < 3; ++axis) {
-                            goes.at(axis) += kEaten * kRecord.velocity.at(axis);
+                            goes.at(axis) += double{kEaten} * record.velocity.at(axis);
                         }
                         goes[3] += kEaten;
+                        record.color[3] *= kApart ? wornTo(kEaten) : 1;
                     }
+                }
+                if (!kSeen) {
+                    frame.records.resize(kFirst);
+                    continue;
                 }
                 const auto kMaterial = materials.find(kEmitter.material);
                 drawn.push_back(Placed{.distance = std::hypot(middle[0], middle[1], middle[2]),
@@ -616,7 +625,7 @@ void Particles::Playback::draw(Frame& frame,
                                                 .wear = wear}});
             }
         }
-        // One no one sees goes on as it did.
+        // While nothing is worn, it goes on as it did.
         if (goes[3] > 0) {
             kKept.player->goes = {goes[0] / goes[3], goes[1] / goes[3], goes[2] / goes[3]};
         }

@@ -652,6 +652,9 @@ RAWFRAME_TEST(AWornParticleTearsUntilItIsGone) {
     const auto kWhole = kSeen(0.5F);
     frame.particles.emitters[0].wear =
         particles::WearDraw{.wear = {.from = 0, .to = 1, .after = 0, .scale = 1}, .across = 4};
+    // Its noise is made for the first that asks.
+    static_cast<void>(
+        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
     const auto kWorn = kSeen(0.5F);
     const auto kGone = kSeen(1);
     std::printf("whole %d uneven %d, worn %d uneven %d, gone %d\n",
