@@ -212,7 +212,7 @@ RAWFRAME_TEST(ARoomIsLitByItsWindowAndNotThroughItsWalls) {
         pinned += kDigits[std::to_integer<std::size_t>(kByte) & 15];
     }
     std::printf("the room's bytes: %s\n", pinned.c_str());
-    RAWFRAME_EXPECT(pinned == "eaeb4420c16153523bec070c026a0d6dea2d5603aca9e22d1455464a5b4946d0");
+    RAWFRAME_EXPECT(pinned == "e470bbe2cef574edcb279983853c44cb8b04343a8c0b2193934e30178ea09862");
     const auto kRead = volumeFrom(bytes);
     RAWFRAME_EXPECT(kRead.has_value() && *kRead == kVolume);
     bytes.pop_back();
@@ -262,6 +262,28 @@ RAWFRAME_TEST(APartitionKeepsTheNextRoomsLightOut) {
         // wide: the lit places round it are only a little behind it.
         RAWFRAME_EXPECT(lit > 0.05F && back < lit * 0.01F && foot < lit * (kSheet ? 0.1F : 0.01F));
     }
+}
+
+RAWFRAME_TEST(WhatStandsOutsideARoomOfOneSheetGivesItNothing) {
+    // The room shut, its walls without thickness, in a box that reaches a
+    // meter past them, as a tunnel's box is square round its bore.
+    std::vector<Face> faces = room();
+    side(faces, {2, -1, -1}, {0, 0, 2}, {0, 2, 0});
+    const Volume kVolume = volumeOf(Tracer{faces}, {}, {3, 3, 3}, 1);
+    std::vector<Terms> terms;
+    for (const Seen& each : kVolume.seen) {
+        terms.push_back(litBy(each, [](const Vector3&) {
+            return Vector3{1, 1, 1};
+        }));
+    }
+    float most = 0;
+    for (int at = 0; at < 400; ++at) {
+        const Vector3 kPoint = {
+            (static_cast<float>(at % 20) - 9.5F) * 0.2F, -1.999F, (static_cast<float>(at / 20) - 9.5F) * 0.2F};
+        most = std::max(most, lightAt(kVolume, terms, kPoint, {0, 1, 0})[0]);
+    }
+    std::printf("of the light outside a shut room takes %.7f at most\n", static_cast<double>(most));
+    RAWFRAME_EXPECT(most < 1e-5F);
 }
 
 RAWFRAME_TEST(AVolumesDocumentSaysWhatStandsInIt) {

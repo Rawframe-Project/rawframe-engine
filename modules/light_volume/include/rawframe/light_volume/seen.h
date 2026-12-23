@@ -40,7 +40,8 @@ struct Seen {
     /// across the way's square in the low four bits, and along it in the high.
     std::array<std::uint8_t, kWays> from{};
     /// How far off the first thing each way is, on the whole, in 255ths of
-    /// the `farthest` it was asked with.
+    /// the `farthest` it was asked with; nought where it is the back of
+    /// something that has one, as a place outside a room sees the room's walls.
     std::array<std::uint8_t, kWays> distance{};
     /// Of all that the place sees, how much is the back of something that has
     /// one, in 255ths: a place inside a wall sees little else.

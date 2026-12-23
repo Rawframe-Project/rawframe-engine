@@ -934,7 +934,7 @@ float3 placedAt(Probe probe, float3 at, float3 normal, float3 toward)
         const float sees = float(seen) / 255.0 * farthest;
         const float3 shares = lerp(1.0 - between, between, up);
         const float past = clamp((length(toward) - sees) / max(0.25 * sees, 1e-3), 0.0, 1.0);
-        float share = max(shares.x * shares.y * shares.z, 1e-3) * max((1.0 - past) * (1.0 - past), 1e-4);
+        float share = max(shares.x * shares.y * shares.z, 1e-3) * max((1.0 - past) * (1.0 - past), 1e-7);
         const uint4 last = rooms[first + 3u];
         share *= unpackHalf2x16ToFloat(last.y).y;
         for (uint four = 0u; four < 4u; ++four)
@@ -959,7 +959,7 @@ float3 placedAt(Probe probe, float3 at, float3 normal, float3 toward)
                              float4(sums[4].zw, sums[5].x, 0.0),
                              float4(sums[5].yzw, 0.0),
                              float4(sums[6].xyz, 0.0)};
-    return irradianceOf(terms, toward) * (probe.within.w / max(whole, 1e-12));
+    return irradianceOf(terms, toward) * (probe.within.w / max(whole, 1e-20));
 }
 
 // The light the cluster `range`'s probes that hold `placed` show around a
