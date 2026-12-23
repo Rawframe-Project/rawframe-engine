@@ -1,9 +1,9 @@
 #pragma once
 
 // The stands a frame shows, as the shared pass chooses their plants
-// (cover_gpu): the views it chooses for, the camera's and the sun's
-// cascades', the meshes it draws, and each of its draws as a run of the
-// models' passes and of the shadow map's.
+// (cover_gpu): the views it chooses for, the camera's, the sun's cascades'
+// and the mirror's, the meshes it draws, and each of its draws as a run of
+// the models' passes, of the shadow map's, or of the mirror's.
 
 #include "meshes.h"
 #include "rawframe/cover_gpu/stands.h"
@@ -43,6 +43,11 @@ public:
     result::Status declare(const render_scene::SceneFrame& frame,
                            const std::map<std::uint64_t, const HeldMesh*>& usable,
                            Placed& placed);
+    /// The draws' runs that the frame's mirror shows, and those that cast into
+    /// its own shadow maps.
+    [[nodiscard]] const MirroredPlants& mirrored() const noexcept {
+        return mirrored_;
+    }
     /// Its passes added; what the models' passes read of it into `reads`.
     result::Status addPasses(render::Frame& open, std::vector<mrhiAccess>& reads);
     result::Status record();
@@ -67,6 +72,9 @@ private:
     cover_gpu::StandPlan plan_;
     /// What stands for a stand not yet all there.
     stand::Packed nothing_;
+    /// The mirror's place among the plan's views, past them for none.
+    std::uint32_t mirror_ = 0;
+    MirroredPlants mirrored_;
     std::uint64_t drawn_ = 0;
     bool waits_ = false;
 };

@@ -39,6 +39,26 @@ float4 down(Screen screen) : SV_Target0
     return float4(at(uv, 0.0, 0.0) * 0.125 + corners * 0.03125 + edges * 0.0625 + inner * 0.125, 1.0);
 }
 
+// A mirror's picture halved, its light and the share of it that is seen from
+// outside of it alike: the light is stored times that share. Four taps, each
+// between four texels.
+[shader("fragment")]
+float4 downSeen(Screen screen) : SV_Target0
+{
+    uint width;
+    uint height;
+    source.GetDimensions(width, height);
+    const float2 texel = 1.0 / float2(float(width), float(height));
+    float4 sum = float4(0.0);
+    for (int tap = 0; tap < 4; ++tap)
+    {
+        const float2 aside = float2(tap % 2 == 0 ? -1.0 : 1.0, tap < 2 ? -1.0 : 1.0);
+        const float4 light = source.SampleLevel(blended, screen.uv + aside * texel, 0.0);
+        sum += float4(bounded(light.rgb), light.a) * 0.25;
+    }
+    return sum;
+}
+
 // A three-by-three tent.
 [shader("fragment")]
 float4 up(Screen screen) : SV_Target0

@@ -233,6 +233,15 @@ struct PostProcess {
     float weight = 0;
 };
 
+/// `rawframe.model.Mirror` as C++ reads it.
+struct Mirror {
+    float resolution = 0;
+    float reach = 0;
+    float smallest = 0;
+    std::uint32_t withoutLayer = 0;
+    float waves = 0;
+};
+
 /// `rawframe.model.ReflectionProbe` as C++ reads it.
 struct ReflectionProbe {
     float halfX = 0;

@@ -200,6 +200,8 @@ struct ModelInstance {
     world::EntityHandle entity;
     /// Which of the game's model components it is, by its place.
     std::uint32_t component = 0;
+    /// Its entity's layer, where a mirror leaves one out; else nought.
+    std::uint32_t layer = 0;
     Model model;
     std::array<double, 3> position{};
     /// Drawn where its entity is placed, not at its pose.
@@ -416,6 +418,13 @@ struct LightInstance {
     SpotLight light;
     std::array<double, 3> position{};
     std::array<float, 4> rotation{0, 0, 0, 1};
+};
+
+/// A mirror as the extract stage copies it out of the World: its surface is
+/// its entity's model.
+struct MirrorInstance {
+    world::EntityHandle entity;
+    Mirror mirror;
 };
 
 /// A reflection probe as the extract stage copies it out of the World,
@@ -806,6 +815,30 @@ struct SceneGround {
 
     friend bool operator==(const SceneGround&, const SceneGround&) = default;
 };
+struct SceneFrame;
+
+/// A flat surface the view shows the scene in: a place relative to the eye
+/// is before it where its product with `normal` and `offset` add to more
+/// than nought. `frame` is the scene as it is seen in it, from as far behind
+/// the surface as the eye is before it, right and left exchanged, nothing
+/// behind the surface drawn; it is the scene's own until the next is queued.
+struct SceneMirror {
+    std::array<float, 3> normal{0, 1, 0};
+    float offset = 0;
+    /// The mirror's picture's sides over the view's, above nought to one.
+    float resolution = 1;
+    /// The part of the picture the surface shows, and what its bent ways
+    /// reach beside it: left, bottom, right, and top, each side from minus
+    /// one to one. Only what is in it is among `frame`'s draws.
+    std::array<float, 4> window{-1, -1, 1, 1};
+    /// How far off its plane its material moves the surface, in meters.
+    float waves = 0;
+    /// Its sun's shadows are its own where it has any, and the view's
+    /// otherwise.
+    const SceneFrame* frame = nullptr;
+
+    friend bool operator==(const SceneMirror&, const SceneMirror&) = default;
+};
 
 /// A cover a frame shows on every ground it has the layers of
 /// (`SceneFrame::grounds`): its document, the lines it keeps clear of, the
@@ -943,6 +976,12 @@ struct SceneFrame {
     std::vector<SceneStand> stands;
     std::size_t unknownStands = 0;
     std::size_t standsOverLimit = 0;
+    /// The surface that mirrors the scene this frame, if any is in view;
+    /// how many more are, which mirror nothing; and those whose model is
+    /// not flat.
+    std::optional<SceneMirror> mirror;
+    std::size_t mirrorsLeftOut = 0;
+    std::size_t mirrorsBent = 0;
     /// Drawing nothing: mesh nought, alpha nought, or a scale of nought.
     std::size_t hidden = 0;
     /// A value not finite.
@@ -985,7 +1024,8 @@ struct SceneFrame {
 void withoutProbes(SceneFrame& frame) noexcept;
 
 /// The frame as a reflection probe's picture holds it: no probe's old
-/// picture in it, nothing that needs the frames before, the sky at the share
+/// picture in it, no mirror, whose frame is the scene's until it queues the
+/// next, nothing that needs the frames before, the sky at the share
 /// the surfaces reflect of it, and no sun's disc or glow, whose reflection
 /// is each surface's highlight.
 void asReflected(SceneFrame& frame) noexcept;
@@ -1116,6 +1156,7 @@ struct SceneSettings {
     std::optional<schema::ComponentTypeId> fog;
     /// The game's wind component, if it declares one.
     std::optional<schema::ComponentTypeId> wind;
+    std::optional<schema::ComponentTypeId> mirror;
     /// The game's point and spot light components.
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;
@@ -1311,6 +1352,7 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> sunShadows;
     std::optional<schema::ComponentTypeId> fog;
     std::optional<schema::ComponentTypeId> wind;
+    std::optional<schema::ComponentTypeId> mirror;
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;
     std::vector<schema::ComponentTypeId> probes;

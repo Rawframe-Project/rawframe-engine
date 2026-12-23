@@ -166,7 +166,7 @@ mrhiAccess depthOf(mrhiResourceId resource) noexcept {
 
 } // namespace
 
-ShadowPasses::ShadowPasses(mrhiDevice* native) noexcept : native_(native) {
+ShadowPasses::ShadowPasses(mrhiDevice* native, bool lights) noexcept : native_(native), lights_(lights) {
 }
 
 result::Status
@@ -198,6 +198,9 @@ ShadowPasses::declare(const render_scene::SceneFrame& frame, const FrameBlock& b
             return failed("a cascade's view could not be declared", kOutcome);
         }
         writes.push_back(wholeOf(cascades_[at], mrhi_accessCopyDestination));
+    }
+    if (!lights_) {
+        return {};
     }
     // The punctual lights' atlas: their squares, or a texel nothing reads
     // the depth of when there are none; each square's view.
@@ -264,10 +267,13 @@ result::Status ShadowPasses::addPasses(const std::vector<mrhiAccess>& reads) {
                                          .clearStencil = 0,
                                          .readOnly = false};
     if (timer_ != nullptr) {
-        timer_->time(sunDef, "sun shadows");
+        timer_->time(sunDef, sunName_);
     }
     if (const mrhiResult kAdded = mrhiAddPass(native_, &sunDef, &sunPass_); kAdded != mrhi_success) {
         return failed("the shadow pass could not be added", kAdded);
+    }
+    if (!lights_) {
+        return {};
     }
     std::vector<mrhiAccess> slotReads = reads;
     for (const mrhiResourceId kView : slotViews_) {
@@ -293,6 +299,9 @@ result::Status ShadowPasses::write(mrhiPassId upload) {
             kOutcome != mrhi_success) {
             return failed("a cascade's view could not be written", kOutcome);
         }
+    }
+    if (!lights_) {
+        return {};
     }
     if (const mrhiResult kOutcome =
             mrhiPass_WriteBuffer(native_, upload, slotsResource_, 0, slots_.data(), squareBytes());
@@ -325,6 +334,9 @@ result::Status ShadowPasses::record(const Casting& with, const Placed& placed) {
                            .casters = &placed.cascadeRuns[at]});
     }
     RAWFRAME_TRY(cast(with, sunPass_, squares));
+    if (!lights_) {
+        return {};
+    }
     squares.clear();
     for (std::size_t at = 0; at < slotViews_.size(); ++at) {
         squares.push_back({.view = slotViews_[at], .viewport = slotViewports_[at], .casters = &placed.slotRuns[at]});
@@ -333,8 +345,10 @@ result::Status ShadowPasses::record(const Casting& with, const Placed& placed) {
 }
 
 void ShadowPasses::readBy(std::vector<mrhiAccess>& reads) const {
-    reads.push_back(wholeOf(slotsResource_, mrhi_accessStorageRead));
-    reads.push_back(depthOf(lightMap_));
+    if (lights_) {
+        reads.push_back(wholeOf(slotsResource_, mrhi_accessStorageRead));
+        reads.push_back(depthOf(lightMap_));
+    }
     reads.push_back(depthOf(sunMap_));
 }
 

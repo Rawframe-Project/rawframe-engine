@@ -78,12 +78,20 @@ public:
     /// Its probes' blocks in the frame's order, to be told what lights their
     /// rooms by place.
     [[nodiscard]] std::span<ProbeBlock> rooms() noexcept;
+    /// How many blocks lie before those of the probes its mirror shows, which
+    /// follow the frame's own in the same buffer.
+    [[nodiscard]] std::size_t mirrored() const noexcept;
+    /// Gives the mirror's probes the light by place of `frame`'s own rooms
+    /// that are the same: it is made once and read by both. A room the mirror
+    /// alone shows is lit as without its volume.
+    void shareRooms(const render_scene::SceneFrame& frame) noexcept;
     /// The blocks' buffer declared, with `behind` more bytes after them for
     /// the places' light, and what the upload pass writes added to `writes`.
     result::Status declareBlocks(std::uint64_t behind, std::vector<mrhiAccess>& writes);
 
-    /// The atlas joined to the open frame, none for a frame without
-    /// probes; its probes' blocks, and how many it draws.
+    /// The atlas joined to the open frame, none where no probe of the frame
+    /// or of its mirror has a cube in it; its probes' blocks, and how many of
+    /// the frame's have one.
     [[nodiscard]] mrhiResourceId atlas() const noexcept;
     [[nodiscard]] mrhiResourceId blocks() const noexcept;
     [[nodiscard]] std::uint64_t blockBytes() const noexcept;
@@ -122,6 +130,10 @@ private:
         std::array<mrhiPassId, std::size_t{6} * kLevels> passes{};
     };
 
+    /// The probes of `frame`, the declared one or the one its mirror shows,
+    /// as the lit shader reads them, never none: each with the cube its
+    /// picture has this frame.
+    [[nodiscard]] std::vector<ProbeBlock> blocksOf(const render_scene::SceneFrame& frame) const;
     /// The pictures of the probes nearest the eye, as many as there are cubes.
     [[nodiscard]] std::vector<std::uint64_t> nearest(const render_scene::SceneFrame& frame) const;
 
@@ -131,10 +143,16 @@ private:
     std::array<Cube, kCubes> cubes_{};
     std::map<std::uint64_t, std::array<std::array<float, 4>, 9>> learned_;
     std::vector<Fill> fills_;
+    /// The frame's own, then those of the probes its mirror shows.
     std::vector<ProbeBlock> blocks_;
+    std::size_t own_ = 0;
+    /// Whether one of them has a cube.
+    bool read_ = false;
     mrhiResourceId blocksResource_{};
     std::uint64_t behind_ = 0;
     std::size_t drawn_ = 0;
+    /// Whether the open frame may take cubes from the atlas.
+    bool joined_ = false;
     std::uint64_t frame_ = 0;
 };
 

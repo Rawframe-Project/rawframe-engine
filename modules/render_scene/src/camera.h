@@ -33,5 +33,8 @@ namespace rawframe::render_scene {
 /// Whether the camera's orientation, if it has one, is a quaternion of
 /// finite parts and about unit length.
 [[nodiscard]] bool orientationSound(const SceneCamera& camera) noexcept;
+/// Whether the camera sees anything: its place, aim and lens finite, the
+/// lens open and its near plane before it.
+[[nodiscard]] bool seesOf(const SceneCamera& camera) noexcept;
 
 } // namespace rawframe::render_scene

@@ -55,7 +55,7 @@ struct FrameBlock {
     /// moves the noise that shares the pixels out between two levels of a
     /// plant, a share of its whole range; then one where its screen-space
     /// reflections are, where its contact shadows are, and where it draws
-    /// decals.
+    /// decals, with how many probes lie before its own in their buffer.
     std::array<float, 4> occlusion{};
     std::array<float, 4> reflections{};
     std::array<float, 4> contact{};
@@ -77,6 +77,9 @@ struct FrameBlock {
     /// How an editor's preview draws: nought lit, one unlit, two
     /// normals.
     std::array<float, 4> mode{};
+    /// In a mirror's picture, the plane of its surface from the mirror's eye:
+    /// its normal, and how far before the eye it is, nought in any other.
+    std::array<float, 4> mirror{};
     /// What reaches every surface besides from straight up and from straight
     /// down.
     std::array<float, 4> above{};
@@ -84,7 +87,7 @@ struct FrameBlock {
     /// The air between the eye and everything it sees.
     render::AirBlock air{};
 };
-static_assert(sizeof(FrameBlock) == 3680, "the scene's shaders read the frame as 3680 bytes");
+static_assert(sizeof(FrameBlock) == 3696, "the scene's shaders read the frame as 3696 bytes");
 
 /// A shadow square's view as the shadow's shaders read it (std140): the
 /// cascade's or the light's view and projection, then the frame's eye and

@@ -14,6 +14,7 @@
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace rawframe::render_scene_gpu {
@@ -49,7 +50,8 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
 /// passes drawing their casters.
 class ShadowPasses {
 public:
-    explicit ShadowPasses(mrhiDevice* native) noexcept;
+    /// The sun's map alone where not `lights`.
+    explicit ShadowPasses(mrhiDevice* native, bool lights = true) noexcept;
 
     /// The maps, views, and squares declared for `frame`, its cascades'
     /// views those `block` holds, with its eye and time; what the upload
@@ -76,14 +78,17 @@ public:
     [[nodiscard]] mrhiResourceId squares() const noexcept;
     [[nodiscard]] std::uint64_t squareBytes() const noexcept;
 
-    /// What times its passes on the GPU.
-    void timeBy(const PassTimer& timer) noexcept {
+    /// What times its passes on the GPU, the sun's as `sun`.
+    void timeBy(const PassTimer& timer, std::string_view sun = "sun shadows") noexcept {
         timer_ = &timer;
+        sunName_ = sun;
     }
 
 private:
     const PassTimer* timer_ = nullptr;
+    std::string_view sunName_;
     mrhiDevice* native_ = nullptr;
+    bool lights_ = true;
     /// The sun's map, its cascades' views and their blocks, a square's
     /// side, and its pass.
     mrhiResourceId sunMap_{};

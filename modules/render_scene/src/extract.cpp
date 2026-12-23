@@ -140,16 +140,32 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
             held = kHeld;
         }
     }
+    state.mirrors.clear();
+    if (state.mirror.has_value()) {
+        state.mirror->forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+            for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                MirrorInstance instance{.entity = chunk.entities[row]};
+                std::memcpy(&instance.mirror, chunk.columns[0] + (row * sizeof(Mirror)), sizeof(Mirror));
+                state.mirrors.push_back(instance);
+            }
+        });
+        std::ranges::sort(state.mirrors, {}, &MirrorInstance::entity);
+    }
+    // A model's layer is read where a mirror leaves one out.
+    const bool kLayered = state.layer.has_value() && std::ranges::any_of(state.mirrors, [](const MirrorInstance& each) {
+                              return each.mirror.withoutLayer != 0;
+                          });
     for (std::size_t component = 0; component < state.models.size(); ++component) {
         state.models[component].forEachChunk(world, [&](const world::ColumnChunk& chunk) {
             for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
                 ModelInstance instance{.entity = chunk.entities[row],
                                        .component = static_cast<std::uint32_t>(component)};
-                // Left out where an editor's preview hides its layer.
-                if (!state.hiddenLayers.empty() && state.layer.has_value()) {
-                    if (const auto* layer =
-                            static_cast<const world::Layer*>(world.getErased(instance.entity, *state.layer));
-                        layer != nullptr && std::ranges::contains(state.hiddenLayers, layer->layer)) {
+                if (kLayered || (!state.hiddenLayers.empty() && state.layer.has_value())) {
+                    const auto* layer =
+                        static_cast<const world::Layer*>(world.getErased(instance.entity, *state.layer));
+                    instance.layer = layer != nullptr ? layer->layer : 0;
+                    // Left out where an editor's preview hides its layer.
+                    if (layer != nullptr && std::ranges::contains(state.hiddenLayers, layer->layer)) {
                         ++state.modelsHidden;
                         continue;
                     }

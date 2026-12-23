@@ -91,6 +91,7 @@ Pipelines::~Pipelines() {
                          &grade,
                          &bloomFirst,
                          &bloomDown,
+                         &mirrorDown,
                          &bloomUp,
                          &overlay,
                          &overlaid,
@@ -98,6 +99,8 @@ Pipelines::~Pipelines() {
                          &multisampled.cutout,
                          &multisampled.surfaces,
                          &multisampled.cutSurfaces,
+                         &multisampled.bentSurfaces,
+                         &multisampled.cutBentSurfaces,
                          &multisampled.lit,
                          &multisampled.maskedLit,
                          &multisampled.glass,
@@ -371,6 +374,7 @@ result::Status Pipelines::make() {
     mrhiSamplerDef blendingDef = mrhiDefaultSamplerDef();
     blendingDef.magFilter = mrhi_filterLinear;
     blendingDef.minFilter = mrhi_filterLinear;
+    blendingDef.mipFilter = mrhi_filterLinear;
     blendingDef.addressU = mrhi_addressClampToEdge;
     blendingDef.addressV = mrhi_addressClampToEdge;
     blendingDef.addressW = mrhi_addressClampToEdge;
@@ -443,6 +447,18 @@ result::Status Pipelines::askFor(Effect effect) {
         const auto [kSurfacesDef, kCutSurfacesDef] = surfacing(prepass_);
         RAWFRAME_TRY(ask(kSurfacesDef, surfaces));
         return ask(kCutSurfacesDef, cutSurfaces);
+    }
+    case Effect::MultisampledMirror: {
+        const auto [kSurfacesDef, kCutSurfacesDef] = surfacing(prepass_);
+        for (const auto& [kDef, kAsked] :
+             {std::pair{bentOf(kSurfacesDef, "rawframe.scene.depth.surfaces.bent"), &multisampled.bentSurfaces},
+              std::pair{bentOf(kCutSurfacesDef, "rawframe.scene.depth.surfaces.bent.masked"),
+                        &multisampled.cutBentSurfaces}}) {
+            mrhiGraphicsPipelineDef sampled = kDef;
+            sampled.sampleCount = samples;
+            RAWFRAME_TRY(ask(sampled, *kAsked));
+        }
+        return {};
     }
     case Effect::Multisampled: {
         // The models' passes taking `samples` a pixel: every
@@ -591,6 +607,7 @@ result::Status Pipelines::askFor(Effect effect) {
         for (const auto& [kEntry, kLabel, kAsked] :
              {std::tuple{std::string_view{"first"}, std::string_view{"rawframe.scene.bloom.first"}, &bloomFirst},
               std::tuple{std::string_view{"down"}, std::string_view{"rawframe.scene.bloom.down"}, &bloomDown},
+              std::tuple{std::string_view{"downSeen"}, std::string_view{"rawframe.scene.mirror.down"}, &mirrorDown},
               std::tuple{std::string_view{"up"}, std::string_view{"rawframe.scene.bloom.up"}, &bloomUp}}) {
             mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
             def.label = kLabel.data();
@@ -828,7 +845,7 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
     case Effect::DepthOfField:
         return answered({&focusPrefilter, &focusBokeh, &focusCombine});
     case Effect::Bloom:
-        return answered({&bloomFirst, &bloomDown, &bloomUp});
+        return answered({&bloomFirst, &bloomDown, &mirrorDown, &bloomUp});
     case Effect::Fxaa:
         return answered({&fxaa});
     case Effect::Overlay:
@@ -847,6 +864,8 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
         return answered({&probeFill});
     case Effect::Skies:
         return answered({&skyBlend});
+    case Effect::MultisampledMirror:
+        return answered({&multisampled.bentSurfaces, &multisampled.cutBentSurfaces});
     case Effect::Multisampled: {
         Multisampled& sampled = multisampled;
         return answered({&sampled.depth,

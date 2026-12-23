@@ -15,9 +15,39 @@ constexpr std::uint64_t kTemporalFrames = 32;
 /// quarter of a second each, as the metering steps.
 constexpr double kMeteringSeconds = 3;
 
+/// Whether `last` is `frame` but for what changes with time alone, which it
+/// takes from it; `held`, for what an edited World's time plays too.
+bool same(SceneFrame& last, const SceneFrame& frame, bool held) {
+    last.time = frame.time;
+    last.temporal.jitter = frame.temporal.jitter;
+    last.temporal.history = frame.temporal.history;
+    last.metering.elapsed = frame.metering.elapsed;
+    last.metering.snap = frame.metering.snap;
+    // An edited World's wind is its document's, but for how far it has
+    // carried its gusts; elsewhere nothing drawn here reads any of it.
+    if (held) {
+        for (std::size_t at = 0; at < frame.wind.size(); ++at) {
+            last.wind.at(at).drift = frame.wind.at(at).drift;
+        }
+    } else {
+        last.wind = frame.wind;
+    }
+    // An edited World's emitters and skinned poses are time's too: they
+    // play on the client while the documents stand.
+    if (held) {
+        last.particles = frame.particles;
+        last.palette = frame.palette;
+    }
+    return last == frame;
+}
+
 } // namespace
 
 bool movesWithTime(const SceneFrame& frame) noexcept {
+    // What only a mirror shows moves the picture as well.
+    if (frame.mirror.has_value() && movesWithTime(*frame.mirror->frame)) {
+        return true;
+    }
     // A trail's or a beam's points are the frame's own, compared as the
     // rest is; an emitter's particles move every frame.
     if (!frame.particles.emitters.empty() || !frame.postProcesses.empty()) {
@@ -48,43 +78,24 @@ bool Stillness::still(const SceneFrame& frame, bool whole) {
     // frame is large, and this one is made every time.
     if (!timeHeld_ && movesWithTime(frame)) {
         last_.reset();
+        shown_.reset();
         stood_ = 0;
         stoodSeconds_ = 0;
         return false;
     }
-    bool same = false;
-    if (last_.has_value()) {
-        // What changes with time alone is taken as the frame's, so the rest
-        // is what decides.
-        last_->time = frame.time;
-        // An edited World's wind is its document's, but for how far it has
-        // carried its gusts; elsewhere nothing drawn here reads any of it.
-        if (timeHeld_) {
-            for (std::size_t at = 0; at < frame.wind.size(); ++at) {
-                last_->wind.at(at).drift = frame.wind.at(at).drift;
-            }
-        } else {
-            last_->wind = frame.wind;
-        }
-        last_->temporal.jitter = frame.temporal.jitter;
-        last_->temporal.history = frame.temporal.history;
-        last_->metering.elapsed = frame.metering.elapsed;
-        last_->metering.snap = frame.metering.snap;
-        // An edited World's emitters and skinned poses are time's too: they
-        // play on the client while the documents stand.
-        if (timeHeld_) {
-            last_->particles = frame.particles;
-            last_->palette = frame.palette;
-        }
-        same = *last_ == frame;
-    }
-    if (same && whole) {
+    // The mirror's frame is the scene's own and queued over, so it is kept
+    // and compared beside the view's.
+    const bool kStands =
+        last_.has_value() && same(*last_, frame, timeHeld_) &&
+        (!frame.mirror.has_value() || (shown_.has_value() && same(*shown_, *frame.mirror->frame, timeHeld_)));
+    if (kStands && whole) {
         ++stood_;
         stoodSeconds_ += frame.metering.elapsed;
     } else {
         stood_ = 0;
         stoodSeconds_ = 0;
         last_ = frame;
+        shown_ = frame.mirror.has_value() ? std::optional{*frame.mirror->frame} : std::nullopt;
     }
     // An edited World's exposure is time's too, and one that takes no step
     // (a render texture's view) adapts to nothing it waits for.

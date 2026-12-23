@@ -17,6 +17,7 @@ result::Result<Stood> Stood::create(render::Device& device) {
 
 void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants) {
     plan_ = {};
+    mirrored_ = {};
     drawn_ = 0;
     waits_ = false;
     std::vector<cover_gpu::StandAt> stands;
@@ -30,14 +31,26 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
     }
     // The camera first: what a full frame leaves out is a shadow's.
     // A view in parallel shows nothing larger for being nearer.
-    constexpr float kHalfOfSixty = 0.57735F;
-    const bool kDeep = frame.projection[15] == 0;
-    std::vector<cover_gpu::StandView> views = {
-        {.view = coverViewOf(frame), .larger = kDeep ? std::abs(frame.projection[5]) * kHalfOfSixty : 1}};
-    for (std::size_t at = 0; at < std::min(frame.shadows.count, frame.shadows.cascades.size()); ++at) {
-        // Behind the sun's square nothing it holds is shaded; before it,
-        // toward the sun, all of it may be.
-        views.push_back({.view = viewThrough(frame.shadows.cascades[at].viewProjection, frame.eye, 2), .shadow = true});
+    const auto kLarger = [](const render_scene::SceneFrame& shown) {
+        constexpr float kHalfOfSixty = 0.57735F;
+        return shown.projection[15] == 0 ? std::abs(shown.projection[5]) * kHalfOfSixty : 1;
+    };
+    std::vector<cover_gpu::StandView> views = {{.view = coverViewOf(frame), .larger = kLarger(frame)}};
+    const auto kCast = [&views](const render_scene::SceneFrame& shown) {
+        for (std::size_t at = 0; at < std::min(shown.shadows.count, shown.shadows.cascades.size()); ++at) {
+            // Behind the sun's square nothing it holds is shaded; before it,
+            // toward the sun, all of it may be.
+            views.push_back(
+                {.view = viewThrough(shown.shadows.cascades[at].viewProjection, shown.eye, 2), .shadow = true});
+        }
+    };
+    kCast(frame);
+    // The mirror and its own shadows last, each plant as detailed as it is large in its picture.
+    mirror_ = static_cast<std::uint32_t>(views.size());
+    if (frame.mirror.has_value()) {
+        const render_scene::SceneFrame& kShown = *frame.mirror->frame;
+        views.push_back({.view = coverViewOf(kShown), .larger = kLarger(kShown) * frame.mirror->resolution});
+        kCast(kShown);
     }
     plan_ = cover_gpu::standsPlanned(
         stands,
@@ -98,10 +111,16 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
             kMaterial < frame.programs.size() ? frame.programs[kMaterial].get() : nullptr;
         // A solid caster's textures matter only where its material moves
         // its vertices by them.
-        const bool kRead = kRange.view == 0 || kMasked || (kProgram != nullptr && kProgram->moves);
-        Runs& into = kRange.view == 0 ? (kMasked ? placed.maskedRuns : placed.runs)
-                                      : (kMasked ? placed.cascadeRuns.at(kRange.view - 1).masked
-                                                 : placed.cascadeRuns.at(kRange.view - 1).solid);
+        const bool kLit = kRange.view == 0 || kRange.view == mirror_;
+        const bool kRead = kLit || kMasked || (kProgram != nullptr && kProgram->moves);
+        Casters* casters = nullptr;
+        if (kRange.view >= mirror_) {
+            casters = kRange.view == mirror_ ? &mirrored_.seen : &mirrored_.cascades.at(kRange.view - mirror_ - 1);
+        } else if (kRange.view > 0) {
+            casters = &placed.cascadeRuns.at(kRange.view - 1);
+        }
+        Runs& into = casters != nullptr ? (kMasked ? casters->masked : casters->solid)
+                                        : (kMasked ? placed.maskedRuns : placed.runs);
         into.push_back(
             {.mesh = usable.at(kRange.mesh),
              .firstIndex = indices[at].first,

@@ -193,6 +193,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
                                      bool made,
                                      const FrameBlock& view,
                                      std::span<ProbeBlock> blocks,
+                                     std::uint64_t before,
                                      std::vector<mrhiAccess>& writes) {
     rooms_.clear();
     placings_.clear();
@@ -221,7 +222,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
     for (const render_scene::SceneProbe& kProbe : frame.probes) {
         axes.push_back(render_scene::axesOf(kProbe));
     }
-    std::uint64_t first = blocks.size() * sizeof(ProbeBlock) / 16;
+    std::uint64_t first = before / 16;
     std::size_t places = 0;
     for (const std::size_t kAt : asked) {
         const render_scene::SceneProbe& kProbe = frame.probes[kAt];

@@ -118,6 +118,8 @@ struct RendererStatistics {
     std::uint64_t framesOccluded = 0;
     std::uint64_t framesBloomed = 0;
     std::uint64_t framesReflected = 0;
+    /// Frames with a mirror.
+    std::uint64_t framesMirrored = 0;
     std::uint64_t framesMotionBlurred = 0;
     std::uint64_t framesFocused = 0;
     std::uint64_t framesContactShadowed = 0;

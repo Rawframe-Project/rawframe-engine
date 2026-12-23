@@ -1,0 +1,109 @@
+#include "view_buffers.h"
+
+#include "rawframe/render_scene_gpu/errors.h"
+#include "tables.h"
+
+#include <algorithm>
+#include <maul-rhi/encoder.h>
+#include <maul-rhi/resources.h>
+#include <tuple>
+#include <utility>
+
+namespace rawframe::render_scene_gpu {
+
+namespace {
+
+mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
+    return mrhiAccess{
+        .resource = resource,
+        .kind = kind,
+        .range = {.baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = 1, .aspect = {}}};
+}
+
+} // namespace
+
+void ViewBuffers::take(const render_scene::SceneFrame& frame,
+                       const std::map<std::uint64_t, const HeldMesh*>& usable,
+                       std::uint32_t width,
+                       std::uint32_t height,
+                       std::uint64_t& modelsLeftOut) {
+    placed = placeDraws(frame, usable, modelsLeftOut);
+    block = blockOf(frame, width, height);
+    lights = lightsOf(frame);
+    // The clusters, where the lights or the decals are clustered.
+    const bool kClustered = block.clusterDepth[1] > 0;
+    ranges = kClustered ? frame.clusters.ranges : std::vector<std::uint32_t>{0, 0, 0, 0};
+    indices = kClustered && !frame.clusters.indices.empty() ? frame.clusters.indices : std::vector<std::uint32_t>{0};
+    materials = frame.materials.empty() ? std::vector{render_scene::noMaterial()} : frame.materials;
+}
+
+result::Status ViewBuffers::declare(mrhiDevice* native, std::vector<mrhiAccess>& writes) {
+    instances = {};
+    for (const auto& [kBytes, kMade] :
+         {std::pair{placed.instances.size() * sizeof(float), &instances},
+          std::pair{sizeof(FrameBlock), &blockResource},
+          std::pair{sizeof(SkyBlock), &skyResource},
+          std::pair{lights.size() * sizeof(LightBlock), &lightsResource},
+          std::pair{ranges.size() * sizeof(std::uint32_t), &rangesResource},
+          std::pair{indices.size() * sizeof(std::uint32_t), &indicesResource},
+          std::pair{materials.size() * sizeof(render_scene::MaterialBlob), &materialsResource}}) {
+        if (kBytes == 0) {
+            continue;
+        }
+        mrhiBufferDef def = mrhiDefaultBufferDef();
+        def.size = kBytes;
+        if (const mrhiResult kOutcome = mrhiDeclareBuffer(native, &def, kMade); kOutcome != mrhi_success) {
+            return failed("a view's placements and light could not be declared", kOutcome);
+        }
+        writes.push_back(wholeOf(*kMade, mrhi_accessCopyDestination));
+    }
+    return {};
+}
+
+result::Status ViewBuffers::write(mrhiDevice* native, mrhiPassId upload) const {
+    for (const auto& [kInto, kFrom, kBytes] :
+         {std::tuple{
+              instances, static_cast<const void*>(placed.instances.data()), placed.instances.size() * sizeof(float)},
+          std::tuple{blockResource, static_cast<const void*>(&block), sizeof(FrameBlock)},
+          std::tuple{skyResource, static_cast<const void*>(&sky), sizeof(SkyBlock)},
+          std::tuple{lightsResource, static_cast<const void*>(lights.data()), lights.size() * sizeof(LightBlock)},
+          std::tuple{rangesResource, static_cast<const void*>(ranges.data()), ranges.size() * sizeof(std::uint32_t)},
+          std::tuple{indicesResource, static_cast<const void*>(indices.data()), indices.size() * sizeof(std::uint32_t)},
+          std::tuple{materialsResource,
+                     static_cast<const void*>(materials.data()),
+                     materials.size() * sizeof(render_scene::MaterialBlob)}}) {
+        if (kInto.index1 == 0) {
+            continue;
+        }
+        if (const mrhiResult kOutcome = mrhiPass_WriteBuffer(native, upload, kInto, 0, kFrom, kBytes);
+            kOutcome != mrhi_success) {
+            return failed("a view's placements and light could not be written", kOutcome);
+        }
+    }
+    return {};
+}
+
+void ViewBuffers::drawnBy(std::vector<mrhiAccess>& reads) const {
+    if (instances.index1 != 0) {
+        reads.push_back(wholeOf(instances, mrhi_accessVertex));
+    }
+    reads.push_back(wholeOf(materialsResource, mrhi_accessStorageRead));
+}
+
+void ViewBuffers::litBy(std::vector<mrhiAccess>& reads) const {
+    reads.push_back(wholeOf(blockResource, mrhi_accessUniform));
+    reads.push_back(wholeOf(skyResource, mrhi_accessUniform));
+    for (const mrhiResourceId kLights : {lightsResource, rangesResource, indicesResource}) {
+        reads.push_back(wholeOf(kLights, mrhi_accessStorageRead));
+    }
+}
+
+void ViewBuffers::bind(std::array<mrhiBinding, kTableSlots>& table) const noexcept {
+    table[0] = bufferAt(0, blockResource, sizeof(FrameBlock));
+    table[3] = bufferAt(3, lightsResource, lights.size() * sizeof(LightBlock));
+    table[4] = bufferAt(4, rangesResource, ranges.size() * sizeof(std::uint32_t));
+    table[5] = bufferAt(5, indicesResource, indices.size() * sizeof(std::uint32_t));
+    table[9] = bufferAt(9, materialsResource, materials.size() * sizeof(render_scene::MaterialBlob));
+}
+
+} // namespace rawframe::render_scene_gpu

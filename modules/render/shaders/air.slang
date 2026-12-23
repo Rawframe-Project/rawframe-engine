@@ -80,23 +80,42 @@ float2 thickness(float2 power)
     return exp(min(power, float2(kThickest)));
 }
 
-// How much of the light from `placed`, relative to the eye, arrives.
-public float airPasses(Air air, float3 placed)
+// How much of the light from `placed`, relative to `start`, arrives there:
+// the part of a way from the eye that goes on past `start`, itself relative to
+// the eye, as one bent there by a mirror does. One not `bent` starts at the
+// eye, whatever `start` says, and costs nothing for it.
+float airPassesFrom<let bent : bool>(Air air, float3 start, float3 placed)
 {
     // Up through a layer the extinction runs as a power of e, and below the
     // power it stops at it is even: its mean over the way is both parts'
     // sum over the powers' difference, or, nearly level, the mean of the
     // ends'.
-    const float2 from = powers(air, air.eye.x);
-    const float2 to = powers(air, air.eye.x + placed.y);
+    float height = air.eye.x;
+    if (bent)
+    {
+        height += start.y;
+    }
+    const float2 from = powers(air, height);
+    const float2 to = powers(air, height + placed.y);
     const float2 here = thickness(from);
     const float2 there = thickness(to);
     const float2 rises = placed.y * air.layers.zw;
     const float2 even = (max(from, float2(kThickest)) - max(to, float2(kThickest))) * exp(kThickest);
     const bool2 level = abs(rises) < float2(1e-2);
     const float2 mean = select(level, 0.5 * (here + there), (here - there + even) / select(level, float2(1.0), rises));
-    return exp(-dot(air.layers.xy, clamp(mean, float2(0.0), float2(exp(kThickest)))) *
-               max(length(placed) - air.toSun.w, 0.0));
+    float far = max(length(placed) - air.toSun.w, 0.0);
+    if (bent)
+    {
+        const float gone = length(start);
+        far = max(gone + length(placed) - air.toSun.w, 0.0) - max(gone - air.toSun.w, 0.0);
+    }
+    return exp(-dot(air.layers.xy, clamp(mean, float2(0.0), float2(exp(kThickest)))) * far);
+}
+
+// How much of the light from `placed`, relative to the eye, arrives.
+public float airPasses(Air air, float3 placed)
+{
+    return airPassesFrom<false>(air, float3(0.0), placed);
 }
 
 // How much of the light from endlessly far along `toward` arrives: none
@@ -130,8 +149,9 @@ float3 airLight(Air air, float3 toward)
 
 // The light the air adds along `toward` as far as `far` meters, past which
 // `passes` arrives: a room's own where the way goes through one, and the open
-// air's elsewhere. Where rooms share a stretch, the first has it.
-float3 airAdded(Air air, float3 toward, float far, float passes)
+// air's elsewhere. Where rooms share a stretch, the first has it. A `bent` way
+// is from `start`, relative to the eye.
+float3 airAdded<let bent : bool>(Air air, float3 start, float3 toward, float far, float passes)
 {
     const float3 open = airLight(air, toward);
     const uint rooms = min(uint(air.eye.y), kMostRooms);
@@ -148,14 +168,20 @@ float3 airAdded(Air air, float3 toward, float far, float passes)
         // Most ways pass most rooms by: past the ball round one, no more of it
         // is looked at.
         const float4 ball = air.balls[each];
-        const float3 past = ball.xyz - toward * clamp(dot(ball.xyz, toward), 0.0, far);
+        float3 middle = ball.xyz;
+        float3 eye = air.rooms[each].eye.xyz;
+        if (bent)
+        {
+            middle -= start;
+            eye += unturned(air.rooms[each].turn, start);
+        }
+        const float3 past = middle - toward * clamp(dot(middle, toward), 0.0, far);
         if (dot(past, past) > ball.w)
         {
             continue;
         }
         const float3 way = unturned(air.rooms[each].turn, toward);
         const float3 along = select(abs(way) < float3(1e-6), float3(1e-6), way);
-        const float3 eye = air.rooms[each].eye.xyz;
         const float3 half = air.rooms[each].extent.xyz;
         const float3 one = (-half - eye) / along;
         const float3 other = (half - eye) / along;
@@ -225,7 +251,7 @@ float3 airAdded(Air air, float3 toward, float far, float passes)
                 holds = at;
             }
         }
-        const float after = next < far ? clamp(airPasses(air, toward * next), passes, before) : passes;
+        const float after = next < far ? clamp(airPassesFrom<bent>(air, start, toward * next), passes, before) : passes;
         added += (before - after) * (holds < kMostStretches ? air.rooms[of[holds]].light.rgb : open);
         before = after;
         from = next;
@@ -238,7 +264,7 @@ float3 airAdded(Air air, float3 toward, float far, float passes)
 public float3 airBefore(Air air, float3 placed, float passes)
 {
     const float far = max(length(placed), 1e-6);
-    return airAdded(air, placed / far, far, passes);
+    return airAdded<false>(air, float3(0.0), placed / far, far, passes);
 }
 
 // `light` at `placed`, relative to the eye, seen through the air: what
@@ -249,11 +275,20 @@ public float3 airOver(Air air, float3 placed, float3 light, float exposure)
     return bounded(bounded(light) * passes + airBefore(air, placed, passes) * exposure);
 }
 
+// `light` at `placed`, relative to `start`, seen from there through the air:
+// a way from the eye goes on past `start` so, bent there by a mirror.
+public float3 airOnward(Air air, float3 start, float3 placed, float3 light, float exposure)
+{
+    const float passes = airPassesFrom<true>(air, start, placed);
+    const float far = max(length(placed), 1e-6);
+    return bounded(bounded(light) * passes + airAdded<true>(air, start, placed / far, far, passes) * exposure);
+}
+
 // The sky's `light` seen along `toward` through all the air there is.
 public float3 airOverSky(Air air, float3 toward, float3 light, float exposure)
 {
     const float passes = airPassesSky(air, toward);
-    return bounded(bounded(light) * passes + airAdded(air, toward, 1e7, passes) * exposure);
+    return bounded(bounded(light) * passes + airAdded<false>(air, float3(0.0), toward, 1e7, passes) * exposure);
 }
 
 // The light at `placed`, relative to the eye, of which `seen` arrived with
