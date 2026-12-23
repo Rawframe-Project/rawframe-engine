@@ -51,7 +51,13 @@ jobs:
       - name: Test
         env:
           RAWFRAME_REQUIRE_GPU: 1
-        run: ctest --test-dir out/clang-development --output-on-failure --timeout 1200 -j3
+        run: ctest --test-dir out/clang-development -LE '^quarantined$' --output-on-failure --timeout 1200 -j3
+      # Named with their issues where they fail, and not counted.
+      - name: Test what is quarantined
+        if: success() || failure()
+        env:
+          RAWFRAME_REQUIRE_GPU: 1
+        run: python3 tools/quarantined.py out/clang-development -j 3
       # Stalls exported and played, its purse read through the AX API as a
       # screen reader reads it, and pressed there.
       - name: Read Stalls through the AX API
@@ -101,7 +107,11 @@ jobs:
       - name: Build
         run: cmake --build out/clang-development -- -k 0
       - name: Test
-        run: ctest --test-dir out/clang-development --output-on-failure --timeout 1200 -j4
+        run: ctest --test-dir out/clang-development -LE '^quarantined$' --output-on-failure --timeout 1200 -j4
+      # Named with their issues where they fail, and not counted.
+      - name: Test what is quarantined
+        if: success() || failure()
+        run: python3 tools/quarantined.py out/clang-development -j 4
 
   android:
     if: github.repository == 'Rawframe-Project/rawframe-engine' && (inputs.only == '' || inputs.only == null || inputs.only == 'android')
@@ -355,7 +365,14 @@ jobs:
         shell: pwsh
         env:
           RAWFRAME_REQUIRE_GPU: 1
-        run: ctest --test-dir out/windows-development --output-on-failure --timeout 1200 -j3
+        run: ctest --test-dir out/windows-development -LE '^quarantined$' --output-on-failure --timeout 1200 -j3
+      # Named with their issues where they fail, and not counted.
+      - name: Test what is quarantined
+        if: success() || failure()
+        shell: pwsh
+        env:
+          RAWFRAME_REQUIRE_GPU: 1
+        run: python tools/quarantined.py out/windows-development -j 3
       - name: Keep the drawn frames
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

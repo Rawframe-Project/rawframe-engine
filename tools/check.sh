@@ -21,7 +21,8 @@
 #   tools/check.sh nightly   also clang-shipping and wasm-shipping, the
 #                            tick and web download budgets measured in them,
 #                            the elementary functions' errors against long
-#                            double, and the tests labeled quarantined.
+#                            double, and the tests labeled quarantined, whose
+#                            failures it names and does not count.
 #
 #   tools/check.sh <pr|full|nightly> <part>
 #                            one part of a tier, as CI runs them, each on a
@@ -115,6 +116,7 @@ rules() {
     python3 tools/check_repo_test.py -q || fail "repository rules' tests"
     python3 tools/click_test.py -q || fail "click.py's tests"
     python3 tools/reap_test.py -q || fail "reap.py's tests"
+    python3 tools/quarantined_test.py -q || fail "quarantined.py's tests"
     python3 tools/gen_shaders.py --check || fail "the shader containers' stamps"
     python3 tools/gen_shaders_test.py -q || fail "gen_shaders.py's tests"
     python3 tools/make_functions_test.py -q || fail "make_functions.py's tests"
@@ -190,13 +192,12 @@ build_and_test() {
         return
     }
     # A test that fails now and then carries the label `quarantined`, with
-    # its issue on the line above: it runs only in the nightly tier until it
-    # is fixed, never retried.
-    local filter=() excluded=()
+    # its issue on the line above: until it is fixed it runs only in the
+    # nightly tier, on its own (quarantined_tests), and is never retried.
+    local filter=() excluded=(quarantined)
     [ "$labels" = unit ] && excluded+=(integration)
-    [ "$tier" = nightly ] || excluded+=(quarantined)
     [ "$labels" = integration ] && filter+=(-L "$integration")
-    [ "${#excluded[@]}" -gt 0 ] && filter+=(-LE "^($(IFS='|'; echo "${excluded[*]}"))\$")
+    filter+=(-LE "^($(IFS='|'; echo "${excluded[*]}"))\$")
     if [ "$select" = reached ]; then
         local reached
         mapfile -t reached < <(python3 tools/affected.py "out/$preset")
@@ -242,6 +243,19 @@ build_and_test() {
         sed -n '/^[0-9]*% tests passed/,$p' "out/$preset.$labels.log"
         fail "$preset $labels tests"
     fi
+    [ "$tier" = nightly ] && quarantined_tests "$preset" "$labels" "$test_jobs"
+    return 0
+}
+
+# Runs a tree's quarantined tests of `labels`, as build_and_test names them.
+# tools/quarantined.py says which failed, and does not count those.
+quarantined_tests() {
+    local preset=$1 labels=$2 run_jobs=$3
+    local filter=()
+    [ "$labels" = unit ] && filter+=(-LE '^integration$')
+    [ "$labels" = integration ] && filter+=(-L "$integration")
+    python3 tools/reap.py python3 tools/quarantined.py "out/$preset" "${filter[@]}" -j "$run_jobs" ||
+        fail "$preset quarantined $labels tests"
 }
 
 # Runs build_and_test for each "preset select labels [weight]" spec at
