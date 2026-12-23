@@ -393,24 +393,30 @@ public:
     }
 
     bool capture(render_scene::SceneFrame frame) override {
-        if (renderer_ == nullptr || capturing_.has_value()) {
+        // Once nothing more is drawn a capture is taken all the same, so that
+        // `captured` can say it will not come.
+        if ((renderer_ == nullptr && !failed_) || capturing_.has_value()) {
             return false;
         }
         capturing_ = std::move(frame);
         asked_ = false;
-        drawnBefore_ = renderer_->statistics().frames;
+        drawnBefore_ = renderer_ != nullptr ? renderer_->statistics().frames : 0;
         capturingSince_.reset();
         return true;
     }
 
     result::Result<std::optional<LightCapture>> captured() override {
-        if (std::exchange(neverWhole_, false)) {
+        const bool kNeverWhole = std::exchange(neverWhole_, false);
+        if (kNeverWhole || (failed_ && capturing_.has_value())) {
             capturing_.reset();
+            asked_ = false;
             return std::unexpected<result::Error>{
                 result::fail(result::ErrorClass::Unavailable,
                              kSceneGpuDomain,
                              code(SceneGpuError::State),
-                             "a frame to capture still lacked something it draws with after the longest wait")
+                             kNeverWhole
+                                 ? "a frame to capture still lacked something it draws with after the longest wait"
+                                 : "a frame to capture will not be drawn: the scene's drawing failed")
                     .error()};
         }
         if (renderer_ == nullptr || !capturing_.has_value() || !asked_) {
