@@ -84,6 +84,9 @@ ATTRIBUTION_ALLOWED = {
     "d0f7bda78f9c5cbf77537927612e2b5e49fa063b",
     # v0.9.0's squash, made the same way from release-please's body.
     "b1a43404296f1f455c07d9259c9fe679f8eaf0fc",
+    # v0.11.0's squash, merged by hand with release-please's footer and
+    # GitHub's Co-authored-by lines for the release bot and the owner.
+    "136b2f5339f0e630e7a794a08a0a626e088c8f17",
 }
 # Commits on main merged with an em dash in their message, which history
 # keeps: #597's squash, whose body's table marks an unchanged cell so.
