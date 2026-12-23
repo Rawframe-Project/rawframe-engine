@@ -13,6 +13,7 @@
 // past twice the number a view draws.
 
 #include "placed.h"
+#include "rawframe/base/steps.h"
 #include "rawframe/particles/particles.h"
 
 #include <cstdint>
@@ -109,7 +110,7 @@ private:
         std::vector<Poured> poured;
         std::vector<Burst> flying;
         std::array<double, 3> position{};
-        std::uint32_t bursts = 0;
+        base::Steps bursts;
         /// How far the next steady birth had come when its last stage stopped,
         /// one when it is due.
         double owed = 0;

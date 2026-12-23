@@ -13,8 +13,9 @@ const DETACH_TO_COMPLETION: u8 = 2
 
 // An entity that sounds: the declared sound, by the identity the game's
 // `sound` line gives it, from where the entity's pose puts it. While
-// `playing`, the sound plays on; each step `cue` takes plays it once more
-// to its end. `despawn` is one of the policies above.
+// `playing`, the sound plays on; each step up `cue` takes plays it once more
+// to its end, but not a step a prediction took back and takes again within
+// half a second. `despawn` is one of the policies above.
 struct Emitter {
     sound: u64
     cue: u32
