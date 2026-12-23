@@ -46,6 +46,11 @@ typedef struct mrhiVulkanRecording
     // that batch has ended so far.
     bool laneStarted[MRHI_VULKAN_LANES];
     uint64_t laneLast[MRHI_VULKAN_LANES];
+    // By lane, the greatest value of each other lane that its batches of
+    // the frame wait for. A submission's wait covers all submitted to its
+    // queue after it too, so a pass that needs no greater one opens no
+    // batch.
+    uint64_t laneWaited[MRHI_VULKAN_LANES][MRHI_VULKAN_LANES];
     uint32_t laneBatch[MRHI_VULKAN_LANES];
     VkCommandBuffer laneCommands[MRHI_VULKAN_LANES];
     VkCommandBufferSubmitInfo laneSubmits[MRHI_VULKAN_LANES][MRHI_VULKAN_BATCH_SUBMITS];
@@ -58,11 +63,14 @@ typedef struct mrhiVulkanRecording
     VkResult result;
 } mrhiVulkanRecording;
 
-// A frame resource's image and def, and its buffer.
+// A frame resource's image with its number, and def, and whether a view of it may outlive
+// the frame; and its buffer.
 typedef struct mrhiVulkanFrameTexture
 {
     VkImage image;
+    uint64_t number;
     const mrhiTextureDef* def;
+    bool lasting;
 } mrhiVulkanFrameTexture;
 
 mrhiVulkanFrameTexture mrhiVulkanFrameImage(const mrhiVulkanRecording* recording, uint32_t index1);

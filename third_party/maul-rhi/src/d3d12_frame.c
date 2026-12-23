@@ -570,11 +570,13 @@ MRHI_NODISCARD static bool TakeObjects(const mrhiD3d12Frames* frames, mrhiD3d12S
         {
             const mrhiD3d12Texture* texture = &frames->objects->textures[resource->handle - 1];
             object->resource = texture->resource;
+            object->number = texture->number;
             object->texture = &texture->def;
             break;
         }
         case mrhiDriverDeviceBuffer:
             object->resource = frames->objects->buffers[resource->handle - 1].resource;
+            object->number = frames->objects->buffers[resource->handle - 1].number;
             break;
         default:
             MRHI_ASSERT(resource->kind == mrhiDriverSurfaceImage);
@@ -627,7 +629,7 @@ static mrhiD3d12GpuRing GpuRingOf(ID3D12Device* device, ID3D12DescriptorHeap* he
 static void RunNative(mrhiD3d12Frames* frames, const mrhiDriverPass* pass)
 {
     mrhiD3d12Recorder* recorder = &frames->recorder;
-    mrhiD3d12RecordBarriers(recorder, pass->id);
+    mrhiD3d12QueuePlanned(recorder, pass->id);
     mrhiD3d12UseShared(recorder, pass);
     mrhiD3d12NextPart(&frames->lanes, pass->nativeCommands);
 }
@@ -701,7 +703,8 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
     }
     if (recorder->status == mrhi_success)
     {
-        mrhiD3d12RecordBarriers(recorder, (mrhiPassId){0});
+        mrhiD3d12QueuePlanned(recorder, (mrhiPassId){0});
+        mrhiD3d12FlushBarriers(recorder);
         MRHI_ASSERT(recorder->barrierAt == frame->barrierCount);
     }
     slot->readbackCount = recorder->readbackCount;

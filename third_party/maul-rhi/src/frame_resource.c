@@ -151,7 +151,7 @@ mrhiResult mrhiImportTexture(mrhiDevice* device, mrhiTextureId texture, mrhiReso
         .index1 = texture.index1,
         .generation = texture.generation,
         .initialState = slot->state,
-        .sealed = slot->state == mrhi_stateSealed,
+        .sealed = slot->state == mrhi_stateSealed && !slot->unsealed,
         .resting = slot->resting,
         .shared = slot->share != mrhiShareNone,
         .turn = slot->turn,
@@ -198,7 +198,7 @@ mrhiResult mrhiImportBuffer(mrhiDevice* device, mrhiBufferId buffer, mrhiResourc
         .index1 = buffer.index1,
         .generation = buffer.generation,
         .initialState = slot->state,
-        .sealed = slot->state == mrhi_stateSealed,
+        .sealed = slot->state == mrhi_stateSealed && !slot->unsealed,
         .zeroState = zero || slot->zeroState,
     };
     mrhiResult status =
@@ -279,9 +279,41 @@ mrhiResult mrhiResource_Unseal(mrhiDevice* device, mrhiResourceId resource)
     {
         return status;
     }
+    if (found->sealed)
+    {
+        found->unsealedAt = device->framePassCount;
+    }
     found->sealed = false;
     found->seal = false;
     return mrhi_success;
+}
+
+void mrhiFollowHeapReaders(mrhiDevice* device, const mrhiFrameResource* resource)
+{
+    // The latest of each class stands for the class. A pass that names no
+    // heap reads none, nor does a transfer pass, which takes no pipeline.
+    uint32_t readers[MRHI_PASS_CLASSES] = {0};
+    for (uint32_t p = MRHI_LIBRARY_PASSES; p < resource->unsealedAt; ++p)
+    {
+        const mrhiFramePass* pass = &device->framePasses[p];
+        if (pass->kept && pass->heap != 0 && pass->passClass != mrhi_passTransfer)
+        {
+            readers[pass->passClass] = p + 1;
+        }
+    }
+    for (uint32_t at = resource->unsealedAt == 0 ? 0 : resource->firstUse; at != 0;)
+    {
+        const mrhiFrameUse* use = &device->frameUses[at - 1];
+        mrhiFramePass* pass = &device->framePasses[use->pass];
+        at = use->next;
+        for (uint32_t c = 0; use->pass >= resource->unsealedAt && c < MRHI_PASS_CLASSES; ++c)
+        {
+            if (c != (uint32_t)pass->passClass && readers[c] > pass->waitFor[c])
+            {
+                pass->waitFor[c] = readers[c];
+            }
+        }
+    }
 }
 
 // The texture a surface's images are: its configured format, size,

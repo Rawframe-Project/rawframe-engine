@@ -16,7 +16,7 @@ static mrhiDriverResource ViewResource(const mrhiFrameResource* resource)
 {
     mrhiDriverResource view = {
         .needed = resource->firstPass != 0,
-        .sealed = resource->initialState == mrhi_stateSealed,
+        .sealed = resource->sealed || resource->unsealedAt != 0,
         .handle = resource->handle,
         .size = resource->size,
         .usage = resource->usage,

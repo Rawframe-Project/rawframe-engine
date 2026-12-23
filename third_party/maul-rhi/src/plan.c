@@ -58,17 +58,21 @@ static mrhiBox WholeOf(const mrhiFrameResource* resource)
 }
 
 // Where an imported object that is still live keeps the state frames
-// leave it in: NULL for a declared resource or a destroyed object.
-static mrhiResourceState* CarriedState(mrhiDevice* device, const mrhiFrameResource* resource)
+// leave it in, with where it keeps that it was unsealed there: NULL for a
+// declared resource or a destroyed object.
+static mrhiResourceState* CarriedState(mrhiDevice* device, const mrhiFrameResource* resource,
+                                       bool** unsealedOut)
 {
     if (resource->kind == mrhiImportedTexture &&
         mrhiPoolIsLive(&device->textures, resource->index1, resource->generation))
     {
+        *unsealedOut = &device->textureSlots[resource->index1 - 1].unsealed;
         return &device->textureSlots[resource->index1 - 1].state;
     }
     if (resource->kind == mrhiImportedBuffer &&
         mrhiPoolIsLive(&device->buffers, resource->index1, resource->generation))
     {
+        *unsealedOut = &device->bufferSlots[resource->index1 - 1].unsealed;
         return &device->bufferSlots[resource->index1 - 1].state;
     }
     return nullptr;
@@ -592,6 +596,7 @@ mrhiResult mrhiPlan(mrhiDevice* device)
         {
             return mrhiDeviceFull(device, full);
         }
+        mrhiFollowHeapReaders(device, &device->frameResources[slot - 1]);
     }
     Sort(device);
     MRHI_ASSERT(IsHazardFree(device));
@@ -911,10 +916,12 @@ void mrhiApplyFinalStates(mrhiDevice* device)
     for (uint32_t i = 0; i < device->frameResourceCount; ++i)
     {
         const mrhiFrameResource* resource = &device->frameResources[i];
-        mrhiResourceState* carried = CarriedState(device, resource);
+        bool* unsealed = nullptr;
+        mrhiResourceState* carried = CarriedState(device, resource, &unsealed);
         if (carried != nullptr)
         {
             *carried = resource->finalState;
+            *unsealed = !resource->sealed && !resource->seal;
         }
     }
 }

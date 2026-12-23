@@ -27,25 +27,27 @@ MRHI_NODISCARD bool mrhiD3d12ComputeTakes(D3D12_RESOURCE_STATES state);
 
 // Moves the buffers a pass declares to the states it declares them in,
 // since a heap may reach them unbound, and the shared textures, which
-// rest in the common state, and records the moves.
+// rest in the common state, and records the moves with the barriers
+// queued before them.
 void mrhiD3d12UseDeclared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass);
 
 // Moves only the shared textures a pass declares to the states it
 // declares them in, for a native pass, which finds its textures in their
 // accesses' states and its buffers where the plan left them, and records
-// the moves.
+// the moves with the barriers queued before them.
 void mrhiD3d12UseShared(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass);
 
-// Records the frame's barriers that come before a pass, or with a null
-// id those at the frame's end.
-void mrhiD3d12RecordBarriers(mrhiD3d12Recorder* recorder, mrhiPassId pass);
+// Queues the frame's barriers that come before a pass, or with a null id
+// those at the frame's end.
+void mrhiD3d12QueuePlanned(mrhiD3d12Recorder* recorder, mrhiPassId pass);
 
 // Moves a frame's buffer, by slot plus one, to a state a use needs: to
-// that state, or to the read states it holds and that one together.
+// that state, or to the read states it holds and that one together. From
+// the common state it queues no barrier, as D3D12 moves it by itself.
 void mrhiD3d12Use(mrhiD3d12Recorder* recorder, uint32_t object, D3D12_RESOURCE_STATES needed);
 
-// Queues a transition of a resource's subresource, and records the
-// queued ones.
+// Queues a transition of a resource's subresource; and records the
+// queued ones in one call, then the discards that wait for them.
 void mrhiD3d12Transition(mrhiD3d12Recorder* recorder, ID3D12Resource* resource, UINT subresource,
                          D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
 void mrhiD3d12FlushBarriers(mrhiD3d12Recorder* recorder);

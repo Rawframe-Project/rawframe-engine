@@ -178,7 +178,8 @@ if(MAUL_RHI_VULKAN_DRIVER)
                                    src/vulkan_memory.c src/vulkan_object.c src/vulkan_pass.c src/vulkan_pipeline.c
                                    src/vulkan_query.c src/vulkan_recipe.c src/vulkan_record.c
                                    src/vulkan_resource.c src/vulkan_shared.c
-                                   src/vulkan_surface.c src/vulkan_swapchain.c src/vulkan_timing.c)
+                                   src/vulkan_surface.c src/vulkan_swapchain.c src/vulkan_timing.c
+                                   src/vulkan_transient.c src/vulkan_view.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_DRIVER)
     if(MAUL_RHI_VULKAN_SPLIT_LANES)
         target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_SPLIT_LANES)
@@ -196,13 +197,18 @@ if(MAUL_RHI_VULKAN_DRIVER)
                                                                    _POSIX_C_SOURCE=200809L)
     endif()
 endif()
+# What the drivers that keep a frame's transients find them by.
+if(MAUL_RHI_VULKAN_DRIVER OR MAUL_RHI_METAL_DRIVER)
+    target_sources(maul-rhi PRIVATE src/transient_shape.c)
+endif()
 if(MAUL_RHI_METAL_DRIVER)
     enable_language(OBJC)
     target_sources(maul-rhi PRIVATE src/driver_metal.m src/metal_device.m src/metal_names.m
                                    src/metal_bind.m src/metal_copy.m src/metal_encode.m
                                    src/metal_frame.m src/metal_guard.m
                                    src/metal_graphics.m src/metal_lanes.m src/metal_pipeline.m
-                                   src/metal_resource.m src/metal_shared.m src/metal_surface.m)
+                                   src/metal_resource.m src/metal_shared.m src/metal_surface.m
+                                   src/metal_transient.m)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_METAL_DRIVER)
     # The family's C23 for Objective-C, with manual retain and release so
     # that Metal objects sit in plain C structs.
@@ -220,7 +226,7 @@ endif()
 if(MAUL_RHI_D3D12_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_d3d12.c src/d3d12_api.c src/d3d12_device.c
                                    src/d3d12_names.c src/d3d12_resource.c src/d3d12_shared.c src/d3d12_slots.c
-                                   src/d3d12_view.c src/d3d12_pipeline.c src/d3d12_root.c
+                                   src/d3d12_view.c src/d3d12_kept.c src/d3d12_pipeline.c src/d3d12_root.c
                                    src/d3d12_graphics.c src/d3d12_frame.c src/d3d12_lanes.c
                                    src/d3d12_record.c src/d3d12_barrier.c src/d3d12_copy.c
                                    src/d3d12_bind.c src/d3d12_draw.c src/d3d12_heap.c
@@ -258,12 +264,14 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(vulkan_external WHITEBOX)
         maul_add_test(vulkan_frame WHITEBOX)
         maul_add_test(vulkan_memory_types WHITEBOX)
+        maul_add_test(vulkan_transients WHITEBOX)
+        maul_add_test(vulkan_views WHITEBOX)
         maul_add_test(vulkan_zero)
         maul_add_test(vulkan_dispatch)
         maul_add_test(vulkan_cache WHITEBOX)
         foreach(test vulkan_label vulkan_limits vulkan_facts vulkan_surface vulkan_swapchain
                      vulkan_timing vulkan_memory vulkan_external vulkan_frame vulkan_memory_types
-                     vulkan_zero vulkan_cache vulkan_dispatch)
+                     vulkan_transients vulkan_views vulkan_zero vulkan_cache vulkan_dispatch)
             if(TARGET test_${test})
                 target_include_directories(test_${test} SYSTEM PRIVATE
                                            ${PROJECT_SOURCE_DIR}/khronos)
@@ -274,7 +282,7 @@ if(MAUL_RHI_BUILD_TESTS)
         # A native pass on Metal, and the queues a frame's passes run on,
         # seen through the command buffers' methods the suite swaps; in
         # Objective-C as the driver is, without ARC.
-        foreach(test metal_native metal_queues)
+        foreach(test metal_native metal_queues metal_transients)
             add_executable(test_${test} test/test_${test}.m)
             target_link_libraries(test_${test} PRIVATE maul-rhi "-framework Metal"
                                   "-framework Foundation")
@@ -286,18 +294,19 @@ if(MAUL_RHI_BUILD_TESTS)
         endforeach()
     endif()
     if(MAUL_RHI_D3D12_DRIVER)
-        # A native pass on D3D12, the queues a frame's passes run on, and
-        # the transients a frame finds kept, seen through the runtime's
-        # tables the suite wraps: under the debug layer and the Agility
+        # A native pass on D3D12, the queues a frame's passes run on, the
+        # transients a frame finds kept, and the transitions its buffers
+        # take, seen through the runtime's tables the suites wrap: under the debug layer and the Agility
         # SDK each exe exports.
-        foreach(test d3d12_native d3d12_queues d3d12_transients)
+        foreach(test d3d12_barriers d3d12_native d3d12_queues d3d12_transients)
             maul_add_test(${test})
             target_sources(test_${test} PRIVATE test/d3d12_debug.c)
             target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
             target_link_libraries(test_${test} PRIVATE d3d12 dxgi)
         endforeach()
-        # Acquired images and present times, from a fake DXGI swapchain.
-        foreach(test d3d12_swapchain d3d12_timing)
+        # Acquired images and present times, from a fake DXGI swapchain, and
+        # the views kept for tables.
+        foreach(test d3d12_kept d3d12_swapchain d3d12_timing)
             maul_add_test(${test} WHITEBOX)
             if(TARGET test_${test})
                 target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
@@ -583,7 +592,7 @@ if(MAUL_RHI_BUILD_TESTS)
     # check leaves them out, every other check runs them.
     foreach(test conformance conformance_worker conformance_external conformance_app
                  vulkan_external vulkan_frame vulkan_zero vulkan_cache vulkan_dispatch
-                 metal_native metal_queues d3d12_native d3d12_queues d3d12_queues_held
+                 metal_native metal_queues metal_transients d3d12_native d3d12_queues d3d12_queues_held
                  external_build)
         if(TEST ${test})
             set_property(TEST ${test} APPEND PROPERTY LABELS integration)

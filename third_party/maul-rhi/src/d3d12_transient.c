@@ -133,6 +133,7 @@ MRHI_NODISCARD static bool TakeKept(mrhiD3d12Transients* set, mrhiD3d12Transient
         if (Matches(kept, wanted, object))
         {
             wanted->resource = kept->resource;
+            wanted->number = kept->number;
             wanted->state = kept->state;
             wanted->idle = kept->idle;
             wanted->shared = kept->shared;
@@ -190,7 +191,7 @@ static void MarkShared(mrhiD3d12Transients* set)
 // used, with its memory to itself, is still the last its memory held, and
 // needs no barrier but the plan's. Any other may lie where another was
 // since, unless no frame was placed in the heap before.
-MRHI_NODISCARD static bool Take(mrhiD3d12Transients* set, const mrhiD3d12Objects* objects,
+MRHI_NODISCARD static bool Take(mrhiD3d12Transients* set, mrhiD3d12Objects* objects,
                                 const mrhiDriverResource* resource, mrhiD3d12Transient* transient,
                                 mrhiD3d12Object* object)
 {
@@ -211,13 +212,15 @@ MRHI_NODISCARD static bool Take(mrhiD3d12Transients* set, const mrhiD3d12Objects
         transient->resource = placed ? mrhiD3d12PlaceTransient(objects, set->heap, &transient->desc,
                                                                transient->offset)
                                      : mrhiD3d12CommitTransient(objects, &transient->desc);
+        transient->number = ++objects->numbers;
     }
     object->resource = transient->resource;
+    object->number = transient->number;
     object->initial = transient->state;
     return object->resource != nullptr;
 }
 
-bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set, const mrhiD3d12Objects* objects,
+bool mrhiD3d12TakeTransients(mrhiD3d12Transients* set, mrhiD3d12Objects* objects,
                              const mrhiDriverFrame* frame, bool placing, mrhiD3d12Object* table)
 {
     MRHI_ASSERT(set->usedCount == 0 && frame->resourceCount <= set->limit);

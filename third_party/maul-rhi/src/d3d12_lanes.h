@@ -97,6 +97,10 @@ typedef struct mrhiD3d12Lanes
     ID3D12CommandList* laneRuns[mrhiD3d12LaneCount][MRHI_D3D12_BATCH_RUNS];
     uint32_t laneRunCount[mrhiD3d12LaneCount];
     uint64_t last[mrhiD3d12LaneCount];
+    // By lane, the greatest value of each other lane that its batches of
+    // the frame wait for. All the lane runs after such a wait follows it
+    // too, so a pass that needs no greater one opens no batch.
+    uint64_t waited[mrhiD3d12LaneCount][mrhiD3d12LaneCount];
     bool started[mrhiD3d12LaneCount];
     uint32_t lastOf[MRHI_PASS_CLASSES];
     mrhiD3d12Lane current;
@@ -117,13 +121,13 @@ void mrhiD3d12BeginLanes(mrhiD3d12Lanes* lanes, mrhiD3d12LaneSlot* slot,
 // fails to reset fails the frame.
 void mrhiD3d12EnterPass(mrhiD3d12Lanes* lanes, const mrhiDriverPass* pass);
 
-// After a pass recorded: ends its batch when another lane's pass follows
-// it.
+// After a pass recorded: ends its batch when a pass on another lane is the
+// first to wait for it.
 void mrhiD3d12LeavePass(mrhiD3d12Lanes* lanes, const mrhiDriverPass* pass);
 
 // Ends the passes' batches and makes the frame's last batch the
-// recorder's, for its end barriers: with work beyond the direct lane, a
-// new batch on it after every lane's last.
+// recorder's, for its end barriers: the direct lane's open one, or with
+// work on another lane that it has not waited for, a new one that does.
 void mrhiD3d12EndLanes(mrhiD3d12Lanes* lanes);
 
 // Ends every batch still open, the frame's last among them, after a

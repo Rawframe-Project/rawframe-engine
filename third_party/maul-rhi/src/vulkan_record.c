@@ -168,8 +168,7 @@ MRHI_NODISCARD static bool IsTexture(const mrhiDriverFrame* frame, uint32_t inde
            kind == mrhiDriverSurfaceImage;
 }
 
-// What an aliasing barrier waits for: every earlier use of the memory
-// its resource takes.
+// What a barrier waits for where another had the memory: all uses of it.
 static const Use s_aliased = {VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
                               VK_IMAGE_LAYOUT_UNDEFINED};
 
@@ -228,13 +227,14 @@ static Use Fit(const mrhiVulkanRecording* recording, const Use* use)
 static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* barrier,
                        bool native, Batch* batch)
 {
-    const Use* before = barrier->aliasing ? &s_aliased : &s_uses[barrier->before];
+    bool aliased = mrhiVulkanAliases(&recording->slot->transients, barrier);
+    const Use* before = aliased ? &s_aliased : &s_uses[barrier->before];
     Use into = NativeUse(&s_uses[barrier->after]);
     const Use* after = native ? &into : &s_uses[barrier->after];
     uint32_t index1 = barrier->resource.index1;
     if (!IsTexture(recording->frame, index1))
     {
-        before = barrier->aliasing ? &s_aliased : BufferUse(barrier->before);
+        before = aliased ? &s_aliased : BufferUse(barrier->before);
         into = NativeUse(BufferUse(barrier->after));
         after = native ? &into : BufferUse(barrier->after);
         Use from = Fit(recording, before);
@@ -255,15 +255,15 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
     {
         const mrhiTextureRange* range = &barrier->range;
         mrhiVulkanFrameTexture texture = mrhiVulkanFrameImage(recording, index1);
-        // A surface image's first transition waits for its acquire, whose
-        // semaphore the frame waits on at all commands.
-        bool acquired = barrier->before == mrhi_stateUndefined &&
-                        recording->frame->resources[index1 - 1].kind == mrhiDriverSurfaceImage;
         Use from = Fit(recording, before);
         Use to = Fit(recording, after);
+        // An image's first transition follows the frame's semaphore waits, a
+        // surface image's acquire and the slot's last frame, which may have
+        // used the same transient, only through a stage it waits for itself.
+        from.stages = from.stages == VK_PIPELINE_STAGE_2_NONE ? to.stages : from.stages;
         batch->images[batch->imageCount++] = (VkImageMemoryBarrier2){
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .srcStageMask = acquired ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : from.stages,
+            .srcStageMask = from.stages,
             .srcAccessMask = from.access,
             .dstStageMask = to.stages,
             .dstAccessMask = to.access,

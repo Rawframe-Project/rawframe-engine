@@ -93,6 +93,7 @@ void mrhiMetalCompleted(mrhiMetalCommits* commits)
         (void)atomic_compare_exchange_strong_explicit(value, &from, handOver->from + 1,
                                                       memory_order_release, memory_order_relaxed);
     }
+    mrhiMetalRestSet(commits->transients);
     // Settled last: the frame's slot may be reused once it is.
     dispatch_semaphore_signal(commits->done);
     atomic_store_explicit(&commits->settled, true, memory_order_release);
@@ -186,6 +187,7 @@ static void Open(mrhiMetalLanes* lanes, mrhiMetalLane lane, const uint64_t* wait
         Raise(&batch->waits[MRHI_METAL_NATIVE], lanes->values[MRHI_METAL_NATIVE]);
     }
     lanes->started[lane] = true;
+    lanes->heaped[lane] = false;
     lanes->open[lane] = lanes->batchCount;
     lanes->commands[lane] = [lanes->queues[lane] commandBuffer];
     Wait(lanes, lanes->commands[lane], batch->waits);
@@ -230,6 +232,7 @@ id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriver
     lanes->frame = frame;
     lanes->commits = commits;
     lanes->batchCount = 0;
+    lanes->barrierAt = 0;
     for (int event = 0; event < MRHI_METAL_EVENTS; ++event)
     {
         lanes->before[event] = lanes->values[event];
@@ -294,12 +297,37 @@ static bool Follow(mrhiMetalLanes* lanes, const mrhiDriverPass* pass, mrhiMetalL
     return follows;
 }
 
+// Whether a pass, entered in the frame's order, takes an object out of
+// the sealed state. A pass before it on its lane may have read the object
+// through a heap, which Metal does not see, so its own tracking would let
+// the two run at once.
+static bool Unseals(mrhiMetalLanes* lanes, const mrhiDriverPass* pass)
+{
+    const mrhiDriverFrame* frame = lanes->frame;
+    bool unseals = false;
+    for (; lanes->barrierAt < frame->barrierCount; ++lanes->barrierAt)
+    {
+        const mrhiBarrier* barrier = &frame->barriers[lanes->barrierAt];
+        // The frame's end, which no pass has, comes last.
+        if (barrier->pass.index1 == 0 || barrier->pass.index1 > pass->id.index1)
+        {
+            break;
+        }
+        unseals = unseals ||
+                  (barrier->pass.index1 == pass->id.index1 && barrier->before == mrhi_stateSealed);
+    }
+    return unseals;
+}
+
 id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass,
                                         bool resolvesTimestamps)
 {
     mrhiMetalLane lane = lanes->passLanes[pass->id.index1];
     uint64_t waits[MRHI_METAL_EVENTS] = {0};
-    if (Follow(lanes, pass, lane, waits))
+    bool follows = Follow(lanes, pass, lane, waits);
+    // A new batch waits for all of the lane's work before it. A pass that
+    // names no heap reads none.
+    if (follows || (lanes->heaped[lane] && Unseals(lanes, pass)))
     {
         Close(lanes, lane);
     }
@@ -323,6 +351,7 @@ id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverP
         }
     }
     lanes->stamping[lane] = lanes->stamping[lane] || pass->timestampSet != 0;
+    lanes->heaped[lane] = lanes->heaped[lane] || pass->heap != 0;
     lanes->passBatches[pass->id.index1] = lanes->open[lane];
     return lanes->commands[lane];
 }

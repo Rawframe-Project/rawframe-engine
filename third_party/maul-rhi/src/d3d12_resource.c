@@ -36,6 +36,8 @@ mrhiD3d12ObjectRoom mrhiD3d12PlanObjects(mrhiLayout* layout, const mrhiDeviceBud
         .querySets = mrhiLayoutAdd(layout, limits->querySets, sizeof(mrhiD3d12QuerySet),
                                    alignof(mrhiD3d12QuerySet)),
         .slots = mrhiLayoutAdd(layout, (size_t)slots, sizeof(uint32_t), alignof(uint32_t)),
+        .kept = mrhiLayoutAdd(layout, mrhiD3d12KeptCount(limits), sizeof(mrhiD3d12KeptView),
+                              alignof(mrhiD3d12KeptView)),
     };
 }
 
@@ -53,6 +55,8 @@ void mrhiD3d12LayObjects(mrhiD3d12Objects* objects, unsigned char* block,
     next = mrhiD3d12InitSlots(&objects->samplerSlots, next, limits->samplers);
     next = mrhiD3d12InitSlots(&objects->querySetSlots, next, limits->querySets);
     (void)mrhiD3d12InitSlots(&objects->heapSlots, next, limits->heaps);
+    mrhiD3d12LayKept(&objects->kept, (mrhiD3d12KeptView*)(block + room->kept),
+                     mrhiD3d12KeptCount(limits));
 }
 
 // A CPU-only descriptor heap of count descriptors, and where it starts.
@@ -78,7 +82,8 @@ mrhiResult mrhiD3d12OpenObjects(mrhiD3d12Objects* objects)
                                  2 * objects->viewSlots.capacity, &objects->viewStart);
     objects->samplerHeap = MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
                                     objects->samplerSlots.capacity, &objects->samplerStart);
-    if (objects->viewHeap == nullptr || objects->samplerHeap == nullptr)
+    if (objects->viewHeap == nullptr || objects->samplerHeap == nullptr ||
+        !mrhiD3d12OpenKept(&objects->kept, device))
     {
         mrhiD3d12CloseObjects(objects);
         return mrhi_errorCapacity;
@@ -102,6 +107,7 @@ void mrhiD3d12CloseObjects(mrhiD3d12Objects* objects)
     }
     objects->viewHeap = nullptr;
     objects->samplerHeap = nullptr;
+    mrhiD3d12CloseKept(&objects->kept);
 }
 
 // A committed resource in the default heap, shared with other devices
@@ -158,7 +164,8 @@ mrhiResult mrhiD3d12CreateBuffer(mrhiD3d12Objects* objects, const mrhiBufferDef*
         mrhiD3d12GiveSlot(&objects->bufferSlots, handle);
         return mrhi_errorCapacity;
     }
-    objects->buffers[handle - 1] = (mrhiD3d12Buffer){.resource = resource, .size = def->size};
+    objects->buffers[handle - 1] =
+        (mrhiD3d12Buffer){.resource = resource, .number = ++objects->numbers, .size = def->size};
     *handleOut = handle;
     return mrhi_success;
 }
@@ -240,7 +247,8 @@ uint32_t mrhiD3d12HoldTexture(mrhiD3d12Objects* objects, uint32_t handle, ID3D12
                               const mrhiTextureDef* def, ID3D12Fence* fence)
 {
     mrhiD3d12Texture* texture = &objects->textures[handle - 1];
-    *texture = (mrhiD3d12Texture){.resource = resource, .def = *def, .fence = fence};
+    *texture = (mrhiD3d12Texture){
+        .resource = resource, .number = ++objects->numbers, .def = *def, .fence = fence};
     texture->def.label = nullptr;
     texture->def.labelLength = 0;
     return handle;

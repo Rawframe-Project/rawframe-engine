@@ -18,6 +18,10 @@
 
 // The resource barriers gathered before they are recorded together.
 #define MRHI_D3D12_BARRIERS 64
+
+// The most discards that wait for them.
+#define MRHI_D3D12_DISCARDS 16
+
 // The plan's states, which a texture's subresources are counted by.
 #define MRHI_D3D12_STATES (mrhi_stateSealed + 1)
 // The vertex buffers a pipeline reads at most.
@@ -52,10 +56,18 @@ typedef enum mrhiD3d12Lane
 typedef struct mrhiD3d12Object
 {
     ID3D12Resource* resource;
+    // The resource's number (d3d12_resource.h), 0 for a surface's image,
+    // whose views are not kept.
+    uint64_t number;
     const mrhiTextureDef* texture;
     D3D12_RESOURCE_STATES state[mrhiD3d12LaneCount];
+    // Whether D3D12 itself took a buffer from the common state to its
+    // state on the lane, as no barrier moved it there.
+    bool promoted[mrhiD3d12LaneCount];
     D3D12_RESOURCE_STATES initial;
     bool discard;
+    // Whether that discard waits for the barriers queued with it.
+    bool discarding;
     // Whether a transient's first use has an aliasing barrier before it,
     // as its memory may have held another since its last; and, for a
     // buffer that has, that use's pass, 0 until the passes have lanes.
@@ -112,6 +124,19 @@ typedef struct mrhiD3d12Bound
     D3D12_RESOURCE_STATES state;
 } mrhiD3d12Bound;
 
+// The table a place was given last in the frame: its command, the root
+// signature it was written for, its descriptors and how many buffers it
+// uses. The same command again under the same root signature takes the
+// descriptors again, as those the frame's rings gave stay as they are.
+typedef struct mrhiD3d12Table
+{
+    const mrhiCommand* command;
+    const ID3D12RootSignature* root;
+    D3D12_GPU_DESCRIPTOR_HANDLE views;
+    D3D12_GPU_DESCRIPTOR_HANDLE samplers;
+    uint32_t boundCount;
+} mrhiD3d12Table;
+
 // A vertex buffer set, by frame slot plus one (0 for none), with its
 // offset and bytes.
 typedef struct mrhiD3d12Vertices
@@ -163,6 +188,9 @@ typedef struct mrhiD3d12Recorder
     D3D12_GPU_DESCRIPTOR_HANDLE heapSamplerViews;
     D3D12_RESOURCE_BARRIER barriers[MRHI_D3D12_BARRIERS];
     uint32_t barrierCount;
+    // The placed targets to discard once the queued barriers are recorded.
+    mrhiD3d12Object* discards[MRHI_D3D12_DISCARDS];
+    uint32_t discardCount;
     // The frame's next barrier to record.
     size_t barrierAt;
     uint32_t labelCount;
@@ -189,6 +217,8 @@ typedef struct mrhiD3d12Recorder
     // The buffers each table bound for graphics (0) and compute (1) uses.
     mrhiD3d12Bound bound[2][MRHI_D3D12_TABLES][MRHI_MAX_TABLE_BINDINGS];
     uint32_t boundCounts[2][MRHI_D3D12_TABLES];
+    // The last table of each place, which outlives its pass.
+    mrhiD3d12Table lastTables[2][MRHI_D3D12_TABLES];
     // The last sampler table written, which a table of the same samplers
     // takes again, since a slot has few sampler descriptors.
     D3D12_GPU_DESCRIPTOR_HANDLE samplerRun;

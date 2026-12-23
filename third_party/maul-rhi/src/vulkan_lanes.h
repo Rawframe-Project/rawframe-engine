@@ -25,13 +25,13 @@ void mrhiVulkanBeginLanes(mrhiVulkanRecording* recording);
 // one where it follows another lane's pass.
 void mrhiVulkanEnterPass(mrhiVulkanRecording* recording);
 
-// After a pass recorded: ends its batch when another lane's pass follows
-// it.
+// After a pass recorded: ends its batch when a pass on another lane is the
+// first to wait for it.
 void mrhiVulkanLeavePass(mrhiVulkanRecording* recording);
 
 // Ends the passes' batches and makes the frame's last batch the one
-// recording, for its end barriers: with more than one lane, a new batch
-// on the first lane after every lane's last.
+// recording, for its end barriers: the first lane's open one, or with work
+// on another lane that it has not waited for, a new one that does.
 void mrhiVulkanEndLanes(mrhiVulkanRecording* recording);
 
 // Releases the shared textures to VK_QUEUE_FAMILY_EXTERNAL and ends the

@@ -48,6 +48,27 @@ static void LayoutBatches(mrhiVulkanLayout* at, const mrhiDeviceBudgets* limits,
     at->passLanes = mrhiLayoutAdd(layout, passes, sizeof(uint32_t), alignof(uint32_t));
 }
 
+// The views a slot's frame makes for itself, and those kept.
+static void LayoutViews(mrhiVulkanLayout* at, const mrhiDeviceBudgets* limits, uint32_t slots)
+{
+    mrhiLayout* layout = &at->layout;
+    // A texture binding takes a record at least, and a pass's targets
+    // and resolves a view each.
+    at->viewLimit = mrhiLayoutPlus32(
+        layout, limits->frameCommandBytes / (uint32_t)sizeof(mrhiCommand),
+        mrhiLayoutTimes32(layout, limits->framePasses, 2u * MRHI_MAX_COLOR_TARGETS + 1u));
+    at->frameViews = mrhiLayoutAdd(layout, mrhiLayoutTimes(layout, slots, at->viewLimit),
+                                   sizeof(VkImageView), alignof(VkImageView));
+    // Room to keep one for each texture the program may have, half of the
+    // table's, and each resource of a frame.
+    at->keptViewCount = mrhiLayoutPlus32(layout, limits->textures / 2, limits->frameResources);
+    at->keptViews =
+        mrhiLayoutAdd(layout, at->keptViewCount, sizeof(mrhiVulkanView), alignof(mrhiVulkanView));
+    at->viewBuckets =
+        mrhiLayoutAdd(layout, mrhiLayoutTimes(layout, 2, mrhiVulkanViewBuckets(at->keptViewCount)),
+                      sizeof(uint32_t), alignof(uint32_t));
+}
+
 mrhiVulkanLayout mrhiVulkanLayoutOf(const mrhiDeviceDef* def, const mrhiVulkanFrames* lanes,
                                     size_t head)
 {
@@ -87,17 +108,11 @@ mrhiVulkanLayout mrhiVulkanLayoutOf(const mrhiDeviceDef* def, const mrhiVulkanFr
     at.slots = mrhiLayoutAdd(layout, mrhiLayoutPlus(layout, links, limits->heaps), sizeof(uint32_t),
                              alignof(uint32_t));
     at.frames = mrhiLayoutAdd(layout, slots, sizeof(mrhiVulkanSlot), alignof(mrhiVulkanSlot));
-    size_t transients = mrhiLayoutTimes(layout, slots, limits->frameResources);
-    at.images = mrhiLayoutAdd(layout, transients, sizeof(VkImage), alignof(VkImage));
-    at.buffers2 = mrhiLayoutAdd(layout, transients, sizeof(VkBuffer), alignof(VkBuffer));
-    at.own = mrhiLayoutAdd(layout, transients, sizeof(VkDeviceMemory), alignof(VkDeviceMemory));
-    // A texture binding takes a record at least, and a pass's targets
-    // and resolves a view each.
-    at.viewLimit = mrhiLayoutPlus32(
-        layout, limits->frameCommandBytes / (uint32_t)sizeof(mrhiCommand),
-        mrhiLayoutTimes32(layout, limits->framePasses, 2u * MRHI_MAX_COLOR_TARGETS + 1u));
-    at.frameViews = mrhiLayoutAdd(layout, mrhiLayoutTimes(layout, slots, at.viewLimit),
-                                  sizeof(VkImageView), alignof(VkImageView));
+    // Each slot's used and kept transients.
+    at.transients = mrhiLayoutAdd(
+        layout, mrhiLayoutTimes(layout, mrhiLayoutTimes(layout, slots, 2), limits->frameResources),
+        sizeof(mrhiVulkanTransient), alignof(mrhiVulkanTransient));
+    LayoutViews(&at, limits, slots);
     at.readbacks = mrhiLayoutAdd(layout, mrhiLayoutTimes(layout, slots, limits->readbacks),
                                  sizeof(mrhiVulkanRange), alignof(mrhiVulkanRange));
     LayoutBatches(&at, limits, slots, lanes);

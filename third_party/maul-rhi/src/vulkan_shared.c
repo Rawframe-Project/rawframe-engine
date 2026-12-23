@@ -516,6 +516,7 @@ static uint32_t Hold(mrhiVulkanObjects* objects, const mrhiVulkanTexture* made,
     if (handle != 0)
     {
         objects->textures[handle - 1] = *made;
+        objects->textures[handle - 1].number = mrhiVulkanNumberImages(objects->frameViews, 1);
         mrhiVulkanName(objects->api, objects->device, VK_OBJECT_TYPE_IMAGE,
                        MRHI_VULKAN_HANDLE(made->image), def->label, def->labelLength);
     }

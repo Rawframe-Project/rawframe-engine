@@ -580,6 +580,7 @@ typedef struct Room
     size_t pending;
     size_t handles;
     size_t objects;
+    size_t transients;
     size_t encoder;
     size_t batches;
     size_t passLanes;
@@ -603,6 +604,10 @@ static Room RoomOf(const mrhiDeviceDef* def)
         mrhiLayoutAdd(layout, limits->pipelines, sizeof(mrhiDriverEvent), alignof(mrhiDriverEvent));
     room.handles = mrhiLayoutAdd(layout, limits->pipelines, sizeof(uint64_t), alignof(uint64_t));
     room.objects = mrhiLayoutAdd(layout, limits->frameResources, sizeof(id), alignof(id));
+    // Each set's used and kept transients.
+    room.transients = mrhiLayoutAdd(
+        layout, mrhiLayoutTimes(layout, (size_t)MRHI_METAL_FRAMES * 2, limits->frameResources),
+        sizeof(mrhiMetalTransient), alignof(mrhiMetalTransient));
     room.encoder = mrhiLayoutAdd(layout, 1, sizeof(mrhiMetalEncoder), alignof(mrhiMetalEncoder));
     // A pass opens one batch at most, beside the frame's first and last,
     // and each native pass commits one more command buffer before its own.
@@ -656,6 +661,13 @@ static void Lay(MetalDevice* made, const Room* room, const mrhiDeviceBudgets* li
     };
     for (int i = 0; i < MRHI_METAL_FRAMES; ++i)
     {
+        mrhiMetalTransient* transients = (mrhiMetalTransient*)(void*)(block + room->transients) +
+                                         (size_t)i * 2 * limits->frameResources;
+        made->frames.sets[i] = (mrhiMetalTransients){
+            .used = transients,
+            .kept = transients + limits->frameResources,
+            .limit = limits->frameResources,
+        };
         made->frames.slots[i].commits.buffers =
             (id<MTLCommandBuffer>*)(void*)(block + room->commits) + (size_t)i * room->commitLimit;
         made->frames.slots[i].commits.handOvers =
