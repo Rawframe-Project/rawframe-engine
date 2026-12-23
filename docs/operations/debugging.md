@@ -37,6 +37,12 @@ A predicting client checksums its player's confirmed state and the server compar
 
 Neither exists in a shipping build.
 
+## Drawing
+
+`render.adapter` runs the same client on another graphics card of the machine, and `render.device = software` on the processor.
+
+A pass that reads a part of a buffer or a texture that nobody wrote gets what an earlier frame left there, which can look right for a long time. Maul RHI can fill it with a value that shows (NaN, magenta). After a change of a pass, set `def.fillTransients = true` by hand in `Device::State::found` (`modules/render/src/device.cpp`), run the module's tests and look at a picture, and take it out again. Never time a frame with it.
+
 ## Window tests
 
 Window tests run under an X server of their own (`tools/xvfb_run.sh`), so tests started at the same moment never share a display. To watch one, run its command from `ctest -N -V -R <name>` without the wrapper. A played-game test passes on records its programs log; its full output is in `out/<preset>/Testing/Temporary/LastTest.log`.

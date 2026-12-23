@@ -286,8 +286,10 @@ RAWFRAME_TEST(NoHardwareAdapterIsNotASoftwareOne) {
 RAWFRAME_TEST(ASoftwareDeviceIsARasterizerOnTheCpuThoughAGpuIsListedFirst) {
     // Asked for software only, a machine with a GPU listed first still
     // opens its software rasterizer (lavapipe, WARP); one without any finds
-    // none. Neither is a crash or a hang.
-    auto device = render::Device::request({.adapters = render::Adapters::Software});
+    // none. Neither is a crash or a hang. A name that no adapter has leaves the
+    // choice as it is.
+    auto device =
+        render::Device::request({.adapters = render::Adapters::Software, .adapter = "no adapter has this name"});
     RAWFRAME_EXPECT(device.has_value());
     if (!device.has_value()) {
         return;
@@ -300,6 +302,14 @@ RAWFRAME_TEST(ASoftwareDeviceIsARasterizerOnTheCpuThoughAGpuIsListedFirst) {
         }
     }
     RAWFRAME_EXPECT(false);
+}
+
+RAWFRAME_TEST(AnAdapterIsNamedByAPartOfItsName) {
+    const std::vector<std::string> kNames = {"NVIDIA GeForce RTX 5080", "AMD Radeon(TM) Graphics", "AMD Radeon Pro"};
+    RAWFRAME_EXPECT(render::adapterNamed(kNames, "radeon") == 1 && render::adapterNamed(kNames, "RADEON PRO") == 2);
+    RAWFRAME_EXPECT(render::adapterNamed(kNames, "5080") == 0);
+    RAWFRAME_EXPECT(!render::adapterNamed(kNames, "intel").has_value() &&
+                    !render::adapterNamed(kNames, "").has_value());
 }
 
 RAWFRAME_TEST(APolicyPresentsByTheFirstModeOfItsChainTheSurfaceOffers) {
