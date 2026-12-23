@@ -101,7 +101,7 @@ void DeviceMeshes::letGoUntil(May&& may, Enough&& enough, RendererStatistics& st
     render::letOldestGo(
         held_,
         [&](std::uint64_t id, const HeldMesh& mesh) {
-            return mesh.used != frame_ && may(id, mesh);
+            return (mesh.used != frame_ || !mesh.wanted) && may(id, mesh);
         },
         enough,
         [&](std::map<std::uint64_t, HeldMesh>::iterator oldest) {
@@ -128,6 +128,16 @@ std::size_t buffersOf(const std::shared_ptr<const mesh::Mesh>& source) noexcept 
 } // namespace
 
 void DeviceMeshes::keep(std::size_t beside, RendererStatistics& statistics) {
+    if (beside == 0 && beside_ != 0) {
+        letGoUntil(
+            [](std::uint64_t, const HeldMesh& mesh) {
+                return !mesh.wanted;
+            },
+            [] {
+                return false;
+            },
+            statistics);
+    }
     beside_ = beside;
     letGoUntil(
         kAnyMay,
@@ -154,6 +164,7 @@ void DeviceMeshes::expect(std::span<const std::uint64_t> ids, const MeshSource& 
     for (const std::uint64_t kId : ids) {
         if (const auto kFound = held_.find(kId); kFound != held_.end()) {
             kFound->second.used = frame_;
+            kFound->second.wanted = true;
             ++meshes;
         }
     }
@@ -284,6 +295,7 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
         }
     }
     --meshesLeft_;
+    mesh->wanted = true;
     mesh->asked = frame_;
     mesh->used = frame_;
     if (const std::uint64_t kRest = wholeSizeOf(*mesh) - mesh->written;

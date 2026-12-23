@@ -89,6 +89,9 @@ public:
     /// Holds `most` at the most from now on, `TextureLimits::maximumTextures`
     /// before, letting go of those longest not used; before `begin`.
     void keep(std::size_t most);
+    /// Lets go of all that `prepare` made and no frame has asked for; before
+    /// `begin`.
+    void dropAhead();
     /// The frame is to draw from `ids`, each once: those held keep their
     /// places, and those longest not used go for the others, all at once.
     /// Without it one goes for each that finds no place.

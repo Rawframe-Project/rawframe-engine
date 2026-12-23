@@ -62,6 +62,8 @@ struct HeldMesh {
     /// asked for it.
     std::uint64_t used = 0;
     std::uint64_t asked = 0;
+    /// Whether a frame has asked for it, not only what is loaded ahead.
+    bool wanted = false;
 
     [[nodiscard]] bool has(Stream stream) const noexcept {
         return sizes.at(static_cast<std::size_t>(stream)) != 0;
@@ -112,7 +114,8 @@ public:
     ~DeviceMeshes();
 
     /// Holds `beside` more than it draws from now on, letting go of those
-    /// longest not used, but none of the frame before; before `begin`.
+    /// longest not used, but none of the frame before; before `begin`. For none
+    /// beside, all that was only loaded ahead goes, whatever the count.
     void keep(std::size_t beside, RendererStatistics& statistics);
     /// Starts choosing what the frame being declared draws, uploading
     /// within `share`, which outlives the choosing, where `buffers` more may
@@ -182,7 +185,7 @@ public:
 
 private:
     /// Lets those longest not used go until there is `enough`, none that this
-    /// frame uses, of what `may` go.
+    /// frame draws, of what `may` go.
     template <typename May, typename Enough>
     void letGoUntil(May&& may, Enough&& enough, RendererStatistics& statistics);
     /// `source` held, nothing of it written; none where the device has no

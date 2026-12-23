@@ -154,6 +154,8 @@ struct SceneRenderer::State {
     std::shared_ptr<Together> together;
     std::size_t buffersTold = 0;
     std::size_t texturesTold = 0;
+    /// Whether it loaded ahead in the frame before.
+    bool loadedAhead = false;
     std::optional<DeviceMeshes> held;
     std::optional<MeshesPast> past;
     bool saidPast = false;
@@ -243,8 +245,13 @@ struct SceneRenderer::State {
         texturesTold = textures->count();
     }
 
-    /// Before any view chooses: what it may hold beside what it draws.
+    /// Before any view chooses: what it may hold beside what it draws. One no
+    /// longer alone holds only what a frame of its own has asked for, so the
+    /// others find the room that they would without anything loaded ahead.
     void planHeld() {
+        if (std::exchange(loadedAhead, loadsAhead()) && !loadsAhead()) {
+            textures->dropAhead();
+        }
         held->keep(loadsAhead() ? limits.meshesAhead : 0, statistics);
         textures->keep(limits.maximumTextures + kOwnTextures + (loadsAhead() ? limits.texturesAhead : 0));
         tellHeld();

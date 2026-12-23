@@ -82,8 +82,10 @@ struct Held {
     std::shared_ptr<const texture::Texture> source;
     mrhiTextureId texture{};
     std::uint64_t written = 0;
-    /// The last frame that drew from it, or loaded it ahead.
+    /// The last frame that drew from it, or loaded it ahead; and whether one has
+    /// asked for it, not only what is loaded ahead.
     std::uint64_t used = 0;
+    bool wanted = false;
 
     [[nodiscard]] bool whole() const noexcept {
         return written == bytesOf(*source);
@@ -287,12 +289,12 @@ struct DeviceTextures::State {
     }
 
     /// Lets those longest not used go until there is `enough`, none that this
-    /// frame uses, of what `may` go. The device keeps one while a frame uses it.
+    /// frame draws from, of what `may` go. The device keeps one while a frame uses it.
     template <typename May, typename Enough> void letGoUntil(May&& may, Enough&& enough) {
         letOldestGo(
             held,
             [&](std::uint64_t id, const Held& texture) {
-                return texture.used != frame && may(id, texture);
+                return (texture.used != frame || !texture.wanted) && may(id, texture);
             },
             enough,
             [this](std::map<std::uint64_t, Held>::iterator oldest) {
@@ -412,11 +414,22 @@ void DeviceTextures::keep(std::size_t most) {
     });
 }
 
+void DeviceTextures::dropAhead() {
+    state_->letGoUntil(
+        [](std::uint64_t, const Held& texture) {
+            return !texture.wanted;
+        },
+        [] {
+            return false;
+        });
+}
+
 void DeviceTextures::expect(std::span<const std::uint64_t> ids) {
     std::size_t lacking = 0;
     for (const std::uint64_t kId : ids) {
         if (const auto kFound = state_->held.find(kId); kFound != state_->held.end()) {
             kFound->second.used = state_->frame;
+            kFound->second.wanted = true;
         } else {
             ++lacking;
         }
@@ -472,6 +485,7 @@ bool chosenOf(DeviceTextures::State& state,
         // Before any of the ways out below: one that is chosen keeps its place
         // for the rest of the frame.
         found->second.used = state.frame;
+        found->second.wanted = true;
     }
     const bool kNewRevision =
         found != state.held.end() && found->second.source != image && sameShape(*found->second.source, *image);
@@ -545,6 +559,7 @@ bool chosenOf(DeviceTextures::State& state,
         found = state.held.emplace(id, *std::move(made)).first;
     }
     found->second.used = state.frame;
+    found->second.wanted = true;
     if (!state.upload(id, found->second, always)) {
         return false;
     }
@@ -770,6 +785,7 @@ void DeviceTextures::ended(bool submitted) noexcept {
                 static_cast<void>(mrhiDestroyTexture(state.native, held.texture));
                 held = std::move(kComing->second);
                 held.used = state.frame;
+                held.wanted = true;
                 state.coming.erase(kComing);
                 ++state.statistics.texturesReplaced;
             }

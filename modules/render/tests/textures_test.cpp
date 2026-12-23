@@ -241,6 +241,12 @@ RAWFRAME_TEST(ATextureThereIsNoRoomForIsRefusedOnce) {
         held.ended(true);
     }
     RAWFRAME_EXPECT(held.prepare(6, kImage, share) > 0 && !held.holds(5) && held.holds(2) && held.holds(4));
+    held.endedAhead(true);
+    // What no frame drew from goes at once where nothing is loaded ahead any
+    // more, and nothing else.
+    RAWFRAME_EXPECT(held.holds(6));
+    held.dropAhead();
+    RAWFRAME_EXPECT(!held.holds(6) && held.holds(2) && held.holds(4));
 }
 
 // A texture of each block-compressed format is drawn where the device
