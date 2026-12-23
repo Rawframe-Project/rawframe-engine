@@ -211,7 +211,7 @@ void ProbeAtlas::giveRooms(render::AirBlock& air,
         air.rooms[at] = given[at].room;
         air.balls[at] = given[at].ball;
     }
-    air.eye[2] = static_cast<float>(given.size());
+    air.eye[1] = static_cast<float>(given.size());
 }
 
 void ProbeAtlas::giveRooms(particles_gpu::LightBlock& light, const render_scene::SceneFrame& frame) const {

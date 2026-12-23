@@ -54,9 +54,8 @@ public struct Air
     // and one over the meters each thins to 1/e across, nought for one
     // that never does.
     public float4 layers;
-    // Where the eye is above their height, in meters; one over the meters
-    // the air comes in over, past where it begins; and how many rooms there
-    // are.
+    // Where the eye is above their height, in meters; and how many rooms
+    // there are.
     public float4 eye;
     public Room rooms[kMostRooms];
     // The ball round each room: its middle relative to the eye, and its
@@ -96,11 +95,8 @@ public float airPasses(Air air, float3 placed)
     const float2 even = (max(from, float2(kThickest)) - max(to, float2(kThickest))) * exp(kThickest);
     const bool2 level = abs(rises) < float2(1e-2);
     const float2 mean = select(level, 0.5 * (here + there), (here - there + even) / select(level, float2(1.0), rises));
-    // Near its start it is thinner than it will be, and past the ease no
-    // thinner than one that began at once.
-    const float within = max(length(placed) - air.toSun.w, 0.0);
-    const float come = smoothstep(0.0, 1.0, within * air.eye.y);
-    return exp(-dot(air.layers.xy, clamp(mean, float2(0.0), float2(exp(kThickest)))) * within * come);
+    return exp(-dot(air.layers.xy, clamp(mean, float2(0.0), float2(exp(kThickest)))) *
+               max(length(placed) - air.toSun.w, 0.0));
 }
 
 // How much of the light from endlessly far along `toward` arrives: none
@@ -138,7 +134,7 @@ float3 airLight(Air air, float3 toward)
 float3 airAdded(Air air, float3 toward, float far, float passes)
 {
     const float3 open = airLight(air, toward);
-    const uint rooms = min(uint(air.eye.z), kMostRooms);
+    const uint rooms = min(uint(air.eye.y), kMostRooms);
     if (rooms == 0u)
     {
         return open * (1.0 - passes);
