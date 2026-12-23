@@ -123,8 +123,9 @@ INVARIANT = ("scene",)
 # the scene declares its material extern and is linked with
 # the module that exports it, the blob's for the containers the engine
 # ships, beside the module of what a material is, and the scene's also with
-# its lighting model and the air it is seen through.
-LINKED = {"scene": ("blob_material", "material", "light", "lighting", "air", "mesh", "painted"),
+# its lighting model, the air it is seen through, and the ways a
+# place of a light volume is asked.
+LINKED = {"scene": ("blob_material", "material", "light", "lighting", "air", "ways", "mesh", "painted"),
           "shadow": ("blob_material", "material", "mesh", "painted")}
 # Where each of a mesh's two sets of values is handed to a linked container's
 # fragment entries, for a material that reads it there.
@@ -157,6 +158,7 @@ CONTAINERS = (
     ("render_scene_gpu", "contact"),
     ("render_scene_gpu", "decal"),
     ("render_scene_gpu", "probe"),
+    ("render_scene_gpu", "places"),
     ("render_scene_gpu", "skies"),
     ("render_scene_gpu", "resolve"),
     ("render_scene_gpu", "fxaa"),

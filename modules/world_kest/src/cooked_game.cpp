@@ -96,6 +96,9 @@ result::Status wellFormed(const CookedGame& game) {
     RAWFRAME_TRY(wellFormedNames("stands", game.stands, [](const CookedGameStand& stand) {
         return stand.stand != kNone;
     }));
+    RAWFRAME_TRY(wellFormedNames("volumes", game.volumes, [](const CookedGameVolume& volume) {
+        return volume.volume != kNone;
+    }));
     return {};
 }
 
@@ -176,6 +179,11 @@ const CookedGameStand* CookedGame::stand(std::string_view path) const noexcept {
     return kFound == stands.end() ? nullptr : &*kFound;
 }
 
+const CookedGameVolume* CookedGame::volume(std::string_view path) const noexcept {
+    const auto kFound = std::ranges::find(volumes, path, &CookedGameVolume::path);
+    return kFound == volumes.end() ? nullptr : &*kFound;
+}
+
 const CookedGameTexture* CookedGame::texture(std::string_view path) const noexcept {
     return found(textures, path);
 }
@@ -209,6 +217,7 @@ result::Result<std::string> writeCookedGame(const CookedGame& game) {
     std::ranges::sort(sorted.vfx, {}, &CookedGameVfx::path);
     std::ranges::sort(sorted.covers, {}, &CookedGameCover::path);
     std::ranges::sort(sorted.stands, {}, &CookedGameStand::path);
+    std::ranges::sort(sorted.volumes, {}, &CookedGameVolume::path);
     RAWFRAME_TRY(wellFormed(sorted));
     Value files = Value::array();
     for (CookedGameFile& file : sorted.files) {
@@ -314,6 +323,16 @@ result::Result<std::string> writeCookedGame(const CookedGame& game) {
         }
         record.add("vfx", std::move(vfx));
     }
+    if (!sorted.volumes.empty()) {
+        Value volumes = Value::array();
+        for (CookedGameVolume& volume : sorted.volumes) {
+            Value each = Value::object();
+            each.add("path", Value::string(std::move(volume.path)));
+            each.add("volume", Value::string(hexOf(volume.volume)));
+            volumes.push(std::move(each));
+        }
+        record.add("volumes", std::move(volumes));
+    }
     if (!sorted.covers.empty()) {
         Value covers = Value::array();
         for (CookedGameCover& cover : sorted.covers) {
@@ -373,12 +392,13 @@ result::Result<CookedGame> readCookedGame(std::string_view bytes) {
     // Tilemaps and scatters where a game has any.
     const Value* tilemaps = parsed->find("tilemaps");
     const Value* scatters = parsed->find("scatters");
-    // Sequences, visual effects, covers and stands the same.
+    // Sequences, visual effects, covers, stands and light volumes the same.
     const Value* sequences = parsed->find("sequences");
     const Value* vfx = parsed->find("vfx");
     const Value* covers = parsed->find("covers");
     const Value* stands = parsed->find("stands");
-    const std::array kOptional = {tilemaps, scatters, sequences, vfx, covers, stands};
+    const Value* volumes = parsed->find("volumes");
+    const std::array kOptional = {tilemaps, scatters, sequences, vfx, covers, stands, volumes};
     const auto kPresent = static_cast<std::size_t>(std::ranges::count_if(kOptional, [](const Value* part) {
         return part != nullptr;
     }));
@@ -516,6 +536,14 @@ result::Result<CookedGame> readCookedGame(std::string_view bytes) {
             return std::unexpected<result::Error>{invalid("a cooked game's stand is a path and a stand")};
         }
         game.stands.push_back(CookedGameStand{.path = *path, .stand = *kStand});
+    }
+    for (const Value& each : volumes != nullptr ? volumes->items() : std::span<const Value>{}) {
+        const std::string* path = textOf(each, 2, "path");
+        const std::optional<base::Bits128> kVolume = identityOf(textOf(each, 2, "volume"));
+        if (path == nullptr || !kVolume.has_value()) {
+            return std::unexpected<result::Error>{invalid("a cooked game's light volume is a path and a volume")};
+        }
+        game.volumes.push_back(CookedGameVolume{.path = *path, .volume = *kVolume});
     }
     RAWFRAME_TRY(wellFormed(game));
     return game;

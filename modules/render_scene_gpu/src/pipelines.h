@@ -153,9 +153,10 @@ enum class Effect : std::uint8_t {
     PostProcess,
     Skinning,
     Overlay,
-    Skies
+    Skies,
+    Places
 };
-inline constexpr std::size_t kEffects = 15;
+inline constexpr std::size_t kEffects = 16;
 
 /// The scene's shaders, samplers, and pipelines: what every
 /// frame draws with asked of the device at once, each effect's when a view
@@ -181,6 +182,7 @@ struct Pipelines {
     mrhiShaderId contactShader{};
     mrhiShaderId decalShader{};
     mrhiShaderId probeShader{};
+    mrhiShaderId placesShader{};
     mrhiShaderId skiesShader{};
     mrhiShaderId resolveShader{};
     mrhiShaderId postShader{};
@@ -249,6 +251,8 @@ struct Pipelines {
     Asked adapt;
     /// Posed models' vertices skinned.
     Asked skin;
+    /// What the places of light volumes make of the sky.
+    Asked places;
     Asked temporal;
     Asked tonemap;
     Asked fxaa;

@@ -268,6 +268,31 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
             }
         });
     }
+    // A light volume beside its entity's probe, or a room of its own.
+    const std::size_t kProbes = state.probes.size();
+    for (world::ColumnQuery& query : state.volumeQueries) {
+        query.forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+            for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                LightVolume volume;
+                std::memcpy(&volume, chunk.columns[0] + (row * sizeof(LightVolume)), sizeof(LightVolume));
+                const auto kBeside = std::span{state.probes}.first(kProbes);
+                if (const auto kFound = std::ranges::find(kBeside, chunk.entities[row], &ProbeInstance::entity);
+                    kFound != kBeside.end()) {
+                    kFound->volume = volume.volume;
+                    continue;
+                }
+                ProbeInstance instance{.entity = chunk.entities[row], .volume = volume.volume};
+                if (state.pose) {
+                    if (const auto* pose =
+                            static_cast<const physics3d::Pose3D*>(world.getErased(instance.entity, *state.pose))) {
+                        instance.position = {pose->x, pose->y, pose->z};
+                        instance.rotation = {pose->qx, pose->qy, pose->qz, pose->qw};
+                    }
+                }
+                state.probes.push_back(instance);
+            }
+        });
+    }
     state.emitters.clear();
     for (std::size_t component = 0; component < state.emitterQueries.size(); ++component) {
         state.emitterQueries[component].forEachChunk(world, [&](const world::ColumnChunk& chunk) {

@@ -82,10 +82,8 @@ std::vector<std::uint64_t> ProbeAtlas::lacks(const render_scene::SceneFrame& fra
     return pictures;
 }
 
-result::Status ProbeAtlas::declare(const render_scene::SceneFrame& frame,
-                                   bool made,
-                                   const render::DeviceTextures& textures,
-                                   std::vector<mrhiAccess>& writes) {
+result::Status
+ProbeAtlas::declare(const render_scene::SceneFrame& frame, bool made, const render::DeviceTextures& textures) {
     ++frame_;
     fills_.clear();
     blocks_.clear();
@@ -144,8 +142,17 @@ result::Status ProbeAtlas::declare(const render_scene::SceneFrame& frame,
     if (blocks_.empty()) {
         blocks_.push_back(ProbeBlock{.place = {0, 0, 0, -1}});
     }
+    return {};
+}
+
+std::span<ProbeBlock> ProbeAtlas::rooms() noexcept {
+    return blocks_;
+}
+
+result::Status ProbeAtlas::declareBlocks(std::uint64_t behind, std::vector<mrhiAccess>& writes) {
+    behind_ = behind;
     mrhiBufferDef def = mrhiDefaultBufferDef();
-    def.size = blocks_.size() * sizeof(ProbeBlock);
+    def.size = blockBytes();
     if (const mrhiResult kOutcome = mrhiDeclareBuffer(native_, &def, &blocksResource_); kOutcome != mrhi_success) {
         return failed("the reflection probes could not be declared", kOutcome);
     }
@@ -162,7 +169,7 @@ mrhiResourceId ProbeAtlas::blocks() const noexcept {
 }
 
 std::uint64_t ProbeAtlas::blockBytes() const noexcept {
-    return blocks_.size() * sizeof(ProbeBlock);
+    return (blocks_.size() * sizeof(ProbeBlock)) + behind_;
 }
 
 void ProbeAtlas::giveRooms(render::AirBlock& air,
@@ -269,8 +276,8 @@ result::Status ProbeAtlas::addPasses() {
 }
 
 result::Status ProbeAtlas::write(mrhiPassId upload) {
-    if (const mrhiResult kOutcome =
-            mrhiPass_WriteBuffer(native_, upload, blocksResource_, 0, blocks_.data(), blockBytes());
+    if (const mrhiResult kOutcome = mrhiPass_WriteBuffer(
+            native_, upload, blocksResource_, 0, blocks_.data(), blocks_.size() * sizeof(ProbeBlock));
         kOutcome != mrhi_success) {
         return failed("the reflection probes could not be written", kOutcome);
     }

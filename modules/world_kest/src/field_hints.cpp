@@ -45,6 +45,7 @@ const auto kEngineHints = std::to_array<EngineHint>({
     {.type = "rawframe.sequence.Player", .field = "sequence", .asset = "sequence"},
     {.type = "rawframe.model.Cover", .field = "cover", .asset = "cover"},
     {.type = "rawframe.model.Stand", .field = "stand", .asset = "stand"},
+    {.type = "rawframe.model.LightVolume", .field = "volume", .asset = "volume"},
     {.type = "rawframe.model.Cover", .field = "thinned", .least = 0.0, .most = 1.0},
     {.type = "rawframe.model.Model", .field = "mesh", .asset = "mesh"},
     {.type = "rawframe.model.Model", .field = "material", .asset = "material"},
@@ -176,13 +177,14 @@ std::optional<std::string_view> readFieldLine(std::span<const std::string_view> 
             united = true;
         } else if (kWhat == "asset" && !kinded && at < words.size()) {
             // The kinds of asset a game's lines declare (assetsOf).
-            constexpr std::array<std::string_view, 12> kKinds{"texture",
+            constexpr std::array<std::string_view, 13> kKinds{"texture",
                                                               "mesh",
                                                               "tilemap",
                                                               "sequence",
                                                               "vfx",
                                                               "cover",
                                                               "stand",
+                                                              "volume",
                                                               "material",
                                                               "sound",
                                                               "font",

@@ -51,6 +51,7 @@ float awayFrom(const SceneProbe& probe) noexcept {
 
 void clusterProbes(SceneFrame& frame,
                    std::span<const ProbeInstance> probes,
+                   const std::map<std::uint64_t, std::shared_ptr<const light_volume::Volume>>& volumes,
                    const SceneCamera& camera,
                    const std::array<Vector, 3>& axes,
                    const ViewShape& view,
@@ -58,6 +59,9 @@ void clusterProbes(SceneFrame& frame,
                    std::vector<ClusterName>& named) {
     frame.probes.clear();
     frame.probesOverLimit = 0;
+    frame.unknownVolumes = 0;
+    frame.uncookedVolumes = 0;
+    frame.volumesOverLimit = 0;
     struct Kept {
         SceneProbe probe;
         world::EntityHandle entity;
@@ -67,13 +71,28 @@ void clusterProbes(SceneFrame& frame,
     };
     std::vector<Kept> kept;
     for (const ProbeInstance& each : probes) {
-        const ReflectionProbe& kProbe = each.probe;
+        ReflectionProbe probe = each.probe;
+        std::shared_ptr<const light_volume::Volume> places;
+        if (each.volume != 0) {
+            const auto kDocument = volumes.find(each.volume);
+            frame.unknownVolumes += kDocument == volumes.end() ? 1 : 0;
+            frame.uncookedVolumes += kDocument != volumes.end() && kDocument->second == nullptr ? 1 : 0;
+            places = kDocument != volumes.end() ? kDocument->second : nullptr;
+        }
+        const bool kOfItsOwn = probe.environment == 0 && places != nullptr;
+        if (kOfItsOwn) {
+            probe.halfX = places->half[0];
+            probe.halfY = places->half[1];
+            probe.halfZ = places->half[2];
+        }
+        const ReflectionProbe& kProbe = probe;
         const bool kFinite = std::isfinite(kProbe.halfX) && std::isfinite(kProbe.halfY) &&
                              std::isfinite(kProbe.halfZ) && std::isfinite(kProbe.intensity) &&
                              std::ranges::all_of(each.position, [](double axis) {
                                  return std::isfinite(axis);
                              });
-        if (!kFinite || kProbe.halfX <= 0 || kProbe.halfY <= 0 || kProbe.halfZ <= 0 || kProbe.environment == 0) {
+        if (!kFinite || kProbe.halfX <= 0 || kProbe.halfY <= 0 || kProbe.halfZ <= 0 ||
+            (kProbe.environment == 0 && !kOfItsOwn)) {
             continue;
         }
         const Vector kCenter = {static_cast<float>(each.position[0] - camera.eye[0]),
@@ -92,7 +111,8 @@ void clusterProbes(SceneFrame& frame,
                                  .turn = unitOf(each.rotation),
                                  .half = {kProbe.halfX, kProbe.halfY, kProbe.halfZ},
                                  .environment = kProbe.environment,
-                                 .intensity = kProbe.intensity};
+                                 .intensity = kProbe.intensity,
+                                 .places = std::move(places)};
         kept.push_back({.probe = kPlaced,
                         .entity = each.entity,
                         .priority = kProbe.priority,
@@ -104,6 +124,19 @@ void clusterProbes(SceneFrame& frame,
     if (kept.size() > limits.maximumProbes) {
         frame.probesOverLimit = kept.size() - limits.maximumProbes;
         kept.resize(limits.maximumProbes);
+    }
+    // The nearest rooms are lit by place, as far as the places go.
+    std::size_t places = 0;
+    for (Kept& each : kept) {
+        if (each.probe.places == nullptr) {
+            continue;
+        }
+        if (places + each.probe.places->seen.size() > limits.maximumVolumePlaces) {
+            each.probe.places = nullptr;
+            ++frame.volumesOverLimit;
+        } else {
+            places += each.probe.places->seen.size();
+        }
     }
     // As a point takes them: the highest priority, then the smaller box; and
     // equals as their entities are, the same from wherever the eye is.

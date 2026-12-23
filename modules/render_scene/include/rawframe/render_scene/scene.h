@@ -14,6 +14,7 @@
 #include "rawframe/cover/cover.h"
 #include "rawframe/cover/placement.h"
 #include "rawframe/kest/program.h"
+#include "rawframe/light_volume/volume.h"
 #include "rawframe/material/material.h"
 #include "rawframe/material/post_process.h"
 #include "rawframe/mesh/mesh.h"
@@ -422,6 +423,9 @@ struct LightInstance {
 struct ProbeInstance {
     world::EntityHandle entity;
     ReflectionProbe probe;
+    /// The light volume its entity has beside it, or alone, where the probe
+    /// is none; nought for none.
+    std::uint64_t volume = 0;
     std::array<double, 3> position{};
     std::array<float, 4> rotation{0, 0, 0, 1};
 };
@@ -453,13 +457,15 @@ struct SceneDecal {
 /// A reflection probe as a device reads it: its box's middle
 /// relative to the eye, how the box and what it holds are turned (a
 /// quaternion's x, y, z, w), its half sides, what it holds, and its light's
-/// scale.
+/// scale; and what the places of its box see, none for a box that is lit
+/// alike all through.
 struct SceneProbe {
     std::array<float, 3> position{};
     std::array<float, 4> turn{0, 0, 0, 1};
     std::array<float, 3> half{};
     std::uint64_t environment = 0;
     float intensity = 0;
+    std::shared_ptr<const light_volume::Volume> places;
 
     friend bool operator==(const SceneProbe&, const SceneProbe&) = default;
 };
@@ -880,6 +886,12 @@ struct SceneFrame {
     /// the limit.
     std::vector<SceneProbe> probes;
     std::size_t probesOverLimit = 0;
+    /// The entities that show a light volume the game has not, and those whose
+    /// volume no cook has worked out.
+    std::size_t unknownVolumes = 0;
+    std::size_t uncookedVolumes = 0;
+    /// The rooms lit as without their volume, past the places a frame lights.
+    std::size_t volumesOverLimit = 0;
     /// The decals that reach the view, in their entities' order, at most
     /// the limit; those out of view or not sound, and those past the limit.
     std::vector<SceneDecal> decals;
@@ -994,6 +1006,9 @@ struct SceneLimits {
     /// room the others stand in.
     std::size_t maximumProbes = 32;
     std::size_t maximumProbesPerCluster = 32;
+    /// The places of light volumes lit in a frame: those of the rooms nearest
+    /// the eye, whole rooms alone.
+    std::size_t maximumVolumePlaces = 32768;
     /// The post processes a view runs.
     std::size_t maximumPostProcesses = 8;
     /// The covers a view grows, each document once; and the straight pieces
@@ -1062,6 +1077,13 @@ struct SceneCoverDocument {
     std::shared_ptr<const cover::Cover> cover;
 };
 
+/// A light volume the game's description names, by its identity; without its
+/// places where the game is not cooked, since a cook works them out.
+struct SceneVolumeDocument {
+    std::uint64_t id = 0;
+    std::shared_ptr<const light_volume::Volume> volume;
+};
+
 /// A stand the game's description names, by its identity.
 struct SceneStandDocument {
     std::uint64_t id = 0;
@@ -1117,6 +1139,8 @@ struct SceneSettings {
     /// The game's stand components, and its stands.
     std::vector<schema::ComponentTypeId> stands;
     std::vector<SceneStandDocument> standDocuments;
+    std::vector<schema::ComponentTypeId> volumes;
+    std::vector<SceneVolumeDocument> volumeDocuments;
     /// The game's meshes, by their identities.
     std::vector<SceneMesh> meshes;
     /// The game's materials, by their identities.
@@ -1303,6 +1327,8 @@ struct GameScene {
     std::vector<schema::ComponentTypeId> splinePoints;
     std::vector<schema::ComponentTypeId> stands;
     std::vector<SceneStandDocument> standDocuments;
+    std::vector<schema::ComponentTypeId> volumes;
+    std::vector<SceneVolumeDocument> volumeDocuments;
     std::vector<SceneMesh> meshes;
 };
 

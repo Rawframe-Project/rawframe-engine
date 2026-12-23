@@ -250,6 +250,11 @@ struct Cover {
     float thinned = 0;
 };
 
+/// `rawframe.model.LightVolume` as C++ reads it.
+struct LightVolume {
+    std::uint64_t volume = 0;
+};
+
 /// `rawframe.model.Stand` as C++ reads it.
 struct Stand {
     std::uint64_t stand = 0;

@@ -1,0 +1,58 @@
+#pragma once
+
+// A box of places and what each sees, and the light at any point in it once
+// the light from outside is known: in plain code, which the device's own
+// reading is held to.
+
+#include "rawframe/light_volume/seen.h"
+#include "rawframe/light_volume/trace.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <vector>
+
+namespace rawframe::light_volume {
+
+/// Light from all around by direction, as nine spherical harmonics' terms of
+/// the irradiance over pi, each red, green and blue.
+using Terms = std::array<Vector3, 9>;
+
+/// What a surface facing `normal` takes of it, over pi.
+[[nodiscard]] Vector3 taken(const Terms& terms, const Vector3& normal) noexcept;
+
+/// The places stand in rows along the box's axes, x first, then y, then z,
+/// the first and the last of a row a little before the box's sides.
+struct Volume {
+    Vector3 half{};
+    std::array<std::uint32_t, 3> count{};
+    std::vector<Seen> seen;
+
+    friend bool operator==(const Volume&, const Volume&) noexcept = default;
+};
+
+/// How many places a box of `half` sides has along each axis, no farther
+/// apart than `apart`; two at the least.
+[[nodiscard]] std::array<std::uint32_t, 3> countsOf(const Vector3& half, float apart) noexcept;
+/// How far a place looks for what stands before it: twice as far as the one
+/// across the cell lies.
+[[nodiscard]] float farthestOf(const Volume& volume) noexcept;
+/// Where the place `at` of the list stands, along the box's axes.
+[[nodiscard]] Vector3 placeOf(const Volume& volume, std::size_t at) noexcept;
+
+/// Asks each place of a box of `half` sides what it sees, the places no
+/// farther apart than `apart`.
+[[nodiscard]] Volume volumeOf(const Tracer& tracer, std::span<const Skin> skins, const Vector3& half, float apart);
+
+/// The light at a place that sees `seen`, where `outside` says what comes
+/// from beyond everything each way.
+[[nodiscard]] Terms litBy(const Seen& seen, const std::function<Vector3(const Vector3&)>& outside);
+
+/// The light at `point`, along the box's axes, on a surface facing `normal`:
+/// from the eight places round it, `terms` each place's, without those that
+/// something stands before.
+[[nodiscard]] Vector3
+lightAt(const Volume& volume, std::span<const Terms> terms, const Vector3& point, const Vector3& normal) noexcept;
+
+} // namespace rawframe::light_volume

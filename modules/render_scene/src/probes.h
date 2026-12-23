@@ -9,12 +9,15 @@
 #include "space.h"
 
 #include <array>
+#include <map>
+#include <memory>
 #include <span>
 #include <vector>
 
 namespace rawframe::render_scene {
 
-/// Keeps the usable probes (a positive, finite box and an environment)
+/// Keeps the usable probes (a positive, finite box and an environment, or a
+/// light volume, whose box it has where the probe is none)
 /// whose boxes reach the view, the nearest to the eye first, at most the
 /// limit, placed relative to the eye and ordered as a point takes them:
 /// the highest priority first, then the smaller box, and equals as their
@@ -23,6 +26,7 @@ namespace rawframe::render_scene {
 /// reach.
 void clusterProbes(SceneFrame& frame,
                    std::span<const ProbeInstance> probes,
+                   const std::map<std::uint64_t, std::shared_ptr<const light_volume::Volume>>& volumes,
                    const SceneCamera& camera,
                    const std::array<Vector, 3>& axes,
                    const ViewShape& view,

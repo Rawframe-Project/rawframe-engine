@@ -54,6 +54,9 @@ struct DataKind {
 /// Whether `text` reads as a cover: the reader of a cover's line document.
 [[nodiscard]] result::Status readsCover(std::string_view text);
 
+/// Whether `text` reads as a light volume: the reader of its line document.
+[[nodiscard]] result::Status readsVolume(std::string_view text);
+
 /// Whether `text` reads as a stand: the reader of a stand's line document.
 [[nodiscard]] result::Status readsStand(std::string_view text);
 

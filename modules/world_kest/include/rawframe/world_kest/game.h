@@ -513,6 +513,15 @@ struct GameStand {
     std::string path;
 };
 
+/// What the places of a box see, by the identity a `rawframe.model.LightVolume`
+/// names it by. Its source beside the description is a light volume's document
+/// the cook works them out from (`rawframe.light_volume`), which only a client
+/// reads.
+struct GameVolume {
+    std::uint64_t id = 0;
+    std::string path;
+};
+
 /// A font UI text is shown in, by the identity a `rawframe.ui.Node`'s
 /// `font` names it by. Its source beside the description is a TrueType or
 /// OpenType font the cook rebuilds through its sanitizer (`rawframe.font`).
@@ -747,6 +756,8 @@ struct GameDescription {
     std::vector<GameCover> covers;
     /// From `stand <16 hex digits> <file>` lines.
     std::vector<GameStand> stands;
+    /// From `volume <16 hex digits> <file>` lines.
+    std::vector<GameVolume> volumes;
     /// From `rendertexture <16 hex digits> <width> <height> [every_frame |
     /// on_demand]` lines.
     std::vector<GameRenderTexture> renderTextures;

@@ -12,6 +12,7 @@
 #include "generated/occlusion_container.h"
 #include "generated/overlaid_container.h"
 #include "generated/overlay_container.h"
+#include "generated/places_container.h"
 #include "generated/post_container.h"
 #include "generated/probe_container.h"
 #include "generated/reflect_container.h"
@@ -107,7 +108,7 @@ Pipelines::~Pipelines() {
                          &multisampled.resolveDepth}) {
         static_cast<void>(mrhiDestroyGraphicsPipeline(native, asked->pipeline));
     }
-    for (Asked* asked : {&histogram, &adapt, &skin}) {
+    for (Asked* asked : {&histogram, &adapt, &skin, &places}) {
         static_cast<void>(mrhiDestroyComputePipeline(native, asked->compute));
     }
     static_cast<void>(mrhiDestroySampler(native, shadowSampler));
@@ -119,7 +120,7 @@ Pipelines::~Pipelines() {
          {sceneShader,   tonemapShader, shadowShader,    temporalShader, skyShader,    meterShader,
           skinShader,    fxaaShader,    occlusionShader, bloomShader,    gatherShader, reflectShader,
           motionShader,  focusShader,   contactShader,   decalShader,    probeShader,  skiesShader,
-          resolveShader, postShader,    overlayShader,   overlaidShader}) {
+          resolveShader, postShader,    overlayShader,   overlaidShader, placesShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     for (auto& [kProgram, shading] : programs) {
@@ -622,6 +623,16 @@ result::Status Pipelines::askFor(Effect effect) {
         def.entryLength = kEntry.size();
         return ask(def, skin);
     }
+    case Effect::Places: {
+        // The light at the places of a light volume.
+        RAWFRAME_TRY(makeShader(kPlacesContainer, placesShader));
+        mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+        constexpr std::string_view kEntry = "light";
+        def.shader = placesShader;
+        def.entry = kEntry.data();
+        def.entryLength = kEntry.size();
+        return ask(def, places);
+    }
     case Effect::ContactShadows: {
         // The contact shadows from the prepass's depth, a triangle
         // over the target.
@@ -828,6 +839,8 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
         return answered({&contactShade});
     case Effect::Skinning:
         return answered({&skin});
+    case Effect::Places:
+        return answered({&places});
     case Effect::Decals:
         return answered({&decalFill, &decalNormalFill, &litDecaled, &maskedLitDecaled, &glassDecaled});
     case Effect::Probes:
