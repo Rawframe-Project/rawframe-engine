@@ -651,6 +651,31 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     // Soot takes the more the thicker it is: what is bright as steam is dark.
     RAWFRAME_EXPECT(kSooty < kThinWith && kThickSooty < kSooty - 3 && kThickSooty > 0);
     RAWFRAME_EXPECT(std::abs(kApart - kThin) < 3 && kAsOne < kThin - 20);
+    // Brighter than white, an orange one is brighter and as orange.
+    const auto kOrange = [&](float brightness) {
+        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(white)), 0, 3);
+        given.shadows.count = 0;
+        given.lights.toSun = kBack;
+        given.lights.sun = {20000, 20000, 20000};
+        given.lights.sky = {0, 0, 0};
+        given.lights.ground = {0, 0, 0};
+        given.particles.emitters[0].lit = true;
+        given.particles.records[0].color = {brightness, 0.5F * brightness, 0.25F * brightness, 1};
+        const auto kPixels =
+            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{-1, -1, -1};
+    };
+    const auto kPlain = kOrange(1);
+    const auto kBright = kOrange(3);
+    std::printf("orange %d %d %d, three times as bright %d %d %d\n",
+                kPlain[0],
+                kPlain[1],
+                kPlain[2],
+                kBright[0],
+                kBright[1],
+                kBright[2]);
+    RAWFRAME_EXPECT(kPlain[2] > 0 && kBright[0] > kPlain[0] + 20);
+    RAWFRAME_EXPECT(kBright[0] > kBright[1] + 15 && kBright[1] > kBright[2] + 8);
 }
 
 RAWFRAME_TEST(TheFirstLitParticleHoldsNoOtherBack) {

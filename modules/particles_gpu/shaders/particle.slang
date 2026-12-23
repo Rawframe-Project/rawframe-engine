@@ -665,7 +665,9 @@ float4 fs(Corner corner) : SV_Target0
     {
         // One alone is as thick as it is drawn.
         const float thick = kThickOfDrawn * max(thickAt(corner.placed, corner.gone.z), -log(1.0 - min(opacity, 0.98)));
-        const float3 left = pow(clamp(color, 1e-4, 1.0), float3(sqrt(thick / kColored)));
+        // What is brighter than white takes nothing: that light is on top.
+        const float over = max(max(max(color.r, color.g), color.b), 1.0);
+        const float3 left = over * pow(max(color / over, float3(1e-4)), float3(sqrt(thick / kColored)));
         color = bounded(left * lightOn(corner, bent, thick) * exposure[0].value.y);
     }
     // Seen through the air: what arrives of it, and the air's own light
