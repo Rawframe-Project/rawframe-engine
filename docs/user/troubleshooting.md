@@ -29,6 +29,7 @@ The server's `tick_summary` gives its tick durations. A World that falls behind 
 
 - **No device.** A client with no GPU and no software rasterizer logs `device_unavailable`. On Linux, Mesa's lavapipe (`mesa-vulkan-drivers`) is enough to play.
 - **No sound.** Playback is on only with `audio.play`; a game that declares no mixer plays in silence.
+- **A material is white, or a leaf is a flat card.** The device refused the material's own shader, most often because the game was cooked with another version of the engine. The log says so (`scene_program_refused`, with the material and the device's reason). Cook the game again with the engine that plays it.
 - **A material is missing.** A material that needs a shader of its own is refused by a cook without the shader toolchain; the cook's report names it.
 
 ## Reporting a problem

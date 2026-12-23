@@ -2,11 +2,15 @@
 // the test's own: it takes every iteration's frames while the view's
 // picture stands, so a burst in a render texture is drawn once; one whose
 // frame was not planned is in the next; and so while a tool's frame is drawn in
-// place of the view's. Skips where no
+// place of the view's. A material's program that the device refuses is said
+// once. Skips where no
 // adapter answers, unless RAWFRAME_REQUIRE_GPU is set.
 
 #include "fixture.h"
 #include "rawframe/composition/composition.h"
+#include "rawframe/diagnostics/router.h"
+#include "rawframe/diagnostics/sink.h"
+#include "rawframe/material/material.h"
 #include "rawframe/particles/particles.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene/frames.h"
@@ -132,7 +136,7 @@ public:
         return textures_;
     }
     std::span<const render_scene::RegionFrame> regionFrames() const noexcept override {
-        return {};
+        return regions_;
     }
     std::span<const render_scene::EyeFrame> eyeFrames() const noexcept override {
         return {};
@@ -175,6 +179,23 @@ public:
         return nullptr;
     }
 
+    /// The view's frame, whose box is drawn by a program of no shader at all,
+    /// a material's of the identity `id`; as a split player's with `region`.
+    void refuse(std::uint64_t id, bool region = false) {
+        auto made = std::make_shared<material::ProgramMaterial>();
+        for (std::size_t driver = 0; driver < material::kProgramContainers; ++driver) {
+            made->containers.at(driver) = made->shadows.at(driver) = std::vector<std::byte>(64, std::byte{0x5A});
+        }
+        still_.draws = {box(4, 1, {1, 1, 1, 1})};
+        still_.materials = {render_scene::noMaterial()};
+        still_.programs = {std::move(made)};
+        still_.materialIds = {id};
+        regions_.clear();
+        if (region) {
+            regions_.push_back({.width = kSide, .height = kSide, .frame = &still_});
+        }
+    }
+
     std::vector<particles::EmitterInstance> emitters;
     bool hasPlayer = true;
     /// Whether this iteration's frames were taken.
@@ -189,8 +210,25 @@ private:
     particles::Particles particles_;
     render_scene::SceneFrame still_ = looking();
     render_scene::SceneFrame seen_ = looking();
+    std::vector<render_scene::RegionFrame> regions_;
     std::array<render_scene::TextureFrame, 1> textures_ = {
         render_scene::TextureFrame{.id = 0xd1, .width = 32, .height = 32}};
+};
+
+/// The materials whose refused programs were told of, one after another.
+class Refusals final : public diagnostics::Sink {
+public:
+    void accept(const diagnostics::Record& record) noexcept override {
+        if (record.identity.code != "scene_program_refused") {
+            return;
+        }
+        for (const diagnostics::Field& kField : record.fields) {
+            if (kField.key.text == "material") {
+                told += std::string{kField.value.text} + " ";
+            }
+        }
+    }
+    std::string told;
 };
 
 /// The participant's captures, found through one of the test's own.
@@ -246,6 +284,9 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
     if (!kPlan.has_value()) {
         return;
     }
+    Refusals refusals;
+    std::array<diagnostics::Sink*, 1> sinks{&refusals};
+    diagnostics::Router router{diagnostics::RouterSettings{.minimumSeverity = diagnostics::Severity::Error}, sinks};
     execution::ManualClock clock;
     execution::CancellationScope root{clock};
     composition::Composition composition{*kPlan,
@@ -253,6 +294,7 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
                                                                    .scope = &root,
                                                                    .cpu = &test::cpuExecutor(),
                                                                    .blockingIo = &test::blockingIoExecutor(),
+                                                                   .emitter = router.emitter(),
                                                                    .lent = kLending}};
     RAWFRAME_EXPECT(composition.start().has_value() && captures != nullptr);
     std::uint64_t iteration = 0;
@@ -291,6 +333,17 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
     RAWFRAME_EXPECT(!kRun(3).second);
     planned.plans = true;
     RAWFRAME_EXPECT(kRun(4) == (std::pair{std::size_t{20}, true}));
+    // A box whose material's program the device refuses, for many frames;
+    // then another's in its place, and one of a split player's view.
+    RAWFRAME_EXPECT(refusals.told.empty());
+    scene.refuse(0xA1);
+    RAWFRAME_EXPECT(kRun(8) == (std::pair{std::size_t{20}, true}) && refusals.told == "00000000000000a1 ");
+    scene.refuse(0xA2);
+    static_cast<void>(kRun(8));
+    scene.refuse(0xA3, true);
+    static_cast<void>(kRun(8));
+    RAWFRAME_EXPECT(refusals.told == "00000000000000a1 00000000000000a2 00000000000000a3 ");
+    scene.refuse(0xA3);
     // A tool's frame in place of the view's: the render texture's is taken.
     RAWFRAME_EXPECT(captures != nullptr && captures->capture(looking()));
     ++scene.emitters[0].emitter.bursts;

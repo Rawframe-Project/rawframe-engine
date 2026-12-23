@@ -65,9 +65,11 @@ std::string refusalOf(const result::Error& error, std::string_view part) {
 } // namespace
 
 void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named,
+                             std::span<const std::uint64_t> ids,
                              bool decaled,
                              bool sampled) {
-    for (const std::shared_ptr<const material::ProgramMaterial>& kProgram : named) {
+    for (std::size_t place = 0; place < named.size(); ++place) {
+        const std::shared_ptr<const material::ProgramMaterial>& kProgram = named[place];
         if (kProgram == nullptr) {
             continue;
         }
@@ -75,6 +77,7 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
         ProgramShading& shading = at->second;
         if (made) {
             shading.program = kProgram;
+            shading.material = place < ids.size() ? ids[place] : 0;
             const auto kBytesOf = [](const std::vector<std::byte>& bytes) {
                 return std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()};
             };
@@ -195,6 +198,17 @@ void Pipelines::tellRefused(RendererStatistics& statistics) const {
             }
         }
     }
+}
+
+std::vector<RefusedProgram> Pipelines::refusedPrograms() {
+    std::vector<RefusedProgram> refused;
+    for (auto& [program, shading] : programs) {
+        if (shading.refused && !shading.told) {
+            shading.told = true;
+            refused.push_back({.material = shading.material, .reason = shading.refusal});
+        }
+    }
+    return refused;
 }
 
 const Asked*
