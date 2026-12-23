@@ -3,6 +3,7 @@
 // input, and sees exactly the server's committed values, late but never wrong,
 // through loss and reordering, and only what is in its interest.
 
+#include "rawframe/world_replication/input_clock.h"
 #include "replication_scenario.h"
 
 #include <algorithm>
@@ -645,6 +646,81 @@ RAWFRAME_TEST(InputPacedFromBurstsAndStallsComesBackOnTime) {
     kPlay(240, 4);
     RAWFRAME_EXPECT(kMissed() == kSpreadSettled);
     RAWFRAME_EXPECT(scenario.server->statistics().inputsStale == kStaleBefore);
+}
+
+namespace {
+
+void fallBehindAndPlayOn(MonotonicDuration latency) {
+    // One frame of the client over `ticks` of the server's; `slept` is how
+    // long its clock stood still with its machine while the server went on.
+    Scenario scenario{{.latency = latency}, {.stepLength = MonotonicDuration{16'666'667}}};
+    world_replication::InputClock pace;
+    MonotonicDuration slept{0};
+    const auto kFrames = [&](int frames, int ticks) {
+        const std::uint64_t kBefore = scenario.server->statistics().inputsConsumed;
+        for (int frame = 0; frame < frames; ++frame) {
+            for (int each = 0; each < ticks; ++each) {
+                scenario.clock.advance(scenario.stepLength);
+                scenario.server->pump(scenario.serverWorld, scenario.tick);
+                RAWFRAME_EXPECT(
+                    scenario.schedule->runTick(scenario.serverWorld, scenario.tick, *world::TickRate::of(60))
+                        .has_value());
+            }
+            scenario.client->pump();
+            if (!scenario.client->admitted()) {
+                continue;
+            }
+            const execution::MonotonicInstant kNow{scenario.clock.now().nanoseconds - slept.nanoseconds};
+            const Steer kSteer{.dx = 1, .dy = 0};
+            for (pace.begin(*scenario.client, {.began = kNow, .heard = kNow, .now = kNow}); pace.owes(*scenario.client);
+                 pace.take()) {
+                RAWFRAME_EXPECT(scenario.client->sampleInput(std::as_bytes(std::span{&kSteer, 1})).has_value());
+            }
+            RAWFRAME_EXPECT(scenario.client->sendInputWindow().has_value());
+        }
+        return scenario.server->statistics().inputsConsumed - kBefore;
+    };
+    // After each fall every tick is heard again once it had a second and a
+    // quarter to settle. First it joins a server that makes up a second it
+    // owed, four ticks a frame.
+    for (int frame = 0; frame < 20; ++frame) {
+        slept = MonotonicDuration{slept.nanoseconds + (3 * scenario.stepLength.nanoseconds)};
+        static_cast<void>(kFrames(1, 4));
+    }
+    static_cast<void>(kFrames(75, 1));
+    RAWFRAME_EXPECT(scenario.client->admitted() && kFrames(60, 1) >= 58);
+    // At three frames a second, twenty ticks lie between two, more than a
+    // window carries: at least two of each are heard.
+    static_cast<void>(kFrames(3, 20));
+    RAWFRAME_EXPECT(kFrames(20, 20) >= 40);
+    static_cast<void>(kFrames(75, 1));
+    RAWFRAME_EXPECT(kFrames(60, 1) >= 58);
+    // A second, and a minute, that the machine slept through while the session
+    // lived on.
+    for (const int kTicks : {60, 3600}) {
+        slept = MonotonicDuration{slept.nanoseconds + (kTicks * scenario.stepLength.nanoseconds)};
+        static_cast<void>(kFrames(1, kTicks));
+        static_cast<void>(kFrames(75, 1));
+        RAWFRAME_EXPECT(kFrames(60, 1) >= 58);
+    }
+    // A game that takes the input from its player for a second: the server's
+    // count of it stands still, so the client is early and holds back until it
+    // is not, one sample in five.
+    const world::EntityHandle kPlayer = scenario.server->player(network::ConnectionId{1});
+    const auto kInput = *scenario.schema->key<Steer>();
+    RAWFRAME_EXPECT(scenario.serverWorld.remove(kPlayer, kInput).has_value());
+    static_cast<void>(kFrames(60, 1));
+    RAWFRAME_EXPECT(scenario.serverWorld.insert(kPlayer, kInput, Steer{}).has_value());
+    static_cast<void>(kFrames(330, 1));
+    RAWFRAME_EXPECT(kFrames(60, 1) >= 58);
+}
+
+} // namespace
+
+RAWFRAME_TEST(AClientThatFellBehindIsHeardAgain) {
+    // Near its server, and far from it.
+    fallBehindAndPlayOn(MonotonicDuration::fromMilliseconds(20));
+    fallBehindAndPlayOn(MonotonicDuration::fromMilliseconds(100));
 }
 
 RAWFRAME_TEST(PredictionRecoversFromLostInput) {

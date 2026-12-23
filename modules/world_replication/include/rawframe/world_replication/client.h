@@ -122,6 +122,12 @@ public:
     /// session's first state, whose tick may be hours into the game.
     [[nodiscard]] std::optional<double> shownMoment() const noexcept;
 
+    /// The newest tick whose input the server has played, sent or not: by its
+    /// count of this client's input, which stands still while the player has
+    /// no input component.
+    [[nodiscard]] std::uint64_t consumedInputTick() const noexcept;
+    /// Whether the server has said how early this session's input arrives.
+    [[nodiscard]] bool paced() const noexcept;
     /// The tick the next input sampled is for.
     [[nodiscard]] std::uint64_t nextInputTick() const noexcept;
     /// No input is sampled for the ticks before `tick`: a client

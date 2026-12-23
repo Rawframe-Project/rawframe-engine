@@ -894,6 +894,14 @@ result::Status ReplicationClient::submitInput(std::span<const std::byte> value) 
     return sendInputWindow();
 }
 
+std::uint64_t ReplicationClient::consumedInputTick() const noexcept {
+    return state_->session.consumedInputTick;
+}
+
+bool ReplicationClient::paced() const noexcept {
+    return state_->session.paceSequence != 0;
+}
+
 std::uint64_t ReplicationClient::nextInputTick() const noexcept {
     return state_->session.nextInputTick;
 }

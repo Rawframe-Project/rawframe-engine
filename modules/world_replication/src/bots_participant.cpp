@@ -12,6 +12,7 @@
 #include "rawframe/world_replication/client.h"
 #include "rawframe/world_replication/client_worlds.h"
 #include "rawframe/world_replication/errors.h"
+#include "rawframe/world_replication/input_clock.h"
 #include "rawframe/world_replication/input_source.h"
 #include "rawframe/world_replication/plan.h"
 #include "rawframe/world_replication/records.h"
@@ -29,23 +30,6 @@
 #include <vector>
 
 namespace rawframe::world_replication {
-
-namespace {
-
-/// How far past the newest server tick a bot has heard of its newest
-/// sample's tick may be: a server slowed in the bot's own process plays its
-/// ticks late, and commands sampled further ahead wait past their age.
-/// Three ticks: the cap counted from the first tick heard,
-/// two past the admission's origin wherever measured, so its four samples
-/// were three ticks; counted from the origin, a first state heard late no
-/// longer holds a bot back by as much.
-constexpr std::uint64_t kLeadOverHeard = 3;
-/// How far past the server's tick a late bot samples: the
-/// input age, 100 ms at 60 ticks a second, past which a command waiting for
-/// its tick is dropped as stale.
-constexpr std::uint64_t kLateLead = 6;
-
-} // namespace
 
 namespace {
 
@@ -166,17 +150,14 @@ struct Bot {
     /// The last refusal heard, kept while it asks again; none once admitted.
     std::optional<network::RejectReason> refusal;
     /// A client ticks at the server's rate: input goes out once per tick due
-    /// since admission, not once per Host iteration, and never more than one
-    /// input window past the newest server tick it has heard of, so it does
-    /// not run ahead of a server slowed with it in one process.
-    std::optional<execution::MonotonicInstant> admittedAt;
+    /// since admission, not once per Host iteration.
+    InputClock pace;
     /// When the newest server tick it has heard of was read: this Host
     /// iteration's ingress, before the frame between it and egress.
     execution::MonotonicInstant heardAt;
     /// Admitted on the connection it has now: one that ends without the
     /// server's word after it was lost, and is asked again.
     bool admitted = false;
-    std::uint64_t submitted = 0;
     /// Rollback alarms already reported.
     std::uint64_t alarms = 0;
 };
@@ -437,8 +418,7 @@ public:
                     bot.retries = 0;
                 } else if (bot.admitted && kWordless) {
                     bot.admitted = false;
-                    bot.admittedAt.reset();
-                    bot.submitted = 0;
+                    bot.pace.restart();
                     emitter_.log(diagnostics::Severity::Warning,
                                  kConnectionLost,
                                  "a bot's connection ended without the server's word; it asks again",
@@ -484,53 +464,14 @@ public:
                 }
                 admitted += bot.client->admitted() ? 1 : 0;
             } else if (phase == composition::HostPhase::Egress && bot.client->admitted() && !bot.input.empty()) {
-                const network::Accept& accept = *bot.client->accept();
-                if (!bot.admittedAt) {
-                    bot.admittedAt = frame.now;
-                }
-                const auto kElapsed = static_cast<std::uint64_t>((frame.now - *bot.admittedAt).nanoseconds);
-                const std::uint64_t kHeard = bot.client->serverTick();
-                // The server's tick now, as near as the client can say: the
-                // newest heard and the ticks played since it was read.
-                const auto kSinceHeard =
-                    static_cast<std::uint64_t>(std::max<std::int64_t>((clock_->now() - bot.heardAt).nanoseconds, 0));
-                const std::uint64_t kServerNow =
-                    kHeard + (kSinceHeard / 1'000'000U * accept.tickRateTicks /
-                              (1'000U * std::max<std::uint64_t>(accept.tickRateSeconds, 1)));
-                // Sample `n` is for tick origin + 1 + n: as many as reach
-                // the heard tick and the lead past it; before a state is
-                // heard, as many as the first, two past the origin, would
-                // allow.
-                const std::uint64_t kAllowed =
-                    kHeard + kLeadOverHeard > accept.tickOrigin ? kHeard + kLeadOverHeard - accept.tickOrigin : 0;
-                const std::uint64_t kDue =
-                    std::min(1 + (kElapsed / 1'000'000U * accept.tickRateTicks / (1'000U * accept.tickRateSeconds)),
-                             kHeard != 0 ? kAllowed : 2 + kLeadOverHeard);
                 // A frame covering many ticks samples each, as many as one
                 // input window carries, and sends them in one window: a
                 // player drawn at a few frames a second keeps its input at
-                // the server's pace. A bot further behind catches up
-                // over the frames after.
+                // the server's pace.
+                bot.pace.begin(*bot.client, {.began = frame.now, .heard = bot.heardAt, .now = clock_->now()});
                 bool sampled = false;
-                // Late: a frame longer than a command may wait (a loaded
-                // headset's), between its ingress and its egress, left its
-                // next command for a tick the server has played; the
-                // server's pacing cannot bring it back, a window a frame.
-                // Those ticks are left out, as the server would drop them,
-                // and the frame samples from the server's next tick up to
-                // the input age past it, no further: a command that waits
-                // longer for its tick is dropped as stale. A shorter frame
-                // is paced as ever.
-                const bool kLate =
-                    kHeard != 0 && kServerNow > kHeard + kLateLead && bot.client->nextInputTick() <= kServerNow;
-                if (kLate) {
-                    bot.client->skipInputTo(kServerNow + 1);
-                }
-                for (std::size_t burst = 0;
-                     burst < kMaximumInputWindow &&
-                     (kLate ? bot.client->nextInputTick() <= kServerNow + kLateLead : bot.submitted < kDue);
-                     ++burst, ++bot.submitted) {
-                    steer(bot, bot.submitted);
+                for (; bot.pace.owes(*bot.client); bot.pace.take()) {
+                    steer(bot, bot.pace.counted());
                     static_cast<void>(bot.client->sampleInput(bot.input));
                     sampled = true;
                     // What the sample asked for with that input, after it.
@@ -577,6 +518,7 @@ public:
         std::uint64_t commandsSent = 0;
         std::uint64_t windowsSent = 0;
         std::uint64_t heldBack = 0;
+        std::uint64_t leftOut = 0;
         std::uint64_t terminated = 0;
         PredictionStatistics predicted;
         InterpolationStatistics interpolated;
@@ -622,6 +564,7 @@ public:
             commandsSent += bot.client->statistics().commandsSent;
             windowsSent += bot.client->statistics().inputWindowsSent;
             heldBack += bot.client->statistics().samplesHeldBack;
+            leftOut += bot.pace.leftOut();
             terminated += bot.client->termination().has_value() ? 1 : 0;
             const PredictionStatistics kBot = bot.client->predictionStatistics();
             predicted.predictedTicks += kBot.predictedTicks;
@@ -668,10 +611,11 @@ public:
                       diagnostics::field("terminated", terminated),
                       diagnostics::field("retried", retried_),
                       // Input windows sent, one a frame however many ticks it
-                      // samples, and samples left unlabelled to bring an early
-                      // client back.
+                      // samples; samples left unlabelled to bring an early
+                      // client back; and ticks a late one sampled nothing for.
                       diagnostics::field("inputWindowsSent", windowsSent),
-                      diagnostics::field("samplesHeldBack", heldBack)});
+                      diagnostics::field("samplesHeldBack", heldBack),
+                      diagnostics::field("inputTicksLeftOut", leftOut)});
         // What the clients showed between what they heard, a record of its
         // own: a record holds only so many fields.
         emitter_.log(diagnostics::Severity::Info,
