@@ -116,6 +116,7 @@ rules() {
     python3 tools/check_repo_test.py -q || fail "repository rules' tests"
     python3 tools/click_test.py -q || fail "click.py's tests"
     python3 tools/reap_test.py -q || fail "reap.py's tests"
+    python3 tools/quarantined_test.py -q || fail "quarantined.py's tests"
     python3 tools/gen_shaders.py --check || fail "the shader containers' stamps"
     python3 tools/gen_shaders_test.py -q || fail "gen_shaders.py's tests"
     python3 tools/make_functions_test.py -q || fail "make_functions.py's tests"
@@ -246,24 +247,15 @@ build_and_test() {
     return 0
 }
 
-# Runs a tree's quarantined tests of `labels`, as build_and_test names them,
-# and says which failed, each with its issue. They do not fail the check: one
-# that is known to fail now and then would hide the failure beside it.
+# Runs a tree's quarantined tests of `labels`, as build_and_test names them.
+# tools/quarantined.py says which failed, and does not count those.
 quarantined_tests() {
     local preset=$1 labels=$2 run_jobs=$3
-    local filter=(-L '^quarantined$') name
+    local filter=()
     [ "$labels" = unit ] && filter+=(-LE '^integration$')
     [ "$labels" = integration ] && filter+=(-L "$integration")
-    local log="out/$preset.$labels.quarantined.log"
-    python3 tools/reap.py ctest --test-dir "out/$preset" "${filter[@]}" --output-on-failure --timeout 1200 \
-        -j "$run_jobs" >"$log" 2>&1 || true
-    printf '   %s: quarantined %s tests: %s\n' "$preset" "$labels" \
-        "$(grep -oE '[0-9]+ tests failed out of [0-9]+' "$log" || echo none)"
-    while read -r name; do
-        printf '   quarantined and failed: %s, %s\n' "$name" \
-            "$(git grep -h -B 2 "set_tests_properties($name .*quarantined" -- '*CMakeLists.txt' |
-                grep -oE 'https://[^ ]*/issues/[0-9]+' | tail -1)"
-    done < <(sed -nE 's/^[[:space:]]*[0-9]+ - ([^ ]+) \(.*/\1/p' "$log")
+    python3 tools/reap.py python3 tools/quarantined.py "out/$preset" "${filter[@]}" -j "$run_jobs" ||
+        fail "$preset quarantined $labels tests"
 }
 
 # Runs build_and_test for each "preset select labels [weight]" spec at
