@@ -273,6 +273,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                                             {std::cos(kWide), 0, std::sin(kWide)},
                                             {-std::cos(kWide), 0, std::sin(kWide)}}};
     bool full = false;
+    // The mesh and the material looked for last.
+    auto lastMesh = meshes.end();
+    auto lastMaterial = materials.end();
     for (const ModelInstance* instance : order) {
         const Model& kModel = instance->model;
         if (!wellFormed(*instance)) {
@@ -284,7 +287,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             ++frame.hidden;
             continue;
         }
-        const auto kMesh = meshes.find(kModel.mesh);
+        // The order is by mesh, so it is mostly the one before's.
+        if (lastMesh == meshes.end() || lastMesh->first != kModel.mesh) {
+            lastMesh = meshes.find(kModel.mesh);
+        }
+        const auto kMesh = lastMesh;
         if (kMesh == meshes.end()) {
             ++frame.unknownMeshes;
             continue;
@@ -335,15 +342,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         draw.model[15] = 1;
         // Where it was: the frame before's turn and place, relative to
         // this frame's eye.
-        const std::pair kKey{instance->entity, instance->component};
         draw.previous = draw.model;
-        const auto kBefore = before.placed.find(kKey);
-        if (kBefore != before.placed.end()) {
+        const Placements::Placement* kWas = before.placed.find(instance->entity, instance->component);
+        if (kWas != nullptr) {
             for (std::size_t column = 0; column < 3; ++column) {
                 for (std::size_t row = 0; row < 3; ++row) {
-                    draw.previous[(column * 4) + row] = kBefore->second.turned[(column * 3) + row];
+                    draw.previous[(column * 4) + row] = kWas->turned[(column * 3) + row];
                 }
-                draw.previous[12 + column] = static_cast<float>(kBefore->second.position[column] - camera.eye[column]);
+                draw.previous[12 + column] = static_cast<float>(kWas->position[column] - camera.eye[column]);
             }
         }
         const Vector kColor = colorOf(kModel.color);
@@ -355,20 +361,21 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             if (id == 0) {
                 return 0;
             }
-            const auto kMaterial = materials.find(id);
-            if (kMaterial == materials.end()) {
+            if (lastMaterial == materials.end() || lastMaterial->first != id) {
+                lastMaterial = materials.find(id);
+            }
+            if (lastMaterial == materials.end()) {
                 ++frame.unknownMaterials;
                 return 0;
             }
-            return kMaterial->second;
+            return lastMaterial->second;
         };
         // Its palette, the frame's from here, for its draws and its
         // shadows' alike, and the frame before's; past the
         // frame's room, drawn as bound.
         if (instance->joints != 0 &&
             !paletteInto(std::span{posed}.subspan(instance->palette, instance->joints),
-                         kBefore != before.placed.end() ? std::span<const Matrix>{kBefore->second.palette}
-                                                        : std::span<const Matrix>{},
+                         kWas != nullptr ? before.placed.paletteOf(*kWas) : std::span<const Matrix>{},
                          settings.limits.maximumPalette,
                          frame.palette,
                          draw)) {
@@ -462,14 +469,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             ++frame.overLimit;
             continue;
         }
-        Placement& now = latest.placed[kKey];
+        Placements::Placement now{.entity = instance->entity, .component = instance->component};
         for (std::size_t column = 0; column < 3; ++column) {
             for (std::size_t row = 0; row < 3; ++row) {
                 now.turned[(column * 3) + row] = draw.model[(column * 4) + row];
             }
         }
         now.position = instance->position;
-        now.palette.assign(frame.palette.begin() + draw.palette, frame.palette.begin() + draw.palette + draw.joints);
+        latest.placed.add(now, std::span{frame.palette}.subspan(draw.palette, draw.joints));
         frame.skinned += draw.joints != 0 ? 1 : 0;
         frame.draws.insert(frame.draws.end(), seen.begin(), seen.end());
         frame.chunks += chunks;
