@@ -587,7 +587,8 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
         return render_scene::engineMesh(id);
     };
-    // Steam, and smoke that keeps half the light where one opaque particle is.
+    // Steam, or smoke that keeps half the light where one opaque particle is;
+    // and a grey surface in clear air.
     material::Material white;
     white.surface.baseColor = {1, 1, 1};
     material::Material grey;
@@ -599,35 +600,39 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
         Another,
         More
     };
-    const auto kShown =
-        [&](std::size_t many, std::array<float, 3> toSun, Behind behind = Behind::Nothing, bool sooty = false) {
-            SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(sooty ? grey : white)), 0, 3);
-            given.shadows.count = 0;
-            given.lights.toSun = toSun;
-            given.lights.sun = {30000, 30000, 30000};
-            given.lights.sky = {0, 0, 0};
-            given.lights.ground = {0, 0, 0};
-            given.particles.emitters[0].lit = true;
-            given.particles.records.resize(1);
-            given.particles.records.resize(many, given.particles.records[0]);
-            given.particles.emitters[0].count = static_cast<std::uint32_t>(many);
-            if (behind != Behind::Nothing) {
-                // Drawn before the nearer one.
-                particles::EmitterDraw far = given.particles.emitters[0];
-                far.first = static_cast<std::uint32_t>(many);
-                far.count = 16;
-                far.channel = behind == Behind::Another ? 1 : 0;
-                particles::ParticleRecord record = given.particles.records[0];
-                for (float& axis : record.place) {
-                    axis *= 1.5F;
-                }
-                given.particles.records.resize(many + 16, record);
-                given.particles.emitters.insert(given.particles.emitters.begin(), far);
+    const auto kShown = [&](std::size_t many,
+                            std::array<float, 3> toSun,
+                            Behind behind = Behind::Nothing,
+                            float kept = 1,
+                            bool surface = false) {
+        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(surface ? grey : white)), 0, 3);
+        given.shadows.count = 0;
+        given.lights.toSun = toSun;
+        given.lights.sun = {30000, 30000, 30000};
+        given.lights.sky = {0, 0, 0};
+        given.lights.ground = {0, 0, 0};
+        given.particles.emitters[0].lit = true;
+        given.particles.records.resize(1);
+        given.particles.records[0].color = {kept, kept, kept, 1};
+        given.particles.records.resize(many, given.particles.records[0]);
+        given.particles.emitters[0].count = static_cast<std::uint32_t>(many);
+        if (behind != Behind::Nothing) {
+            // Drawn before the nearer one.
+            particles::EmitterDraw far = given.particles.emitters[0];
+            far.first = static_cast<std::uint32_t>(many);
+            far.count = 16;
+            far.channel = behind == Behind::Another ? 1 : 0;
+            particles::ParticleRecord record = given.particles.records[0];
+            for (float& axis : record.place) {
+                axis *= 1.5F;
             }
-            const auto kPixels =
-                drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
-            return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
-        };
+            given.particles.records.resize(many + 16, record);
+            given.particles.emitters.insert(given.particles.emitters.begin(), far);
+        }
+        const auto kPixels =
+            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
+    };
     // Ahead of the eye and a little up; and behind it.
     constexpr std::array<float, 3> kAhead = {0, 0.28F, -0.96F};
     constexpr std::array<float, 3> kBack = {0, 0.28F, 0.96F};
@@ -637,9 +642,11 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     const int kThickWith = kShown(16, kBack);
     const int kApart = kShown(1, kAhead, Behind::Another);
     const int kAsOne = kShown(1, kAhead, Behind::More);
-    const int kSooty = kShown(1, kBack, Behind::Nothing, true);
-    const int kThickSooty = kShown(16, kBack, Behind::Nothing, true);
-    std::printf("soot: thin %d, thick %d\n", kSooty, kThickSooty);
+    const int kSooty = kShown(1, kBack, Behind::Nothing, 0.5F);
+    const int kThickSooty = kShown(16, kBack, Behind::Nothing, 0.5F);
+    const int kSurface = kShown(1, kBack, Behind::Nothing, 1, true);
+    const int kThickSurface = kShown(16, kBack, Behind::Nothing, 1, true);
+    std::printf("soot: thin %d, thick %d; a grey surface %d, thick %d\n", kSooty, kThickSooty, kSurface, kThickSurface);
     std::printf("against the sun: thin %d, thick %d; with it: thin %d, thick %d; before another %d, as one %d\n",
                 kThin,
                 kThick,
@@ -650,6 +657,9 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     RAWFRAME_EXPECT(kThin > kThick + 20 && kThickWith > kThinWith + 10 && kThinWith > 0);
     // Soot takes the more the thicker it is: what is bright as steam is dark.
     RAWFRAME_EXPECT(kSooty < kThinWith && kThickSooty < kSooty - 3 && kThickSooty > 0);
+    // What the surface looks like is no soot: many deep it is as light as one
+    // gets with the sun, as steam is.
+    RAWFRAME_EXPECT(kSurface < kThinWith && kThickSurface > kSurface + 10);
     RAWFRAME_EXPECT(std::abs(kApart - kThin) < 3 && kAsOne < kThin - 20);
     // Brighter than white, an orange one is brighter and as orange.
     const auto kOrange = [&](float brightness) {

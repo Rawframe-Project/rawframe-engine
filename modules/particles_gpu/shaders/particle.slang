@@ -666,8 +666,11 @@ float4 fs(Corner corner) : SV_Target0
         // One alone is as thick as it is drawn.
         const float thick = kThickOfDrawn * max(thickAt(corner.placed, corner.gone.z), -log(1.0 - min(opacity, 0.98)));
         // What is brighter than white takes nothing: that light is on top.
-        const float over = max(max(max(color.r, color.g), color.b), 1.0);
-        const float3 left = over * pow(max(color / over, float3(1e-4)), float3(sqrt(thick / kColored)));
+        // The particle's color is what is in the air, the material's what
+        // the surface looks like: that one is as it is however thick.
+        const float3 air = corner.color.rgb;
+        const float over = max(max(max(air.r, air.g), air.b), 1.0);
+        const float3 left = tinted.rgb * over * pow(max(air / over, float3(1e-4)), float3(sqrt(thick / kColored)));
         color = bounded(left * lightOn(corner, bent, thick) * exposure[0].value.y);
     }
     // Seen through the air: what arrives of it, and the air's own light
