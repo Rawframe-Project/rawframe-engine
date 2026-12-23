@@ -62,7 +62,7 @@ struct GroupInput {
 /// subsurface of a thin wall, as OpenPBR has it
 /// (`KHR_materials_diffuse_transmission`'s where all of it passes through),
 /// in name order.
-inline constexpr std::array<GroupInput, 13> kGroupInputs = {{{"coat_normal", GroupKind::Normal},
+inline constexpr std::array<GroupInput, 14> kGroupInputs = {{{"coat_normal", GroupKind::Normal},
                                                              {"coat_roughness", GroupKind::Unit},
                                                              {"coat_weight", GroupKind::Unit},
                                                              {"geometry_thickness", GroupKind::Distance},
@@ -74,6 +74,7 @@ inline constexpr std::array<GroupInput, 13> kGroupInputs = {{{"coat_normal", Gro
                                                              {"subsurface_weight", GroupKind::Unit},
                                                              {"transmission_color", GroupKind::Color, 1},
                                                              {"transmission_depth", GroupKind::Distance},
+                                                             {"transmission_scatter", GroupKind::Color},
                                                              {"transmission_weight", GroupKind::Unit}}};
 
 /// The group input named `name`; none for another name.

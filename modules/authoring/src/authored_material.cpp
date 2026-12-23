@@ -27,7 +27,8 @@ constexpr std::array<std::string_view, 6> kGraphFields = {
     "formatVersion", "kind", "interface", "graph", "states", "presentation"};
 constexpr std::array<std::string_view, 2> kInterfaceFields = {"inputs", "switches"};
 constexpr std::array<std::string_view, 3> kNodeFields = {"type", "params", "inputs"};
-constexpr std::array<std::string_view, 4> kStatesFields = {"shading", "blend", "alpha_cutoff", "double_sided"};
+constexpr std::array<std::string_view, 5> kStatesFields = {
+    "shading", "blend", "alpha_cutoff", "double_sided", "thickness"};
 
 /// The instance's objects' members in order: the root's, and its overrides
 /// by name.

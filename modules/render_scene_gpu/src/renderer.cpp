@@ -697,23 +697,25 @@ struct SceneRenderer::State {
         now.block.reflections = {reflecting->enabled() ? 1.0F : 0.0F, 0, 0, 0};
         RAWFRAME_TRY(contact->declare(*frame, kContacting, now.block, open.width, open.height, writes));
         now.block.contact = {contact->enabled() ? 1.0F : 0.0F, 0, 0, 0};
-        // With the ambient occlusion or the reflections, each point's
-        // surface beside its depth.
-        // Where a translucent model transmits, a copy of what the opaque made
-        // for it to read.
+        // Where a translucent model transmits, a copy of what lies behind
+        // it for it to read.
         const bool kTransmits = std::ranges::any_of(now.placed.translucentRuns, [](const Run& run) {
             return run.program != nullptr && run.program->transmits;
         });
         // Its levels halved by the bloom's halving, once its pipelines are
         // made, so a rough model blurs what it lets through.
         RAWFRAME_TRY_ASSIGN(const bool kHalving, made(kTransmits, Effect::Bloom));
+        // With the ambient occlusion or the reflections, each point's
+        // surface beside its depth.
         RAWFRAME_TRY(models->declare(open.width,
                                      open.height,
                                      kSampling ? frame->samples : 1,
                                      occlusion->enabled() || reflecting->enabled(),
                                      kReflecting,
-                                     kTransmits,
-                                     kHalving));
+                                     {.waters = !now.placed.waterRuns.empty(),
+                                      .transmits = kTransmits,
+                                      .blurred = kHalving,
+                                      .translucent = !now.placed.translucentRuns.empty()}));
         // Each material's own program's pipelines, as this frame draws its
         // models; until they are made, the engine's own draw them.
         // A model is drawn by its program when every pass it is
@@ -724,10 +726,12 @@ struct SceneRenderer::State {
         unfinished = unfinished || pipelines->programsWaiting();
         pipelines->forgetPrograms();
         pipelines->tellRefused(statistics);
-        for (const Runs* kRuns : {&now.placed.runs, &now.placed.maskedRuns, &now.placed.translucentRuns}) {
+        for (const Runs* kRuns :
+             {&now.placed.runs, &now.placed.maskedRuns, &now.placed.waterRuns, &now.placed.translucentRuns}) {
             const bool kOpaque = kRuns == &now.placed.runs;
             const bool kMasked = kRuns == &now.placed.maskedRuns;
-            const Shade kShade = kOpaque ? Shade::Lit : kMasked ? Shade::Masked : Shade::Glass;
+            const bool kWater = kRuns == &now.placed.waterRuns;
+            const Shade kShade = kOpaque ? Shade::Lit : kMasked ? Shade::Masked : kWater ? Shade::Water : Shade::Glass;
             for (const Run& kRun : *kRuns) {
                 if (kRun.program == nullptr) {
                     continue;
@@ -737,23 +741,26 @@ struct SceneRenderer::State {
                 // vertices.
                 const bool kMoves = kRun.program->moves;
                 const std::optional<Shade> kPrepass =
-                    kMasked                ? std::optional{!kSurfaced    ? Shade::Cut
-                                                           : kReflecting ? Shade::CutBentSurfaces
-                                                                         : Shade::CutSurfaces}
-                    : kOpaque && kSurfaced ? std::optional{kReflecting ? Shade::BentSurfaces : Shade::Surfaces}
-                    : kOpaque && kMoves    ? std::optional{Shade::Depth}
-                                           : std::nullopt;
+                    kMasked ? std::optional{!kSurfaced    ? Shade::Cut
+                                            : kReflecting ? Shade::CutBentSurfaces
+                                                          : Shade::CutSurfaces}
+                    : (kOpaque || kWater) && kSurfaced
+                        ? std::optional{kReflecting ? Shade::BentSurfaces : Shade::Surfaces}
+                    : (kOpaque || kWater) && kMoves ? std::optional{Shade::Depth}
+                                                    : std::nullopt;
                 // A masked model casting shadows is cut by its program there
                 // too, as is a translucent one by what it covers,
                 // and a moving one is moved there.
-                const std::optional<Shade> kCast = kMasked || kShade == Shade::Glass ? std::optional{Shade::CutCasting}
-                                                   : kMoves                          ? std::optional{Shade::Casting}
-                                                                                     : std::nullopt;
-                const bool kOwn = pipelines->programPipeline(kRun.program, kShade, kDecaled, kSampling) != nullptr &&
-                                  (!kPrepass.has_value() ||
-                                   pipelines->programPipeline(kRun.program, *kPrepass, false, kSampling) != nullptr) &&
-                                  (!kCast.has_value() || frame->shadows.count == 0 ||
-                                   pipelines->programPipeline(kRun.program, *kCast, false, false) != nullptr);
+                const std::optional<Shade> kCast = kMasked || kWater || kShade == Shade::Glass
+                                                       ? std::optional{Shade::CutCasting}
+                                                   : kMoves ? std::optional{Shade::Casting}
+                                                            : std::nullopt;
+                const bool kOwn =
+                    pipelines->programPipeline(kRun.program, kShade, kDecaled, kSampling) != nullptr &&
+                    (!kPrepass.has_value() ||
+                     pipelines->programPipeline(kRun.program, *kPrepass, false, kSampling && !kWater) != nullptr) &&
+                    (!kCast.has_value() || frame->shadows.count == 0 ||
+                     pipelines->programPipeline(kRun.program, *kCast, false, false) != nullptr);
                 (kOwn ? statistics.programModelsDrawn : statistics.programModelsWaiting) += kRun.count;
             }
         }
@@ -830,9 +837,11 @@ struct SceneRenderer::State {
         meshReads.insert(meshReads.end(), shared.begin(), shared.end());
         RAWFRAME_TRY(mirroring->addPasses(*held, meshReads));
         RAWFRAME_TRY(models->addPrepass(reads));
-        RAWFRAME_TRY(occlusion->addPasses(models->depth(), models->surfaces()));
-        RAWFRAME_TRY(reflecting->addPasses(models->depth(), models->surfaces(), models->bent(), metering->exposure()));
-        RAWFRAME_TRY(contact->addPasses(models->depth()));
+        RAWFRAME_TRY(occlusion->addPasses(models->solidDepth(), models->surfaces()));
+        RAWFRAME_TRY(contact->addPasses(models->solidDepth()));
+        RAWFRAME_TRY(models->addWaterPrepass(reads));
+        RAWFRAME_TRY(reflecting->addPasses(
+            models->depth(), models->solidDepth(), models->surfaces(), models->bent(), metering->exposure()));
         // The models, then the sky where none lies, drawn with the exposure
         // the device holds, reading what the occlusion found and
         // what the reflections met.
@@ -1077,9 +1086,10 @@ struct SceneRenderer::State {
         }
         RAWFRAME_TRY(mirroring->record(mirrored, skyBinding));
         RAWFRAME_TRY(models->recordPrepass(kDrawing));
-        RAWFRAME_TRY(occlusion->record(*pipelines, models->depth()));
-        RAWFRAME_TRY(reflecting->record(*pipelines));
+        RAWFRAME_TRY(occlusion->record(*pipelines, models->solidDepth()));
         RAWFRAME_TRY(contact->record(*pipelines));
+        RAWFRAME_TRY(models->recordWaterPrepass(kDrawing));
+        RAWFRAME_TRY(reflecting->record(*pipelines));
         RAWFRAME_TRY(models->recordLit(kDrawing, decalAtlas->drawn() > 0, skyBinding));
         RAWFRAME_TRY(particles->record());
         RAWFRAME_TRY(capturing->record(models->scene()));
@@ -1146,7 +1156,8 @@ struct SceneRenderer::State {
             statistics.plantDraws += stood->drawn();
             statistics.plantsLeftOut += stood->leftOut();
             statistics.drawCalls += declared->placed.runs.size() + declared->placed.maskedRuns.size() +
-                                    declared->placed.translucentRuns.size() + mirroring->drawn();
+                                    declared->placed.waterRuns.size() + declared->placed.translucentRuns.size() +
+                                    mirroring->drawn();
         }
         temporal->ended(submitted);
         decalAtlas->ended(submitted);

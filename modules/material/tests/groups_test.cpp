@@ -13,6 +13,8 @@
 #include "generated/glass_material.h"
 #include "generated/leaf_graph.h"
 #include "generated/leaf_material.h"
+#include "generated/water_graph.h"
+#include "generated/water_material.h"
 #include "rawframe/material/errors.h"
 #include "rawframe/material/material.h"
 #include "rawframe/test/test.h"
@@ -169,6 +171,37 @@ RAWFRAME_TEST(AGlassIsWrittenAsTheSlangTheScenesTestsDraw) {
     const auto kRoughWritten = generateSlang(*kRough);
     const std::string_view kRoughGolden{reinterpret_cast<const char*>(kFrostedGraph.data()), kFrostedGraph.size()};
     RAWFRAME_EXPECT(kRoughWritten.has_value() && kRoughWritten->transmits && kRoughWritten->source == kRoughGolden);
+}
+
+RAWFRAME_TEST(AWaterIsWrittenAsTheSlangTheScenesTestsDraw) {
+    // water.material is as thick as the way to what lies behind it, tints
+    // and scatters by the way; the scene's tests draw what it is written as,
+    // water_graph.slang, word for word.
+    const std::string_view kDocument{reinterpret_cast<const char*>(kWaterMaterial.data()), kWaterMaterial.size()};
+    const auto kRead = readMaterial(kDocument);
+    RAWFRAME_EXPECT(kRead.has_value());
+    if (!kRead.has_value()) {
+        return;
+    }
+    const auto kWritten = generateSlang(*kRead);
+    const std::string_view kGolden{reinterpret_cast<const char*>(kWaterGraph.data()), kWaterGraph.size()};
+    RAWFRAME_EXPECT(kWritten.has_value() && kWritten->transmits && kWritten->reachesBehind &&
+                    kWritten->source == kGolden);
+    // Such a thickness is a transmitting volume's that gives none itself,
+    // and is behind or left out.
+    const auto kSaid = [](Value inputs, std::string_view thickness) {
+        graph::Document made = coated(std::move(inputs));
+        made.sections.emplace_back("states", objectOf({{"thickness", Value::string(std::string{thickness})}}));
+        return validateSurface(made);
+    };
+    const auto kWeight = std::pair{std::string{"transmission_weight"}, Value::real(1)};
+    RAWFRAME_EXPECT(kSaid(objectOf({kWeight}), "behind").has_value());
+    RAWFRAME_EXPECT(refusedWith(kSaid(objectOf({kWeight}), "given"), MaterialError::Invalid));
+    RAWFRAME_EXPECT(refusedWith(kSaid(objectOf({{"coat_weight", Value::real(1)}}), "behind"), MaterialError::Invalid));
+    RAWFRAME_EXPECT(refusedWith(kSaid(objectOf({{"geometry_thickness", Value::real(1)}, kWeight}), "behind"),
+                                MaterialError::Invalid));
+    RAWFRAME_EXPECT(refusedWith(kSaid(objectOf({{"geometry_thin_walled", Value::boolean(true)}, kWeight}), "behind"),
+                                MaterialError::Invalid));
 }
 
 RAWFRAME_TEST(ALeafIsWrittenAsTheSlangTheScenesTestsDraw) {

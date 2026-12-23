@@ -46,7 +46,7 @@ const MirrorSeen* MirrorPass::seen() const noexcept {
 
 std::size_t MirrorPass::drawn() const noexcept {
     return enabled_ ? buffers_.placed.runs.size() + buffers_.placed.maskedRuns.size() +
-                          buffers_.placed.translucentRuns.size()
+                          buffers_.placed.waterRuns.size() + buffers_.placed.translucentRuns.size()
                     : 0;
 }
 
@@ -123,7 +123,13 @@ result::Status MirrorPass::declare(const render_scene::SceneFrame& frame,
     if (shadowed_) {
         RAWFRAME_TRY(shadows_.declare(kShown, block, writes));
     }
-    RAWFRAME_TRY(models_.declare(width_, height_, 1, false, false, false, false));
+    RAWFRAME_TRY(models_.declare(
+        width_,
+        height_,
+        1,
+        false,
+        false,
+        {.waters = !buffers_.placed.waterRuns.empty(), .translucent = !buffers_.placed.translucentRuns.empty()}));
     seen_ = MirrorSeen{.depth = models_.depth(),
                        .viewProjection = block.viewProjection,
                        .toPoint = kToPoint,
@@ -162,6 +168,7 @@ result::Status MirrorPass::addPasses(const DeviceMeshes& meshes, const std::vect
     }
     buffers_.litBy(all);
     RAWFRAME_TRY(models_.addPrepass(all));
+    RAWFRAME_TRY(models_.addWaterPrepass(all));
     RAWFRAME_TRY(models_.addLitPass(all));
     const std::array<mrhiAccess, 2> kCopied = {levelsOf(models_.scene(), mrhi_accessCopySource, 0, 1),
                                                levelsOf(seen_.picture, mrhi_accessCopyDestination, 0, 1)};
@@ -226,6 +233,7 @@ result::Status MirrorPass::record(const Drawing& view, std::array<mrhiBinding, 4
         RAWFRAME_TRY(shadows_.record(kCasting, buffers_.placed));
     }
     RAWFRAME_TRY(models_.recordPrepass(own));
+    RAWFRAME_TRY(models_.recordWaterPrepass(own));
     RAWFRAME_TRY(models_.recordLit(own, false, sky));
     const mrhiTextureCopy kFrom{.resource = models_.scene()};
     const mrhiTextureCopy kTo{.resource = seen_.picture};

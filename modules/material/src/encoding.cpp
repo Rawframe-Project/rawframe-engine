@@ -243,9 +243,10 @@ std::vector<std::byte> encodeProgram(const ProgramMaterial& made) {
     bytes.push_back(static_cast<std::byte>(made.shading));
     bytes.push_back(static_cast<std::byte>(made.blend));
     bytes.push_back(static_cast<std::byte>(made.doubleSided ? 1 : 0));
-    // Its flags (format 5): one where it moves, two where it
-    // transmits.
-    bytes.push_back(static_cast<std::byte>((made.moves ? 1 : 0) | (made.transmits ? 2 : 0)));
+    // Its flags: one where it moves, two where it transmits, four where its
+    // thickness reaches what lies behind it.
+    bytes.push_back(
+        static_cast<std::byte>((made.moves ? 1 : 0) | (made.transmits ? 2 : 0) | (made.reachesBehind ? 4 : 0)));
     putWord(bytes, std::bit_cast<std::uint32_t>(made.alphaCutoff));
     // What it was linked with (format 7).
     for (const std::uint64_t kHalf : {made.scene.high, made.scene.low}) {
@@ -306,8 +307,8 @@ result::Result<ProgramMaterial> decodeProgram(std::span<const std::byte> bytes) 
     const std::span<const std::byte> kStates = kTake(4);
     const float kCutoff = std::bit_cast<float>(kWord());
     if (!fits || std::to_integer<std::uint8_t>(kStates[0]) > 1 || std::to_integer<std::uint8_t>(kStates[1]) > 2 ||
-        std::to_integer<std::uint8_t>(kStates[2]) > 1 || std::to_integer<std::uint8_t>(kStates[3]) > 3 ||
-        !(kCutoff >= 0) || !(kCutoff <= 1)) {
+        std::to_integer<std::uint8_t>(kStates[2]) > 1 || std::to_integer<std::uint8_t>(kStates[3]) > 7 ||
+        (std::to_integer<std::uint8_t>(kStates[3]) & 6U) == 4U || !(kCutoff >= 0) || !(kCutoff <= 1)) {
         return invalid("a program material's states are in their sets, its cutoff from nought to one");
     }
     made.shading = static_cast<Shading>(kStates[0]);
@@ -315,6 +316,7 @@ result::Result<ProgramMaterial> decodeProgram(std::span<const std::byte> bytes) 
     made.doubleSided = kStates[2] != std::byte{0};
     made.moves = (std::to_integer<std::uint8_t>(kStates[3]) & 1U) != 0;
     made.transmits = (std::to_integer<std::uint8_t>(kStates[3]) & 2U) != 0;
+    made.reachesBehind = (std::to_integer<std::uint8_t>(kStates[3]) & 4U) != 0;
     made.alphaCutoff = kCutoff;
     for (std::uint64_t* const kHalf : {&made.scene.high, &made.scene.low}) {
         *kHalf = static_cast<std::uint64_t>(kWord()) << 32U;

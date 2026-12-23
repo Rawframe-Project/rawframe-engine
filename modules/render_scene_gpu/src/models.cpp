@@ -20,17 +20,12 @@ constexpr std::uint32_t kMostBehindLevels = 7;
 
 } // namespace
 
-result::Status ModelPasses::declare(std::uint32_t width,
-                                    std::uint32_t height,
-                                    std::uint32_t samples,
-                                    bool surfaced,
-                                    bool bends,
-                                    bool transmits,
-                                    bool blurred) {
+result::Status ModelPasses::declare(
+    std::uint32_t width, std::uint32_t height, std::uint32_t samples, bool surfaced, bool bends, const Seeing& seeing) {
     samples_ = samples;
     surfaced_ = surfaced;
     bends_ = surfaced && bends;
-    transmits_ = transmits;
+    seeing_ = seeing;
     width_ = width;
     height_ = height;
     behind_ = {};
@@ -39,10 +34,11 @@ result::Status ModelPasses::declare(std::uint32_t width,
     // chain is.
     behindLevels_ = 1;
     for (std::uint32_t across = width, down = height;
-         blurred && behindLevels_ < kMostBehindLevels && across >= 8 && down >= 8;
+         seeing.transmits && seeing.blurred && behindLevels_ < kMostBehindLevels && across >= 8 && down >= 8;
          across /= 2, down /= 2) {
         ++behindLevels_;
     }
+    solidDepth_ = {};
     surfaces_ = {};
     bent_ = {};
     sampledScene_ = {};
@@ -57,6 +53,7 @@ result::Status ModelPasses::declare(std::uint32_t width,
          {std::tuple{kSceneFormat, &scene_, 1U, true},
           std::tuple{kMotionFormat, &motion_, 1U, true},
           std::tuple{kDepthFormat, &depth_, 1U, true},
+          std::tuple{kDepthFormat, &solidDepth_, 1U, seeing.waters},
           std::tuple{kSurfaceFormat, &surfaces_, 1U, surfaced},
           std::tuple{kBentFormat, &bent_, 1U, bends_},
           std::tuple{kSceneFormat, &sampledScene_, samples, samples > 1},
@@ -64,7 +61,7 @@ result::Status ModelPasses::declare(std::uint32_t width,
           std::tuple{kDepthFormat, &sampledDepth_, samples, samples > 1},
           std::tuple{kSurfaceFormat, &sampledSurfaces_, samples, samples > 1 && surfaced},
           std::tuple{kBentFormat, &sampledBent_, samples, samples > 1 && bends_},
-          std::tuple{kSceneFormat, &behind_, 1U, transmits}}) {
+          std::tuple{kSceneFormat, &behind_, 1U, seeing.transmits || seeing.waters}}) {
         if (!kWanted) {
             continue;
         }
@@ -82,7 +79,7 @@ result::Status ModelPasses::declare(std::uint32_t width,
 }
 
 mrhiDepthTarget ModelPasses::depthTarget() const noexcept {
-    return mrhiDepthTarget{.resource = samples_ > 1 ? sampledDepth_ : depth_,
+    return mrhiDepthTarget{.resource = samples_ > 1 ? sampledDepth_ : solidDepth(),
                            .mip = 0,
                            .layer = 0,
                            .depthLoad = mrhi_loadClear,
@@ -106,6 +103,20 @@ void target(mrhiColorTarget& into, mrhiResourceId many, mrhiResourceId single, m
     into.store = kSampled ? mrhi_storeDiscard : mrhi_storeKeep;
     into.load = mrhi_loadClear;
     into.clear = clear;
+}
+
+/// A depth's one level, read or copied as `kind`.
+mrhiAccess depthOf(mrhiResourceId of, mrhiAccessKind kind) noexcept {
+    return {.resource = of,
+            .kind = kind,
+            .range = {.baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = 1, .aspect = mrhi_aspectDepthOnly}};
+}
+
+/// A picture's first levels, as `kind`.
+mrhiAccess lightOf(mrhiResourceId of, mrhiAccessKind kind, std::uint32_t levels = 1) noexcept {
+    return {.resource = of,
+            .kind = kind,
+            .range = {.baseMip = 0, .mipCount = levels, .baseLayer = 0, .layerCount = 1, .aspect = {}}};
 }
 
 } // namespace
@@ -134,18 +145,64 @@ result::Status ModelPasses::addPrepass(const std::vector<mrhiAccess>& reads) {
     }
     // The multisampled depth's first sample, into the one-sample depth the
     // screen-space effects and the post chain read.
-    const mrhiAccess kSamples{
-        .resource = sampledDepth_,
-        .kind = mrhi_accessSampled,
-        .range = {.baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = 1, .aspect = mrhi_aspectDepthOnly}};
+    const mrhiAccess kSamples = depthOf(sampledDepth_, mrhi_accessSampled);
     mrhiPassDef resolveDef = mrhiDefaultPassDef();
     resolveDef.accesses = &kSamples;
     resolveDef.accessCount = 1;
     resolveDef.depthTarget = depthTarget();
-    resolveDef.depthTarget.resource = depth_;
+    resolveDef.depthTarget.resource = solidDepth();
     resolveDef.depthTarget.depthLoad = mrhi_loadDiscard;
     if (const mrhiResult kAdded = mrhiAddPass(native_, &resolveDef, &resolve_); kAdded != mrhi_success) {
         return failed("the depth's resolve could not be added", kAdded);
+    }
+    return {};
+}
+
+result::Status ModelPasses::addWaterPrepass(const std::vector<mrhiAccess>& reads) {
+    if (!seeing_.waters) {
+        return {};
+    }
+    const std::array<mrhiAccess, 2> kCopied = {depthOf(solidDepth_, mrhi_accessCopySource),
+                                               depthOf(depth_, mrhi_accessCopyDestination)};
+    mrhiPassDef copy = mrhiDefaultPassDef();
+    copy.passClass = mrhi_passTransfer;
+    copy.accesses = kCopied.data();
+    copy.accessCount = static_cast<std::uint32_t>(kCopied.size());
+    if (const mrhiResult kAdded = mrhiAddPass(native_, &copy, &depthCopying_); kAdded != mrhi_success) {
+        return failed("the copy of the opaque models' depth could not be added", kAdded);
+    }
+    // One sample a pixel in every frame, as all that reads it takes: a
+    // multisampled frame's samples get theirs as it is lit.
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.accesses = reads.data();
+    def.accessCount = static_cast<std::uint32_t>(reads.size());
+    for (const mrhiResourceId kInto : {surfaces_, bent_}) {
+        if (kInto.index1 != 0) {
+            target(def.colorTargets[def.colorTargetCount], {}, kInto, {});
+            def.colorTargets[def.colorTargetCount++].load = mrhi_loadKeep;
+        }
+    }
+    def.depthTarget = depthTarget();
+    def.depthTarget.resource = depth_;
+    def.depthTarget.depthLoad = mrhi_loadKeep;
+    if (timer_ != nullptr) {
+        timer_->time(def, "water depth");
+    }
+    if (const mrhiResult kAdded = mrhiAddPass(native_, &def, &waterPrepass_); kAdded != mrhi_success) {
+        return failed("the water's depth pass could not be added", kAdded);
+    }
+    return {};
+}
+
+result::Status ModelPasses::addBehindCopy(mrhiPassId& pass) {
+    const std::array<mrhiAccess, 2> kCopied = {lightOf(scene_, mrhi_accessCopySource),
+                                               lightOf(behind_, mrhi_accessCopyDestination)};
+    mrhiPassDef copy = mrhiDefaultPassDef();
+    copy.passClass = mrhi_passTransfer;
+    copy.accesses = kCopied.data();
+    copy.accessCount = static_cast<std::uint32_t>(kCopied.size());
+    if (const mrhiResult kAdded = mrhiAddPass(native_, &copy, &pass); kAdded != mrhi_success) {
+        return failed("the copy of the light behind a model could not be added", kAdded);
     }
     return {};
 }
@@ -160,19 +217,11 @@ result::Status ModelPasses::addLitPass(const std::vector<mrhiAccess>& reads) {
     def.depthTarget = depthTarget();
     def.depthTarget.depthLoad = mrhi_loadKeep;
     def.depthTarget.readOnly = true;
-    if (!transmits_) {
-        if (timer_ != nullptr) {
-            timer_->time(def, litNamed_);
-        }
-        if (const mrhiResult kAdded = mrhiAddPass(native_, &def, &lit_); kAdded != mrhi_success) {
-            return failed("the models' pass could not be added", kAdded);
-        }
-        return {};
-    }
-    // Where a model transmits: the opaque models and the sky, kept,
+    const bool kSplit = seeing_.transmits || seeing_.waters;
+    // Where one sees through a model: the opaque models and the sky, kept,
     // and resolved where multisampled; their light copied; then the
-    // translucent models over it, reading the copy.
-    for (mrhiColorTarget& kept : std::span{def.colorTargets, def.colorTargetCount}) {
+    // models over it, reading the copy.
+    for (mrhiColorTarget& kept : std::span{def.colorTargets, kSplit ? def.colorTargetCount : 0}) {
         kept.store = mrhi_storeKeep;
     }
     if (timer_ != nullptr) {
@@ -181,49 +230,56 @@ result::Status ModelPasses::addLitPass(const std::vector<mrhiAccess>& reads) {
     if (const mrhiResult kAdded = mrhiAddPass(native_, &def, &lit_); kAdded != mrhi_success) {
         return failed("the models' pass could not be added", kAdded);
     }
-    const std::array<mrhiAccess, 2> kCopied = {
-        mrhiAccess{.resource = scene_,
-                   .kind = mrhi_accessCopySource,
-                   .range = {.baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = 1, .aspect = {}}},
-        mrhiAccess{.resource = behind_,
-                   .kind = mrhi_accessCopyDestination,
-                   .range = {.baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = 1, .aspect = {}}}};
-    mrhiPassDef copy = mrhiDefaultPassDef();
-    copy.passClass = mrhi_passTransfer;
-    copy.accesses = kCopied.data();
-    copy.accessCount = static_cast<std::uint32_t>(kCopied.size());
-    if (const mrhiResult kAdded = mrhiAddPass(native_, &copy, &copying_); kAdded != mrhi_success) {
-        return failed("the copy of the opaque models' light could not be added", kAdded);
-    }
-    // Each level after the first halved from the one before.
-    for (std::uint32_t level = 1; level < behindLevels_; ++level) {
-        const mrhiAccess kRead{
-            .resource = behind_,
-            .kind = mrhi_accessSampled,
-            .range = {.baseMip = level - 1, .mipCount = 1, .baseLayer = 0, .layerCount = 1, .aspect = {}}};
-        mrhiPassDef halved = mrhiDefaultPassDef();
-        halved.colorTargets[0].resource = behind_;
-        halved.colorTargets[0].mip = level;
-        halved.colorTargets[0].load = mrhi_loadDiscard;
-        halved.colorTargets[0].store = mrhi_storeKeep;
-        halved.colorTargetCount = 1;
-        halved.accesses = &kRead;
-        halved.accessCount = 1;
-        if (const mrhiResult kAdded = mrhiAddPass(native_, &halved, &halving_.emplace_back()); kAdded != mrhi_success) {
-            return failed("the levels of the opaque models' light could not be added", kAdded);
-        }
-    }
-    std::vector<mrhiAccess> glassReads = reads;
-    glassReads.push_back(
-        mrhiAccess{.resource = behind_,
-                   .kind = mrhi_accessSampled,
-                   .range = {.baseMip = 0, .mipCount = behindLevels_, .baseLayer = 0, .layerCount = 1, .aspect = {}}});
-    mrhiPassDef glass = def;
-    glass.accesses = glassReads.data();
-    glass.accessCount = static_cast<std::uint32_t>(glassReads.size());
-    for (mrhiColorTarget& loaded : std::span{glass.colorTargets, glass.colorTargetCount}) {
+    mrhiPassDef over = def;
+    for (mrhiColorTarget& loaded : std::span{over.colorTargets, over.colorTargetCount}) {
         loaded.load = mrhi_loadKeep;
     }
+    over.depthTarget.resource = samples_ > 1 ? sampledDepth_ : depth_;
+    if (seeing_.waters) {
+        RAWFRAME_TRY(addBehindCopy(belowCopying_));
+        std::vector<mrhiAccess> below = reads;
+        below.push_back(lightOf(behind_, mrhi_accessSampled));
+        below.push_back(depthOf(solidDepth_, mrhi_accessSampled));
+        mrhiPassDef water = over;
+        water.accesses = below.data();
+        water.accessCount = static_cast<std::uint32_t>(below.size());
+        water.depthTarget.readOnly = false;
+        if (timer_ != nullptr) {
+            timer_->time(water, "water");
+        }
+        if (const mrhiResult kAdded = mrhiAddPass(native_, &water, &water_); kAdded != mrhi_success) {
+            return failed("the water's pass could not be added", kAdded);
+        }
+    }
+    if (!kSplit || !seeing_.translucent) {
+        return {};
+    }
+    std::vector<mrhiAccess> glassReads = reads;
+    halving_.clear();
+    if (seeing_.transmits) {
+        RAWFRAME_TRY(addBehindCopy(copying_));
+        // Each level after the first halved from the one before.
+        for (std::uint32_t level = 1; level < behindLevels_; ++level) {
+            mrhiAccess read = lightOf(behind_, mrhi_accessSampled);
+            read.range.baseMip = level - 1;
+            mrhiPassDef halved = mrhiDefaultPassDef();
+            halved.colorTargets[0].resource = behind_;
+            halved.colorTargets[0].mip = level;
+            halved.colorTargets[0].load = mrhi_loadDiscard;
+            halved.colorTargets[0].store = mrhi_storeKeep;
+            halved.colorTargetCount = 1;
+            halved.accesses = &read;
+            halved.accessCount = 1;
+            if (const mrhiResult kAdded = mrhiAddPass(native_, &halved, &halving_.emplace_back());
+                kAdded != mrhi_success) {
+                return failed("the levels of the light behind a model could not be added", kAdded);
+            }
+        }
+        glassReads.push_back(lightOf(behind_, mrhi_accessSampled, behindLevels_));
+    }
+    mrhiPassDef glass = over;
+    glass.accesses = glassReads.data();
+    glass.accessCount = static_cast<std::uint32_t>(glassReads.size());
     if (timer_ != nullptr) {
         timer_->time(glass, "glass");
     }
@@ -259,10 +315,10 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
     std::optional<render_scene::SceneTextures> bound;
     for (const Run& run : runs) {
         mrhiGraphicsPipelineId wanted = kEngine;
-        if (const Asked* kOwn =
-                shaded.has_value() && run.program != nullptr
-                    ? with.pipelines->programPipeline(run.program, shaded->shade, shaded->decaled, samples_ > 1)
-                    : nullptr;
+        if (const Asked* kOwn = shaded.has_value() && run.program != nullptr
+                                    ? with.pipelines->programPipeline(
+                                          run.program, shaded->shade, shaded->decaled, samples_ > 1 && !shaded->single)
+                                    : nullptr;
             kOwn != nullptr) {
             wanted = kOwn->pipeline;
         }
@@ -370,6 +426,48 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
     return {};
 }
 
+result::Status ModelPasses::recordWaterPrepass(const Drawing& with) {
+    if (!seeing_.waters) {
+        return {};
+    }
+    std::array<mrhiBinding, kTableSlots> table = with.table;
+    for (const std::uint32_t kSlot : {21U, 22U, 23U}) {
+        table[kSlot] = textureAt(kSlot, resourceOf(with.textures->resource(0)));
+    }
+    const mrhiTextureCopy kFrom{.resource = solidDepth_, .aspect = mrhi_aspectDepthOnly};
+    const mrhiTextureCopy kTo{.resource = depth_, .aspect = mrhi_aspectDepthOnly};
+    const mrhiExtent3d kExtent{.width = width_, .height = height_, .depthOrLayers = 1};
+    if (mrhiResult outcome = mrhi_success;
+        (outcome = mrhiPass_Begin(native_, depthCopying_)) != mrhi_success ||
+        (outcome = mrhiPass_CopyTexture(native_, depthCopying_, &kFrom, &kTo, &kExtent)) != mrhi_success ||
+        (outcome = mrhiPass_End(native_, depthCopying_)) != mrhi_success ||
+        (outcome = mrhiPass_Begin(native_, waterPrepass_)) != mrhi_success) {
+        return failed("the opaque models' depth could not be copied", outcome);
+    }
+    const Pipelines& pipelines = *with.pipelines;
+    const Asked& kEngine = bends_ ? pipelines.bentSurfaces : surfaced_ ? pipelines.surfaces : pipelines.depth;
+    const Shade kShade = bends_ ? Shade::BentSurfaces : surfaced_ ? Shade::Surfaces : Shade::Depth;
+    RAWFRAME_TRY(drawRuns(
+        with, table, waterPrepass_, kEngine, kEngine, with.placed->waterRuns, Shaded{.shade = kShade, .single = true}));
+    if (const mrhiResult kOutcome = mrhiPass_End(native_, waterPrepass_); kOutcome != mrhi_success) {
+        return failed("a scene pass could not end", kOutcome);
+    }
+    return {};
+}
+
+result::Status ModelPasses::recordBehindCopy(mrhiPassId pass) {
+    const mrhiTextureCopy kFrom{.resource = scene_};
+    const mrhiTextureCopy kTo{.resource = behind_};
+    const mrhiExtent3d kExtent{.width = width_, .height = height_, .depthOrLayers = 1};
+    if (mrhiResult outcome = mrhi_success;
+        (outcome = mrhiPass_Begin(native_, pass)) != mrhi_success ||
+        (outcome = mrhiPass_CopyTexture(native_, pass, &kFrom, &kTo, &kExtent)) != mrhi_success ||
+        (outcome = mrhiPass_End(native_, pass)) != mrhi_success) {
+        return failed("the light behind a model could not be copied", outcome);
+    }
+    return {};
+}
+
 result::Status ModelPasses::recordLit(const Drawing& with, bool decaled, std::span<const mrhiBinding> sky) {
     const Pipelines& pipelines = *with.pipelines;
     const Multisampled& kMany = pipelines.multisampled;
@@ -398,23 +496,46 @@ result::Status ModelPasses::recordLit(const Drawing& with, bool decaled, std::sp
         (outcome = mrhiPass_Draw(native_, lit_, 3, 1, 0, 0)) != mrhi_success) {
         return failed("the sky could not be drawn", outcome);
     }
-    // Where a model transmits, the translucent are drawn in a pass of their
-    // own, over a copy of what came before, which their table's slot 28
-    // reads.
+    // Where one sees through a model, it is drawn in a pass of its own over a
+    // copy of what came before, which its table's slot 28 reads: those that
+    // reach behind them first, by the opaque models' depth in slot 23, then
+    // the translucent, over a copy that has them.
     mrhiPassId translucent = lit_;
-    if (transmits_) {
-        if (const mrhiResult kOutcome = mrhiPass_End(native_, lit_); kOutcome != mrhi_success) {
+    const auto kNext = [this, &translucent](mrhiPassId next) -> result::Status {
+        if (const mrhiResult kOutcome = mrhiPass_Begin(native_, next); kOutcome != mrhi_success) {
+            return failed("a scene pass could not begin", kOutcome);
+        }
+        translucent = next;
+        return {};
+    };
+    const auto kEnd = [this, &translucent]() -> result::Status {
+        if (const mrhiResult kOutcome = mrhiPass_End(native_, translucent); kOutcome != mrhi_success) {
             return failed("a scene pass could not end", kOutcome);
         }
-        const mrhiTextureCopy kFrom{.resource = scene_};
-        const mrhiTextureCopy kTo{.resource = behind_};
-        const mrhiExtent3d kExtent{.width = width_, .height = height_, .depthOrLayers = 1};
-        if (mrhiResult outcome = mrhi_success;
-            (outcome = mrhiPass_Begin(native_, copying_)) != mrhi_success ||
-            (outcome = mrhiPass_CopyTexture(native_, copying_, &kFrom, &kTo, &kExtent)) != mrhi_success ||
-            (outcome = mrhiPass_End(native_, copying_)) != mrhi_success) {
-            return failed("the opaque models' light could not be copied", outcome);
+        return {};
+    };
+    if (seeing_.waters) {
+        RAWFRAME_TRY(kEnd());
+        RAWFRAME_TRY(recordBehindCopy(belowCopying_));
+        RAWFRAME_TRY(kNext(water_));
+        std::array<mrhiBinding, kTableSlots> below = table;
+        below[23] = depthAt(23, solidDepth_);
+        below[28] = textureAt(28, behind_);
+        below[28].range.mipCount = 1;
+        RAWFRAME_TRY(drawRuns(with,
+                              below,
+                              water_,
+                              decaled ? pipelines.litDecaled : pipelines.lit,
+                              decaled ? kMany.litDecaled : kMany.lit,
+                              with.placed->waterRuns,
+                              Shaded{.shade = Shade::Water, .decaled = decaled}));
+        if (!seeing_.translucent) {
+            return kEnd();
         }
+    }
+    if (seeing_.transmits) {
+        RAWFRAME_TRY(kEnd());
+        RAWFRAME_TRY(recordBehindCopy(copying_));
         for (std::size_t at = 0; at < halving_.size(); ++at) {
             mrhiBinding before = textureAt(0, behind_);
             before.range.baseMip = static_cast<std::uint32_t>(at);
@@ -431,12 +552,12 @@ result::Status ModelPasses::recordLit(const Drawing& with, bool decaled, std::sp
                 return failed("the opaque models' light could not be halved", outcome);
             }
         }
-        if (const mrhiResult kOutcome = mrhiPass_Begin(native_, glass_); kOutcome != mrhi_success) {
-            return failed("a scene pass could not begin", kOutcome);
-        }
-        translucent = glass_;
+        RAWFRAME_TRY(kNext(glass_));
         table[28] = textureAt(28, behind_);
         table[28].range.mipCount = behindLevels_;
+    } else if (seeing_.waters) {
+        RAWFRAME_TRY(kEnd());
+        RAWFRAME_TRY(kNext(glass_));
     }
     RAWFRAME_TRY(
         decaled
@@ -448,10 +569,7 @@ result::Status ModelPasses::recordLit(const Drawing& with, bool decaled, std::sp
                        with.placed->translucentRuns,
                        kGlass)
             : drawRuns(with, table, translucent, pipelines.glass, kMany.glass, with.placed->translucentRuns, kGlass));
-    if (const mrhiResult kOutcome = mrhiPass_End(native_, translucent); kOutcome != mrhi_success) {
-        return failed("a scene pass could not end", kOutcome);
-    }
-    return {};
+    return kEnd();
 }
 
 mrhiResourceId ModelPasses::scene() const noexcept {
@@ -464,6 +582,10 @@ mrhiResourceId ModelPasses::motion() const noexcept {
 
 mrhiResourceId ModelPasses::depth() const noexcept {
     return depth_;
+}
+
+mrhiResourceId ModelPasses::solidDepth() const noexcept {
+    return seeing_.waters ? solidDepth_ : depth_;
 }
 
 mrhiResourceId ModelPasses::surfaces() const noexcept {

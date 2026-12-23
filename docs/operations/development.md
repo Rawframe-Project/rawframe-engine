@@ -96,7 +96,7 @@ Some files are committed because CI cannot regenerate them. Never edit them by h
 | `modules/material/library/` | The material functions every graph may call | `tools/make_functions.py modules/material/library` |
 | `modules/studio/icons/icons.rgba`, `modules/studio/src/icons.h` | Studio's icons, drawn by a headless Chrome | `tools/make_studio_icons.py` |
 | `modules/build/tests/golden/` | The packing format's golden vectors | the build tests with `RAWFRAME_WRITE_GOLDEN=1` |
-| Sounds and pictures of the sample games | Made from nothing but noise and sines, so the games carry no one else's recording | `tools/make_cannon.py`, `make_knock.py`, `make_music.py`, `make_sky.py`, `make_stone.py`, `make_waves.py`, each with its output path |
+| Sounds and pictures of the sample games | Made from nothing but noise and sines, so the games carry no one else's recording | `tools/make_cannon.py`, `make_knock.py`, `make_music.py`, `make_shore.py`, `make_sky.py`, `make_stone.py`, `make_waves.py`, each with its output path |
 
 A build embeds only the shader container its driver reads, so the committed containers are the source of every shipped shader; no shipped program compiles one.
 

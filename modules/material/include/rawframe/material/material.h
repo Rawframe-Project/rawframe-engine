@@ -47,7 +47,9 @@
 // The optional `states` (the declared material states, in this
 // order, each left out at its default): `shading` `lit` or `unlit`;
 // `blend` `opaque`, `masked`, or `translucent`; `alpha_cutoff` (0.5,
-// masked only); `double_sided` (false).
+// masked only); `double_sided` (false); `thickness` `given`, by
+// `geometry_thickness`, or `behind`, a transmitting material's alone: the
+// way through it to what lies behind it, as through water to its bed.
 //
 // The standard node library's first two nodes feed it a texture:
 //
@@ -267,6 +269,9 @@ struct Material {
     Blend blend = Blend::Opaque;
     float alphaCutoff = 0.5F;
     bool doubleSided = false;
+    /// Whether its thickness is the way to what lies behind it, a program
+    /// material's alone.
+    bool reachesBehind = false;
     Surface surface;
     Textures textures;
 
@@ -448,6 +453,8 @@ struct GeneratedSlang {
     /// Whether it transmits what is behind it: its transmission weight is
     /// given.
     bool transmits = false;
+    /// Whether its thickness is the way to what lies behind it.
+    bool reachesBehind = false;
     /// The material's declared states, which its program does not say.
     Shading shading = Shading::Lit;
     Blend blend = Blend::Opaque;
@@ -485,6 +492,10 @@ struct ProgramMaterial {
     /// Whether it transmits what is behind it: drawn after the
     /// opaque models, reading a copy of what they made.
     bool transmits = false;
+    /// Whether its thickness is the way to what lies behind it, as water's
+    /// is: drawn after the opaque models and before the other transmitting
+    /// ones, a surface to whatever is drawn later. It transmits then.
+    bool reachesBehind = false;
     /// The digest of the scene's shaders its containers were linked with,
     /// which a renderer built of others does not draw.
     base::Bits128 scene;
@@ -500,7 +511,8 @@ struct ProgramMaterial {
 
 /// A program material's bytes: `RFMP`, format 7;
 /// its states (shading, blend, double sided, a byte each, and its flags,
-/// one where its vertices move, two where it transmits) and alpha
+/// one where its vertices move, two where it transmits, four where its
+/// thickness reaches what lies behind it, which also transmits) and alpha
 /// cutoff; the digest of the scene's shaders it was linked with, high word
 /// first; its parameters' numbers; the count of its textures, then each
 /// one's identity (low word first), filter, address, the interface input
@@ -511,6 +523,11 @@ struct ProgramMaterial {
 /// no parameters, no texture inputs, no flag of transmission, no texture's
 /// stage, or no digest of the scene's shaders, are read no more: a cook's key
 /// changes with its toolchain, so what was cooked so is cooked again.
+///
+/// The digest covers the shaders alone. What the generated code and the
+/// renderer agree on in C++ is not in it: the row a material's inputs start
+/// at, and the slots its own textures take. A change to either wants a new
+/// format number here.
 [[nodiscard]] std::vector<std::byte> encodeProgram(const ProgramMaterial& made);
 /// Refuses (`Invalid`) bytes `encodeProgram` would not write: states out of
 /// their sets, more textures in a stage than it may read, one naming none

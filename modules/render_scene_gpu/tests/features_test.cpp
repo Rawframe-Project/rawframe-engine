@@ -18,6 +18,8 @@
 #include "generated/glass_graph_shadow_container.h"
 #include "generated/leaf_graph_scene_container.h"
 #include "generated/leaf_graph_shadow_container.h"
+#include "generated/water_graph_scene_container.h"
+#include "generated/water_graph_shadow_container.h"
 #include "programs.h"
 #include "rawframe/base/half.h"
 #include "rawframe/material/material.h"
@@ -206,6 +208,147 @@ RAWFRAME_TEST(AGlassShowsWhatLiesBehindIt) {
                 kSeen[2]);
     RAWFRAME_EXPECT(std::abs(kHidden[0] - kHidden[1]) < 30);
     RAWFRAME_EXPECT(kSeen[0] > kSeen[1] + 60 && kSeen[0] > kSeen[2] + 60);
+}
+
+RAWFRAME_TEST(AWaterTakesMoreLightTheDeeperItIs) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // A water's surface three meters ahead, facing the eye, over a white bed
+    // that shines by itself, half a meter behind it on the left and three
+    // meters on the right; and a glass ball before the deep, which shows the
+    // water, not the bed without it. water.material as rawframe.material
+    // writes it (water_graph.slang) lets red through least.
+    SceneFrame frame = looking();
+    frame.shadows.count = 0;
+    SceneDraw shallow = box(3 + 0.5F + 2, 2, {1, 1, 1, 1});
+    shallow.model[12] = -2;
+    SceneDraw deep = box(3 + 3 + 2, 2, {1, 1, 1, 1});
+    deep.model[0] = 4;
+    deep.model[5] = 4;
+    deep.model[12] = 4;
+    shallow.material = deep.material = 1;
+    SceneDraw water = box(3 + 4, 4, {1, 1, 1, 1});
+    water.material = 2;
+    SceneDraw ball = box(2, 0.3F, {1, 1, 1, 1}, render_scene::kSphere);
+    ball.model[12] = 0.5F;
+    ball.material = 3;
+    frame.draws = {shallow, deep, water, ball};
+    frame.translucent = 2;
+    render_scene::MaterialBlob shining = render_scene::noMaterial();
+    shining[render_scene::kFlagsAt] = 1;
+    frame.materials = {render_scene::noMaterial(), shining, render_scene::noMaterial(), render_scene::noMaterial()};
+    // The water's color and how much of it is water.
+    std::ranges::copy(std::array{0.2F, 0.7F, 0.9F, 0.0F, 1.0F}, frame.materials[2].begin() + material::kBlobFloats);
+    const auto kProgram = [](std::span<const std::uint8_t> scene, std::span<const std::uint8_t> shadow, bool behind) {
+        auto one = std::make_shared<material::ProgramMaterial>(*programOf(scene, shadow, material::Shading::Lit));
+        one->transmits = true;
+        one->reachesBehind = behind;
+        return one;
+    };
+    frame.programs = {nullptr,
+                      nullptr,
+                      kProgram(kWaterGraphScene, kWaterGraphShadow, true),
+                      kProgram(kGlassGraphScene, kGlassGraphShadow, false)};
+    std::array<std::array<int, 3>, 2> before{};
+    for (const std::uint32_t kSamples : {1U, 4U}) {
+        frame.samples = kSamples;
+        const auto kSeen =
+            drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+        RAWFRAME_EXPECT(kSeen.has_value());
+        if (!kSeen.has_value()) {
+            return;
+        }
+        const std::array<int, 3> kShallow = at(*kSeen, 20, 32);
+        const std::array<int, 3> kDeep = at(*kSeen, 56, 32);
+        const std::array<int, 3> kThrough = at(*kSeen, 40, 32);
+        std::printf("%u samples: shallow %d %d %d, deep %d %d %d, deep through the ball %d %d %d\n",
+                    kSamples,
+                    kShallow[0],
+                    kShallow[1],
+                    kShallow[2],
+                    kDeep[0],
+                    kDeep[1],
+                    kDeep[2],
+                    kThrough[0],
+                    kThrough[1],
+                    kThrough[2]);
+        // Blue goes through both, red through the shallow alone.
+        RAWFRAME_EXPECT(kShallow[0] > kDeep[0] + 60 && kDeep[2] > kDeep[0] + 60);
+        RAWFRAME_EXPECT(kThrough[2] > kThrough[0] + 60);
+        // The same at many samples a pixel.
+        for (std::size_t channel = 0; channel < 3 && kSamples > 1; ++channel) {
+            RAWFRAME_EXPECT(std::abs(kShallow[channel] - before[0][channel]) < 4 &&
+                            std::abs(kDeep[channel] - before[1][channel]) < 4);
+        }
+        before = {kShallow, kDeep};
+    }
+    // Seen through a mirror, whose first plane is tilted before the water, it is
+    // as deep.
+    frame.samples = 1;
+    const std::array<float, 16> kProjection = frame.projection;
+    const float kMost = std::sqrt(0.5F) * ((1 / kProjection[0]) + 1);
+    frame.projection[2] = -std::sqrt(0.5F) / kMost;
+    frame.projection[10] = -1 + (std::sqrt(0.5F) / kMost);
+    frame.projection[14] = 1 / kMost;
+    const auto kMirrored =
+        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+    RAWFRAME_EXPECT(kMirrored.has_value());
+    if (!kMirrored.has_value()) {
+        return;
+    }
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        RAWFRAME_EXPECT(std::abs(at(*kMirrored, 20, 32)[channel] - before[0][channel]) < 4 &&
+                        std::abs(at(*kMirrored, 56, 32)[channel] - before[1][channel]) < 4);
+    }
+    frame.projection = kProjection;
+    // One that lets no red through, over a bed as high as its surface: where it
+    // is no depth at all, there is still a color.
+    SceneDraw bank = box(3 + 1, 1, {1, 1, 1, 1});
+    bank.material = 1;
+    frame.draws = {bank, water};
+    frame.translucent = 1;
+    frame.materials[2][material::kBlobFloats] = 0;
+    const auto kRisen =
+        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+    RAWFRAME_EXPECT(kRisen.has_value());
+    int least = 255;
+    for (std::uint32_t column = 24; column < 40 && kRisen.has_value(); ++column) {
+        least = std::min(least, at(*kRisen, column, 32)[2]);
+    }
+    std::printf("no depth: %d at the least\n", least);
+    RAWFRAME_EXPECT(least > 60);
+    // And one that lets nothing through, foam, whose sun the depth beneath it
+    // does not take.
+    frame.draws = {water};
+    frame.materials[2][material::kBlobFloats + 4] = 0;
+    frame.lights.toSun = {0, 0, 1};
+    frame.lights.sun = {20000, 20000, 20000};
+    frame.lights.sky = frame.lights.ground = {0, 0, 0};
+    std::array<int, 2> foam{};
+    for (const bool kContact : {false, true}) {
+        frame.contactShadows = {.enabled = kContact, .length = 1};
+        const auto kSeen = drawnWith(**framer,
+                                     **made,
+                                     frame,
+                                     kMeshes,
+                                     kContact ? &render_scene_gpu::RendererStatistics::framesContactShadowed
+                                              : &render_scene_gpu::RendererStatistics::programModelsDrawn);
+        RAWFRAME_EXPECT(kSeen.has_value());
+        foam[kContact ? 1 : 0] = kSeen.has_value() ? at(*kSeen, 32, 32)[1] : 0;
+    }
+    std::printf("foam %d, with contact shadows %d\n", foam[0], foam[1]);
+    RAWFRAME_EXPECT(foam[0] > 60 && std::abs(foam[0] - foam[1]) < 4);
 }
 
 RAWFRAME_TEST(AFrostedGlassBlursWhatLiesBehindIt) {

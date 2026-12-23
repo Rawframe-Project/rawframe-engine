@@ -1,0 +1,8 @@
+module controls
+
+// What a player asks of Shore: to turn the view (from full left, -1, to full
+// right, 1), and to raise it over the water or lower it to it.
+struct Look {
+    turn: f32
+    lift: f32
+}
