@@ -2,6 +2,7 @@
 
 #include "carried.h"
 #include "put.h"
+#include "rawframe/base/bits128.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/cook/errors.h"
@@ -108,11 +109,13 @@ std::vector<std::byte> bytesOf(const std::filesystem::path& path) {
     return made;
 }
 
-/// The containers a program was built into: the scene's and the shadow's, a
+/// What a program was built into: the scene's container and the shadow's, a
 /// backend each.
 struct Built {
     std::array<std::vector<std::byte>, material::kProgramContainers> scene;
     std::array<std::vector<std::byte>, material::kProgramContainers> shadow;
+    /// The digest of the scene's shaders both are linked with.
+    base::Bits128 digest;
 
     friend bool operator==(const Built&, const Built&) = default;
 };
@@ -168,6 +171,14 @@ public:
         constexpr std::array<std::string_view, material::kProgramContainers> kSuffixes = {
             ".mrsc", ".metal.mrsc", ".d3d12.mrsc"};
         Built made;
+        const std::vector<std::byte> kTold = bytesOf(work_ / "program_scene.digest");
+        const base::Bits128Parse kDigest =
+            base::parseBits128Hex(std::string_view{reinterpret_cast<const char*>(kTold.data()), kTold.size()}.substr(
+                0, base::kBits128HexDigits));
+        if (!kDigest.parsed) {
+            return toolFailed("the shader toolchain did not say which scene it linked a program material with");
+        }
+        made.digest = kDigest.value;
         for (std::size_t at = 0; at < kSuffixes.size(); ++at) {
             made.scene.at(at) = bytesOf(work_ / ("scene" + std::string{kSuffixes.at(at)}));
             made.shadow.at(at) = bytesOf(work_ / ("shadow" + std::string{kSuffixes.at(at)}));
@@ -211,7 +222,7 @@ std::optional<Built> kept(const std::filesystem::path& path) {
         return std::nullopt;
     }
     markUsed(path);
-    return Built{.scene = std::move(read->containers), .shadow = std::move(read->shadows)};
+    return Built{.scene = std::move(read->containers), .shadow = std::move(read->shadows), .digest = read->scene};
 }
 
 /// A cache is only ever a saving: failing to fill it fails nothing.
@@ -219,6 +230,7 @@ void keep(const std::filesystem::path& path, const Built& built) {
     material::ProgramMaterial made;
     made.containers = built.scene;
     made.shadows = built.shadow;
+    made.scene = built.digest;
     const std::vector<std::byte> kBytes = material::encodeProgram(made);
     const base::Sha256Digest kDigest = base::sha256(kBytes);
     static_cast<void>(put(path, {kDigest, kBytes}));
@@ -273,6 +285,7 @@ result::Result<Artifact> cookProgram(const graph::Document& document,
                                    .doubleSided = kGenerated.doubleSided,
                                    .moves = kGenerated.moves,
                                    .transmits = kGenerated.transmits,
+                                   .scene = built.digest,
                                    .parameters = kGenerated.parameters,
                                    .textures = kGenerated.textures,
                                    .containers = std::move(built.scene),

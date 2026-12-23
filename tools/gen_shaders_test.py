@@ -22,6 +22,7 @@ RHI_TOOLS = Path("third_party/maul-rhi/tools")
 CONTRACT = Path("third_party/maul-rhi/contract/mrhi.json")
 STAMP = Path("modules/render/src/generated/containers.stamp")
 CONTAINER = Path("modules/render/src/generated/display.d3d12.mrsc")
+PROGRAM_SCENE = Path("modules/render_scene_gpu/src/generated/program_scene.digest")
 PINS = Path("third_party/maul-rhi/tools/shader_tools.py")
 
 
@@ -192,6 +193,10 @@ class Stamp(unittest.TestCase):
             lines[-1] = lines[-1][:-64] + "0" * 64
             target.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.assertRefused(self.changed(STAMP, joined), "1 of ")
+
+        # And what the cook's programs are told they were linked with.
+        self.assertRefused(self.changed(PROGRAM_SCENE, lambda target: target.write_text("0" * 32 + "\n")),
+                           "not the digest of what a material's program is linked with")
 
     def test_a_cook_without_gis_is_refused_before_any_tool(self):
         def loose(target):

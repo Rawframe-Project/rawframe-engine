@@ -102,6 +102,7 @@
 // Any other connection, or a node of a type it does not know, does not
 // compile until the rest of the library exists.
 
+#include "rawframe/base/bits128.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/graph/graph.h"
 #include "rawframe/result/result.h"
@@ -484,6 +485,9 @@ struct ProgramMaterial {
     /// Whether it transmits what is behind it: drawn after the
     /// opaque models, reading a copy of what they made.
     bool transmits = false;
+    /// The digest of the scene's shaders its containers were linked with,
+    /// which a renderer built of others does not draw.
+    base::Bits128 scene;
     /// Its interface inputs' values, which an instance overrides.
     std::array<float, kParameterFloats> parameters{};
     /// An instance's override of a texture's input replaces it.
@@ -494,18 +498,19 @@ struct ProgramMaterial {
     friend bool operator==(const ProgramMaterial&, const ProgramMaterial&) = default;
 };
 
-/// A program material's bytes: `RFMP`, format 6;
+/// A program material's bytes: `RFMP`, format 7;
 /// its states (shading, blend, double sided, a byte each, and its flags,
 /// one where its vertices move, two where it transmits) and alpha
-/// cutoff; its parameters' numbers; the count of its textures, then each
+/// cutoff; the digest of the scene's shaders it was linked with, high word
+/// first; its parameters' numbers; the count of its textures, then each
 /// one's identity (low word first), filter, address, the interface input
 /// giving it (one more than its slot, nought for none), and a byte, one
 /// where the vertex stage reads it and two where it is read by the texel;
 /// then each scene container's length and bytes, then each shadow
-/// container's. Little-endian. Formats 1 to 5, which carried no shadow's,
-/// no parameters, no texture inputs, no flag of transmission, or no
-/// texture's stage, are read no more: a cook's key changes with its toolchain, so what was cooked so
-/// is cooked again.
+/// container's. Little-endian. Formats 1 to 6, which carried no shadow's,
+/// no parameters, no texture inputs, no flag of transmission, no texture's
+/// stage, or no digest of the scene's shaders, are read no more: a cook's key
+/// changes with its toolchain, so what was cooked so is cooked again.
 [[nodiscard]] std::vector<std::byte> encodeProgram(const ProgramMaterial& made);
 /// Refuses (`Invalid`) bytes `encodeProgram` would not write: states out of
 /// their sets, more textures in a stage than it may read, one naming none

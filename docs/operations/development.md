@@ -89,6 +89,7 @@ Some files are committed because CI cannot regenerate them. Never edit them by h
 | Path | Generator | Command |
 |---|---|---|
 | `modules/*/src/generated/*.mrsc` | The shader containers, compiled from each module's `shaders/*.slang` for every driver family (SPIR-V, WGSL, MSL, DXIL) | `tools/gen_shaders.py`, with the shader toolchain above |
+| `modules/render_scene_gpu/src/generated/program_scene.digest` | The digest of the scene shaders a game's material programs are linked with | `tools/gen_shaders.py` |
 | `modules/render_scene_gpu/tests/generated/*.mrsc` | The test materials' containers, from `tests/materials/*.slang` | `tools/gen_shaders.py` |
 | `modules/localization/src/generated/` | The CLDR tables | `tools/generate_cldr.py` |
 | `modules/base/src/generated/math_constants.h` | The constants of the engine's own exponential, logarithm and trigonometry, each computed to 80 digits and rounded once | `tools/gen_math_constants.py` |

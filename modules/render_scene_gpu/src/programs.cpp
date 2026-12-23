@@ -6,7 +6,9 @@
 // the shadow's container, the masked casters'; and for a material
 // that moves its vertices, the prepass's depth and the solid casters' too.
 
+#include "generated/program_scene_digest.h"
 #include "pipelines.h"
+#include "rawframe/base/bits128.h"
 
 #include <algorithm>
 #include <array>
@@ -64,7 +66,19 @@ std::string refusalOf(const result::Error& error, std::string_view part) {
     return made;
 }
 
+std::string textOf(const base::Bits128& digest) {
+    std::string text(base::kBits128HexDigits, '0');
+    base::formatBits128Hex(digest, std::span<char, base::kBits128HexDigits>{text.data(), text.size()});
+    return text;
+}
+
 } // namespace
+
+base::Bits128 programScene() noexcept {
+    static const base::Bits128 kDigest =
+        base::parseBits128Hex({reinterpret_cast<const char*>(kProgramScene.data()), base::kBits128HexDigits}).value;
+    return kDigest;
+}
 
 void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named,
                              std::span<const std::uint64_t> ids,
@@ -80,6 +94,14 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
         if (made) {
             shading.program = kProgram;
             shading.material = place < ids.size() ? ids[place] : 0;
+            // Linked with another scene's shaders, it would read this one's
+            // blocks and slots as theirs: drawn wrong, or not at all.
+            if (kProgram->scene != programScene()) {
+                shading.refused = true;
+                shading.refusal = "linked with the scene shaders " + textOf(kProgram->scene) + ", not this engine's " +
+                                  textOf(programScene());
+                continue;
+            }
             const auto kBytesOf = [](const std::vector<std::byte>& bytes) {
                 return std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()};
             };
@@ -209,7 +231,10 @@ std::vector<RefusedProgram> Pipelines::refusedPrograms() {
     for (auto& [program, shading] : programs) {
         if (shading.refused && !shading.told) {
             shading.told = true;
-            refused.push_back({.material = shading.material, .reason = shading.refusal});
+            refused.push_back({.material = shading.material,
+                               .reason = shading.refusal,
+                               .scene = shading.program->scene != programScene() ? std::optional{shading.program->scene}
+                                                                                 : std::nullopt});
         }
     }
     return refused;

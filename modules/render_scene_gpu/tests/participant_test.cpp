@@ -180,9 +180,11 @@ public:
     }
 
     /// The view's frame, whose box is drawn by a program of no shader at all,
-    /// a material's of the identity `id`; as a split player's with `region`.
-    void refuse(std::uint64_t id, bool region = false) {
+    /// a material's of the identity `id`, linked with `linked`; as a split
+    /// player's with `region`.
+    void refuse(std::uint64_t id, bool region = false, base::Bits128 linked = render_scene_gpu::programScene()) {
         auto made = std::make_shared<material::ProgramMaterial>();
+        made->scene = linked;
         for (std::size_t driver = 0; driver < material::kProgramContainers; ++driver) {
             made->containers.at(driver) = made->shadows.at(driver) = std::vector<std::byte>(64, std::byte{0x5A});
         }
@@ -215,10 +217,18 @@ private:
         render_scene::TextureFrame{.id = 0xd1, .width = 32, .height = 32}};
 };
 
-/// The materials whose refused programs were told of, one after another.
+/// The materials whose refused programs were told of, one after another, and
+/// how many of another engine's scene were, each time that was told.
 class Refusals final : public diagnostics::Sink {
 public:
     void accept(const diagnostics::Record& record) noexcept override {
+        if (record.identity.code == "scene_programs_of_another_scene") {
+            for (const diagnostics::Field& kField : record.fields) {
+                if (kField.key.text == "materials") {
+                    strangers.push_back(kField.value.integer);
+                }
+            }
+        }
         if (record.identity.code != "scene_program_refused") {
             return;
         }
@@ -229,6 +239,7 @@ public:
         }
     }
     std::string told;
+    std::vector<std::int64_t> strangers;
 };
 
 /// The participant's captures, found through one of the test's own.
@@ -286,7 +297,7 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
     }
     Refusals refusals;
     std::array<diagnostics::Sink*, 1> sinks{&refusals};
-    diagnostics::Router router{diagnostics::RouterSettings{.minimumSeverity = diagnostics::Severity::Error}, sinks};
+    diagnostics::Router router{diagnostics::RouterSettings{.minimumSeverity = diagnostics::Severity::Warning}, sinks};
     execution::ManualClock clock;
     execution::CancellationScope root{clock};
     composition::Composition composition{*kPlan,
@@ -343,6 +354,16 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
     scene.refuse(0xA3, true);
     static_cast<void>(kRun(8));
     RAWFRAME_EXPECT(refusals.told == "00000000000000a1 00000000000000a2 00000000000000a3 ");
+    // Two linked with another engine's scene, one frame after the other: told
+    // once, together, as what they are.
+    RAWFRAME_EXPECT(refusals.strangers.empty());
+    scene.refuse(0xA4, false, {.high = 1, .low = 2});
+    static_cast<void>(kRun(1));
+    scene.refuse(0xA5, false, {.high = 1, .low = 2});
+    static_cast<void>(kRun(8));
+    scene.refuse(0xA6, false, {.high = 1, .low = 2});
+    static_cast<void>(kRun(8));
+    RAWFRAME_EXPECT(refusals.strangers == std::vector<std::int64_t>{2} && !refusals.told.contains("a4"));
     scene.refuse(0xA3);
     // A tool's frame in place of the view's: the render texture's is taken.
     RAWFRAME_EXPECT(captures != nullptr && captures->capture(looking()));

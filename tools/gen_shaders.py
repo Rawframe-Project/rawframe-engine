@@ -184,6 +184,10 @@ CONTAINERS = (
 # source gives: SPIR-V and WGSL, with Metal, with DXIL.
 STAMP = "containers.stamp"
 SUFFIXES = ("", ".metal", ".d3d12")
+# Beside the engine's scene container, and beside a material `--material`
+# builds: the digest of the scene's sources a material's program is linked
+# with. The renderer draws none linked with others than its own.
+PROGRAM_SCENE = "program_scene.digest"
 
 
 def dxcFlags(root):
@@ -274,34 +278,36 @@ def containers(root):
     return held
 
 
+def withImports(root, shared, shaders, sources, interfaces):
+    """The sources, every module any of them imports, however deep, and those
+    of the interfaces that are there."""
+    files, left = set(), list(sources)
+    while left:
+        path = left.pop()
+        if path in files:
+            continue
+        if not os.path.isfile(path):
+            sys.exit(f"gen_shaders: {os.path.relpath(path, root)} is built or imported, and is not there")
+        files.add(path)
+        with open(path, encoding="utf-8") as file:
+            left += [moduleOf(shaders, name, shared)
+                     for name in re.findall(r"^\s*(?:__exported\s+)?import\s+(\w+)\s*;", file.read(), re.M)]
+    # A container may have no interface of its own.
+    return files | {path for path in interfaces if os.path.isfile(path)}
+
+
 def sourcesOf(root):
     """The files each container is built from, by its directory and its name
     less its suffix: its source, its interface, what it is linked with, and
     every module any of them imports, however deep. Ends at a module that is
     nowhere a build looks: left out, a change of it would pass unseen."""
     shared = os.path.join(root, "modules", "render", "shaders")
-
-    def withImports(shaders, sources, interfaces):
-        files, left = set(), list(sources)
-        while left:
-            path = left.pop()
-            if path in files:
-                continue
-            if not os.path.isfile(path):
-                sys.exit(f"gen_shaders: {os.path.relpath(path, root)} is built or imported, and is not there")
-            files.add(path)
-            with open(path, encoding="utf-8") as file:
-                left += [moduleOf(shaders, name, shared)
-                         for name in re.findall(r"^\s*(?:__exported\s+)?import\s+(\w+)\s*;", file.read(), re.M)]
-        # A container may have no interface of its own.
-        return files | {path for path in interfaces if os.path.isfile(path)}
-
     made = {}
     for module, name in CONTAINERS:
         shaders = os.path.join(root, "modules", module, "shaders")
         sources = [moduleOf(shaders, each, shared) for each in (name, *LINKED.get(name, ()))]
         made[(os.path.join(root, "modules", module, "src", "generated"), name)] = withImports(
-            shaders, sources, [os.path.join(shaders, f"{name}.json")])
+            root, shared, shaders, sources, [os.path.join(shaders, f"{name}.json")])
     shaders = os.path.join(root, "modules", "render_scene_gpu", "shaders")
     for module, name in TEST_MATERIALS:
         tests = os.path.join(root, "modules", module, "tests")
@@ -310,7 +316,7 @@ def sourcesOf(root):
             # The material stands in place of the engine's own.
             sources = [f"{given}.slang", *(moduleOf(shaders, each, shared) for each in (linked, *LINKED[linked][1:]))]
             made[(os.path.join(tests, "generated"), f"{name}.{linked}")] = withImports(
-                shaders, sources, [f"{given}.json", os.path.join(shaders, f"{linked}.json")])
+                root, shared, shaders, sources, [f"{given}.json", os.path.join(shaders, f"{linked}.json")])
     return made
 
 
@@ -331,6 +337,25 @@ def sourceDigests(root, directory):
     return {f"{name}{suffix}.mrsc": told
             for (held, name), files in sourcesOf(root).items() if held == directory
             for told in (digestOfSources(root, files),) for suffix in SUFFIXES}
+
+
+def programScene(root):
+    """The digest of what every material's program is linked with: each
+    linked container's sources but the material's own, and its interface.
+    128 bits, as text."""
+    shared = os.path.join(root, "modules", "render", "shaders")
+    shaders = os.path.join(root, "modules", "render_scene_gpu", "shaders")
+    files = set()
+    for linked, modules in LINKED.items():
+        files |= withImports(root, shared, shaders,
+                             [moduleOf(shaders, each, shared) for each in (linked, *modules[1:])],
+                             [os.path.join(shaders, f"{linked}.json")])
+    return digestOfSources(root, files)[:32]
+
+
+def writeProgramScene(directory):
+    with open(os.path.join(directory, PROGRAM_SCENE), "w", encoding="utf-8", newline="\n") as file:
+        file.write(programScene(ROOT) + "\n")
 
 
 def digest(path):
@@ -418,6 +443,14 @@ def problems(root):
                              f"run tools/gen_shaders.py")
         for name in sorted(set(hashes) - set(names)):
             found.append(f"{shown}: names {name}, which no source gives")
+    path = os.path.join(root, "modules", "render_scene_gpu", "src", "generated", PROGRAM_SCENE)
+    told = None
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as file:
+            told = file.read()
+    if told != programScene(root) + "\n":
+        found.append(f"{os.path.relpath(path, root)}: not the digest of what a material's program is linked with; "
+                     f"run tools/gen_shaders.py")
     # A container on disk that no source gives is stamped by nothing; the
     # build would embed it all the same if CMake named it.
     held = containers(root)
@@ -816,6 +849,7 @@ def main():
                 for suffix, data in build(work, shaders, name, os.path.abspath(sys.argv[2])).items():
                     with open(os.path.join(sys.argv[3], f"{name}{suffix}.mrsc"), "wb") as file:
                         file.write(data)
+        writeProgramScene(sys.argv[3])
         return
     # The engine's own containers, committed with a stamp that says the
     # pinned tools made them: spirv-dis and spirv-as write a part of the
@@ -848,6 +882,7 @@ def main():
                 print(f"{target}: {len(data)} bytes")
     for directory, names in containers(ROOT).items():
         stamp(directory, names, flags)
+    writeProgramScene(os.path.join(ROOT, "modules", "render_scene_gpu", "src", "generated"))
 
 
 if __name__ == "__main__":
