@@ -8,6 +8,7 @@
 #include "clumps.h"
 #include "contact.h"
 #include "decals.h"
+#include "effects.h"
 #include "environment.h"
 #include "focus.h"
 #include "land.h"
@@ -77,63 +78,6 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
 constexpr std::size_t kOwnTextures = 3;
 
 static_assert(cover_gpu::kInstanceBytes == kInstanceBytes, "a clump is placed as a model is");
-
-} // namespace
-
-namespace {
-
-/// The effects a frame's own settings ask for, whatever else it draws.
-constexpr std::array kAskedByTheFrame = {Effect::Skinning,
-                                         Effect::Occlusion,
-                                         Effect::MotionBlur,
-                                         Effect::DepthOfField,
-                                         Effect::Bloom,
-                                         Effect::LocalExposure,
-                                         Effect::Fxaa,
-                                         Effect::Overlay,
-                                         Effect::Land,
-                                         Effect::ContactShadows,
-                                         Effect::Decals,
-                                         Effect::Probes,
-                                         Effect::Places,
-                                         Effect::PostProcess};
-
-bool asksFor(const render_scene::SceneFrame& frame, Effect effect) {
-    switch (effect) {
-    case Effect::Skinning:
-        return !frame.palette.empty();
-    case Effect::Occlusion:
-        return frame.occlusion.enabled;
-    case Effect::MotionBlur:
-        return frame.motionBlur.enabled;
-    case Effect::DepthOfField:
-        return frame.depthOfField.enabled;
-    case Effect::Bloom:
-        return frame.bloom.enabled;
-    case Effect::LocalExposure:
-        return frame.localExposure.enabled;
-    case Effect::Fxaa:
-        return frame.fxaa;
-    case Effect::Overlay:
-        return !frame.overlay.empty() || frame.ground;
-    case Effect::Land:
-        return LandShadow::wanted(frame);
-    case Effect::ContactShadows:
-        return ContactPass::asked(frame) || LandShadow::wanted(frame);
-    case Effect::Decals:
-        return !frame.decals.empty();
-    case Effect::Probes:
-        return !frame.probes.empty();
-    case Effect::Places:
-        return std::ranges::any_of(frame.probes, [](const render_scene::SceneProbe& probe) {
-            return probe.places != nullptr;
-        });
-    case Effect::PostProcess:
-        return !frame.postProcesses.empty();
-    default:
-        return false;
-    }
-}
 
 } // namespace
 
