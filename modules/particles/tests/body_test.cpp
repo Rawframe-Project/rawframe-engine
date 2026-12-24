@@ -89,3 +89,24 @@ RAWFRAME_TEST(ALittleWayMovesTheRestALittle) {
     }
     RAWFRAME_EXPECT(most < 0.02F);
 }
+
+RAWFRAME_TEST(OneItsAgeWouldPutElsewhereIsWhereItIs) {
+    // Uneven wind: every third puff is where those lie that are a good deal
+    // older or younger than it.
+    std::vector<BodyPoint> points = plume(0.6F);
+    std::vector<std::array<float, 3>> even;
+    placeInBody(points, even);
+    for (std::size_t at = 0; at < points.size(); at += 3) {
+        points[at].age = std::clamp(points[at].age + (at % 2 == 0 ? 0.12F : -0.12F), 0.0F, 1.0F);
+    }
+    std::vector<std::array<float, 3>> uneven;
+    placeInBody(points, uneven);
+    // Away from the ends.
+    float most = 0;
+    for (std::size_t at = 65; at < 325; ++at) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            most = std::max(most, std::abs(uneven[at].at(axis) - even[at].at(axis)));
+        }
+    }
+    RAWFRAME_EXPECT(most < 0.25F);
+}
