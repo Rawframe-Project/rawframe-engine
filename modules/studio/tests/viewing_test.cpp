@@ -6,40 +6,17 @@
 #include "../src/viewing.h"
 #include "rawframe/base/files.h"
 #include "rawframe/process/errors.h"
+#include "rawframe/test/device.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
 
-#include <cstdio>
-#include <cstdlib>
 #include <filesystem>
-#include <memory>
 
 using namespace rawframe;
 
 namespace {
 
-bool required() {
-    return std::getenv("RAWFRAME_REQUIRE_GPU") != nullptr;
-}
-
-std::unique_ptr<render::Device> opened() {
-    auto device = render::Device::request({.adapters = render::Adapters::Any});
-    if (!device.has_value()) {
-        return nullptr;
-    }
-    for (int poll = 0; poll < 1000; ++poll) {
-        const auto kOpen = (*device)->open();
-        if (!kOpen.has_value()) {
-            RAWFRAME_EXPECT(!required());
-            std::puts("skip: no adapter");
-            return nullptr;
-        }
-        if (*kOpen) {
-            return std::move(*device);
-        }
-    }
-    return nullptr;
-}
+using test::opened;
 
 } // namespace
 
