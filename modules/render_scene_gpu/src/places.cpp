@@ -295,7 +295,9 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
     // than half of its box is in theirs: two of a tunnel that overlap a little
     // do not stand in each other.
     std::vector<std::vector<float>> beyond(kRooms);
-    std::vector<Turned> turns(kRooms);
+    // Rooms that stand alike, as a tunnel's, share one telling of their ways.
+    std::vector<std::pair<std::size_t, Turned>> turns;
+    std::vector<std::size_t> turnOf(kRooms, 0);
     std::vector<std::array<Vector3, kWays>> shows(kRooms);
     for (std::size_t room = at + 1; room < kRooms; ++room) {
         if (!asked[room]) {
@@ -307,7 +309,14 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
         for (std::size_t holder = room + 1; holder < kRooms; ++holder) {
             asked[holder] = asked[holder] || beyond[room][holder] > 0;
         }
-        turns[room] = turnedWays(axes[at], axes[room]);
+        turnOf[room] = static_cast<std::size_t>(std::ranges::find_if(turns,
+                                                                     [&](const auto& each) {
+                                                                         return axes[each.first] == axes[room];
+                                                                     }) -
+                                                turns.begin());
+        if (turnOf[room] == turns.size()) {
+            turns.emplace_back(room, turnedWays(axes[at], axes[room]));
+        }
         const light_volume::Terms kTerms = light_volume::comingOf(termsOf(blocks[room].irradiance));
         for (std::size_t way = 0; way < kWays && frame.probes[room].environment != 0; ++way) {
             shows[room][way] =
@@ -341,9 +350,17 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
     };
     std::vector<Around> around(kPoints);
     for (std::size_t point = 0; point < kPoints; ++point) {
+        // The rooms the point stands in, and those that hold them.
+        std::vector<bool> needed(kRooms, false);
+        for (std::size_t room = at + 1; room < kRooms; ++room) {
+            needed[room] = needed[room] || shares[point][room] > 0;
+            for (std::size_t holder = room + 1; needed[room] && holder < kRooms; ++holder) {
+                needed[holder] = needed[holder] || beyond[room][holder] > 0;
+            }
+        }
         // The largest first, since each asks those that hold it.
         for (std::size_t room = kRooms; room-- > at + 1;) {
-            if (!asked[room]) {
+            if (!needed[room]) {
                 continue;
             }
             // How much of the outside the places round the point see, by the
@@ -364,10 +381,11 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
                 }
             }
             const Around kBeyond = kTogether(room + 1, beyond[room]);
+            const Turned& kTurned = turns[turnOf[room]].second;
             for (std::size_t way = 0; way < kWays; ++way) {
                 float through = 0;
-                for (std::size_t part = turns[room].begins[way]; part < turns[room].begins[way + 1]; ++part) {
-                    through += turns[room].parts[part].share * open[turns[room].parts[part].way];
+                for (std::size_t part = kTurned.begins[way]; part < kTurned.begins[way + 1]; ++part) {
+                    through += kTurned.parts[part].share * open[kTurned.parts[part].way];
                 }
                 // Light below nought beside one far brighter side, as nine terms
                 // tell a picture, stays: cut off here, the sum of all ways would

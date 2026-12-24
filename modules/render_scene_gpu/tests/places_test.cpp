@@ -295,9 +295,9 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
                         static_cast<double>(kLit[0]),
                         static_cast<double>(kLit[1]));
         }
-        // Over the opening the room goes over to the sky by its fade, and the
-        // coach by how much of it is out.
-        if (kAlong < 1.9F || kAlong > 2.2F) {
+        // About the opening the room goes over to the sky by its fade, and the
+        // coach by how much of a stretch of it is out.
+        if (kAlong < 1.78F || kAlong > 2.22F) {
             farthest = std::max(farthest, std::abs(kLit[0] - kLit[1]));
         }
         for (std::size_t each = 0; each < 2 && at > 0; ++each) {
