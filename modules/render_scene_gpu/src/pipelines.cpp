@@ -32,8 +32,10 @@
 #include "rawframe/render_scene_gpu/renderer.h"
 
 #include <array>
+#include <chrono>
 #include <string>
 #include <tuple>
+#include <utility>
 
 namespace rawframe::render_scene_gpu {
 
@@ -914,6 +916,43 @@ result::Result<bool> Pipelines::ready() {
                      &reexpose,
                      &temporal,
                      &tonemap});
+}
+
+namespace {
+
+/// A driver takes a second or two for all of them at a first start.
+constexpr std::chrono::seconds kLongestForEffects{5};
+
+} // namespace
+
+bool Pipelines::has(Effect effect) {
+    if (refuses(effect)) {
+        return false;
+    }
+    const auto kMade = wanted(effect);
+    // A lost device refuses all alike, and is told where it is noticed.
+    if (!kMade.has_value() && !device->lost()) {
+        refused_.at(static_cast<std::size_t>(effect)) = true;
+        std::string why{kMade.error().description()};
+        for (const auto& each : kMade.error().context()) {
+            why += ", " + std::string{each.key} + " " + std::string{each.value};
+        }
+        refusedEffects.push_back(std::move(why));
+    }
+    return kMade.value_or(false);
+}
+
+bool Pipelines::waitedForEffects() noexcept {
+    const auto kNow = std::chrono::steady_clock::now();
+    waitsSince_ = waitsSince_.value_or(kNow);
+    return kNow - *waitsSince_ >= kLongestForEffects;
+}
+
+bool Pipelines::samplesAt(std::uint32_t count, std::uint32_t counts) noexcept {
+    if (samples == 0 && count > 1 && (counts & count) != 0) {
+        samples = count;
+    }
+    return count > 1 && count == samples;
 }
 
 result::Result<bool> Pipelines::wanted(Effect effect) {

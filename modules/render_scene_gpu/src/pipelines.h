@@ -6,6 +6,7 @@
 #include "rawframe/result/result.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <initializer_list>
 #include <map>
@@ -13,9 +14,11 @@
 #include <maul-rhi/resources.h>
 #include <maul-rhi/shader.h>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace rawframe::render_scene_gpu {
 
@@ -322,6 +325,8 @@ struct Pipelines {
     std::uint32_t samples = 0;
     /// Whether any view drew a picture with them yet.
     bool drew = false;
+    /// Why each effect that could not be made was not, until taken.
+    std::vector<std::string> refusedEffects;
     /// Every material's own program a frame has named, by its program,
     /// held so no other takes its place while its pipelines live.
     std::map<const material::ProgramMaterial*, ProgramShading> programs;
@@ -343,6 +348,19 @@ struct Pipelines {
     /// frame wants it, so the frames until the device answers go without
     /// it; an error if one could not be made.
     result::Result<bool> wanted(Effect effect);
+    /// The same for a frame that is drawn without an effect that could not be
+    /// made: false for good then, and why kept in `refusedEffects`.
+    bool has(Effect effect);
+    [[nodiscard]] bool refuses(Effect effect) const noexcept {
+        return refused_.at(static_cast<std::size_t>(effect));
+    }
+    /// Whether the first picture, ready but for effects still being made, has
+    /// waited for them as long as it does: five seconds from the first asking.
+    [[nodiscard]] bool waitedForEffects() noexcept;
+    /// Whether a view that asks for `count` samples a pixel is drawn so: the
+    /// multisampled pipelines are made for the first count asked of `counts`,
+    /// the device's.
+    [[nodiscard]] bool samplesAt(std::uint32_t count, std::uint32_t counts) noexcept;
     /// Whether `effect`'s pipelines were asked for, by a frame or a
     /// prewarm.
     [[nodiscard]] bool askedFor(Effect effect) const noexcept {
@@ -378,6 +396,9 @@ struct Pipelines {
     /// Whether a program's pipelines are asked for and not all made: its
     /// models are drawn by the engine's own until they are.
     [[nodiscard]] bool programsWaiting() const;
+    /// Whether all of `named`'s programs were asked for, and each is made or
+    /// refused.
+    [[nodiscard]] bool programsMade(std::span<const std::shared_ptr<const material::ProgramMaterial>> named) const;
 
     /// The programs refused into `statistics`: how many, and why the first
     /// was, if none was told before; and how many are held.
@@ -405,6 +426,8 @@ private:
     /// picture's pipelines, which the surfaces and FXAA are made from.
     std::array<bool, kEffects> asked_{};
     std::array<bool, kEffects> framesWanted_{};
+    std::array<bool, kEffects> refused_{};
+    std::optional<std::chrono::steady_clock::time_point> waitsSince_;
     mrhiGraphicsPipelineDef prepass_{};
     mrhiGraphicsPipelineDef picture_{};
     /// The lit, masked, and translucent models' pipelines, which their

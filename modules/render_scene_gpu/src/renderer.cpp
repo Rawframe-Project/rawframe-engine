@@ -488,18 +488,18 @@ struct SceneRenderer::State {
 
     /// Whether an effect a frame `wants` can be drawn: its pipelines asked
     /// for the first time it is wanted, and made.
-    result::Result<bool> made(bool wants, Effect effect) {
+    bool made(bool wants, Effect effect) {
         if (!wants) {
             return false;
         }
         pipelines->frameWants(effect);
-        RAWFRAME_TRY_ASSIGN(const bool kMade, pipelines->wanted(effect));
-        unfinished = unfinished || !kMade;
+        const bool kMade = pipelines->has(effect);
+        unfinished = unfinished || (!kMade && !pipelines->refuses(effect));
         return kMade;
     }
 
     /// The same for one that the frame's own settings ask for.
-    result::Result<bool> made(Effect effect) {
+    bool made(Effect effect) {
         return made(asksFor(*frame, effect), effect);
     }
 
@@ -520,39 +520,37 @@ struct SceneRenderer::State {
         return *together->share;
     }
 
-    /// The first count of samples a view asks that the device has, at which the
-    /// multisampled pipelines are made.
-    bool samples() {
-        if (pipelines->samples == 0 && frame->samples > 1 && (sampleCounts & frame->samples) != 0) {
-            pipelines->samples = frame->samples;
-        }
-        return frame->samples > 1 && frame->samples == pipelines->samples;
-    }
-
-    /// Whether all is made that the frame's own settings ask for, asked for
-    /// before any material's program: there are few, and one that comes after
-    /// the first picture is seen to come.
-    result::Result<bool> whole() {
+    /// Whether all is made that the frame's own settings ask for, and its
+    /// materials' programs: what comes after the first picture is seen to come.
+    /// The effects are asked for before the programs, since there are few. What
+    /// could not be made is waited for no more.
+    bool whole() {
         bool all = true;
         for (const Effect kEffect : kAskedByTheFrame) {
-            RAWFRAME_TRY_ASSIGN(const bool kMade, made(kEffect));
-            all = all && (kMade || !asksFor(*frame, kEffect));
+            const bool kMade = made(kEffect);
+            all = all && (kMade || !asksFor(*frame, kEffect) || pipelines->refuses(kEffect));
         }
-        const bool kSampled = samples();
+        const bool kSampled = pipelines->samplesAt(frame->samples, sampleCounts);
         const bool kMirrored = kSampled && asksFor(*frame, Effect::Reflections);
-        RAWFRAME_TRY_ASSIGN(const bool kSampling, made(kSampled, Effect::Multisampled));
-        RAWFRAME_TRY_ASSIGN(const bool kMirrorSampling, made(kMirrored, Effect::MultisampledMirror));
+        const bool kSampling = made(kSampled, Effect::Multisampled);
+        const bool kMirrorSampling = made(kMirrored, Effect::MultisampledMirror);
         // Not waited for: it takes the longest, and that the sky turns into the
         // next a little later is not seen.
-        RAWFRAME_TRY(made(Effect::Skies));
-        return all && (kSampling || !kSampled) && (kMirrorSampling || !kMirrored);
+        made(Effect::Skies);
+        return all && pipelines->programsMade(frame->programs) &&
+               (kSampling || !kSampled || pipelines->refuses(Effect::Multisampled)) &&
+               (kMirrorSampling || !kMirrored || pipelines->refuses(Effect::MultisampledMirror));
     }
 
     /// A frame that cannot draw yet, its pipelines still being compiled, takes
     /// up what the first that can will draw with: its share of the meshes and
     /// the textures, and one material's program.
     result::Status takeUp(render::Frame& open) {
-        pipelines->wantPrograms(frame->programs, frame->materialIds, false, false, 1);
+        pipelines->wantPrograms(frame->programs,
+                                frame->materialIds,
+                                !frame->decals.empty(),
+                                pipelines->samplesAt(frame->samples, sampleCounts),
+                                1);
         render::UploadShare& share = shareOf(open);
         static_cast<void>(meshesOf(meshes, share));
         texturesOf(*frame, share);
@@ -607,8 +605,10 @@ struct SceneRenderer::State {
         // The first picture of all is shown whole. A later view draws at once,
         // without what it alone wants until that is made.
         if (!pipelines->drew) {
-            RAWFRAME_TRY_ASSIGN(const bool kWhole, whole());
-            ready = ready && kWhole;
+            const bool kWhole = whole();
+            const bool kShows = ready && (kWhole || pipelines->waitedForEffects());
+            statistics.firstLacked = kShows && !kWhole;
+            ready = kShows;
         }
         if (!ready) {
             ++statistics.framesWaiting;
@@ -657,10 +657,8 @@ struct SceneRenderer::State {
         // taken from it; and with both, what lies between them.
         const SkyPicture* kNext = frame->lights.nextShare > 0 ? skyHeld(frame->lights.nextEnvironment) : nullptr;
         const SkyPicture* kFirst = skyHeld(frame->lights.environment);
-        RAWFRAME_TRY_ASSIGN(
-            const bool kMixing,
-            made(kFirst != nullptr && kNext != nullptr && kFirst != kNext && frame->lights.nextShare < 1,
-                 Effect::Skies));
+        const bool kMixing = made(
+            kFirst != nullptr && kNext != nullptr && kFirst != kNext && frame->lights.nextShare < 1, Effect::Skies);
         const SkyPicture* kSky =
             kFirst == nullptr || (kNext != nullptr && frame->lights.nextShare >= 1) ? kNext : kFirst;
         // In 256ths: a finer step than the eye tells, so an evening's sky is
@@ -714,7 +712,7 @@ struct SceneRenderer::State {
         std::vector<mrhiAccess> writes;
         RAWFRAME_TRY(now.declare(native, writes));
         // Posed models' vertices, skinned before anything draws them.
-        RAWFRAME_TRY_ASSIGN(const bool kSkinning, made(Effect::Skinning));
+        const bool kSkinning = made(Effect::Skinning);
         RAWFRAME_TRY(skinning->declare(*frame, kUsable, kSkinning, writes));
         statistics.modelsSkinned += skinning->skinned();
         RAWFRAME_TRY(shadows->declare(*frame, now.block, writes));
@@ -723,40 +721,39 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(temporal->declare(*frame, open.width, open.height, writes));
         // Multisampled where the view asks it, the device renders every
         // target so, and the pipelines are made.
-        RAWFRAME_TRY_ASSIGN(const bool kSampling, made(samples(), Effect::Multisampled));
+        const bool kSampling = made(pipelines->samplesAt(frame->samples, sampleCounts), Effect::Multisampled);
         // Each effect the view wants, once its pipelines are made.
-        RAWFRAME_TRY_ASSIGN(const bool kOccluding, made(Effect::Occlusion));
+        const bool kOccluding = made(Effect::Occlusion);
         const bool kReflects = asksFor(*frame, Effect::Reflections);
-        RAWFRAME_TRY_ASSIGN(const bool kReflectable, made(kReflects, Effect::Reflections));
-        RAWFRAME_TRY_ASSIGN(const bool kMirrorSampling, made(kReflects && kSampling, Effect::MultisampledMirror));
+        const bool kReflectable = made(kReflects, Effect::Reflections);
+        const bool kMirrorSampling = made(kReflects && kSampling, Effect::MultisampledMirror);
         const bool kReflecting = kReflectable && (!kSampling || kMirrorSampling);
         // The prepass's surfaces: with the bent normals beside them, a part of
         // the reflections' effect, or alone for the occlusion and for contact
         // shadows that have to pass over what casts nothing; also while the
         // reflections' own are being made, so the occlusion does not go out.
-        RAWFRAME_TRY_ASSIGN(
-            const bool kPlain,
-            made((frame->occlusion.enabled || ContactPass::tells(*frame)) && !kReflecting, Effect::Surfaces));
+        const bool kPlain =
+            made((frame->occlusion.enabled || ContactPass::tells(*frame)) && !kReflecting, Effect::Surfaces);
         const bool kSurfaces = kPlain || kReflecting;
-        RAWFRAME_TRY_ASSIGN(const bool kBlurring, made(Effect::MotionBlur));
-        RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(Effect::DepthOfField));
-        RAWFRAME_TRY_ASSIGN(const bool kBlooming, made(Effect::Bloom));
-        RAWFRAME_TRY_ASSIGN(const bool kExposing, made(Effect::LocalExposure));
-        RAWFRAME_TRY_ASSIGN(const bool kSmoothing, made(Effect::Fxaa));
-        RAWFRAME_TRY_ASSIGN(const bool kOverlaying, made(Effect::Overlay));
-        RAWFRAME_TRY_ASSIGN(const bool kLanded, made(Effect::Land));
+        const bool kBlurring = made(Effect::MotionBlur);
+        const bool kFocusing = made(Effect::DepthOfField);
+        const bool kBlooming = made(Effect::Bloom);
+        const bool kExposing = made(Effect::LocalExposure);
+        const bool kSmoothing = made(Effect::Fxaa);
+        const bool kOverlaying = made(Effect::Overlay);
+        const bool kLanded = made(Effect::Land);
         RAWFRAME_TRY(land->declare(*frame, kLanded, *textures, writes));
-        RAWFRAME_TRY_ASSIGN(const bool kContacting, made(Effect::ContactShadows));
-        RAWFRAME_TRY_ASSIGN(const bool kDecaling, made(Effect::Decals));
+        const bool kContacting = made(Effect::ContactShadows);
+        const bool kDecaling = made(Effect::Decals);
         RAWFRAME_TRY(decalAtlas->declare(*frame, kDecaling, *textures, writes));
         now.block.decals = {decalAtlas->drawn() > 0 ? 1.0F : 0.0F, 0, 0, 0};
         now.block.mode = {static_cast<float>(frame->mode), 0, 0, 0};
-        RAWFRAME_TRY_ASSIGN(const bool kProbing, made(Effect::Probes));
+        const bool kProbing = made(Effect::Probes);
         RAWFRAME_TRY(probeAtlas->declare(*frame, kProbing, *textures));
         unfinished = unfinished || probeAtlas->waits();
         // The rooms lit by place, told in the probes' blocks before anything
         // reads those.
-        RAWFRAME_TRY_ASSIGN(const bool kPlacing, made(Effect::Places));
+        const bool kPlacing = made(Effect::Places);
         RAWFRAME_TRY(
             places->declare(*frame, kPlacing, now.block, probeAtlas->rooms(), probeAtlas->blockBytes(), writes));
         probeAtlas->shareRooms(*frame);
@@ -765,7 +762,7 @@ struct SceneRenderer::State {
         now.sky.air = skyAirOf(now.block.air, now.block.environment[3] > 0.5F);
         RAWFRAME_TRY(occlusion->declare(*frame, kSurfaces && kOccluding, now.block, open.width, open.height, writes));
         // The mirror's picture, whose levels the bloom's halving makes.
-        RAWFRAME_TRY_ASSIGN(const bool kMirroring, made(frame->mirror.has_value(), Effect::Bloom));
+        const bool kMirroring = made(frame->mirror.has_value(), Effect::Bloom);
         RAWFRAME_TRY(mirroring->declare(*frame,
                                         kMirroring && kReflecting,
                                         kSkinning,
@@ -801,7 +798,7 @@ struct SceneRenderer::State {
         });
         // Its levels halved by the bloom's halving, once its pipelines are
         // made, so a rough model blurs what it lets through.
-        RAWFRAME_TRY_ASSIGN(const bool kHalving, made(kTransmits, Effect::Bloom));
+        const bool kHalving = made(kTransmits, Effect::Bloom);
         // With the ambient occlusion, the reflections, or what casts nothing
         // to tell, each point's surface beside its depth.
         RAWFRAME_TRY(models->declare(open.width,
@@ -864,7 +861,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(motionBlur->declare(*frame, kBlurring, open.width, open.height, writes));
         RAWFRAME_TRY(focus->declare(*frame, kFocusing, open.width, open.height, writes));
         RAWFRAME_TRY(bloom->declare(*frame, kBlooming, open.width, open.height, writes));
-        RAWFRAME_TRY_ASSIGN(const bool kPosting, made(Effect::PostProcess));
+        const bool kPosting = made(Effect::PostProcess);
         RAWFRAME_TRY(post->declare(*frame, kPosting, *textures, writes));
         const std::uint64_t kTable = frame->grading.table;
         const bool kTabled = kTable != 0 && textures->volume(kTable) && textures->resource(kTable) != 0;
@@ -1454,6 +1451,10 @@ std::vector<render::RefusedTexture> SceneRenderer::refusedTextures() {
 
 std::vector<RefusedProgram> SceneRenderer::refusedPrograms() {
     return state_->pipelines->refusedPrograms();
+}
+
+std::vector<std::string> SceneRenderer::refusedEffects() {
+    return std::exchange(state_->pipelines->refusedEffects, {});
 }
 
 void SceneRenderer::capture() noexcept {

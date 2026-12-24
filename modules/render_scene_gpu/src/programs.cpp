@@ -188,6 +188,12 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
     }
 }
 
+bool Pipelines::programsMade(std::span<const std::shared_ptr<const material::ProgramMaterial>> named) const {
+    return !programsWaiting() && std::ranges::all_of(named, [this](const auto& each) {
+        return each == nullptr || programs.contains(each.get());
+    });
+}
+
 bool Pipelines::programsWaiting() const {
     return std::ranges::any_of(programs, [](const auto& each) {
         const ProgramShading& kShading = each.second;

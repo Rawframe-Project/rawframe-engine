@@ -93,6 +93,9 @@ struct RendererStatistics {
     std::uint64_t frames = 0;
     /// Frames with a scene to draw before its pipelines were ready.
     std::uint64_t framesWaiting = 0;
+    /// Whether the first picture was shown before all its effects were made,
+    /// as they took too long.
+    bool firstLacked = false;
     /// Models drawn, and the draw calls they took.
     std::uint64_t models = 0;
     std::uint64_t drawCalls = 0;
@@ -266,6 +269,9 @@ public:
     /// The materials' programs the device refused since this was last asked,
     /// each once, whichever of the scene's views wanted them.
     [[nodiscard]] std::vector<RefusedProgram> refusedPrograms();
+    /// Why each effect could not be made that a view wanted, each once: it is
+    /// drawn without them.
+    [[nodiscard]] std::vector<std::string> refusedEffects();
     /// The first frame's that drew more meshes than there was room for; none
     /// again after it is taken.
     [[nodiscard]] std::optional<MeshesPast> meshesPast() noexcept;

@@ -36,6 +36,8 @@ constexpr diagnostics::EventIdentity kDrawingSummary{"scene", "scene_drawing_sum
 constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kTextureRefused{"scene", "scene_texture_refused"};
 constexpr diagnostics::EventIdentity kProgramRefused{"scene", "scene_program_refused"};
+constexpr diagnostics::EventIdentity kEffectRefused{"scene", "scene_effect_refused"};
+constexpr diagnostics::EventIdentity kFirstLacked{"scene", "scene_first_picture_lacked"};
 constexpr diagnostics::EventIdentity kProgramsOfAnotherScene{"scene", "scene_programs_of_another_scene"};
 constexpr diagnostics::EventIdentity kMeshesPast{"scene", "scene_meshes_past"};
 constexpr diagnostics::EventIdentity kHeldSummary{"scene", "scene_held_summary"};
@@ -194,6 +196,7 @@ public:
         }
         // What any of the scene's views wanted, the players' of a split too.
         sayRefusedPrograms();
+        sayRefusedEffects();
         // The view follows the frame from the next one.
         scene_->resize(kPlanned->first, kPlanned->second);
         if (capturing_.has_value()) {
@@ -724,6 +727,25 @@ private:
         }
     }
 
+    /// What the scene is drawn without: an effect the device refused, and those
+    /// the first picture did not wait for any longer.
+    void sayRefusedEffects() {
+        for (const std::string& why : renderer_->refusedEffects()) {
+            emitter_.log(diagnostics::Severity::Error,
+                         kEffectRefused,
+                         "the graphics device refused an effect's pipeline: the scene is drawn without it",
+                         {diagnostics::field("reason", why)});
+        }
+        if (renderer_->statistics().firstLacked && !lackSaid_) {
+            lackSaid_ = true;
+            emitter_.log(diagnostics::Severity::Warning,
+                         kFirstLacked,
+                         "the first picture was shown before all its effects were made, as they took too long: each "
+                         "comes when it is",
+                         {});
+        }
+    }
+
     void refusedStates(std::string_view why) noexcept {
         emitter_.log(diagnostics::Severity::Warning,
                      kStatesRefused,
@@ -805,6 +827,7 @@ private:
     std::uint64_t strangers_ = 0;
     base::Bits128 strangersScene_;
     bool strangersTold_ = false;
+    bool lackSaid_ = false;
     diagnostics::Emitter emitter_;
 };
 
