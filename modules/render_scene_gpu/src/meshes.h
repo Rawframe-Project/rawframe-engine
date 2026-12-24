@@ -79,9 +79,9 @@ struct HeldMesh {
         return static_cast<std::uint32_t>(places[static_cast<std::size_t>(Kept::Indices)].first * kUnitElements);
     }
     /// What a draw adds to them, its vertices bound from their block's start:
-    /// nought for one with color or values, which its shader finds by the
-    /// vertex's number, and Direct3D 12 leaves this out of that number while
-    /// Vulkan and Metal count it. Such a mesh is bound where it lies.
+    /// nought for one with color or values, which is bound where it lies, since
+    /// its shader finds these by the vertex's number in the mesh, and what a draw
+    /// adds is counted in that number.
     [[nodiscard]] std::uint32_t firstVertex() const noexcept {
         return has(Stream::Paint)
                    ? 0
