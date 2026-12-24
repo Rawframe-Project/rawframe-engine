@@ -59,6 +59,7 @@ struct Water : Rig {
                                 .stars = kStarsId,
                                 .clouds = kCloudsId,
                                 .mirror = kMirrorId,
+                                .points = {kPointId},
                                 .volumes = {kVolumeId},
                                 .volumeDocuments = {{.id = kRoom, .volume = room()}},
                                 .meshes = {{.id = kSheet, .mesh = sheet()},
@@ -114,12 +115,26 @@ RAWFRAME_TEST(AMirrorShowsWhatTheEyeSeesInItWhereItSeesIt) {
     RAWFRAME_EXPECT(rig.world.insertErased(kSky, *rig.schema->find(kCloudsId), &heaps).has_value() &&
                     rig.world.insertErased(kSky, *rig.schema->find(kStarsId), &night).has_value());
     rig.scene->carryClouds({-250, 0});
+    // A lamp far off, and one near that takes the largest squares.
+    for (const double kZ : {-60.0, 20.0}) {
+        const world::EntityHandle kLamp = *rig.world.create();
+        PointLight lamp{.lumens = 800, .range = 20, .color = 0xFFFFFFFF, .shadows = true};
+        RAWFRAME_EXPECT(
+            rig.world.insertErased(kLamp, *rig.schema->find(kPointId), &lamp).has_value() &&
+            rig.world.insert(kLamp, *rig.schema->key<physics3d::Pose3D>(), {.y = 8, .z = kZ, .qw = 1}).has_value());
+    }
     const SceneFrame& kFrame = rig.frame(across());
     RAWFRAME_EXPECT(kFrame.mirror.has_value() && kFrame.mirror->frame != nullptr);
     if (!kFrame.mirror.has_value()) {
         return;
     }
     const SceneFrame& kShown = *kFrame.mirror->frame;
+    // Its lamps cast from the squares they have in the view.
+    RAWFRAME_EXPECT(kShown.lights3d.size() == 2 && kShown.lightShadows.slots.empty());
+    for (std::size_t lamp = 0; lamp < std::min(kShown.lights3d.size(), kFrame.lights3d.size()); ++lamp) {
+        RAWFRAME_EXPECT(kShown.lights3d[lamp].shadowSlots == 6 &&
+                        kShown.lights3d[lamp].shadowSlot == kFrame.lights3d[lamp].shadowSlot);
+    }
     // Its sky has the view's clouds and stars, from its own eye 16 m lower.
     RAWFRAME_EXPECT(kShown.stars == kFrame.stars && kShown.stars.luminance == 1 &&
                     kShown.clouds.place == kFrame.clouds.place && near(kFrame.clouds.above, 10) &&
@@ -232,15 +247,11 @@ RAWFRAME_TEST(AViewsMirrorIsTheSurfaceThatFillsMostOfIt) {
     const world::EntityHandle kPond = rig.lay({.x = -6}, 4);
     const world::EntityHandle kLake = rig.lay({.x = 6}, 8);
     static_cast<void>(rig.lay({.y = 20}, 100));
-    // And between them and the eye a film, which lets through what is behind.
-    Mirror film{.resolution = 0.5F};
-    RAWFRAME_EXPECT(rig.world
-                        .insertErased(rig.spawn({.mesh = kSheet, .scaleX = 30, .scaleZ = 30, .material = kFilm},
-                                                physics3d::Pose3D{.y = 1}),
-                                      *rig.schema->find(kMirrorId),
-                                      &film)
-                        .has_value());
-    SceneCamera camera{.eye = {0, 15, 0}, .pitch = -std::numbers::pi_v<float> / 2 + 0.001F, .fovY = 1.5F, .aspect = 1};
+    SceneCamera camera{.eye = {0, 15, 0},
+                       .pitch = -std::numbers::pi_v<float> / 2 + 0.001F,
+                       .fovY = 1.5F,
+                       .aspect = 1,
+                       .elapsed = 0.1F};
     const SceneFrame& kFrame = rig.frame(camera);
     RAWFRAME_EXPECT(kFrame.mirror.has_value() && kFrame.mirrorsLeftOut == 1 && !draws(*kFrame.mirror->frame, kLake) &&
                     kFrame.mirrorsBent == 0);
@@ -266,6 +277,83 @@ RAWFRAME_TEST(AViewsMirrorIsTheSurfaceThatFillsMostOfIt) {
     RAWFRAME_EXPECT(!kDull.mirror.has_value() && kDull.mirrorsBent == 1);
 }
 
+RAWFRAME_TEST(APaneGoesBeforeALargerMirrorAndEachComesAndGoesByAndBy) {
+    // A lake that fills the view, and a small pane before it.
+    Water rig;
+    static_cast<void>(rig.lay({}, 100));
+    const world::EntityHandle kPane =
+        rig.spawn({.mesh = kSheet, .scaleX = 4, .scaleZ = 4, .material = kFilm}, physics3d::Pose3D{.y = 1});
+    const auto kAsk = [&](float resolution) {
+        Mirror pane{.resolution = resolution, .reach = 4, .priority = 1};
+        RAWFRAME_EXPECT(rig.world.insertErased(kPane, *rig.schema->find(kMirrorId), &pane).has_value());
+    };
+    // A tenth of a second a frame.
+    const SceneCamera kCamera{
+        .eye = {0, 15, 0}, .pitch = (-std::numbers::pi_v<float> / 2) + 0.001F, .fovY = 1, .aspect = 1, .elapsed = 0.1F};
+    std::vector<std::pair<bool, float>> seen;
+    const auto kSee = [&](int frames) {
+        for (int at = 0; at < frames; ++at) {
+            const SceneFrame& kFrame = rig.frame(kCamera);
+            RAWFRAME_EXPECT(kFrame.mirror.has_value());
+            seen.emplace_back(kFrame.mirror->pane, kFrame.mirror->share);
+        }
+    };
+    // First the lake alone, at once. Then the pane asks: the lake goes, the
+    // pane comes. Then it rests: it goes, and the lake is back.
+    kAsk(0);
+    kSee(2);
+    kAsk(1);
+    kSee(6);
+    kAsk(0);
+    kSee(6);
+    const std::vector<std::pair<bool, float>> kWanted = {{false, 1.0F},
+                                                         {false, 1.0F},
+                                                         {false, 0.6F},
+                                                         {false, 0.2F},
+                                                         {true, 0.4F},
+                                                         {true, 0.8F},
+                                                         {true, 1.0F},
+                                                         {true, 1.0F},
+                                                         {true, 0.6F},
+                                                         {true, 0.2F},
+                                                         {false, 0.4F},
+                                                         {false, 0.8F},
+                                                         {false, 1.0F},
+                                                         {false, 1.0F}};
+    const auto kLike = [](const auto& left, const auto& right) {
+        return left.first == right.first && std::abs(left.second - right.second) < 1e-4F;
+    };
+    RAWFRAME_EXPECT(std::ranges::equal(seen, kWanted, kLike));
+    // The pane has the mirror and is taken out of the view: the lake, in view
+    // all along, has its own by and by.
+    kAsk(1);
+    kSee(6);
+    seen.clear();
+    RAWFRAME_EXPECT(rig.world.insert(kPane, *rig.schema->key<physics3d::Pose3D>(), {.x = 100, .y = 1}).has_value());
+    kSee(3);
+    RAWFRAME_EXPECT(std::ranges::equal(
+        seen, std::vector<std::pair<bool, float>>{{false, 0.4F}, {false, 0.8F}, {false, 1.0F}}, kLike));
+}
+
+RAWFRAME_TEST(APanesReachIsFromThePaneAndNotFromTheEye) {
+    // Windows along a wall, one flat model, the eye beside it; a rock half a
+    // meter before the far end of them, and one seven meters before it.
+    Water rig;
+    const world::EntityHandle kPanes = rig.spawn({.mesh = kSheet, .scaleX = 40, .scaleZ = 4, .material = kFilm},
+                                                 physics3d::Pose3D{.z = -2, .qx = 0.70710678F, .qw = 0.70710678F});
+    Mirror asked{.resolution = 1, .reach = 4, .smallest = -1};
+    RAWFRAME_EXPECT(rig.world.insertErased(kPanes, *rig.schema->find(kMirrorId), &asked).has_value());
+    const world::EntityHandle kNear = rig.spawn({.mesh = kRock, .scaleX = 0.2F, .scaleY = 0.2F, .scaleZ = 0.2F},
+                                                physics3d::Pose3D{.x = 12, .z = -1.5});
+    const world::EntityHandle kFar =
+        rig.spawn({.mesh = kRock, .scaleX = 0.2F, .scaleY = 0.2F, .scaleZ = 0.2F}, physics3d::Pose3D{.x = 12, .z = 5});
+    const SceneFrame& kFrame = rig.frame({.yaw = -0.9F, .fovY = 1.5F, .near = 0.1F, .aspect = 1.5F});
+    RAWFRAME_EXPECT(kFrame.mirror.has_value() && kFrame.mirror->pane);
+    if (kFrame.mirror.has_value()) {
+        RAWFRAME_EXPECT(draws(*kFrame.mirror->frame, kNear) && !draws(*kFrame.mirror->frame, kFar));
+    }
+}
+
 RAWFRAME_TEST(AnUprightMirrorHasTheSunsShadowsOfWhatIsBehindTheEye) {
     // A glass three meters ahead; behind the eye a rock, which it shows, and
     // behind the glass one that it does not, with the sun over that.
@@ -289,6 +377,20 @@ RAWFRAME_TEST(AnUprightMirrorHasTheSunsShadowsOfWhatIsBehindTheEye) {
     RAWFRAME_EXPECT(kShown.shadows.count == kFrame.shadows.count && kShown.shadows.side == kFrame.shadows.side / 2);
     RAWFRAME_EXPECT(draws(kShown, kBehind) && kCasts(kShown, kBehind) && !draws(kShown, kPast) &&
                     kCasts(kShown, kPast));
+    // A lamp between the two casts in the glass from the squares it has in the
+    // view.
+    const world::EntityHandle kLamp = *rig.world.create();
+    PointLight light{.lumens = 800, .range = 10, .color = 0xFFFFFFFF, .shadows = true};
+    RAWFRAME_EXPECT(rig.world.insertErased(kLamp, *rig.schema->find(kPointId), &light).has_value() &&
+                    rig.world.insert(kLamp, *rig.schema->key<physics3d::Pose3D>(), {.y = 1, .z = -1}).has_value());
+    const SceneFrame& kLamplit = rig.frame(kAhead);
+    RAWFRAME_EXPECT(kLamplit.mirror.has_value() && kLamplit.lights3d.size() == 1 &&
+                    kLamplit.lights3d[0].shadowSlots == 6);
+    if (kLamplit.mirror.has_value()) {
+        const std::vector<SceneLight>& kIn = kLamplit.mirror->frame->lights3d;
+        RAWFRAME_EXPECT(kIn.size() == 1 && kIn[0].shadowSlots == 6 &&
+                        kIn[0].shadowSlot == kLamplit.lights3d[0].shadowSlot);
+    }
     // A lake shows what lies ahead, however steep one looks into it: the
     // view's own shadows hold that.
     RAWFRAME_EXPECT(rig.world.destroy(kGlass).has_value());

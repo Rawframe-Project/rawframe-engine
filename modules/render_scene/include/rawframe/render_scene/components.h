@@ -308,6 +308,7 @@ struct Mirror {
     float smallest = 0;
     std::uint32_t withoutLayer = 0;
     float waves = 0;
+    std::uint32_t priority = 0;
 };
 
 /// `rawframe.model.ReflectionProbe` as C++ reads it.

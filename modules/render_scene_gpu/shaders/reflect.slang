@@ -358,7 +358,7 @@ float4 shownAt(float3 place, float3 normal, float3 leaning, float roughness, flo
         // air before it.
         light = airOver(reflections.air, place, light, exposure[0].value.y);
     }
-    return float4(light, smooth);
+    return float4(light, smooth * reflections.turned.z);
 }
 
 // What the reflection of what the prepass left at `at` meets in the picture

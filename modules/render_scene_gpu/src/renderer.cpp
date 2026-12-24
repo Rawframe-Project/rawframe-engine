@@ -75,6 +75,8 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
 /// The textures the renderer itself has every frame sample: white, dark, and
 /// a plain grading table.
 constexpr std::size_t kOwnTextures = 3;
+/// The samples a pixel of a pane's picture, where no view asks for any.
+constexpr std::uint32_t kPaneSamples = 4;
 
 static_assert(cover_gpu::kInstanceBytes == kInstanceBytes, "a clump is placed as a model is");
 
@@ -636,8 +638,17 @@ struct SceneRenderer::State {
         if (pipelines->samples == 0 && frame->samples > 1 && (sampleCounts & frame->samples) != 0) {
             pipelines->samples = frame->samples;
         }
-        RAWFRAME_TRY_ASSIGN(const bool kSampling,
-                            made(frame->samples > 1 && frame->samples == pipelines->samples, Effect::Multisampled));
+        // No frame before smooths a pane's picture, as the reflections' pass does
+        // another mirror's: it takes as many samples a pixel as the views do,
+        // four where none asks. Another's would have the ground's inside, which
+        // that pass tells by its alpha, mixed into what stands before it.
+        const bool kPaned = frame->mirror.has_value() && frame->mirror->pane;
+        if (pipelines->samples == 0 && kPaned && (sampleCounts & kPaneSamples) != 0) {
+            pipelines->samples = kPaneSamples;
+        }
+        RAWFRAME_TRY_ASSIGN(const bool kSampled,
+                            made(pipelines->samples > 1 && (frame->samples > 1 || kPaned), Effect::Multisampled));
+        const bool kSampling = kSampled && frame->samples > 1;
         // Each effect the view wants, once its pipelines are made.
         RAWFRAME_TRY_ASSIGN(const bool kOccluding, made(frame->occlusion.enabled, Effect::Occlusion));
         // The reflections read the picture before, which only a view
@@ -688,6 +699,11 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(occlusion->declare(*frame, kSurfaces && kOccluding, now.block, open.width, open.height, writes));
         // The mirror's picture, whose levels the bloom's halving makes.
         RAWFRAME_TRY_ASSIGN(const bool kMirroring, made(frame->mirror.has_value(), Effect::Bloom));
+        // A pane's picture asks the materials' own programs for as many samples
+        // too, and has one until they are made.
+        if (kSampled && kPaned) {
+            pipelines->wantPrograms(frame->programs, frame->materialIds, false, true);
+        }
         RAWFRAME_TRY(mirroring->declare(*frame,
                                         kMirroring && kReflecting,
                                         kSkinning,
@@ -697,6 +713,7 @@ struct SceneRenderer::State {
                                         *probeAtlas,
                                         open.width,
                                         open.height,
+                                        kSampled && kPaned && !pipelines->programsWaiting() ? pipelines->samples : 1,
                                         writes));
         // The reflections read the picture before, so only where it is
         // reused.
@@ -711,12 +728,18 @@ struct SceneRenderer::State {
                                 open.height,
                                 writes));
         now.block.reflections = {reflecting->enabled() ? 1.0F : 0.0F, 0, 0, 0};
+        if (const MirrorSeen* const kPane = mirroring->pane(); kPane != nullptr) {
+            now.block.mirroring = kPane->surface;
+            now.block.reflections[1] = kPane->share;
+            now.block.reflections[2] = static_cast<float>(kPane->levels);
+            now.block.reflections[3] = frame->mirror->reach;
+        }
         if (const MirrorSeen* const kSeen = mirroring->seen(); kSeen != nullptr) {
             now.block.mirroring = kSeen->surface;
             now.block.reflections[3] = kSeen->waves;
         }
         RAWFRAME_TRY(contact->declare(*frame, kContacting, *land, now.block, open.width, open.height, writes));
-        const std::uint32_t kSamples = kSampling ? frame->samples : 1;
+        const std::uint32_t kSamples = kSampling ? pipelines->samples : 1;
         const bool kTelling = kSurfaces && contact->enabled() && ContactPass::tells(*frame);
         now.block.contact = {
             contact->enabled() ? 1.0F : 0.0F, kTelling ? 2.0F * static_cast<float>(kSamples) : 0.0F, 0, 0};
@@ -881,6 +904,9 @@ struct SceneRenderer::State {
         }
         if (contact->enabled()) {
             litReads.push_back(wholeOf(contact->lit(), mrhi_accessSampled));
+        }
+        if (const MirrorSeen* const kPane = mirroring->pane(); kPane != nullptr) {
+            litReads.push_back(wholeOf(kPane->picture, mrhi_accessSampled));
         }
         RAWFRAME_TRY(models->addLitPass(litReads));
         // The trails and beams, then the particles, over the models' light,
@@ -1103,15 +1129,18 @@ struct SceneRenderer::State {
         // then, lit, the sky where none lies; then the translucent
         // over both. The occlusion, the reflections, and the contact
         // shadows are found between the two.
+        const MirrorSeen* const kPane = mirroring->pane();
         const Drawing kDrawing{.pipelines = pipelines.get(),
                                .held = &*held,
                                .skinning = &*skinning,
                                .textures = textures.get(),
                                .instances = now.instances,
                                .placed = &now.placed,
-                               .table = table};
+                               .table = table,
+                               .pane = kPane != nullptr ? kPane->picture : mrhiResourceId{}};
         // The mirror first, with white wherever only the view has something.
         Drawing mirrored = kDrawing;
+        mirrored.pane = {};
         for (const std::uint32_t kSlot : {21U, 22U, 23U}) {
             mirrored.table[kSlot] = textureAt(kSlot, resourceOf(textures->resource(0)));
         }
@@ -1164,7 +1193,7 @@ struct SceneRenderer::State {
             statistics.framesBloomed += bloom->enabled() ? 1 : 0;
             statistics.framesLocallyExposed += local->enabled() ? 1 : 0;
             statistics.framesReflected += reflecting->enabled() ? 1 : 0;
-            statistics.framesMirrored += mirroring->seen() != nullptr ? 1 : 0;
+            statistics.framesMirrored += mirroring->enabled() ? 1 : 0;
             statistics.framesMotionBlurred += motionBlur->enabled() ? 1 : 0;
             statistics.framesFocused += focus->enabled() ? 1 : 0;
             statistics.framesContactShadowed += contact->close() ? 1 : 0;
