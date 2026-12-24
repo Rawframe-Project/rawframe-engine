@@ -477,7 +477,13 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
             for (const SceneDraw& kRun : casters) {
                 if (kLightShadows) {
-                    candidates.push_back({.draw = kRun, .center = center, .radius = radius, .half = half});
+                    const auto* const kProgram =
+                        kRun.material < frame.programs.size() ? frame.programs[kRun.material].get() : nullptr;
+                    candidates.push_back({.draw = kRun,
+                                          .center = center,
+                                          .radius = radius,
+                                          .half = half,
+                                          .moves = instance->joints != 0 || (kProgram != nullptr && kProgram->moves)});
                 }
                 if (frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance) {
                     sunCandidates.push_back({.draw = kRun, .center = center, .radius = radius, .half = half});
@@ -653,7 +659,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   settings.limits,
                   named);
     packClusters(frame, named, settings.limits);
-    shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits);
+    shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits, resting);
     playParticles(camera, eyes);
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
@@ -942,6 +948,7 @@ namespace {
 /// The frame's materials: none's first, then the game's; a later line of
 /// an identity replaces an earlier.
 void placeMaterials(Scene::State& state, std::span<const SceneMaterial> materials) {
+    state.resting.forget();
     state.materials.clear();
     state.frame.materials = {noMaterial()};
     state.frame.textures = {SceneTextures{}};

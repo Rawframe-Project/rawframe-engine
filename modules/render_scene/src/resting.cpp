@@ -1,0 +1,129 @@
+#include "resting.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace rawframe::render_scene {
+
+namespace {
+
+/// How many frames a caster that moved has to keep its place before it counts
+/// among the still ones again, each change of which draws the square anew.
+constexpr std::uint32_t kRested = 32;
+
+float lengthOf(const Vector& of) noexcept {
+    return std::sqrt((of[0] * of[0]) + (of[1] * of[1]) + (of[2] * of[2]));
+}
+
+/// How far the farthest corner of a box may have moved from one place to another.
+float movedBy(const std::array<Vector, 4>& from, const std::array<Vector, 4>& to) noexcept {
+    float moved = 0;
+    for (std::size_t at = 0; at < from.size(); ++at) {
+        moved += lengthOf({to[at][0] - from[at][0], to[at][1] - from[at][1], to[at][2] - from[at][2]});
+    }
+    return moved;
+}
+
+} // namespace
+
+bool RestingCasters::Caster::same(const Caster& other) const noexcept {
+    return entity == other.entity && mesh == other.mesh && material == other.material &&
+           firstIndex == other.firstIndex && indexCount == other.indexCount;
+}
+
+void RestingCasters::begin() {
+    std::swap(before_, now_);
+    now_.clear();
+}
+
+void RestingCasters::forget() noexcept {
+    before_.clear();
+    now_.clear();
+}
+
+void RestingCasters::sort(ShadowSlot& slot,
+                          world::EntityHandle entity,
+                          std::uint32_t face,
+                          std::vector<const ShadowCandidate*>& casters,
+                          std::span<const std::uint64_t> materials) {
+    Square square{
+        .entity = entity, .face = face, .side = slot.side, .tangent = slot.tangent, .near = slot.near, .casters = {}};
+    const auto kHad = std::ranges::find_if(before_, [&square](const Square& had) {
+        return had.entity == square.entity && had.face == square.face && had.side == square.side &&
+               had.tangent == square.tangent && had.near == square.near;
+    });
+    const bool kNew = kHad == before_.end();
+    // The casters come in one order, so the next is mostly the one after.
+    std::size_t next = 0;
+    std::vector<bool> stands;
+    std::size_t still = 0;
+    bool same = !kNew;
+    for (const ShadowCandidate* const kCaster : casters) {
+        const auto kAlong = [&slot](const Vector& way) {
+            const auto kDot = [&way](const std::array<float, 3>& axis) {
+                return (axis[0] * way[0]) + (axis[1] * way[1]) + (axis[2] * way[2]);
+            };
+            return Vector{kDot(slot.right), kDot(slot.up), kDot(slot.forward)};
+        };
+        const SceneDraw& kDraw = kCaster->draw;
+        Caster now{.entity = kDraw.entity,
+                   .mesh = kDraw.mesh,
+                   .material = kDraw.material < materials.size() ? materials[kDraw.material] : 0,
+                   .firstIndex = kDraw.firstIndex,
+                   .indexCount = kDraw.indexCount,
+                   .placed = {kAlong({kCaster->center[0] - slot.position[0],
+                                      kCaster->center[1] - slot.position[1],
+                                      kCaster->center[2] - slot.position[2]}),
+                              kAlong(kCaster->half[0]),
+                              kAlong(kCaster->half[1]),
+                              kAlong(kCaster->half[2])}};
+        const Caster* had = nullptr;
+        for (std::size_t step = 0; !kNew && step < kHad->casters.size() && had == nullptr; ++step) {
+            const std::size_t kAt = (next + step) % kHad->casters.size();
+            if (kHad->casters[kAt].same(now)) {
+                had = &kHad->casters[kAt];
+                next = kAt + 1;
+            }
+        }
+        if (kCaster->moves) {
+            now.rested = 0;
+        } else if (had != nullptr) {
+            // A quarter of a texel where it is nearest.
+            const float kNearest = std::max(slot.near, lengthOf(now.placed[0]) - kCaster->radius);
+            const float kMost = kNearest * slot.tangent / (2 * static_cast<float>(std::max(slot.side, 1U)));
+            if (movedBy(had->placed, now.placed) <= kMost) {
+                // As it was drawn, or it might creep away by less each frame.
+                now.placed = had->placed;
+                now.rested = std::min(had->rested + 1, kRested);
+            }
+        } else if (kNew) {
+            now.rested = kRested;
+        }
+        const bool kStands = now.rested >= kRested;
+        same = same && (had != nullptr ? kStands == (had->rested >= kRested) : !kStands);
+        still += kStands ? 1 : 0;
+        stands.push_back(kStands);
+        square.casters.push_back(now);
+    }
+    // And none of those that stood is gone.
+    same = same && still == static_cast<std::size_t>(std::ranges::count_if(kHad->casters, [](const Caster& had) {
+                                return had.rested >= kRested;
+                            }));
+    square.still = same ? kHad->still : ++given_;
+    std::vector<const ShadowCandidate*> sorted;
+    sorted.reserve(casters.size());
+    for (const bool kStanding : {true, false}) {
+        for (std::size_t at = 0; at < casters.size(); ++at) {
+            if (stands[at] == kStanding) {
+                sorted.push_back(casters[at]);
+            }
+        }
+    }
+    casters = std::move(sorted);
+    slot.stillCount = static_cast<std::uint32_t>(still);
+    slot.still = square.still;
+    now_.push_back(std::move(square));
+}
+
+} // namespace rawframe::render_scene
