@@ -515,6 +515,42 @@ RAWFRAME_TEST(WhatRidesWithALampStandsStillToIt) {
     const SceneFrame& kTaken = kGoOn(0.4F);
     RAWFRAME_EXPECT(kTaken.lightShadows.slots[3].still == kWithout && kTaken.lightShadows.slots[3].stillCount == 1 &&
                     kIn(kTaken, kTaken.lightShadows.slots[3], kCup, false));
+    // Put down, it joins the table after a while, and once.
+    std::vector<std::uint64_t> after;
+    for (int each = 0; each < 40; ++each) {
+        after.push_back(kGoOn(0.4F).lightShadows.slots[3].still);
+    }
+    RAWFRAME_EXPECT(after.front() == kWithout && after.back() != kWithout && std::ranges::unique(after).size() == 38 &&
+                    kGoOn(0.4F).lightShadows.slots[3].stillCount == 2);
+    // Six cups put down at once around another lamp, one on each side, join
+    // their squares over two frames.
+    Rig round;
+    const world::EntityHandle kMiddle = *round.world.create();
+    RAWFRAME_EXPECT(round.world.insertErased(kMiddle, *round.schema->find(kPointId), &light).has_value() &&
+                    round.world.insert(kMiddle, *round.schema->key<physics3d::Pose3D>(), {.z = -10}).has_value());
+    std::vector<world::EntityHandle> cups;
+    for (int each = 0; each < 6; ++each) {
+        cups.push_back(round.spawn(Model{.mesh = kBox, .scaleX = 0.1F, .scaleY = 0.1F, .scaleZ = 0.1F}, {}));
+    }
+    std::vector<std::ptrdiff_t> joined;
+    for (int each = 0; each < 40; ++each) {
+        const double kOut = each < 2 ? 1 + (0.5 * each) : 2;
+        for (std::size_t at = 0; at < cups.size(); ++at) {
+            const double kWay = at % 2 == 0 ? kOut : -kOut;
+            RAWFRAME_EXPECT(round.world
+                                .insert(cups[at],
+                                        *round.schema->key<physics3d::Pose3D>(),
+                                        {.x = at / 2 == 0 ? kWay : 0,
+                                         .y = at / 2 == 1 ? kWay : 0,
+                                         .z = -10 + (at / 2 == 2 ? kWay : 0)})
+                                .has_value());
+        }
+        joined.push_back(std::ranges::count(
+            round.frame({.fovY = 1.5F, .near = 0.1F, .aspect = 1.5F}).lightShadows.slots, 1U, &ShadowSlot::stillCount));
+    }
+    const auto kFirst = std::ranges::find(joined, 4);
+    RAWFRAME_EXPECT(joined[2] == 0 && kFirst != joined.end() && std::next(kFirst) != joined.end() &&
+                    *std::prev(kFirst) == 0 && *std::next(kFirst) == 6 && joined.back() == 6);
 }
 
 RAWFRAME_TEST(ProbesInViewAreOrderedAsAPointTakesThemAndClustered) {

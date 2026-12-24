@@ -13,6 +13,9 @@ namespace {
 /// among the still ones again, each change of which draws the square anew.
 constexpr std::uint32_t kRested = 32;
 
+/// How many squares a frame may draw anew for casters that came to rest.
+constexpr std::uint32_t kJoinedAtMost = 4;
+
 float lengthOf(const Vector& of) noexcept {
     return std::sqrt((of[0] * of[0]) + (of[1] * of[1]) + (of[2] * of[2]));
 }
@@ -68,6 +71,7 @@ bool RestingCasters::Caster::same(const Caster& other) const noexcept {
 void RestingCasters::begin() {
     std::swap(before_, now_);
     now_.clear();
+    joined_ = 0;
 }
 
 void RestingCasters::sort(ShadowSlot& slot,
@@ -85,6 +89,8 @@ void RestingCasters::sort(ShadowSlot& slot,
     // The casters come in one order, so the next is mostly the one after.
     std::size_t next = 0;
     std::vector<bool> stands;
+    std::vector<std::array<Vector, 4>> places;
+    bool joins = false;
     std::size_t still = 0;
     bool same = !kNew;
     for (const ShadowCandidate* const kCaster : casters) {
@@ -111,6 +117,7 @@ void RestingCasters::sort(ShadowSlot& slot,
                               kAlong(kCaster->half[0]),
                               kAlong(kCaster->half[1]),
                               kAlong(kCaster->half[2])}};
+        places.push_back(now.placed);
         const Caster* had = nullptr;
         for (std::size_t step = 0; !kNew && step < kHad->casters.size() && had == nullptr; ++step) {
             const std::size_t kAt = (next + step) % kHad->casters.size();
@@ -129,6 +136,10 @@ void RestingCasters::sort(ShadowSlot& slot,
                 // As it was drawn, or it might creep away by less each frame.
                 now.placed = had->placed;
                 now.rested = std::min(had->rested + 1, kRested);
+                if (now.rested == kRested && had->rested < kRested) {
+                    now.rested -= joined_ < kJoinedAtMost ? 0 : 1;
+                    joins = joins || now.rested == kRested;
+                }
             }
         } else if (kNew) {
             now.rested = kRested;
@@ -143,6 +154,11 @@ void RestingCasters::sort(ShadowSlot& slot,
     same = same && still == static_cast<std::size_t>(std::ranges::count_if(kHad->casters, [](const Caster& had) {
                                 return had.rested >= kRested;
                             }));
+    joined_ += joins ? 1 : 0;
+    // Drawn anew, all of them are drawn where they are now.
+    for (std::size_t at = 0; !same && at < places.size(); ++at) {
+        square.casters[at].placed = places[at];
+    }
     square.still = same ? kHad->still : knownBy(square);
     std::vector<const ShadowCandidate*> sorted;
     sorted.reserve(casters.size());

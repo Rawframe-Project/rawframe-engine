@@ -32,6 +32,10 @@ public:
     /// into those that stand still and those that do not, each in the order it
     /// came in, and writes into `slot` how many the first are and what they are
     /// known by. The materials are those of `frame`.
+    ///
+    /// One that leaves the still ones does so at once, or its shadow would stay
+    /// behind. One that came to rest may wait to join them, drawn as a moving
+    /// one until then: only so many squares a frame are drawn anew for that.
     void sort(ShadowSlot& slot,
               world::EntityHandle entity,
               std::uint32_t face,
@@ -69,6 +73,8 @@ private:
     /// What a square's still casters are known by: what they are and where.
     [[nodiscard]] static std::uint64_t knownBy(const Square& square) noexcept;
 
+    /// How many squares were joined in this frame.
+    std::uint32_t joined_ = 0;
     std::vector<Square> before_;
     std::vector<Square> now_;
 };
