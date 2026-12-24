@@ -33,10 +33,10 @@ public:
     /// Ends the iteration at `now` and judges what was said in it.
     void judge(execution::MonotonicInstant now) noexcept;
 
-    /// What was lacked in the last iteration judged; one before the first, and
-    /// nought once it is over.
+    /// What was lacked in the last iteration judged; one before the first. Once
+    /// it is over, what never came: nought where all did.
     [[nodiscard]] std::uint32_t left() const noexcept {
-        return over_ ? 0 : left_;
+        return left_;
     }
     [[nodiscard]] bool over() const noexcept {
         return over_;

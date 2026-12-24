@@ -350,8 +350,8 @@ private:
     const ui::DrawList*
     underLoading(const ui::DrawList* drawn, execution::MonotonicInstant now, float width, float height) {
         const float kScale = drawn != nullptr ? drawn->scale : std::max(height / 1080, 1.0F);
-        const ui::DrawList* over =
-            loading_->at(now, frames_->loading().left(), width / kScale, height / kScale, kScale);
+        const ui::DrawList* over = loading_->at(
+            now, frames_->loading().left(), frames_->loading().over(), width / kScale, height / kScale, kScale);
         if (over == nullptr) {
             loading_.reset();
             return drawn;

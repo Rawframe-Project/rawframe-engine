@@ -219,6 +219,8 @@ RAWFRAME_TEST(ALoadingEndsWithEveryViewWholeOrWhenNothingMoreComes) {
         /// The one it is over at.
         int over;
         int apart = 1;
+        /// What never came.
+        std::uint32_t never = 0;
     };
     constexpr auto kThree = [](int tenth) {
         return tenth < 30 ? Said{{.things = 9, .come = static_cast<std::uint64_t>(tenth)}} : Said{{.come = 30}};
@@ -234,7 +236,9 @@ RAWFRAME_TEST(ALoadingEndsWithEveryViewWholeOrWhenNothingMoreComes) {
              [](int tenth) {
                  return Said{{.things = 2, .come = static_cast<std::uint64_t>(std::min(tenth, 20))}};
              },
-             70},
+             70,
+             1,
+             2},
         Case{"more found while it comes, for longer than is waited for nothing",
              [](int tenth) {
                  return tenth < 90 ? Said{{.things = static_cast<std::uint32_t>(1 + tenth),
@@ -246,12 +250,16 @@ RAWFRAME_TEST(ALoadingEndsWithEveryViewWholeOrWhenNothingMoreComes) {
              [](int tenth) {
                  return Said{{.things = static_cast<std::uint32_t>(100 - tenth)}};
              },
+             50,
+             1,
              50},
         Case{"a server that never answers, and a UI",
              [](int) {
                  return Said{{.things = 1}};
              },
-             50},
+             50,
+             1,
+             1},
         Case{"a server that refuses, or is lost",
              [](int tenth) {
                  return tenth < 7 ? Said{{.things = 1}} : Said{};
@@ -288,7 +296,7 @@ RAWFRAME_TEST(ALoadingEndsWithEveryViewWholeOrWhenNothingMoreComes) {
         // For good, whatever is lacked later.
         loading.lacks({.things = 5, .come = 1000});
         loading.judge({.nanoseconds = 100'000'000'000LL});
-        RAWFRAME_EXPECT(loading.over() && loading.left() == 0);
+        RAWFRAME_EXPECT(loading.over() && loading.left() == each.never);
     }
 }
 

@@ -670,8 +670,8 @@ RAWFRAME_TEST(AnImageOnTheDeviceIsDrawnWhereItIs) {
 
 RAWFRAME_TEST(ALoadingNeverGoesBackAndGivesWayToThePicture) {
     render_canvas_gpu::LoadingScreen screen;
-    const auto kAt = [&screen](std::int64_t milliseconds, std::uint32_t left) {
-        const ui::DrawList* list = screen.at({.nanoseconds = milliseconds * 1'000'000}, left, 1280, 720, 1);
+    const auto kAt = [&screen](std::int64_t milliseconds, std::uint32_t left, bool over = false) {
+        const ui::DrawList* list = screen.at({.nanoseconds = milliseconds * 1'000'000}, left, over, 1280, 720, 1);
         return list != nullptr ? std::optional{list->boxes.size()} : std::nullopt;
     };
     // The ground alone at first; then more is found than was done, twice.
@@ -684,8 +684,8 @@ RAWFRAME_TEST(ALoadingNeverGoesBackAndGivesWayToThePicture) {
         ++step;
     }
     // One that nothing is left of as it is first asked for never shows.
-    RAWFRAME_EXPECT(render_canvas_gpu::LoadingScreen{}.at({}, 0, 1280, 720, 1) == nullptr);
+    RAWFRAME_EXPECT(render_canvas_gpu::LoadingScreen{}.at({}, 0, true, 1280, 720, 1) == nullptr);
     // Whole: it fades over the picture and is gone, whatever loads later.
-    RAWFRAME_EXPECT(kAt(1'300, 0) == 4 && screen.share() == 1);
-    RAWFRAME_EXPECT(!kAt(1'600, 0).has_value() && !kAt(1'700, 9).has_value());
+    RAWFRAME_EXPECT(kAt(1'300, 0, true) == 4 && screen.share() == 1);
+    RAWFRAME_EXPECT(!kAt(1'600, 0, true).has_value() && !kAt(1'700, 9).has_value());
 }

@@ -18,6 +18,9 @@ void Loading::lacks(const Lacking& lacking) noexcept {
 
 void Loading::judge(execution::MonotonicInstant now) noexcept {
     const Lacking kSaid = std::exchange(said_, {});
+    if (over_) {
+        return;
+    }
     // Not by how many things are left: that also changes with what is in view.
     // An iteration held up for long counts as a short one, as nobody could say
     // meanwhile that something came.
@@ -26,7 +29,7 @@ void Loading::judge(execution::MonotonicInstant now) noexcept {
     last_ = now;
     come_ = kSaid.come;
     left_ = kSaid.things;
-    over_ = over_ || left_ == 0 || !(waited_ < kLongestForNothing);
+    over_ = left_ == 0 || !(waited_ < kLongestForNothing);
 }
 
 } // namespace rawframe::render

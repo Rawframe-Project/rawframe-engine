@@ -32,11 +32,12 @@ private:
 class LoadingScreen {
 public:
     /// What lies over all else at `now` on a view `width` by `height` logical
-    /// pixels, each `scale` device pixels, while so many things are `left`;
-    /// none once it is gone. A loading that ends within `kLoadingUntold` never
-    /// shows its bar.
+    /// pixels, each `scale` device pixels, while so many things are `left` and
+    /// until the loading is `over`; none once it is gone. A loading that ends
+    /// within `kLoadingUntold` never shows its bar, and one that is over with
+    /// something left never fills it.
     [[nodiscard]] const ui::DrawList*
-    at(execution::MonotonicInstant now, std::uint32_t left, float width, float height, float scale);
+    at(execution::MonotonicInstant now, std::uint32_t left, bool over, float width, float height, float scale);
     [[nodiscard]] float share() const noexcept {
         return share_.share();
     }

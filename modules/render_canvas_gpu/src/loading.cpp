@@ -32,13 +32,13 @@ void LoadingShare::left(std::uint32_t things) noexcept {
     }
 }
 
-const ui::DrawList*
-LoadingScreen::at(execution::MonotonicInstant now, std::uint32_t left, float width, float height, float scale) {
+const ui::DrawList* LoadingScreen::at(
+    execution::MonotonicInstant now, std::uint32_t left, bool over, float width, float height, float scale) {
     if (gone_) {
         return nullptr;
     }
     // Whole before it was ever seen: a flash of its ground would be all.
-    if (!began_.has_value() && left == 0) {
+    if (!began_.has_value() && over) {
         gone_ = true;
         return nullptr;
     }
@@ -47,7 +47,7 @@ LoadingScreen::at(execution::MonotonicInstant now, std::uint32_t left, float wid
     last_ = now;
     if (!whole_.has_value()) {
         share_.left(left);
-        if (left == 0) {
+        if (over) {
             whole_ = now;
         }
     }
