@@ -222,7 +222,7 @@ The cook reads every sidecar under the directory, runs each source's importer, a
 
 The cook works on several sources at once: as many as the machine has processors, at most eight, or as `--jobs` says. What it writes is the same for any number. A material with a shader of its own starts two compilers, so eight jobs may run sixteen at once: on a small machine say fewer. A stopped cook publishes nothing.
 
-Textures, meshes, materials and light volumes take the most time and come last. If anything else fails, the cook ends before them, since it would publish nothing, and says how many it left. `--all` cooks them nevertheless, so the next cook finds them in the cache.
+Textures, meshes, materials, light volumes and sounds take the most time and come last. If anything else fails, the cook ends before them, since it would publish nothing, and says how many it left. `--all` cooks them nevertheless, so the next cook finds them in the cache.
 
 Each source that fails is one line on the error output, as soon as it is known: `rawframe-cook: <file>: <place>: <why>`. The place is the field in a sidecar (`$.settings.color`), or the entity by its id, the component and the field in a scene (`entities[<id>].game.body.height`), and the reason says what was expected (`write 1, not 1.0`). A game whose program does not compile names the first diagnostic with its file, line and column (`game/` is the directory of the description), and everything the compiler said follows, indented.
 

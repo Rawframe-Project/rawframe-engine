@@ -175,7 +175,7 @@ struct Importer {
     /// key (tool identity is always in the key); nought for none.
     base::Sha256Digest tools{};
     /// Takes a source seconds: a picture to compress, a program to compile, the
-    /// walls of a room to work out.
+    /// walls of a room to work out, minutes of music to encode.
     /// Such a source is cooked after every other.
     bool slow = false;
     /// Cooked on the thread that asked for the cook, never beside others: for
