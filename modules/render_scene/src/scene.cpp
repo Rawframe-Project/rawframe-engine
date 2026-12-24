@@ -627,12 +627,16 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                           },
                       .sun = frame.lights.toSun,
                       // Light falls on what a game's material does not say
-                      // is unlit; one with no material is its color.
+                      // is unlit; one with no material is its color. A masked
+                      // one is there or it is not, as a leaf and a stone are.
                       .lit =
                           [this](std::uint32_t material) {
-                              return material > 0 && material < frame.materials.size() &&
-                                     (static_cast<std::uint32_t>(frame.materials[material][kFlagsAt]) & kUnlitFlag) ==
-                                         0;
+                              if (material == 0 || material >= frame.materials.size() ||
+                                  (static_cast<std::uint32_t>(frame.materials[material][kFlagsAt]) & kUnlitFlag) != 0) {
+                                  return particles::Falls::Nothing;
+                              }
+                              return frame.materials[material][kCutoffAt] > 0 ? particles::Falls::Surface
+                                                                              : particles::Falls::Haze;
                           }},
                      materials,
                      settings.limits.particles,

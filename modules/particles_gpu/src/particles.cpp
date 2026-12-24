@@ -120,7 +120,10 @@ EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
                   emitter.lifetime,
                   static_cast<float>(emitter.columns),
                   static_cast<float>(emitter.rows)},
-        .lit = {emitter.lit ? 1.0F : 0.0F, kWear.wear.after, static_cast<float>(emitter.channel), 0},
+        .lit = {emitter.lit ? 1.0F : 0.0F,
+                kWear.wear.after,
+                static_cast<float>(emitter.channel),
+                emitter.surface ? 1.0F : 0.0F},
         .wear = {kWear.wear.from,
                  kWear.wear.to - kWear.wear.from,
                  1 / kWear.across,
@@ -156,8 +159,8 @@ struct Drawn {
     std::uint32_t count = 0;
     std::uint32_t material = 0;
     std::uint32_t corners = 6;
-    /// Whether light falls on it, by how thick all that are lit are together.
-    bool lit = false;
+    /// Whether it is lit by how thick all that are so together are.
+    bool hazy = false;
 };
 
 static_assert(particles::kBodyChannels == 4, "a body's thickness is one of a texel's four channels");
@@ -544,7 +547,7 @@ struct Particles::State {
             // Each waits for what it is drawn with alone: its blend's
             // pipeline, its noise if it wears, the thickness if it is lit.
             if (!pipelines.particles.at(static_cast<std::size_t>(materials[placeOf(emitter.material)].blend)) ||
-                (emitter.wear.has_value() && !wearing) || (emitter.lit && !pipelines.thickness)) {
+                (emitter.wear.has_value() && !wearing) || (emitter.lit && !emitter.surface && !pipelines.thickness)) {
                 waits = true;
                 continue;
             }
@@ -565,8 +568,9 @@ struct Particles::State {
                                     .count = kCount,
                                     .material = placeOf(emitter.material),
                                     .corners = emitter.streak > 0 ? kStreakCorners : 6,
-                                    // A streak is lit by nothing.
-                                    .lit = emitter.lit && emitter.streak <= 0});
+                                    // A streak is lit by nothing, and a surface
+                                    // adds to no haze.
+                                    .hazy = emitter.lit && !emitter.surface && emitter.streak <= 0});
         }
         emitting = !drawing.empty();
     }
@@ -820,11 +824,11 @@ struct Particles::State {
     /// The picture of how thick the lit particles are together, one cell of
     /// nought where none is lit.
     result::Status declareThickness(const std::vector<mrhiAccess>& reads) {
-        const bool kLit = std::ranges::any_of(drawing, &Drawn::lit);
+        const bool kHazy = std::ranges::any_of(drawing, &Drawn::hazy);
         mrhiTextureDef def = mrhiDefaultTextureDef();
         def.format = mrhi_formatRgba16Float;
-        def.width = kLit ? kThicknessSides[0] : 1;
-        def.height = kLit ? kThicknessSides[1] : 1;
+        def.width = kHazy ? kThicknessSides[0] : 1;
+        def.height = kHazy ? kThicknessSides[1] : 1;
         if (const mrhiResult kDeclared = mrhiDeclareTexture(native, &def, &thickness); kDeclared != mrhi_success) {
             return failed("the particles' thickness could not be declared", kDeclared);
         }
@@ -833,7 +837,7 @@ struct Particles::State {
         pass.colorTargets[0].load = mrhi_loadClear;
         pass.colorTargets[0].store = mrhi_storeKeep;
         pass.colorTargetCount = 1;
-        if (kLit) {
+        if (kHazy) {
             pass.accesses = reads.data();
             pass.accessCount = static_cast<std::uint32_t>(reads.size());
             if (with.timed != nullptr) {
@@ -854,7 +858,7 @@ struct Particles::State {
         bool begun = false;
         for (std::size_t at = 0; at < drawing.size(); ++at) {
             const Drawn& kDrawn = drawing[at];
-            if (!kDrawn.lit) {
+            if (!kDrawn.hazy) {
                 continue;
             }
             if (!begun) {

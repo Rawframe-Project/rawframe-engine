@@ -78,6 +78,8 @@ inline constexpr std::uint32_t kBlendsFlag = 32;
 /// The flag `material::blobOf` gives a material no light falls on.
 inline constexpr std::uint32_t kUnlitFlag = 1;
 inline constexpr std::size_t kFlagsAt = 15;
+/// Where a masked material's cutoff is; nought for any other.
+inline constexpr std::size_t kCutoffAt = 14;
 
 /// A material's blob and its parameters as a device reads them.
 [[nodiscard]] MaterialBlob sceneBlobOf(const std::array<float, material::kBlobFloats>& blob,
