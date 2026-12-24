@@ -426,15 +426,25 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
                       corner.across * (2.0 * signedByte(body, 3u));
         corner.rooms = roomsAt(here);
         corner.gone.z = emitter.lit.z;
-        // Light spreads sideways in a body, so the edge of the World's shadow
-        // crosses it as softly as the particle is large.
-        float reached = sunlit(lerp(here, placed, 0.5));
-        for (uint side = 0u; side < 4u; ++side)
+        // Light spreads sideways in a body, so the World's shadow lies on it as
+        // softly as the body is wide, and on all of its particles at one place
+        // along it alike: what of the sun reaches a disc about the body's
+        // middle there, facing the sun.
+        const float share = 2.0 * signedByte(body, 3u);
+        const float reach = share > 0.0 ? clamp(0.5 * size / share, size, kFarthestSpread * size) : size;
+        const float3 middle = here - (corner.body - corner.across * share) * (share > 0.0 ? reach : 0.0);
+        const float3 toSun = view.light.toSun.xyz;
+        const float3 beside = normalize(abs(toSun.y) < 0.9 ? cross(toSun, float3(0.0, 1.0, 0.0)) : cross(toSun, float3(1.0, 0.0, 0.0)));
+        const float3 over = cross(beside, toSun);
+        float reached = 0.0;
+        for (uint point = 0u; point < kSunPoints; ++point)
         {
-            const float2 away = float2((side & 1u) != 0u ? 1.0 : -1.0, (side & 2u) != 0u ? 1.0 : -1.0);
-            reached += sunlit(here + (view.right.xyz * away.x + view.up.xyz * away.y) * size);
+            // Evenly over the disc, each a golden angle on.
+            const float away = reach * sqrt((float(point) + 0.5) / float(kSunPoints));
+            const float angle = 2.3999632 * float(point);
+            reached += sunlit(middle + (beside * cos(angle) + over * sin(angle)) * away);
         }
-        corner.lit = float3(reached / 5.0, exp(-max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
+        corner.lit = float3(reached / float(kSunPoints), exp(-max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
     }
     return corner;
 }
@@ -479,6 +489,11 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
 
 // How much of its own roundness a lit particle shows beside its body's.
 static const float kOwnRound = 0.4;
+static const float kTowardEye = 1.0;
+// Where the sun is asked for a body, and how far from a particle at the most,
+// in its sizes: a cloud much wider than its particles has edges of shadow.
+static const uint kSunPoints = 12u;
+static const float kFarthestSpread = 4.0;
 // The sun's light through a body, by how thick the body is along the eye's
 // way: followed through a plume, dust and clouds from every side of the sun.
 // Light keeps its way through thin steam, and loses it in thick (Henyey and
@@ -551,7 +566,7 @@ float3 lightOn(Corner corner, float3 bent, float thick)
     // opaque particle light goes about for longer than a crease is wide, and
     // comes out as if there were none: there it is a face toward the eye.
     const float alone = kColored / max(thick, kColored);
-    const float3 faces = corner.body + kOwnRound * lerp(toEye, round, alone * alone);
+    const float3 faces = corner.body + kTowardEye * toEye + kOwnRound * alone * alone * (round - toEye);
     const float3 normal = faces / max(length(faces), 1e-3);
     const float3 toSun = view.light.toSun.xyz;
     const float3 sun = view.light.sun.rgb * (sunThrough(thick, -dot(toEye, toSun), dot(normal, toSun)) * corner.lit.x);
