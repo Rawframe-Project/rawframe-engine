@@ -1191,25 +1191,27 @@ Beyond beyond(float3 placed, float3 bent, float3 up, float reach, float2 size)
     const float4 start = drawnOn(from, size, tilt);
     const float3 straight = normalize(placed);
     const float steep = smoothstep(0.15, 0.55, -dot(straight, up));
-    const float straightOn = max(dot(placed - placed * (start.w / max(start.z, 1e-6)), up), 0.0);
-    // Toward the edge it goes over within four times as far as the bend moves
-    // it: any sooner, and it would come back as fast as the picture goes on, and
-    // draw one line of the bed out into stripes. How far that is, is told from
-    // the depth seen straight on, for the way itself ends at the edge.
-    const float3 whole = normalize(lerp(straight, bent, steep));
-    const float4 end = from + mul(frame.viewProjection, float4(whole, 0.0)) *
-                                  min(straightOn / max(-dot(whole, up), 0.05), reach);
-    const float2 moved = end.xy / max(end.w, 1e-6) * float2(0.5, -0.5) + 0.5 - start.xy;
+    float3 way = normalize(lerp(straight, bent, steep));
+    float along = followedInto(placed, way, up, reach, size, tilt);
+    // Toward the edge it goes over within six times as far as it is moved: any
+    // sooner, and it would come back as fast as the picture goes on, and draw
+    // one line of what is beneath out into stripes. A way that ends at the
+    // edge itself, once as far, is not bent at all.
+    const float2 moved = drawnOn(from + mul(frame.viewProjection, float4(way, 0.0)) * along, size, tilt).xy - start.xy;
     const float2 room = lerp(start.xy, 1.0 - start.xy, step(0.0, moved)) / max(abs(moved), 1e-6);
-    const float past = 1.0 - saturate(min(room.x, room.y) * 0.25);
-    const float3 way = normalize(lerp(straight, bent, steep * (1.0 - past * past)));
-    const float along = followedInto(placed, way, up, reach, size, tilt);
+    const float past = saturate((6.0 - min(room.x, room.y)) * 0.2);
+    if (past > 0.0)
+    {
+        way = normalize(lerp(straight, bent, steep * (1.0 - past * past)));
+        along = followedInto(placed, way, up, reach, size, tilt);
+    }
     const float4 seen = drawnOn(from + mul(frame.viewProjection, float4(way, 0.0)) * along, size, tilt);
     Beyond made;
     made.place = seen.xy;
     made.under = max(dot(placed - (placed + way * along) * (seen.w / max(seen.z, 1e-6)), up), 0.0);
-    const float asked = made.under / max(-dot(way, up), 0.05);
-    const float hidden = saturate(1.0 - along * 1.05 / max(asked, 1e-3));
+    const float whole = made.under / max(-dot(way, up), 0.05);
+    const float hidden = saturate(1.0 - along * 1.05 / max(whole, 1e-3));
+    const float straightOn = max(dot(placed - placed * (start.w / max(start.z, 1e-6)), up), 0.0);
     made.bed = smoothstep(0.0, 0.3, hidden) * smoothstep(0.8, 1.0, straightOn / max(made.under, 1e-3));
     made.spread = (start.xy - seen.xy) * hidden;
     // Off the edge, whose texels have some of what hides the rest.
