@@ -291,10 +291,13 @@ render::AirBlock skyAirOf(render::AirBlock air, bool pictured) noexcept {
 std::vector<LightBlock> lightsOf(const render_scene::SceneFrame& frame) {
     std::vector<LightBlock> made;
     for (const render_scene::SceneLight& light : frame.lights3d) {
+        const std::array<float, 4>& kTurn = light.turn;
         made.push_back(
             {.placeRange = {light.position[0], light.position[1], light.position[2], light.range},
              .intensity = {light.intensity[0], light.intensity[1], light.intensity[2], light.spot ? 1.0F : 0.0F},
-             .direction = {light.direction[0], light.direction[1], light.direction[2], 0},
+             .direction = light.spot
+                              ? std::array<float, 4>{light.direction[0], light.direction[1], light.direction[2], 0}
+                              : kTurn,
              .cone = {light.cosInner, light.cosOuter, 0, 0},
              .shadow = {static_cast<float>(light.shadowSlot), static_cast<float>(light.shadowSlots), 0, 0}});
     }

@@ -34,9 +34,6 @@ public:
               std::vector<const ShadowCandidate*>& casters,
               std::span<const std::uint64_t> materials);
 
-    /// Every square is drawn anew: a mesh or a material may be another one.
-    void forget() noexcept;
-
 private:
     /// A caster, and where the middle and the half sides of its box are to the
     /// light, along the square's axes, as they were last drawn.
@@ -63,10 +60,11 @@ private:
         std::vector<Caster> casters;
     };
 
+    /// What a square's still casters are known by: what they are and where.
+    [[nodiscard]] static std::uint64_t knownBy(const Square& square) noexcept;
+
     std::vector<Square> before_;
     std::vector<Square> now_;
-    /// The last a square's still casters were known by.
-    std::uint64_t given_ = 0;
 };
 
 } // namespace rawframe::render_scene

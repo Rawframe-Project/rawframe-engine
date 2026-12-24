@@ -40,12 +40,14 @@ struct ViewBuffers {
     mrhiResourceId materialsResource{};
 
     /// `frame`'s own, for a target of `width` by `height`: the draws whose
-    /// mesh is `usable`, each other counted in `modelsLeftOut`.
+    /// mesh is `usable`, each other counted in `modelsLeftOut`; `anew` as
+    /// `placeDraws` has it.
     void take(const render_scene::SceneFrame& frame,
               const std::map<std::uint64_t, const HeldMesh*>& usable,
               std::uint32_t width,
               std::uint32_t height,
-              std::uint64_t& modelsLeftOut);
+              std::uint64_t& modelsLeftOut,
+              std::span<const std::uint8_t> anew = {});
 
     /// The buffers declared for what was taken, what the upload pass writes
     /// added to `writes`. The blocks may still change until they are written.

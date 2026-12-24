@@ -1,6 +1,7 @@
 #include "resting.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <utility>
 
@@ -27,6 +28,33 @@ float movedBy(const std::array<Vector, 4>& from, const std::array<Vector, 4>& to
 
 } // namespace
 
+std::uint64_t RestingCasters::knownBy(const Square& square) noexcept {
+    std::uint64_t made = 1;
+    const auto kTake = [&made](std::uint64_t value) {
+        // The finalizer of SplitMix64.
+        made = (made ^ value) + 0x9E3779B97F4A7C15U;
+        made = (made ^ (made >> 30U)) * 0xBF58476D1CE4E5B9U;
+        made = (made ^ (made >> 27U)) * 0x94D049BB133111EBU;
+        made ^= made >> 31U;
+    };
+    kTake(std::bit_cast<std::uint32_t>(square.tangent));
+    kTake(std::bit_cast<std::uint32_t>(square.near));
+    for (const Caster& kCaster : square.casters) {
+        if (kCaster.rested < kRested) {
+            continue;
+        }
+        kTake(kCaster.mesh);
+        kTake(kCaster.material);
+        kTake((std::uint64_t{kCaster.firstIndex} << 32U) | kCaster.indexCount);
+        for (const Vector& kPlaced : kCaster.placed) {
+            for (const float kEach : kPlaced) {
+                kTake(std::bit_cast<std::uint32_t>(kEach));
+            }
+        }
+    }
+    return std::max<std::uint64_t>(made, 1);
+}
+
 bool RestingCasters::Caster::same(const Caster& other) const noexcept {
     return entity == other.entity && mesh == other.mesh && material == other.material &&
            firstIndex == other.firstIndex && indexCount == other.indexCount;
@@ -34,11 +62,6 @@ bool RestingCasters::Caster::same(const Caster& other) const noexcept {
 
 void RestingCasters::begin() {
     std::swap(before_, now_);
-    now_.clear();
-}
-
-void RestingCasters::forget() noexcept {
-    before_.clear();
     now_.clear();
 }
 
@@ -110,7 +133,7 @@ void RestingCasters::sort(ShadowSlot& slot,
     same = same && still == static_cast<std::size_t>(std::ranges::count_if(kHad->casters, [](const Caster& had) {
                                 return had.rested >= kRested;
                             }));
-    square.still = same ? kHad->still : ++given_;
+    square.still = same ? kHad->still : knownBy(square);
     std::vector<const ShadowCandidate*> sorted;
     sorted.reserve(casters.size());
     for (const bool kStanding : {true, false}) {

@@ -882,14 +882,17 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
             if (light.shadow.y > 0.5)
             {
                 // A point's face by the way the surface lies from it: +X,
-                // -X, +Y, -Y, +Z, -Z.
+                // -X, +Y, -Y, +Z, -Z, as it is turned, a quaternion where a
+                // spot has its direction.
                 uint slot = uint(light.shadow.x);
                 if (light.shadow.y > 1.5)
                 {
-                    const float3 axes = abs(toLight);
-                    slot += axes.x >= axes.y && axes.x >= axes.z ? (toLight.x <= 0.0 ? 0u : 1u)
-                            : axes.y >= axes.z                   ? (toLight.y <= 0.0 ? 2u : 3u)
-                                                                 : (toLight.z <= 0.0 ? 4u : 5u);
+                    const float3 aside = 2.0 * cross(toLight, light.direction.xyz);
+                    const float3 turned = toLight + light.direction.w * aside + cross(aside, light.direction.xyz);
+                    const float3 axes = abs(turned);
+                    slot += axes.x >= axes.y && axes.x >= axes.z ? (turned.x <= 0.0 ? 0u : 1u)
+                            : axes.y >= axes.z                   ? (turned.y <= 0.0 ? 2u : 3u)
+                                                                 : (turned.z <= 0.0 ? 4u : 5u);
                 }
                 falloff *= lightShadow(slots[slot], placed, litSide(surface, normal, toward));
             }

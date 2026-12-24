@@ -1,6 +1,7 @@
 #pragma once
 
 #include "blocks.h"
+#include "kept.h"
 #include "meshes.h"
 #include "pipelines.h"
 #include "rawframe/render/textures.h"
@@ -11,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <span>
@@ -19,11 +21,20 @@
 
 namespace rawframe::render_scene_gpu {
 
-/// A square of a shadow map: its view, where it lies, and its casters.
+/// A square of a shadow map: its view, where it lies, and its casters; and what
+/// of a map that is not cleared lies under them.
 struct Square {
+    enum class Under : std::uint8_t {
+        /// What the pass began with.
+        Map,
+        Nothing,
+        Kept
+    };
+
     mrhiResourceId view{};
     mrhiViewport viewport{};
     const Casters* casters = nullptr;
+    Under under = Under::Map;
 };
 
 /// What a frame's shadow passes draw with: the device, its pipelines, the
@@ -41,8 +52,10 @@ struct Casting {
 
 /// A shadow pass recorded: each square drawn from its view, its solid
 /// casters in their runs, then its masked ones cut by their material's
-/// texture.
-result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square> squares);
+/// texture; `kept` the map a square may begin with, or any depth the pass reads
+/// where they only begin with nothing.
+result::Status
+cast(const Casting& with, mrhiPassId pass, std::span<const Square> squares, mrhiResourceId kept = {});
 
 /// A frame's shadow maps: the sun's, its cascades' squares
 /// two by two, and the punctual lights' atlas, with the view each square
@@ -52,6 +65,16 @@ class ShadowPasses {
 public:
     /// The sun's map alone where not `lights`.
     explicit ShadowPasses(mrhiDevice* native, bool lights = true) noexcept;
+
+    /// Whether the next frame's lamps' squares are kept from the one before, and
+    /// if so what of them is drawn, by `looks` (`KeptSquares::plan`).
+    void plan(const render_scene::SceneFrame& frame,
+              const std::map<std::uint64_t, const HeldMesh*>& usable,
+              std::span<const std::uint64_t> looks,
+              bool keeps);
+    /// Of each of them whether what stands still in it is drawn anew; none
+    /// where nothing is kept.
+    [[nodiscard]] std::span<const std::uint8_t> anew() const noexcept;
 
     /// The maps, views, and squares declared for `frame`, its cascades'
     /// views those `block` holds, with its eye and time; what the upload
@@ -68,6 +91,9 @@ public:
 
     /// Its passes recorded, the casters those `placed` holds.
     result::Status record(const Casting& with, const Placed& placed);
+
+    /// The frame ended, submitted or not.
+    void ended(bool submitted) noexcept;
 
     /// What the lit passes read of it, added to `reads`: the maps' depths
     /// and the squares.
@@ -106,6 +132,12 @@ private:
     std::vector<mrhiResourceId> slotViews_;
     std::vector<mrhiViewport> slotViewports_;
     mrhiPassId lightPass_{};
+    /// What is kept of them, and the pass that draws it, where it does.
+    KeptSquares kept_;
+    bool keeps_ = false;
+    bool drawsStill_ = false;
+    bool drawsShown_ = false;
+    mrhiPassId stillPass_{};
 };
 
 } // namespace rawframe::render_scene_gpu

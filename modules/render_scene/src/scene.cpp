@@ -948,7 +948,6 @@ namespace {
 /// The frame's materials: none's first, then the game's; a later line of
 /// an identity replaces an earlier.
 void placeMaterials(Scene::State& state, std::span<const SceneMaterial> materials) {
-    state.resting.forget();
     state.materials.clear();
     state.frame.materials = {noMaterial()};
     state.frame.textures = {SceneTextures{}};

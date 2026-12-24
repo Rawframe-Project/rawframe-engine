@@ -674,6 +674,51 @@ RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
         RAWFRAME_EXPECT(kWithout > 60 && kInShadow < kWithout / 3 && kLit > 60 &&
                         std::abs(kLit - at(*kUnshadowed, 42, 39)[0]) < 4);
     }
+    // The lamp turned, and what stands still in its squares kept: the floor's
+    // still, then the box's too, then the box moves and comes back. Each time
+    // the picture is a new renderer's of the same, and only what stands still
+    // and is another thing is drawn into what is kept.
+    const auto kKept = [&](float aside, std::uint32_t still) {
+        SceneFrame frame = lamplit(false);
+        render_scene::SceneLight& light = frame.lights3d[0];
+        light.turn = {0, std::sin(0.4F), 0, std::cos(0.4F)};
+        frame.draws[1].model[12] += aside;
+        frame.lightShadows.casters[1].model[12] += aside;
+        for (std::uint32_t face = 0; face < 6; ++face) {
+            render_scene::ShadowSlot& slot = frame.lightShadows.slots[face];
+            render_scene::ShadowSlot turned = render_scene::shadowSlotOf(light, face);
+            turned.x = slot.x;
+            turned.y = slot.y;
+            turned.side = slot.side;
+            turned.casterCount = 2;
+            turned.stillCount = still;
+            turned.still = still;
+            slot = turned;
+        }
+        auto fresh = render_scene_gpu::SceneRenderer::create(*kDevice);
+        const auto kAlone = drawn(**framer, **fresh, frame, kMeshes);
+        const std::uint64_t kBefore = (*made)->statistics().lightSquaresAnew;
+        const auto kOver = drawn(**framer, **made, frame, kMeshes);
+        RAWFRAME_EXPECT(kAlone.has_value() && kOver.has_value() && *kAlone == *kOver);
+        const int kShade = kOver.has_value() ? at(*kOver, 27, 39)[0] : -1;
+        const std::uint64_t kAnew = (*made)->statistics().lightSquaresAnew - kBefore;
+        std::printf("box %.1f aside, %u still: %d in its shadow, %llu squares anew\n",
+                    static_cast<double>(aside),
+                    still,
+                    kShade,
+                    static_cast<unsigned long long>(kAnew));
+        return std::pair{kShade, kAnew};
+    };
+    const auto [kAtFirst, kFirstAnew] = kKept(0, 1);
+    const auto [kAgain, kAgainAnew] = kKept(0, 1);
+    const auto [kAside, kAsideAnew] = kKept(1.5F, 1);
+    const auto [kBack, kBackAnew] = kKept(0, 1);
+    const auto [kWhole, kWholeAnew] = kKept(0, 2);
+    const auto [kHeld, kHeldAnew] = kKept(0, 2);
+    RAWFRAME_EXPECT(kAtFirst < 20 && kAgain == kAtFirst && kAside > 60 && kBack == kAtFirst && kWhole == kAtFirst &&
+                    kHeld == kAtFirst);
+    RAWFRAME_EXPECT(kFirstAnew == 6 && kAgainAnew == 0 && kAsideAnew == 0 && kBackAnew == 0 && kWholeAnew == 6 &&
+                    kHeldAnew == 0);
 }
 
 RAWFRAME_TEST(AMeteredExposureFindsTheScenesLight) {

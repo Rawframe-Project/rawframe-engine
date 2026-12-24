@@ -16,6 +16,7 @@
 #include <maul-rhi/frame.h>
 #include <maul-rhi/resources.h>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace rawframe::render_scene_gpu {
@@ -93,13 +94,20 @@ struct Placed {
     /// behind them, as water's: drawn before the others.
     Runs waterRuns;
     std::array<Casters, 4> cascadeRuns;
+    /// Of each square of the punctual shadows' atlas, those that move or, where
+    /// nothing is kept, all; and those that stand still, where they are drawn
+    /// anew.
     std::vector<Casters> slotRuns;
+    std::vector<Casters> stillRuns;
 };
 
 /// The placements of `scene`'s draws whose mesh is `usable`, and their
 /// runs; each model left out for its mesh is counted in `modelsLeftOut`.
+/// `anew` says of each square of the punctual shadows whether what stands still
+/// in it is drawn anew; none where nothing is kept.
 [[nodiscard]] Placed placeDraws(const render_scene::SceneFrame& scene,
                                 const std::map<std::uint64_t, const HeldMesh*>& usable,
-                                std::uint64_t& modelsLeftOut);
+                                std::uint64_t& modelsLeftOut,
+                                std::span<const std::uint8_t> anew = {});
 
 } // namespace rawframe::render_scene_gpu
