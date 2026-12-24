@@ -104,9 +104,9 @@ private:
     struct Turns;
     /// That for the room `at` of the frame's, whose rooms stand along `axes`, at
     /// even points from one end of its longest side to the other: each stands for
-    /// its stretch of the box, shared out among the rooms by what of it lies in
-    /// each, and the places of a room that stand round the point say how much it
-    /// lets through, as they say it to a surface there.
+    /// its stretch of the box, shared out as `light_volume::Sharing` does, and
+    /// the places of a room that stand round the point say how much it lets
+    /// through, as they say it to a surface there.
     [[nodiscard]] std::vector<Around> aroundOf(const render_scene::SceneFrame& frame,
                                                std::span<const ProbeBlock> blocks,
                                                std::span<const std::array<light_volume::Vector3, 3>> axes,

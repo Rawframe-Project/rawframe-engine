@@ -6,14 +6,17 @@
 #include "rawframe/light_volume/errors.h"
 #include "rawframe/light_volume/packed.h"
 #include "rawframe/light_volume/seen.h"
+#include "rawframe/light_volume/sharing.h"
 #include "rawframe/light_volume/trace.h"
 #include "rawframe/light_volume/volume.h"
 #include "rawframe/test/test.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -31,6 +34,9 @@ struct Numbers {
     float next() {
         state = (state * 1664525U) + 1013904223U;
         return static_cast<float>(state >> 8U) / 16777216.0F;
+    }
+    float between(float low, float high) {
+        return low + ((high - low) * next());
     }
     Vector3 place(float half) {
         return {((next() * 2) - 1) * half, ((next() * 2) - 1) * half, ((next() * 2) - 1) * half};
@@ -345,4 +351,141 @@ RAWFRAME_TEST(AVolumesDocumentSaysWhatStandsInIt) {
     // Whole but for its box, and one of more places than a volume has.
     RAWFRAME_EXPECT(kRefusedAt("volume 1\napart 1\nmesh a", "3") &&
                     kRefusedAt("volume 1\nbox 100 100 100\napart 0.1\nmesh a", "4"));
+}
+
+namespace {
+
+Box boxAt(const Vector3& middle, const Vector3& half, float turned) {
+    const float kSine = std::sin(turned);
+    const float kCosine = std::cos(turned);
+    return {.middle = middle, .half = half, .axes = {{{kCosine, 0, -kSine}, {0, 1, 0}, {kSine, 0, kCosine}}}};
+}
+
+/// What the sharing out of `thing` says less what many places of it say: each
+/// is in the rooms that hold it, takes the first, and that one's light the next
+/// it stands in. The most and the mean over what each room has of a stretch,
+/// and the most that a level's shares miss one by.
+std::array<float, 3> missedBy(const Box& thing, std::span<const Box> rooms, std::size_t points) {
+    const Sharing kSharing{thing, rooms, points};
+    std::array<float, 3> missed{};
+    const std::size_t kLong = static_cast<std::size_t>(std::ranges::max_element(thing.half) - thing.half.begin());
+    constexpr int kAcross = 8;
+    for (std::size_t point = 0; point < points; ++point) {
+        const float kStretch = 2 * thing.half.at(kLong) / static_cast<float>(points - 1);
+        const float kOn = (static_cast<float>(point) * kStretch) - thing.half.at(kLong);
+        const float kFrom = std::max(kOn - (kStretch / 2), -thing.half.at(kLong));
+        const float kTo = std::min(kOn + (kStretch / 2), thing.half.at(kLong));
+        std::vector<float> counted(rooms.size() + 1, 0);
+        for (int place = 0; place < kAcross * kAcross * kAcross; ++place) {
+            const std::array<int, 3> kCell = {place % kAcross, (place / kAcross) % kAcross, place / kAcross / kAcross};
+            Vector3 at = thing.middle;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                const float kPart = (static_cast<float>(kCell.at(axis)) + 0.5F) / kAcross;
+                const float kAlong =
+                    axis == kLong ? kFrom + (kPart * (kTo - kFrom)) : ((2 * kPart) - 1) * thing.half.at(axis);
+                for (std::size_t each = 0; each < 3; ++each) {
+                    at.at(each) += thing.axes.at(axis).at(each) * kAlong;
+                }
+            }
+            std::vector<float> weights(rooms.size() + 1, 0);
+            weights[0] = 1.0F / (kAcross * kAcross * kAcross);
+            for (std::size_t from = 0; from <= rooms.size(); ++from) {
+                float left = 1;
+                for (std::size_t room = from; room < rooms.size(); ++room) {
+                    const Box kPoint{.middle = at, .half = {1e-4F, 1e-4F, 1e-4F}, .axes = thing.axes};
+                    const float kShare =
+                        shareIn(kPoint, rooms[room]) > 0.5F ? std::min(kSharing.stands(from, room), left) : 0;
+                    left -= kShare;
+                    weights[room + 1] += weights[from] * kShare;
+                }
+                counted[from] += weights[from];
+            }
+        }
+        float whole = kSharing.open(point);
+        for (std::size_t room = 0; room < rooms.size(); ++room) {
+            const float kOff = std::abs(kSharing.reaches(point, room) - counted[room + 1]);
+            missed[0] = std::max(missed[0], kOff);
+            missed[1] += kOff / static_cast<float>(points * rooms.size());
+            whole += kSharing.first(point, room);
+            float level = kSharing.openBeyond(point, room);
+            for (std::size_t next = room + 1; next < rooms.size(); ++next) {
+                level += kSharing.beyond(point, room, next);
+            }
+            missed[2] = std::max(missed[2], std::abs(level - 1));
+        }
+        missed[2] = std::max(missed[2], std::abs(whole - 1));
+    }
+    return missed;
+}
+
+/// `count` rooms of a tunnel along Z, each as long as `half` says twice over,
+/// lapping over each other by a tenth.
+std::vector<Box> tunnel(std::size_t count, const Vector3& half, float turned) {
+    std::vector<Box> rooms;
+    for (std::size_t room = 0; room < count; ++room) {
+        const float kAlong = (static_cast<float>(room) - (static_cast<float>(count - 1) / 2)) * 1.8F * half[2];
+        rooms.push_back(boxAt({std::sin(turned) * kAlong, 0, std::cos(turned) * kAlong}, half, turned));
+    }
+    return rooms;
+}
+
+} // namespace
+
+RAWFRAME_TEST(EachStretchOfAThingIsInTheRoomsItsPlacesAreIn) {
+    // A coach with its middle at the joint of two rooms of a tunnel, and a
+    // table's room in it there: no sky comes in at the joint.
+    std::vector<Box> rooms = tunnel(4, {7, 6, 13}, 0);
+    const Box kCoach = boxAt({0, 0, 0}, {1.4F, 1.3F, 9}, 0);
+    rooms.insert(rooms.begin(), kCoach);
+    const Sharing kTable{boxAt({0, 0, 0}, {1.3F, 1.2F, 1.5F}, 0), rooms, 5};
+    // Two rooms that lap over each other, and a stretch half without both.
+    const std::vector<Box> kLapped = {boxAt({-1, 0, 0}, {1, 1, 4}, 0), boxAt({-1, 0, 1}, {1, 1, 4}, 0)};
+    const Sharing kHalf{boxAt({0, 0, 0}, {1, 1, 2}, 0), kLapped, 3};
+    // A long train through a short room.
+    const std::vector<Box> kGate = {boxAt({0, 0, 0}, {1.6F, 1.6F, 1.5F}, 0)};
+    const Sharing kTrain{boxAt({0, 0, 0}, {1.4F, 1.3F, 9}, 0), kGate, 13};
+    std::printf(
+        "a table at a joint has %.3f of the sky beyond its coach; half without two rooms %.3f; a train in a short "
+        "room %.3f\n",
+        static_cast<double>(kTable.openBeyond(2, 0)),
+        static_cast<double>(kHalf.open(1)),
+        static_cast<double>(kTrain.open(6)));
+    RAWFRAME_EXPECT(kTable.first(2, 0) > 0.99F && kTable.openBeyond(2, 0) < 0.01F &&
+                    std::abs(kHalf.open(1) - 0.5F) < 0.02F && kTrain.open(6) < 0.01F);
+
+    // Any arrangement beside a count of many places.
+    Numbers numbers;
+    std::array<float, 3> most{};
+    for (int each = 0; each < 200; ++each) {
+        const float kTurned = numbers.between(-0.6F, 0.6F);
+        rooms = tunnel(3, {numbers.between(3, 8), numbers.between(3, 8), numbers.between(9, 16)}, kTurned);
+        Box thing = boxAt({numbers.between(-3, 3), numbers.between(-1, 1), numbers.between(-40, 40)},
+                          {1.4F, 1.3F, numbers.between(4, 10)},
+                          kTurned + numbers.between(-0.1F, 0.1F));
+        if (each % 3 == 1) {
+            rooms.insert(rooms.begin(), thing);
+            const float kAlong = numbers.between(-0.8F, 0.8F) * thing.half[2];
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                thing.middle.at(axis) += thing.axes[2].at(axis) * kAlong;
+            }
+            thing.half = {1.3F, 1.2F, thing.half[2] * 0.15F};
+        } else if (each % 3 == 2) {
+            rooms.clear();
+            for (float larger = 1; larger < 5; ++larger) {
+                rooms.push_back(
+                    boxAt({numbers.between(-8, 8), numbers.between(-3, 3), numbers.between(-8, 8)},
+                          {numbers.between(1, 2 * larger), numbers.between(1, 6), numbers.between(1, 2 * larger)},
+                          numbers.between(-1.5F, 1.5F)));
+            }
+        }
+        const std::array<float, 3> kMissed = missedBy(thing, rooms, 9);
+        for (std::size_t which = 0; which < most.size(); ++which) {
+            most.at(which) = std::max(most.at(which), kMissed.at(which));
+        }
+    }
+    std::printf("beside many places: off by %.3f at most, %.4f on the mean at most, a level's shares by %.6f\n",
+                static_cast<double>(most[0]),
+                static_cast<double>(most[1]),
+                static_cast<double>(most[2]));
+    RAWFRAME_EXPECT(most[0] < 0.2F && most[1] < 0.03F && most[2] < 1e-4F);
 }

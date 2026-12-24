@@ -1,6 +1,7 @@
 #include "places.h"
 
 #include "rawframe/base/half.h"
+#include "rawframe/light_volume/sharing.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -69,47 +70,6 @@ std::size_t longestOf(const Vector3& half) noexcept {
 std::size_t pointsOf(const light_volume::Volume& own) noexcept {
     constexpr std::uint32_t kMostPoints = 32;
     return std::clamp(own.count[longestOf(own.half)], 2U, kMostPoints);
-}
-
-/// A box in the World, relative to the eye.
-struct Box {
-    Vector3 middle{};
-    Vector3 half{};
-    std::array<Vector3, 3> axes{};
-};
-
-/// How much of `thing` lies in `room`, by what each takes along the room's
-/// axes: nought where they only touch.
-float within(const Box& thing, const Box& room) noexcept {
-    const Vector3 kFrom =
-        into(room.axes,
-             {thing.middle[0] - room.middle[0], thing.middle[1] - room.middle[1], thing.middle[2] - room.middle[2]});
-    std::array<Vector3, 3> sides{};
-    for (std::size_t side = 0; side < 3; ++side) {
-        sides[side] = into(room.axes, thing.axes[side]);
-    }
-    float share = 1;
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-        const float kReach = (std::abs(sides[0][axis]) * thing.half[0]) + (std::abs(sides[1][axis]) * thing.half[1]) +
-                             (std::abs(sides[2][axis]) * thing.half[2]);
-        const float kFirst = std::max(kFrom[axis] - kReach, -room.half[axis]);
-        const float kLast = std::min(kFrom[axis] + kReach, room.half[axis]);
-        share *= std::max(kLast - kFirst, 0.0F) / std::max(2 * kReach, 1e-6F);
-    }
-    return share;
-}
-
-/// Shares a thing out among the rooms after `first`, the smaller before the
-/// larger, by how much of it `held` says each holds and never more than is
-/// left, so they add up to one with what is left to the open sky.
-template <typename Held> std::vector<float> sharedOut(std::size_t first, std::size_t rooms, const Held& held) {
-    std::vector<float> shares(rooms, 0);
-    float left = 1;
-    for (std::size_t room = first; room < rooms && left > 0; ++room) {
-        shares[room] = std::min(held(room), left);
-        left -= shares[room];
-    }
-    return shares;
 }
 
 /// What each way of the box `to` has of the ways of the box `from`, in shares
@@ -255,133 +215,95 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
                                                          std::span<const std::array<Vector3, 3>> axes,
                                                          std::size_t at,
                                                          Turns& turns) const {
-    const std::size_t kRooms = blocks.size();
+    const std::size_t kAll = blocks.size();
     const auto kPlacesOf = [&](std::size_t room) {
         const auto kHeld = held_.find(frame.probes[room].places.get());
         return kHeld != held_.end() ? kHeld->second.source.get() : nullptr;
     };
     const auto kBoxOf = [&](std::size_t room) {
         const ProbeBlock& kBlock = blocks[room];
-        return Box{.middle = {kBlock.place[0], kBlock.place[1], kBlock.place[2]},
-                   .half = {kBlock.extent[0], kBlock.extent[1], kBlock.extent[2]},
-                   .axes = axes[room]};
+        return light_volume::Box{.middle = {kBlock.place[0], kBlock.place[1], kBlock.place[2]},
+                                 .half = {kBlock.extent[0], kBlock.extent[1], kBlock.extent[2]},
+                                 .axes = axes[room]};
     };
-    // A room without a picture and without places says nothing of its light.
-    const auto kTells = [&](std::size_t room) {
-        return blocks[room].extent[3] >= 0.5F || kPlacesOf(room) != nullptr;
-    };
-    // The points stand for a stretch of the thing each, halfway to the next.
+    // The later rooms the thing reaches. One without a picture and without
+    // places says nothing of its light.
+    const light_volume::Box kThing = kBoxOf(at);
+    std::vector<std::size_t> rooms;
+    std::vector<light_volume::Box> boxes;
+    for (std::size_t room = at + 1; room < kAll; ++room) {
+        if ((blocks[room].extent[3] >= 0.5F || kPlacesOf(room) != nullptr) &&
+            light_volume::shareIn(kThing, kBoxOf(room)) > 0) {
+            rooms.push_back(room);
+            boxes.push_back(kBoxOf(room));
+        }
+    }
+    const std::size_t kRooms = rooms.size();
+    const std::size_t kPoints = pointsOf(*frame.probes[at].places);
+    const light_volume::Sharing kSharing{kThing, boxes, kPoints};
     const Vector3& kHalf = frame.probes[at].places->half;
     const std::size_t kLong = longestOf(kHalf);
-    const std::size_t kPoints = pointsOf(*frame.probes[at].places);
-    const float kApart = 2 * kHalf[kLong] / static_cast<float>(kPoints - 1);
-    const Box kThing = kBoxOf(at);
-    std::vector<std::vector<float>> shares(kPoints);
-    std::vector<Vector3> stands(kPoints);
-    std::vector<bool> asked(kRooms, false);
-    std::vector<bool> reaches(kRooms, false);
-    for (std::size_t room = at + 1; room < kRooms; ++room) {
-        reaches[room] = kTells(room) && within(kThing, kBoxOf(room)) > 0;
-    }
-    for (std::size_t point = 0; point < kPoints; ++point) {
-        const float kOn = (static_cast<float>(point) * kApart) - kHalf[kLong];
-        const float kFirst = std::max(kOn - (kApart / 2), -kHalf[kLong]);
-        const float kLast = std::min(kOn + (kApart / 2), kHalf[kLong]);
-        const auto kAlong = [&](float on) {
-            Vector3 along{};
-            along[kLong] = on;
-            const Vector3 kOut = outOf(axes[at], along);
-            return Vector3{kThing.middle[0] + kOut[0], kThing.middle[1] + kOut[1], kThing.middle[2] + kOut[2]};
-        };
-        stands[point] = kAlong(kOn);
-        Box stretch{.middle = kAlong((kFirst + kLast) / 2), .half = kHalf, .axes = axes[at]};
-        stretch.half[kLong] = (kLast - kFirst) / 2;
-        shares[point] = sharedOut(at + 1, kRooms, [&](std::size_t room) {
-            return reaches[room] ? within(stretch, kBoxOf(room)) : 0.0F;
-        });
-        for (std::size_t room = at + 1; room < kRooms; ++room) {
-            asked[room] = asked[room] || shares[point][room] > 0;
-        }
-    }
-    // What a room lets through goes on into those that hold it, as far as more
-    // than half of its box is in theirs: two of a tunnel that overlap a little
-    // do not stand in each other.
-    std::vector<std::vector<float>> beyond(kRooms);
     std::vector<std::size_t> turnOf(kRooms, 0);
     std::vector<std::array<Vector3, kWays>> shows(kRooms);
-    for (std::size_t room = at + 1; room < kRooms; ++room) {
-        if (!asked[room]) {
+    for (std::size_t each = 0; each < kRooms; ++each) {
+        const std::size_t kRoom = rooms[each];
+        bool reached = false;
+        for (std::size_t point = 0; point < kPoints && !reached; ++point) {
+            reached = kSharing.reaches(point, each) > 0;
+        }
+        if (!reached) {
             continue;
         }
-        beyond[room] = sharedOut(room + 1, kRooms, [&](std::size_t holder) {
-            return kTells(holder) ? std::clamp((2 * within(kBoxOf(room), kBoxOf(holder))) - 1, 0.0F, 1.0F) : 0.0F;
-        });
-        for (std::size_t holder = room + 1; holder < kRooms; ++holder) {
-            asked[holder] = asked[holder] || beyond[room][holder] > 0;
-        }
         const std::array<Vector3, 3> kTurn = {
-            into(axes[room], axes[at][0]), into(axes[room], axes[at][1]), into(axes[room], axes[at][2])};
+            into(axes[kRoom], axes[at][0]), into(axes[kRoom], axes[at][1]), into(axes[kRoom], axes[at][2])};
         const auto kFound = std::ranges::find(turns.each, kTurn, &std::pair<std::array<Vector3, 3>, Turned>::first);
-        turnOf[room] = static_cast<std::size_t>(kFound - turns.each.begin());
+        turnOf[each] = static_cast<std::size_t>(kFound - turns.each.begin());
         if (kFound == turns.each.end()) {
             turns.each.emplace_back(kTurn, turnedWays(kTurn));
         }
-        const light_volume::Terms kTerms = light_volume::comingOf(termsOf(blocks[room].irradiance));
-        for (std::size_t way = 0; way < kWays && frame.probes[room].environment != 0; ++way) {
-            shows[room][way] =
-                light_volume::along(kTerms, into(axes[room], outOf(axes[at], light_volume::ways()[way].toward)));
+        const light_volume::Terms kTerms = light_volume::comingOf(termsOf(blocks[kRoom].irradiance));
+        for (std::size_t way = 0; way < kWays && frame.probes[kRoom].environment != 0; ++way) {
+            shows[each][way] =
+                light_volume::along(kTerms, into(axes[kRoom], outOf(axes[at], light_volume::ways()[way].toward)));
             for (std::size_t channel = 0; channel < 3; ++channel) {
-                shows[room][way][channel] *= blocks[room].light[channel];
+                shows[each][way][channel] *= blocks[kRoom].light[channel];
             }
         }
     }
-    // The light and the share of the open sky that `parts` of the rooms after
-    // `first` give, each way.
+    std::vector<Around> around(kPoints);
     std::vector<Around> comes(kRooms);
-    const auto kTogether = [&](std::size_t first, const std::vector<float>& parts) {
-        Around sum{};
-        float left = 1;
-        for (std::size_t room = first; room < kRooms; ++room) {
-            if (parts[room] <= 0) {
-                continue;
-            }
-            left -= parts[room];
-            for (std::size_t way = 0; way < kWays; ++way) {
-                for (std::size_t part = 0; part < 4; ++part) {
-                    sum[way][part] += parts[room] * comes[room][way][part];
+    for (std::size_t point = 0; point < kPoints; ++point) {
+        const float kOn = kHalf[kLong] * ((2 * static_cast<float>(point) / static_cast<float>(kPoints - 1)) - 1);
+        // The light the rooms from `first` on give and the share they leave to
+        // the open sky, each way, by what each has and what is under the sky.
+        const auto kTogether = [&](std::size_t first, const auto& has, float open) {
+            Around sum{};
+            for (std::size_t room = first; room < kRooms; ++room) {
+                const float kHas = has(room);
+                for (std::size_t way = 0; way < kWays && kHas > 0; ++way) {
+                    for (std::size_t part = 0; part < 4; ++part) {
+                        sum[way][part] += kHas * comes[room][way][part];
+                    }
                 }
             }
-        }
-        for (std::array<float, 4>& way : sum) {
-            way[3] += std::max(left, 0.0F);
-        }
-        return sum;
-    };
-    std::vector<Around> around(kPoints);
-    for (std::size_t point = 0; point < kPoints; ++point) {
-        // The rooms the point stands in, and those that hold them.
-        std::vector<bool> needed(kRooms, false);
-        for (std::size_t room = at + 1; room < kRooms; ++room) {
-            needed[room] = needed[room] || shares[point][room] > 0;
-            for (std::size_t holder = room + 1; needed[room] && holder < kRooms; ++holder) {
-                needed[holder] = needed[holder] || beyond[room][holder] > 0;
+            for (std::array<float, 4>& way : sum) {
+                way[3] += open;
             }
-        }
-        // The largest first, since each asks those that hold it.
-        for (std::size_t room = kRooms; room-- > at + 1;) {
-            if (!needed[room]) {
+            return sum;
+        };
+        // The largest first, since each asks those that stand round it.
+        for (std::size_t room = kRooms; room-- > 0;) {
+            if (kSharing.reaches(point, room) <= 0) {
                 continue;
             }
             // How much of the outside the places round the point see, by the
             // room's own ways.
             std::array<float, kWays> open{};
-            if (const light_volume::Volume* const kVolume = kPlacesOf(room); kVolume != nullptr) {
-                const Box kRoom = kBoxOf(room);
-                const light_volume::Round kRound = light_volume::roundOf(*kVolume,
-                                                                         into(axes[room],
-                                                                              {stands[point][0] - kRoom.middle[0],
-                                                                               stands[point][1] - kRoom.middle[1],
-                                                                               stands[point][2] - kRoom.middle[2]}));
+            if (const light_volume::Volume* const kVolume = kPlacesOf(rooms[room]); kVolume != nullptr) {
+                const Vector3 kToward = {kThing.middle[0] + (kThing.axes[kLong][0] * kOn) - boxes[room].middle[0],
+                                         kThing.middle[1] + (kThing.axes[kLong][1] * kOn) - boxes[room].middle[1],
+                                         kThing.middle[2] + (kThing.axes[kLong][2] * kOn) - boxes[room].middle[2]};
+                const light_volume::Round kRound = light_volume::roundOf(*kVolume, into(boxes[room].axes, kToward));
                 for (std::size_t corner = 0; corner < kRound.at.size(); ++corner) {
                     const light_volume::Seen& kSeen = kVolume->seen[kRound.at[corner]];
                     for (std::size_t way = 0; way < kWays; ++way) {
@@ -389,7 +311,12 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
                     }
                 }
             }
-            const Around kBeyond = kTogether(room + 1, beyond[room]);
+            const Around kBeyond = kTogether(
+                room + 1,
+                [&](std::size_t next) {
+                    return kSharing.beyond(point, room, next);
+                },
+                kSharing.openBeyond(point, room));
             const Turned& kTurned = turns.each[turnOf[room]].second;
             for (std::size_t way = 0; way < kWays; ++way) {
                 float through = 0;
@@ -406,7 +333,12 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
                 comes[room][way][3] = through * kBeyond[way][3];
             }
         }
-        around[point] = kTogether(at + 1, shares[point]);
+        around[point] = kTogether(
+            0,
+            [&](std::size_t room) {
+                return kSharing.first(point, room);
+            },
+            kSharing.open(point));
     }
     return around;
 }
