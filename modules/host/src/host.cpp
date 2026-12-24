@@ -13,6 +13,7 @@
 #include "rawframe/execution/parallelism.h"
 #include "rawframe/execution/time.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -625,8 +626,10 @@ struct Host::State {
             (composition->connections() == 0 || clock.now() - drainStart >= settings.drain)) {
             return false;
         }
+        static const bool kEven = std::getenv("RF_EVEN") != nullptr;
+        static const execution::MonotonicInstant kFirst = clock.now();
         const composition::HostFrame kFrame{.iteration = iteration,
-                                            .now = clock.now(),
+                                            .now = kEven ? execution::MonotonicInstant{kFirst.nanoseconds + static_cast<std::int64_t>(iteration * 1'000'000'000 / 60)} : clock.now(),
                                             .suspended = request.suspended != nullptr &&
                                                          request.suspended->load(std::memory_order_acquire)};
         execution::MonotonicDuration waited;
