@@ -14,6 +14,8 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <set>
@@ -660,7 +662,16 @@ private:
         if (!framer_->done().has_value()) {
             return;
         }
+        const std::uint64_t kBefore = pace_.pace().done;
         pace_.looked(clock_.now(), framer_->statistics().framesDone, framePeriod_.value_or(kSixtieth));
+        if (const char* into = std::getenv("RF_PACE"); into != nullptr && pace_.pace().done != kBefore) {
+            static std::FILE* const kInto = std::fopen(into, "w");
+            std::fprintf(kInto,
+                         "%llu %.3f %.3f\n",
+                         static_cast<unsigned long long>(pace_.pace().done),
+                         static_cast<double>(pace_.pace().atLeast.nanoseconds) / 1e6,
+                         static_cast<double>(pace_.pace().atMost.nanoseconds) / 1e6);
+        }
     }
 
     void takePixels() {

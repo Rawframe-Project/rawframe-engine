@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <vector>
@@ -557,6 +559,20 @@ struct Host::State {
                         .waited = waited,
                         .extracted = extracts,
                         .presentedAfter = presentedAfter});
+        if (const char* into = std::getenv("RF_TURNS"); into != nullptr) {
+            static std::FILE* const kInto = std::fopen(into, "w");
+            static const execution::MonotonicInstant kFirst = kFrame.now;
+            const auto kMs = [](execution::MonotonicDuration span) {
+                return static_cast<double>(span.nanoseconds) / 1e6;
+            };
+            std::fprintf(kInto,
+                         "%.3f %.3f %.3f %d %.3f\n",
+                         kMs(kFrame.now - kFirst),
+                         kMs(clock.now() - kFrame.now),
+                         kMs(waited),
+                         extracts ? 1 : 0,
+                         presentedAfter.has_value() ? kMs(*presentedAfter) : -1.0);
+        }
 #if !RAWFRAME_THREADS
         // Without workers the Host runs what was queued, between iterations
         // as a worker would have beside them.
