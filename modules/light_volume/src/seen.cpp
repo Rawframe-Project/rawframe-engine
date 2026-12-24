@@ -10,6 +10,9 @@ namespace {
 
 /// The rays asked across a way, evenly over its square.
 constexpr std::size_t kRaysAcross = 4;
+/// How often the backs close by in a way count against how far a place sees
+/// there: a quarter of the way takes all of it.
+constexpr double kBackCounts = 4;
 constexpr std::size_t kAcross = kWaysAcross * kRaysAcross;
 /// How many panes a ray goes through before it is taken as stopped.
 constexpr std::uint32_t kMostPanes = 16;
@@ -110,6 +113,7 @@ Seen seenFrom(const Tracer& tracer, std::span<const Skin> skins, const Vector3& 
     std::array<double, kWays> outside{};
     std::array<double, kWays> distance{};
     std::array<std::array<double, 2>, kWays> from{};
+    std::array<double, kWays> nearBacks{};
     double backs = 0;
     for (std::size_t each = 0; each < rays().each.size(); ++each) {
         const Way& kRay = rays().each.at(each);
@@ -117,6 +121,7 @@ Seen seenFrom(const Tracer& tracer, std::span<const Skin> skins, const Vector3& 
         float gone = 0;
         float comes = 1;
         float first = farthest;
+        double near = 0;
         for (std::uint32_t pane = 0;; ++pane) {
             const auto kMet = tracer.met(start, kRay.toward, std::numeric_limits<float>::max());
             if (!kMet.has_value()) {
@@ -127,7 +132,10 @@ Seen seenFrom(const Tracer& tracer, std::span<const Skin> skins, const Vector3& 
             if (kSkin.through <= 0 || pane == kMostPanes) {
                 comes = 0;
                 first = std::min(gone + kMet->along, farthest);
-                backs += kMet->back && !kSkin.sheet ? kRay.share : 0;
+                if (kMet->back && !kSkin.sheet) {
+                    backs += kRay.share;
+                    near = first < farthest / 2 ? kRay.share : 0;
+                }
                 break;
             }
             // Past the pane, by more than its place is rounded by.
@@ -143,6 +151,7 @@ Seen seenFrom(const Tracer& tracer, std::span<const Skin> skins, const Vector3& 
         from.at(kWay)[0] += kComes * ((static_cast<double>(each % kRaysAcross) + 0.5) / kRaysAcross);
         from.at(kWay)[1] += kComes * ((static_cast<double>(each / kAcross % kRaysAcross) + 0.5) / kRaysAcross);
         distance.at(kWay) += double{first} * kRay.share;
+        nearBacks.at(kWay) += near;
     }
     Seen seen{.backs = in255ths(backs)};
     for (std::size_t way = 0; way < kWays; ++way) {
@@ -153,7 +162,10 @@ Seen seenFrom(const Tracer& tracer, std::span<const Skin> skins, const Vector3& 
                        : 8U;
         };
         seen.from.at(way) = static_cast<std::uint8_t>(kSixteenths(0) | (kSixteenths(1) << 4U));
-        seen.distance.at(way) = in255ths(distance.at(way) / ways().at(way).share / farthest);
+        // A place close behind a wall's back stands outside the room there, or
+        // in the wall, so it sees nothing that way and gives that room nothing.
+        const double kFront = std::max(1 - (kBackCounts * nearBacks.at(way) / ways().at(way).share), 0.0);
+        seen.distance.at(way) = in255ths(kFront * distance.at(way) / ways().at(way).share / farthest);
     }
     return seen;
 }

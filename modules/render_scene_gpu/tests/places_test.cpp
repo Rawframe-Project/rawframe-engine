@@ -94,6 +94,9 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
     frame.lights.ground = {5000, 5000, 5000};
     render_scene::MaterialBlob matte = render_scene::noMaterial();
     matte[4] = matte[5] = matte[6] = 0;
+    render_scene::MaterialBlob mirror = matte;
+    mirror[3] = 1;
+    mirror[7] = 0;
     frame.materials = {matte};
     frame.draws = {box(1, 0.2F, {1, 1, 1, 1})};
     frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1};
@@ -136,19 +139,33 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
              {Vector3{1.4F, 0.3F, -0.9F}, Vector3{0.1F, -1.1F, 0.7F}, Vector3{-1.6F, 0.6F, 0.2F}}) {
             const float kPlain = light_volume::lightAt(*kRoom, terms, kPoint, turned(kBack, {0, 0, 1}))[1];
             const Vector3 kFrom = turned(kTurn, kPoint);
-            const float kDrawn = kSeen({{.position = {kPanel[0] - kFrom[0], kPanel[1] - kFrom[1], kPanel[2] - kFrom[2]},
-                                         .turn = kTurn,
-                                         .half = {2, 2, 2},
-                                         .places = kRoom}},
-                                       true)[1] /
-                                 kOpen;
-            std::printf("at %.1f %.1f %.1f: %.0f, in plain code %.0f\n",
+            const render_scene::SceneProbe kAbout{
+                .position = {kPanel[0] - kFrom[0], kPanel[1] - kFrom[1], kPanel[2] - kFrom[2]},
+                .turn = kTurn,
+                .half = {2, 2, 2},
+                .places = kRoom};
+            const float kDrawn = kSeen({kAbout}, true)[1] / kOpen;
+            // A mirror there is light at the open side and dark within too. It
+            // looks on along the way from the eye, which goes through the
+            // middle of its texel, half a one aside.
+            const float kAside = 1.0F / static_cast<float>(kSide);
+            const Vector3 kLooks = {kAside / frame.projection[0], -kAside / frame.projection[5], 1};
+            const float kLong = std::hypot(kLooks[0], kLooks[1], kLooks[2]);
+            const float kPlainAside = light_volume::lightAt(
+                *kRoom, terms, kPoint, turned(kBack, {kLooks[0] / kLong, kLooks[1] / kLong, kLooks[2] / kLong}))[1];
+            frame.materials = {mirror};
+            const float kShown = kSeen({kAbout}, true)[1] / kOpen;
+            frame.materials = {matte};
+            std::printf("at %.1f %.1f %.1f: %.0f, in plain code %.0f; a mirror %.0f, in plain code %.0f\n",
                         static_cast<double>(kPoint[0]),
                         static_cast<double>(kPoint[1]),
                         static_cast<double>(kPoint[2]),
                         static_cast<double>(kDrawn),
-                        static_cast<double>(kPlain));
-            RAWFRAME_EXPECT(std::abs(kDrawn - kPlain) < (kPlain * 0.03F) + 60);
+                        static_cast<double>(kPlain),
+                        static_cast<double>(kShown),
+                        static_cast<double>(kPlainAside));
+            RAWFRAME_EXPECT(std::abs(kDrawn - kPlain) < (kPlain * 0.03F) + 60 &&
+                            std::abs(kShown - kPlainAside) < (kPlainAside * 0.03F) + 60);
         }
     }
 
@@ -224,11 +241,8 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
         const std::array<float, 3> kAlone = kSeen({kOuter}, false);
         const std::array<float, 3> kWithin =
             kSeen({{.position = kPanel, .half = {2, 2, 2}, .places = open}, kOuter}, true);
-        // The room has no picture, so a mirror shows its light on the mean:
+        // The room has no picture, so a mirror shows what its places have:
         // turned half as far, it looks where the white panel does.
-        render_scene::MaterialBlob mirror = matte;
-        mirror[3] = 1;
-        mirror[7] = 0;
         frame.materials = {mirror};
         frame.draws = {kPanelUp(std::sin(std::asin(kUp) / 2))};
         const std::array<float, 3> kShown = kSeen({{.position = kPanel, .half = {2, 2, 2}, .places = open}}, true);

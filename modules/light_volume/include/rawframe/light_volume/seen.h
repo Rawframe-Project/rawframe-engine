@@ -40,7 +40,9 @@ struct Seen {
     /// across the way's square in the low four bits, and along it in the high.
     std::array<std::uint8_t, kWays> from{};
     /// How far off the first thing each way is, on the whole, in 255ths of
-    /// the `farthest` it was asked with.
+    /// the `farthest` it was asked with; nought where it is, within half
+    /// of that, the back of something that has one: a place outside a room
+    /// looks so at the room's walls.
     std::array<std::uint8_t, kWays> distance{};
     /// Of all that the place sees, how much is the back of something that has
     /// one, in 255ths: a place inside a wall sees little else.
@@ -59,7 +61,9 @@ struct Skin {
     bool sheet = false;
 };
 
-/// What `at` sees. `skins` says what each face is; walls of one side where it
+/// What `at` sees, how far off up to `farthest`: twice as far as the surfaces
+/// that ask it are, since a wall's back past those stands before none of
+/// them. `skins` says what each face is; walls of one side where it
 /// names none.
 [[nodiscard]] Seen
 seenFrom(const Tracer& tracer, std::span<const Skin> skins, const Vector3& at, float farthest) noexcept;

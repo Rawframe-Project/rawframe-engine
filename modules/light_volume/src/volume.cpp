@@ -157,9 +157,11 @@ lightAt(const Volume& volume, std::span<const Terms> terms, const Vector3& point
             share *= kUp.at(axis) == 1 ? within.at(axis) : 1 - within.at(axis);
         }
         share = std::max(share, 1e-3F);
-        // What stands nearer to the place than the point hides it.
+        // What stands nearer to the place than the point hides it. It still
+        // counts where no other place does, and so little otherwise that open
+        // sky does not show in a cellar, a ten thousandth as light.
         const float kPast = std::clamp((kFar - kSees) / std::max(0.25F * kSees, 1e-3F), 0.0F, 1.0F);
-        share *= std::max((1 - kPast) * (1 - kPast), 1e-4F);
+        share *= std::max((1 - kPast) * (1 - kPast), 1e-7F);
         share *= kSeen.backs > kMostBacks ? 1e-4F : 1.0F;
         for (std::size_t term = 0; term < 9; ++term) {
             for (std::size_t color = 0; color < 3; ++color) {

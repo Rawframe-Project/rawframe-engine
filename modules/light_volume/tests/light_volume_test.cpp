@@ -212,7 +212,7 @@ RAWFRAME_TEST(ARoomIsLitByItsWindowAndNotThroughItsWalls) {
         pinned += kDigits[std::to_integer<std::size_t>(kByte) & 15];
     }
     std::printf("the room's bytes: %s\n", pinned.c_str());
-    RAWFRAME_EXPECT(pinned == "eaeb4420c16153523bec070c026a0d6dea2d5603aca9e22d1455464a5b4946d0");
+    RAWFRAME_EXPECT(pinned == "d0c17b46fbad2ea1dd66291685666c6d6b1db5d94eda3063f8600a51d2adf903");
     const auto kRead = volumeFrom(bytes);
     RAWFRAME_EXPECT(kRead.has_value() && *kRead == kVolume);
     bytes.pop_back();
@@ -262,6 +262,59 @@ RAWFRAME_TEST(APartitionKeepsTheNextRoomsLightOut) {
         // wide: the lit places round it are only a little behind it.
         RAWFRAME_EXPECT(lit > 0.05F && back < lit * 0.01F && foot < lit * (kSheet ? 0.1F : 0.01F));
     }
+}
+
+RAWFRAME_TEST(WhatStandsOutsideARoomOfOneSheetGivesItNothing) {
+    // The room shut, its walls without thickness, in a box that reaches a
+    // meter past them, as a tunnel's box is square round its bore.
+    std::vector<Face> faces = room();
+    side(faces, {2, -1, -1}, {0, 0, 2}, {0, 2, 0});
+    const Volume kVolume = volumeOf(Tracer{faces}, {}, {3, 3, 3}, 1);
+    std::vector<Terms> terms;
+    for (const Seen& each : kVolume.seen) {
+        terms.push_back(litBy(each, [](const Vector3&) {
+            return Vector3{1, 1, 1};
+        }));
+    }
+    float most = 0;
+    for (int at = 0; at < 400; ++at) {
+        const Vector3 kPoint = {
+            (static_cast<float>(at % 20) - 9.5F) * 0.2F, -1.999F, (static_cast<float>(at / 20) - 9.5F) * 0.2F};
+        most = std::max(most, lightAt(kVolume, terms, kPoint, {0, 1, 0})[0]);
+    }
+    std::printf("of the light outside a shut room takes %.7f at most\n", static_cast<double>(most));
+    RAWFRAME_EXPECT(most < 1e-5F);
+}
+
+RAWFRAME_TEST(ABackFarOutsideAWindowBlindsNoPlace) {
+    // A great side three meters before the window hides as much whichever way
+    // it is turned, so the window's sill takes as much from either.
+    std::array<std::array<float, 40>, 2> lit{};
+    for (std::size_t turned = 0; turned < 2; ++turned) {
+        std::vector<Face> faces = room();
+        turned == 0 ? side(faces, {5, -2, -6}, {0, 0, 12}, {0, 3, 0}) : side(faces, {5, -2, -6}, {0, 3, 0}, {0, 0, 12});
+        const Volume kVolume = volumeOf(Tracer{faces}, {}, {2, 2, 2}, 0.5F);
+        std::vector<Terms> terms;
+        for (const Seen& each : kVolume.seen) {
+            terms.push_back(litBy(each, [](const Vector3&) {
+                return Vector3{1, 1, 1};
+            }));
+        }
+        for (std::size_t at = 0; at < 40; ++at) {
+            const Vector3 kSill = {at < 20 ? 1.7F : 1.9F, -0.95F, (static_cast<float>(at % 20) - 9.5F) * 0.1F};
+            lit.at(turned).at(at) = lightAt(kVolume, terms, kSill, {0, 1, 0})[0];
+        }
+    }
+    float apart = 0;
+    float most = 0;
+    for (std::size_t at = 0; at < 40; ++at) {
+        apart = std::max(apart, std::abs(lit[0].at(at) - lit[1].at(at)));
+        most = std::max(most, lit[0].at(at));
+    }
+    std::printf("of the light outside the sill takes %.4f at most, %.4f apart\n",
+                static_cast<double>(most),
+                static_cast<double>(apart));
+    RAWFRAME_EXPECT(most > 0.05F && apart < 1e-6F);
 }
 
 RAWFRAME_TEST(AVolumesDocumentSaysWhatStandsInIt) {

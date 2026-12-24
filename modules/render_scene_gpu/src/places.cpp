@@ -284,8 +284,8 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
         }
         placing.rooms[0][3] = std::max(leaves, 0.0F);
         if (kProbe.environment == 0) {
-            // What such a room gives the air and what drifts in it, and shows
-            // in a mirror: its light on the mean.
+            // What such a room gives the air and what drifts in it: its light
+            // on the mean. A surface asks the places, mirrored light too.
             light_volume::Seen mean;
             for (std::size_t way = 0; way < kWays; ++way) {
                 mean.outside[way] = static_cast<std::uint8_t>(std::lround(kHeld.open[way] * 255));
