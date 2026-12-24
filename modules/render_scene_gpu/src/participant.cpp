@@ -320,15 +320,13 @@ public:
     }
 
     /// How many things are left until the scene is seen whole, in whichever
-    /// of its views is shown; nought where there is none to draw.
+    /// of its views is shown; nought where there never is one. An iteration
+    /// that queued no frame, as while the device is busy, says nothing of it.
     [[nodiscard]] std::uint32_t left() const {
-        if (!scene_->seen()) {
-            return 1;
-        }
-        if (scene_->queued() == nullptr) {
+        if (scene_->idle() || failed_) {
             return 0;
         }
-        if (renderer_ == nullptr) {
+        if (!scene_->seen() || renderer_ == nullptr) {
             return 1;
         }
         std::uint32_t least = renderer_->left();

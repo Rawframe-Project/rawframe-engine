@@ -462,6 +462,10 @@ public:
         return queued_;
     }
 
+    bool idle() const noexcept override {
+        return clients_ == nullptr;
+    }
+
     bool seen() const noexcept override {
         return seen_;
     }

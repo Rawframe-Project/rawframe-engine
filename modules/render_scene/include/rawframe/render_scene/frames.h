@@ -63,6 +63,8 @@ public:
     /// iteration's `presentation_extract`; none in an iteration that queued
     /// none, and while the scene is idle.
     [[nodiscard]] virtual const SceneFrame* queued() const noexcept = 0;
+    /// Whether there is nothing it will ever queue: a game without models.
+    [[nodiscard]] virtual bool idle() const noexcept = 0;
     /// Whether the last World copied out had where it is seen from: its
     /// player, or an editor's look. Until then a frame is a sky alone.
     [[nodiscard]] virtual bool seen() const noexcept = 0;
