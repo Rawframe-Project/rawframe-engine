@@ -69,6 +69,16 @@ double mvfxCurveIntegralAt(const mvfxCurveTable* table, const mvfxCurveIntegral*
     return integral->cumulative[low] + step * f * (value + 0.5 * rise * f);
 }
 
+double mvfxCurveIntegralWithin(const mvfxCurveTable* table, const mvfxCurveIntegral* integral,
+                               int32_t sample, double target)
+{
+    double step = Step(integral);
+    double value = (double)table->samples[sample];
+    double rise = (double)table->samples[sample + 1] - value;
+    double f = SolveInterval(value, rise, step, target - integral->cumulative[sample]);
+    return integral->start + step * ((double)sample + f);
+}
+
 double mvfxCurveIntegralTime(const mvfxCurveTable* table, const mvfxCurveIntegral* integral,
                              double target)
 {
@@ -99,9 +109,5 @@ double mvfxCurveIntegralTime(const mvfxCurveTable* table, const mvfxCurveIntegra
             low = middle;
         }
     }
-    double step = Step(integral);
-    double value = (double)table->samples[low];
-    double rise = (double)table->samples[high] - value;
-    double f = SolveInterval(value, rise, step, target - integral->cumulative[low]);
-    return integral->start + step * ((double)low + f);
+    return mvfxCurveIntegralWithin(table, integral, low, target);
 }

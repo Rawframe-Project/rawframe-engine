@@ -110,6 +110,7 @@ add_library(maul-vfx ${MAUL_LIBRARY_KIND}
     src/gas_lattice.c
     src/gas_liquid.c
     src/box.c
+    src/rate_check.c
     src/read_format.c
     src/cover.c
     src/cover_step.c
@@ -117,6 +118,7 @@ add_library(maul-vfx ${MAUL_LIBRARY_KIND}
     src/water.c
     src/water_api.c
     src/water_step.c
+    src/way.c
     src/water_shallow.c
     src/water_ground.c
     src/water_couple.c
@@ -337,7 +339,7 @@ if(MAUL_VFX_BUILD_TESTS)
         # output, both required.
         add_test(NAME rhi_required_unknown
                  COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:test_rhi_kernels>
-                         "-DEXPECT=FAIL: MVFX_RHI_REQUIRED is .vulcan., which names no driver: set it to vulkan or d3d12, or leave it unset"
+                         "-DEXPECT=FAIL: MVFX_RHI_REQUIRED is .vulcan., which names no driver: set it to vulkan, d3d12 or metal, or leave it unset"
                          -P ${PROJECT_SOURCE_DIR}/cmake/ExpectRefusal.cmake)
         set_tests_properties(rhi_required_unknown PROPERTIES
                              ENVIRONMENT "MVFX_RHI_REQUIRED=vulcan" LABELS rhi_kernels)

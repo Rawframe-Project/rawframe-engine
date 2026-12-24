@@ -35,4 +35,9 @@ double mvfxCurveIntegralAt(const mvfxCurveTable* table, const mvfxCurveIntegral*
 double mvfxCurveIntegralTime(const mvfxCurveTable* table, const mvfxCurveIntegral* integral,
                              double target);
 
+// The time between a sample and the next at which the integral reaches
+// target, held between them.
+double mvfxCurveIntegralWithin(const mvfxCurveTable* table, const mvfxCurveIntegral* integral,
+                               int32_t sample, double target);
+
 #endif

@@ -181,6 +181,30 @@ extern "C"
                                                                  const float rotation[4],
                                                                  float scale, bool teleport);
 
+    /// Sets how far an instance has travelled, which says where in its
+    /// stretch each emitter with a distance curve is (distanceCurve): one
+    /// distance serves them all, each taking it by its own distancePeriod.
+    /// It is the way gone where the next step begins, so without the way
+    /// that mvfxInstance_SetTransform gives that step. An instance starts and restarts at 0
+    /// and adds the length of each step's way, whichever direction it goes; a
+    /// teleport adds none. What an emitter owes of its next birth stays, so
+    /// setting it before every step loses and repeats none.
+    ///
+    /// @param context   The context that owns the instance.
+    /// @param instance  The instance.
+    /// @param distance  In units, finite and at most 2^52 in size; below 0
+    ///                  the stretches go on backwards from 0.
+    /// @return `mvfx_success`; `mvfx_errorStale` for an id that names no live
+    ///         instance; `mvfx_errorInvalid` for a NULL context or a distance
+    ///         out of range, which counts as misuse when the context is
+    ///         given. `mvfx_errorBusy` from the context's host code, counted
+    ///         as misuse.
+    /// @par Thread safety
+    /// Safe from any thread; the context is used by one thread at a time.
+    MVFX_NODISCARD MVFX_API mvfxResult mvfxInstance_SetTravel(mvfxContext* context,
+                                                              mvfxInstanceId instance,
+                                                              double distance);
+
     /// Tells an instance whether the host sees it, which its off-screen
     /// policy reads at each step. The library reports bounds
     /// (mvfxInstance_GetBounds) for the host to decide by.

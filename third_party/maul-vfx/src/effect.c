@@ -84,9 +84,11 @@ static void RateParameterReach(const mvfxEmitterDef* def, double reach[MVFX_MAX_
     // the compile call this deep in a stack that may have 64 KB.
     double highest =
         def->rateCurve.keyCount > 0 ? mvfxCurveLargest(&def->rateCurve, 0.0f, 1.0f) : 1.0;
+    double farthest =
+        def->distanceCurve.keyCount > 0 ? mvfxCurveLargest(&def->distanceCurve, 0.0f, 1.0f) : 1.0;
     double* held = &reach[def->rateParameter][0];
     *held = fmax(*held, (double)def->rate * highest / (double)MVFX_MAX_SPAWN_RATE);
-    *held = fmax(*held, (double)def->ratePerDistance / (double)MVFX_MAX_DISTANCE_RATE);
+    *held = fmax(*held, (double)def->ratePerDistance * farthest / (double)MVFX_MAX_DISTANCE_RATE);
 }
 
 void mvfxAddParameterReach(const mvfxEmitterDef* def, double reach[MVFX_MAX_PARAMETERS][4])
@@ -381,6 +383,12 @@ static void CompileEmitter(const mvfxEmitterDef* source, struct mvfxMesh* mesh,
         mvfxBakeRateCurve(&source->rateCurve, source->rate, &space->curves[space->nextCurve]);
         curve = &space->curves[space->nextCurve++];
     }
+    mvfxRateCurve* along = nullptr;
+    if (source->distanceCurve.keyCount > 0)
+    {
+        along = &space->curves[space->nextCurve++];
+        mvfxBakeRateCurve(&source->distanceCurve, source->ratePerDistance, along);
+    }
     mvfxCompiledBurst* bursts = &space->bursts[space->nextBurst];
     for (int32_t b = 0; b < source->burstCount; ++b)
     {
@@ -402,6 +410,11 @@ static void CompileEmitter(const mvfxEmitterDef* source, struct mvfxMesh* mesh,
         .plan = PlanAttributes(source),
         .space = source->space,
         .ratePerDistance = source->ratePerDistance,
+        .distanceCurve = along,
+        .distancePeriod = (double)source->distancePeriod,
+        .periodIntegral = along != nullptr ? (double)source->distancePeriod *
+                                                 along->integral.cumulative[MVFX_CURVE_SAMPLES - 1]
+                                           : 0.0,
         .rateParameter = source->rateParameter,
         .inheritVelocity = source->inheritVelocity,
         .hostSpawnCapacity = source->hostSpawnCapacity,
@@ -445,13 +458,14 @@ static void CompileFields(const mvfxEffectDef* def, mvfxTableSpace* space, mvfxE
     effect->coverCount = def->coverCount;
 }
 
-// The rate curves, bursts and value tables an effect's block holds.
+// The rates' curves, bursts and value tables an effect's block holds.
 static void CountEffect(const mvfxEffectDef* def, int32_t* curveCount, int32_t* burstCount,
                         int32_t* valueCurves, int32_t* valueGradients)
 {
     for (int32_t i = 0; i < def->emitterCount; ++i)
     {
-        *curveCount += def->emitters[i].rateCurve.keyCount > 0 ? 1 : 0;
+        *curveCount += (def->emitters[i].rateCurve.keyCount > 0 ? 1 : 0) +
+                       (def->emitters[i].distanceCurve.keyCount > 0 ? 1 : 0);
         *burstCount += def->emitters[i].burstCount;
         CountTables(&def->emitters[i], valueCurves, valueGradients);
     }

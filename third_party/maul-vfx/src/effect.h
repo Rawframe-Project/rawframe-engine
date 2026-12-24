@@ -210,6 +210,11 @@ typedef struct mvfxCompiledEmitter
     double loopIntegral;
     mvfxSimulationSpace space;
     float ratePerDistance;
+    // The births a unit of distance along a stretch of distancePeriod, and
+    // those of a whole stretch; NULL for a constant ratePerDistance.
+    const mvfxRateCurve* distanceCurve;
+    double distancePeriod;
+    double periodIntegral;
     // The parameter scaling both rates, -1 for none.
     int32_t rateParameter;
     float inheritVelocity;
