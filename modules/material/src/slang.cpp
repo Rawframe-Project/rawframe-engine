@@ -140,6 +140,35 @@ std::size_t switchInputOf(Quality quality) {
     return quality == Quality::High ? 1 : quality == Quality::Low ? 2 : 3;
 }
 
+/// What a graph computes for the input `name`, held to the range its literals
+/// keep: a roughness under nought or a metalness over one is no surface, and a
+/// thin wall would give back more light than falls on it. The surface's own
+/// colors stay as they are given.
+std::string heldText(std::string_view name, std::string expression) {
+    double lowest = 0;
+    double highest = 1;
+    if (const Parameter* kParameter = parameterNamed(name); kParameter != nullptr) {
+        if (kParameter->channels != 1) {
+            return expression;
+        }
+        lowest = kParameter->lowest;
+        highest = kParameter->highest;
+    } else if (const GroupInput* kGroup = groupInputNamed(name); kGroup != nullptr) {
+        if (kGroup->kind == GroupKind::Distance) {
+            return "max(" + expression + ", 0.0)";
+        }
+        if (kGroup->kind != GroupKind::Unit && kGroup->kind != GroupKind::Signed && kGroup->kind != GroupKind::Color) {
+            return expression;
+        }
+        lowest = kGroup->kind == GroupKind::Signed ? -1 : 0;
+    } else {
+        return expression;
+    }
+    return lowest == 0 && highest == 1
+               ? "saturate(" + expression + ")"
+               : "clamp(" + expression + ", " + numberText(lowest) + ", " + numberText(highest) + ")";
+}
+
 /// Where code is written: the fragment stage's `evaluate`, at a `Point`,
 /// or the vertex stage's `offset`, at a `Placed`, where a texture is
 /// read at a level the graph names.
@@ -781,12 +810,7 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
         }
         if (const std::optional<graph::Connection> kFrom = graph::connectionOf(kValue); kFrom.has_value()) {
             RAWFRAME_TRY_ASSIGN(expression, writer.outputOf(*kFrom));
-            // A literal is in its range; what a graph computes is held to it,
-            // or a thin wall would give back more light than falls on it.
-            if (kName.starts_with("subsurface_")) {
-                expression = kName == "subsurface_scatter_anisotropy" ? "clamp(" + expression + ", -1.0, 1.0)"
-                                                                      : "saturate(" + expression + ")";
-            }
+            expression = heldText(kName, std::move(expression));
         } else if (const GroupInput* kGroup = groupInputNamed(kName); kGroup != nullptr) {
             expression =
                 kGroup->kind == GroupKind::Flag ? std::string{"true"}

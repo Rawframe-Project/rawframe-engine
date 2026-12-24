@@ -35,6 +35,9 @@ public:
 
     /// Whether `frame` needs it: its view asks, or a body casts a shadow.
     [[nodiscard]] static bool asked(const render_scene::SceneFrame& frame) noexcept;
+    /// Whether it has to tell what casts nothing from the rest, which only the
+    /// prepass's surfaces do: a view asks, and such a model is drawn.
+    [[nodiscard]] static bool tells(const render_scene::SceneFrame& frame) noexcept;
 
     /// Joins the open frame if its view asks and `made`, its pipeline is
     /// made, at `width` by `height`, seen through `block`'s view: its
@@ -51,8 +54,9 @@ public:
     /// How much of the sun's light reaches each point.
     [[nodiscard]] mrhiResourceId lit() const noexcept;
 
-    /// Its pass, after the prepass that wrote `depth`.
-    result::Status addPasses(mrhiResourceId depth);
+    /// Its pass, after the prepass that wrote `depth` and `surfaces`; without
+    /// those, `surfaces` is any texture and all that is drawn casts.
+    result::Status addPasses(mrhiResourceId depth, mrhiResourceId surfaces, bool surfaced);
 
     /// Its write, in the upload pass.
     result::Status write(mrhiPassId upload);
@@ -73,6 +77,7 @@ private:
     mrhiResourceId shadowsResource_{};
     mrhiResourceId cellsResource_{};
     mrhiResourceId depth_{};
+    mrhiResourceId surfaces_{};
     mrhiResourceId lit_{};
     mrhiPassId pass_{};
 };

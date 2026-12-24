@@ -550,7 +550,7 @@ RAWFRAME_TEST(WhatTheBlobCannotFoldIsWrittenAsSlang) {
                     kSource.contains("const float4 v0 = baseTexture.Sample(baseSampler, point.uv);") &&
                     kSource.contains("const float3 v1 = v0.rgb * v0.a;") &&
                     kSource.contains("made.color = point.color.rgb * (v1);") &&
-                    kSource.contains("made.roughness = v0.a;") && kSource.contains("made.metalness = 0.0;") &&
+                    kSource.contains("made.roughness = saturate(v0.a);") && kSource.contains("made.metalness = 0.0;") &&
                     kSource.contains("made.normal = point.normal;") &&
                     kSource.contains("export struct Material : IMaterial = Generated;"));
     RAWFRAME_EXPECT(kMade->textures.size() == 1 && kMade->textures[0].texture.id == 0xa44ecb4a39ac5cc8ULL);

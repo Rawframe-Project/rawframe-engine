@@ -20,8 +20,8 @@ struct Generated : IMaterial
         made.coatNormal = point.normal;
         made.anisotropy = 0.0;
         made.anisotropyRotation = 0.0;
-        made.transmission = materials[blobOf(point.material) + 10u].x;
-        made.transmissionColor = materials[blobOf(point.material) + 9u].xyz;
+        made.transmission = saturate(materials[blobOf(point.material) + 10u].x);
+        made.transmissionColor = saturate(materials[blobOf(point.material) + 9u].xyz);
         made.transmissionDepth = 2.0;
         made.transmissionScatter = float3(0.02, 0.02, 0.02);
         made.thickness = 0.0;

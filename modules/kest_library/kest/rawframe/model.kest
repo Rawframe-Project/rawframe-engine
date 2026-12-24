@@ -36,8 +36,9 @@ struct Model {
 // CASTS_NOTHING, or CASTS_UNSEEN, which are drawn nowhere and cast all the
 // same. A lampshade that lets light through casts nothing; a plain shape that
 // casts unseen stands in for a fine mesh beside it that casts nothing. The
-// contact shadows go by what is drawn and not by this. Another kind draws
-// nothing and casts nothing.
+// contact shadows go by what is drawn: what casts nothing casts none of them
+// either, nor does what stands behind it, and what casts unseen is not in
+// them. Another kind draws nothing and casts nothing.
 struct Casting {
     kind: u32
 }

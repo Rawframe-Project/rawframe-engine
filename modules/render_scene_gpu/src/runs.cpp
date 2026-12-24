@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <maul-rhi/encoder.h>
 #include <span>
 #include <utility>
@@ -73,7 +74,8 @@ std::uint64_t append(Placing& placing,
             }
         }
         std::ranges::copy(draw.color, instance.begin() + 12);
-        instance.back() = static_cast<float>(draw.material);
+        // Its sign says that it casts nothing, nought's own too (scene.slang).
+        instance.back() = std::copysign(static_cast<float>(draw.material), draw.castsNothing ? -1.0F : 1.0F);
         placing.placed.instances.insert(placing.placed.instances.end(), instance.begin(), instance.end());
         const auto kIndices = static_cast<std::uint32_t>(kMesh->source->indices.size());
         const std::uint32_t kCount = draw.indexCount != 0 ? draw.indexCount : kIndices - draw.firstIndex;

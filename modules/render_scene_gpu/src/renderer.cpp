@@ -638,9 +638,12 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kMirrorSampling, made(kReflects && kSampling, Effect::MultisampledMirror));
         const bool kReflecting = kReflectable && (!kSampling || kMirrorSampling);
         // The prepass's surfaces: with the bent normals beside them, a part of
-        // the reflections' effect, or for the occlusion alone; also while the
+        // the reflections' effect, or alone for the occlusion and for contact
+        // shadows that have to pass over what casts nothing; also while the
         // reflections' own are being made, so the occlusion does not go out.
-        RAWFRAME_TRY_ASSIGN(const bool kPlain, made(frame->occlusion.enabled && !kReflecting, Effect::Surfaces));
+        RAWFRAME_TRY_ASSIGN(
+            const bool kPlain,
+            made((frame->occlusion.enabled || ContactPass::tells(*frame)) && !kReflecting, Effect::Surfaces));
         const bool kSurfaces = kPlain || kReflecting;
         RAWFRAME_TRY_ASSIGN(const bool kBlurring, made(frame->motionBlur.enabled, Effect::MotionBlur));
         RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(frame->depthOfField.enabled, Effect::DepthOfField));
@@ -696,7 +699,10 @@ struct SceneRenderer::State {
                                 writes));
         now.block.reflections = {reflecting->enabled() ? 1.0F : 0.0F, 0, 0, 0};
         RAWFRAME_TRY(contact->declare(*frame, kContacting, now.block, open.width, open.height, writes));
-        now.block.contact = {contact->enabled() ? 1.0F : 0.0F, 0, 0, 0};
+        const std::uint32_t kSamples = kSampling ? frame->samples : 1;
+        const bool kTelling = kSurfaces && contact->enabled() && ContactPass::tells(*frame);
+        now.block.contact = {
+            contact->enabled() ? 1.0F : 0.0F, kTelling ? 2.0F * static_cast<float>(kSamples) : 0.0F, 0, 0};
         // Where a translucent model transmits, a copy of what lies behind
         // it for it to read.
         const bool kTransmits = std::ranges::any_of(now.placed.translucentRuns, [](const Run& run) {
@@ -705,12 +711,12 @@ struct SceneRenderer::State {
         // Its levels halved by the bloom's halving, once its pipelines are
         // made, so a rough model blurs what it lets through.
         RAWFRAME_TRY_ASSIGN(const bool kHalving, made(kTransmits, Effect::Bloom));
-        // With the ambient occlusion or the reflections, each point's
-        // surface beside its depth.
+        // With the ambient occlusion, the reflections, or what casts nothing
+        // to tell, each point's surface beside its depth.
         RAWFRAME_TRY(models->declare(open.width,
                                      open.height,
-                                     kSampling ? frame->samples : 1,
-                                     occlusion->enabled() || reflecting->enabled(),
+                                     kSamples,
+                                     occlusion->enabled() || reflecting->enabled() || kTelling,
                                      kReflecting,
                                      {.waters = !now.placed.waterRuns.empty(),
                                       .transmits = kTransmits,
@@ -721,7 +727,7 @@ struct SceneRenderer::State {
         // A model is drawn by its program when every pass it is
         // drawn in that runs a material's code has its program's pipeline.
         const bool kDecaled = decalAtlas->drawn() > 0;
-        const bool kSurfaced = occlusion->enabled() || reflecting->enabled();
+        const bool kSurfaced = models->surfaced();
         pipelines->wantPrograms(frame->programs, frame->materialIds, kDecaled, kSampling);
         unfinished = unfinished || pipelines->programsWaiting();
         pipelines->forgetPrograms();
@@ -838,7 +844,9 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(mirroring->addPasses(*held, meshReads));
         RAWFRAME_TRY(models->addPrepass(reads));
         RAWFRAME_TRY(occlusion->addPasses(models->solidDepth(), models->surfaces()));
-        RAWFRAME_TRY(contact->addPasses(models->solidDepth()));
+        RAWFRAME_TRY(contact->addPasses(models->solidDepth(),
+                                        models->surfaced() ? models->surfaces() : resourceOf(textures->resource(0)),
+                                        models->surfaced()));
         RAWFRAME_TRY(models->addWaterPrepass(reads));
         RAWFRAME_TRY(reflecting->addPasses(
             models->depth(), models->solidDepth(), models->surfaces(), models->bent(), metering->exposure()));
