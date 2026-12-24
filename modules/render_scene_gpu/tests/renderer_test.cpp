@@ -1422,10 +1422,13 @@ RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
     constexpr std::uint64_t kWhole = 102;
     const auto kHalfMesh = kLarger(16000);
     const auto kWholeMesh = kLarger(32000);
+    // One larger than any of the buffers meshes share.
+    constexpr std::uint64_t kLargest = 103;
+    const auto kLargestMesh = kLarger(2500000);
     const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t id) {
-        return id == kWhole ? kWholeMesh : id >= kHalf ? kHalfMesh : kBoxMesh;
+        return id == kLargest ? kLargestMesh : id == kWhole ? kWholeMesh : id >= kHalf ? kHalfMesh : kBoxMesh;
     };
-    const std::array kExpected = {kWholeMesh};
+    const std::array kExpected = {kWholeMesh, kLargestMesh};
     renderer.expect(kExpected);
     const auto kDraws = [&](std::initializer_list<std::uint64_t> meshes) {
         SceneFrame frame = looking();
@@ -1463,5 +1466,10 @@ RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
     for (int round = 0; round < 3; ++round) {
         RAWFRAME_EXPECT(kDraws({kHalf, kHalf + 1}) == 0 && kDraws({1, 2}) == 0 && kDraws({kWhole, 1}) == 0);
     }
+    // And the largest in the one made for it, uploaded over some frames.
+    for (int frame = 0; frame < 100 && (frame == 0 || !renderer.settled()); ++frame) {
+        static_cast<void>(kDraws({kLargest}));
+    }
+    RAWFRAME_EXPECT(renderer.settled());
     RAWFRAME_EXPECT(renderer.statistics().meshBlocksLate == 0);
 }
