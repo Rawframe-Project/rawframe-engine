@@ -13,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 using namespace rawframe;
@@ -247,4 +248,36 @@ RAWFRAME_TEST(AnAcknowledgementOfWhatWasNotDeclaredInTurnStrikes) {
     kAcknowledge(1, 101);
     RAWFRAME_EXPECT(scenario.server->statistics().strikes == 2);
     RAWFRAME_EXPECT(scenario.firstPlayerPosition() != nullptr && scenario.mirrored() == 101);
+}
+
+RAWFRAME_TEST(AServerMayRetireTheLastIdThereIs) {
+    // Beside a prop that is shown between its states and a player shown between
+    // its ticks, whose values both stay.
+    Scenario scenario{{}, {.predicting = true, .interpolating = true, .blending = true}};
+    const world::EntityHandle kProp = *scenario.serverWorld.create();
+    RAWFRAME_EXPECT(scenario.serverWorld.insert(kProp, *scenario.schema->key<Position>(), Position{7, 0}).has_value());
+    for (int step = 0; step < 30; ++step) {
+        scenario.step(Steer{});
+    }
+    RAWFRAME_EXPECT(scenario.clientWorld.entityCount() == 2 && scenario.client->accept().has_value());
+    const std::uint64_t kEpoch = scenario.client->accept()->replicationEpoch;
+    const world_replication::MappingRun kLast{
+        .first = world_replication::NetEntityId{std::numeric_limits<std::uint32_t>::max()}, .count = 1};
+    std::array<std::byte, 32> bytes{};
+    network::Writer declaration{bytes};
+    RAWFRAME_EXPECT(world_replication::encodeMappingDeclaration(declaration, {.replicationEpoch = kEpoch, .run = kLast})
+                        .has_value());
+    static_cast<void>(scenario.serverSessions->sendFrame(
+        network::ConnectionId{1}, network::ControlFrame::MappingDeclare, declaration.written()));
+    scenario.step(Steer{});
+    RAWFRAME_EXPECT(scenario.clientWorld.entityCount() == 3);
+    network::Writer retirement{bytes};
+    RAWFRAME_EXPECT(
+        world_replication::encodeMappingRetirement(retirement, {.replicationEpoch = kEpoch, .runs = {kLast}})
+            .has_value());
+    static_cast<void>(scenario.serverSessions->sendFrame(
+        network::ConnectionId{1}, network::ControlFrame::MappingRetire, retirement.written()));
+    scenario.step(Steer{});
+    RAWFRAME_EXPECT(scenario.clientWorld.entityCount() == 2 && scenario.client->admitted());
+    RAWFRAME_EXPECT(scenario.othersAt() == std::vector<float>{7});
 }
