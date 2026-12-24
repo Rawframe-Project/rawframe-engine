@@ -263,7 +263,7 @@ An effect has up to 13 parameters and 16 emitters, whose capacities together are
 | Fields | What they say |
 |---|---|
 | `name`, `material`, `capacity`, `attached` | Its name in the effect; the game's material, by its 16-digit identity; the most particles alive at once; and whether they move with the effect once born |
-| `rate`, `ratePerMeter`, `rateParameter` | Particles a second and for each meter the effect goes, both times a parameter |
+| `rate`, `rateOverLoop`, `ratePerMeter`, `stretch`, `rateOverStretch`, `rateParameter` | Particles a second, and what multiplies them over each loop of `duration`; particles for each meter the effect goes, and what multiplies them over each `stretch` of its way, in meters: the two come together, and the first stretch begins where the effect starts, or starts over; and a parameter that multiplies both. The two that multiply are keys of a `time`, the share of the loop or the stretch gone, which rises from 0 to 1, and a `value`. An engine's exhaust beats with its wheels that way, alike at every speed up to 100 m/s and however many frames a second are drawn; a faster move is a jump, along which nothing is born |
 | `bursts` | Particles at once: `time` in the loop, `minimum`, `maximum`, how many times in all (`cycles`, 0 for as long as it runs), `interval` between them |
 | `from` | Born of another emitter's particles: `emitter`, `event` (`birth`, `death`, `collision`), `minimum`, `maximum`, `inherit`, `color` |
 | `delay`, `duration`, `loops` | When it starts, the length of a loop (left out: without end), and how many (left out: for ever) |

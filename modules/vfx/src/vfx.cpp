@@ -24,12 +24,43 @@ using document::Value;
 constexpr std::array<std::string_view, 5> kDocumentFields = {
     "kind", "formatVersion", "warmup", "parameters", "emitters"};
 constexpr std::array<std::string_view, 2> kParameterFields = {"name", "value"};
-constexpr std::array<std::string_view, 34> kEmitterFields = {
-    "name",          "material",  "capacity", "attached",     "rate",    "ratePerMeter", "rateParameter",
-    "bursts",        "from",      "delay",    "duration",     "loops",   "lifetime",     "shape",
-    "heading",       "way",       "spread",   "speed",        "inherit", "gravity",      "drag",
-    "forces",        "collision", "size",     "sizeOverLife", "color",   "brightness",   "brightnessParameter",
-    "colorOverLife", "angle",     "turn",     "flipbook",     "streak",  "wear"};
+constexpr std::array<std::string_view, 37> kEmitterFields = {"name",
+                                                             "material",
+                                                             "capacity",
+                                                             "attached",
+                                                             "rate",
+                                                             "rateOverLoop",
+                                                             "ratePerMeter",
+                                                             "stretch",
+                                                             "rateOverStretch",
+                                                             "rateParameter",
+                                                             "bursts",
+                                                             "from",
+                                                             "delay",
+                                                             "duration",
+                                                             "loops",
+                                                             "lifetime",
+                                                             "shape",
+                                                             "heading",
+                                                             "way",
+                                                             "spread",
+                                                             "speed",
+                                                             "inherit",
+                                                             "gravity",
+                                                             "drag",
+                                                             "forces",
+                                                             "collision",
+                                                             "size",
+                                                             "sizeOverLife",
+                                                             "color",
+                                                             "brightness",
+                                                             "brightnessParameter",
+                                                             "colorOverLife",
+                                                             "angle",
+                                                             "turn",
+                                                             "flipbook",
+                                                             "streak",
+                                                             "wear"};
 constexpr std::array<std::string_view, 3> kDrawnFields = {"minimum", "maximum", "parameter"};
 constexpr std::array<std::string_view, 5> kBurstFields = {"time", "minimum", "maximum", "cycles", "interval"};
 constexpr std::array<std::string_view, 6> kFromFields = {"emitter", "event", "minimum", "maximum", "inherit", "color"};
@@ -90,6 +121,8 @@ constexpr std::int64_t kMostCells = 256;
 constexpr std::int64_t kMostCounted = 1'000'000;
 /// The shortest a loop, a life, or the time between bursts is.
 constexpr double kShortest = 0.001;
+/// The shortest stretch of an effect's way a rate may beat over, in meters.
+constexpr double kShortestStretch = 0.01;
 
 bool machineName(std::string_view name) noexcept {
     return !name.empty() && name.size() <= 64 && name.front() >= 'a' && name.front() <= 'z' &&
@@ -577,9 +610,34 @@ private:
         return value == nullptr ? result::Status{} : (this->*read)(into, *value, record.pathOf(field));
     }
 
-    result::Status births(Emitter& into, const Record& record) const {
+    /// The most that `keys` multiply by; one where there are none.
+    static double highestOf(const std::vector<Key>& keys) noexcept {
+        double highest = keys.empty() ? 1 : 0;
+        for (const Key& kKey : keys) {
+            highest = std::max(highest, double{kKey.value});
+        }
+        return highest;
+    }
+
+    /// What multiplies `rate` at `field`, the two never above `most`.
+    result::Status
+    beats(std::vector<Key>& into, float rate, double most, const Record& record, std::string_view field) const {
+        RAWFRAME_TRY(keys(into, record, field, kKeyFields, [&](Key& key, const Record& one) {
+            return real(key.value, one, "value", 0, most);
+        }));
+        return within(rate * highestOf(into), most, record, field);
+    }
+
+    result::Status births(Emitter& into, const Value& value, const Record& record) const {
         RAWFRAME_TRY(real(into.rate, record, "rate", 0, limits_.rate));
+        RAWFRAME_TRY(only(value, record, "rateOverLoop", into.rate > 0 && value.find("duration") != nullptr));
+        RAWFRAME_TRY(beats(into.rateOverLoop, into.rate, limits_.rate, record, "rateOverLoop"));
         RAWFRAME_TRY(real(into.ratePerMeter, record, "ratePerMeter", 0, limits_.ratePerMeter));
+        const bool kStretched = into.ratePerMeter > 0 && value.find("rateOverStretch") != nullptr;
+        RAWFRAME_TRY(only(value, record, "stretch", kStretched, true));
+        RAWFRAME_TRY(real(into.stretch, record, "stretch", kShortestStretch, limits_.extent));
+        RAWFRAME_TRY(only(value, record, "rateOverStretch", kStretched));
+        RAWFRAME_TRY(beats(into.rateOverStretch, into.ratePerMeter, limits_.ratePerMeter, record, "rateOverStretch"));
         RAWFRAME_TRY_ASSIGN(const std::optional<std::string_view> kParameter, record.optionalText("rateParameter"));
         if (kParameter.has_value()) {
             RAWFRAME_TRY_ASSIGN(into.rateParameter, parameterNamed(record, "rateParameter"));
@@ -587,11 +645,15 @@ private:
                 return invalid(record.pathOf("rateParameter"), "a parameter times a rate, and there is none");
             }
             const double kTimes = timesOf(into.rateParameter);
-            RAWFRAME_TRY(within(into.rate * kTimes, limits_.rate, record, "rateParameter"));
-            RAWFRAME_TRY(within(into.ratePerMeter * kTimes, limits_.ratePerMeter, record, "rateParameter"));
+            RAWFRAME_TRY(
+                within(into.rate * highestOf(into.rateOverLoop) * kTimes, limits_.rate, record, "rateParameter"));
+            RAWFRAME_TRY(within(into.ratePerMeter * highestOf(into.rateOverStretch) * kTimes,
+                                limits_.ratePerMeter,
+                                record,
+                                "rateParameter"));
         }
-        RAWFRAME_TRY(each(record, "bursts", limits_.bursts, [&](const Value& value, std::string path) {
-            return burst(into, value, std::move(path));
+        RAWFRAME_TRY(each(record, "bursts", limits_.bursts, [&](const Value& one, std::string path) {
+            return burst(into, one, std::move(path));
         }));
         RAWFRAME_TRY(part(into, record, "from", &Reader::from));
         if (into.rate == 0 && into.ratePerMeter == 0 && into.bursts.empty() && !into.from.has_value()) {
@@ -658,11 +720,7 @@ private:
         RAWFRAME_TRY(keys(into.sizeOverLife, record, "sizeOverLife", kKeyFields, [&](Key& key, const Record& one) {
             return real(key.value, one, "value", 0, limits_.extent);
         }));
-        double largest = into.sizeOverLife.empty() ? 1 : 0;
-        for (const Key& kKey : into.sizeOverLife) {
-            largest = std::max(largest, double{kKey.value});
-        }
-        RAWFRAME_TRY(within(largestOf(into.size) * largest, limits_.extent, record, "size"));
+        RAWFRAME_TRY(within(largestOf(into.size) * highestOf(into.sizeOverLife), limits_.extent, record, "size"));
         RAWFRAME_TRY(color(into.color, record, "color"));
         RAWFRAME_TRY(real(into.brightness, record, "brightness", 0, limits_.brightness));
         if (value.find("brightnessParameter") != nullptr) {
@@ -710,7 +768,7 @@ private:
         }
         made.capacity = static_cast<std::uint32_t>(kCapacity);
         RAWFRAME_TRY_ASSIGN(made.attached, kRecord.truth("attached", false));
-        RAWFRAME_TRY(births(made, kRecord));
+        RAWFRAME_TRY(births(made, value, kRecord));
         RAWFRAME_TRY(motion(made, value, kRecord));
         RAWFRAME_TRY(looks(made, value, kRecord));
         vfx_.emitters.push_back(std::move(made));

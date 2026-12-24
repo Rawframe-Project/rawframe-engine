@@ -34,7 +34,27 @@ constexpr std::string_view kSteam = R"({
       "material": "00000000000000a1",
       "capacity": 512,
       "rate": 40,
+      "rateOverLoop": [
+        {
+          "time": 0,
+          "value": 2
+        },
+        {
+          "time": 1,
+          "value": 0.5
+        }
+      ],
       "ratePerMeter": 2,
+      "stretch": 1.5,
+      "rateOverStretch": [
+        {
+          "time": 0,
+          "value": 3
+        },
+        {
+          "time": 0.5
+        }
+      ],
       "rateParameter": "throttle",
       "bursts": [
         {
@@ -167,6 +187,9 @@ RAWFRAME_TEST(AVfxIsReadAsItIsWritten) {
     const Emitter& kPuffs = kRead->emitters[0];
     RAWFRAME_EXPECT(kPuffs.material == 0xa1 && kPuffs.capacity == 512 && !kPuffs.attached);
     RAWFRAME_EXPECT(kPuffs.rate == 40 && kPuffs.ratePerMeter == 2 && kPuffs.rateParameter == 0U);
+    RAWFRAME_EXPECT(kPuffs.rateOverLoop == (std::vector<Key>{{.time = 0, .value = 2}, {.time = 1, .value = 0.5F}}));
+    RAWFRAME_EXPECT(kPuffs.stretch == 1.5F && kPuffs.rateOverStretch.size() == 2 &&
+                    kPuffs.rateOverStretch[0].value == 3);
     RAWFRAME_EXPECT(kPuffs.bursts.size() == 1 && kPuffs.bursts[0].cycles == 0 && kPuffs.bursts[0].maximum == 8);
     RAWFRAME_EXPECT(kPuffs.lifetime.minimum == 4 && kPuffs.lifetime.maximum == 6 && kPuffs.loops == 3);
     RAWFRAME_EXPECT(kPuffs.shape.kind == ShapeKind::Cone && kPuffs.shape.depth == 1);
@@ -202,7 +225,8 @@ RAWFRAME_TEST(ARuleBrokenIsRefusedAtItsField) {
         {with("\"rateParameter\": \"throttle\"", "\"rateParameter\": \"brake\""), "$.emitters[0].rateParameter"},
         {with("\"maximum\": 8,\n          \"cycles\"", "\"maximum\": 3,\n          \"cycles\""),
          "$.emitters[0].bursts[0].maximum"},
-        {with("      \"duration\": 2,\n", ""), "$.emitters[0].loops"},
+        {with("      \"duration\": 2,\n", ""), "$.emitters[0].rateOverLoop"},
+        {with("\"lifetime\": 0.5", "\"loops\": 2,\n      \"lifetime\": 0.5"), "$.emitters[1].loops"},
         {with("\"minimum\": 4,\n        \"maximum\": 6", "\"minimum\": 6,\n        \"maximum\": 4"),
          "$.emitters[0].lifetime"},
         {with("\"minimum\": 4,\n        \"maximum\": 6", "\"minimum\": 4,\n        \"maximum\": 4"),
@@ -227,6 +251,13 @@ RAWFRAME_TEST(ARuleBrokenIsRefusedAtItsField) {
         // counted: here the throttle is forty thousand.
         {with("\"value\": 1\n", "\"value\": 40000\n"), "$.emitters[0].rateParameter"},
         {with("\"ratePerMeter\": 2", "\"ratePerMeter\": 10001"), "$.emitters[0].ratePerMeter"},
+        {with("\"ratePerMeter\": 2", "\"ratePerMeter\": 4000"), "$.emitters[0].rateOverStretch"},
+        // A beat goes with the rate it beats, and with how long it lasts.
+        {with("      \"rate\": 40,\n", ""), "$.emitters[0].rateOverLoop"},
+        {with("      \"ratePerMeter\": 2,\n", ""), "$.emitters[0].stretch"},
+        {with("      \"stretch\": 1.5,\n", ""), "$.emitters[0].stretch"},
+        {with("\"stretch\": 1.5", "\"stretch\": 0"), "$.emitters[0].stretch"},
+        {with("\"stretch\": 1.5", "\"stretch\": 0.009"), "$.emitters[0].stretch"},
         {with("\"size\": 0.5", "\"size\": 20000"), "$.emitters[0].size"},
         {with("\"maximum\": 8,\n          \"cycles\": 0,\n          \"interval\": 0.25",
               "\"maximum\": 1008,\n          \"cycles\": 0,\n          \"interval\": 0.001"),
@@ -245,7 +276,8 @@ RAWFRAME_TEST(ARuleBrokenIsRefusedAtItsField) {
         // comes again, a place without a reach, the World for the World's
         // own wind, a velocity to one that moves with it, and a way for one
         // of no speed.
-        {with("\"time\": 0.5", "\"time\": 2"), "$.emitters[0].bursts[0].time"},
+        {with("\"time\": 0.5,\n          \"minimum\"", "\"time\": 2,\n          \"minimum\""),
+         "$.emitters[0].bursts[0].time"},
         {with("\"interval\": 0.25", "\"interval\": 1.5"), "$.emitters[0].bursts[0].interval"},
         {with("\"strengthParameter\": \"throttle\"",
               "\"strengthParameter\": \"throttle\",\n          \"at\": [\n            0,\n            1,\n            "

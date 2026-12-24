@@ -152,6 +152,19 @@ float opacityAt(const vfx::Emitter& emitter, float time) noexcept {
     return made * wornTo(emitter.wear->at(time));
 }
 
+/// Straight from key to key; without keys, no curve.
+mvfxCurve curveOf(std::span<const vfx::Key> keys, Held& held) {
+    std::vector<mvfxCurveKey>& made = held.keys.emplace_back();
+    for (const vfx::Key& kKey : keys) {
+        made.push_back({.time = kKey.time,
+                        .value = kKey.value,
+                        .inTangent = 0,
+                        .outTangent = 0,
+                        .interpolation = mvfx_interpolationLinear});
+    }
+    return {.keys = made.data(), .keyCount = static_cast<std::int32_t>(made.size()), .tangents = mvfx_tangentsGiven};
+}
+
 /// How it shows: its size, color, angle, and flipbook.
 void showOf(const vfx::Emitter& emitter, bool apart, Held& held, mvfxEmitterDef& made) {
     const mvfxScalarSource kSize = sourceOf(emitter.size);
@@ -161,19 +174,8 @@ void showOf(const vfx::Emitter& emitter, bool apart, Held& held, mvfxEmitterDef&
     std::ranges::fill(made.size.max, kSize.range.max);
     made.size.uniform = true;
     if (!emitter.sizeOverLife.empty()) {
-        std::vector<mvfxCurveKey>& keys = held.keys.emplace_back();
-        for (const vfx::Key& kKey : emitter.sizeOverLife) {
-            keys.push_back({.time = kKey.time,
-                            .value = kKey.value,
-                            .inTangent = 0,
-                            .outTangent = 0,
-                            .interpolation = mvfx_interpolationLinear});
-        }
         made.overLife.size.enable = true;
-        made.overLife.size.size[0] = {.value = 1,
-                                      .curve = {.keys = keys.data(),
-                                                .keyCount = static_cast<std::int32_t>(keys.size()),
-                                                .tangents = mvfx_tangentsGiven}};
+        made.overLife.size.size[0] = {.value = 1, .curve = curveOf(emitter.sizeOverLife, held)};
     }
     const std::array<float, 4> kColor = brightened(emitter.color, emitter.brightness);
     made.color.kind = mvfx_sourceRange;
@@ -271,7 +273,10 @@ mvfxEmitterDef emitterOf(const vfx::Emitter& emitter, bool apart, bool sorted, H
     mvfxEmitterDef made = mvfxDefaultEmitterDef();
     made.capacity = static_cast<std::int32_t>(emitter.capacity);
     made.rate = emitter.rate;
+    made.rateCurve = curveOf(emitter.rateOverLoop, held);
     made.ratePerDistance = emitter.ratePerMeter;
+    made.distanceCurve = curveOf(emitter.rateOverStretch, held);
+    made.distancePeriod = emitter.stretch;
     if (emitter.rateParameter.has_value()) {
         made.rateParameter = static_cast<std::int32_t>(*emitter.rateParameter);
     }

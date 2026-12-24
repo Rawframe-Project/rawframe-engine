@@ -14,7 +14,27 @@
       "material": "00000000000000a1",
       "capacity": 512,
       "rate": 40,
+      "rateOverLoop": [
+        {
+          "time": 0,
+          "value": 2
+        },
+        {
+          "time": 1,
+          "value": 0.5
+        }
+      ],
       "ratePerMeter": 2,
+      "stretch": 1.5,
+      "rateOverStretch": [
+        {
+          "time": 0,
+          "value": 3
+        },
+        {
+          "time": 0.5
+        }
+      ],
       "rateParameter": "throttle",
       "bursts": [
         {

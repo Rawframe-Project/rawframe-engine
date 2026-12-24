@@ -161,6 +161,42 @@ RAWFRAME_TEST(WhatAnEffectLeftInTheAirStaysThere) {
     RAWFRAME_EXPECT(rig.update(0.125F).records.empty());
 }
 
+RAWFRAME_TEST(ARateBeatsAlongTheWayWhateverTheFrames) {
+    // Sixteen puffs in the first meter of each two, and none in the second.
+    vfx::Emitter engine = steam();
+    engine.rate = 0;
+    engine.ratePerMeter = 8;
+    engine.stretch = 2;
+    engine.rateOverStretch = {{.time = 0, .value = 0}, {.time = 0.25F, .value = 4}, {.time = 0.5F, .value = 0}};
+    engine.lifetime = {.minimum = 4, .maximum = 4, .parameter = std::nullopt};
+    engine.speed = {};
+    for (const int kFrames : {12, 60}) {
+        Rig rig{effectOf({engine})};
+        static_cast<void>(rig.place(-5));
+        for (int frame = 0; frame <= kFrames; ++frame) {
+            rig.effects[0].position[0] = 12.0 * frame / kFrames;
+            static_cast<void>(rig.update(1.0F / static_cast<float>(kFrames)));
+        }
+        std::array<int, 6> beats{};
+        for (const ParticleRecord& kRecord : rig.frame.records) {
+            const float kAt = kRecord.place[0];
+            ++beats.at(static_cast<std::size_t>(std::clamp(kAt / 2, 0.0F, 5.0F)));
+            RAWFRAME_EXPECT(std::fmod(kAt, 2.0F) < 1.01F);
+        }
+        RAWFRAME_EXPECT(beats == (std::array{16, 16, 16, 16, 16, 16}));
+    }
+    // And over a loop: all of its puffs in the first half.
+    vfx::Emitter pulse = steam();
+    pulse.duration = 1;
+    pulse.rateOverLoop = {{.time = 0, .value = 2}, {.time = 0.5F, .value = 0}};
+    Rig rig{effectOf({pulse})};
+    static_cast<void>(rig.place(-5));
+    static_cast<void>(rig.run(9, 0.0625F));
+    const std::size_t kHalf = rig.frame.records.size();
+    static_cast<void>(rig.run(6, 0.0625F));
+    RAWFRAME_EXPECT(kHalf >= 31 && kHalf <= 33 && rig.frame.records.size() == kHalf);
+}
+
 RAWFRAME_TEST(AWarmEffectIsInFullFlowAtOnce) {
     vfx::Vfx warm = effectOf({steam()}, {{.name = "girth", .value = 1}});
     warm.warmup = 2;
@@ -447,6 +483,17 @@ RAWFRAME_TEST(WhatIsReadAtItsLimitsPlays) {
         effectSaying("-100000", R"("capacity":4,"rate":1,"rateParameter":"p")", "3600", ""),
         effectSaying("10000", R"("capacity":4,"rate":10,"ratePerMeter":1,"rateParameter":"p")", "1", ""),
         effectSaying("2", R"("capacity":4,"ratePerMeter":10000)", "1", ""),
+        effectSaying("2",
+                     R"("capacity":4,"ratePerMeter":2,"stretch":0.01,"rateOverStretch":[{"time":0.5,"value":5000}])",
+                     "1",
+                     ""),
+        effectSaying(
+            "10000",
+            R"("capacity":4,"ratePerMeter":0.5,"stretch":100000,"rateOverStretch":[{"time":0},{"time":1,"value":2}],"rateParameter":"p")",
+            "1",
+            ""),
+        effectSaying(
+            "2", R"("capacity":4,"rate":2,"rateOverLoop":[{"time":0,"value":50000}],"duration":0.001)", "1", ""),
         effectSaying("2",
                      R"("capacity":4,"bursts":[{"time":3600,"minimum":0,"maximum":1000,"cycles":0,"interval":0.001}])",
                      "1",
