@@ -87,8 +87,8 @@ if [ -n "$lavapipe" ]; then
     export RAWFRAME_REQUIRE_GPU=1 VK_DRIVER_FILES="$lavapipe"
 fi
 # Where the shader toolchain is installed (the pinned Slang compiler, and the
-# DXC and SPIRV-Cross of the Vulkan SDK release Maul RHI pins, which its
-# tools/fetch_shader_tools.py fetches into ~/.cache/rawframe), a material
+# tools of the Vulkan SDK release Maul RHI pins, which gen_shaders.py
+# --fetch-sdk fetches into ~/.cache/rawframe), a material
 # that needs its own program is cooked through it, and a test that finds no
 # toolchain fails instead of skipping. On Linux the fetcher unpacks the tools
 # into bin and lib; on macOS it runs the SDK's installer into sdk/macOS. Either
@@ -103,10 +103,10 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 if [ -x "$slangc" ] && [ -x "$sdk/bin/dxc" ] && [ -x "$sdk/bin/spirv-cross" ]; then
     export RAWFRAME_SLANGC="$slangc" PATH="$sdk/bin:$PATH"
-    if python3 -B tools/gen_shaders.py --tools >/dev/null; then
+    if said=$(python3 -B tools/gen_shaders.py --tools 2>&1); then
         export RAWFRAME_REQUIRE_SHADER_TOOLCHAIN=1
     else
-        echo "check.sh: the shader tools in $sdk are not all their pins (tools/gen_shaders.py --tools says which); program materials may skip" >&2
+        printf 'check.sh: not every shader tool is its pin, and a cook takes no other:\n%s\n' "$said" >&2
     fi
 fi
 

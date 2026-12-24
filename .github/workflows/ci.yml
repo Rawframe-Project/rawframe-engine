@@ -277,6 +277,9 @@ jobs:
           TIER: ${{ needs.plan.outputs.tier }}
           PART: ${{ matrix.part }}
           JOBS: 4
+          # These machines have the shader tools: a test that finds none, or
+          # one that is not its pin, fails.
+          RAWFRAME_REQUIRE_SHADER_TOOLCHAIN: 1
         run: |
           export RAWFRAME_NODE_MODULES="$HOME/webtest/node_modules" PUPPETEER_CACHE_DIR="$HOME/webtest/cache"
           [ "$PART" = rules ] || ccache --zero-stats >/dev/null

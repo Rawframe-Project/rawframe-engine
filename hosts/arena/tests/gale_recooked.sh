@@ -29,15 +29,10 @@ sed 's/bdade485c2e3a616d47796f633ec9154/5a2d7e1b9c4f40aa8e6b31d0c7f29e54/' "$wor
 sed 's/^texture ea9d135c1c4e2805 stone.png$/&\ntexture 5a2d7e1b9c4f40aa sand.png/' "$repository/games/gale/gale.game" \
     >"$work/sources/gale.game"
 grep -q 'sand.png' "$work/sources/gale.game"
-if ! "$cook" "$work/sources" "$work/content" "$work/cache" >"$work/cooked.txt" 2>&1; then
-    if grep -q "the shader toolchain builds, and the cook was given none" "$work/cooked.txt" &&
-        [ -z "${RAWFRAME_REQUIRE_SHADER_TOOLCHAIN:-}" ]; then
-        echo "skip: no shader toolchain"
-        exit 0
-    fi
-    cat "$work/cooked.txt"
-    exit 1
-fi
+code=0
+bash "$(dirname "${BASH_SOURCE[0]}")/cooked.sh" "$cook" "$work/sources" "$work/content" "$work/cache" || code=$?
+[ "$code" -ne 77 ] || exit 0
+[ "$code" -eq 0 ] || exit "$code"
 
 cat >"$work/arena.conf" <<CONF
 host.maximum_iterations = 14400

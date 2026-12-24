@@ -42,7 +42,7 @@ rules) packages=(clang-format-20) ;;
         libpipewire-0.3-dev libpulse-dev libasound2-dev
         mesa-vulkan-drivers xvfb xauth x11-utils x11-apps xkb-data
         monado-service libopenxr1-monado libopenxr-loader1 libopenxr-dev
-        dbus-daemon python3-dbus spirv-tools fonts-liberation)
+        dbus-daemon python3-dbus fonts-liberation)
     ;;
 esac
 case "$part" in
@@ -79,7 +79,7 @@ echo "::endgroup::"
 slang=$cache/slang-$(sed -n 's/^SLANG_VERSION = "\(.*\)"$/\1/p' tools/gen_shaders.py)
 [ -x "$slang/bin/slangc" ] || fetched timeout -k 10 300 python3 -B tools/gen_shaders.py --fetch-slang "$slang"
 sdk=$cache/vulkan-sdk-$(sed -n 's/^SDK = "\(.*\)"$/\1/p' third_party/maul-rhi/tools/shader_tools.py)
-[ -x "$sdk/bin/dxc" ] || fetched timeout -k 10 300 python3 -B third_party/maul-rhi/tools/fetch_shader_tools.py "$sdk"
+[ -x "$sdk/bin/dxc" ] || fetched timeout -k 10 300 python3 -B tools/gen_shaders.py --fetch-sdk "$sdk"
 
 case "$part" in wasm-development | web-budget) ;; *) exit 0 ;; esac
 
