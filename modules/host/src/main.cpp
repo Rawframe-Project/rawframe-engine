@@ -161,6 +161,11 @@ void installStopBridge() {
 #elif defined(__unix__) || defined(__APPLE__)
     struct sigaction action{};
     action.sa_handler = &requestStop;
+    // A stop is read from its flag and ends no call under way, in whichever
+    // thread it finds: a library that waits on a socket of its own, as an
+    // OpenXR runtime does on its service, would take the interruption for
+    // the end of its connection.
+    action.sa_flags = SA_RESTART;
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, nullptr);
     sigaction(SIGTERM, &action, nullptr);
