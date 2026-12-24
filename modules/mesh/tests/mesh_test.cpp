@@ -68,6 +68,25 @@ Shape whole() {
                                       {0.4F, 0.3F, 0.2F, 0.1F}}}};
 }
 
+/// The triangle seen from both sides, and from one alone afar.
+Mesh leveled() {
+    Mesh made = *cooked(triangle());
+    Part both = made.parts[0];
+    both.indexCount = 6;
+    made.levels = {{.error = 0.25F, .indices = made.indices, .parts = made.parts}};
+    made.indices = {0, 1, 2, 0, 2, 1};
+    made.parts = {both};
+    return made;
+}
+
+/// Every mesh the format is tried on.
+std::vector<Mesh> meshes() {
+    // The skinned floor with its second part gone from afar.
+    Mesh thinned = *cooked(whole());
+    thinned.levels = {{.error = 0.5F, .indices = {0, 2, 1}, .parts = {thinned.parts[0]}}};
+    return {*cooked(triangle()), *cooked(whole()), leveled(), thinned};
+}
+
 bool near(std::span<const float> made, std::initializer_list<float> expected) {
     return std::ranges::equal(made, expected, [](float left, float right) {
         return std::abs(left - right) < 1e-4F;
@@ -146,11 +165,19 @@ RAWFRAME_TEST(ACookedMeshHasFixedBytes) {
                     "0000010002000000ffbf0040000000000100000000000000ffff0000000000000100000000000000"
                     "0080ff7f0000000000000100000000006666cd4c3333991900000000020000000100000000000000"
                     "0300000002000000");
+    RAWFRAME_EXPECT(hex(*encode(leveled())) ==
+                    "52464d53030000000300000009000000020000000200000000000000000000000000000001000000"
+                    "0000000001000000010000000000803e000000000600000000000000000000000000003f0000003f"
+                    "00000000f404353f0000000000000000000000000000803f0000803f000000000000000006000000"
+                    "0300000000000000000000000000003f0000003f00000000f404353f000000000000000000000000"
+                    "0000803f0000803f00000000000000000000000000000000000000000000803f0000000000000000"
+                    "000000000000803f0000000000000000ff7f0000000000000000000000000000ff7f000000000000"
+                    "0000000000000000ff7f000000000000000000000000000001000000020000000000000002000000"
+                    "01000000000000000100000002000000");
 }
 
 RAWFRAME_TEST(ACookedMeshReadsBackWhole) {
-    for (const Shape& kShape : {triangle(), whole()}) {
-        const Mesh kMesh = *cooked(kShape);
+    for (const Mesh& kMesh : meshes()) {
         const auto kRead = decode(*encode(kMesh));
         RAWFRAME_EXPECT(kRead.has_value() && *kRead == kMesh);
     }
@@ -236,6 +263,37 @@ RAWFRAME_TEST(AMeshBreakingTheRulesIsRefused) {
         kBreak(broken);
         RAWFRAME_EXPECT(refusedWith(encode(broken), MeshError::BadMesh));
     }
+    const std::vector<void (*)(Mesh&)> kLevels = {
+        // As many triangles as before, none, and one that no vertex has.
+        [](Mesh& mesh) {
+            mesh.levels[0].indices = mesh.indices;
+            mesh.levels[0].parts = mesh.parts;
+        },
+        [](Mesh& mesh) {
+            mesh.levels[0].indices.clear();
+            mesh.levels[0].parts.clear();
+        },
+        [](Mesh& mesh) {
+            mesh.levels[0].indices[1] = 3;
+        },
+        // Parts that are not its triangles, and an error no larger.
+        [](Mesh& mesh) {
+            mesh.levels[0].parts[0].indexCount = 6;
+        },
+        [](Mesh& mesh) {
+            mesh.levels[0].error = 0;
+        },
+        [](Mesh& mesh) {
+            mesh.levels[0].error = std::numeric_limits<float>::infinity();
+        },
+    };
+    for (const auto kBreak : kLevels) {
+        Mesh broken = leveled();
+        kBreak(broken);
+        RAWFRAME_EXPECT(refusedWith(encode(broken), MeshError::BadMesh));
+    }
+    RAWFRAME_EXPECT(refusedWith(encode(leveled(), {.maximumLevels = 0}), MeshError::OverLimit));
+    RAWFRAME_EXPECT(refusedWith(encode(leveled(), {.maximumIndices = 8}), MeshError::OverLimit));
     // A weight's rounding is kept within a thousandth of one.
     Shape rounded = whole();
     rounded.skin.weights[0] = {0.7505F, 0.2499F, 0.0F, 0.0F};
@@ -249,8 +307,8 @@ RAWFRAME_TEST(AMeshBreakingTheRulesIsRefused) {
 }
 
 RAWFRAME_TEST(DamagedCookedMeshesAreRefused) {
-    for (const Shape& kShape : {triangle(), whole()}) {
-        const std::vector<std::byte> kBytes = *encode(*cooked(kShape));
+    for (const Mesh& kMesh : meshes()) {
+        const std::vector<std::byte> kBytes = *encode(kMesh);
         // Every length short of whole, and one byte more.
         for (std::size_t length = 0; length < kBytes.size(); ++length) {
             RAWFRAME_EXPECT(refusedWith(decode(std::span{kBytes}.first(length)), MeshError::BadMesh));
@@ -269,7 +327,7 @@ RAWFRAME_TEST(DamagedCookedMeshesAreRefused) {
             }
         }
         // Each count past the limits is refused before anything is allocated.
-        for (const std::size_t kCount : {8U, 12U, 20U, 24U}) {
+        for (const std::size_t kCount : {8U, 12U, 16U, 20U, 24U}) {
             std::vector<std::byte> huge = kBytes;
             huge[kCount + 3] = std::byte{0xFF};
             RAWFRAME_EXPECT(refusedWith(decode(huge), MeshError::OverLimit));

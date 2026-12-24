@@ -29,13 +29,31 @@ constexpr std::array<std::uint32_t, 4> kBare{};
 /// Where a storage binding may begin on every device.
 constexpr std::uint64_t kStreamAlignment = 256;
 
-/// Each stream's bytes, in their order; its paint's once it is packed.
+/// Each stream's bytes, in their order; its paint's and a mesh with levels'
+/// indices once they are packed.
 std::array<std::span<const std::byte>, kStreams> bytesOf(const HeldMesh& mesh) noexcept {
     return {std::as_bytes(std::span{mesh.source->positions}),
             std::as_bytes(std::span{mesh.source->shading}),
             std::as_bytes(std::span{mesh.source->influences}),
-            std::as_bytes(std::span{mesh.source->indices}),
+            std::as_bytes(std::span{mesh.source->levels.empty() ? mesh.source->indices : mesh.indices}),
             std::as_bytes(std::span{mesh.paint})};
+}
+
+/// A mesh's indices and then each of its levels', as draws count them.
+std::vector<std::uint32_t> indicesOf(const mesh::Mesh& mesh) {
+    std::vector<std::uint32_t> made = mesh.indices;
+    for (const mesh::Level& kLevel : mesh.levels) {
+        made.insert(made.end(), kLevel.indices.begin(), kLevel.indices.end());
+    }
+    return made;
+}
+
+std::uint64_t indexCountOf(const mesh::Mesh& mesh) noexcept {
+    std::uint64_t made = mesh.indices.size();
+    for (const mesh::Level& kLevel : mesh.levels) {
+        made += kLevel.indices.size();
+    }
+    return made;
 }
 
 /// How many bytes each takes on the device.
@@ -43,7 +61,7 @@ std::array<std::uint64_t, kStreams> sizesOf(const mesh::Mesh& mesh) noexcept {
     return {std::uint64_t{mesh.positions.size()} * kPositionBytes,
             std::uint64_t{mesh.shading.size()} * kShadingBytes,
             std::uint64_t{mesh.influences.size()} * sizeof(mesh::Influence),
-            std::uint64_t{mesh.indices.size()} * sizeof(std::uint32_t),
+            indexCountOf(mesh) * sizeof(std::uint32_t),
             paintBytesOf(mesh)};
 }
 
@@ -358,6 +376,9 @@ void DeviceMeshes::upload(HeldMesh& mesh) {
     if (mesh.has(Stream::Paint) && mesh.paint.empty()) {
         mesh.paint = paintOf(*mesh.source);
     }
+    if (!mesh.source->levels.empty() && mesh.indices.empty()) {
+        mesh.indices = indicesOf(*mesh.source);
+    }
     uploads_.push_back(MeshUpload{.mesh = &mesh, .from = mesh.written, .to = mesh.until});
     mesh.uploaded = frame_;
     mesh.coming = mesh.until;
@@ -578,6 +599,7 @@ void DeviceMeshes::ended(bool submitted, RendererStatistics& statistics) noexcep
             statistics.uploadBytes += kUpload.to - kUpload.from;
             if (kUpload.to == wholeSizeOf(*kUpload.mesh)) {
                 kUpload.mesh->paint = {};
+                kUpload.mesh->indices = {};
                 ++statistics.meshesUploaded;
             }
         }

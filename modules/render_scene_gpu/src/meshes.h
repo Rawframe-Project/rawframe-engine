@@ -55,7 +55,9 @@ struct HeldMesh {
     /// Where each stream begins in its buffer, and its bytes.
     std::array<std::uint64_t, kStreams> offsets{};
     std::array<std::uint64_t, kStreams> sizes{};
-    /// Its color and values as the device takes them, while they go there.
+    /// The indices of one with levels, its own and then each level's; and its
+    /// color and values as the device takes them: both while they go there.
+    std::vector<std::uint32_t> indices;
     std::vector<std::uint32_t> paint;
     std::uint64_t written = 0;
     std::uint64_t coming = 0;

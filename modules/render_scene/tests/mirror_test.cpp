@@ -24,12 +24,23 @@ namespace {
 constexpr std::uint64_t kSheet = 0x5E;
 constexpr std::uint64_t kFilm = 0xF1;
 constexpr std::uint64_t kRoom = 0xA0;
+constexpr std::uint64_t kLevelled = 0x1E;
 
 /// A square a meter a side, flat, about its middle.
 std::shared_ptr<const mesh::Mesh> sheet() {
     mesh::Mesh made{.positions = {{-0.5F, 0, -0.5F}, {0.5F, 0, -0.5F}, {0.5F, 0, 0.5F}, {-0.5F, 0, 0.5F}},
                     .indices = {0, 2, 1, 0, 3, 2}};
     made.parts.push_back({.firstIndex = 0, .indexCount = 6});
+    return std::make_shared<const mesh::Mesh>(std::move(made));
+}
+
+/// The rock with a level of one triangle, nine centimeters off.
+std::shared_ptr<const mesh::Mesh> levelled() {
+    mesh::Mesh made = *rock();
+    mesh::Level level{
+        .error = 0.09F, .indices = {made.indices.begin(), made.indices.begin() + 3}, .parts = {made.parts.front()}};
+    level.parts.front().indexCount = 3;
+    made.levels.push_back(std::move(level));
     return std::make_shared<const mesh::Mesh>(std::move(made));
 }
 
@@ -50,7 +61,9 @@ struct Water : Rig {
                                 .mirror = kMirrorId,
                                 .volumes = {kVolumeId},
                                 .volumeDocuments = {{.id = kRoom, .volume = room()}},
-                                .meshes = {{.id = kSheet, .mesh = sheet()}, {.id = kRock, .mesh = rock()}},
+                                .meshes = {{.id = kSheet, .mesh = sheet()},
+                                           {.id = kRock, .mesh = rock()},
+                                           {.id = kLevelled, .mesh = levelled()}},
                                 .materials = {{.id = kFilm, .translucent = true}}});
     }
 
@@ -136,6 +149,27 @@ RAWFRAME_TEST(AMirrorShowsWhatTheEyeSeesInItWhereItSeesIt) {
                          (kView[4] * ((kView[1] * kView[10]) - (kView[2] * kView[9]))) +
                          (kView[8] * ((kView[1] * kView[6]) - (kView[2] * kView[5])));
     RAWFRAME_EXPECT(near(kTurns, 1, 1e-3F));
+}
+
+RAWFRAME_TEST(AMirrorsModelsAreAsFineAsItsPictureShows) {
+    Water rig;
+    static_cast<void>(rig.lay({}, 200));
+    const world::EntityHandle kFar = rig.spawn({.mesh = kLevelled}, physics3d::Pose3D{.y = 5, .z = -60});
+    // Whether the view, and its mirror of half its lines, draw the level.
+    const auto kCoarse = [&](float lines) {
+        SceneCamera camera = across();
+        camera.lines = lines;
+        const SceneFrame& kFrame = rig.frame(camera);
+        const auto kIn = [kFar](const SceneFrame& frame) {
+            return std::ranges::any_of(frame.draws, [kFar](const SceneDraw& draw) {
+                return draw.entity == kFar && draw.indexCount == 3;
+            });
+        };
+        RAWFRAME_EXPECT(draws(kFrame, kFar) && kFrame.mirror.has_value() && draws(*kFrame.mirror->frame, kFar));
+        return std::array{kIn(kFrame), kFrame.mirror.has_value() && kIn(*kFrame.mirror->frame)};
+    };
+    RAWFRAME_EXPECT((kCoarse(800) == std::array{false, true}));
+    RAWFRAME_EXPECT((kCoarse(2160) == std::array{false, false}));
 }
 
 RAWFRAME_TEST(AMirrorLeavesOutItselfAndWhatIsBehindIt) {

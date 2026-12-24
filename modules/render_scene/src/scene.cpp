@@ -277,6 +277,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     // out: what lies past one by more than its radius is out of view.
     // A mirror's view is seen in a part of its picture.
     const float kTall = std::tan(kHalf);
+    // Half a line of the picture, a meter ahead: how far a level may be off
+    // there. Of two surfaces, one seen past the edge of the other, each may be.
+    const float kHalfLine = kTall / std::max(camera.lines, 1.0F);
     const std::array<float, 4> kWindow = behind.has_value() ? behind->window : std::array<float, 4>{-1, -1, 1, 1};
     const float kLeft = std::atan(-kWindow[0] * kTall * kAspect);
     const float kDown = std::atan(-kWindow[1] * kTall);
@@ -433,6 +436,12 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                 into.push_back(draw);
             }
         };
+        // Whether the material a run is drawn with moves its vertices.
+        const auto kIsMoved = [&](const Run& run) {
+            const auto kFound = materials.find(kModel.material != 0 ? kModel.material : run.material);
+            const auto* const kProgram = kFound != materials.end() ? frame.programs[kFound->second].get() : nullptr;
+            return kProgram != nullptr && kProgram->moves;
+        };
         bool hidden = instance->casts == Casts::Unseen;
         // Draws `runs` of what lies within a sphere: into the shadows
         // whether seen or not, or `casts` in their place where given, and
@@ -521,16 +530,20 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         if (kBounds.chunks.empty()) {
             // A posed mesh may reach past its bind's bounds: twice as far
             // holds a limb swung about its middle.
-            static_cast<void>(kDraw(kBounds.runs,
-                                    {},
-                                    kPlaced(kBounds.center),
-                                    kBounds.radius * (instance->joints != 0 ? 2.0F : 1.0F) * kLargest));
+            const Vector kCenter = kPlaced(kBounds.center);
+            const float kRadius = kBounds.radius * (instance->joints != 0 ? 2.0F : 1.0F) * kLargest;
+            // What a material moves is drawn whole: a flat flag needs all its
+            // vertices to wave, and no level's error tells of that.
+            const bool kMoves = kBounds.levels.size() > 1 && std::ranges::any_of(kBounds.levels.front().runs, kIsMoved);
+            const DrawnLevel& kLevel =
+                kMoves ? kBounds.levels.front() : levelSeen(kBounds.levels, kCenter, kRadius, kLargest, kHalfLine);
+            static_cast<void>(kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius));
         }
         for (const Chunked& kChunk : kBounds.chunks) {
             const Vector kCenter = kPlaced(kChunk.center);
             const float kRadius = kChunk.radius * kLargest;
             draw.mesh = kChunk.mesh;
-            const Chunked::Level& kLevel = levelSeen(kChunk, kCenter, kRadius, kLargest, kHalf);
+            const DrawnLevel& kLevel = levelSeen(kChunk.levels, kCenter, kRadius, kLargest, kHalfLine);
             const bool kIn = kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius);
             chunks += kIn ? 1 : 0;
             frame.chunksCulled += kIn ? 0 : 1;
@@ -799,7 +812,7 @@ void Scene::State::nameHidden(const Bounded& bounds,
         }
     };
     if (bounds.chunks.empty()) {
-        kName(model.mesh, bounds.runs, bounds.center, bounds.radius);
+        kName(model.mesh, bounds.levels.front().runs, bounds.center, bounds.radius);
     }
     for (const Chunked& kChunk : bounds.chunks) {
         kName(kChunk.mesh, kChunk.levels.front().runs, kChunk.center, kChunk.radius);
