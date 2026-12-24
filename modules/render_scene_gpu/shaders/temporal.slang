@@ -9,13 +9,18 @@
 // evenly across the picture, whatever its slope. A tenth of each
 // frame is kept, the brighter weighted less, so a lone bright texel does not
 // flicker; and up to three tenths where the picture before is read between
-// its texels, which softens it a little each time. Without a picture before,
-// or where the texel was off it, the frame alone.
+// its texels, which softens it a little each time.
+// Where things pass before one another the picture before does not help: a
+// texel holds parts of several, and each was elsewhere. So where the nine
+// texels' motions differ by more than a part of a texel, the frame stands
+// alone, smoothed over the nine; and the same without a picture before, or
+// where the texel was off it.
 
 import light;
 import screen;
 
-// Whether the picture before may be reused.
+// Whether the picture before may be reused, and how far the frame is shifted
+// within a texel, right and down.
 struct Temporal
 {
     float4 state;
@@ -27,6 +32,10 @@ struct Temporal
 [[vk::binding(3, 0)]] SamplerState blended;
 [[vk::binding(4, 0)]] ConstantBuffer<Temporal> temporal;
 [[vk::binding(5, 0)]] DepthTexture2D depth;
+
+// How steeply a texel counts for less the farther it saw from the middle of
+// the one smoothed: by a normal curve of 0.55 texels.
+static const float kNarrow = 1.653;
 
 float3 ycocgOf(float3 color)
 {
@@ -89,12 +98,25 @@ float4 fs(Screen screen) : SV_Target0
     int2 nearest = texel;
     float front = depth.Load(int3(texel, 0));
     float depths[9];
+    float3 smoothed = float3(0.0);
+    float shares = 0.0;
+    float2 least = float2(1e9);
+    float2 most = float2(-1e9);
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
         {
             const int2 there = clamp(texel + int2(x, y), int2(0), size - 1);
-            const float3 around = ycocgOf(bounded(scene.Load(int3(there, 0)).rgb));
+            const float3 light = bounded(scene.Load(int3(there, 0)).rgb);
+            const float3 around = ycocgOf(light);
+            // By how far from the texel's own middle this one saw the scene.
+            const float2 off = float2(float(x), float(y)) - temporal.state.yz;
+            const float share = exp(-dot(off, off) * kNarrow) / (1.0 + lumaOf(light));
+            smoothed += light * share;
+            shares += share;
+            const float2 goes = motion.Load(int3(there, 0)).xy * float2(size);
+            least = min(least, goes);
+            most = max(most, goes);
             lowest = min(lowest, around);
             highest = max(highest, around);
             const float ahead = depth.Load(int3(there, 0));
@@ -128,14 +150,19 @@ float4 fs(Screen screen) : SV_Target0
     // What stood at the eye itself has no place there, and no number either.
     if (temporal.state.x == 0.0 || !(all(was >= float2(0.0)) && all(was <= float2(1.0))))
     {
-        return float4(now, 1.0);
+        return float4(smoothed / shares, 1.0);
     }
     const float3 kept = max(rgbOf(clamp(ycocgOf(cubic(was, float2(size))), lowest, highest)), float3(0.0));
     // How far between two texels it was, one for halfway.
     const float2 moved = went * float2(size);
     const float2 between = abs(moved - round(moved)) * 2.0;
-    const float weight = lerp(0.1, 0.3, max(between.x, between.y));
-    const float nowWeight = weight / (1.0 + lumaOf(now));
+    // One where the nine go apart, and where one of them has no number; on one
+    // surface they do so by its slope alone, and its own motion tells enough.
+    const float differ = max(most.x - least.x, most.y - least.y);
+    const float apart = whole ? 0.0 : differ < 2.0 ? clamp((differ - 0.5) / 1.5, 0.0, 1.0) : 1.0;
+    const float3 fresh = lerp(now, smoothed / shares, apart);
+    const float weight = max(lerp(0.1, 0.3, max(between.x, between.y)), apart);
+    const float nowWeight = weight / (1.0 + lumaOf(fresh));
     const float keptWeight = (1.0 - weight) / (1.0 + lumaOf(kept));
-    return float4((now * nowWeight + kept * keptWeight) / (nowWeight + keptWeight), 1.0);
+    return float4((fresh * nowWeight + kept * keptWeight) / (nowWeight + keptWeight), 1.0);
 }

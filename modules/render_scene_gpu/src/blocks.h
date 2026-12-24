@@ -234,8 +234,8 @@ static_assert(sizeof(SkyBlock) == 3360, "the sky's shaders read it as 3360 bytes
 /// with; all but the air.
 SkyBlock skyOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const Matrix4& toDirection) noexcept;
 
-/// What the temporal pass reads: whether the picture before may be
-/// reused.
+/// What the temporal pass reads: whether the picture before may be reused,
+/// and the jitter, in texels right and down.
 struct TemporalBlock {
     std::array<float, 4> state{};
 };

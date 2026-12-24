@@ -68,7 +68,8 @@ result::Status TemporalPass::declare(const render_scene::SceneFrame& frame,
     }
     RAWFRAME_TRY(sized(width, height));
     writing_ = ready_ ? 1 - last_ : 0;
-    block_.state = {frame.temporal.history && ready_ ? 1.0F : 0.0F, 0, 0, 0};
+    block_.state = {
+        frame.temporal.history && ready_ ? 1.0F : 0.0F, frame.temporal.jitter[0], frame.temporal.jitter[1], 0};
     if (const mrhiResult kImported = mrhiImportTexture(native_, pictures_[writing_], &resolved_);
         kImported != mrhi_success) {
         return failed("a temporal picture could not join the frame", kImported);

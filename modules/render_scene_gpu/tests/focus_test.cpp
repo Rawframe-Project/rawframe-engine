@@ -28,6 +28,8 @@ SceneFrame lensed(bool focused) {
     SceneFrame made = scene->queue({.fovY = 0.3F, .near = 0.1F, .exposure = 15, .aspect = 1});
     made.shadows.count = 0;
     made.dither = false;
+    // One picture's edges as they are drawn, hard.
+    made.temporal.enabled = false;
     render_scene::SceneDraw nearBox = box(2, 0.1F, {1, 0, 0, 1});
     nearBox.model[12] = -0.15F;
     render_scene::SceneDraw farBox = box(16, 0.8F, {1, 0, 0, 1});
