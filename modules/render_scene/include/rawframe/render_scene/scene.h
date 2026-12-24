@@ -819,6 +819,10 @@ struct SceneFrame {
     /// The World's wind, now and the frame before, the same for the first
     /// (`Scene::blow`).
     std::array<SceneWind, 2> wind{};
+    /// The air the wind's sources move, now and the frame before, as `airAt`
+    /// reads it; and how much of it found no room (`packedAir`).
+    std::array<std::vector<AirRow>, 2> moved{};
+    std::size_t movedLeftOut = 0;
     SceneShadows shadows;
     SceneAir air;
     SceneStars stars;
@@ -1113,6 +1117,7 @@ struct SceneSettings {
     std::optional<schema::ComponentTypeId> wind;
     std::optional<schema::ComponentTypeId> mirror;
     /// The game's point and spot light components.
+    std::vector<schema::ComponentTypeId> windSources;
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;
     /// The game's reflection probe components.
@@ -1237,7 +1242,9 @@ public:
     /// The wind the frames queued from now are drawn in. Who shows a World
     /// in several scenes gives each the same one: how far the gusts were
     /// carried is summed once (`windAfter`).
-    void blow(const SceneWind& wind) noexcept;
+    void blow(const SceneWind& wind);
+    /// What moves the air besides, as extracted.
+    [[nodiscard]] std::span<const PlacedSource> extractedSources() const noexcept;
     /// The clouds the World names, as extracted; none where it names none.
     [[nodiscard]] const std::optional<Clouds>& extractedClouds() const noexcept;
     /// How far the clouds of the frames queued from now were carried, in
@@ -1336,6 +1343,7 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> fog;
     std::optional<schema::ComponentTypeId> wind;
     std::optional<schema::ComponentTypeId> mirror;
+    std::vector<schema::ComponentTypeId> windSources;
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;
     std::vector<schema::ComponentTypeId> probes;

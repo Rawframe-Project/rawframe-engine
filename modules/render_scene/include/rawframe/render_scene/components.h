@@ -193,6 +193,22 @@ struct Wind {
     float gustSize = 0;
 };
 
+/// `rawframe.model.WindSource` as C++ reads it.
+struct WindSource {
+    float radius = 0;
+    float length = 0;
+    float reach = 0;
+    float along = 0;
+    float outward = 0;
+    float around = 0;
+    float carry = 0;
+    float settle = 0;
+    float spread = 0;
+    float rough = 0;
+
+    friend bool operator==(const WindSource&, const WindSource&) = default;
+};
+
 /// `rawframe.model.Sky` as C++ reads it.
 struct Sky {
     float luminance = 0;

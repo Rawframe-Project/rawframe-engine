@@ -5,7 +5,7 @@ struct Generated : IMaterial
 {
     static Evaluated evaluate(Point point)
     {
-        const float2 v0 = windAt(point.wind, point.drift, (point.position).xz);
+        const float2 v0 = windAt(point.wind, point.drift, (point.position).xz) + airAt(point.air, point.position).xz;
         const float v1 = (v0).x * 0.05;
         const float v2 = v1 + 0.5;
         const float3 v3 = lerp(float3(0.0, 0.0, 0.0), float3(1.0, 0.0, 0.0), float3(v2));
@@ -43,7 +43,7 @@ struct Generated : IMaterial
 
     static float3 offset(Placed placed)
     {
-        const float2 v0 = windAt(placed.wind, placed.drift, (placed.position).xz);
+        const float2 v0 = windAt(placed.wind, placed.drift, (placed.position).xz) + airAt(placed.air, placed.position).xz;
         const float v1 = (v0).x * 0.1;
         const float3 v2 = float3(0.0, v1, 0.0);
         return v2;

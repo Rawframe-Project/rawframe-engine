@@ -35,18 +35,27 @@ void ViewBuffers::take(const render_scene::SceneFrame& frame,
     ranges = kClustered ? frame.clusters.ranges : std::vector<std::uint32_t>{0, 0, 0, 0};
     indices = kClustered && !frame.clusters.indices.empty() ? frame.clusters.indices : std::vector<std::uint32_t>{0};
     materials = frame.materials.empty() ? std::vector{render_scene::noMaterial()} : frame.materials;
+    // The air the wind's sources move lies behind them, where every stage
+    // that places a vertex or shades a pixel reads already.
+    static_assert(sizeof(render_scene::MaterialBlob) % sizeof(render_scene::AirRow) == 0);
+    const std::size_t kRows = materials.size() * (sizeof(render_scene::MaterialBlob) / sizeof(render_scene::AirRow));
+    moved.clear();
+    for (std::size_t moment = 0; moment < frame.moved.size(); ++moment) {
+        const std::vector<render_scene::AirRow>& kMoved = frame.moved.at(moment);
+        block.occlusion.at(2 + moment) = kMoved.empty() ? 0.0F : static_cast<float>(kRows + moved.size());
+        moved.insert(moved.end(), kMoved.begin(), kMoved.end());
+    }
 }
 
 result::Status ViewBuffers::declare(mrhiDevice* native, std::vector<mrhiAccess>& writes) {
     instances = {};
-    for (const auto& [kBytes, kMade] :
-         {std::pair{placed.instances.size() * sizeof(float), &instances},
-          std::pair{sizeof(FrameBlock), &blockResource},
-          std::pair{sizeof(SkyBlock), &skyResource},
-          std::pair{lights.size() * sizeof(LightBlock), &lightsResource},
-          std::pair{ranges.size() * sizeof(std::uint32_t), &rangesResource},
-          std::pair{indices.size() * sizeof(std::uint32_t), &indicesResource},
-          std::pair{materials.size() * sizeof(render_scene::MaterialBlob), &materialsResource}}) {
+    for (const auto& [kBytes, kMade] : {std::pair{placed.instances.size() * sizeof(float), &instances},
+                                        std::pair{sizeof(FrameBlock), &blockResource},
+                                        std::pair{sizeof(SkyBlock), &skyResource},
+                                        std::pair{lights.size() * sizeof(LightBlock), &lightsResource},
+                                        std::pair{ranges.size() * sizeof(std::uint32_t), &rangesResource},
+                                        std::pair{indices.size() * sizeof(std::uint32_t), &indicesResource},
+                                        std::pair{materialsBytes(), &materialsResource}}) {
         if (kBytes == 0) {
             continue;
         }
@@ -80,6 +89,17 @@ result::Status ViewBuffers::write(mrhiDevice* native, mrhiPassId upload) const {
             return failed("a view's placements and light could not be written", kOutcome);
         }
     }
+    if (!moved.empty()) {
+        if (const mrhiResult kOutcome = mrhiPass_WriteBuffer(native,
+                                                             upload,
+                                                             materialsResource,
+                                                             materials.size() * sizeof(render_scene::MaterialBlob),
+                                                             moved.data(),
+                                                             moved.size() * sizeof(render_scene::AirRow));
+            kOutcome != mrhi_success) {
+            return failed("the moved air could not be written", kOutcome);
+        }
+    }
     return {};
 }
 
@@ -103,7 +123,7 @@ void ViewBuffers::bind(std::array<mrhiBinding, kTableSlots>& table) const noexce
     table[3] = bufferAt(3, lightsResource, lights.size() * sizeof(LightBlock));
     table[4] = bufferAt(4, rangesResource, ranges.size() * sizeof(std::uint32_t));
     table[5] = bufferAt(5, indicesResource, indices.size() * sizeof(std::uint32_t));
-    table[9] = bufferAt(9, materialsResource, materials.size() * sizeof(render_scene::MaterialBlob));
+    table[9] = bufferAt(9, materialsResource, materialsBytes());
 }
 
 } // namespace rawframe::render_scene_gpu

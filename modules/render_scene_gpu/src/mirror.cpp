@@ -229,7 +229,7 @@ result::Status MirrorPass::record(const Drawing& view, std::array<mrhiBinding, 4
                                .textures = view.textures,
                                .instances = buffers_.instances,
                                .materials = buffers_.materialsResource,
-                               .materialsBytes = buffers_.materials.size() * sizeof(render_scene::MaterialBlob)};
+                               .materialsBytes = buffers_.materialsBytes()};
         RAWFRAME_TRY(shadows_.record(kCasting, buffers_.placed));
     }
     RAWFRAME_TRY(models_.recordPrepass(own));

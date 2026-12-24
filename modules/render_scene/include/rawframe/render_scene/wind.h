@@ -15,10 +15,12 @@
 // others. So the drift is for drawing alone; the World holds the wind's
 // velocity and gusts, which the server reads too.
 
+#include "rawframe/render_scene/air.h"
 #include "rawframe/render_scene/components.h"
 
 #include <array>
 #include <optional>
+#include <vector>
 
 namespace rawframe::render_scene {
 
@@ -36,6 +38,8 @@ struct SceneWind {
     float gust = 0;
     float gustSize = kWindWrap;
     std::array<double, 2> drift{};
+    /// What the World's sources move besides (`MovedAir`).
+    std::vector<AirPiece> moved{};
 
     friend bool operator==(const SceneWind&, const SceneWind&) = default;
 };

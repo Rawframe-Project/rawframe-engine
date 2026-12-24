@@ -14,6 +14,7 @@
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
 #include "rawframe/world/column_query.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/layer.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/layouts.h"
@@ -183,6 +184,10 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     latest.seconds = running;
     frame.wind = {blowing, before.wind.value_or(blowing)};
     latest.wind = blowing;
+    frame.movedLeftOut = 0;
+    frame.moved[0] = packedAir(blowing.moved, camera.eye, frame.movedLeftOut);
+    frame.moved[1] = before.wind.has_value() ? before.moved : frame.moved[0];
+    latest.moved = frame.moved[0];
     frame.stars = starsOf(starsNow);
     frame.clouds = cloudsOf(cloudsNow, camera.eye, cloudsDrift);
     frame.draws.clear();
@@ -704,6 +709,8 @@ void Scene::State::playParticles(const SceneCamera& camera, const HeadsEyes& eye
          .forward = eyes.cameras.empty() ? seeing.front().axes[2] : forward,
          .wind =
              [this](const std::array<double, 3>& place) {
+                 // Without what sources move: every effect feels the one
+                 // wind asked here, so a fan would blow smoke far from it.
                  const std::array<float, 2> kWind = windAt(blowing, place[0], place[2]);
                  return Vector{kWind[0], 0, kWind[1]};
              },
@@ -1014,6 +1021,10 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     if (settings.wind.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->wind, kQueryOf(*settings.wind, sizeof(Wind)));
     }
+    for (const schema::ComponentTypeId kId : settings.windSources) {
+        RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(WindSource)));
+        state->sourceQueries.push_back(std::move(query));
+    }
     for (const schema::ComponentTypeId kId : settings.points) {
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(PointLight)));
         state->lightQueries.emplace_back(std::move(query), false);
@@ -1113,6 +1124,9 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     if (const auto kPose = registry.find(physics3d::Pose3D::kComponentTypeId)) {
         state->pose = *kPose;
     }
+    if (const auto kJumps = registry.find(world::Jumps::kComponentTypeId)) {
+        state->jumps = *kJumps;
+    }
     if (const auto kLayer = registry.find(world::Layer::kComponentTypeId)) {
         state->layer = *kLayer;
     }
@@ -1134,8 +1148,12 @@ const std::optional<Wind>& Scene::extractedWind() const noexcept {
     return state_->windNow;
 }
 
-void Scene::blow(const SceneWind& wind) noexcept {
+void Scene::blow(const SceneWind& wind) {
     state_->blowing = wind;
+}
+
+std::span<const PlacedSource> Scene::extractedSources() const noexcept {
+    return state_->sources;
 }
 
 const std::optional<Clouds>& Scene::extractedClouds() const noexcept {

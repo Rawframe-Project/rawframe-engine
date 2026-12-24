@@ -203,6 +203,7 @@ public:
                                   .fog = game->fog,
                                   .wind = game->wind,
                                   .mirror = game->mirror,
+                                  .windSources = std::move(game->windSources),
                                   .points = std::move(game->points),
                                   .spots = std::move(game->spots),
                                   .probes = std::move(game->probes),
@@ -640,7 +641,9 @@ private:
         scene_->extract(*kView.world, posesOf(*kView.world), &hands);
         // The gusts are carried by the World's own time, once for all its
         // views.
-        wind_ = carried_.at(scene_->extractedWind(), shown_, preview_ != nullptr && preview_->edited());
+        const bool kEdited = preview_ != nullptr && preview_->edited();
+        wind_ = carried_.at(scene_->extractedWind(), shown_, kEdited);
+        wind_.moved = moved_.at(scene_->extractedSources(), shown_, kEdited);
         scene_->blow(wind_);
         cloudsWent_ = carriedClouds_.at(scene_->extractedClouds(), shown_, preview_ != nullptr && preview_->edited());
         scene_->carryClouds(cloudsWent_);
@@ -1094,6 +1097,7 @@ private:
     bool stands_ = true;
     /// The wind this client draws in, and how it came to it.
     CarriedWind carried_;
+    MovedAir moved_;
     SceneWind wind_;
     /// How far its clouds were carried, in meters.
     CarriedClouds carriedClouds_;

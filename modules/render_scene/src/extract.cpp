@@ -1,6 +1,7 @@
 #include "camera.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/layer.h"
 #include "scene_state.h"
 
@@ -258,6 +259,30 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
     kFirstOf(state.clouds, state.cloudsNow);
     kFirstOf(state.fog, state.fogNow);
     kFirstOf(state.wind, state.windNow);
+    state.sources.clear();
+    for (world::ColumnQuery& query : state.sourceQueries) {
+        query.forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+            for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                const world::EntityHandle kEntity = chunk.entities[row];
+                const auto* const kPose =
+                    state.pose ? static_cast<const physics3d::Pose3D*>(world.getErased(kEntity, *state.pose)) : nullptr;
+                if (kPose == nullptr) {
+                    continue;
+                }
+                PlacedSource source{.entity = (std::uint64_t{kEntity.generation} << 32U) | kEntity.slot,
+                                    .position = {kPose->x, kPose->y, kPose->z},
+                                    .rotation = {kPose->qx, kPose->qy, kPose->qz, kPose->qw}};
+                std::memcpy(&source.source, chunk.columns[0] + (row * sizeof(WindSource)), sizeof(WindSource));
+                if (state.jumps) {
+                    if (const auto* const kJumps =
+                            static_cast<const world::Jumps*>(world.getErased(kEntity, *state.jumps))) {
+                        source.jumps = kJumps->count;
+                    }
+                }
+                state.sources.push_back(source);
+            }
+        });
+    }
     state.punctual.clear();
     for (auto& [query, spot] : state.lightQueries) {
         const bool kSpot = spot;
