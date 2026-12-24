@@ -293,6 +293,8 @@ const std::array<composition::RegistrarEntry, 1> kShowing = {composition::Regist
 
 /// Where the pointer was first seen, and then each press.
 std::vector<std::array<float, 2>> pressedAt;
+/// How often the game below ran.
+int iterationsRun = 0;
 
 /// A game covered for its first iterations.
 class Covering final : public composition::Participant {
@@ -310,7 +312,7 @@ public:
         pointing_->onPress({});
     }
     void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
-        covering_->tell(++iterations_ < 6);
+        covering_->tell(++iterationsRun < 6);
         if (const auto kAt = pointing_->pointer(); kAt.has_value() && pressedAt.empty()) {
             pressedAt.push_back(*kAt);
         }
@@ -319,7 +321,6 @@ public:
 private:
     view::Covering* covering_ = nullptr;
     view::UiPointing* pointing_ = nullptr;
-    int iterations_ = 0;
 };
 
 result::Result<composition::ParticipantOwner> makeCovering(composition::ParticipantContext&) noexcept {
@@ -343,10 +344,11 @@ const std::array<composition::RegistrarEntry, 1> kCovering = {composition::Regis
     "window_host_test", &registerCovering, composition::scopeBit(composition::LifetimeScope::Runtime)}};
 
 /// The window host, its platform reporting a press and the pointer moved while
-/// the game is covered, and another press long after.
+/// the game is covered, and another press once it no longer is.
 struct Covered final : window::Program {
     window_host::WindowHost& host;
     int frames = 0;
+    bool pressedAgain = false;
 
     explicit Covered(window_host::WindowHost& player) : host(player) {
     }
@@ -357,14 +359,16 @@ struct Covered final : window::Program {
     window::FrameOutcome frame(window::Windows& windows) override {
         ++frames;
         window::Event event{.window = host.window()};
-        event.kind = frames == 3 || frames == 12 ? window::EventKind::ButtonDown
-                     : frames == 4               ? window::EventKind::CursorMoved
-                                                 : window::EventKind::None;
-        event.pointer = {.position = frames == 12  ? window::Position{.x = 60, .y = 70}
-                                     : frames == 4 ? window::Position{.x = 30, .y = 40}
-                                                   : window::Position{.x = 10, .y = 10},
-                         .buttons = 1,
-                         .button = window::MouseButton::Left};
+        event.pointer = {.position = {.x = 10, .y = 10}, .buttons = 1, .button = window::MouseButton::Left};
+        if (frames == 3) {
+            event.kind = window::EventKind::ButtonDown;
+        } else if (frames == 4) {
+            event.kind = window::EventKind::CursorMoved;
+            event.pointer.position = {.x = 30, .y = 40};
+        } else if (iterationsRun >= 9 && !std::exchange(pressedAgain, true)) {
+            event.kind = window::EventKind::ButtonDown;
+            event.pointer.position = {.x = 60, .y = 70};
+        }
         if (event.kind != window::EventKind::None && host.window().valid()) {
             RAWFRAME_EXPECT(window::testing::post(windows, event).has_value());
         }
@@ -558,6 +562,7 @@ RAWFRAME_TEST(a_press_while_the_game_is_covered_reaches_nobody) {
         return;
     }
     pressedAt.clear();
+    iterationsRun = 0;
     window_host::WindowHost player{host::HostRequest{
         .role = composition::TargetRole::Client, .registrars = kCovering, .configuration = &*configuration}};
     Covered covered{player};
