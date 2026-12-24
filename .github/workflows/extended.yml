@@ -168,6 +168,17 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           "$tools/sdkmanager" --install emulator "system-images;android-35;google_apis;x86_64" >/dev/null
           echo no | "$tools/avdmanager" create avd -n rawframe35 -k "system-images;android-35;google_apis;x86_64" -d pixel_5 >/dev/null
+          # The emulator draws with a SwiftShader of its own, so it is held to
+          # one version (37.3.10): sdkmanager only ever gives the newest, which
+          # avdmanager asks for above. The next one's archive is named in
+          # https://dl.google.com/android/repository/repository2-3.xml, with its
+          # SHA-1; the digest here is the SHA-256 of what was fetched and had it.
+          curl -sSfL -o "$RUNNER_TEMP/emulator.zip" https://dl.google.com/android/repository/emulator-linux_x64-16970787.zip
+          echo "a4405349d8a9c52136ab7861e5331dc40e85574bd91cb8889a298a2ff4c52e26  $RUNNER_TEMP/emulator.zip" | sha256sum -c -
+          rm -rf "$ANDROID_HOME/emulator"
+          unzip -q "$RUNNER_TEMP/emulator.zip" -d "$ANDROID_HOME"
+          rm "$RUNNER_TEMP/emulator.zip"
+          grep Pkg.Revision "$ANDROID_HOME/emulator/source.properties"
           nohup "$ANDROID_HOME/emulator/emulator" -avd rawframe35 -no-window -no-audio -no-boot-anim \
             -no-snapshot -gpu swiftshader_indirect -port 5554 >"$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!

@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -1163,6 +1164,12 @@ RAWFRAME_TEST(ALineIsDrawnInItsOwnColor) {
 RAWFRAME_TEST(LightAddedPastWhatTheTargetHoldsIsWhite) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
+        return;
+    }
+    // SwiftShader writes a sum past what a half holds as not a number, where a
+    // card writes infinity: what was added is lost before a shader reads it.
+    if (kDevice->adapter()->name.find("SwiftShader") != std::string::npos) {
+        std::puts("skip: SwiftShader blends no light past what the target holds");
         return;
     }
     auto framer = render::Framer::create(*kDevice);
