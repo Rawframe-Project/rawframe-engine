@@ -39,9 +39,6 @@ fn lengthSquared(v: vec4) -> f32 no.alloc no.host deterministic {
     return dot(v, v)
 }
 
-// The square root is the host's, declared by `std.math` and provided by
-// whatever the program runs against.
-//
 // Divided by its largest component first, the way `direction` is and for the
 // same reason: the square of a vector runs off the end of an `f32` long before
 // the vector does. The length of (1e20, 1e20) is 1.41e20, which this width
@@ -52,7 +49,7 @@ fn lengthSquared(v: vec4) -> f32 no.alloc no.host deterministic {
 // A largest component that is not a number is the answer itself: the length of
 // a vector with an infinite component is infinite, and dividing by it would
 // make that nothing rather than everything.
-fn length(v: vec2) -> f32 no.alloc deterministic {
+fn length(v: vec2) -> f32 no.alloc no.host deterministic {
     let most = math.max(math.abs(v.x), math.abs(v.y))
     if most == 0.0 || !math.isNumber(most) {
         return most
@@ -60,7 +57,7 @@ fn length(v: vec2) -> f32 no.alloc deterministic {
     return most * math.sqrt(lengthSquared(v / most))
 }
 
-fn length(v: vec3) -> f32 no.alloc deterministic {
+fn length(v: vec3) -> f32 no.alloc no.host deterministic {
     let most = math.max(math.max(math.abs(v.x), math.abs(v.y)), math.abs(v.z))
     if most == 0.0 || !math.isNumber(most) {
         return most
@@ -68,7 +65,7 @@ fn length(v: vec3) -> f32 no.alloc deterministic {
     return most * math.sqrt(lengthSquared(v / most))
 }
 
-fn length(v: vec4) -> f32 no.alloc deterministic {
+fn length(v: vec4) -> f32 no.alloc no.host deterministic {
     let most = math.max(
         math.max(math.abs(v.x), math.abs(v.y)),
         math.max(math.abs(v.z), math.abs(v.w))
@@ -95,15 +92,15 @@ fn distanceSquared(a: vec4, b: vec4) -> f32 no.alloc no.host deterministic {
     return lengthSquared(a - b)
 }
 
-fn distance(a: vec2, b: vec2) -> f32 no.alloc deterministic {
+fn distance(a: vec2, b: vec2) -> f32 no.alloc no.host deterministic {
     return length(a - b)
 }
 
-fn distance(a: vec3, b: vec3) -> f32 no.alloc deterministic {
+fn distance(a: vec3, b: vec3) -> f32 no.alloc no.host deterministic {
     return length(a - b)
 }
 
-fn distance(a: vec4, b: vec4) -> f32 no.alloc deterministic {
+fn distance(a: vec4, b: vec4) -> f32 no.alloc no.host deterministic {
     return length(a - b)
 }
 
@@ -118,7 +115,7 @@ fn distance(a: vec4, b: vec4) -> f32 no.alloc deterministic {
 // back a thousandth short of a length of one. Dividing first puts every
 // component between -1 and 1 with one of them at 1, so what is squared is
 // between 1 and 3 whatever it was handed.
-fn direction(v: vec2) -> vec2? no.alloc deterministic {
+fn direction(v: vec2) -> vec2? no.alloc no.host deterministic {
     let most = math.max(math.abs(v.x), math.abs(v.y))
     if most == 0.0 {
         return none
@@ -136,7 +133,7 @@ fn direction(v: vec2) -> vec2? no.alloc deterministic {
     return even * (1.0 / size)
 }
 
-fn direction(v: vec3) -> vec3? no.alloc deterministic {
+fn direction(v: vec3) -> vec3? no.alloc no.host deterministic {
     let most = math.max(math.max(math.abs(v.x), math.abs(v.y)), math.abs(v.z))
     if most == 0.0 {
         return none
@@ -149,7 +146,7 @@ fn direction(v: vec3) -> vec3? no.alloc deterministic {
     return even * (1.0 / size)
 }
 
-fn direction(v: vec4) -> vec4? no.alloc deterministic {
+fn direction(v: vec4) -> vec4? no.alloc no.host deterministic {
     let most = math.max(
         math.max(math.abs(v.x), math.abs(v.y)),
         math.max(math.abs(v.z), math.abs(v.w))

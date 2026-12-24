@@ -920,6 +920,11 @@ bool kest_is_unsigned(const KestType *type) {
     return type != NULL && type->tag == KEST_T_INT && !type->is_signed;
 }
 
+bool kest_is_numeric(const KestType *type) {
+    return type != NULL &&
+           (type->tag == KEST_T_INT || type->tag == KEST_T_FLOAT);
+}
+
 bool kest_is_float(const KestType *type) {
     return type != NULL && type->tag == KEST_T_FLOAT;
 }
@@ -943,6 +948,35 @@ static const char *overflowed(const KestType *type) {
                   : type->width == 32 ? 2u
                                       : 3u;
     return SAID[(type->is_signed ? 0u : 4u) + at];
+}
+
+static size_t folded_text_length(KestProgram *program, const KestExpr *expr,
+                                 const char *bytes, uint32_t depth);
+
+int64_t kest_text_order(const char *left, int64_t left_length,
+                        const char *right, int64_t right_length,
+                        int64_t *read) {
+    if (left_length < 0) {
+        left_length = 0;
+    }
+    if (right_length < 0) {
+        right_length = 0;
+    }
+    int64_t shorter = left_length < right_length ? left_length : right_length;
+    int64_t far = 0;
+    while (far < shorter && left[far] == right[far]) {
+        far++;
+    }
+    if (read != NULL) {
+        *read = far;
+    }
+    if (far == left_length || far == right_length) {
+        // One ran out before they differed, so the shorter one comes first,
+        // and two that ran out together are one piece of text.
+        return left_length - right_length;
+    }
+    return (int64_t)(unsigned char)left[far] -
+           (int64_t)(unsigned char)right[far];
 }
 
 // What a constant is, worked out where it is written rather than where it is
@@ -980,10 +1014,8 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
         return true;
     }
     case KEST_EXPR_FLOAT:
-        out->real = kest_literal_real(program->source, expr->span);
-        if (kest_is_narrow(type)) {
-            out->real = (float)out->real;
-        }
+        out->real = kest_literal_real(program->source, expr->span,
+                                      kest_is_narrow(type));
         return true;
     case KEST_EXPR_STRING: {
         KestSpan content = {expr->span.offset + 1, expr->span.length - 2};
@@ -1001,22 +1033,22 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
         program->fold_never = true;
         return false;
     case KEST_EXPR_NAME: {
-        // A name the body declared is the body's before it is a constant's,
+        // A name the body declared is the body's whatever constant shares it,
         // and worth something only where the body holds its value.
-        if (program->held_name != NULL) {
+        if (expr->name.of_body) {
             const KestValue *value = NULL;
             uint32_t slots = 0;
-            if (program->held_name(program->held_context,
+            if (program->held_name != NULL &&
+                program->held_name(program->held_context,
                                    kest_span_text(program->source, expr->span),
-                                   expr->span.length, &value, &slots)) {
-                if (value != NULL && slots == 1) {
-                    *out = value[0];
-                    return true;
-                }
-                *why = "a name the body keeps is not worked out where it is "
-                       "written";
-                return false;
+                                   expr->span.length, &value, &slots) &&
+                value != NULL && slots == 1) {
+                *out = value[0];
+                return true;
             }
+            *why = "a name the body keeps is not worked out where it is "
+                   "written";
+            return false;
         }
         // A constant made of itself has no value to work out, which the depth
         // catches; this is only for a name that is not a constant at all.
@@ -1167,6 +1199,10 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
             : (from != NULL && from->tag == KEST_T_INT && !from->is_signed)
                 ? (double)(uint64_t)held.integer
                 : (double)held.integer;
+        if (from != NULL && from->tag == KEST_T_INT && to->width == 32) {
+            out->real = kest_whole_to_f32(kest_scalar_of(from), held.integer);
+            return true;
+        }
         // A slot holds a double either way, so widening is nothing and
         // narrowing is a rounding.
         out->real = to->width == 32 ? (double)(float)as_real : as_real;
@@ -1178,9 +1214,12 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
     // one -- the spans are into it, and read here they name bytes nobody
     // wrote.
     case KEST_EXPR_FIELD: {
-        KestSymbol *elsewhere = kest_lookup_global(
-            program, kest_span_text(program->source, expr->span),
-            expr->span.length);
+        KestSymbol *elsewhere =
+            kest_begins_in_body(expr)
+                ? NULL
+                : kest_lookup_global(
+                      program, kest_span_text(program->source, expr->span),
+                      expr->span.length);
         if (elsewhere == NULL || !elsewhere->is_const) {
             *why = "a constant is a name for a value, and this is a field of "
                    "something";
@@ -1221,7 +1260,9 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
             out->integer = !held.integer;
             return true;
         case KEST_TOK_TILDE:
-            out->integer = ~held.integer;
+            // Every bit of its own width: `~u8(5)` is 250 and not the slot's
+            // -6.
+            out->integer = kest_narrow_to(kest_scalar_of(type), ~held.integer);
             return true;
         default:
             return false;
@@ -1240,6 +1281,9 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
         // numbers gives a truth.
         const KestType *side = expr->binary.left->type;
         bool numbers = side != NULL && side->tag == KEST_T_FLOAT;
+        // And so does whether the numbers have a sign: the order of two `u64`
+        // is a truth, and a truth says nothing of it.
+        unsigned_ = side != NULL && kest_is_unsigned(side);
         if (numbers) {
             double a = left.real;
             double b = right.real;
@@ -1294,8 +1338,17 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
             return true;
         }
         if (side != NULL && side->tag == KEST_T_TEXT) {
-            // Text compares and does not add: there is no `+` on text.
-            int order = strcmp(left.text, right.text);
+            // Text compares and does not add: there is no `+` on text. A
+            // nought is a byte it may hold, so its length is asked for.
+            int64_t read = 0;
+            int64_t order =
+                kest_text_order(left.text,
+                                (int64_t)folded_text_length(
+                                    program, expr->binary.left, left.text, 0),
+                                right.text,
+                                (int64_t)folded_text_length(
+                                    program, expr->binary.right, right.text, 0),
+                                &read);
             switch (expr->binary.op) {
             case KEST_TOK_EQEQ:
                 out->integer = order == 0;
@@ -1490,6 +1543,13 @@ static bool builds_rather_than_calls(const KestExpr *expr) {
            (callee->type == NULL || callee->type->tag != KEST_T_FN);
 }
 
+// Whether `x.y` is a case under its enum rather than a field, of whatever name,
+// in a value: a case stands after the enum itself.
+static bool names_a_case(const KestExpr *expr) {
+    return expr->kind == KEST_EXPR_FIELD && expr->field.object->type != NULL &&
+           expr->field.object->type->tag == KEST_T_ENUM;
+}
+
 // How many bytes a piece of text worked out where it was written is. Measuring
 // it would stop at a nought, and a nought is a byte text may hold,
 // so this reads it from the source the value came from instead: a written
@@ -1516,6 +1576,23 @@ static size_t folded_text_length(KestProgram *program, const KestExpr *expr,
             }
             break;
         }
+        case KEST_EXPR_FIELD: {
+            // Another module's, whose spans are into its own file.
+            const KestSymbol *elsewhere = kest_lookup_global(
+                program, kest_span_text(program->source, expr->span),
+                expr->span.length);
+            if (elsewhere == NULL || !elsewhere->is_const) {
+                break;
+            }
+            const KestSource *reading = program->source;
+            if (elsewhere->source != NULL) {
+                program->source = elsewhere->source;
+            }
+            size_t length =
+                folded_text_length(program, elsewhere->value, bytes, depth + 1);
+            program->source = reading;
+            return length;
+        }
         default:
             break;
         }
@@ -1533,12 +1610,7 @@ static uint32_t fold_slots(KestProgram *program, const KestExpr *expr,
 
     if (expr->kind == KEST_EXPR_NAME && type != NULL &&
         (type->tag == KEST_T_STRUCT || type->tag == KEST_T_FIXED)) {
-        const KestValue *value = NULL;
-        uint32_t slots = 0;
-        if (program->held_name != NULL &&
-            program->held_name(program->held_context,
-                               kest_span_text(program->source, expr->span),
-                               expr->span.length, &value, &slots)) {
+        if (expr->name.of_body) {
             return 0;
         }
         const KestExpr *written = constant_written(
@@ -1572,8 +1644,8 @@ static uint32_t fold_slots(KestProgram *program, const KestExpr *expr,
     // slot is nought, because a value with a hole in it is bytes nobody wrote
     // and two of them built the same way would not compare alike.
     if (type != NULL && type->tag == KEST_T_ENUM &&
-        (expr->kind == KEST_EXPR_FIELD || expr->kind == KEST_EXPR_CALL) &&
-        builds_rather_than_calls(expr)) {
+        (expr->kind == KEST_EXPR_CALL ? builds_rather_than_calls(expr)
+                                      : names_a_case(expr))) {
         const KestExpr *named =
             expr->kind == KEST_EXPR_CALL ? expr->call.callee : expr;
         if (named == NULL || named->kind != KEST_EXPR_FIELD ||
@@ -2228,6 +2300,51 @@ static uint64_t spread_of(const KestType *type) {
 static bool settle_later(KestProgram *program, KestType *type);
 static void settle_made(KestProgram *program);
 
+// `type` where a value of it is held, taken or carried. A type name may stand
+// for what a function that gives nothing back gives, and there is no value of
+// that, so what would hold one is refused at `where` and holds what is wrong.
+static KestType *as_value(KestProgram *program, KestType *type,
+                          const KestSource *where, KestSpan span,
+                          const char *what) {
+    if (type == NULL || type->tag != KEST_T_VOID) {
+        return type;
+    }
+    const KestSource *was = program->diags->source;
+    kest_diags_in(program->diags, where);
+    kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0356", span,
+                   "%s, and what gives nothing back is no value", what);
+    kest_diags_in(program->diags, was);
+    return kest_error_type(program);
+}
+
+// `type` as what another type is made of. Every walk of a type goes down that
+// with the machine's own stack, and a type nobody writes, `let b = [a]` over
+// and over, is as deep as that was said often.
+static KestType *as_part(KestProgram *program, KestType *type,
+                         const KestSource *where, KestSpan span) {
+    if (kest_type_depth(type) < KEST_MOST_TYPES) {
+        return type;
+    }
+    const KestSource *was = program->diags->source;
+    kest_diags_in(program->diags, where);
+    kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0215", span,
+                   "types nest more than %u deep", KEST_MOST_TYPES);
+    kest_diags_suggest(program->diags,
+                       "give a piece of it a name: a `struct` holds it "
+                       "and is one type");
+    kest_diags_in(program->diags, was);
+    return kest_error_type(program);
+}
+
+// What a function takes, which is a value and part of its type.
+static KestType *as_taken(KestProgram *program, KestType *type,
+                          const KestSource *where, KestSpan span) {
+    return as_part(
+        program,
+        as_value(program, type, where, span, "a function takes values"), where,
+        span);
+}
+
 // Made where it was written, which is where one that is too big is refused.
 static KestType *compose_at(KestProgram *program, KestTypeTag tag,
                             KestType *element, uint32_t count,
@@ -2239,6 +2356,15 @@ static KestType *compose_at(KestProgram *program, KestTypeTag tag,
     // a different question.
     if (!composed_room(program)) {
         return NULL;
+    }
+    element = as_value(program, element, where, span,
+                       tag == KEST_T_ARRAY      ? "an array holds values"
+                       : tag == KEST_T_FIXED    ? "a `[T; N]` holds values"
+                       : tag == KEST_T_OPTIONAL ? "a `T?` holds a value"
+                       : tag == KEST_T_STORE    ? "a store holds values"
+                                                : "a `ref` is to a value");
+    if (as_part(program, element, where, span) != element) {
+        return kest_error_type(program);
     }
     uint32_t slot = composed_slot(program, tag, element, count);
     if (program->composed_by_shape[slot] != 0) {
@@ -2282,12 +2408,6 @@ static KestType *compose_at(KestProgram *program, KestTypeTag tag,
         type->byte_align = 8;
     }
     return type;
-}
-
-static KestType *compose(KestProgram *program, KestTypeTag tag,
-                         KestType *element, uint32_t count) {
-    KestSpan nowhere = {0, 0};
-    return compose_at(program, tag, element, count, NULL, nowhere);
 }
 
 // Which of the two kinds of name a global is. `is_const` does not say: a
@@ -2582,8 +2702,9 @@ static KestType *resolve_named(KestProgram *program, const KestTypeRef *ref) {
     return kest_error_type(program);
 }
 
-KestType *kest_array_of(KestProgram *program, KestType *element) {
-    return compose(program, KEST_T_ARRAY, element, 0);
+KestType *kest_array_of(KestProgram *program, KestType *element,
+                        const KestSource *where, KestSpan span) {
+    return compose_at(program, KEST_T_ARRAY, element, 0, where, span);
 }
 
 KestType *kest_optional_of(KestProgram *program, KestType *element,
@@ -2591,8 +2712,9 @@ KestType *kest_optional_of(KestProgram *program, KestType *element,
     return compose_at(program, KEST_T_OPTIONAL, element, 0, where, span);
 }
 
-KestType *kest_ref_of(KestProgram *program, KestType *element) {
-    return compose(program, KEST_T_REF, element, 0);
+KestType *kest_ref_of(KestProgram *program, KestType *element,
+                      const KestSource *where, KestSpan span) {
+    return compose_at(program, KEST_T_REF, element, 0, where, span);
 }
 
 // That many of something, laid out where it stands. Unlike an array it is a
@@ -2657,22 +2779,22 @@ uint32_t kest_type_depth(KestType *type) {
     }
     uint32_t deepest = 0;
     KestType *under[2] = {type->element, type->result};
-    for (uint32_t i = 0; i < 2 && deepest <= KEST_MOST_TYPE_DEPTH; i++) {
+    for (uint32_t i = 0; i < 2 && deepest <= KEST_MOST_TYPES; i++) {
         uint32_t depth = kest_type_depth(under[i]);
         deepest = depth > deepest ? depth : deepest;
     }
-    for (uint32_t i = 0;
-         i < type->param_count && deepest <= KEST_MOST_TYPE_DEPTH; i++) {
+    for (uint32_t i = 0; i < type->param_count && deepest <= KEST_MOST_TYPES;
+         i++) {
         uint32_t depth = kest_type_depth(type->params[i]);
         deepest = depth > deepest ? depth : deepest;
     }
-    for (uint32_t i = 0;
-         i < type->type_arg_count && deepest <= KEST_MOST_TYPE_DEPTH; i++) {
+    for (uint32_t i = 0; i < type->type_arg_count && deepest <= KEST_MOST_TYPES;
+         i++) {
         uint32_t depth = kest_type_depth(type->type_args[i]);
         deepest = depth > deepest ? depth : deepest;
     }
-    if (deepest > KEST_MOST_TYPE_DEPTH) {
-        deepest = KEST_MOST_TYPE_DEPTH;
+    if (deepest > KEST_MOST_TYPES) {
+        deepest = KEST_MOST_TYPES;
     }
     type->depth = (uint8_t)(deepest + 1);
     return type->depth;
@@ -2936,16 +3058,22 @@ static bool filled(KestProgram *program, KestType *made) {
         // What each case carries, with the names it was written with standing
         // for what this copy was asked for. A case's name and how many things
         // it carries are the shape's; what they are is this copy's. The walk
-        // that refuses two cases of one name ran when the shape was resolved,
-        // so it is not run again here.
+        // that refuses two cases of one name ran when the shape was resolved
+        // and left the second out, so the declaration's cases are read past
+        // what the shape does not have.
         uint32_t how_many = decl->choice.case_count;
         KestVariantType *cases = KEST_ARENA_ARRAY(
             program->arena, KestVariantType, how_many == 0 ? 1 : how_many);
         if (cases == NULL) {
             return false;
         }
-        for (uint32_t c = 0; c < how_many && c < shape->case_count; c++) {
-            const KestVariant *written_case = decl->choice.cases[c];
+        uint32_t at = 0;
+        for (uint32_t c = 0; c < shape->case_count; c++, at++) {
+            while (decl->choice.cases[at]->name.offset !=
+                   shape->cases[c].span.offset) {
+                at++;
+            }
+            const KestVariant *written_case = decl->choice.cases[at];
             uint32_t held = shape->cases[c].payload_count;
             cases[c].name = shape->cases[c].name;
             cases[c].span = shape->cases[c].span;
@@ -2962,8 +3090,11 @@ static bool filled(KestProgram *program, KestType *made) {
                 return false;
             }
             for (uint32_t p = 0; p < held; p++) {
-                cases[c].payload[p] =
-                    kest_resolve_type_ref(program, written_case->payload[p]);
+                cases[c].payload[p] = as_value(
+                    program,
+                    kest_resolve_type_ref(program, written_case->payload[p]),
+                    program->source, written_case->payload[p]->span,
+                    "a case carries values");
             }
         }
         made->cases = cases;
@@ -2975,16 +3106,22 @@ static bool filled(KestProgram *program, KestType *made) {
         if (members == NULL) {
             return false;
         }
-        for (uint32_t f = 0; f < fields; f++) {
-            members[f].name =
-                span_string(program, decl->record.fields[f]->name);
-            members[f].span = decl->record.fields[f]->name;
-            members[f].own = decl->record.fields[f]->own.length != 0;
-            members[f].type =
-                kest_resolve_type_ref(program, decl->record.fields[f]->type);
+        uint32_t at = 0;
+        for (uint32_t f = 0; f < shape->member_count; f++, at++) {
+            while (decl->record.fields[at]->name.offset !=
+                   shape->members[f].span.offset) {
+                at++;
+            }
+            members[f].name = shape->members[f].name;
+            members[f].span = shape->members[f].span;
+            members[f].own = shape->members[f].own;
+            const KestTypeRef *written = decl->record.fields[at]->type;
+            members[f].type = as_value(
+                program, kest_resolve_type_ref(program, written),
+                program->source, written->span, "a field holds a value");
         }
         made->members = members;
-        made->member_count = fields;
+        made->member_count = shape->member_count;
     }
 
     kest_bind_types(program, was_names, was_types, was_count);
@@ -2995,26 +3132,44 @@ static bool filled(KestProgram *program, KestType *made) {
     return true;
 }
 
-// The same, and its size once everything it holds has one. While the program is
-// read the shape may have no cases yet, so a copy made then is filled in after:
-// see `settle_read`. Whatever is wrong
-// with it is said while it is made and at no other time, so one that is made
-// while nothing is said is marked for it: see `kest_say_unsaid`.
+// The same for every copy made since the first of them was asked for, in the
+// order they were: what one holds is filled in after it and not inside it, so a
+// row of copies that each hold the next takes no more stack than one.
+static bool fill_made(KestProgram *program) {
+    const KestSource *was = program->diags->source;
+    bool ok = true;
+    for (uint32_t i = 0; ok && i < program->unsettled_count; i++) {
+        KestType *made = program->unsettled[i];
+        if (made->shape != NULL) {
+            kest_diags_in(program->diags, made->declared_in);
+            ok = filled(program, made);
+        }
+    }
+    kest_diags_in(program->diags, was);
+    return ok;
+}
+
+// And their sizes, once everything they hold has one. While the program is read
+// the shape may have no cases yet, so a copy made then is filled in after: see
+// `settle_read`. Whatever is wrong with it is said while it is made and at no
+// other time, so one that is made while nothing is said is marked for it: see
+// `kest_say_unsaid`.
 static bool fill_copy(KestProgram *program, KestType *made) {
-    if (program->reading) {
+    if (!program->reading) {
+        program->unsaid -= made->unsaid ? 1 : 0;
+        made->unsaid = false;
+        made->refused = false;
+        program->spread -= made->spread;
+        made->spread = 0;
+        made->slots = 0;
+    }
+    if (program->reading || program->filling) {
         return settle_later(program, made);
     }
-    if (program->filling++ == 0) {
-        program->heard = program->diags->unheard;
-    }
-    program->unsaid -= made->unsaid ? 1 : 0;
-    made->unsaid = false;
-    made->refused = false;
-    program->spread -= made->spread;
-    made->spread = 0;
-    made->slots = 0;
-    bool ok = filled(program, made) && settle_later(program, made);
-    program->filling--;
+    program->filling = true;
+    program->heard = program->diags->unheard;
+    bool ok = settle_later(program, made) && fill_made(program);
+    program->filling = false;
     settle_made(program);
     return ok;
 }
@@ -3060,11 +3215,15 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
             return kest_error_type(program);
         }
         for (uint32_t i = 0; i < count; i++) {
-            params[i] = kest_resolve_type_ref(program, ref->args[i]);
+            params[i] =
+                as_taken(program, kest_resolve_type_ref(program, ref->args[i]),
+                         program->source, ref->args[i]->span);
         }
-        KestType *result = ref->element == NULL
-                               ? kest_lookup_type(program, "void", 4)
-                               : kest_resolve_type_ref(program, ref->element);
+        KestType *result =
+            ref->element == NULL
+                ? kest_lookup_type(program, "void", 4)
+                : as_part(program, kest_resolve_type_ref(program, ref->element),
+                          program->source, ref->element->span);
         // A block is code written where a function is called, handed to that
         // function, and nothing that can be kept: not a field, not a local,
         // not an answer, not held inside anything, and nothing a host takes.
@@ -3148,14 +3307,16 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
                              ref->arg_count, NULL, "`T`");
             return kest_error_type(program);
         }
-        return compose(program, is_ref ? KEST_T_REF : KEST_T_STORE,
-                       kest_resolve_type_ref(program, ref->args[0]), 0);
+        return compose_at(program, is_ref ? KEST_T_REF : KEST_T_STORE,
+                          kest_resolve_type_ref(program, ref->args[0]), 0,
+                          program->source, ref->span);
     }
 
     case KEST_TYPE_ARRAY: {
         KestType *element = kest_resolve_type_ref(program, ref->element);
         if (ref->count.length == 0) {
-            return compose(program, KEST_T_ARRAY, element, 0);
+            return compose_at(program, KEST_T_ARRAY, element, 0,
+                              program->source, ref->span);
         }
         // A number, or the name of a constant that is one. A name that could
         // be a size that changes would be wrong here, but a constant is
@@ -3329,21 +3490,67 @@ static uint64_t mark_text(uint64_t mark, const char *text) {
 // met before. Neither is a tag, so neither runs on into the fold of a type.
 enum { MARK_NONE = 0xF0, MARK_MET = 0xF1 };
 
+// One type folded, down what it is made of. A declared one is folded as its
+// place among those met, and what it holds after: see `kest_type_mark`.
+static bool mark_made(uint64_t *mark, const KestType *type, KestTypeWalk *walk);
+
+// What a declared type is called and holds.
+static bool mark_declared(uint64_t *mark, const KestType *type,
+                          KestTypeWalk *walk) {
+    *mark = kest_mark_number(*mark, (uint64_t)type->tag, 1);
+    *mark = mark_text(*mark, type->name);
+    if (type->tag == KEST_T_STRUCT) {
+        *mark = kest_mark_number(*mark, type->member_count, 4);
+        for (uint32_t i = 0; i < type->member_count; i++) {
+            *mark = mark_text(*mark, type->members[i].name);
+            if (!mark_made(mark, type->members[i].type, walk)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // A set of bits keeps its bits as cases that carry nothing.
+    *mark = kest_mark_number(*mark, type->width, 1);
+    *mark = kest_mark_number(*mark, type->is_signed ? 1u : 0u, 1);
+    *mark = kest_mark_number(*mark, type->case_count, 4);
+    for (uint32_t c = 0; type->cases != NULL && c < type->case_count; c++) {
+        const KestVariantType *one = &type->cases[c];
+        *mark = mark_text(*mark, one->name);
+        *mark = kest_mark_number(*mark, one->payload_count, 4);
+        for (uint32_t p = 0; p < one->payload_count; p++) {
+            if (!mark_made(mark, one->payload[p], walk)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool kest_type_mark(uint64_t *mark, const KestType *type, KestTypeWalk *walk) {
+    if (!mark_made(mark, type, walk)) {
+        return false;
+    }
+    while (walk->folded < walk->count) {
+        if (!mark_declared(mark, walk->met[walk->folded++], walk)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool mark_made(uint64_t *mark, const KestType *type,
+                      KestTypeWalk *walk) {
     if (type == NULL) {
         *mark = kest_mark_number(*mark, MARK_NONE, 1);
         return true;
     }
     if (type->tag == KEST_T_STRUCT || type->tag == KEST_T_ENUM ||
         type->tag == KEST_T_FLAGS) {
-        for (size_t i = 0; i < walk->count; i++) {
-            if (walk->met[i] == type) {
-                *mark = kest_mark_number(*mark, MARK_MET, 1);
-                *mark = kest_mark_number(*mark, i, 8);
-                return true;
-            }
+        size_t at = 0;
+        while (at < walk->count && walk->met[at] != type) {
+            at++;
         }
-        if (walk->count == walk->room) {
+        if (at == walk->room) {
             size_t room = walk->room == 0 ? 16 : walk->room * 2;
             const KestType **grown =
                 realloc((void *)walk->met, room * sizeof(*grown));
@@ -3353,37 +3560,18 @@ bool kest_type_mark(uint64_t *mark, const KestType *type, KestTypeWalk *walk) {
             walk->met = grown;
             walk->room = room;
         }
-        walk->met[walk->count++] = type;
+        if (at == walk->count) {
+            walk->met[walk->count++] = type;
+        }
+        *mark = kest_mark_number(*mark, MARK_MET, 1);
+        *mark = kest_mark_number(*mark, at, 8);
+        return true;
     }
     *mark = kest_mark_number(*mark, (uint64_t)type->tag, 1);
     *mark = mark_text(*mark, type->name);
     *mark = kest_mark_number(*mark, type->width, 1);
     *mark = kest_mark_number(*mark, type->is_signed ? 1u : 0u, 1);
     switch (type->tag) {
-    case KEST_T_STRUCT:
-        *mark = kest_mark_number(*mark, type->member_count, 4);
-        for (uint32_t i = 0; i < type->member_count; i++) {
-            *mark = mark_text(*mark, type->members[i].name);
-            if (!kest_type_mark(mark, type->members[i].type, walk)) {
-                return false;
-            }
-        }
-        return true;
-    // A set of bits keeps its bits as cases that carry nothing.
-    case KEST_T_ENUM:
-    case KEST_T_FLAGS:
-        *mark = kest_mark_number(*mark, type->case_count, 4);
-        for (uint32_t c = 0; type->cases != NULL && c < type->case_count; c++) {
-            const KestVariantType *one = &type->cases[c];
-            *mark = mark_text(*mark, one->name);
-            *mark = kest_mark_number(*mark, one->payload_count, 4);
-            for (uint32_t p = 0; p < one->payload_count; p++) {
-                if (!kest_type_mark(mark, one->payload[p], walk)) {
-                    return false;
-                }
-            }
-        }
-        return true;
     case KEST_T_FN:
         *mark = kest_mark_number(
             *mark,
@@ -3392,22 +3580,26 @@ bool kest_type_mark(uint64_t *mark, const KestType *type, KestTypeWalk *walk) {
             1);
         *mark = kest_mark_number(*mark, type->param_count, 4);
         for (uint32_t i = 0; i < type->param_count; i++) {
-            if (!kest_type_mark(mark, type->params[i], walk)) {
+            if (!mark_made(mark, type->params[i], walk)) {
                 return false;
             }
         }
-        return kest_type_mark(mark, type->result, walk);
+        return mark_made(mark, type->result, walk);
     case KEST_T_FIXED:
         *mark = kest_mark_number(*mark, type->count, 4);
-        return kest_type_mark(mark, type->element, walk);
+        return mark_made(mark, type->element, walk);
     case KEST_T_ARRAY:
     case KEST_T_REF:
     case KEST_T_STORE:
     case KEST_T_OPTIONAL:
-        return kest_type_mark(mark, type->element, walk);
+        return mark_made(mark, type->element, walk);
     // Made of nothing else: a scalar is its name, its width and whether it is
     // signed, and text is its name. The last four are never a door's, and are
     // here so that a tag added to the language is one this has to answer.
+    // A declared type was answered above.
+    case KEST_T_STRUCT:
+    case KEST_T_ENUM:
+    case KEST_T_FLAGS:
     case KEST_T_INT:
     case KEST_T_FLOAT:
     case KEST_T_BOOL:
@@ -4557,6 +4749,47 @@ static bool measure_enum(KestProgram *program, KestType *type) {
     return true;
 }
 
+// How many values may stand one inside another by value. Whatever walks a
+// value walks what it holds with the machine's own stack.
+#define MOST_VALUES 128u
+
+static uint32_t deeper_of(uint32_t deep, const KestType *held) {
+    return held != NULL && held->deep >= deep ? held->deep + 1u : deep;
+}
+
+static uint32_t deep_of(const KestType *type) {
+    uint32_t deep = deeper_of(1, type->element);
+    for (uint32_t i = 0; i < type->member_count; i++) {
+        deep = deeper_of(deep, type->members[i].type);
+    }
+    for (uint32_t c = 0; c < type->case_count; c++) {
+        for (uint32_t p = 0; p < type->cases[c].payload_count; p++) {
+            deep = deeper_of(deep, type->cases[c].payload[p]);
+        }
+    }
+    return deep;
+}
+
+static void refuse_deep(KestProgram *program, KestType *type,
+                        const KestSource *where, KestSpan span) {
+    const char *what = type->name != NULL
+                           ? kest_type_name_read(program->arena, type)
+                           : kest_type_name(program->arena, type);
+    refuse_type(program, type);
+    if (program->said.deep) {
+        return;
+    }
+    program->said.deep = true;
+    const KestSource *was = program->diags->source;
+    kest_diags_in(program->diags, where);
+    kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0215", span,
+                   "values nest more than %u deep at `%s`", MOST_VALUES, what);
+    kest_diags_suggest(program->diags,
+                       "hold one of them as a `[T]` or a `ref<T>`, which is a "
+                       "handle and holds nothing itself");
+    kest_diags_in(program->diags, was);
+}
+
 // Gives a type its size, and first everything it holds. A type is given one
 // here and nowhere else, once, and never before all it holds is known: see
 // `settle_made`. Whether it could be, which it cannot while its own size is
@@ -4572,11 +4805,30 @@ static bool settle(KestProgram *program, KestType *type) {
     if (type->sizing) {
         return false;
     }
+    // Kept, since a run and an optional are declared nowhere once measured.
+    const KestSource *where = type->declared_in;
+    KestSpan span = type->span;
+    // As deep as this in what holds it is past the bound for the one at the
+    // top.
+    if (program->sizing == MOST_VALUES) {
+        refuse_deep(program, type, where, span);
+        return true;
+    }
     type->sizing = true;
+    program->sizing++;
     bool ok = run                        ? measure_run(program, type)
               : type->tag == KEST_T_ENUM ? measure_enum(program, type)
                                          : measure_struct(program, type);
+    program->sizing--;
     type->sizing = false;
+    if (ok && !type->refused) {
+        uint32_t deep = deep_of(type);
+        if (deep > MOST_VALUES) {
+            refuse_deep(program, type, where, span);
+        } else {
+            type->deep = (uint8_t)deep;
+        }
+    }
     return ok;
 }
 
@@ -4600,7 +4852,7 @@ static bool settle_later(KestProgram *program, KestType *type) {
 // yet, however deep in it that is. Where nothing is, a type has its size as it
 // is made.
 static void settle_made(KestProgram *program) {
-    if (program->reading || program->filling > 0) {
+    if (program->reading || program->filling) {
         return;
     }
     // The copies first, so that one that holds itself is refused before an
@@ -4629,14 +4881,8 @@ static void settle_made(KestProgram *program) {
 // Ends the reading of what the types of the program hold: fills in the copies
 // made meanwhile, and the ones those ask for, and gives everything its size.
 static bool settle_read(KestProgram *program) {
-    for (uint32_t i = 0; i < program->unsettled_count; i++) {
-        KestType *made = program->unsettled[i];
-        if (made->shape != NULL) {
-            kest_diags_in(program->diags, made->declared_in);
-            if (!filled(program, made)) {
-                return false;
-            }
-        }
+    if (!fill_made(program)) {
+        return false;
     }
     program->reading = false;
     // The ones with names first, so that what is refused is said of what is
@@ -4738,7 +4984,7 @@ void kest_types_hold_together(const KestProgram *program) {
     if (kest_arena_refused_anywhere(program->arena)) {
         return;
     }
-    assert(!program->reading && program->filling == 0 &&
+    assert(!program->reading && !program->filling &&
            program->unsettled_count == 0);
     for (uint32_t i = 0; i < program->type_count; i++) {
         assert(holds_its_parts(program->types[i]));
@@ -5138,7 +5384,8 @@ KestType *kest_substitute(KestProgram *program, KestType *type,
     case KEST_T_ARRAY:
         return kest_array_of(program,
                              kest_substitute(program, type->element, names,
-                                             bindings, count, where, span));
+                                             bindings, count, where, span),
+                             where, span);
     case KEST_T_OPTIONAL:
         return kest_optional_of(program,
                                 kest_substitute(program, type->element, names,
@@ -5154,12 +5401,13 @@ KestType *kest_substitute(KestProgram *program, KestType *type,
     case KEST_T_REF:
         return kest_ref_of(program,
                            kest_substitute(program, type->element, names,
-                                           bindings, count, where, span));
+                                           bindings, count, where, span),
+                           where, span);
     case KEST_T_STORE:
-        return compose(program, KEST_T_STORE,
-                       kest_substitute(program, type->element, names, bindings,
-                                       count, where, span),
-                       0);
+        return compose_at(program, KEST_T_STORE,
+                          kest_substitute(program, type->element, names,
+                                          bindings, count, where, span),
+                          0, where, span);
     case KEST_T_FN: {
         KestType *held[16];
         uint32_t used = type->param_count;
@@ -5170,13 +5418,18 @@ KestType *kest_substitute(KestProgram *program, KestType *type,
             return NULL;
         }
         for (uint32_t i = 0; i < used; i++) {
-            params[i] = kest_substitute(program, type->params[i], names,
-                                        bindings, count, where, span);
+            params[i] =
+                as_taken(program,
+                         kest_substitute(program, type->params[i], names,
+                                         bindings, count, where, span),
+                         where, span);
         }
         KestType *made =
             fn_of(program, params, used,
-                  kest_substitute(program, type->result, names, bindings, count,
-                                  where, span),
+                  as_part(program,
+                          kest_substitute(program, type->result, names,
+                                          bindings, count, where, span),
+                          where, span),
                   type->no_alloc, type->no_host, type->deterministic);
         if (made != NULL) {
             made->block = type->block;

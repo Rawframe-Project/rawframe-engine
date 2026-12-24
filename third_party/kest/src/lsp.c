@@ -9,6 +9,7 @@
 #include "loader.h"
 #include "mem.h"
 #include "project.h"
+#include "real.h"
 #include "fmt.h"
 #include "types.h"
 #include "wire.h"

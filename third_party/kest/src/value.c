@@ -1,61 +1,20 @@
 #include "value.h"
 
+#include "real.h"
+
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#endif
+
+#include <assert.h>
 #include <errno.h>
-#include <float.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-
-// The shortest spelling that reads back as the same number, so what is
-// printed is what is there. A float with nothing after the point still gets
-// one, because `3` and `3.0` are not the same value in this language.
-int kest_write_real(char *buffer, size_t size, double value, bool narrow) {
-    // Not a number has no sign worth printing: which one comes out of a
-    // divide is the machine's business and `-nan` says something about the
-    // bits rather than about the value. It is also the one answer here that
-    // cannot be read back, because there is no way to write it in the
-    // language; an infinity is the same and keeps its sign, which does mean
-    // something.
-    if (value != value) {
-        return snprintf(buffer, size, "nan");
-    }
-    // Every width from one up. The first that reads back is the shortest, and
-    // a ladder that steps from six to nine prints nine digits for a number
-    // that needed eight. Most numbers a program prints are short, so counting
-    // up is where the answer usually is as well.
-    int most = narrow ? 9 : 17;
-
-    // Shortest is counted in characters and not in digits, because `%g` moves
-    // to an exponent when the digits it is given run out: `123456792` reads
-    // back at nine and at eight it is `1.2345679e+08`, which is fewer digits
-    // and more to read. Once one is found without an exponent in it nothing
-    // wider can be shorter, so that is where this stops.
-    int chosen = most;
-    size_t shortest = 0;
-    for (int digits = 1; digits <= most; digits++) {
-        size_t wrote = kest_real_write(buffer, size, 'g', digits, value);
-        double back = kest_real_read(buffer, NULL);
-        if (narrow ? (float)back != (float)value : back != value) {
-            continue;
-        }
-        if (shortest == 0 || wrote < shortest) {
-            shortest = wrote;
-            chosen = digits;
-        }
-        if (strchr(buffer, 'e') == NULL) {
-            break;
-        }
-    }
-    // How long the text is as written into `buffer`, which is never more than
-    // fits in it, whatever `snprintf` says it would have needed.
-    size_t written = kest_real_write(buffer, size, 'g', chosen, value);
-    if (strpbrk(buffer, ".eni") == NULL) {
-        written = kest_put(buffer, size, written, ".0");
-    }
-    return (int)written;
-}
 
 int kest_write_whole(char *buffer, uint64_t bits, bool is_signed) {
     static const char PAIRS[] = "00010203040506070809"
@@ -353,7 +312,8 @@ uint32_t kest_module_copied(const KestModule *module, uint32_t *bodies,
         bool first = true;
         for (uint32_t j = 0; j < module->count; j++) {
             const KestChunk *other = module->functions[j];
-            if (one->source != other->source ||
+            if (one->of_known || other->of_known ||
+                one->source != other->source ||
                 one->declared.offset != other->declared.offset ||
                 !kest_word_same(one->wrote, other->wrote,
                                 strlen(other->wrote))) {
@@ -383,7 +343,8 @@ uint32_t kest_module_copies(const KestModule *module, const char *name,
     uint32_t count = 0;
     for (uint32_t i = 0; i < module->count; i++) {
         const char *candidate = module->functions[i]->name;
-        if (strncmp(candidate, name, length) != 0 || candidate[length] != '#') {
+        if (module->functions[i]->of_known ||
+            strncmp(candidate, name, length) != 0 || candidate[length] != '#') {
             continue;
         }
         if (count < room) {
@@ -919,6 +880,35 @@ static uint32_t words_of(uint8_t kind) {
     }
 }
 
+bool kest_word_or_i32(const KestLaid *layout) {
+    return layout->lone == KEST_LONE(KEST_L_I32) ||
+           kest_words_whole(layout) == 1;
+}
+
+bool kest_moves_whole(const KestLaid *layout) {
+    return kest_word_or_i32(layout) || kest_words_whole(layout) == 2 ||
+           (layout->words > 0 && !((const KestMoving *)layout->walk)->looks);
+}
+
+uint32_t kest_words_whole(const KestLaid *layout) {
+    if (layout->lone == 0) {
+        return 0;
+    }
+    switch (layout->lone - 1) {
+    case KEST_L_I64:
+    case KEST_L_U64:
+    case KEST_L_F64:
+    case KEST_L_WORD:
+    case KEST_L_FN:
+    case KEST_L_REF:
+        return 1;
+    case KEST_L_TEXT:
+        return 2;
+    default:
+        return 0;
+    }
+}
+
 // The steps from `first` up to `end` with every step that carries on the run
 // before it -- the same kind, the next slot and the next bytes -- folded into
 // that run. Every kind that is words copied as they are is one kind here, so
@@ -1139,6 +1129,27 @@ int32_t kest_module_laid_out(const KestModule *module, const KestType *type) {
     return -1;
 }
 
+// `KestLaid.runs` of these pieces, or nought.
+static uint32_t runs_of(const KestPiece *pieces, uint16_t count) {
+    uint32_t runs = 0;
+    uint32_t turn = 0;
+    for (uint16_t p = 0; p < count; p++) {
+        uint8_t kind = pieces[p].kind;
+        if (kind != KEST_L_F32 && kind != KEST_L_I32) {
+            return 0;
+        }
+        // The even turns are the `f32`, and a value may start with none.
+        if ((turn % 2 == 0) != (kind == KEST_L_F32)) {
+            turn++;
+        }
+        if (turn == 8 || (runs >> (turn * 4) & 15u) == 15) {
+            return 0;
+        }
+        runs += UINT32_C(1) << (turn * 4);
+    }
+    return runs;
+}
+
 int32_t kest_module_layout(KestModule *module, const KestType *type) {
     int32_t found = kest_module_laid_out(module, type);
     if (found >= 0) {
@@ -1197,18 +1208,24 @@ int32_t kest_module_layout(KestModule *module, const KestType *type) {
     }
     const KestMoving *moving = layout->walk;
     const KestMoveStep *first = moving->steps;
+    layout->size = type == NULL || type->byte_size == 0 ? 8 : type->byte_size;
+    layout->align =
+        type == NULL || type->byte_align == 0 ? 8 : type->byte_align;
     layout->words = !layout->tagged && moving->count == 1 &&
                             first->kind == (KEST_MOVE_RUN | KEST_L_WORD) &&
-                            first->slot == 0 && first->byte == 0
+                            first->slot == 0 && first->byte == 0 &&
+                            layout->size == first->many * 8u
                         ? first->many
                         : 0;
     layout->lone =
         !layout->tagged && layout->count == 1 && pieces[0].offset == 0
             ? KEST_LONE(pieces[0].kind)
             : 0;
-    layout->size = type == NULL || type->byte_size == 0 ? 8 : type->byte_size;
-    layout->align =
-        type == NULL || type->byte_align == 0 ? 8 : type->byte_align;
+    layout->runs = !layout->tagged && layout->count > 1 &&
+                           layout->size == layout->count * 4u
+                       ? runs_of(pieces, layout->count)
+                       : 0;
+    layout->side_by_side = layout->runs != 0 || layout->words > 0;
     module->layout_types[module->layout_count] = type;
     uint32_t index = module->layout_count++;
     if (!module->layout_index_off) {
@@ -1953,8 +1970,11 @@ static const Instruction INSTRUCTIONS[] = {
     {"room", U16, {IS_LAYOUT}},
     {"index", U16, {IS_LAYOUT}},
     {"index.ll", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_LAYOUT}},
+    {"index.ll.w", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_LAYOUT}},
+    {"index.ll.t", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_LAYOUT}},
     {"index.l", U16_U16, {IS_SLOT, IS_LAYOUT}},
     {"index.lll", U16_X5, {IS_SLOT, IS_SLOT, IS_SLOT, IS_LAYOUT, IS_LAYOUT}},
+    {"index.lll.s", U16_X5, {IS_SLOT, IS_SLOT, IS_SLOT, IS_LAYOUT, IS_LAYOUT}},
     {"pop.last", U16, {IS_LAYOUT}},
     {"take", U16, {IS_LAYOUT}},
     {"clear", NONE, {}},
@@ -2001,6 +2021,14 @@ static const Instruction INSTRUCTIONS[] = {
     {"sub.i.narrow.to", U16_U16, {IS_NUMBER, IS_SLOT}},
     {"add.f.to", U16, {IS_SLOT}},
     {"sub.f.to", U16, {IS_SLOT}},
+    {"add.f.self", U16, {IS_SLOT}},
+    {"sub.f.self", U16, {IS_SLOT}},
+    {"add.mul.f.self", U16, {IS_SLOT}},
+    {"sub.mul.f.self", U16, {IS_SLOT}},
+    {"add.f32.self", U16, {IS_SLOT}},
+    {"sub.f32.self", U16, {IS_SLOT}},
+    {"add.mul.f32.self", U16, {IS_SLOT}},
+    {"sub.mul.f32.self", U16, {IS_SLOT}},
     {"add", U16, {IS_NUMBER}},
     {"get", U16, {IS_NUMBER}},
     {"set", U16, {IS_NUMBER}},
@@ -2039,6 +2067,7 @@ static const Instruction INSTRUCTIONS[] = {
     {"u2f", NONE, {}},
     {"f2i", U16, {IS_NUMBER}},
     {"to.f32", NONE, {}},
+    {"i2f32", U16, {IS_NUMBER}},
     {"add.f", NONE, {}},
     {"sub.f", NONE, {}},
     {"mul.f", NONE, {}},
@@ -2053,6 +2082,7 @@ static const Instruction INSTRUCTIONS[] = {
     {"neg.f32", NONE, {}},
     {"sin.f", NONE, {}},
     {"cos.f", NONE, {}},
+    {"exact.f", U16, {IS_NUMBER}},
     {"lt.i", NONE, {}},
     {"le.i", NONE, {}},
     {"gt.i", NONE, {}},
@@ -2085,24 +2115,13 @@ static const Instruction INSTRUCTIONS[] = {
     {"jump.false.ge.i", JUMP, {IS_FORWARD}},
     {"jump.false.eq.i", JUMP, {IS_FORWARD}},
     {"jump.false.ne.i", JUMP, {IS_FORWARD}},
-    {"jump.true.lt.i", JUMP, {IS_FORWARD}},
-    {"jump.true.le.i", JUMP, {IS_FORWARD}},
-    {"jump.true.gt.i", JUMP, {IS_FORWARD}},
-    {"jump.true.ge.i", JUMP, {IS_FORWARD}},
-    {"jump.true.eq.i", JUMP, {IS_FORWARD}},
-    {"jump.true.ne.i", JUMP, {IS_FORWARD}},
     {"jump.false.lt.f", JUMP, {IS_FORWARD}},
     {"jump.false.le.f", JUMP, {IS_FORWARD}},
     {"jump.false.gt.f", JUMP, {IS_FORWARD}},
     {"jump.false.ge.f", JUMP, {IS_FORWARD}},
     {"jump.false.eq.f", JUMP, {IS_FORWARD}},
     {"jump.false.ne.f", JUMP, {IS_FORWARD}},
-    {"jump.true.lt.f", JUMP, {IS_FORWARD}},
-    {"jump.true.le.f", JUMP, {IS_FORWARD}},
     {"jump.true.gt.f", JUMP, {IS_FORWARD}},
-    {"jump.true.ge.f", JUMP, {IS_FORWARD}},
-    {"jump.true.eq.f", JUMP, {IS_FORWARD}},
-    {"jump.true.ne.f", JUMP, {IS_FORWARD}},
     {"store.k", U16_U16, {IS_SLOT, IS_CONSTANT}},
     {"add.k.self", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}},
     {"sub.k.self", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}},
@@ -2127,13 +2146,13 @@ static const Instruction INSTRUCTIONS[] = {
     {"jump.false.eq.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
     {"jump.false.ne.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
     {"jump.true.lt.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.true.le.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.true.gt.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.true.ge.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.true.eq.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.true.ne.f.k", FIND, {IS_SLOT, IS_CONSTANT, IS_FORWARD}},
     {"add.f.ll", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_SLOT}},
     {"sub.f.ll", U16_U16_U16, {IS_SLOT, IS_SLOT, IS_SLOT}},
+    {"mul.f.ll", U16_U16, {IS_SLOT, IS_SLOT}},
+    {"move", U16_U16, {IS_SLOT, IS_SLOT}},
+    {"index.to.ll.w", U16_X4, {IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT}},
+    {"elem.from.ll.w", U16_X4, {IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT}},
+    {"store.elem.ll.w", U16_U16_U16, {IS_LAYOUT, IS_SLOT, IS_SLOT}},
     {"index.to.ll", U16_X4, {IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT}},
     {"elem.from.ll", U16_X5, {IS_NUMBER, IS_LAYOUT, IS_SLOT, IS_SLOT, IS_SLOT}},
     {"mod.i.c", U16, {IS_CONSTANT}},
@@ -2148,16 +2167,10 @@ static const Instruction INSTRUCTIONS[] = {
     {"mul.i.narrow.k", U16_U16_U16, {IS_NUMBER, IS_SLOT, IS_CONSTANT}},
     {"float.bits", U16, {IS_NUMBER}},
     {"bits.f32", NONE, {}},
-    {"jump.false.lt.e",
-     WEIGH_ELEMENT,
-     {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD}},
     {"jump.false.le.e",
      WEIGH_ELEMENT,
      {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD}},
     {"jump.false.gt.e",
-     WEIGH_ELEMENT,
-     {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD}},
-    {"jump.false.ge.e",
      WEIGH_ELEMENT,
      {IS_SLOT, IS_SLOT, IS_LAYOUT, IS_CONSTANT, IS_FORWARD}},
     {"jump.false.eq.e",
@@ -2184,6 +2197,10 @@ static const Instruction INSTRUCTIONS[] = {
 _Static_assert(sizeof(INSTRUCTIONS) / sizeof(INSTRUCTIONS[0]) ==
                    KEST_OP_STOP + 1,
                "every instruction has a name and nothing else does");
+// An instruction is one byte. The last twenty numbers are kept for what nobody
+// has thought of yet, so past this a new one takes the place of another.
+_Static_assert(KEST_OP_STOP + 1 <= 236,
+               "a new instruction says which one it replaces");
 
 const KestInstruction *const kest_instructions = INSTRUCTIONS;
 
@@ -2631,8 +2648,11 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_FIELD:
     case KEST_OP_INDEX:
     case KEST_OP_INDEX_LL:
+    case KEST_OP_INDEX_LL_W:
+    case KEST_OP_INDEX_LL_T:
     case KEST_OP_INDEX_L:
     case KEST_OP_INDEX_LLL:
+    case KEST_OP_INDEX_LLL_S:
     case KEST_OP_POP_LAST:
     case KEST_OP_TAKE:
     case KEST_OP_CLEAR:
@@ -2645,12 +2665,15 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_LOAD_ELEM:
     case KEST_OP_STORE_ELEM:
     case KEST_OP_STORE_ELEM_LL:
+    case KEST_OP_STORE_ELEM_LL_W:
     case KEST_OP_LOAD_ELEM_RUN:
     case KEST_OP_STORE_ELEM_RUN:
     case KEST_OP_INDEX_TO:
     case KEST_OP_ELEM_FROM:
     case KEST_OP_INDEX_TO_LL:
+    case KEST_OP_INDEX_TO_LL_W:
     case KEST_OP_ELEM_FROM_LL:
+    case KEST_OP_ELEM_FROM_LL_W:
     case KEST_OP_MOD_I_C:
     case KEST_OP_MOD_I_K:
     case KEST_OP_DIV_I_C:
@@ -2667,8 +2690,18 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_SUB_I_NARROW_TO:
     case KEST_OP_ADD_F_TO:
     case KEST_OP_SUB_F_TO:
+    case KEST_OP_ADD_F_SELF:
+    case KEST_OP_ADD_F32_SELF:
+    case KEST_OP_SUB_F_SELF:
+    case KEST_OP_SUB_F32_SELF:
+    case KEST_OP_ADD_MUL_F_SELF:
+    case KEST_OP_ADD_MUL_F32_SELF:
+    case KEST_OP_SUB_MUL_F_SELF:
+    case KEST_OP_SUB_MUL_F32_SELF:
     case KEST_OP_ADD_F_LL:
     case KEST_OP_SUB_F_LL:
+    case KEST_OP_MUL_F_LL:
+    case KEST_OP_MOVE:
     case KEST_OP_LOAD_SLOTS:
     case KEST_OP_STORE_SLOTS:
     case KEST_OP_IN_RUN:
@@ -2727,6 +2760,7 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_U2F:
     case KEST_OP_F2I:
     case KEST_OP_TO_F32:
+    case KEST_OP_I2F32:
     case KEST_OP_ADD_F:
     case KEST_OP_SUB_F:
     case KEST_OP_MUL_F:
@@ -2741,6 +2775,7 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_NEG_F32:
     case KEST_OP_SIN_F:
     case KEST_OP_COS_F:
+    case KEST_OP_EXACT_F:
     case KEST_OP_LT_I:
     case KEST_OP_LE_I:
     case KEST_OP_GT_I:
@@ -2773,24 +2808,13 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_JUMP_FALSE_GE_I:
     case KEST_OP_JUMP_FALSE_EQ_I:
     case KEST_OP_JUMP_FALSE_NE_I:
-    case KEST_OP_JUMP_TRUE_LT_I:
-    case KEST_OP_JUMP_TRUE_LE_I:
-    case KEST_OP_JUMP_TRUE_GT_I:
-    case KEST_OP_JUMP_TRUE_GE_I:
-    case KEST_OP_JUMP_TRUE_EQ_I:
-    case KEST_OP_JUMP_TRUE_NE_I:
     case KEST_OP_JUMP_FALSE_LT_F:
     case KEST_OP_JUMP_FALSE_LE_F:
     case KEST_OP_JUMP_FALSE_GT_F:
     case KEST_OP_JUMP_FALSE_GE_F:
     case KEST_OP_JUMP_FALSE_EQ_F:
     case KEST_OP_JUMP_FALSE_NE_F:
-    case KEST_OP_JUMP_TRUE_LT_F:
-    case KEST_OP_JUMP_TRUE_LE_F:
     case KEST_OP_JUMP_TRUE_GT_F:
-    case KEST_OP_JUMP_TRUE_GE_F:
-    case KEST_OP_JUMP_TRUE_EQ_F:
-    case KEST_OP_JUMP_TRUE_NE_F:
     case KEST_OP_STORE_K:
     case KEST_OP_ADD_K_SELF:
     case KEST_OP_SUB_K_SELF:
@@ -2814,16 +2838,9 @@ bool kest_op_allocates(uint8_t op) {
     case KEST_OP_JUMP_FALSE_EQ_FK:
     case KEST_OP_JUMP_FALSE_NE_FK:
     case KEST_OP_JUMP_TRUE_LT_FK:
-    case KEST_OP_JUMP_TRUE_LE_FK:
-    case KEST_OP_JUMP_TRUE_GT_FK:
-    case KEST_OP_JUMP_TRUE_GE_FK:
-    case KEST_OP_JUMP_TRUE_EQ_FK:
-    case KEST_OP_JUMP_TRUE_NE_FK:
     case KEST_OP_JUMP_FALSE_NE_C:
-    case KEST_OP_JUMP_FALSE_LT_E:
     case KEST_OP_JUMP_FALSE_LE_E:
     case KEST_OP_JUMP_FALSE_GT_E:
-    case KEST_OP_JUMP_FALSE_GE_E:
     case KEST_OP_JUMP_FALSE_EQ_E:
     case KEST_OP_JUMP_FALSE_NE_E:
     case KEST_OP_LOOP:
@@ -2890,6 +2907,7 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
     case KEST_OP_ADD_I_NARROW_K:
     case KEST_OP_SUB_I_NARROW_K:
     case KEST_OP_MUL_I_NARROW_K:
+    case KEST_OP_MUL_F_LL:
         g = 1;
         break;
     case KEST_OP_LOAD2:
@@ -2914,6 +2932,10 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
     case KEST_OP_STORE_SLOTS:
         t = u[3] + 1;
         break;
+    case KEST_OP_ADD_F_SELF:
+    case KEST_OP_ADD_F32_SELF:
+    case KEST_OP_SUB_F_SELF:
+    case KEST_OP_SUB_F32_SELF:
     case KEST_OP_STORE:
     case KEST_OP_POP:
     case KEST_OP_CLEAR:
@@ -2964,30 +2986,23 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
     case KEST_OP_SUB_I_NARROW_TO:
     case KEST_OP_ADD_F_TO:
     case KEST_OP_SUB_F_TO:
+    case KEST_OP_ADD_MUL_F_SELF:
+    case KEST_OP_ADD_MUL_F32_SELF:
+    case KEST_OP_SUB_MUL_F_SELF:
+    case KEST_OP_SUB_MUL_F32_SELF:
     case KEST_OP_JUMP_FALSE_LT_I:
     case KEST_OP_JUMP_FALSE_LE_I:
     case KEST_OP_JUMP_FALSE_GT_I:
     case KEST_OP_JUMP_FALSE_GE_I:
     case KEST_OP_JUMP_FALSE_EQ_I:
     case KEST_OP_JUMP_FALSE_NE_I:
-    case KEST_OP_JUMP_TRUE_LT_I:
-    case KEST_OP_JUMP_TRUE_LE_I:
-    case KEST_OP_JUMP_TRUE_GT_I:
-    case KEST_OP_JUMP_TRUE_GE_I:
-    case KEST_OP_JUMP_TRUE_EQ_I:
-    case KEST_OP_JUMP_TRUE_NE_I:
     case KEST_OP_JUMP_FALSE_LT_F:
     case KEST_OP_JUMP_FALSE_LE_F:
     case KEST_OP_JUMP_FALSE_GT_F:
     case KEST_OP_JUMP_FALSE_GE_F:
     case KEST_OP_JUMP_FALSE_EQ_F:
     case KEST_OP_JUMP_FALSE_NE_F:
-    case KEST_OP_JUMP_TRUE_LT_F:
-    case KEST_OP_JUMP_TRUE_LE_F:
     case KEST_OP_JUMP_TRUE_GT_F:
-    case KEST_OP_JUMP_TRUE_GE_F:
-    case KEST_OP_JUMP_TRUE_EQ_F:
-    case KEST_OP_JUMP_TRUE_NE_F:
         t = 2;
         break;
     case KEST_OP_INDEX:
@@ -3000,6 +3015,8 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
         g = LAID(1);
         break;
     case KEST_OP_INDEX_LL:
+    case KEST_OP_INDEX_LL_W:
+    case KEST_OP_INDEX_LL_T:
         g = LAID(2);
         break;
     case KEST_OP_INDEX_L:
@@ -3007,6 +3024,7 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
         g = LAID(1);
         break;
     case KEST_OP_INDEX_LLL:
+    case KEST_OP_INDEX_LLL_S:
         g = LAID(4);
         break;
     case KEST_OP_POP_LAST:
@@ -3078,6 +3096,9 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
     case KEST_OP_STORE_ELEM_LL:
         t = LAID(1);
         break;
+    case KEST_OP_STORE_ELEM_LL_W:
+        t = LAID(0);
+        break;
     case KEST_OP_LOAD_ELEM_RUN:
         t = 3;
         g = 3 + LAID(1);
@@ -3100,10 +3121,12 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
     case KEST_OP_U2F:
     case KEST_OP_F2I:
     case KEST_OP_TO_F32:
+    case KEST_OP_I2F32:
     case KEST_OP_NEG_F:
     case KEST_OP_NEG_F32:
     case KEST_OP_SIN_F:
     case KEST_OP_COS_F:
+    case KEST_OP_EXACT_F:
     case KEST_OP_NOT:
     case KEST_OP_MOD_I_C:
     case KEST_OP_DIV_I_C:
@@ -3212,19 +3235,15 @@ const char *kest_op_stack(const KestModule *module, const KestChunk *chunk,
     case KEST_OP_JUMP_FALSE_EQ_FK:
     case KEST_OP_JUMP_FALSE_NE_FK:
     case KEST_OP_JUMP_TRUE_LT_FK:
-    case KEST_OP_JUMP_TRUE_LE_FK:
-    case KEST_OP_JUMP_TRUE_GT_FK:
-    case KEST_OP_JUMP_TRUE_GE_FK:
-    case KEST_OP_JUMP_TRUE_EQ_FK:
-    case KEST_OP_JUMP_TRUE_NE_FK:
     case KEST_OP_ADD_F_LL:
     case KEST_OP_SUB_F_LL:
+    case KEST_OP_MOVE:
     case KEST_OP_INDEX_TO_LL:
+    case KEST_OP_INDEX_TO_LL_W:
     case KEST_OP_ELEM_FROM_LL:
-    case KEST_OP_JUMP_FALSE_LT_E:
+    case KEST_OP_ELEM_FROM_LL_W:
     case KEST_OP_JUMP_FALSE_LE_E:
     case KEST_OP_JUMP_FALSE_GT_E:
-    case KEST_OP_JUMP_FALSE_GE_E:
     case KEST_OP_JUMP_FALSE_EQ_E:
     case KEST_OP_JUMP_FALSE_NE_E:
     case KEST_OP_LOOP:
@@ -3645,22 +3664,17 @@ bool kest_value_read(KestArena *arena, const char *text, const KestType *type,
     }
     case KEST_T_FLOAT: {
         errno = 0;
-        double value = kest_real_read(text, &end);
+        double value = kest_real_read(text, &end, type->width == 32);
         if (end == text || *end != '\0') {
             *why = "is not a number";
             return false;
         }
-        if (errno == ERANGE && value != 0.0) {
+        if (errno == ERANGE) {
             *why = reason_of(arena, "does not fit in `%s`",
                              kest_type_name(arena, type));
             return false;
         }
-        if (type->width == 32 && value > (double)FLT_MAX) {
-            *why = reason_of(arena, "does not fit in `%s`",
-                             kest_type_name(arena, type));
-            return false;
-        }
-        into->real = type->width == 32 ? (double)(float)value : value;
+        into->real = value;
         return true;
     }
     case KEST_T_BOOL:
@@ -4286,20 +4300,135 @@ bool kest_module_disassemble(const KestModule *module,
     return whole;
 }
 
-// The sine and the cosine of `KEST_SINE_PARTS`. A multiply and an add stay two
-// roundings however the host's compiler would have them, as they are in the
-// machine and in the C the other backend writes.
-#if defined(__clang__)
-#pragma STDC FP_CONTRACT OFF
-#elif defined(__GNUC__)
-#pragma GCC optimize("fp-contract=off")
-#elif defined(_MSC_VER)
-#pragma fp_contract(off)
-#endif
-
+// The sine and the cosine of `KEST_SINE_PARTS`.
 KEST_SINE_PARTS(KEST_AS_CODE)
 KEST_SINE_CODE(KEST_AS_CODE)
 KEST_COSINE_CODE(KEST_AS_CODE)
+
+// WebAssembly has the three as instructions of its own, rounded right by its
+// specification, where the compiler has a name for them that asks for no
+// library.
+#if defined(__wasm__) && defined(__has_builtin)
+#if __has_builtin(__builtin_elementwise_sqrt)
+#define KEST_WASM_ANSWERS 1
+#endif
+#endif
+#ifndef KEST_WASM_ANSWERS
+#define KEST_WASM_ANSWERS 0
+#endif
+
+// The square root, correctly rounded, which is one instruction of the
+// processor's on each that is named here, and nowhere a flag of the host's
+// compiler or C's library, which some systems keep apart from libc. Elsewhere
+// it is worked out by hand, the way `std.fdlibm` does it, and the build that
+// checks itself holds the two to each other at every root it takes.
+#if defined(__SSE2__) || defined(_M_X64) || defined(__aarch64__) ||            \
+    defined(_M_ARM64) || KEST_WASM_ANSWERS
+#define KEST_ROOTS 1
+static double root_taken(double value) {
+#if defined(__SSE2__) || defined(_M_X64)
+    __m128d wide = _mm_set_sd(value);
+    return _mm_cvtsd_f64(_mm_sqrt_sd(wide, wide));
+#elif KEST_WASM_ANSWERS
+    return __builtin_elementwise_sqrt(value);
+#else
+    return vget_lane_f64(vsqrt_f64(vdup_n_f64(value)), 0);
+#endif
+}
+#else
+#define KEST_ROOTS 0
+#endif
+
+#if KEST_CHECKED || !KEST_ROOTS
+static double root_by_hand(double value) {
+    uint64_t raw;
+    memcpy(&raw, &value, sizeof raw);
+    if (value == 0.0 || value != value || raw == UINT64_C(0x7FF0000000000000)) {
+        return value + value;
+    }
+    if (value < 0.0) {
+        double apart = value - value;
+        return apart / apart;
+    }
+    int32_t exponent = (int32_t)(raw >> 52) - 1023;
+    // Too small to have the first bit left out: made large by an even power of
+    // two, and the root small again by half of it.
+    if (exponent == -1023) {
+        value *= 0x1p+54;
+        memcpy(&raw, &value, sizeof raw);
+        exponent = (int32_t)(raw >> 52) - 1023 - 54;
+    }
+    uint64_t left =
+        (raw & UINT64_C(0xFFFFFFFFFFFFF)) | UINT64_C(0x10000000000000);
+    if ((exponent & 1) != 0) {
+        left <<= 1;
+        exponent -= 1;
+    }
+    uint64_t rest = 0;
+    uint64_t root = 0;
+    for (uint32_t turn = 0; turn < 54; turn++) {
+        rest = rest << 2 | (turn < 27 ? left >> (52 - 2 * turn) & 3u : 0u);
+        uint64_t tried = root << 2 | 1u;
+        root <<= 1;
+        if (rest >= tried) {
+            rest -= tried;
+            root |= 1u;
+        }
+    }
+    raw = ((uint64_t)(exponent / 2 + 1022) << 52) + ((root + 1) >> 1);
+    memcpy(&value, &raw, sizeof value);
+    return value;
+}
+#endif
+
+static double root_of(double value) {
+#if KEST_ROOTS
+    double root = root_taken(value);
+#if KEST_CHECKED
+    double other = root_by_hand(value);
+    assert(root != root ? other != other
+                        : memcmp(&root, &other, sizeof root) == 0);
+#endif
+    return root;
+#else
+    return root_by_hand(value);
+#endif
+}
+
+// The greatest whole number not above a number, out of its bits: what is after
+// the point is the low bits of the fraction, as many as the exponent leaves.
+// Nought keeps its sign, and what is not a number stays one.
+static double whole_below(double value) {
+#if KEST_WASM_ANSWERS
+    return __builtin_elementwise_floor(value);
+#else
+    uint64_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    int32_t exponent = (int32_t)((bits >> 52) & 0x7FFu) - 1023;
+    if (exponent >= 52) {
+        return exponent == 1024 ? value + value : value;
+    }
+    if (exponent < 0) {
+        return value < 0.0 ? -1.0 : value == 0.0 ? value : 0.0;
+    }
+    uint64_t after = UINT64_C(0xFFFFFFFFFFFFF) >> exponent;
+    if ((bits & after) == 0) {
+        return value;
+    }
+    if (value < 0.0) {
+        bits += after;
+    }
+    bits &= ~after;
+    memcpy(&value, &bits, sizeof value);
+    return value;
+#endif
+}
+
+double kest_exactly(uint16_t which, double value) {
+    return which == KEST_EXACT_ROOT    ? root_of(value)
+           : which == KEST_EXACT_FLOOR ? whole_below(value)
+                                       : -whole_below(-value);
+}
 
 double kest_fdlibm_sin(double value) {
     return sine_of(value);

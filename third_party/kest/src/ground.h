@@ -203,6 +203,8 @@ uint32_t kest_ground_open_count(const KestGround *ground);
 // against and what a host is told a program is holding. It goes down when a
 // sweep gives places back, which is the whole of why this is here.
 size_t kest_ground_used(const KestGround *ground);
+// Where that number is kept, for whoever asks at every crossing to the host.
+const size_t *kest_ground_used_at(const KestGround *ground);
 
 // And every byte it has ever handed out, which a sweep does not take back:
 // what a call cost is a difference of two readings of this, where the number

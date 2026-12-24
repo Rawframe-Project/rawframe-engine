@@ -26,8 +26,13 @@ typedef struct {
     // Every node made for this file, counted where it is made: a tree is what
     // reading a file mostly costs, and what it is made of is this.
     uint32_t nodes;
-    // How deep the expression being read is written inside others.
+    // How deep what is being read stands in its body or constant, itself among
+    // it, by the count of `KEST_MOST_DEPTH`.
     uint32_t nesting;
+    // Said that this body or constant goes past that.
+    bool told;
+    // And how deep the type being read is written inside others.
+    uint32_t types;
 } Parser;
 
 // How many a list holds before it needs the arena at all. A block, an argument
@@ -634,22 +639,10 @@ static void close_generic(Parser *parser) {
     expect(parser, KEST_TOK_GT);
 }
 
-// How deep one expression or one type may be written inside another. A parser
-// of this shape follows nesting with the machine's own stack, and so does
-// everything that walks the tree after it -- so a program nested deeper than
-// the stack is tall is a crash rather than a refusal, and no amount of memory
-// makes it not one. The deepest expression anything in this tree writes is
-// seven.
-//
-// A number rather than a guard on the stack, because a stack that has run out
-// cannot be asked about portably and a program that is refused knows where it
-// stands.
-#define MAX_NESTING 128
-
 static void types_too_deep(Parser *parser, KestSpan where) {
     if (!parser->recovering) {
-        error_at(parser, where, "K0215", "types nest more than %d deep",
-                 MAX_NESTING);
+        error_at(parser, where, "K0215", "types nest more than %u deep",
+                 KEST_MOST_TYPES);
         suggest(parser, "give a piece of it a name: a `struct` holds it and "
                         "is one type");
     }
@@ -667,7 +660,7 @@ static bool type_nests(Parser *parser, KestTypeRef *type) {
         }
     }
     type->depth = under + 1;
-    if (type->depth <= MAX_NESTING) {
+    if (type->depth <= KEST_MOST_TYPES) {
         return true;
     }
     types_too_deep(parser, type->span);
@@ -677,7 +670,7 @@ static bool type_nests(Parser *parser, KestTypeRef *type) {
 static KestTypeRef *type_within(Parser *parser);
 
 static KestTypeRef *parse_type(Parser *parser) {
-    if (parser->nesting >= MAX_NESTING) {
+    if (parser->types >= KEST_MOST_TYPES) {
         types_too_deep(parser, peek(parser).span);
         // What opens the levels under it is read past: a `fn` left standing
         // is where the next declaration would be looked for.
@@ -688,9 +681,9 @@ static KestTypeRef *parse_type(Parser *parser) {
         }
         return NULL;
     }
-    parser->nesting++;
+    parser->types++;
     KestTypeRef *type = type_within(parser);
-    parser->nesting--;
+    parser->types--;
     return type;
 }
 
@@ -851,6 +844,69 @@ static KestExpr *new_expr(Parser *parser, KestExprKind kind, KestSpan span) {
     }
     expr->kind = kind;
     expr->span = span;
+    expr->depth = 1;
+    return expr;
+}
+
+// What a level takes of `KEST_MOST_DEPTH`.
+#define A_STEP 1u
+#define A_LEVEL 2u
+
+// Said once for a declaration: recovering from here walks back out through
+// every level, and reads on inside the ones that are left.
+static void too_deep(Parser *parser, KestSpan where) {
+    if (!parser->recovering && !parser->told) {
+        parser->told = true;
+        error_at(parser, where, "K0215",
+                 "this is more than %u deep, where an operator, a field and "
+                 "an `else if` count one and all else two",
+                 KEST_MOST_DEPTH);
+        suggest(parser, "give a piece of it a name with a `let`, or a "
+                        "function of its own");
+    }
+}
+
+// Whether what is read next, inside what is being read, is still within the
+// count. `rise` ends it.
+static bool descend(Parser *parser, uint32_t by) {
+    if (parser->nesting + by > KEST_MOST_DEPTH) {
+        too_deep(parser, peek(parser).span);
+        return false;
+    }
+    parser->nesting += by;
+    return true;
+}
+
+static void rise(Parser *parser, uint32_t by) {
+    parser->nesting -= by;
+}
+
+static uint32_t deeper(uint32_t one, uint32_t other) {
+    return one > other ? one : other;
+}
+
+static uint32_t deepest(KestExpr *const *items, uint32_t count) {
+    uint32_t most = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        most = deeper(most, items[i] == NULL ? 0 : items[i]->depth);
+    }
+    return most;
+}
+
+// Counts an expression that holds what goes `under` deep, and answers nothing
+// where that is past the count. What stands round it is counted with it, so
+// that this is said where it is and not where the statement begins.
+static KestExpr *holding(Parser *parser, KestExpr *expr, uint32_t by,
+                         uint32_t under) {
+    if (expr == NULL) {
+        return NULL;
+    }
+    uint32_t around = parser->nesting > A_LEVEL ? parser->nesting - A_LEVEL : 0;
+    if (around + under + by > KEST_MOST_DEPTH) {
+        too_deep(parser, expr->span);
+        return NULL;
+    }
+    expr->depth = (uint16_t)(under + by);
     return expr;
 }
 
@@ -1004,12 +1060,14 @@ static KestExpr *parse_string(Parser *parser, KestSpan span) {
         parser->out_of_memory = true;
         return NULL;
     }
+    uint32_t under = 0;
     for (uint32_t i = 0; i < parts.count; i++) {
         flat[i] = *(KestTextPart *)parts.items[i];
+        under = deeper(under, flat[i].value == NULL ? 0 : flat[i].value->depth);
     }
     expr->text.parts = flat;
     expr->text.count = parts.count;
-    return expr;
+    return holding(parser, expr, A_LEVEL, under);
 }
 
 // `match` is one thing whether it is used for its value or for what its arms
@@ -1200,11 +1258,15 @@ static KestExpr *parse_match(Parser *parser) {
         parser->out_of_memory = true;
         return NULL;
     }
+    uint32_t under = deepest(expr->choose->subjects, subjects.count);
     for (uint32_t i = 0; i < arms.count; i++) {
-        expr->choose->arms[i] = *(KestArm *)arms.items[i];
+        const KestArm *arm = arms.items[i];
+        expr->choose->arms[i] = *arm;
+        under = deeper(under, arm->value == NULL ? 0 : arm->value->depth);
+        under = deeper(under, arm->body.depth);
     }
     expr->choose->arm_count = arms.count;
-    return expr;
+    return holding(parser, expr, A_LEVEL, under);
 }
 
 // `if let` and `while let` give a name to what an optional holds. They are not
@@ -1284,7 +1346,11 @@ static KestExpr *parse_if(Parser *parser) {
     if (match(parser, KEST_TOK_ELSE)) {
         branch.has_else = true;
         if (check(parser, KEST_TOK_IF)) {
+            if (!descend(parser, A_STEP)) {
+                return NULL;
+            }
             branch.otherwise = parse_if(parser);
+            rise(parser, A_STEP);
             if (branch.otherwise == NULL) {
                 return NULL;
             }
@@ -1328,7 +1394,18 @@ static KestExpr *parse_if(Parser *parser) {
     }
     *held = branch;
     expr->branch = held;
-    return expr;
+    uint32_t under = deepest(
+        (KestExpr *[]){branch.condition, branch.then_value, branch.else_value},
+        3);
+    under = deeper(under, branch.then_body.depth);
+    under = deeper(under, branch.else_body.depth);
+    // Another `if` after an `else` is a step under this one, and the rest of it
+    // is a level under.
+    under += A_LEVEL - A_STEP;
+    if (branch.otherwise != NULL) {
+        under = deeper(under, branch.otherwise->depth);
+    }
+    return holding(parser, expr, A_STEP, under);
 }
 
 static KestExpr *parse_primary(Parser *parser) {
@@ -1398,7 +1475,8 @@ static KestExpr *parse_primary(Parser *parser) {
         }
         array->array.items = (KestExpr **)list_taken(parser, &items);
         array->array.count = items.count;
-        return array;
+        return holding(parser, array, A_LEVEL,
+                       deepest(array->array.items, items.count));
     }
     default:
         error_at(parser, token.span, "K0204",
@@ -1559,7 +1637,15 @@ static KestExpr *parse_postfix(Parser *parser) {
             call->call.callee = expr;
             call->call.args = (KestExpr **)list_taken(parser, &args);
             call->call.arg_count = args.count;
-            expr = call;
+            // `x.f(a)` is one call, whose first argument is `x`.
+            uint32_t under = expr->kind == KEST_EXPR_FIELD
+                                 ? expr->field.object->depth
+                                 : expr->depth;
+            expr = holding(parser, call, A_LEVEL,
+                           deeper(under, deepest(call->call.args, args.count)));
+            if (expr == NULL) {
+                return NULL;
+            }
         } else if (match(parser, KEST_TOK_DOT)) {
             KestSpan name = current_span(parser);
             if (!expect(parser, KEST_TOK_IDENT)) {
@@ -1576,7 +1662,10 @@ static KestExpr *parse_postfix(Parser *parser) {
             }
             field->field.object = expr;
             field->field.name = name;
-            expr = field;
+            expr = holding(parser, field, A_STEP, expr->depth);
+            if (expr == NULL) {
+                return NULL;
+            }
         } else if (match(parser, KEST_TOK_LBRACKET)) {
             KestExpr *subscript = parse_expr(parser);
             KestSpan close = current_span(parser);
@@ -1589,7 +1678,11 @@ static KestExpr *parse_postfix(Parser *parser) {
             }
             index->index.object = expr;
             index->index.index = subscript;
-            expr = index;
+            expr = holding(parser, index, A_LEVEL,
+                           deepest((KestExpr *[]){expr, subscript}, 2));
+            if (expr == NULL) {
+                return NULL;
+            }
         } else {
             return expr;
         }
@@ -1600,7 +1693,11 @@ static KestExpr *parse_unary(Parser *parser) {
     if (check(parser, KEST_TOK_MINUS) || check(parser, KEST_TOK_BANG) ||
         check(parser, KEST_TOK_TILDE)) {
         KestToken op = advance(parser);
+        if (!descend(parser, A_STEP)) {
+            return NULL;
+        }
         KestExpr *operand = parse_unary(parser);
+        rise(parser, A_STEP);
         if (operand == NULL) {
             return NULL;
         }
@@ -1611,14 +1708,18 @@ static KestExpr *parse_unary(Parser *parser) {
         }
         expr->unary.op = op.kind;
         expr->unary.operand = operand;
-        return expr;
+        return holding(parser, expr, A_STEP, operand->depth);
     }
     // `try e` binds as a sign does, so `try f() + 1` adds to what was opened,
     // and is read here rather than as a statement because what it opens is a
     // value the rest of the expression goes on with.
     if (check(parser, KEST_TOK_TRY)) {
         KestToken word = advance(parser);
+        if (!descend(parser, A_STEP)) {
+            return NULL;
+        }
         KestExpr *operand = parse_unary(parser);
+        rise(parser, A_STEP);
         if (operand == NULL) {
             return NULL;
         }
@@ -1629,7 +1730,7 @@ static KestExpr *parse_unary(Parser *parser) {
         }
         expr->unary.op = word.kind;
         expr->unary.operand = operand;
-        return expr;
+        return holding(parser, expr, A_STEP, operand->depth);
     }
     return parse_postfix(parser);
 }
@@ -1705,26 +1806,20 @@ static KestExpr *parse_binary(Parser *parser, int minimum) {
         expr->binary.op = op.kind;
         expr->binary.left = left;
         expr->binary.right = right;
-        left = expr;
+        left = holding(parser, expr, A_STEP, deeper(left->depth, right->depth));
+        if (left == NULL) {
+            return NULL;
+        }
     }
 }
 
 static KestExpr *parse_expr(Parser *parser) {
-    if (parser->nesting >= MAX_NESTING) {
-        // Said once for the whole run of them: recovering from here walks back
-        // out through every level, and one message a level is a page of the
-        // same sentence.
-        if (!parser->recovering) {
-            error_at(parser, peek(parser).span, "K0215",
-                     "expressions nest more than %d deep", MAX_NESTING);
-            suggest(parser, "give a piece of it a name: a `let` is a place "
-                            "to stop and the checker reads it the same way");
-        }
+    uint32_t around = parser->nesting;
+    if (!descend(parser, A_LEVEL)) {
         return NULL;
     }
-    parser->nesting++;
     KestExpr *expr = parse_binary(parser, 1);
-    parser->nesting--;
+    parser->nesting = around;
     return expr;
 }
 
@@ -1850,6 +1945,9 @@ static KestStmt *parse_statement(Parser *parser) {
         // `while let one = next()` runs while there is something, the same
         // way `if let` runs when there is.
         KestSpan binding = {0, 0};
+        if (!descend(parser, A_LEVEL)) {
+            return NULL;
+        }
         if (match(parser, KEST_TOK_LET) &&
             !parse_binding(parser, &binding, "while")) {
             return NULL;
@@ -1876,6 +1974,9 @@ static KestStmt *parse_statement(Parser *parser) {
 
     if (match(parser, KEST_TOK_FOR)) {
         KestSpan index = {0, 0};
+        if (!descend(parser, A_LEVEL)) {
+            return NULL;
+        }
         KestSpan name = current_span(parser);
         if (!expect(parser, KEST_TOK_IDENT)) {
             // The same rule in the third place it is written: what stands
@@ -1985,7 +2086,7 @@ static KestStmt *parse_statement(Parser *parser) {
         peek_at(parser, 1).kind == KEST_TOK_LBRACE) {
         advance(parser);
         KestStmt *stmt = new_stmt(parser, KEST_STMT_SCRATCH, start);
-        if (stmt == NULL) {
+        if (stmt == NULL || !descend(parser, A_LEVEL)) {
             return NULL;
         }
         parse_block(parser, &stmt->block);
@@ -1999,7 +2100,7 @@ static KestStmt *parse_statement(Parser *parser) {
 
     if (check(parser, KEST_TOK_LBRACE)) {
         KestStmt *stmt = new_stmt(parser, KEST_STMT_BLOCK, start);
-        if (stmt == NULL) {
+        if (stmt == NULL || !descend(parser, A_LEVEL)) {
             return NULL;
         }
         parse_block(parser, &stmt->block);
@@ -2126,7 +2227,41 @@ static KestExpr *parse_lambda(Parser *parser) {
     if (expr != NULL) {
         expr->lambda = lambda;
     }
-    return expr;
+    return holding(parser, expr, A_LEVEL,
+                   lambda->value == NULL ? lambda->body.depth
+                                         : lambda->value->depth);
+}
+
+// How deep a statement goes. One that only holds a value is as deep as it.
+static uint32_t statement_depth(const KestStmt *stmt) {
+    switch (stmt->kind) {
+    case KEST_STMT_LET:
+        return stmt->let.value->depth;
+    case KEST_STMT_ASSIGN:
+        return deeper(stmt->assign.target->depth, stmt->assign.value->depth);
+    case KEST_STMT_EXPR:
+    case KEST_STMT_DEFER:
+        return stmt->value->depth;
+    case KEST_STMT_RETURN:
+        return deepest(&stmt->result, 1);
+    case KEST_STMT_WHILE:
+        return deeper(stmt->loop.condition->depth, stmt->loop.body.depth) +
+               A_LEVEL;
+    case KEST_STMT_FOR:
+        return deeper(deepest((KestExpr *[]){stmt->each->sequence,
+                                             stmt->each->until},
+                              2),
+                      stmt->each->body.depth) +
+               A_LEVEL;
+    case KEST_STMT_BLOCK:
+    case KEST_STMT_SCRATCH:
+        return stmt->block.depth + A_LEVEL;
+    case KEST_STMT_BREAK:
+    case KEST_STMT_CONTINUE:
+    case KEST_STMT_WAIT:
+        return 0;
+    }
+    return 0;
 }
 
 static bool parse_block(Parser *parser, KestBlock *block) {
@@ -2138,10 +2273,13 @@ static bool parse_block(Parser *parser, KestBlock *block) {
     skip_newlines(parser);
     while (!check(parser, KEST_TOK_RBRACE) && !check(parser, KEST_TOK_EOF)) {
         uint32_t was = parser->position;
+        uint32_t around = parser->nesting;
         KestStmt *stmt = parse_statement(parser);
+        parser->nesting = around;
         if (stmt == NULL) {
             recover_from(parser, was);
         } else {
+            block->depth = deeper(block->depth, statement_depth(stmt));
             list_push(parser, &items, stmt);
             end_statement(parser);
         }
@@ -2415,6 +2553,7 @@ static KestDecl *parse_function(Parser *parser, KestSpan start,
 
 static KestDecl *parse_declaration(Parser *parser) {
     KestSpan start = current_span(parser);
+    parser->told = false;
 
     if (match(parser, KEST_TOK_MODULE)) {
         KestDecl *decl = new_decl(parser, KEST_DECL_MODULE, start);

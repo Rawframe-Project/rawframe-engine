@@ -764,6 +764,13 @@ const char *kest_ir_verify(const KestIrBody *body) {
     return NULL;
 }
 
+// Whether an operation may go on somewhere else, which its `target` says.
+static bool names_a_landing(const KestIrOp *op) {
+    uint16_t kind = op->kind;
+    return kind == KEST_IR_GO || kind == KEST_IR_ASK || kind == KEST_IR_NEXT ||
+           kind == KEST_IR_SEEK_FROM || kind == KEST_IR_SEEK_NEXT;
+}
+
 // What a body's straight-line runs are: an operation a branch lands on starts
 // one, and everything between two of those runs in a row. Kept as a bit a
 // place rather than as a list of blocks, because what every pass here asks is
@@ -772,9 +779,7 @@ const char *kest_ir_verify(const KestIrBody *body) {
 static bool lands_between(const KestIrBody *body, uint32_t from, uint32_t to) {
     for (uint32_t i = 0; i < body->op_count; i++) {
         const KestIrOp *op = &body->ops[i];
-        if (op->kind != KEST_IR_GO && op->kind != KEST_IR_ASK &&
-            op->kind != KEST_IR_NEXT && op->kind != KEST_IR_SEEK_FROM &&
-            op->kind != KEST_IR_SEEK_NEXT) {
+        if (!names_a_landing(op)) {
             continue;
         }
         if (op->target > from && op->target <= to) {
@@ -1099,6 +1104,11 @@ static bool take_the_copy(KestIrProgram *program, KestIrBody *body,
     }
     if (slots_overlap(&from, &into) || addressed(body, &from) ||
         addressed(body, &into)) {
+        return false;
+    }
+    // What a body is handed was written before its first operation, by whoever
+    // called it: a parameter written once in the body holds two values.
+    if (into.slot < body->param_slots) {
         return false;
     }
     if (named_by_hand(body, &from) || named_by_hand(body, &into)) {
@@ -2602,6 +2612,470 @@ static bool prove_ranges(KestIrProgram *program, KestIrBody *body,
     return true;
 }
 
+// What is worked out twice in a straight run and could not have changed in
+// between, worked out once. A number is kept in a slot of its own the first
+// time and read back the times after, so `grid[y * width + x]` written twice is
+// one product and one sum.
+//
+// Only arithmetic on numbers, over slots of the frame that nothing wrote in
+// between and what is written down. A read of an array or a store is not, since
+// a write to another one may be a write to it. The first of them still asks
+// whether it fits, and where it is asked the later ones cannot stop, so a
+// program stops where it did.
+//
+// It goes by numbers: two operations have one number where they are the same
+// operation on the same numbers, a slot's changing at each write to it. A jump
+// that lands somewhere forgets them all.
+typedef struct {
+    uint16_t kind;
+    uint16_t imm[3];
+    const KestType *type;
+    uint32_t of[2];
+    // The operation that leaves it the first time, and how much arithmetic it
+    // is: nought for what is read, and a cut to a width goes with the
+    // arithmetic before it.
+    uint32_t first;
+    uint32_t weight;
+    // What sharing it saves in instructions of the machine, whether it was
+    // found not to be worth it, and the slot it is kept in once it is shared.
+    int32_t saves;
+    bool refused;
+    int32_t kept;
+    uint32_t next;
+} Worked;
+
+#define WORKED_HEADS 64
+// The most numbers one straight run keeps, which bounds what it adds to a
+// frame.
+#define MOST_KEPT 16
+
+typedef struct {
+    KestIrProgram *program;
+    KestIrBody *body;
+    Worked *worked;
+    uint32_t count;
+    uint32_t heads[WORKED_HEADS];
+    // The number a value has, and the operations its arithmetic begins with
+    // and is done at.
+    uint32_t *number;
+    uint32_t *begins;
+    uint32_t *done;
+    // How often each slot was written so far, how often one that is not said
+    // was, and whether a slot's address is taken anywhere, after which a write
+    // to it need not name it.
+    uint32_t *writes;
+    uint32_t anywhere;
+    bool *addressed;
+    bool *landed;
+} Repeats;
+
+static uint32_t numbered(Repeats *r, const Worked *what) {
+    uint32_t mark = (what->kind * 31u + what->of[0]) * 31u + what->of[1];
+    uint32_t *head = &r->heads[(mark ^ mark >> 7) % WORKED_HEADS];
+    for (uint32_t at = *head; at != KEST_IR_NONE; at = r->worked[at].next) {
+        const Worked *one = &r->worked[at];
+        if (one->kind == what->kind && one->type == what->type &&
+            one->of[0] == what->of[0] && one->of[1] == what->of[1] &&
+            memcmp(one->imm, what->imm, sizeof one->imm) == 0) {
+            return at;
+        }
+    }
+    r->worked[r->count] = *what;
+    r->worked[r->count].kept = -1;
+    r->worked[r->count].next = *head;
+    *head = r->count;
+    return r->count++;
+}
+
+// A number that costs nothing to have again: what is written down, or a slot.
+static bool number_read(const Repeats *r, const KestIrOp *op, Worked *what) {
+    const KestIrBody *body = r->body;
+    KestValue held;
+    if (op->kind == KEST_IR_CONST) {
+        held = body->constants[op->imm[0]];
+    } else if (op->kind == KEST_IR_LOAD && op->place != KEST_IR_NO_PLACE) {
+        const KestIrPlace *place = &body->places[op->place];
+        if (place->kind == KEST_IR_PLACE_SLOT && place->slots == 1 &&
+            !r->addressed[place->slot]) {
+            what->kind = KEST_IR_LOAD;
+            what->of[0] = place->slot;
+            what->of[1] = r->writes[place->slot] + r->anywhere;
+            return true;
+        }
+        if (place->kind != KEST_IR_PLACE_HELD || place->held_slots != 1) {
+            return false;
+        }
+        held = place->held[0];
+    } else {
+        return false;
+    }
+    uint64_t bits = 0;
+    memcpy(&bits, &held, sizeof bits);
+    what->kind = KEST_IR_CONST;
+    what->of[0] = (uint32_t)bits;
+    what->of[1] = (uint32_t)(bits >> 32);
+    return true;
+}
+
+// Arithmetic on one or two numbers, and nothing between them and it.
+static bool number_worked(const Repeats *r, const KestIrOp *op, uint32_t at,
+                          Worked *what, uint32_t *begins) {
+    if (op->kind < KEST_IR_ADD || op->kind > KEST_IR_BITS ||
+        op->kind == KEST_IR_IN_RUN || op->arg_count == 0 || op->arg_count > 2 ||
+        !kest_is_numeric(r->body->values[op->dest].type)) {
+        return false;
+    }
+    what->kind = op->kind;
+    what->type = op->type;
+    memcpy(what->imm, op->imm, sizeof what->imm);
+    what->of[1] = KEST_IR_NONE;
+    const KestIrOp *before = at == 0 ? NULL : &r->body->ops[at - 1];
+    what->weight = op->kind == KEST_IR_NARROW && before != NULL &&
+                           before->kind >= KEST_IR_ADD &&
+                           before->kind <= KEST_IR_NEG
+                       ? 0
+                       : 1;
+    uint32_t after = at;
+    uint32_t reads = 0;
+    for (uint16_t a = op->arg_count; a > 0; a--) {
+        KestIrRef arg = r->body->args[op->first_arg + a - 1];
+        if (r->number[arg] == KEST_IR_NONE || r->done[arg] + 1 != after) {
+            return false;
+        }
+        what->of[a - 1] = r->number[arg];
+        what->weight += r->worked[r->number[arg]].weight;
+        reads += r->worked[r->number[arg]].kind == KEST_IR_LOAD ? 1 : 0;
+        after = r->begins[arg];
+    }
+    // A slot goes into the instruction that works on it where what is written
+    // down is beside it, and two do for floats. A conversion of one and the
+    // arithmetic of two whole numbers have their reads in front.
+    if (reads == op->arg_count && (op->arg_count == 1 || op->type == NULL ||
+                                   op->type->tag == KEST_T_INT)) {
+        what->weight++;
+    }
+    *begins = after;
+    return true;
+}
+
+static void slots_were_written(Repeats *r, const KestIrOp *op) {
+    uint16_t wide[2];
+    if (names_slots(op, wide)) {
+        for (int which = 0; which < 2; which++) {
+            for (uint16_t i = 0; i < wide[which]; i++) {
+                r->writes[op->imm[which] + i]++;
+            }
+        }
+    }
+    if (op->kind != KEST_IR_PUT || op->place == KEST_IR_NO_PLACE) {
+        return;
+    }
+    const KestIrPlace *place = &r->body->places[op->place];
+    if (place->kind == KEST_IR_PLACE_SLOT) {
+        for (uint16_t i = 0; i < place->slots; i++) {
+            r->writes[place->slot + i]++;
+        }
+    } else if (place->kind == KEST_IR_PLACE_RUN) {
+        // Somewhere in the frame, by an index worked out while running.
+        r->anywhere++;
+    }
+}
+
+// A read of, or a write to, the slot a shared number is kept in.
+static KestIrOp kept_op(Repeats *r, KestIrKind kind, const KestType *type,
+                        KestIrRef value, uint16_t slot, KestSpan span) {
+    KestIrPlace place;
+    memset(&place, 0, sizeof place);
+    place.kind = KEST_IR_PLACE_SLOT;
+    place.type = type;
+    place.slots = 1;
+    place.slot = slot;
+    place.base = KEST_IR_NONE;
+    place.index = KEST_IR_NONE;
+    place.span = span;
+    uint32_t named = kest_ir_place_add(r->program, r->body, &place);
+    bool puts = kind == KEST_IR_PUT;
+    uint32_t at =
+        kest_ir_op(r->program, r->body, kind, type, &value, puts ? 1 : 0, span);
+    KestIrOp made;
+    memset(&made, 0, sizeof made);
+    if (r->program->out_of_memory) {
+        return made;
+    }
+    made = r->body->ops[at];
+    r->body->op_count = at;
+    made.place = named;
+    made.dest = puts ? KEST_IR_NONE : value;
+    return made;
+}
+
+// Whether a number is which one of an array is read or written. The machine
+// reads an array and an index out of two slots in the one instruction, so a
+// shared index saves the reads as well as the arithmetic.
+static bool is_an_index(const KestIrBody *body, KestIrRef value) {
+    uint32_t reader = body->values[value].read_by;
+    if (reader >= body->op_count ||
+        body->ops[reader].place == KEST_IR_NO_PLACE) {
+        return false;
+    }
+    const KestIrPlace *place = &body->places[body->ops[reader].place];
+    return place->kind == KEST_IR_PLACE_ELEM && place->index == value;
+}
+
+// Decides what is shared, from the end, so that the widest of what is there
+// again is met before its parts. `taken` counts the operations that go with the
+// one that becomes a read of the slot. Answers whether something chosen turned
+// out not to be worth its slot, after which its parts may be and this is asked
+// again.
+static bool shared_out(Repeats *r, uint32_t *taken, uint32_t *most,
+                       uint32_t *shared) {
+    const KestIrBody *body = r->body;
+    memset(taken, 0, body->op_count * sizeof *taken);
+    for (uint32_t i = 0; i < r->count; i++) {
+        r->worked[i].kept = -1;
+        r->worked[i].saves = 0;
+    }
+    uint32_t kept = 0;
+    *most = 0;
+    *shared = 0;
+    for (uint32_t i = body->op_count; i > 0; i--) {
+        uint32_t at = i - 1;
+        KestIrRef dest = body->ops[at].dest;
+        uint32_t number = dest == KEST_IR_NONE ? KEST_IR_NONE : r->number[dest];
+        Worked *one = number == KEST_IR_NONE ? NULL : &r->worked[number];
+        if (one != NULL && one->weight > 0 && !one->refused) {
+            bool index = is_an_index(body, dest);
+            if (one->first == at) {
+                // It is written to its slot and, unless the instruction that
+                // reads the array reads it there, read back.
+                one->saves -= index ? 0 : 2;
+            } else {
+                if (one->kept < 0 && kept < MOST_KEPT &&
+                    (uint32_t)body->slot_count + kept < UINT16_MAX) {
+                    one->kept = (int32_t)(body->slot_count + kept++);
+                    *most = kept > *most ? kept : *most;
+                    (*shared)++;
+                }
+                if (one->kept >= 0) {
+                    one->saves += (int32_t)one->weight + (index ? 1 : -1);
+                    taken[at] = at - r->begins[dest] + 1;
+                    at = r->begins[dest];
+                    i = at + 1;
+                }
+            }
+        }
+        if (r->landed[at]) {
+            kept = 0;
+        }
+    }
+    bool again = false;
+    for (uint32_t i = 0; i < r->count; i++) {
+        if (r->worked[i].kept >= 0 && r->worked[i].saves <= 0) {
+            r->worked[i].refused = true;
+            again = true;
+        }
+    }
+    return again;
+}
+
+// A stretch of operations the other way about.
+static void turned_over(KestIrOp *ops, uint32_t from, uint32_t to) {
+    for (; to > from + 1; from++) {
+        KestIrOp held = ops[from];
+        ops[from] = ops[--to];
+        ops[to] = held;
+    }
+}
+
+static bool share_repeats(KestIrProgram *program, KestIrBody *body) {
+    uint32_t many = body->op_count;
+    if (many == 0 || body->value_count == 0) {
+        return true;
+    }
+    KestArena *arena = program->arena;
+    Repeats r;
+    memset(&r, 0, sizeof r);
+    r.program = program;
+    r.body = body;
+    uint32_t slots = body->slot_count == 0 ? 1 : body->slot_count;
+    r.worked = KEST_ARENA_ARRAY(arena, Worked, many);
+    r.number = KEST_ARENA_ARRAY(arena, uint32_t, body->value_count);
+    r.begins = KEST_ARENA_ARRAY(arena, uint32_t, body->value_count);
+    r.done = KEST_ARENA_ARRAY(arena, uint32_t, body->value_count);
+    r.writes = KEST_ARENA_ARRAY(arena, uint32_t, slots);
+    r.addressed = KEST_ARENA_ARRAY(arena, bool, slots);
+    r.landed = KEST_ARENA_ARRAY(arena, bool, many + 1);
+    if (r.worked == NULL || r.number == NULL || r.begins == NULL ||
+        r.done == NULL || r.writes == NULL || r.addressed == NULL ||
+        r.landed == NULL) {
+        return false;
+    }
+    memset(r.writes, 0, slots * sizeof *r.writes);
+    memset(r.addressed, 0, slots * sizeof *r.addressed);
+    memset(r.landed, 0, (many + 1) * sizeof *r.landed);
+    memset(r.heads, 0xFF, sizeof r.heads);
+    memset(r.number, 0xFF, body->value_count * sizeof *r.number);
+    for (uint32_t i = 0; i < many; i++) {
+        const KestIrOp *op = &body->ops[i];
+        if (names_a_landing(op)) {
+            r.landed[op->target] = true;
+        }
+        if (op->kind != KEST_IR_ADDR || op->place == KEST_IR_NO_PLACE) {
+            continue;
+        }
+        const KestIrPlace *place = &body->places[op->place];
+        if (place->kind == KEST_IR_PLACE_RUN) {
+            return true;
+        }
+        for (uint16_t k = 0;
+             place->kind == KEST_IR_PLACE_SLOT && k < place->slots; k++) {
+            r.addressed[place->slot + k] = true;
+        }
+    }
+
+    bool found = false;
+    for (uint32_t i = 0; i < many; i++) {
+        const KestIrOp *op = &body->ops[i];
+        if (r.landed[i]) {
+            memset(r.heads, 0xFF, sizeof r.heads);
+        }
+        if (op->dest != KEST_IR_NONE && body->values[op->dest].slots == 1) {
+            Worked what;
+            memset(&what, 0, sizeof what);
+            what.first = i;
+            uint32_t begins = i;
+            if (number_read(&r, op, &what) ||
+                number_worked(&r, op, i, &what, &begins)) {
+                uint32_t number = numbered(&r, &what);
+                r.number[op->dest] = number;
+                r.begins[op->dest] = begins;
+                r.done[op->dest] = i;
+                found =
+                    found || (what.weight > 0 && r.worked[number].first != i);
+            }
+        }
+        slots_were_written(&r, op);
+    }
+    if (!found) {
+        return true;
+    }
+
+    uint32_t *taken = KEST_ARENA_ARRAY(arena, uint32_t, many);
+    if (taken == NULL) {
+        return false;
+    }
+    memset(taken, 0, many * sizeof *taken);
+    uint32_t most = 0;
+    uint32_t shared = 0;
+    for (uint32_t tries = 0; shared_out(&r, taken, &most, &shared); tries++) {
+        if (tries == 3) {
+            return true;
+        }
+    }
+    if (shared == 0) {
+        return true;
+    }
+
+    // The list again, with what is taken away left out. A number that is
+    // shared is worked out in front of whatever was read to wait for it, an
+    // array and its index the most often, so that these are still beside each
+    // other for the instruction that takes both.
+    KestIrOp *out = KEST_ARENA_ARRAY(arena, KestIrOp, many + shared * 2);
+    uint32_t *moved = KEST_ARENA_ARRAY(arena, uint32_t, many + 1);
+    bool *gone = KEST_ARENA_ARRAY(arena, bool, many);
+    if (out == NULL || moved == NULL || gone == NULL) {
+        return false;
+    }
+    memset(gone, 0, many * sizeof *gone);
+    for (uint32_t i = 0; i < many; i++) {
+        for (uint32_t k = 1; k < taken[i]; k++) {
+            gone[i - k] = true;
+        }
+    }
+    uint32_t written = 0;
+    uint32_t run = 0;
+    for (uint32_t i = 0; i < many; i++) {
+        moved[i] = written;
+        if (r.landed[i]) {
+            run = written;
+        }
+        if (gone[i]) {
+            continue;
+        }
+        KestIrOp op = body->ops[i];
+        uint32_t number =
+            op.dest == KEST_IR_NONE ? KEST_IR_NONE : r.number[op.dest];
+        const Worked *one = number == KEST_IR_NONE ? NULL : &r.worked[number];
+        if (one == NULL || one->kept < 0) {
+            out[written++] = op;
+            continue;
+        }
+        const KestType *type = body->values[op.dest].type;
+        uint16_t slot = (uint16_t)one->kept;
+        KestIrOp reads =
+            kept_op(&r, KEST_IR_LOAD, type, op.dest, slot, op.span);
+        if (taken[i] > 0) {
+            out[written++] = reads;
+            continue;
+        }
+        KestIrRef worked = kest_ir_value_add(program, body, type, 1);
+        KestIrOp puts = kept_op(&r, KEST_IR_PUT, type, worked, slot, op.span);
+        if (program->out_of_memory) {
+            return false;
+        }
+        op.dest = worked;
+        out[written++] = op;
+        uint32_t begins = written;
+        for (uint32_t wants = 1; wants > 0; begins--) {
+            wants += out[begins - 1].arg_count;
+            wants -= out[begins - 1].dest == KEST_IR_NONE ? 0 : 1;
+        }
+        uint32_t front = begins;
+        while (front > run &&
+               (out[front - 1].kind == KEST_IR_LOAD ||
+                out[front - 1].kind == KEST_IR_CONST) &&
+               out[front - 1].arg_count == 0) {
+            front--;
+        }
+        out[written++] = puts;
+        // The reads in front go behind it, in the order they were: each part
+        // turned over, and then both.
+        if (front < begins) {
+            turned_over(out, front, begins);
+            turned_over(out, begins, written);
+            turned_over(out, front, written);
+        }
+        out[written++] = reads;
+    }
+    moved[many] = written;
+    if (program->out_of_memory) {
+        return false;
+    }
+    for (uint32_t i = 0; i < written; i++) {
+        KestIrOp *op = &out[i];
+        if (names_a_landing(op)) {
+            op->target = moved[op->target];
+        }
+        if (op->dest != KEST_IR_NONE) {
+            body->values[op->dest].made_by = i + 1;
+        }
+        for (uint16_t a = 0; a < op->arg_count; a++) {
+            body->values[body->args[op->first_arg + a]].read_by = i;
+        }
+    }
+    for (uint32_t i = 0; i < body->place_count; i++) {
+        KestIrPlace *place = &body->places[i];
+        if ((place->in_bounds || place->guarded) && place->guard_from <= many) {
+            place->guard_from = moved[place->guard_from];
+        }
+    }
+    body->ops = out;
+    body->op_count = written;
+    body->op_capacity = many + shared * 2;
+    body->slot_count = (uint16_t)(body->slot_count + most);
+    return true;
+}
+
 static bool optimize(KestIrProgram *program, KestIrBody *body,
                      KestIrFound *found) {
     if (found != NULL && program->say_found != NULL &&
@@ -2639,6 +3113,9 @@ static bool optimize(KestIrProgram *program, KestIrBody *body,
         }
     }
     jump_straight_out(body);
+    if (!share_repeats(program, body)) {
+        return false;
+    }
     // Last, over the body as it will be written: what the walk proves is
     // about the operations that are left.
     KestIrFound unasked;

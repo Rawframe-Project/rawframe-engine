@@ -190,11 +190,8 @@ RAWFRAME_TEST(TheStandardLibraryIsHandedLikeAnyFile) {
     if (!program.has_value()) {
         return;
     }
-    // std.math asks for its three doors whether or not the program reaches them.
-    RAWFRAME_EXPECT(refusedWith(Machine::start(*program, {}, Trust::Trusted, kLimits), KestError::UnknownDoor));
-    DoorTable doors;
-    RAWFRAME_EXPECT(kest::addStandardMath(doors).has_value());
-    auto machine = Machine::start(*program, doors, Trust::Trusted, kLimits);
+    // std.math asks nothing of its host.
+    auto machine = Machine::start(*program, {}, Trust::Trusted, kLimits);
     RAWFRAME_EXPECT(machine.has_value());
     if (!machine.has_value()) {
         return;
@@ -491,8 +488,7 @@ RAWFRAME_TEST(ProgramsCompileFromDisk) {
     auto program = Program::compileFile(kLibrary + "std/math.kest", {.library = kLibrary});
     RAWFRAME_EXPECT(program.has_value());
     if (program.has_value()) {
-        const auto kRequested = (*program)->doorsRequested();
-        RAWFRAME_EXPECT(std::find(kRequested.begin(), kRequested.end(), "Math.sqrt") != kRequested.end());
+        RAWFRAME_EXPECT((*program)->doorsRequested().empty());
     }
     std::string report;
     RAWFRAME_EXPECT(refusedWith(Program::compileFile(kLibrary + "absent.kest", {.library = kLibrary}, &report),

@@ -19,13 +19,13 @@ extern "C" {
 #define KEST_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define KEST_VERSION_MINOR 16
+#define KEST_VERSION_MINOR 20
 // x-release-please-end
 // x-release-please-start-patch
 #define KEST_VERSION_PATCH 0
 // x-release-please-end
 // x-release-please-start-version
-#define KEST_VERSION_STRING "0.16.0"
+#define KEST_VERSION_STRING "0.20.0"
 // x-release-please-end
 
 // What shape the JSON every command writes is in, which is a different thing
@@ -61,7 +61,7 @@ extern "C" {
 // replay or ships a save reads this and writes it down beside them, because a
 // run under one profile and a run under another are two runs.
 #define KEST_PROFILE_NAME "kest-det"
-#define KEST_PROFILE_VERSION 9
+#define KEST_PROFILE_VERSION 12
 
 // Which edition of the language a program is written in, which is a fifth
 // thing and the one a program chooses: a change that would stop a program
@@ -585,6 +585,13 @@ typedef struct KestRuntime KestRuntime;
 // three and a returned one replaces the first three.
 // `context` is whatever was given when the function was bound, which is how a
 // host reaches its own state from inside one.
+//
+// A program works its numbers out rounding to the nearest and flushing
+// nothing, whatever the thread that called was told, and the thread has its
+// own way back while one of these runs. One the program declares
+// `deterministic` is called in the program's way instead: what it works out is
+// part of what the program answers. It sees no trap the host has switched on,
+// and what it makes of the mode is dropped.
 typedef void (*KestNative)(KestValue *frame, KestRuntime *runtime,
                            void *context);
 
@@ -886,7 +893,10 @@ bool kest_entry_of(KestRuntime *runtime, const char *name, uint32_t at,
 // -- has no list to ask from, and learning the names one refused lookup at a
 // time is a walk of every name the program has for each name it guesses. This
 // is the list itself, and the spelling is the one `kest_entry` takes back,
-// including what a copy of a generic is compiled under.
+// including what a copy of a generic is compiled under. After the last of them
+// come the bodies the compiler wrote again for calls that hand over a function
+// they name, each under the name of the one it is a copy of and ` known ` and
+// a number: what a stopped machine may be standing in, and nothing to call.
 //
 // It says nothing at the end: a walk ending is not news, the same as the walk
 // of what a program asks the host for. Asking what a frame holds is not a walk
@@ -1585,9 +1595,11 @@ const char *kest_stack_text(const KestRuntime *runtime, uint32_t deep,
 // elements of it, because a budget that counted a megabyte copy as one step is
 // one a program can spend a second inside without spending a unit of.
 //
-// It is a count and not a duration, so two machines given the same budget stop
-// in the same place -- what a step costs is the machine's and how many there
-// are is the program's.
+// It is a count and not a duration, so two machines of one release given the
+// same budget stop in the same place -- what a step costs is the machine's and
+// how many there are is the program's. Another release may take fewer for the
+// same program: `kest_profile` is about what a program answers, and a budget is
+// no part of it.
 //
 // This is the door a host replenishes through. A machine that stopped for want
 // of fuel is not broken and is not finished: its stack, its heap and everything

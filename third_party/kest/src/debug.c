@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "diag.h"
+#include "real.h"
 #include "value.h"
 
 typedef KestWritten Written;

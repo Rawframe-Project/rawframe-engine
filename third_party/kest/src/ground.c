@@ -697,6 +697,33 @@ void *kest_ground_take(KestGround *ground, size_t bytes, KestGroundKind kind) {
     return at;
 }
 
+// Nought written over a place. Most are the head of an array or a few elements,
+// and for those the call to the C library's own took longer than the writing:
+// from both ends towards the middle, sixteen bytes at a time and meeting or
+// overlapping there, one of up to 128 bytes is at most eight writes and no
+// loop.
+static inline void cleared_at_both(unsigned char *first, unsigned char *last) {
+    static const unsigned char NOUGHT[16] = {0};
+    memcpy(first, NOUGHT, sizeof NOUGHT);
+    memcpy(last, NOUGHT, sizeof NOUGHT);
+}
+
+static inline void cleared(unsigned char *at, size_t bytes) {
+    if (bytes < 16 || bytes > 128) {
+        memset(at, 0, bytes);
+        return;
+    }
+    unsigned char *last = at + bytes - 16;
+    cleared_at_both(at, last);
+    if (bytes > 32) {
+        cleared_at_both(at + 16, last - 16);
+    }
+    if (bytes > 64) {
+        cleared_at_both(at + 32, last - 32);
+        cleared_at_both(at + 48, last - 48);
+    }
+}
+
 // A place of at least `bytes`, marked as holding `kind`, and the plot it is
 // in: the one asking has no need to look up what this has just chosen.
 static void *room_in_a_plot(KestGround *ground, size_t bytes,
@@ -799,7 +826,7 @@ static void *room_in_a_plot(KestGround *ground, size_t bytes,
     ground->taken += plot->stride;
     unsigned char *at = plot->data + (size_t)place * plot->stride;
     OPEN(at, bytes);
-    memset(at, 0, bytes);
+    cleared(at, bytes);
     if (!remember(ground, at)) {
         give_back(ground, plot, place);
         return NULL;
@@ -1112,6 +1139,10 @@ uint32_t kest_ground_open_count(const KestGround *ground) {
 
 size_t kest_ground_used(const KestGround *ground) {
     return ground == NULL ? 0 : ground->used;
+}
+
+const size_t *kest_ground_used_at(const KestGround *ground) {
+    return &ground->used;
 }
 
 size_t kest_ground_taken(const KestGround *ground) {

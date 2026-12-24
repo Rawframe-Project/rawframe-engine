@@ -59,9 +59,12 @@ uint64_t kest_runtime_ran_out(const KestRuntime *runtime);
 // changed has the name it had, in the program and in the library alike; a C
 // backend that was mended wrote another body for the same program; and where a
 // body stops is a place in the text it was written from. Answers false for
-// another, and says which of the four it was in the report.
+// another, and says which of the four it was in the report. And false where
+// `asks`, the file's own copy of the question in `KEST_AS_WRITTEN_CODE`,
+// says that it was compiled to other arithmetic than it holds.
 bool kest_native_from(KestRuntime *runtime, uint32_t shapes,
-                      const char *version, uint32_t profile, uint64_t mark);
+                      const char *version, uint32_t profile, uint64_t mark,
+                      bool (*asks)(void));
 
 // Binding a body the host's compiler compiled to the chunk it was written
 // from. `shapes` is the `KEST_NATIVE_SHAPES` the file was written for, so a
@@ -153,16 +156,6 @@ int64_t kest_value_hash(KestRuntime *runtime, uint16_t layout,
                         const KestValue *slots);
 bool kest_value_same(KestRuntime *runtime, uint16_t layout,
                      const KestValue *left, const KestValue *right);
-
-// Where one piece of text stands to another: below nought, nought, or above,
-// the way the bytes stand, which is an order that is the same everywhere
-// rather than one that depends on where the program is run. How far it
-// had to read comes back in `read`, because what comparing costs is how far it
-// got and the machine charges for that -- two long pieces that differ in the
-// first byte are cheap and two that are the same are not. A generated file
-// passes nothing for `read`: it has no budget to charge.
-int64_t kest_text_order(const char *left, int64_t left_length,
-                        const char *right, int64_t right_length, int64_t *read);
 
 // The five reads into a piece of text that do not make one: the byte at a
 // place, a cut, the rest from a place, whether a needle sits at a place, and
@@ -305,10 +298,11 @@ bool kest_native_crowded(KestRuntime *runtime, uint32_t which, uint32_t where,
                          bool deep);
 
 // A crossing into the host. Everything the boundary asks is behind this door
-// -- what the declaration says against what was moved, how far in a host is
-// being called from against what it was measured for, whether what it bound
-// is still there, whether it did what it was asked, whether it kept a promise
-// made on its behalf, and what it wrote back -- so the machine's instruction
+// -- whether it did what it was asked, whether it kept a promise made on its
+// behalf and what it wrote back; and in the build that checks itself what the
+// declaration says against what was moved, how far in a host is being called
+// from against what it was measured for, and whether what it bound is still
+// there -- so the machine's instruction
 // and a body the host's compiler compiled cross the same way. The arguments
 // are at `base` and the answer goes over them, which is the convention a call
 // in this language uses everywhere.

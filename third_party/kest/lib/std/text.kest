@@ -1,5 +1,7 @@
 module std.text
 
+import std.decimal
+
 // What every program that reads text writes for itself. Nothing here is a
 // builtin: it is all written in the language, out of `len`, `find`, `slice`,
 // `rest`, `matches` and the bytes.
@@ -52,33 +54,29 @@ fn number(digits: text) -> i32? no.alloc no.host deterministic {
 // `+1.5`, a space in front and a second point are still nothing, because
 // nothing here writes those.
 //
-// Worked out a digit at a time in `f64` and narrowed once, which is the same
-// two roundings every other number in this module goes through.
+// It is the `f32` nearest to what is spelled, and of two as near the even one,
+// as the same spelling in a source file is: a number read out of a document and
+// one written in the program are the same bits.
 fn real(digits: text) -> f32? no.alloc no.host deterministic {
     // The three words, read back as what they spell rather than as text that
     // is not a number. A save written by this language is read by this
     // library, and what a hole wrote is what comes back.
     if digits == "nan" {
-        let nought: f32 = 0.0
-        return nought / nought
+        return float(u32(0x7fc00000))
     }
-    if digits == "inf" || digits == "-inf" {
-        let nought: f32 = 0.0
-        let one: f32 = 1.0
-        let endless = one / nought
-        return if digits == "inf" -> endless else -> 0.0 - endless
+    if digits == "inf" {
+        return float(u32(0x7f800000))
+    }
+    if digits == "-inf" {
+        return float(u32(0xff800000))
     }
     let negative = false
     let seen = 0
-    let whole: f64 = 0.0
+    // The first digits as a whole number, and the power of ten it stands at.
+    let whole: u64 = 0
     let significant = 0
-    let droppedWhole = 0
+    let power = 0
     let after = false
-    // How many digits came after the point and what the exponent says, which
-    // are the same thing said twice: the value is the digits as a whole number
-    // scaled by ten that many times. Scaling once at the end rather than a
-    // digit at a time is one rounding instead of as many as there are digits.
-    let afterCount = 0
     let inExponent = false
     let exponentAt = 0
     let exponent = 0
@@ -97,10 +95,9 @@ fn real(digits: text) -> f32? no.alloc no.host deterministic {
             if byte < '0' || byte > '9' {
                 return none
             }
-            // Held where it cannot run off the end of what a number holds: an
-            // exponent past this is infinity or nought either way, and both of
-            // those are answered below.
-            if exponent < 100000 {
+            // Held where it cannot run off the end of what a number holds,
+            // and past what the digits of any text could make up for.
+            if exponent < 100000000 {
                 exponent = exponent * 10 + (i32(byte) - i32('0'))
             }
             exponentSeen += 1
@@ -127,64 +124,56 @@ fn real(digits: text) -> f32? no.alloc no.host deterministic {
         if byte < '0' || byte > '9' {
             return none
         }
-        // Past twenty significant digits an `f64` cannot tell the difference,
-        // and keeping more would overflow it to infinity before the exponent
-        // scales it back down. Leading noughts do not count as significant,
-        // though those after the point still shift where it sits; dropped
-        // whole digits shift the exponent up and dropped fraction digits do
-        // not.
-        let digit = i32(byte) - i32('0')
-        if significant < 20 {
-            if significant > 0 || digit != 0 {
-                whole = whole * 10.0 + f64(digit)
-                significant += 1
-            }
+        // Noughts in front are not significant, though those after the point
+        // still say where it is.
+        if significant > 0 || byte != '0' {
+            significant += 1
+        }
+        if significant <= 18 {
+            whole = whole * 10 + u64(byte - '0')
             if after {
-                afterCount += 1
+                power -= 1
             }
         } else if !after {
-            droppedWhole += 1
+            power += 1
         }
         seen += 1
     }
     if seen == 0 || inExponent && exponentSeen == 0 {
         return none
     }
-    // Where the point really is: what the exponent says, less the digits kept
-    // after the point, plus any whole digits dropped past the mantissa.
-    let power = (if exponentNegative -> 0 - exponent else -> exponent) -
-        afterCount +
-        droppedWhole
-    // Beyond these the answer is the same as at them, and a loop that went
-    // further would be a loop a frame pays for.
-    if power > 400 {
-        power = 400
+    if exponentNegative {
+        exponent = 0 - exponent
     }
-    if power < -400 {
-        power = -400
+    power += exponent
+    let sign: u32 = if negative -> 0x80000000 else -> 0
+    if significant == 0 {
+        return float(sign)
     }
-    let value = whole
-    let moved = 0
-    while moved < power {
-        value = value * 10.0
-        moved += 1
+    // Nearly every number there is. The first digits, the power of ten and what
+    // they come to are off by three of the last bits of an `f64` at most, which
+    // is nothing to the nearest `f32` unless it is that close to half way
+    // between two.
+    if power >= -22 && power <= 22 {
+        // Ten to the power, which an `f64` holds exactly this far.
+        let ten: f64 = 1.0
+        for i in 0..if power < 0 -> 0 - power else -> power {
+            ten *= 10.0
+        }
+        let near = if power < 0 -> f64(whole) / ten else -> f64(whole) * ten
+        let under = bits(near) & 0x1fffffff
+        let narrowed = bits(f32(near))
+        if (under < 0x0ffffffc || under > 0x10000004) &&
+                narrowed != 0x7f800000 {
+            return float(narrowed | sign)
+        }
     }
-    while moved > power {
-        value = value / 10.0
-        moved -= 1
-    }
-    let narrowed = f32(if negative -> 0.0 - value else -> value)
-    // More than an `f32` holds narrows to infinity, which is not the number
-    // the text spelled. `math.isNumber` is that question written down, and
-    // this module may not ask it: importing a module is requiring every
-    // `extern` it declares of every host of every program that imports this
-    // one, and `std.math` declares seven. So the question is written here, and
-    // it is the same one -- every number less itself is nought, and neither
-    // infinity nor the value that is not a number is.
-    if narrowed - narrowed != 0.0 {
+    let nearest = decimal.nearest(digits, exponent)
+    // More than an `f32` holds is not the number the text spelled.
+    if nearest == 0x7f800000 {
         return none
     }
-    return narrowed
+    return float(nearest | sign)
 }
 
 // A number written to a chosen number of places, which is what a line of a

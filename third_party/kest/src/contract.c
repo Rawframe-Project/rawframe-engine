@@ -426,9 +426,18 @@ static void walk_expr(Graph *graph, Function *function, const KestExpr *expr) {
         // it named do not, which is what makes a frame step able to walk an
         // object graph inside a promise.
         int32_t index = find_called(graph, callee);
+        const KestTypeRef *written =
+            graph->a_template && !expr->call.method &&
+                    (callee->type == NULL || callee->type->tag != KEST_T_FN)
+                ? written_shape(graph, function, callee)
+                : NULL;
+        // The language's own is a name that is no function, held or declared.
+        bool languages =
+            callee->kind == KEST_EXPR_NAME && written == NULL &&
+            (callee->type == NULL || callee->type->tag != KEST_T_FN);
         // The builtins that change what they are given and grow nothing.
         // The ones that grow it reach the heap, which is said first.
-        if (callee->kind == KEST_EXPR_NAME && index < 0) {
+        if (languages) {
             static const char *const CHANGES[] = {"clear", "fit", "pop",
                                                   "remove", "set"};
             const char *text = span_text(graph, callee->span);
@@ -442,7 +451,7 @@ static void walk_expr(Graph *graph, Function *function, const KestExpr *expr) {
                 }
             }
         }
-        if (graph->about == 0 && callee->kind == KEST_EXPR_NAME && index < 0) {
+        if (graph->about == 0 && languages) {
             const char *text = span_text(graph, callee->span);
             // Every name the language answers to on its own, each with what it
             // does to the heap or nothing where it does none. The list is
@@ -519,15 +528,10 @@ static void walk_expr(Graph *graph, Function *function, const KestExpr *expr) {
                          callee->type->no_alloc, callee->type->no_host,
                          callee->type->deterministic);
         }
-        if (graph->a_template &&
-            (callee->type == NULL || callee->type->tag != KEST_T_FN)) {
-            const KestTypeRef *written = written_shape(graph, function, callee);
-            if (written != NULL) {
-                call_through(graph, function, expr->span,
-                             shape_written(graph, written->span),
-                             written->no_alloc, written->no_host,
-                             written->deterministic);
-            }
+        if (written != NULL) {
+            call_through(graph, function, expr->span,
+                         shape_written(graph, written->span), written->no_alloc,
+                         written->no_host, written->deterministic);
         }
         // Building a struct is not a call and does not reach anything. A
         // dotted callee is an extern named for its host type.

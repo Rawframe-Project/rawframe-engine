@@ -1,0 +1,170 @@
+module std.decimal
+
+// The `f32` nearest to a number written in decimal, for the few spellings that
+// `std.text` cannot settle with one multiplication: those of more digits than
+// an `f64` holds, very large and very small ones, and those next to half way
+// between two `f32`. It is worked out in whole numbers, so it is the same on
+// every machine and is rounded once.
+
+// The bits of the `f32` nearest to a number that is not nought, whatever sign
+// is in front of it, or those of infinity where it is too large for one. The
+// text is one that `text.real` has read, and `exponent` is what it says after its
+// `e`.
+//
+// The digits are one whole number, thirty-two bits to a limb and the lowest
+// first, which is multiplied or divided by a power of five. What is left has
+// more bits than an `f32` and says whether anything was under them, so nothing
+// here is rounded before the end.
+fn nearest(digits: text, exponent: i32) -> u32 no.alloc no.host deterministic {
+    let limbs: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let used = 0
+    let count = 0
+    let power = exponent
+    let after = false
+    let more = false
+    for byte in digits {
+        if byte == 'e' || byte == 'E' {
+            break
+        }
+        if byte == '-' {
+            continue
+        }
+        if byte == '.' {
+            after = true
+            continue
+        }
+        // What is half way between two `f32` has no more than 113 digits, so
+        // past these the rest can only say whether there is more.
+        if count == 120 {
+            more = more || byte != '0'
+            if !after {
+                power += 1
+            }
+            continue
+        }
+        if after {
+            power -= 1
+        }
+        if count == 0 && byte == '0' {
+            continue
+        }
+        count += 1
+        let carry = u64(byte - '0')
+        for at in 0..used {
+            carry += limbs[at] * 10
+            limbs[at] = carry & 0xffffffff
+            carry = carry >> 32
+        }
+        if carry > 0 {
+            limbs[used] = carry
+            used += 1
+        }
+    }
+    // Past the largest number and under half of the smallest one, whatever the
+    // digits are.
+    if count + power > 39 {
+        return 0x7f800000
+    }
+    if count + power < -45 {
+        return 0
+    }
+    let twos = power
+    // Thirteen fives at a time are the most that thirty-two bits hold, and
+    // what is over is taken first.
+    let odd = (if power < 0 -> 0 - power else -> power) % 13
+    let fives: u64 = 1
+    for i in 0..odd {
+        fives *= 5
+    }
+    let step = odd
+    while power > 0 {
+        let carry: u64 = 0
+        for at in 0..used {
+            carry += limbs[at] * fives
+            limbs[at] = carry & 0xffffffff
+            carry = carry >> 32
+        }
+        if carry > 0 {
+            limbs[used] = carry
+            used += 1
+        }
+        power -= step
+        step = 13
+        fives = 1220703125
+    }
+    if power < 0 {
+        // Five to the power is under seven bits for every three of it, so with
+        // so many noughts under the number what is left of the division has
+        // two limbs or more.
+        let lower = (0 - power) * 7 / 96 + 3 - used
+        if lower > 0 {
+            let at = used
+            while at > 0 {
+                at -= 1
+                limbs[at + lower] = limbs[at]
+                limbs[at] = 0
+            }
+            used += lower
+            twos -= lower * 32
+        }
+    }
+    while power < 0 {
+        let left: u64 = 0
+        let at = used
+        while at > 0 {
+            at -= 1
+            left = left << 32 | limbs[at]
+            limbs[at] = left / fives
+            left = left % fives
+        }
+        more = more || left != 0
+        while limbs[used - 1] == 0 {
+            used -= 1
+        }
+        power += step
+        step = 13
+        fives = 1220703125
+    }
+    // The first bits, thirty-three to sixty-four of them, and then eight less
+    // so that there is room above them.
+    let front = limbs[used - 1] << 32
+    if used > 1 {
+        front = front | limbs[used - 2]
+    }
+    for at in 0..used - 2 {
+        more = more || limbs[at] != 0
+    }
+    more = more || front & 0xff != 0
+    front = front >> 8
+    twos += (used - 2) * 32 + 8
+    let wide = 0
+    while front >> u64(wide) != 0 {
+        wide += 1
+    }
+    // The power of two of the first bit, and how many bits an `f32` has not:
+    // one more for each power under its smallest normal number.
+    let high = twos + wide - 1
+    let drop = wide - 24
+    if high < -126 {
+        drop += -126 - high
+    }
+    if drop > wide {
+        return 0
+    }
+    let kept = front >> u64(drop)
+    let rest = front - (kept << u64(drop))
+    let half = u64(1) << u64(drop - 1)
+    if rest > half || rest == half && (more || kept & 1 == 1) {
+        kept += 1
+    }
+    if high > 127 {
+        return 0x7f800000
+    }
+    // The highest bit kept is one that a normal number does not write down, and
+    // adding it makes up for the power being one too low. A carry runs into the
+    // next power, and after the last into infinity.
+    if high >= -126 {
+        kept += u64(high + 126) << 23
+    }
+    return u32(kept)
+}

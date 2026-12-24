@@ -23,7 +23,7 @@ const NONE: Turn = Turn(0.0, 0.0, 0.0, 1.0)
 
 // `angle` about an axis of any length, anticlockwise for whoever the axis
 // points at. An axis of no length is no axis.
-fn about(axis: vec3, angle: f32) -> Turn? no.alloc deterministic {
+fn about(axis: vec3, angle: f32) -> Turn? no.alloc no.host deterministic {
     if let along = vec.direction(axis) {
         let part = along * math.sin(angle * 0.5)
         return Turn(part.x, part.y, part.z, math.cos(angle * 0.5))
@@ -68,7 +68,7 @@ fn then(first: Turn, second: Turn) -> Turn no.alloc no.host deterministic {
 // one that is not of length one is stretched and leans: carry it on as
 // `t = t.then(step).settled()`. What is no turn, four noughts or one of the
 // four infinite or not a number, settles to `NONE`.
-fn settled(t: Turn) -> Turn no.alloc deterministic {
+fn settled(t: Turn) -> Turn no.alloc no.host deterministic {
     if let even = vec.direction(vec4(t.x, t.y, t.z, t.w)) {
         return Turn(even.x, even.y, even.z, even.w)
     }
@@ -93,7 +93,7 @@ const LEAST_APART: f32 = 0.001
 // is none where either has no length or the two are along one line, or so near
 // it that where the head goes would be rounding: a camera that looks straight
 // up has to be told another way which way its head is.
-fn facing(forward: vec3, up: vec3) -> Turn? no.alloc deterministic {
+fn facing(forward: vec3, up: vec3) -> Turn? no.alloc no.host deterministic {
     if let ahead = vec.direction(forward) {
         if let above = vec.direction(up) {
             let side = vec.cross(ahead, above)
@@ -114,7 +114,7 @@ fn facing(forward: vec3, up: vec3) -> Turn? no.alloc deterministic {
 // first two. That is the caller's to see to, and any other three give what is
 // no turn. Worked out from whichever part of it is largest, because dividing
 // by a small one is where the others go wrong.
-fn ofAxes(x: vec3, y: vec3, z: vec3) -> Turn no.alloc deterministic {
+fn ofAxes(x: vec3, y: vec3, z: vec3) -> Turn no.alloc no.host deterministic {
     let trace = x.x + y.y + z.z
     if trace > 0.0 {
         let s = math.sqrt(trace + 1.0) * 2.0

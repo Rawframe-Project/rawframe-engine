@@ -67,16 +67,25 @@ typedef enum {
     // An element read out of a run a local holds, by an index a local holds:
     // `load2` and then `index` was two dispatches for every `xs[i]` in a loop.
     KEST_OP_INDEX_LL, // u16 run's slot, u16 index's slot, u16 layout
+    // The same of an element that is one word, which a wide number and a handle
+    // are, or an `i32`, and of one that is two words, which a piece of text is.
+    // What the element is was known when the body was written, so nothing asks
+    // again: between a word and an `i32`, how far apart they stand says it.
+    KEST_OP_INDEX_LL_W, // u16 run's slot, u16 index's slot, u16 layout
+    KEST_OP_INDEX_LL_T, // u16 run's slot, u16 index's slot, u16 layout
     // And by an index a local holds out of a run on the stack, which is
     // what the second half of `cells[y][x]` is: `load` and then `index`.
     KEST_OP_INDEX_L, // u16 index's slot, u16 layout
     // And both halves of `cells[y][x]` in one, where the grid and the two
     // indexes are locals: the row's handle is read out of the grid and used
-    // where it is.
+    // where it is. A cell is one word or an `i32`.
     KEST_OP_INDEX_LLL, // u16 run's slot, u16 row's index's slot, u16 index's
                        // slot, u16 row's layout, u16 layout
-    KEST_OP_POP_LAST,  // u16 layout, leaves an optional
-    KEST_OP_TAKE,      // u16 layout, shifts what is after it down
+    // The same of a cell of any other one piece, a byte or an `f32` as a map
+    // of tiles or of heights has them: what it is is looked up.
+    KEST_OP_INDEX_LLL_S, // the five operands of `index.lll`
+    KEST_OP_POP_LAST,    // u16 layout, leaves an optional
+    KEST_OP_TAKE,        // u16 layout, shifts what is after it down
     KEST_OP_CLEAR,
     // The address of an element, so a path that reaches through an array can
     // be written to. The address lives for one statement, during which
@@ -197,9 +206,19 @@ typedef enum {
     KEST_OP_SUB_I_NARROW_TO, // u16 scalar kind, u16 slot
     KEST_OP_ADD_F_TO,        // u16 slot
     KEST_OP_SUB_F_TO,        // u16 slot
-    KEST_OP_ADD,             // u16 stride
-    KEST_OP_GET,             // u16 stride, leaves an optional
-    KEST_OP_SET,             // u16 stride
+    // A float local added to or taken from where it is, `sum += e`, and by a
+    // product, `sum += a * b`: the local is never on the stack.
+    KEST_OP_ADD_F_SELF,       // u16 slot
+    KEST_OP_SUB_F_SELF,       // u16 slot
+    KEST_OP_ADD_MUL_F_SELF,   // u16 slot
+    KEST_OP_SUB_MUL_F_SELF,   // u16 slot
+    KEST_OP_ADD_F32_SELF,     // u16 slot
+    KEST_OP_SUB_F32_SELF,     // u16 slot
+    KEST_OP_ADD_MUL_F32_SELF, // u16 slot
+    KEST_OP_SUB_MUL_F32_SELF, // u16 slot
+    KEST_OP_ADD,              // u16 stride
+    KEST_OP_GET,              // u16 stride, leaves an optional
+    KEST_OP_SET,              // u16 stride
     KEST_OP_REMOVE,
     KEST_OP_COUNT,
     // Walking a store. The first live slot at or after one, and the reference
@@ -257,6 +276,7 @@ typedef enum {
     KEST_OP_U2F,
     KEST_OP_F2I, // u16 scalar kind, saturating
     KEST_OP_TO_F32,
+    KEST_OP_I2F32, // u16 scalar kind, of sixty-four bits: rounded once
 
     KEST_OP_ADD_F,
     KEST_OP_SUB_F,
@@ -278,6 +298,9 @@ typedef enum {
     // written.
     KEST_OP_SIN_F,
     KEST_OP_COS_F,
+    // The square root of the number on top, or the whole number below it or
+    // above it, each the one number IEEE 754 says it is.
+    KEST_OP_EXACT_F, // u16 a `KestExact`
 
     KEST_OP_LT_I,
     KEST_OP_LE_I,
@@ -318,7 +341,9 @@ typedef enum {
     // branched on is still its own instruction.
     // `a || b` asks whether the first one is true, and `!x` asks the same
     // question of one thing, so both were written as `not` and then a jump
-    // that reads what `not` wrote. The jump asks it directly.
+    // that reads what `not` wrote. The jump asks it directly. Every comparison
+    // of whole numbers has another that is its opposite, and so have equal and
+    // not equal of floats: those are asked as their opposite being false.
     KEST_OP_JUMP_TRUE,       // u16 forward offset, pops
     KEST_OP_JUMP_FALSE_LT_I, // u16 forward offset, pops two
     KEST_OP_JUMP_FALSE_LE_I,
@@ -326,24 +351,13 @@ typedef enum {
     KEST_OP_JUMP_FALSE_GE_I,
     KEST_OP_JUMP_FALSE_EQ_I,
     KEST_OP_JUMP_FALSE_NE_I,
-    KEST_OP_JUMP_TRUE_LT_I,
-    KEST_OP_JUMP_TRUE_LE_I,
-    KEST_OP_JUMP_TRUE_GT_I,
-    KEST_OP_JUMP_TRUE_GE_I,
-    KEST_OP_JUMP_TRUE_EQ_I,
-    KEST_OP_JUMP_TRUE_NE_I,
     KEST_OP_JUMP_FALSE_LT_F,
     KEST_OP_JUMP_FALSE_LE_F,
     KEST_OP_JUMP_FALSE_GT_F,
     KEST_OP_JUMP_FALSE_GE_F,
     KEST_OP_JUMP_FALSE_EQ_F,
     KEST_OP_JUMP_FALSE_NE_F,
-    KEST_OP_JUMP_TRUE_LT_F,
-    KEST_OP_JUMP_TRUE_LE_F,
     KEST_OP_JUMP_TRUE_GT_F,
-    KEST_OP_JUMP_TRUE_GE_F,
-    KEST_OP_JUMP_TRUE_EQ_F,
-    KEST_OP_JUMP_TRUE_NE_F,
     // A local weighed against a constant and the jump that reads it, as one
     // instruction: `load.k` and then one of the six above was two dispatches
     // for `if one.hp > 20` and every flag test, which are what a rule is made
@@ -378,7 +392,7 @@ typedef enum {
     KEST_OP_JUMP_FALSE_NE_C,
     // A float local weighed against a constant and the jump, both ways round,
     // because a float comparison is written either way by `||` and `&&`:
-    // `load.k` and one of the twelve float jumps above, which is every
+    // `load.k` and one of the ten float jumps above, which is every
     // `one.x < 0.0` a frame asks of a position.
     KEST_OP_JUMP_FALSE_LT_FK, // u16 slot, u16 constant, u16 forward offset
     KEST_OP_JUMP_FALSE_LE_FK,
@@ -387,23 +401,29 @@ typedef enum {
     KEST_OP_JUMP_FALSE_EQ_FK,
     KEST_OP_JUMP_FALSE_NE_FK,
     KEST_OP_JUMP_TRUE_LT_FK,
-    KEST_OP_JUMP_TRUE_LE_FK,
-    KEST_OP_JUMP_TRUE_GT_FK,
-    KEST_OP_JUMP_TRUE_GE_FK,
-    KEST_OP_JUMP_TRUE_EQ_FK,
-    KEST_OP_JUMP_TRUE_NE_FK,
     // A float sum or difference of two locals written into a local: `load2`
     // and the arithmetic that writes where it is going, which is every
     // `one.x += one.dx` a frame moves something by.
     KEST_OP_ADD_F_LL, // u16 slot, u16 slot, u16 slot
     KEST_OP_SUB_F_LL,
+    // The product of two locals left on the stack, which is what a dot, a
+    // length and a turn are sums of: `load2` and `mul.f`.
+    KEST_OP_MUL_F_LL, // u16 slot, u16 slot
+    // One local written into another: `load` and `store`.
+    KEST_OP_MOVE, // u16 slot written, u16 slot read
     // An element read into the frame and an element written out of it, with
     // the run and the index read where they are: `load2` and `index.to`, and
     // `load2` and `elem.from`, which is every `let one = world[at]` and every
     // `world[at] = one` a frame walks a world with.
-    KEST_OP_INDEX_TO_LL,  // u16 layout, u16 slot, u16 run, u16 index
-    KEST_OP_ELEM_FROM_LL, // u16 offset, u16 layout, u16 slot, u16 run, u16
-                          // index
+    // The same three of an element that is whole words and nothing else, a
+    // struct of wide numbers among them, or an `i32`, moved all of it: how far
+    // apart the elements stand says which and how many.
+    KEST_OP_INDEX_TO_LL_W,   // u16 layout, u16 slot, u16 run, u16 index
+    KEST_OP_ELEM_FROM_LL_W,  // u16 layout, u16 slot, u16 run, u16 index
+    KEST_OP_STORE_ELEM_LL_W, // u16 layout, u16 run, u16 index
+    KEST_OP_INDEX_TO_LL,     // u16 layout, u16 slot, u16 run, u16 index
+    KEST_OP_ELEM_FROM_LL,    // u16 offset, u16 layout, u16 slot, u16 run, u16
+                             // index
     // Whole-number arithmetic with a constant for its right side: on what is
     // on the stack (`.c`, `const` and the arithmetic) or on a local (`.k`,
     // `load.k` and the arithmetic), which is every `% 7`, `* 3` and `+ 1` a
@@ -428,14 +448,12 @@ typedef enum {
     KEST_OP_FLOAT_BITS,
     KEST_OP_BITS_F32,
     // An element of a run read by a run and an index where they are, weighed
-    // against a constant, and the jump: `index.ll`, `const` and one of the six
-    // whole-number jumps, which is every `if one.cools[at] > 0` a rule asks of
-    // a timer.
-    KEST_OP_JUMP_FALSE_LT_E, // u16 run, u16 index, u16 layout, u16 constant,
+    // against a constant, and the jump: `index.ll`, `const` and one of four of
+    // the whole-number jumps, which is every `if one.cools[at] > 0` a rule asks
+    // of a timer.
+    KEST_OP_JUMP_FALSE_LE_E, // u16 run, u16 index, u16 layout, u16 constant,
                              // u16 forward offset
-    KEST_OP_JUMP_FALSE_LE_E,
     KEST_OP_JUMP_FALSE_GT_E,
-    KEST_OP_JUMP_FALSE_GE_E,
     KEST_OP_JUMP_FALSE_EQ_E,
     KEST_OP_JUMP_FALSE_NE_E,
     KEST_OP_LOOP, // u16 backward offset
@@ -661,6 +679,10 @@ typedef struct {
     // what a walk that meets one has to look at -- and a program that names
     // none of them can only be handed one by a host.
     bool as_value;
+    // Written from the body of another function with the functions it was
+    // handed known, for the calls that hand it those. No program and no host
+    // names it: the one it was written from is what the name stands for.
+    bool of_known;
     // Which type a call through a value may enter this as, shifted up past
     // three bits of what it promises, a `KEST_KEEPS_` each: what the machine
     // holds a number a host or a run wrote to before it enters anything, in
@@ -794,6 +816,14 @@ typedef struct {
     // have made -- every piece is sixty-four bits of a number -- so a call
     // handing one over has nothing to look at.
     bool any_value;
+    // Either `runs` or `words`, for one question where a value is moved.
+    bool side_by_side;
+    // A value whose every piece is an `i32` or an `f32`, side by side, which is
+    // what most structs of a game are: how many `f32` it starts with, how many
+    // `i32` are next, and so on in turn, four bits each from the lowest up. It
+    // is moved by a loop for each of them rather than by a walk. Nought for
+    // any other value, and for one with more turns than fit.
+    uint32_t runs;
     // A value written out once as the runs of reads and writes moving one
     // takes, so moving one is a walk of that rather than of its type or of its
     // pieces.
@@ -809,8 +839,23 @@ typedef struct {
     // of every element read and written, so it is worked out once.
     uint8_t lone;
 } KestLaid;
+// Found by its number at every read and write of an element, so how wide it is
+// stays a power of two on every machine with addresses of eight bytes.
+_Static_assert(sizeof(void *) != 8 || sizeof(KestLaid) == 64,
+               "a layout is found by a shift");
 
 #define KEST_LONE(kind) ((uint8_t)((kind) + 1))
+
+// How many words an element is, one or two, when its bytes are its slots and no
+// bytes a host writes there are no value of its type: what `index.ll.w` and
+// `index.ll.t` read. Nought for every other.
+uint32_t kest_words_whole(const KestLaid *layout);
+// Whether an element laid this way is one whole word or an `i32`, and nothing
+// beside it. How far apart they stand in an array says which.
+bool kest_word_or_i32(const KestLaid *layout);
+// Whether an element laid this way is moved without asking what it is: an
+// `i32`, or whole words with none among them that a read has to look at.
+bool kest_moves_whole(const KestLaid *layout);
 
 _Static_assert(offsetof(KestLaid, seen) == 0 &&
                    offsetof(KestLaid, pieces) == offsetof(KestLayout, pieces) &&
@@ -1089,6 +1134,16 @@ static inline uint32_t kest_op_wide(uint8_t op) {
                               : 1u;
 }
 
+// What the processor answers exactly: a square root, and the whole number below
+// a number and above it.
+typedef enum {
+    KEST_EXACT_ROOT,
+    KEST_EXACT_FLOOR,
+    KEST_EXACT_CEIL,
+} KestExact;
+
+double kest_exactly(uint16_t which, double value);
+
 // What an instruction is called. The list of them is `value.c`'s and this is
 // the one way anything else asks it, which is what keeps a machine that says
 // what it ran from holding a second copy of the names.
@@ -1212,11 +1267,6 @@ const char *kest_scalar_name(uint8_t kind);
 // whatever the last one fell through to.
 const char *kest_reach_name(KestReach reach);
 
-// The shortest spelling that reads back as the same number, so what is
-// printed is what is there. A float with nothing after the point still gets
-// one, because `3` and `3.0` are not the same value in this language.
-int kest_write_real(char *buffer, size_t size, double value, bool narrow);
-
 // A whole number in decimal, signed or not, into a buffer of at least
 // `KEST_WHOLE_ROOM` bytes, ended with a nought; answers how many characters it
 // wrote before it. Written out rather than asked of `snprintf`, which reads a
@@ -1303,7 +1353,7 @@ bool kest_module_disassemble_json(const KestModule *module,
 #define KEST_RUN_FIELDS(F)                                                     \
     F(uint32_t, what)                                                          \
     F(uint32_t, length)                                                        \
-    F(uint32_t, capacity)                                                      \
+    F(uint32_t, asked)                                                         \
     F(uint16_t, stride)                                                        \
     F(bool, borrowed)                                                          \
     F(unsigned char *, bytes)                                                  \
@@ -1548,6 +1598,37 @@ typedef struct {
                : r.quarter == 2 ? negated(cosine_kernel(r.head, r.tail))       \
                                 : sine_kernel(r.head, r.tail, true);           \
     })
+// Whether arithmetic comes out as it is written. A compiler may be told to
+// change it in ways that no file it compiles can see or undo: clang heeds no
+// pragma under `-ffp-contract=fast`, and has no name for the single flags of
+// the fast group. So the machine asks as it starts, and compiled C as it is
+// bound: a product rounded before what is taken from it, a quotient of a number
+// by itself, a sum in the order it is written, nought added to minus nought,
+// whether what is past the largest number is endless, and less itself none, and
+// whether half of a number under the smallest normal one is still something.
+// That one is there for the compiler to work out itself, and the others are
+// read where it cannot.
+#define KEST_AS_WRITTEN_CODE(F)                                                \
+    F(static bool as_written(void) {                                           \
+        volatile double tenth = 0.1;                                           \
+        volatile double many = 49.0;                                           \
+        volatile double vast = 1e16;                                           \
+        volatile double nought = -0.0;                                         \
+        volatile double most = 1e300;                                          \
+        double product = tenth * 10.0;                                         \
+        double left = product - 1.0;                                           \
+        double one = many / 49.0;                                              \
+        double high = vast;                                                    \
+        double low = (high + one) - high;                                      \
+        double sum = nought + 0.0;                                             \
+        uint64_t sign = 1;                                                     \
+        memcpy(&sign, &sum, sizeof sign);                                      \
+        double small = 1e-310;                                                 \
+        double endless = most * most;                                          \
+        double none = endless - endless;                                       \
+        return left == 0.0 && one == 1.0 && low == 0.0 && sign == 0 &&         \
+               endless == HUGE_VAL && none != none && small * 0.5 > 0.0;       \
+    })
 #define KEST_AS_CODE(...) __VA_ARGS__
 #define KEST_AS_TEXT(...) #__VA_ARGS__ "\n"
 
@@ -1555,6 +1636,6 @@ typedef struct {
 // calls, a file was written for. It moves whenever any of them changes, and
 // whenever where a file finds one of them does: the ledger is read as the
 // first thing a machine holds.
-#define KEST_NATIVE_SHAPES 4u
+#define KEST_NATIVE_SHAPES 5u
 
 #endif
