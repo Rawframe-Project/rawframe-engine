@@ -132,6 +132,8 @@ struct Shots {
     int rewoundNotNow = 0;
     /// The most ticks a state was taken before the moment seen.
     std::uint64_t furthest = 0;
+    /// The most ticks a moment kept lay back as it was shot at.
+    std::uint64_t oldest = 0;
 };
 
 /// The server's shooter: every player that aims casts back to the moment
@@ -147,28 +149,33 @@ public:
           interest_(&interest), target_(target), trackY_(trackY) {
     }
     result::Status run(world::SystemContext& context) noexcept override {
-        query_.forEach(context.world, [this](world::EntityHandle, const Aim& aim, const Perception& seen) {
-            if (aim.x == 0 || seen.baseTick == 0 || seen.viewer == 0) {
-                return;
-            }
-            ++counted.shots;
-            const SentGate kGate{*interest_, seen};
-            const world_replication::StatesSeen kStates = interest_->statesSeen(seen);
-            counted.furthest = std::max(counted.furthest, seen.baseTick - kStates.from);
-            const physics::Moment kGated{
-                .base = kStates.from, .fraction = kStates.fraction, .ticks = kStates.ticks, .gate = &kGate};
-            const physics::Moment kEvery{.base = kStates.from, .fraction = kStates.fraction, .ticks = kStates.ticks};
-            counted.compensated +=
-                physics_->castRayAt(aim.x, trackY_ + 5, 0, -10, kGated, physics::kEveryClass).entity == target_;
-            counted.present += physics_->castRay(aim.x, trackY_ + 5, 0, -10, physics::kEveryClass).entity == target_;
-            const double kGatedX = physics_->castRayAt(-60, trackY_, 120, 0, kGated, physics::kEveryClass).x;
-            const double kRewoundX = physics_->castRayAt(-60, trackY_, 120, 0, kEvery, physics::kEveryClass).x;
-            const double kNowX = physics_->castRay(-60, trackY_, 120, 0, physics::kEveryClass).x;
-            counted.exact += std::abs(kGatedX + kHalfWidth - aim.x) < 0.01;
-            counted.gatedAsRewound += kGatedX == kRewoundX;
-            counted.gatedAsNow += kGatedX == kNowX;
-            counted.rewoundNotNow += kRewoundX != kNowX;
-        });
+        query_.forEach(
+            context.world,
+            [this, tick = context.tick.value](world::EntityHandle, const Aim& aim, const Perception& seen) {
+                if (aim.x == 0 || seen.baseTick == 0 || seen.viewer == 0) {
+                    return;
+                }
+                ++counted.shots;
+                const SentGate kGate{*interest_, seen};
+                const world_replication::StatesSeen kStates = interest_->statesSeen(seen);
+                counted.oldest = std::max(counted.oldest, tick - seen.baseTick);
+                counted.furthest = std::max(counted.furthest, seen.baseTick - kStates.from);
+                const physics::Moment kGated{
+                    .base = kStates.from, .fraction = kStates.fraction, .ticks = kStates.ticks, .gate = &kGate};
+                const physics::Moment kEvery{
+                    .base = kStates.from, .fraction = kStates.fraction, .ticks = kStates.ticks};
+                counted.compensated +=
+                    physics_->castRayAt(aim.x, trackY_ + 5, 0, -10, kGated, physics::kEveryClass).entity == target_;
+                counted.present +=
+                    physics_->castRay(aim.x, trackY_ + 5, 0, -10, physics::kEveryClass).entity == target_;
+                const double kGatedX = physics_->castRayAt(-60, trackY_, 120, 0, kGated, physics::kEveryClass).x;
+                const double kRewoundX = physics_->castRayAt(-60, trackY_, 120, 0, kEvery, physics::kEveryClass).x;
+                const double kNowX = physics_->castRay(-60, trackY_, 120, 0, physics::kEveryClass).x;
+                counted.exact += std::abs(kGatedX + kHalfWidth - aim.x) < 0.01;
+                counted.gatedAsRewound += kGatedX == kRewoundX;
+                counted.gatedAsNow += kGatedX == kNowX;
+                counted.rewoundNotNow += kRewoundX != kNowX;
+            });
         return {};
     }
     Shots counted;
@@ -195,6 +202,9 @@ struct Play {
     /// Ticks from one state to the next.
     std::uint32_t statePeriod = 1;
     std::uint32_t lossPerMillion = 0;
+    std::int64_t latencyMilliseconds = 50;
+    /// Ticks the client shows others behind.
+    std::uint32_t behind = 6;
 };
 
 /// Three seconds of play. With `unseen`, each connection is sent only what
@@ -205,11 +215,12 @@ struct Play {
 Played play(const Play& about) {
     const bool unseen = about.unseen;
     ManualClock clock;
-    network_loopback::LoopbackNetwork network{clock,
-                                              {.latency = MonotonicDuration::fromMilliseconds(50),
-                                               .jitter = MonotonicDuration::fromMilliseconds(10),
-                                               .datagramLossPerMillion = about.lossPerMillion,
-                                               .seed = 21}};
+    network_loopback::LoopbackNetwork network{
+        clock,
+        {.latency = MonotonicDuration::fromMilliseconds(about.latencyMilliseconds),
+         .jitter = MonotonicDuration::fromMilliseconds(10),
+         .datagramLossPerMillion = about.lossPerMillion,
+         .seed = 21}};
     const auto kSchema = registry();
     const double kTrackY = unseen ? 50 : 0;
 
@@ -262,7 +273,8 @@ Played play(const Play& about) {
     declarations.push_back(
         world::SystemDeclaration{.identity = "scenario.shoot", .before = kBeforeStep, .system = &shoot});
     auto schedule = *world::Schedule::compile(declarations, *kSchema);
-    world::TickIndex tick;
+    // It has played on for a while when the client comes.
+    world::TickIndex tick{1000};
 
     // The client: it shows remote poses between states, and aims at the
     // target where it shows it.
@@ -276,7 +288,9 @@ Played play(const Play& about) {
          .input = aimCodec(),
          .perception = true,
          .interpolation = world_replication::InterpolationSettings{
-             .interpolated = {Pose2D::kComponentTypeId, world::Jumps::kComponentTypeId}, .clock = &clock}});
+             .interpolated = {Pose2D::kComponentTypeId, world::Jumps::kComponentTypeId},
+             .clock = &clock,
+             .delay = about.behind}});
     RAWFRAME_EXPECT(
         client
             ->connect({"server"},
@@ -356,6 +370,16 @@ RAWFRAME_TEST(AShotHitsWhatJumpedWhereThePlayerSawIt) {
                 kSilent.shots.shots,
                 static_cast<unsigned long long>(kSilent.shots.furthest));
     RAWFRAME_EXPECT(kSilent.shots.shots > 20 && kSilent.shots.furthest < 9);
+}
+
+RAWFRAME_TEST(AMomentIsClaimedNoFurtherBackThanTheLinkIsLong) {
+    // On a link of a tick or two, a client that shows, or says it shows, all
+    // of it fifty ticks ago from its first command on.
+    const Played kPlayed = play({.latencyMilliseconds = 5, .behind = 50});
+    std::printf("fifty ticks claimed: %d shots, at most %llu ticks back\n",
+                kPlayed.shots.shots,
+                static_cast<unsigned long long>(kPlayed.shots.oldest));
+    RAWFRAME_EXPECT(kPlayed.shots.shots > 100 && kPlayed.shots.oldest < 20);
 }
 
 RAWFRAME_TEST(WhatAClientWasNeverSentIsNotTakenBack) {

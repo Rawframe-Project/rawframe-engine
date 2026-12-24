@@ -268,19 +268,40 @@ result::Result<InputWindow> decodeInputWindow(std::span<const std::byte> payload
     return window;
 }
 
-KeptPerception
-keepPerception(PerceptionContext claimed, std::uint64_t arrived, double skew, std::optional<double>& lag) noexcept {
+void RoundTrip::sent(std::uint64_t tick) noexcept {
+    silentSince_ = silentSince_.value_or(tick);
+}
+
+void RoundTrip::answered(std::uint64_t sentAt, std::uint64_t now, std::uint64_t window) {
+    silentSince_.reset();
+    const std::uint64_t kTook = now - std::min(sentAt, now);
+    while (!answers_.empty() && answers_.back().took >= kTook) {
+        answers_.pop_back();
+    }
+    answers_.push_back({.at = now, .took = kTook});
+    while (answers_.size() > 1 && answers_.front().at + window < now) {
+        answers_.pop_front();
+    }
+}
+
+std::optional<std::uint64_t> RoundTrip::least(std::uint64_t now, std::uint64_t window) const noexcept {
+    if (silentSince_.has_value() && *silentSince_ + window < now) {
+        return 0;
+    }
+    return answers_.empty() ? std::nullopt : std::optional{answers_.front().took};
+}
+
+KeptPerception keepPerception(
+    PerceptionContext claimed, std::uint64_t arrived, double skew, double most, std::optional<double>& lag) noexcept {
     if (claimed.baseTick == 0) {
         return KeptPerception{.moment = claimed};
     }
     const double kClaimed = static_cast<double>(claimed.baseTick) + (claimed.fraction / 65536.0);
     const double kLag = static_cast<double>(arrived) - kClaimed;
-    if (!lag.has_value()) {
-        lag = kLag;
-        return KeptPerception{.moment = claimed};
-    }
-    const double kKept = std::clamp(kLag, *lag - skew, *lag + skew);
-    *lag += (kKept - *lag) / 64;
+    const double kFurthest = lag.has_value() ? std::min(*lag + skew, most) : most;
+    const double kNearest = lag.has_value() ? std::min(*lag - skew, kFurthest) : std::min(kLag, kFurthest);
+    const double kKept = std::clamp(kLag, kNearest, kFurthest);
+    lag = std::min(lag.has_value() ? *lag + ((kKept - *lag) / 64) : kKept, most);
     if (kKept == kLag) {
         return KeptPerception{.moment = claimed};
     }

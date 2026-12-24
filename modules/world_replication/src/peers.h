@@ -310,6 +310,8 @@ struct Peer {
     std::optional<double> answer;
     double answerVaries = 0;
     std::optional<std::uint64_t> declaredAt;
+    /// The least of its answers, by which its claimed moments are bounded.
+    RoundTrip roundTrip;
 
     void answered(std::uint64_t sentAt, std::uint64_t now) noexcept {
         const auto kTook = static_cast<double>(now - std::min(sentAt, now));

@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <span>
 #include <vector>
@@ -205,16 +206,41 @@ struct KeptPerception {
     bool clamped = false;
 };
 
+/// A connection's round trip as a server measures it, in ticks: the least
+/// that any of its latest answers took, so one that answers now and then late
+/// gains nothing by it, and one has to answer everything late to look far off.
+class RoundTrip {
+public:
+    /// Something went out at `tick` that the connection is to answer.
+    void sent(std::uint64_t tick) noexcept;
+    /// It answered at `now` what went out at `sentAt`; answers older than
+    /// `window` ticks count no more, once there is a newer one.
+    void answered(std::uint64_t sentAt, std::uint64_t now, std::uint64_t window);
+    /// The least of them. None before the first answer; nought for a
+    /// connection that has answered nothing for more than `window` ticks of
+    /// what it was sent.
+    [[nodiscard]] std::optional<std::uint64_t> least(std::uint64_t now, std::uint64_t window) const noexcept;
+
+private:
+    struct Answer {
+        std::uint64_t at = 0;
+        std::uint64_t took = 0;
+    };
+    /// Oldest first, each longer than the ones before it.
+    std::deque<Answer> answers_;
+    /// When the first went out that it has answered nothing since.
+    std::optional<std::uint64_t> silentSince_;
+};
+
 /// Keeps a moment claimed by a command that arrived before tick `arrived`
 /// within `skew` ticks of `lag`, how far a connection's claims have lagged
-/// their arrival, and folds it into `lag` a sixty-fourth at a time: a claim
-/// moves it by a sixty-fourth of the skew at most, so a connection lying the
-/// same way every tick drags it about six ticks a second at 60 Hz, and one
-/// cannot pick a different moment for each shot. The first
-/// claim is kept as it is and starts `lag`; a moment of tick nought saw
+/// their arrival, and at most `most` ticks back whatever they did before. It
+/// folds it into `lag` a sixty-fourth at a time: a claim moves it by a
+/// sixty-fourth of the skew at most, so one cannot pick a different moment for
+/// each shot. The first claim starts `lag`; a moment of tick nought saw
 /// nothing and is kept, touching nothing.
-[[nodiscard]] KeptPerception
-keepPerception(PerceptionContext claimed, std::uint64_t arrived, double skew, std::optional<double>& lag) noexcept;
+[[nodiscard]] KeptPerception keepPerception(
+    PerceptionContext claimed, std::uint64_t arrived, double skew, double most, std::optional<double>& lag) noexcept;
 
 /// The checksum record: a client's hash of its whole predicted scope
 /// at a confirmed server tick (checksum.h), and the fingerprint of the scope
