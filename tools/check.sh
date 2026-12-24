@@ -20,6 +20,7 @@
 #                            games, and every integration test.
 #   tools/check.sh nightly   also clang-shipping and wasm-shipping, the
 #                            tick and web download budgets measured in them,
+#                            the games that draw under ThreadSanitizer,
 #                            the elementary functions' errors against long
 #                            double, and the tests labeled quarantined, whose
 #                            failures it names and does not count.
@@ -29,7 +30,7 @@
 #                            machine of its own: rules, a preset (its tree
 #                            built and the tier's tests of it, the browsers
 #                            with wasm-development), integration, and in
-#                            nightly tick-budget and web-budget.
+#                            nightly drawn-thread, tick-budget and web-budget.
 #
 # The builds are the presets of CMakePresets.json, in out/<preset>, reused
 # from run to run. Each tree's logs sit beside it. JOBS (default 8) bounds
@@ -51,7 +52,7 @@ pr' 'clang-development | pr' 'clang-sanitize | pr' 'gcc-debug | pr' 'wasm-develo
 full' 'clang-development | full' 'clang-sanitize | full' 'clang-thread | full' 'gcc-debug) ;;
 full' 'wasm-development | full' 'integration) ;;
 nightly' 'clang-development | nightly' 'clang-sanitize | nightly' 'clang-thread | nightly' 'gcc-debug) ;;
-nightly' 'wasm-development | nightly' 'integration | nightly' 'tick-budget | nightly' 'web-budget) ;;
+nightly' 'wasm-development | nightly' 'integration | nightly' 'drawn-thread | nightly' 'tick-budget | nightly' 'web-budget) ;;
 *)
     echo "check.sh: the $tier tier has no part \"$part\"" >&2
     exit 2
@@ -162,8 +163,9 @@ format() {
 
 # Builds one preset and runs its tests. `select` is reached (the tests the
 # change can reach), all, or none; `labels` is unit (every test but the
-# integration ones), integration (those alone), or every. Any targets named
-# after the jobs are built in place of the whole tree.
+# integration ones), integration (those alone), drawn (those of them whose
+# client draws, on a thread of its own beside the World), or every. Any
+# targets named after the jobs are built in place of the whole tree.
 build_and_test() {
     local preset=$1 select=$2 labels=$3 run_jobs=$4
     local targets=()
@@ -197,6 +199,7 @@ build_and_test() {
     local filter=() excluded=(quarantined)
     [ "$labels" = unit ] && excluded+=(integration)
     [ "$labels" = integration ] && filter+=(-L "$integration")
+    [ "$labels" = drawn ] && filter+=(-L "$integration" -R '^(client_.*|.*_drawn|plaza_split)$')
     filter+=(-LE "^($(IFS='|'; echo "${excluded[*]}"))\$")
     if [ "$select" = reached ]; then
         local reached
@@ -210,6 +213,7 @@ build_and_test() {
     # Integration tests play a server, a client and a GPU each: a few at once.
     local test_jobs=$run_jobs
     [ "$labels" = integration ] && test_jobs=$((run_jobs < 4 ? run_jobs : 4))
+    [ "$labels" = drawn ] && test_jobs=2
     # A test that sets no limit of its own ends after twenty minutes, so one
     # that hangs ends the check rather than holding it. A process a test
     # left running is killed and named, and fails the check (tools/reap.py).
@@ -248,7 +252,8 @@ build_and_test() {
         sed -n '/^[0-9]*% tests passed/,$p' "out/$preset.$labels.log"
         fail "$preset $labels tests"
     fi
-    [ "$tier" = nightly ] && quarantined_tests "$preset" "$labels" "$test_jobs"
+    # The quarantined of the drawn run with the integration ones.
+    [ "$tier" = nightly ] && [ "$labels" != drawn ] && quarantined_tests "$preset" "$labels" "$test_jobs"
     return 0
 }
 
@@ -413,6 +418,7 @@ run_part() {
             web_plays
         fi
         ;;
+    drawn-thread) build_and_test clang-thread all drawn "$jobs" ;;
     tick-budget) tick_budget ;;
     web-budget) web_budget ;;
     *)
@@ -455,6 +461,7 @@ run_tier() {
             build_and_test clang-development all integration "$jobs"
         fi
         if [ "$tier" = nightly ] && [ "$failures" -eq 0 ]; then
+            build_and_test clang-thread all drawn "$jobs"
             tick_budget
             web_budget
             elementary_error

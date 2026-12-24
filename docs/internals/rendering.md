@@ -22,7 +22,7 @@ A driver may take a second for one pipeline, and a compile can neither be stoppe
 
 ## Frames and stages
 
-Each Host iteration makes one frame:
+Each Host iteration makes one frame, or none while the frame before is still being made beside it ([runtime.md](runtime.md)):
 
 1. **Extract** (`presentation_extract`): the CPU halves (`render_canvas`, `render_scene`) copy what they draw out of the World, so the World is free again before any drawing work.
 2. **Queue** (`present`): they cull against each view's cameras, order and batch, and queue draws.

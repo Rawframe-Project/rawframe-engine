@@ -146,7 +146,8 @@ public:
         }
         // A run that keeps its pictures compiles each pipeline as it is asked
         // for, so that a picture holds the same whatever a compiler took.
-        if (!context.configuration().path("render.capture").has_value()) {
+        captures_ = context.configuration().path("render.capture").has_value();
+        if (!captures_) {
             settings_->builders = context.blockingIoExecutor();
             settings_->builder = context.owner();
         }
@@ -308,7 +309,7 @@ private:
         // What opens the device may say in a box of the system's own why none
         // could be had, which only the main thread shows.
         if (windows_ == nullptr) {
-            context_->keepInRow(!opened_);
+            context_->keepInRow(captures_ || !opened_);
             return;
         }
         const std::span<const window::SurfaceState> kStates = windows_->states();
@@ -319,7 +320,6 @@ private:
                    before.pixelSize.width == now.pixelSize.width && before.pixelSize.height == now.pixelSize.height &&
                    before.occluded == now.occluded && before.display == now.display;
         });
-        context_->keepInRow(kChanged || !opened_);
         states_.assign(kStates.begin(), kStates.end());
         for (const window::SurfaceState& state : states_) {
             if (auto bundle = windows_->take(state.window)) {
@@ -331,6 +331,14 @@ private:
                 return state.window == held.first && state.generation == held.second.generation;
             });
         });
+        // Until each is as its window asks: a frame that waits for the device or
+        // for its turn leaves it for a later one.
+        context_->keepInRow(
+            captures_ || kChanged || !opened_ || !std::ranges::all_of(states_, [this](const auto& state) {
+                const auto kSurface = surfaces_.find(state.window);
+                return !handles_.contains(state.window) && (kSurface == surfaces_.end() || device_ == nullptr ||
+                                                            device_->fits(kSurface->second.key, state, policy_));
+            }));
     }
 
     /// The handles of `window`'s surface, given once; none while it has none.
@@ -589,6 +597,9 @@ private:
     std::uint64_t reconfigured_ = 0;
     std::uint64_t notDrawable_ = 0;
     bool opened_ = false;
+    /// A run that keeps its pictures holds the same in each, whatever a thread
+    /// takes: made in one row.
+    bool captures_ = false;
     bool lostSeen_ = false;
     diagnostics::Emitter emitter_;
     composition::ParticipantContext* context_ = nullptr;
