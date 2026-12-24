@@ -634,6 +634,29 @@ RAWFRAME_TEST(TemporalAntiAliasingBlendsEdgesWithoutGhosts) {
         return pieces;
     };
     RAWFRAME_EXPECT(kOffBy("ground beside a car", kGround) < 0.82);
+    // Rods about a texel wide that pass before one another, each at a speed of
+    // its own, as wheat does past a train: no picture before holds what a texel
+    // of them shows now.
+    const auto kRods = [](int index) {
+        std::vector<SceneDraw> rods;
+        for (int at = 0; at < 160; ++at) {
+            const float kLight = at % 3 == 0 ? 0.05F : 0.5F + (0.1F * static_cast<float>(at % 6));
+            const float kStep = 0.4F + (0.13F * static_cast<float>(at % 11));
+            SceneDraw rod = box(8 + (0.01F * static_cast<float>(at)), 1, {kLight, kLight, kLight, 1});
+            rod.model[0] = 0.08F + (0.02F * static_cast<float>(at % 5));
+            rod.model[4] = 0.4F * static_cast<float>((at % 7) - 3);
+            rod.model[5] = 10;
+            rod.model[10] = 0.004F;
+            // Out at one side, in at the other.
+            const float kGone = (static_cast<float>((at * 37) % 160) * 0.12F) + (kStep * static_cast<float>(index));
+            rod.model[12] = kGone - (std::floor(kGone / 19.2F) * 19.2F) - 9.6F;
+            rod.previous = rod.model;
+            rod.previous[12] -= kStep;
+            rods.push_back(rod);
+        }
+        return rods;
+    };
+    RAWFRAME_EXPECT(kOffBy("rods that pass one another", kRods) < 0.9);
 }
 
 RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
