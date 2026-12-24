@@ -64,7 +64,7 @@ A material's graph reads a set in a `rawframe/vertex_values@1` node: its four nu
 
 Each number is kept as a 16-bit float: exact to about one part in two thousand, 65,504 at most.
 
-A mesh of 128 triangles or more and without a skin also gets coarser levels: the same mesh with fewer triangles, each for about half the size on the picture. They keep to its surface, colors and texture, and parts that meet keep the same edge. Collision uses the whole mesh. `"levels": false` in the sidecar's settings leaves them out, for a mesh that a level spoils. One that lies closely over another, such as lettering on a curved wall, can sink into it by less than a pixel and be gone.
+A mesh of 128 triangles or more and without a skin also gets coarser levels: the same mesh with fewer triangles, each for about half the size on the picture. They keep to its surface, colors and texture, and parts that meet keep the same edge. Collision uses the whole mesh. `"levels": false` in the sidecar's settings leaves them out, for a mesh that a level spoils. One that lies closely over another, such as lettering on a curved wall, can sink into it by less than a pixel and be gone. A mesh whose material moves its vertices is always drawn whole, near and far.
 
 ## Terrains
 

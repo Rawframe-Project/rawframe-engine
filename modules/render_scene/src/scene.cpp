@@ -436,6 +436,12 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                 into.push_back(draw);
             }
         };
+        // Whether the material a run is drawn with moves its vertices.
+        const auto kIsMoved = [&](const Run& run) {
+            const auto kFound = materials.find(kModel.material != 0 ? kModel.material : run.material);
+            const auto* const kProgram = kFound != materials.end() ? frame.programs[kFound->second].get() : nullptr;
+            return kProgram != nullptr && kProgram->moves;
+        };
         bool hidden = instance->casts == Casts::Unseen;
         // Draws `runs` of what lies within a sphere: into the shadows
         // whether seen or not, or `casts` in their place where given, and
@@ -526,7 +532,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             // holds a limb swung about its middle.
             const Vector kCenter = kPlaced(kBounds.center);
             const float kRadius = kBounds.radius * (instance->joints != 0 ? 2.0F : 1.0F) * kLargest;
-            const DrawnLevel& kLevel = levelSeen(kBounds.levels, kCenter, kRadius, kLargest, kHalfLine);
+            // What a material moves is drawn whole: a flat flag needs all its
+            // vertices to wave, and no level's error tells of that.
+            const bool kMoves = kBounds.levels.size() > 1 && std::ranges::any_of(kBounds.levels.front().runs, kIsMoved);
+            const DrawnLevel& kLevel =
+                kMoves ? kBounds.levels.front() : levelSeen(kBounds.levels, kCenter, kRadius, kLargest, kHalfLine);
             static_cast<void>(kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius));
         }
         for (const Chunked& kChunk : kBounds.chunks) {

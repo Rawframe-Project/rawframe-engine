@@ -741,13 +741,16 @@ RAWFRAME_TEST(AMeshsPartsDrawWithTheirOwnMaterials) {
     crate->levels[0].parts[1].firstIndex = 3;
     crate->levels[0].parts[1].indexCount = 3;
     constexpr std::uint64_t kCrate = 0xc4a7e;
+    auto waving = std::make_shared<material::ProgramMaterial>();
+    waving->moves = true;
     auto schema = registry();
     world::World world{schema};
-    auto scene =
-        *Scene::create(*schema,
-                       {.models = {kModelId},
-                        .meshes = {{.id = kCrate, .mesh = crate}},
-                        .materials = {{.id = 0xa1, .blob = noMaterial()}, {.id = 0xa2, .blob = noMaterial()}}});
+    auto scene = *Scene::create(*schema,
+                                {.models = {kModelId},
+                                 .meshes = {{.id = kCrate, .mesh = crate}},
+                                 .materials = {{.id = 0xa1, .blob = noMaterial()},
+                                               {.id = 0xa2, .blob = noMaterial()},
+                                               {.id = 0xa3, .blob = noMaterial(), .program = waving}}});
     const auto kPlace = [&](std::uint64_t material, double z) {
         const world::EntityHandle kEntity = *world.create();
         Model model{.mesh = kCrate, .material = material};
@@ -795,8 +798,12 @@ RAWFRAME_TEST(AMeshsPartsDrawWithTheirOwnMaterials) {
     RAWFRAME_EXPECT(kFar(540) == std::pair(std::size_t{7}, std::ptrdiff_t{0}));
     kPlace(0, -1002);
     RAWFRAME_EXPECT(kFar(540) == std::pair(std::size_t{9}, std::ptrdiff_t{2}));
+    // What its material moves stays whole however far, or a flat flag would
+    // not wave.
+    kPlace(0xa3, -5000);
+    RAWFRAME_EXPECT(kFar(540) == std::pair(std::size_t{10}, std::ptrdiff_t{2}));
     // And whole for a picture of twice the lines.
-    RAWFRAME_EXPECT(kFar(1080) == std::pair(std::size_t{10}, std::ptrdiff_t{0}));
+    RAWFRAME_EXPECT(kFar(1080) == std::pair(std::size_t{11}, std::ptrdiff_t{0}));
 }
 
 RAWFRAME_TEST(TranslucentModelsComeLastFarthestFirst) {
