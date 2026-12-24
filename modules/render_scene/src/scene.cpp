@@ -183,6 +183,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     latest.seconds = running;
     frame.wind = {blowing, before.wind.value_or(blowing)};
     latest.wind = blowing;
+    frame.stars = starsOf(starsNow);
+    frame.clouds = cloudsOf(cloudsNow, camera.eye, cloudsDrift);
     frame.draws.clear();
     frame.named.clear();
     frame.palette.clear();
@@ -986,6 +988,12 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     if (settings.sunShadows.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->sunShadows, kQueryOf(*settings.sunShadows, sizeof(SunShadows)));
     }
+    if (settings.stars.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->stars, kQueryOf(*settings.stars, sizeof(Stars)));
+    }
+    if (settings.clouds.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->clouds, kQueryOf(*settings.clouds, sizeof(Clouds)));
+    }
     if (settings.fog.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->fog, kQueryOf(*settings.fog, sizeof(Fog)));
     }
@@ -1114,6 +1122,14 @@ const std::optional<Wind>& Scene::extractedWind() const noexcept {
 
 void Scene::blow(const SceneWind& wind) noexcept {
     state_->blowing = wind;
+}
+
+const std::optional<Clouds>& Scene::extractedClouds() const noexcept {
+    return state_->cloudsNow;
+}
+
+void Scene::carryClouds(const std::array<double, 2>& drift) noexcept {
+    state_->cloudsDrift = drift;
 }
 
 void Scene::undrawn() noexcept {

@@ -346,6 +346,9 @@ void Scene::State::reflect(const SceneCamera& camera) {
     shown.skyChangeNow = skyChangeNow;
     shown.sunDiscNow = sunDiscNow;
     shown.fogNow = fogNow;
+    shown.starsNow = starsNow;
+    shown.cloudsNow = cloudsNow;
+    shown.cloudsDrift = cloudsDrift;
     // The view's shadow maps hold what lies about its own way. What a mirror
     // shows of another gets maps of its own, half as wide.
     const SceneCamera kSeen = mirrored(camera, chosen->side);

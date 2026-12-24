@@ -414,6 +414,45 @@ struct SceneAir {
 /// Y; none for a game with no fog.
 [[nodiscard]] SceneAir airOf(const std::optional<Fog>& asked, double eyeHeight) noexcept;
 
+/// The stars of the sky, made sound: the brightest one's luminance, nought
+/// for none; the cells along an edge of the cube they stand on; and how
+/// much they flicker, nought to one.
+struct SceneStars {
+    float luminance = 0;
+    std::uint32_t side = 0;
+    float twinkle = 0;
+
+    friend bool operator==(const SceneStars&, const SceneStars&) = default;
+};
+
+/// The stars a game asks for; none for a game with none.
+[[nodiscard]] SceneStars starsOf(const std::optional<Stars>& asked) noexcept;
+
+/// The clouds of the sky, made sound: how much of it their heaps and their
+/// streaks cover, nought to one; how far the layer of each is above the eye
+/// and where the eye is among them, in heaps, wound back by their drift; the
+/// level way the streaks are drawn out; how many times the sun's light on the
+/// ground reaches them; and the share of light they give back.
+struct SceneClouds {
+    bool enabled = false;
+    float cover = 0;
+    float streaks = 0;
+    float above = 0;
+    float streaksAbove = 0;
+    std::array<double, 2> place{0, 0};
+    std::array<float, 2> along{1, 0};
+    float sunlight = 1;
+    std::array<float, 3> albedo{1, 1, 1};
+
+    friend bool operator==(const SceneClouds&, const SceneClouds&) = default;
+};
+
+/// The clouds a game asks for, seen from `eye` in the World's axes once
+/// they went `drift` meters along its X and Z; none for a game with none.
+[[nodiscard]] SceneClouds cloudsOf(const std::optional<Clouds>& asked,
+                                   const std::array<double, 3>& eye,
+                                   const std::array<double, 2>& drift) noexcept;
+
 /// A punctual light as the extract stage copies it out of the World, where
 /// its entity's pose puts it: a point's or a spot's.
 struct LightInstance {
@@ -908,6 +947,8 @@ struct SceneFrame {
     std::array<SceneWind, 2> wind{};
     SceneShadows shadows;
     SceneAir air;
+    SceneStars stars;
+    SceneClouds clouds;
     SceneTemporal temporal;
     SceneLightShadows lightShadows;
     SceneMetering metering;
@@ -1191,6 +1232,8 @@ struct SceneSettings {
     std::optional<schema::ComponentTypeId> skyChange;
     std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> sunShadows;
+    std::optional<schema::ComponentTypeId> stars;
+    std::optional<schema::ComponentTypeId> clouds;
     std::optional<schema::ComponentTypeId> fog;
     /// The game's wind component, if it declares one.
     std::optional<schema::ComponentTypeId> wind;
@@ -1321,6 +1364,12 @@ public:
     /// in several scenes gives each the same one: how far the gusts were
     /// carried is summed once (`windAfter`).
     void blow(const SceneWind& wind) noexcept;
+    /// The clouds the World names, as extracted; none where it names none.
+    [[nodiscard]] const std::optional<Clouds>& extractedClouds() const noexcept;
+    /// How far the clouds of the frames queued from now were carried, in
+    /// meters: summed once for all the scenes that show a World, as the wind's
+    /// gusts are (`CarriedClouds`).
+    void carryClouds(const std::array<double, 2>& drift) noexcept;
 
     /// The view and queue stages, in `present`: the extracted models seen
     /// through `camera` and culled to its view, those in view in the order
@@ -1408,6 +1457,8 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> skyChange;
     std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> sunShadows;
+    std::optional<schema::ComponentTypeId> stars;
+    std::optional<schema::ComponentTypeId> clouds;
     std::optional<schema::ComponentTypeId> fog;
     std::optional<schema::ComponentTypeId> wind;
     std::optional<schema::ComponentTypeId> mirror;

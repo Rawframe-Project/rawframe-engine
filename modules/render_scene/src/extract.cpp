@@ -249,6 +249,8 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
     kFirstOf(state.skyChange, state.skyChangeNow);
     kFirstOf(state.sunDisc, state.sunDiscNow);
     kFirstOf(state.sunShadows, state.sunShadowsNow);
+    kFirstOf(state.stars, state.starsNow);
+    kFirstOf(state.clouds, state.cloudsNow);
     kFirstOf(state.fog, state.fogNow);
     kFirstOf(state.wind, state.windNow);
     state.punctual.clear();

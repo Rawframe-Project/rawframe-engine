@@ -44,6 +44,8 @@ struct Scene::State {
     std::optional<world::ColumnQuery> skyChange;
     std::optional<world::ColumnQuery> sunDisc;
     std::optional<world::ColumnQuery> sunShadows;
+    std::optional<world::ColumnQuery> stars;
+    std::optional<world::ColumnQuery> clouds;
     std::optional<world::ColumnQuery> fog;
     std::optional<world::ColumnQuery> wind;
     /// The mirrors' query, and what the frame extracted.
@@ -136,6 +138,10 @@ struct Scene::State {
     std::optional<SkyChange> skyChangeNow;
     std::optional<SunDisc> sunDiscNow;
     std::optional<SunShadows> sunShadowsNow;
+    std::optional<Stars> starsNow;
+    std::optional<Clouds> cloudsNow;
+    /// How far the clouds were carried, in meters (`Scene::carryClouds`).
+    std::array<double, 2> cloudsDrift{};
     std::optional<Fog> fogNow;
     std::optional<Wind> windNow;
     /// Whether the sky is drawn graded.
