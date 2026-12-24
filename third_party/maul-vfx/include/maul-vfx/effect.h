@@ -94,6 +94,9 @@ extern "C"
 // The most particles an emitter may spawn a unit of distance.
 #define MVFX_MAX_DISTANCE_RATE 1e4f
 
+// The shortest stretch a distance curve may shape (distancePeriod).
+#define MVFX_MIN_DISTANCE_PERIOD 0x1p-10f
+
 // The most drag an emitter or a particle may have, a second.
 #define MVFX_MAX_DRAG 1000.0f
 
@@ -1144,6 +1147,20 @@ extern "C"
         // all; a step owing more than its capacity (a long jump) drops the
         // rest.
         float ratePerDistance;
+        // The shape of ratePerDistance over each stretch of distancePeriod:
+        // no keys keeps it constant; otherwise its value at the share of the
+        // stretch gone, from 0 to 1, times ratePerDistance. Its keys follow
+        // the rules of rateCurve's, with MVFX_MAX_DISTANCE_RATE as the most.
+        // Its first birth comes where its integral along the way reaches a
+        // half, and one more at each whole number past that, so a curve that
+        // owes a whole number a stretch gives every stretch the same births
+        // and steps of any length give the same on a straight way.
+        mvfxCurve distanceCurve;
+        // The length of one stretch in units of distance, from
+        // MVFX_MIN_DISTANCE_PERIOD to MVFX_MAX_EXTENT; needed with
+        // distanceCurve, 0 without it. The first starts where the instance
+        // does, or where mvfxInstance_SetTravel says.
+        float distancePeriod;
         // The parameter whose x multiplies rate and ratePerDistance, an
         // index below the effect's count; -1 for none. Each step reads it
         // at its start and holds it over the step, below 0 as 0, and what

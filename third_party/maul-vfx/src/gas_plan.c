@@ -125,6 +125,7 @@ static void StepPlan(const mvfxInstance* live, int32_t g, int32_t s, mvfxGasPlan
         .ticks = end - start,
         .stopTick = live->stopTick,
         .cleared = s == 0 && live->planCleared,
+        .clears = live->planClears,
         .forceCount = compiled->def.forceCount,
         .ownObstacleCount = compiled->hasObstacles ? compiled->def.obstacleCount : 0,
         .obstaclesKnown = state->obstaclesKnown || s > 0,

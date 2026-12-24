@@ -45,6 +45,7 @@ void mvfxBeginPlans(mvfxInstance* instance)
     instance->planSteps = 0;
     instance->planFrom = instance->from;
     instance->planCleared = instance->clearPending;
+    instance->planClears += instance->clearPending ? 1u : 0u;
     instance->clearPending = false;
     for (int32_t e = 0; e < instance->effect->emitterCount; ++e)
     {

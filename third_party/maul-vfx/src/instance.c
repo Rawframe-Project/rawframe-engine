@@ -732,6 +732,7 @@ static void ResetEmitter(mvfxInstance* instance, int32_t e)
     state->ribbonCounter = 0;
     state->beamStrike = instance->effect->emitters[e].delay;
     state->distanceCarry = 0.0;
+    state->way = mvfxStartWay();
     state->distanceDelta = 0.0;
     state->distanceSkip = 0.0;
     state->distanceTake = 0;
@@ -764,6 +765,7 @@ void mvfxResetInstance(mvfxInstance* instance)
     instance->planCleared = false;
     instance->from = instance->to;
     instance->stepDistance = 0.0;
+    instance->travel = 0.0;
     instance->velocity[0] = 0.0f;
     instance->velocity[1] = 0.0f;
     instance->velocity[2] = 0.0f;

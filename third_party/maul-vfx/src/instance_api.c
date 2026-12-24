@@ -388,6 +388,8 @@ static void StepPlan(const mvfxInstance* live, int32_t emitter, int32_t s, mvfxE
                                 ? state->attachFrameCount
                                 : 0,
         .cleared = s == 0 && live->planCleared,
+        .clears = live->planClears,
+        .idle = state->lastDeath <= start && state->planCount == 0 && state->planHostCount == 0,
         .owed = split ? state->planStepOwed[s] : state->owed,
     };
     SpawnWindow(live, emitter, planOut);
@@ -646,6 +648,30 @@ mvfxResult mvfxInstance_SetTransform(mvfxContext* context, mvfxInstanceId instan
         mvfxInstance_SetTransformWork(context, instance, origin, rotation, scale, teleport);
     mvfxFloatEnvLeave(env);
     return result;
+}
+
+mvfxResult mvfxInstance_SetTravel(mvfxContext* context, mvfxInstanceId instance, double distance)
+{
+    if (context == nullptr)
+    {
+        return mvfx_errorInvalid;
+    }
+    if (mvfxRefusesHostCall(context))
+    {
+        return mvfx_errorBusy;
+    }
+    if (!(fabs(distance) <= 0x1p52))
+    {
+        mvfxCountMisuse(context);
+        return mvfx_errorInvalid;
+    }
+    mvfxInstance* live = mvfxContextInstance(context, instance);
+    if (live == nullptr)
+    {
+        return mvfx_errorStale;
+    }
+    live->travel = distance;
+    return mvfx_success;
 }
 
 mvfxResult mvfxInstance_SetVisible(mvfxContext* context, mvfxInstanceId instance, bool visible)

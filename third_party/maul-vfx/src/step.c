@@ -124,6 +124,7 @@ static void BeginStep(mvfxInstance* instance, int64_t ticks)
 static void EndStep(mvfxInstance* instance)
 {
     instance->from = instance->to;
+    instance->travel += instance->stepDistance;
     instance->stepDistance = 0.0;
 }
 

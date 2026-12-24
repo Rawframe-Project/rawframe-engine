@@ -80,6 +80,7 @@ static void StepPlan(const mvfxInstance* live, int32_t w, int32_t s, mvfxWaterPl
         .ticks = end - start,
         .stopTick = live->stopTick,
         .cleared = s == 0 && live->planCleared,
+        .clears = live->planClears,
         .pushCount = s == 0 ? state->planPushCount : 0,
         .enableTerrain = state->planHasTerrain,
         .terrain = state->planTerrain,
