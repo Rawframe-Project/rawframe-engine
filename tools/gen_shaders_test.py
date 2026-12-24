@@ -68,11 +68,21 @@ class Stamp(unittest.TestCase):
                 self.assertEqual(scene() != told, counts, path.name)
             finally:
                 path.write_bytes(before)
-        # A way to another file that the digest would not follow is refused.
-        result = self.changed(Path("modules/render_scene_gpu/shaders/mesh.slang"),
-                              lambda path: path.write_bytes(path.read_bytes() + b'#include "sky.slang"\n'))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("takes another file", result.stderr)
+        # A second import on a line is followed, and a way to another file
+        # that the digest would not follow is refused.
+        mesh = shaders / "mesh.slang"
+        before = mesh.read_bytes()
+        try:
+            mesh.write_bytes(before + b"/* a */ import light; import sky;\n")
+            told = scene()
+            (shaders / "sky.slang").write_bytes((shaders / "sky.slang").read_bytes() + b"\n")
+            self.assertNotEqual(scene(), told)
+            for other in (b'#include "sky.slang"\n', b"float a; import\n  render.sky;\n"):
+                mesh.write_bytes(before + other)
+                self.assertIn("takes another file", self.check().stderr)
+        finally:
+            mesh.write_bytes(before)
+            (shaders / "sky.slang").write_bytes((ROOT / "modules/render_scene_gpu/shaders/sky.slang").read_bytes())
 
     def check(self):
         return subprocess.run([sys.executable, "-B", str(self.copy / "tools/gen_shaders.py"), "--check"],
