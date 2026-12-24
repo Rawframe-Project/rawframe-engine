@@ -280,6 +280,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     // Half a line of the picture, a meter ahead: how far a level may be off
     // there. Of two surfaces, one seen past the edge of the other, each may be.
     const float kHalfLine = kTall / std::max(camera.lines, 1.0F);
+    frame.halfLine = kHalfLine;
     const std::array<float, 4> kWindow = behind.has_value() ? behind->window : std::array<float, 4>{-1, -1, 1, 1};
     const float kLeft = std::atan(-kWindow[0] * kTall * kAspect);
     const float kDown = std::atan(-kWindow[1] * kTall);
@@ -1106,6 +1107,7 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         for (std::size_t four = 0; four < std::min(cut->weights.size(), ground.weights.size()); ++four) {
             ground.weights[four] = kHold(cut->weights[four]);
         }
+        ground.holes = cut->holes != nullptr ? kHold(cut->holes) : 0;
         state->meshes.at(kMesh.id).ground = ground;
     }
     placeMaterials(*state, settings.materials);

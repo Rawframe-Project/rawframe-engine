@@ -191,6 +191,8 @@ RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {
     // flat but for a ridge 40 meters high across the first.
     constexpr std::uint64_t kRidge = 0xf00d1;
     constexpr std::uint64_t kFlat = 0xf00d2;
+    constexpr std::uint64_t kPit = 0xf00d3;
+    constexpr std::uint64_t kComing = 0xf00d4;
     constexpr std::uint32_t kColumns = 33;
     constexpr std::uint32_t kRows = 65;
     const auto kHeights = [](std::uint32_t ridge) {
@@ -207,8 +209,21 @@ RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {
     };
     const auto kRidged = kHeights(12);
     const auto kLevel = kHeights(kColumns);
+    // A pit from 200 meters to 120 left of the middle.
+    const auto kHoles = [] {
+        texture::Texture holes{.format = texture::Format::R8};
+        texture::Level level{.width = kColumns, .height = kRows};
+        for (std::uint32_t at = 0; at < kColumns * kRows; ++at) {
+            const std::uint32_t kColumn = at % kColumns;
+            const std::uint32_t kRow = at / kColumns;
+            level.bytes.push_back(std::byte{
+                static_cast<std::uint8_t>(kColumn >= 12 && kColumn < 20 && kRow >= 10 && kRow < 54 ? 255 : 0)});
+        }
+        holes.levels.push_back(std::move(level));
+        return std::make_shared<const texture::Texture>(std::move(holes));
+    }();
     const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
-        return id == kRidge ? kRidged : id == kFlat ? kLevel : nullptr;
+        return id == kRidge ? kRidged : id == kFlat ? kLevel : id == kPit ? kHoles : nullptr;
     };
     // From 300 meters up straight down, far from the World's origin: a
     // floor, and a tower 30 meters high 100 meters behind the ridge.
@@ -243,7 +258,7 @@ RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {
     }
     // The sun over the ridge, climbing one in five: its shadow is 200
     // meters long, from -200 to nought.
-    const auto kLook = [&](float climbs) {
+    const auto kLook = [&](float climbs, std::uint32_t line = 20) {
         const float kLong = std::hypot(1.0F, climbs);
         frame.lights.toSun = {-1 / kLong, climbs / kLong, 0};
         frame.lights.sun = {60000, 60000, 60000};
@@ -252,7 +267,7 @@ RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {
         RAWFRAME_EXPECT(kPixels.has_value());
         std::vector<float> row(kSide);
         for (std::uint32_t x = 0; x < kSide && kPixels.has_value(); ++x) {
-            row[x] = lightAt(*kPixels, x, 20)[1];
+            row[x] = lightAt(*kPixels, x, line)[1];
         }
         std::printf("a sun one in %.1f:", 1 / climbs);
         for (std::uint32_t x = 0; x < kSide; x += 4) {
@@ -280,4 +295,61 @@ RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {
     const auto [kHigh, kSame] = kLook(0.4F);
     RAWFRAME_EXPECT((*made)->statistics().landShadowsMade == kMade + 1);
     RAWFRAME_EXPECT(kHigh[kAt(-180)] == 0 && kHigh[kAt(-125)] < 0.02F && kHigh[kAt(-70)] > kOpen);
+    // While another terrain's heights are on their way the map before is shown.
+    frame.grounds[1].height = kComing;
+    RAWFRAME_EXPECT(kLook(0.4F).first == kHigh && (*made)->statistics().landShadowsMade == kMade + 1);
+    frame.grounds[1].height = kFlat;
+
+    // A slab high over the ridge that leans back from the sun, whose disc goes
+    // under the horizon: it has half of its light, then none.
+    SceneDraw slab = kPlaced(-100, 81, 20);
+    slab.model[0] = slab.model[5] = slab.model[1] = 20 * std::sqrt(0.5F);
+    slab.model[4] = -slab.model[1];
+    slab.previous = slab.model;
+    frame.draws[1] = slab;
+    const auto kSlab = [&](float climbs) {
+        frame.lights.toSun = {-std::sqrt(1 - (climbs * climbs)), climbs, 0};
+        const auto kPixels = drawnWith(
+            **framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::framesLandShadowed, kTextures);
+        return kPixels.has_value() ? lightAt(*kPixels, 14, 32)[1] : -1;
+    };
+    const float kOver = kSlab(0.02F);
+    const float kOn = kSlab(0);
+    const float kUnder = kSlab(-0.02F);
+    std::printf("a slab under a sun over the horizon %.3f, on it %.3f, under it %.3f\n",
+                static_cast<double>(kOver),
+                static_cast<double>(kOn),
+                static_cast<double>(kUnder));
+    RAWFRAME_EXPECT(kOver > 0.05F && std::abs(kOn - (kOver / 2)) < 0.1F * kOver && kUnder == 0);
+
+    // A pit forty meters deep: its rim shades the floor beside it under a sun
+    // halfway up, and the land that is not there shades nothing.
+    frame.grounds.resize(1);
+    frame.grounds[0].height = kFlat;
+    frame.grounds[0].holes = kPit;
+    frame.draws = {kPlaced(0, -40, 320)};
+    const std::vector<float> kFloor = kLook(1).first;
+    RAWFRAME_EXPECT(kFloor[14] < 0.01F && kFloor[18] > 0.05F);
+
+    // Flat land seen from two kilometers up and drawn 1.8 meters lower than it
+    // is, as fewer triangles may at that height: it is lit all the same.
+    const std::vector<render_scene::SceneGround> kGround = {{.position = {50000 - 160.0, 0, -70000 - 320.0},
+                                                             .columns = kColumns,
+                                                             .rows = kRows,
+                                                             .cell = 10,
+                                                             .height = kFlat}};
+    frame = scene->queue({.eye = {50000, 2000, -70000},
+                          .pitch = -1.5707964F,
+                          .fovY = 1.5707964F,
+                          .near = 0.1F,
+                          .exposure = 14,
+                          .aspect = 1});
+    frame.temporal.enabled = false;
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    frame.dither = false;
+    frame.lights.sky = {0, 0, 0};
+    frame.lights.ground = {0, 0, 0};
+    frame.grounds = kGround;
+    frame.draws = {kPlaced(0, -1701.8F, 320)};
+    RAWFRAME_EXPECT(kLook(0.1F, 31).first[33] > 0.02F);
 }

@@ -57,11 +57,12 @@ result::Status ContactPass::declare(const render_scene::SceneFrame& frame,
     if (land.enabled()) {
         block_.eye = land.placeOf(frame.eye);
         block_.land = {frame.lights.sunWidth, land.cell(), 0, 0};
+        block_.far = {frame.halfLine, LandShadow::discOf(frame), 0, 0};
     }
     block_.land[2] = tells(frame) ? 1.0F : 0.0F;
     bodies_ = &frame.particles;
     mrhiTextureDef def = mrhiDefaultTextureDef();
-    def.format = kAmbientFormat;
+    def.format = kContactFormat;
     def.width = width;
     def.height = height;
     if (const mrhiResult kDeclared = mrhiDeclareTexture(native_, &def, &lit_); kDeclared != mrhi_success) {
@@ -115,7 +116,8 @@ result::Status ContactPass::addPasses(
     // Until the surfaces' pipelines are made there is nothing to tell by.
     block_.land[2] = surfaced ? block_.land[2] : 0.0F;
     reaches_ = land.enabled() ? land.map() : none;
-    const std::array<mrhiAccess, 6> kReads = {mrhiAccess{.resource = depth_,
+    heights_ = land.enabled() ? land.heights() : none;
+    const std::array<mrhiAccess, 7> kReads = {mrhiAccess{.resource = depth_,
                                                          .kind = mrhi_accessSampled,
                                                          .range = {.baseMip = 0,
                                                                    .mipCount = MRHI_REMAINING,
@@ -126,7 +128,8 @@ result::Status ContactPass::addPasses(
                                               wholeOf(shadowsResource_, mrhi_accessStorageRead),
                                               wholeOf(cellsResource_, mrhi_accessStorageRead),
                                               wholeOf(surfaces_, mrhi_accessSampled),
-                                              wholeOf(reaches_, mrhi_accessSampled)};
+                                              wholeOf(reaches_, mrhi_accessSampled),
+                                              wholeOf(heights_, mrhi_accessSampled)};
     mrhiPassDef def = mrhiDefaultPassDef();
     def.colorTargets[0].resource = lit_;
     def.colorTargets[0].load = mrhi_loadDiscard;
@@ -167,12 +170,13 @@ result::Status ContactPass::record(const Pipelines& pipelines) {
     if (!enabled_) {
         return {};
     }
-    const std::array<mrhiBinding, 6> kBindings = {depthAt(0, depth_),
+    const std::array<mrhiBinding, 7> kBindings = {depthAt(0, depth_),
                                                   bufferAt(1, blockResource_, sizeof(ContactBlock)),
                                                   bufferAt(2, shadowsResource_, shadowBytes()),
                                                   bufferAt(3, cellsResource_, cellBytes()),
                                                   textureAt(4, surfaces_),
-                                                  textureAt(5, reaches_)};
+                                                  textureAt(5, reaches_),
+                                                  textureAt(6, heights_)};
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, pass_)) != mrhi_success ||
         (outcome = mrhiPass_SetGraphicsPipeline(native_, pass_, pipelines.contactShade.pipeline)) != mrhi_success ||

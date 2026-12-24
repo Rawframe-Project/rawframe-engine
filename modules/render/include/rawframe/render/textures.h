@@ -140,6 +140,8 @@ public:
     /// format the device does not sample or for want of room, each once:
     /// drawn as nothing, never as garbage, for the drawer to say which.
     [[nodiscard]] std::vector<RefusedTexture> refused();
+    /// Whether `choose` refused the texture `id` ever.
+    [[nodiscard]] bool refusedEver(std::uint64_t id) const noexcept;
     /// Brings every chosen texture into the open frame.
     [[nodiscard]] result::Status import();
     /// Lends the drawer a texture another recorder made in the open frame,

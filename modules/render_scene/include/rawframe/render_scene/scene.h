@@ -717,9 +717,9 @@ inline constexpr float kOverlayBehind = 1.0F;
 /// World, and texel (column, row) of its textures, which `Scene::texture`
 /// gives by these identities. `height` is one level of 32-bit floats, in
 /// meters, to be read exactly; `weights` hold four layers each, filtered
-/// (terrain::Pictures), nought past the last. `ground` is what they were
-/// made of: its layers' names, in the textures' order, and its samples for
-/// the CPU (`terrain::heightAt`).
+/// (terrain::Pictures), nought past the last; `holes` tells its cells that are
+/// holes, nought for a terrain without one. `ground` is what they were made of: its layers' names, in the textures'
+/// order, and its samples for the CPU (`terrain::heightAt`).
 struct SceneGround {
     world::EntityHandle entity;
     std::array<double, 3> position{0, 0, 0};
@@ -728,6 +728,7 @@ struct SceneGround {
     float cell = 1;
     std::uint64_t height = 0;
     std::array<std::uint64_t, 4> weights{};
+    std::uint64_t holes = 0;
     std::shared_ptr<const terrain::Ground> ground;
 
     friend bool operator==(const SceneGround&, const SceneGround&) = default;
@@ -808,6 +809,9 @@ struct SceneFrame {
     /// infinite far).
     Matrix view{};
     Matrix projection{};
+    /// Half a line of the picture a meter ahead, by which a thing drawn in
+    /// fewer triangles may be off for each meter.
+    float halfLine = 0;
     /// Where the eye looks, in the World's axes: what a cascade is chosen
     /// by.
     std::array<float, 3> forward{0, 0, -1};

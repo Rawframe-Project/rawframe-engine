@@ -18,8 +18,9 @@ namespace rawframe::render_scene_gpu {
 /// view's inverse, from clip space to the eye-relative World, and the view
 /// itself; the direction toward the sun; the length (nought where the view
 /// asks for none), the near plane, how many bodies cast a shadow, and one
-/// for the land's; where the eye is on the land's map; and the sun's width
-/// with the meters between the map's texels.
+/// for the land's; where the eye is on the land's map; the sun's width with
+/// the meters between the map's texels; and half a line of the picture a meter
+/// ahead, with how much of the sun's disc is over the horizon.
 struct ContactBlock {
     Matrix4 toPoint{};
     Matrix4 viewProjection{};
@@ -27,8 +28,9 @@ struct ContactBlock {
     std::array<float, 4> settings{};
     std::array<float, 4> eye{};
     std::array<float, 4> land{};
+    std::array<float, 4> far{};
 };
-static_assert(sizeof(ContactBlock) == 192, "the contact shadows' shader reads its block as 192 bytes");
+static_assert(sizeof(ContactBlock) == 208, "the contact shadows' shader reads its block as 208 bytes");
 
 /// What of the sun's light reaches each point the prepass left, past what
 /// its shadow maps hold, in one target the lit pass reads: the screen-space
@@ -98,6 +100,7 @@ private:
     mrhiResourceId depth_{};
     mrhiResourceId surfaces_{};
     mrhiResourceId reaches_{};
+    mrhiResourceId heights_{};
     mrhiResourceId lit_{};
     mrhiPassId pass_{};
 };

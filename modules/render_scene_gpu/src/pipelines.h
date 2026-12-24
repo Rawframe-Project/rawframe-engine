@@ -40,6 +40,8 @@ constexpr mrhiFormat kReflectionFormat = mrhi_formatRgba16Float;
 constexpr mrhiFormat kNormalsFormat = mrhi_formatRgba8Unorm;
 /// The reflection probes' atlas, as the pictures it holds are.
 constexpr mrhiFormat kProbeFormat = mrhi_formatRgba16Float;
+/// What of the sun is left on the side seen, and past what stands close by.
+constexpr mrhiFormat kContactFormat = mrhi_formatRg8Unorm;
 /// The land's heights, and how high its shadow reaches with how far off
 /// what casts it is, in meters.
 constexpr mrhiFormat kLandHeightFormat = mrhi_formatR32Float;

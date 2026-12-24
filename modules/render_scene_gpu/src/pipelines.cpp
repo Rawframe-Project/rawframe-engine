@@ -686,7 +686,7 @@ result::Status Pipelines::askFor(Effect effect) {
         def.fragmentEntry = "shade";
         def.fragmentEntryLength = 5;
         def.colorTargetCount = 1;
-        def.colorTargets[0].format = kAmbientFormat;
+        def.colorTargets[0].format = kContactFormat;
         return ask(def, contactShade);
     }
     case Effect::Decals: {

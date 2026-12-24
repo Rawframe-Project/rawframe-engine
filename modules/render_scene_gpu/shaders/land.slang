@@ -18,8 +18,8 @@ struct Land
 }
 
 // A terrain on the map: its first sample's place and height, in meters from
-// the map's corner and base; how far apart its samples are; and how many
-// there are each way.
+// the map's corner and base; how far apart its samples are; how many there
+// are each way; and one where it has holes.
 struct Ground
 {
     float4 place;
@@ -30,6 +30,8 @@ struct Ground
 [[vk::binding(1, 0)]] StructuredBuffer<Ground> grounds;
 // A terrain's heights, the map's, or what the pass before found.
 [[vk::binding(2, 0)]] Texture2D<float4> source;
+// Where a terrain's cells are holes.
+[[vk::binding(3, 0)]] Texture2D<float4> holes;
 
 // Where there is no land.
 static const float kNoLand = -1e9;
@@ -64,6 +66,19 @@ float seed(Map map) : SV_Target0
     }
     const int2 last = int2(ground.samples.yz) - 1;
     const int2 low = clamp(int2(floor(on)), int2(0), last);
+    // A hole is no land: its rim shades what lies in it, and it nothing. On the
+    // rim itself, where one of the cells that meet there is ground, there is.
+    if (ground.samples.w > 0.5)
+    {
+        const int2 after = min(low, last - 1);
+        const int2 before = clamp(int2(ceil(on)) - 1, int2(0), last - 1);
+        const float least = min(min(holes.Load(int3(after, 0)).r, holes.Load(int3(before, 0)).r),
+                                min(holes.Load(int3(before.x, after.y, 0)).r, holes.Load(int3(after.x, before.y, 0)).r));
+        if (least > 0.5)
+        {
+            discard;
+        }
+    }
     const int2 high = min(low + 1, last);
     const float2 within = clamp(on - float2(low), float2(0.0), float2(1.0));
     const float2 above = float2(source.Load(int3(low, 0)).r, source.Load(int3(high.x, low.y, 0)).r);

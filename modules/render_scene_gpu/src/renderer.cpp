@@ -422,7 +422,7 @@ struct SceneRenderer::State {
         for (const std::uint64_t kId : probeAtlas->lacks(scene)) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
-        // The terrains' heights, until the land's shadow has its own of them.
+        // The terrains' heights and holes, until the land's shadow has its own.
         for (const std::uint64_t kId : land->needs(scene)) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }

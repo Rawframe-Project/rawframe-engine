@@ -147,6 +147,9 @@ result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& gr
     for (texture::Texture& four : pictures.weights) {
         cut->weights.push_back(std::make_shared<const texture::Texture>(std::move(four)));
     }
+    if (!pictures.holes.levels.empty()) {
+        cut->holes = std::make_shared<const texture::Texture>(std::move(pictures.holes));
+    }
     return cut;
 }
 

@@ -84,6 +84,8 @@ struct GroundCut {
     float cell = 1;
     std::shared_ptr<const texture::Texture> height;
     std::vector<std::shared_ptr<const texture::Texture>> weights;
+    /// None for a ground without a hole.
+    std::shared_ptr<const texture::Texture> holes;
 };
 
 /// A mesh's parts, the next joined to one of the same material.
