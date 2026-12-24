@@ -1,6 +1,7 @@
 #include "rawframe/world_kest/kest_systems.h"
 
 #include "doorway.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/persistent.h"
 #include "rawframe/world_kest/errors.h"
 
@@ -637,6 +638,8 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
         .name = "World.create", .function = &createDoor, .context = doorway.get(), .gives = kEntityParameter}));
     RAWFRAME_TRY(doors.add(kest::Door{
         .name = "World.destroy", .function = &destroyDoor, .context = doorway.get(), .takes = kEntityParameter}));
+    RAWFRAME_TRY(doors.add(kest::Door{
+        .name = "World.jumped", .function = &jumpedDoor, .context = doorway.get(), .takes = kEntityParameter}));
     RAWFRAME_TRY(doors.add(kest::Door{.name = "Scene.spawn",
                                       .function = &spawnDoor,
                                       .context = doorway.get(),
@@ -785,6 +788,11 @@ result::Status KestSystems::declareSystems(const schema::SchemaRegistry& registr
         }
         return {};
     };
+    doorway_->jumps = nullptr;
+    if (const auto kJumps = registry.find(world::Jumps::kComponentTypeId)) {
+        doorway_->jumpsRuntime = *kJumps;
+        doorway_->jumps = &registry.descriptor(*kJumps);
+    }
     for (Doorway::Component& component : doorway_->components) {
         if (component.optional && !registry.find(component.id).has_value()) {
             component.descriptor = nullptr;

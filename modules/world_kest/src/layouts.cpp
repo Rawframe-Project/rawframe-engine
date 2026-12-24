@@ -3,6 +3,7 @@
 #include "navigation.h"
 #include "physics_facts.h"
 #include "rawframe/base/sha256.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/layer.h"
 #include "rawframe/world/persistent.h"
 #include "rawframe/world_animation/components.h"
@@ -53,6 +54,17 @@ kest::TypeLayout layerLayout() {
         .alignment = alignof(Layer),
         .mark = 0,
         .fields = {kest::Field{.name = "layer", .offset = offsetof(Layer, layer), .kind = kest::FieldKind::U32}}};
+    made.mark = engineLayoutMark(made);
+    return made;
+}
+
+kest::TypeLayout jumpsLayout() {
+    using world::Jumps;
+    kest::TypeLayout made{
+        .size = sizeof(Jumps),
+        .alignment = alignof(Jumps),
+        .mark = 0,
+        .fields = {kest::Field{.name = "count", .offset = offsetof(Jumps, count), .kind = kest::FieldKind::U32}}};
     made.mark = engineLayoutMark(made);
     return made;
 }
@@ -161,6 +173,8 @@ componentLayout(const GameDescription& game, const kest::Program& program, const
         engine = persistentLayout();
     } else if (component.id == world::Layer::kComponentTypeId) {
         engine = layerLayout();
+    } else if (component.id == world::Jumps::kComponentTypeId) {
+        engine = jumpsLayout();
     } else if (const auto kAnimation =
                    std::ranges::find(world_animation::componentLayouts(), component.id, &schema::ComponentLayout::id);
                kAnimation != world_animation::componentLayouts().end()) {

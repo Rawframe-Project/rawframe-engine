@@ -45,7 +45,7 @@ A door is an engine function a program calls through an `extern fn` its library 
 
 | What | Doors |
 |---|---|
-| Entities | `world.create()`, `world.destroy(entity)`, `world.tick()`; for each component type, `<Type>.insert(entity, value)` and `<Type>.remove(entity)`. |
+| Entities | `world.create()`, `world.destroy(entity)`, `world.tick()`; `world.jumped(entity)` in the system that puts an entity somewhere instead of letting it go there, as for a respawn or a portal, in a game that names `rawframe.world.jumps` on its `replicate` and `interpolate` lines; for each component type, `<Type>.insert(entity, value)` and `<Type>.remove(entity)`. |
 | Other entities | With `lookup <component>` on the system's line: `<Type>.get(entity)`, `<Type>.has(entity)`, `<Type>.count()` and `<Type>.entity(index)`. |
 | Randomness | With `random <stream>` on the line: `random.below(stream, bound)`, `random.below64`, `random.unit(stream)`, `random.weighted(stream, weights)` (a place picked in proportion to its weight), `random.shuffle(stream, values)`, and points evenly spread `onCircle`, `inDisk`, `onSphere` and `inTriangle`, the stream by its place in the line's list. |
 | Prefabs | `scene.spawn(identity)` spawns a `prefab` line's scene whole. |

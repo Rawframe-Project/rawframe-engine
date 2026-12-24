@@ -1,12 +1,14 @@
-// Persistent identity in a game: a scene's persistent entity is named the
-// same in every World that spawns it, one without a scene identity cannot
-// be, and a program asks for one with world.persist.
+// What the engine keeps on an entity for a game. Persistent identity: a
+// scene's persistent entity is named the same in every World that spawns it,
+// one without a scene identity cannot be, and a program asks for one with
+// world.persist. And its jumps, which a program tells with world.jumped.
 
 #include "game_harness.h"
 #include "rawframe/scene/scene.h"
 #include "rawframe/test/executors.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/persistent.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/layouts.h"
@@ -32,16 +34,19 @@ constexpr std::string_view kGame = "program keep.kest\ncomponent 4f1a9c26-8b3d-4
 
 const base::Bits128 kLevel{.high = 0x6c6576656c000000, .low = 1};
 
-/// Every persistent identity in the World the game loaded into.
-std::vector<world::Persistent> persistentIn() {
+/// Every `T` in the World the game loaded into.
+template <typename T> std::vector<T> heldIn() {
     world::World& world = *simulation->world();
-    const auto kId = world.registry().find(world::Persistent::kComponentTypeId);
+    const auto kId = world.registry().find(T::kComponentTypeId);
+    if (!kId.has_value()) {
+        return {};
+    }
     const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kId, world::Access::Read}};
     auto query = world::ColumnQuery::resolve(kTerms, world.registry());
-    std::vector<world::Persistent> found;
+    std::vector<T> found;
     query->forEachChunk(world, [&found](const world::ColumnChunk& chunk) {
         for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
-            world::Persistent value;
+            T value;
             std::memcpy(static_cast<void*>(&value), chunk.columns[0] + (row * sizeof value), sizeof value);
             found.push_back(value);
         }
@@ -51,7 +56,8 @@ std::vector<world::Persistent> persistentIn() {
 
 /// Starts the game in `directory`, runs `ticks` ticks, and gives what it
 /// holds; refused where the start is.
-result::Result<std::vector<world::Persistent>> play(const std::filesystem::path& directory, int ticks) {
+template <typename T = world::Persistent>
+result::Result<std::vector<T>> play(const std::filesystem::path& directory, int ticks) {
     std::vector<composition::Problem> problems;
     auto plan = composition::compose(
         composition::CompositionRequest{.registrars = kWatched,
@@ -71,7 +77,7 @@ result::Result<std::vector<world::Persistent>> play(const std::filesystem::path&
     clock.advance(execution::MonotonicDuration::fromMilliseconds(100 * ticks));
     composition.runHostPhase(composition::HostPhase::RunWorlds,
                              composition::HostFrame{.iteration = 0, .now = clock.now()});
-    std::vector<world::Persistent> found = persistentIn();
+    std::vector<T> found = heldIn<T>();
     composition.stop();
     simulation = nullptr;
     return found;
@@ -148,5 +154,37 @@ RAWFRAME_TEST(AProgramMakesAnEntityPersistent) {
         world::World twin{*builder.freeze(), world::WorldSettings{.rootSeed = world::RootSeed{99}}};
         RAWFRAME_EXPECT((*kHeld)[0].id() == world::newPersistentId(twin));
     }
+    std::filesystem::remove_all(kDirectory);
+}
+
+RAWFRAME_TEST(AProgramTellsThatAnEntityJumped) {
+    const std::filesystem::path kDirectory = test::scratchDirectory("jumped");
+    std::filesystem::create_directories(kDirectory);
+    // Two systems tell of the first door's one jump. The second door jumps in
+    // two ticks, the third never, and one made in the run was nowhere before.
+    writeText(kDirectory / "keep.kest",
+              "module keep\n\nimport rawframe.world\n\nstruct Door {\n    open: i32\n}\n\n"
+              "fn swing(count: i32, doors: [Door], entities: [world.Entity]) {\n"
+              "    let i = 0\n    while i < count {\n        if doors[i].open > 0 {\n"
+              "            world.jumped(entities[i])\n            world.jumped(world.create())\n        }\n"
+              "        i = i + 1\n    }\n}\n\n"
+              "fn close(count: i32, doors: [Door], entities: [world.Entity]) {\n"
+              "    let i = 0\n    while i < count {\n        if doors[i].open > 0 {\n"
+              "            world.jumped(entities[i])\n            doors[i].open = doors[i].open - 1\n        }\n"
+              "        i = i + 1\n    }\n}\n");
+    const std::string kJumping = std::string{kGame} +
+                                 "system keep.close simulation close write keep.door entities after keep.swing\n"
+                                 "spawn 1 keep.door open=1\nspawn 1 keep.door open=2\nspawn 1 keep.door\n";
+    writeText(kDirectory / "keep.game", kJumping + "replicate keep.door rawframe.world.jumps\n");
+    const auto kCounted = play<world::Jumps>(kDirectory, 4);
+    RAWFRAME_EXPECT(kCounted.has_value() && kCounted->size() == 2);
+    if (kCounted.has_value() && kCounted->size() == 2) {
+        RAWFRAME_EXPECT((*kCounted)[0].count + (*kCounted)[1].count == 3);
+        RAWFRAME_EXPECT((*kCounted)[0].count != (*kCounted)[1].count);
+    }
+    // A game that does not name the count has none: its systems are refused.
+    writeText(kDirectory / "keep.game", kJumping);
+    const auto kNone = play<world::Jumps>(kDirectory, 4);
+    RAWFRAME_EXPECT(kNone.has_value() && kNone->empty());
     std::filesystem::remove_all(kDirectory);
 }
