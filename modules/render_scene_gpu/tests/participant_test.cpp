@@ -86,6 +86,9 @@ public:
     render::FramePace pace() const noexcept override {
         return {};
     }
+    std::uint64_t refused() const noexcept override {
+        return 0;
+    }
     void timePasses(bool /*timed*/) noexcept override {
     }
     std::span<const render::PassTime> passTimes() const noexcept override {
@@ -174,6 +177,8 @@ public:
     void paced(execution::MonotonicDuration /*atLeast*/,
                execution::MonotonicDuration /*atMost*/,
                execution::MonotonicDuration /*budget*/) noexcept override {
+    }
+    void crowded() noexcept override {
     }
     void missed(std::uint64_t /*id*/) noexcept override {
     }

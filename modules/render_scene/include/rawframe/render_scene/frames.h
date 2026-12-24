@@ -108,6 +108,11 @@ public:
     /// given: one drawn on demand is offered it again in the next
     /// iteration, unless a new one is due.
     virtual void missed(std::uint64_t id) noexcept = 0;
+    /// The device had no room for the last frame and left it out
+    /// (`render::Frames::refused`): from now on the squares of the lamps'
+    /// shadows draw at most three quarters of what that frame's did, the
+    /// smallest lamps without a shadow.
+    virtual void crowded() noexcept = 0;
     /// The view's size in pixels: `scene.width` and `scene.height` until
     /// what shows it sets another.
     [[nodiscard]] virtual std::uint32_t width() const noexcept = 0;

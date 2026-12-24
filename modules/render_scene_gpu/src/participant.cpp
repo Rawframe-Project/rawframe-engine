@@ -179,6 +179,11 @@ public:
             paced_ = kPace.done;
             scene_->paced(kPace.atLeast, kPace.atMost, kPace.budget);
         }
+        // Nor does the scene ask for what the device had no room for again.
+        if (const std::uint64_t kRefused = frames_->refused(); kRefused != refused_) {
+            refused_ = kRefused;
+            scene_->crowded();
+        }
         const auto kPlanned = frames_->planned();
         if (!kPlanned.has_value()) {
             dropViews();
@@ -781,6 +786,8 @@ private:
     bool failed_ = false;
     /// The frames done the scene was told of.
     std::uint64_t paced_ = 0;
+    /// The frames the device had no room for, as the scene was last told.
+    std::uint64_t refused_ = 0;
     /// The materials linked with another engine's scene, that scene, and
     /// whether the run's log was told.
     std::uint64_t strangers_ = 0;

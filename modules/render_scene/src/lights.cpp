@@ -222,8 +222,14 @@ void shadowLights(SceneFrame& frame,
     out.side = kAtlas.side;
     std::ranges::stable_sort(granted, std::greater{}, &std::pair<std::uint32_t, std::uint32_t>::second);
     std::uint64_t cursor = 0;
+    bool full = false;
     for (const auto& [kAt, kSide] : granted) {
+        if (full) {
+            ++out.evicted;
+            continue;
+        }
         SceneLight& light = frame.lights3d[kAt];
+        const std::size_t kCast = out.casters.size();
         light.shadowSlot = static_cast<std::uint32_t>(out.slots.size());
         light.shadowSlots = light.spot ? 1 : 6;
         for (std::uint32_t face = 0; face < light.shadowSlots; ++face) {
@@ -235,6 +241,15 @@ void shadowLights(SceneFrame& frame,
             slot.side = kSide;
             cast(out, slot, light.range, candidates, limits);
             out.slots.push_back(slot);
+        }
+        // Whole or not at all: some of its sides alone would let light
+        // through where a wall stands.
+        full = out.casters.size() > limits.maximumLampCasters;
+        if (full) {
+            out.slots.resize(light.shadowSlot);
+            out.casters.resize(kCast);
+            light.shadowSlot = light.shadowSlots = 0;
+            ++out.evicted;
         }
     }
 }

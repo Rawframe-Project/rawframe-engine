@@ -994,6 +994,9 @@ struct SceneLimits {
     std::size_t maximumDecalsPerCluster = 16;
     /// The maximum shadow-casting punctual lights per view.
     std::size_t maximumShadowedLights = 8;
+    /// The models all their squares draw: a light whose squares would go past
+    /// it casts no shadow, nor does any smaller one.
+    std::size_t maximumLampCasters = 16384;
     /// The reflection probes a view resolves at once, and a cluster holds:
     /// all of them, since the first it left out would be the largest, the
     /// room the others stand in.
@@ -1244,6 +1247,8 @@ public:
     /// meters: summed once for all the scenes that show a World, as the wind's
     /// gusts are (`CarriedClouds`).
     void carryClouds(const std::array<double, 2>& drift) noexcept;
+    /// From the next frame on, `SceneLimits::maximumLampCasters` is `most`.
+    void boundLampCasters(std::size_t most) noexcept;
 
     /// The view and queue stages, in `present`: the extracted models seen
     /// through `camera` and culled to its view, those in view in the order
