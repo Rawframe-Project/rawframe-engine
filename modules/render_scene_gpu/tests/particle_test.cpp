@@ -506,10 +506,13 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     // twentieth of its size before the particle. Many deep, since one alone
     // shows what is behind it.
     const auto kRoom = cubeOf({{{0, 1, 0}, {0, 0, 0}, {0, 0, 0}, {1, 0, 0}, {0, 0, 0}, {0, 0, 0}}});
-    const render_scene_gpu::TextureSource kTextures = [&kRoom](std::uint64_t id) {
-        return id == 0xc0be ? kRoom : nullptr;
+    // One a warm light shines into from one side, all other walls dull red.
+    const auto kWarm =
+        cubeOf({{{1, 0.6F, 0.3F}, {0.06F, 0, 0}, {0.06F, 0, 0}, {0.06F, 0, 0}, {0.06F, 0, 0}, {0.06F, 0, 0}}});
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == 0xc0be ? kRoom : id == 0xc0bf ? kWarm : nullptr;
     };
-    const auto kIndoors = [&](std::array<std::int8_t, 4> body, float shift, bool closets = false) {
+    const auto kIndoors = [&](std::array<std::int8_t, 4> body, float shift, bool closets = false, bool warm = false) {
         SceneFrame given = frame;
         given.lights.sun = {0, 0, 0};
         given.lights.sky = {0, 0, 20000};
@@ -522,7 +525,7 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
         given.probes = {{.position = {kPlace[0] + shift, kPlace[1], kPlace[2]},
                          .turn = {0, 0, 0.70710678F, 0.70710678F},
                          .half = {10, 10, 10},
-                         .environment = 0xc0be,
+                         .environment = warm ? 0xc0bfU : 0xc0beU,
                          .intensity = 20000}};
         // Two closets in it, one on either side of the particle, that each
         // hold a twentieth of it.
@@ -557,6 +560,13 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     RAWFRAME_EXPECT(kRight[0] > kRight[1] + 10 && kAbove[1] > kAbove[0] + 5);
     RAWFRAME_EXPECT(kEdge[2] > kAbove[2] + 10 && kEdge[1] > 0);
     RAWFRAME_EXPECT(std::abs(kClosets[1] - kAbove[1]) < 3 && std::abs(kClosets[2] - kAbove[2]) < 3);
+    // Away from the warm light it is dim, and of its hue: not red alone.
+    for (const std::array<std::int8_t, 4>& kBody :
+         {std::array<std::int8_t, 4>{100, 0, 0, 0}, {-100, 0, 0, 0}, {0, 100, 0, 0}, {0, -100, 0, 0}}) {
+        const auto kLit = kIndoors(kBody, 0, false, true);
+        std::printf("by a warm light %d %d %d\n", kLit[0], kLit[1], kLit[2]);
+        RAWFRAME_EXPECT(kLit[0] > 0 && kLit[1] * 3 > kLit[0]);
+    }
     // In a wall's shadow, darker, and as bright as before past where the
     // shadows go.
     frame.lights = looking().lights;

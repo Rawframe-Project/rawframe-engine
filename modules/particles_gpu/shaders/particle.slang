@@ -580,10 +580,26 @@ float thickAt(float3 placed, float channel)
 // What `around` gives a place in a body: the share `open` of it straight, from
 // about `way`, which is as long as that share at most; and of the share `shut`
 // what comes through the body, from all sides.
+//
+// The four terms are the light's mean and how it leans to one side. Added up
+// straight they fall below nought on the side away from a light that comes from
+// one side alone, in one channel sooner than in the next: cut off there, what is
+// left of warm light is pure red. So the lean goes into a curve of the same mean
+// and the same lean that never does (Geomerics, "Reconstructing Diffuse Lighting
+// from Spherical Harmonic Data"): light from one point gives four times its mean
+// toward it, as a face's cosine does, and none away from it.
 float3 facing(float4 around[4], float3 way, float open, float shut)
 {
-    const float3 straight = max(
-        around[0].rgb * open + around[1].rgb * way.x + around[2].rgb * way.y + around[3].rgb * way.z, float3(0.0));
+    const float3 mean = max(around[0].rgb, float3(0.0)) * open;
+    const float3 toward = around[1].rgb * way.x + around[2].rgb * way.y + around[3].rgb * way.z;
+    const float3 lean = sqrt(around[1].rgb * around[1].rgb + around[2].rgb * around[2].rgb +
+                             around[3].rgb * around[3].rgb) *
+                        length(way);
+    const float3 share = min(0.5 * lean / max(mean, float3(1e-9)), float3(1.0));
+    const float3 faced = clamp(0.5 + 0.5 * toward / max(lean, float3(1e-9)), 1e-6, 1.0);
+    const float3 sharp = 1.0 + 2.0 * share;
+    const float3 level = (1.0 - share) / (1.0 + share);
+    const float3 straight = mean * (level + (1.0 - level) * (sharp + 1.0) * pow(faced, sharp));
     return straight + around[0].rgb * (kFromAll * shut);
 }
 
