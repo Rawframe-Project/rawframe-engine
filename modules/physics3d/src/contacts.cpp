@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <span>
+#include <tuple>
 #include <utility>
 
 namespace rawframe::physics3d {
@@ -17,6 +19,27 @@ world::EntityHandle ownerOf(const ContactReport& report, m3ShapeId shape) {
 
 Contact3D* contactOf(world::World& world, const ContactReport& report, world::EntityHandle entity) {
     return entity.isNull() ? nullptr : static_cast<Contact3D*>(world.getErased(entity, report.contact));
+}
+
+bool dynamic(const m3World* world, m3ShapeId shape) {
+    return m3Body_GetType(world, m3Shape_GetBody(world, shape)) == m3_dynamicBody;
+}
+
+/// Whether two bodies touch, of a contact listed. One with no impulse is an
+/// edge that a body passes, or a level seam that it rolls over: nothing there
+/// holds it. Of two that nothing moves there never is one.
+bool touches(const m3World* world, const m3ContactData& contact) {
+    // A sensor is overlapped, not touched.
+    if (m3Shape_IsSensor(world, contact.shapeIdA) || m3Shape_IsSensor(world, contact.shapeIdB)) {
+        return false;
+    }
+    const std::span kImpulses =
+        std::span{contact.normalImpulses}.first(static_cast<std::size_t>(std::max(contact.pointCount, 0)));
+    return !kImpulses.empty() && (std::ranges::any_of(kImpulses,
+                                                      [](float impulse) {
+                                                          return impulse > 0;
+                                                      }) ||
+                                  (!dynamic(world, contact.shapeIdA) && !dynamic(world, contact.shapeIdB)));
 }
 
 } // namespace
@@ -116,7 +139,8 @@ void reportContacts(world::World& world, const ContactReport& report) {
             total = m3Body_GetContactData(report.physics, entry.body, report.touching->data(), total);
         }
         for (std::int32_t index = 0; index < total; ++index) {
-            kContact->touching += (*report.touching)[static_cast<std::size_t>(index)].pointCount > 0 ? 1U : 0U;
+            const m3ContactData& kEach = (*report.touching)[static_cast<std::size_t>(index)];
+            kContact->touching += touches(report.physics, kEach) ? 1U : 0U;
         }
     }
 }

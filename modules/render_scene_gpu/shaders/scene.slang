@@ -199,7 +199,8 @@ struct Decal
 // are on.
 [[vk::binding(22, 0)]] Texture2D reflectionTexture;
 // How much of the sun's light the contact shadows let reach each texel,
-// where the view's contact shadows are on.
+// where the view's contact shadows are on; for a model whose thickness
+// reaches behind it, the opaque models' depth.
 [[vk::binding(23, 0)]] Texture2D contactTexture;
 [[vk::binding(24, 0)]] StructuredBuffer<Decal> decals;
 [[vk::binding(25, 0)]] Texture2DArray decalAtlas;
@@ -1052,6 +1053,170 @@ struct Lit
     float2 motion : SV_Target1;
 }
 
+#if RAWFRAME_BEHIND
+// How much more depth is for each unit of clip space across and up: nothing
+// but in a mirror's picture, whose first plane is the mirror and not one that
+// faces the eye.
+float2 tiltOf()
+{
+    const float3 across = frame.viewProjection[0].xyz;
+    const float3 up = frame.viewProjection[1].xyz;
+    const float3 depth = frame.viewProjection[2].xyz;
+    const float3 ahead = frame.viewProjection[3].xyz;
+    // The view may be shifted by a share of a pixel, which goes ahead.
+    const float3 right = across - dot(across, ahead) * ahead;
+    const float3 high = up - dot(up, ahead) * ahead;
+    return float2(dot(depth, right) / dot(right, right), dot(depth, high) / dot(high, high));
+}
+
+// Where a way of clip space is on the target, and how far ahead (xy, z), and
+// how far ahead the opaque model drawn there is (w): their depth lies in the
+// contact shadows' slot for a model whose thickness reaches behind it.
+//
+// Depth is the eye's own share of clip space's third over how far ahead, and
+// with a tilted first plane one more, the same all along a way from the eye:
+// here that through the middle of the texel, where the depth was drawn.
+float4 drawnOn(float4 clip, float2 size, float2 tilt)
+{
+    const float ahead = max(clip.w, 1e-6);
+    const float2 on = clip.xy / ahead * float2(0.5, -0.5) + 0.5;
+    const float2 texel = floor(clamp(on, float2(0.0), float2(0.9999)) * size);
+    const float own = frame.viewProjection[2].w;
+    const float2 aside = ((texel + 0.5) / size - on) * float2(2.0, -2.0);
+    const float tilted = (clip.z - own) / ahead + dot(tilt, aside);
+    return float4(on, clip.w, own / max(contactTexture.Load(int3(int2(texel), 0)).r - tilted, 1e-7));
+}
+
+// What is `seen` at `placed` through what lies before it, without the air
+// before it: in a mirror's picture that begins where the way crosses the
+// mirror.
+float3 airTakenOff(float3 placed, float3 seen)
+{
+    if (frame.mirror.w > 0.0)
+    {
+        const float3 crossed = placed * min(frame.mirror.w / max(dot(frame.mirror.xyz, placed), 1e-6), 1.0);
+        return airOffFrom(frame.air, crossed - 2.0 * frame.mirror.w * frame.mirror.xyz, placed - crossed, seen);
+    }
+    return airOff(frame.air, placed, seen);
+}
+
+static const int kInto = 20;
+static const int kHalved = 5;
+// How deep, for each meter to the eye, a thing lies at the least that counts as
+// within: at the line where it leaves the surface nothing is bent.
+static const float kSkin = 0.005;
+// How deep it is where all of its surface is seen, in meters. The surface is
+// drawn level where its ripples rise and fall, so its edge would stand still
+// as a sharp line of the sky it mirrors: over that depth it comes and goes.
+static const float kShallow = 0.03;
+
+// Whether a place lies on the target and before the eye.
+bool onTarget(float4 seen)
+{
+    return seen.z > 0.0 && all(seen.xy >= float2(0.0)) && all(seen.xy < float2(1.0));
+}
+
+// How far along `way`, `reach` meters at the most, one goes from `placed`
+// before one passes behind an opaque model or leaves the target: in steps that
+// lengthen on the target as they go, the last one halved. What stands out of
+// the surface, whose way out is `up`, is passed over, a reed before the water
+// is not seen within it; a way that ends behind such a thing ends where it
+// came to it.
+float followedInto(float3 placed, float3 way, float3 up, float reach, float2 size, float2 tilt)
+{
+    const float4 from = mul(frame.viewProjection, float4(placed, 1.0));
+    const float4 onward = mul(frame.viewProjection, float4(way, 0.0));
+    const float level = dot(placed, up);
+    const float falls = dot(way, up);
+    float clear = 0.0;
+    float nearer = 0.0;
+    float farther = reach;
+    bool met = false;
+    for (int taken = 1; taken <= kInto && !met; ++taken)
+    {
+        const float share = float(taken * taken) / float(kInto * kInto);
+        const float along = reach * share * from.w / max(from.w + (1.0 - share) * reach * onward.w, 1e-6);
+        const float4 seen = drawnOn(from + onward * along, size, tilt);
+        const bool within = (level + falls * along) * seen.w < (level - kSkin * seen.w) * seen.z;
+        met = !onTarget(seen) || (within && seen.z > seen.w);
+        farther = met ? along : farther;
+        nearer = met ? nearer : along;
+        clear = within && !met ? along : clear;
+    }
+    for (int halving = 0; halving < kHalved && met; ++halving)
+    {
+        const float between = (nearer + farther) * 0.5;
+        const float4 seen = drawnOn(from + onward * between, size, tilt);
+        const bool within = (level + falls * between) * seen.w < (level - kSkin * seen.w) * seen.z;
+        const bool past = !onTarget(seen) || (within && seen.z > seen.w);
+        farther = past ? between : farther;
+        nearer = past ? nearer : between;
+        clear = within && !past ? between : clear;
+    }
+    for (int halving = 0; halving < kHalved && clear < nearer; ++halving)
+    {
+        const float between = (clear + nearer) * 0.5;
+        const float4 seen = drawnOn(from + onward * between, size, tilt);
+        const bool within = (level + falls * between) * seen.w < (level - kSkin * seen.w) * seen.z;
+        nearer = within ? nearer : between;
+        clear = within ? between : clear;
+    }
+    return clear;
+}
+
+// What the way into such a volume from `placed` along `bent` comes to: its
+// place on the target, and how far beneath the surface the opaque model drawn
+// there lies. Where the way ends behind something that hides its end, what is
+// drawn beside that stands in, and goes over into the bed seen straight on, a
+// share of `bed`, the more of the way is hidden, so that nothing jumps where it
+// begins to be. Where not the bed is seen straight on but what stands on it,
+// what is drawn beside is smoothed back toward there by `spread`.
+//
+// The eye that looks flat over the surface sees the bed by a way far steeper
+// than its own, where the target has nothing: past a crest, behind a stone.
+// So the flatter it looks, the more the way goes over into the straight one,
+// whose end is always drawn, and so it does toward the target's edge.
+struct Beyond
+{
+    float2 place;
+    float2 spread;
+    float bed;
+    float under;
+}
+
+Beyond beyond(float3 placed, float3 bent, float3 up, float reach, float2 size)
+{
+    const float2 tilt = tiltOf();
+    const float4 from = mul(frame.viewProjection, float4(placed, 1.0));
+    const float4 start = drawnOn(from, size, tilt);
+    const float3 straight = normalize(placed);
+    const float steep = smoothstep(0.15, 0.55, -dot(straight, up));
+    float3 way = normalize(lerp(straight, bent, steep));
+    float along = followedInto(placed, way, up, reach, size, tilt);
+    const float2 on = drawnOn(from + mul(frame.viewProjection, float4(way, 0.0)) * along, size, tilt).xy;
+    const float2 inside = min(on, 1.0 - on);
+    const float held = smoothstep(0.0, 0.1, min(inside.x, inside.y));
+    if (held < 1.0)
+    {
+        way = normalize(lerp(straight, bent, steep * held));
+        along = followedInto(placed, way, up, reach, size, tilt);
+    }
+    const float4 seen = drawnOn(from + mul(frame.viewProjection, float4(way, 0.0)) * along, size, tilt);
+    Beyond made;
+    made.place = seen.xy;
+    made.under = max(dot(placed - (placed + way * along) * (seen.w / max(seen.z, 1e-6)), up), 0.0);
+    const float whole = made.under / max(-dot(way, up), 0.05);
+    const float hidden = saturate(1.0 - along * 1.05 / max(whole, 1e-3));
+    const float straightOn = max(dot(placed - placed * (start.w / max(start.z, 1e-6)), up), 0.0);
+    made.bed = smoothstep(0.0, 0.3, hidden) * smoothstep(0.8, 1.0, straightOn / max(made.under, 1e-3));
+    made.spread = (start.xy - seen.xy) * hidden;
+    // Off the edge, whose texels have some of what hides the rest.
+    const float2 back = (start.xy - seen.xy) * size;
+    made.place += back * min(1.5 / max(length(back), 1e-3), 1.0) / size;
+    return made;
+}
+#endif
+
 Lit shaded(Corner corner, bool decaled, bool front)
 {
     const float2 pixel = corner.position.xy;
@@ -1131,18 +1296,47 @@ Lit shaded(Corner corner, bool decaled, bool front)
         discard;
     }
     float3 transmitted = float3(0.0);
+    float3 sentBack = float3(0.0);
     float3 through = float3(1.0);
+    // How much of the surface there is, and what lies bare where it is not.
+    float covered = 1.0;
+    float3 bare = float3(0.0);
     if (transmission > 0.0)
     {
-        const float travelled = evaluated.thinWalled ? 0.0 : evaluated.thickness;
-        const float3 leaves = corner.placed + refract(-toEye, normal, 1.0 / evaluated.ior) * travelled;
-        const float4 there = mul(frame.viewProjection, float4(leaves, 1.0));
+        // Into what is thinner than the air a flat look is not bent at all, and
+        // there would be no way to follow.
+        const float ior = RAWFRAME_BEHIND != 0 ? max(evaluated.ior, 1.0) : evaluated.ior;
+        const float3 bent = refract(-toEye, normal, 1.0 / ior);
         uint width;
         uint height;
         uint levels;
         behindTexture.GetDimensions(0, width, height, levels);
         const float2 size = float2(float(width), float(height));
-        const float2 place = there.xy / max(there.w, 1e-6) * float2(0.5, -0.5) + 0.5;
+        float travelled = evaluated.thinWalled ? 0.0 : evaluated.thickness;
+        const float3 lost = max(-log(max(evaluated.transmissionColor, float3(1e-6))), float3(1e-6));
+        // How far beneath the surface what it is seen on lies.
+        float under = 0.0;
+        float2 place;
+#if RAWFRAME_BEHIND
+        // As far as a twelfth of its clearest color comes through.
+        const float reach = evaluated.transmissionDepth > 0.0
+                                ? min(2.5 * evaluated.transmissionDepth / min(lost.x, min(lost.y, lost.z)), 100.0)
+                                : 100.0;
+        const Beyond met = beyond(corner.placed, bent, point.normal, reach, size);
+        place = met.place;
+        const float2 spread = met.spread;
+        float bed = met.bed;
+        under = met.under;
+        covered = smoothstep(0.0, kShallow, under);
+        bare = bounded(behindTexture.Load(int3(int2(corner.position.xy), 0)).rgb) /
+               max(exposure[0].value.y, 1e-12);
+        bare = frame.air.around.w > 0.5 ? airTakenOff(corner.placed, bare) : bare;
+        // By the bent way, whichever is looked along.
+        travelled = under / max(-dot(bent, point.normal), 0.15);
+#else
+        const float4 there = mul(frame.viewProjection, float4(corner.placed + bent * travelled, 1.0));
+        place = there.xy / max(there.w, 1e-6) * float2(0.5, -0.5) + 0.5;
+#endif
         // A rough model blurs it: read at the level whose texels are
         // as wide as its lobe, its roughness squared, is on the screen's
         // height, the copy's levels each halved from the one before.
@@ -1151,19 +1345,60 @@ Lit shaded(Corner corner, bool decaled, bool front)
         float3 seen =
             bounded(behindTexture.SampleLevel(environmentSampler, clamp(place, float2(0.0), float2(1.0)), level).rgb) /
             max(exposure[0].value.y, 1e-12);
+#if RAWFRAME_BEHIND
+        if (any(abs(spread) * size > float2(1.0)))
+        {
+            for (int part = 1; part < 6; ++part)
+            {
+                const float2 beside = clamp(place + spread * (float(part) / 6.0), float2(0.0), float2(1.0));
+                seen += bounded(behindTexture.SampleLevel(environmentSampler, beside, level).rgb) /
+                        max(exposure[0].value.y, 1e-12);
+            }
+            seen /= 6.0;
+        }
+        if (bed > 0.0)
+        {
+            const float2 on = (corner.position.xy + 0.5 - frac(corner.position.xy)) / size;
+            const float3 straight = bounded(behindTexture.SampleLevel(environmentSampler, on, level).rgb) /
+                                    max(exposure[0].value.y, 1e-12);
+            // Not where another thing or a shadow is there, which would be
+            // seen twice.
+            const float2 bright = float2(dot(seen, float3(1.0)), dot(straight, float3(1.0)));
+            bed *= smoothstep(0.45, 0.7, min(bright.x, bright.y) / max(max(bright.x, bright.y), 1e-6));
+            seen = lerp(seen, straight, bed);
+        }
+#endif
         // The copy has the air of the whole way to the eye, and what is
         // before the model comes over its light again.
         if (frame.air.around.w > 0.5)
         {
+#if RAWFRAME_BEHIND
+            seen = airTakenOff(corner.placed, seen);
+#else
             seen = airOff(frame.air, corner.placed, seen);
+#endif
         }
         through = evaluated.transmissionDepth > 0.0 && travelled > 0.0
                       ? pow(evaluated.transmissionColor, float3(travelled / evaluated.transmissionDepth))
                       : float3(1.0);
         transmitted = seen * through * color;
+        // What the volume scatters by the way sends back the more the deeper
+        // it is: of an endless one, its diffuse reflectance by its share of
+        // what the way loses (Hapke's), as light is lost down and up again.
+        // What lies beneath such a surface was lit through it too.
+        float3 down = through;
+#if RAWFRAME_BEHIND
+        down = evaluated.transmissionDepth > 0.0 && under > 0.0
+                   ? pow(evaluated.transmissionColor, float3(under / evaluated.transmissionDepth))
+                   : float3(1.0);
+        transmitted *= down;
+#endif
+        const float3 kept = sqrt(1.0 - saturate(evaluated.transmissionScatter / lost));
+        // Its light spreads as it leaves for the thinner air.
+        sentBack = (1.0 - kept) / (1.0 + kept) * (1.0 - through * down) / (ior * ior);
     }
     Surface surface;
-    surface.diffuse = color * (1.0 - metalness) * (1.0 - transmission);
+    surface.diffuse = color * (1.0 - metalness) * (1.0 - transmission) + sentBack * transmission;
     surface.headOn = lerp(reflectance * reflectance * evaluated.specular, color, metalness);
     // At a grazing angle a metal reflects all. Of a dielectric's reflection
     // its specular color and weight are a scale there as they are head on,
@@ -1206,7 +1441,9 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const int2 texel = int2(pixel);
     // What of the sun's light the contact shadows let through, for
     // an opaque model the prepass saw, which a transmitting one is not.
-    const bool prepassed = opacity >= 0.999 && transmission <= 0.0;
+    // What the passes found of a model whose thickness reaches behind it is the
+    // opaque one's beneath it, but for the reflection.
+    const bool prepassed = RAWFRAME_BEHIND == 0 && opacity >= 0.999 && transmission <= 0.0;
     const float contact = frame.contact.x > 0.5 && prepassed ? contactTexture.Load(int3(texel, 0)).r : 1.0;
     const float3 sun = frame.sun.rgb * sunlit(corner.placed, litSide(surface, normal, frame.toSun.xyz), pixel);
     float3 direct = sun * contact *
@@ -1265,10 +1502,13 @@ Lit shaded(Corner corner, bool decaled, bool front)
         alongReflection += left * beyond;
     }
     // Over it, what the screen-space reflection met, as much as it found,
-    // for an opaque model the prepass saw.
-    if (frame.reflections.x > 0.5 && prepassed)
+    // for an opaque model the prepass saw, and for one whose thickness reaches
+    // behind it, whose share the pass writes below nought: beneath it, what
+    // the pass found is not the opaque one's.
+    if (frame.reflections.x > 0.5 && (prepassed || RAWFRAME_BEHIND != 0))
     {
-        const float4 met = reflectionTexture.Load(int3(texel, 0));
+        float4 met = reflectionTexture.Load(int3(texel, 0));
+        met.a = max(RAWFRAME_BEHIND != 0 ? -met.a : met.a, 0.0);
         const float3 weight = left < 1.0 || frame.environment.w > 0.5 ? split : sheen;
         float3 shown = met.rgb / max(exposure[0].value.y, 1e-12);
         // What it met has the air of its own way to the eye, as long as the
@@ -1319,7 +1559,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
         sky = sky * (1.0 - surface.coat * coatFresnel) +
               occlusion * reaches * surface.coat * (kCoatHeadOn * coatBias.x + coatBias.y) * coatSky;
     }
-    lit.color = float4((direct + sky + glowing) * exposure[0].value.y, opacity);
+    lit.color = float4(lerp(bare, direct + sky + glowing, covered) * exposure[0].value.y, opacity);
     return lit;
 }
 

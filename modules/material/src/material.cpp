@@ -467,7 +467,6 @@ result::Status validateSurface(const graph::Document& document, const graph::Lim
     }
     Surface ignored;
     RAWFRAME_TRY(inputsIn(*kSurface, ignored));
-    RAWFRAME_TRY(statesIn(statesOf(surface)));
     for (const graph::Node& node : surface.document().nodes) {
         if (!known(node) || typeOf(node) == kSurfaceType) {
             continue;
@@ -492,6 +491,15 @@ result::Status validateSurface(const graph::Document& document, const graph::Lim
         if (kCarried.has_value() && *kCarried != kWanted) {
             return invalid("a surface input is connected to an output of its type");
         }
+    }
+    // A thickness measured to what lies behind is a transmitting volume's,
+    // which then gives none of its own.
+    RAWFRAME_TRY_ASSIGN(const Material kStates, statesIn(statesOf(surface)));
+    if (kStates.reachesBehind &&
+        (kInputs.find("transmission_weight") == nullptr || kInputs.find("geometry_thickness") != nullptr ||
+         kInputs.find("geometry_thin_walled") != nullptr)) {
+        return invalid("a thickness that is behind is a transmitting material's, neither thin walled nor given a "
+                       "geometry_thickness");
     }
     // Light scattered within a volume is another thing than light through a
     // thin wall, and nothing draws it yet.

@@ -10,6 +10,7 @@
 #include "rawframe/composition/participant.h"
 #include "rawframe/composition/registrar.h"
 #include "rawframe/diagnostics/emitter.h"
+#include "rawframe/execution/time.h"
 #include "rawframe/kest/machine.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/schema/component.h"
@@ -53,8 +54,21 @@ struct PresentationStatistics {
     std::uint64_t restarted = 0;
     /// Present systems refused or run out, each changing nothing that tick.
     std::uint64_t systemsFailed = 0;
+    /// Frames its frame systems ran for, and how long they took in all, where
+    /// they were timed.
+    std::uint64_t frames = 0;
+    std::int64_t frameNanoseconds = 0;
     /// Mirrors bound, one per World the client made.
     std::uint64_t bound = 0;
+};
+
+/// When a frame shows its World.
+struct ShownFrame {
+    /// The server's tick, whole, and the moment on the way to the next.
+    std::uint64_t tick = 0;
+    double at = 0;
+    /// Since the frame before.
+    float seconds = 0;
 };
 
 class ClientPresentation {
@@ -86,6 +100,16 @@ public:
                                          std::uint64_t shown,
                                          world::TickRate rate,
                                          diagnostics::Emitter emitter = {});
+
+    /// One frame of `mirror`, after its ticks: the frame systems run, told
+    /// `shown`, changing only the columns they write. Nothing before the
+    /// first tick of this mirror. With a `clock` they are timed.
+    [[nodiscard]] result::Status frame(world::World& mirror,
+                                       world::EntityHandle player,
+                                       ShownFrame shown,
+                                       world::TickRate rate,
+                                       diagnostics::Emitter emitter = {},
+                                       const execution::MonotonicSource* clock = nullptr);
 
     /// The press code of the UI node under the mouse from now on, which
     /// `UI.hovered` answers its present systems; nought for none.
@@ -142,7 +166,8 @@ inline constexpr composition::Capability<PresentationPlan> kPresentationPlan{"ra
 /// Contributes `rawframe.world_kest.presented`, never on a dedicated server:
 /// once a frame, in `run_worlds`, the World of the client that plays (or
 /// else the first) presented for each game tick (`world.tick_rate`, 60) the
-/// frame's time holds, at most four, the rest dropped and counted. It logs
+/// frame's time holds, at most four, the rest dropped and counted, and then
+/// its frame systems run once. It logs
 /// `presented_summary` when it stops.
 void registerPresented(composition::ParticipantRegistrar& registrar) noexcept;
 

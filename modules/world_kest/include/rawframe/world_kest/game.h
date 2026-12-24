@@ -213,7 +213,7 @@ inline constexpr std::size_t kMaximumLifecycleTerms = 8;
 /// Presentation state, from a `presentation <component>... on
 /// <component>` line: components a client that draws attaches, zeroed, to
 /// each entity it mirrors that has the `on` component, and that only its
-/// `present` systems write. Never replicated, predicted, or on a server.
+/// `present` and `frame` systems write. Never replicated, predicted, or on a server.
 /// `on player` attaches them to the client's own player alone.
 struct GamePresentation {
     std::vector<std::string> components;
@@ -726,6 +726,10 @@ struct GameDescription {
     /// a client that draws over the World it mirrors, once a game tick, in
     /// line order, writing only presentation components.
     std::vector<GameSystem> presented;
+    /// Systems of `frame <identity> <entry> <pairs>` lines: run by the same
+    /// client in every frame it draws, after the present systems of that
+    /// frame, in line order, writing only presentation components.
+    std::vector<GameSystem> framed;
     std::vector<GamePresentation> presentation;
     std::vector<GameEffect> effects;
     std::vector<GameMessage> messages;

@@ -85,6 +85,9 @@ struct Placed {
     /// The masked draws', cut in the depth prepass.
     Runs maskedRuns;
     Runs translucentRuns;
+    /// The translucent draws' whose material's thickness reaches what lies
+    /// behind them, as water's: drawn before the others.
+    Runs waterRuns;
     std::array<Casters, 4> cascadeRuns;
     std::vector<Casters> slotRuns;
 };

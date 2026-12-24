@@ -94,6 +94,10 @@ enum class Adapters : std::uint8_t {
 
 struct DeviceSettings {
     Adapters adapters = Adapters::Hardware;
+    /// A part of the name of the adapter to open, whatever its case; where none
+    /// that may serve has it, as where it is empty, the fastest kind is opened.
+    /// A headset's runtime names its own.
+    std::string adapter;
     /// The passes one frame may declare, and the bytes its commands may
     /// take. Every view a frame draws (a preview split four ways, a
     /// headset's eyes, the render textures) records its whole scene's
@@ -152,9 +156,15 @@ struct VulkanObjects {
     std::uint32_t queueIndex = 0;
 };
 
+/// The place among `names` of the first that has `part` in it, whatever the case
+/// of its letters; none for an empty `part`.
+[[nodiscard]] std::optional<std::size_t> adapterNamed(std::span<const std::string> names, std::string_view part);
+
 /// What the device was opened on.
 struct AdapterDescription {
     std::string name;
+    /// The names of all that could have served, the fastest kind first.
+    std::vector<std::string> found;
     /// A rasterizer running on the CPU.
     bool software = false;
     /// Whether it takes BC-compressed textures (BC7 is the desktop form a
@@ -171,6 +181,12 @@ struct AdapterDescription {
     /// Whether it writes the GPU's time at a pass's start and end, which a
     /// frame that times its passes reads; asked for whenever it does.
     bool timestamps = false;
+};
+
+/// An adapter that made no device, and why.
+struct RefusedAdapter {
+    std::string name;
+    std::string why;
 };
 
 /// A texture another process shares, as its maker described it: plain
@@ -257,11 +273,14 @@ public:
 
     /// Moves the opening on: true once the device is ready, false while it
     /// is still opening, and an error once it failed (`NoAdapter` when no
-    /// adapter the settings allow answered). Never waits.
+    /// adapter the settings allow answered). Where an adapter makes no device
+    /// the next one is tried. Never waits.
     [[nodiscard]] result::Result<bool> open();
 
     /// Once found.
     [[nodiscard]] const std::optional<AdapterDescription>& adapter() const noexcept;
+    /// Those that made no device, in the order they were tried.
+    [[nodiscard]] std::span<const RefusedAdapter> refusedAdapters() const noexcept;
 
     /// The device, once ready; for the rendering cluster only.
     [[nodiscard]] mrhiDevice* native() const noexcept;

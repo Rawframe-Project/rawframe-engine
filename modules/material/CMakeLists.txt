@@ -108,6 +108,12 @@ if(TARGET rawframe_material_tests)
     rawframe_embedded_file(TARGET rawframe_material_tests
                            FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/glass_graph.slang"
                            HEADER "glass_graph.h" SYMBOL "kGlassGraph")
+    # A water, as thick as the way to what lies behind it, and its Slang.
+    rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/water.material"
+                           HEADER "water_material.h" SYMBOL "kWaterMaterial")
+    rawframe_embedded_file(TARGET rawframe_material_tests
+                           FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/tests/materials/water_graph.slang"
+                           HEADER "water_graph.h" SYMBOL "kWaterGraph")
     # A frosted glass, and its Slang.
     rawframe_embedded_file(TARGET rawframe_material_tests FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/seeds/frosted.material"
                            HEADER "frosted_material.h" SYMBOL "kFrostedMaterial")

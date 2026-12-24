@@ -1,0 +1,63 @@
+# Shore: water one sees into. A bank of sand runs under clear water at noon,
+# with stones along it, a mooring post and a crate standing half in it: near
+# the shore the bed shows as it is, and farther down it turns green and then
+# blue. The player looks about, low over the water or down into it.
+program shore.kest
+
+component 89509ddd-c3eb-4fc5-acd8-099ee02cab83 shore.part Part
+component bb43e451-f9ab-4845-ad0f-3d761f3d0201 shore.look controls.Look
+component bfe8c26b-7155-48b9-a26b-ef73fecde3b5 shore.gaze Gaze
+# What a client draws and lights the shore with: no server carries any.
+component 3f79a8af-ba70-4070-a26d-7f79a73aff5c shore.model rawframe.model.Model
+component fd450115-0bf8-428d-ae14-be535893b805 shore.mirror rawframe.model.Mirror
+component 98e7d8a5-0f51-4dc6-a439-3a96e78c3403 shore.camera rawframe.model.Camera
+component 049d3e84-74f2-47dc-ac06-616cd334b459 shore.sun rawframe.model.Sun
+component e42220d8-c947-40de-ac8b-137913993ed6 shore.sky rawframe.model.Sky
+component da209da9-9098-4260-af3a-c1c97570cf1d shore.occlusion rawframe.model.AmbientOcclusion
+component cb92107c-907c-4eac-addd-60132f96aa87 shore.bloom rawframe.model.Bloom
+component e5a4bb15-d4dc-4513-a465-4c340b67c01f shore.reflections rawframe.model.ScreenSpaceReflections
+
+# Meshes and pictures by tools/make_shore.py, the sky by tools/make_sky.py.
+mesh 983109234ecf7ccc bank.glb
+mesh d470e38955011ea2 stones.glb
+mesh 5b58439dd4e63972 timber.glb
+mesh 248290530975d228 water.glb
+texture 5c93acb2891ad910 sand.png
+texture 78c77a6a4790e208 stone.png
+texture 2ef0d5cdf566f275 timber.png
+texture 7370014d093464aa ripples.png
+texture 525c237f1317d7cf sky.hdr
+material 1d7c3218e66c0f86 sand.rfmaterial
+material ca5492b4b30c40ca stone.rfmaterial
+material 5e721b92b69b09a6 timber.rfmaterial
+# Two waters, by what they take of the light in a meter and send back of it.
+# The absorption is measured: pure water's (Pope and Fry, 1997) and, at 440 nm,
+# that of the brown of dissolved leaves, which rivers have from 0.44 to 12.4 a
+# meter of (Kirk, 1994): 0.1 for the clear stream, an assumption below that
+# range, and 2.5 for the lowland river. What their particles do is assumed:
+# they scatter back 0.004 and 0.1 a meter, and the river's take 0.4 besides.
+material d64a7ac0f6713b6f stream.rfmaterial
+material 830719a103e603de lowland.rfmaterial
+
+physics3d gravity 0 -9.81 0
+
+system shore.look simulation look read shore.look write shore.gaze
+
+spawn 1 rawframe.physics3d.pose shore.part kind=0
+spawn 1 rawframe.physics3d.pose shore.part kind=1
+spawn 1 rawframe.physics3d.pose shore.part kind=2
+spawn 1 rawframe.physics3d.pose shore.part kind=3
+
+replicate shore.part shore.gaze rawframe.physics3d.pose
+player shore.look shore.gaze
+input shore.look
+actions shore.actions
+sample sample.kest sample
+
+presentation shore.model shore.mirror on shore.part
+present shore.dress dress read shore.part write shore.model
+present shore.reflect reflect read shore.part write shore.mirror
+presentation shore.camera shore.sun shore.sky shore.occlusion shore.bloom shore.reflections on player
+present shore.frame frame read shore.gaze write shore.camera
+present shore.light light read shore.gaze write shore.sun write shore.sky
+present shore.lens lens read shore.gaze write shore.occlusion write shore.bloom write shore.reflections

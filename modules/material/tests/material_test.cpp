@@ -625,11 +625,18 @@ RAWFRAME_TEST(AProgramMaterialRoundTripsAndRefusesWhatItWouldNotWrite) {
     std::vector<std::byte> blended = kBytes;
     blended[9] = std::byte{3};
     RAWFRAME_EXPECT(refusedWith(decodeProgram(blended), MaterialError::Invalid));
-    // The flags are moving and transmitting, no other bit;
-    // none, as before either was said.
+    // The flags are moving, transmitting, and a thickness that reaches
+    // behind, which transmits too; no other bit; none, as before any was
+    // said.
     std::vector<std::byte> moving = kBytes;
-    moving[11] = std::byte{4};
-    RAWFRAME_EXPECT(refusedWith(decodeProgram(moving), MaterialError::Invalid));
+    for (const std::byte kFlags : {std::byte{4}, std::byte{5}, std::byte{8}}) {
+        moving[11] = kFlags;
+        RAWFRAME_EXPECT(refusedWith(decodeProgram(moving), MaterialError::Invalid));
+    }
+    moving[11] = std::byte{6};
+    const auto kWater = decodeProgram(moving);
+    RAWFRAME_EXPECT(kWater.has_value() && kWater->transmits && kWater->reachesBehind &&
+                    encodeProgram(*kWater) == moving);
     moving[11] = std::byte{2};
     const auto kClear = decodeProgram(moving);
     RAWFRAME_EXPECT(kClear.has_value() && !kClear->moves && kClear->transmits);

@@ -154,8 +154,12 @@ static int64_t PeekDistance(const mvfxInstance* instance, int32_t emitter, mvfxB
         // The birth's place along the step: where carry plus its share of
         // the step's integral reaches its index in the step plus 1.
         double index = state->distanceSkip + (double)births->distanceNext;
-        double share = (index + 1.0 - state->distanceCarry) / state->distanceDelta;
+        double share = compiled->distanceCurve != nullptr
+                           ? mvfxWayShare(compiled, &state->way, index + 1.0)
+                           : (index + 1.0 - state->distanceCarry) / state->distanceDelta;
         share = share < 1.0 ? share : 1.0;
+        // A step that goes no way may owe a birth too, by a rate's change.
+        share = share > 0.0 ? share : 0.0;
         int64_t tick = instance->stepStart + (int64_t)ceil(share * (double)span);
         tick = tick <= instance->stepStart ? instance->stepStart + 1 : tick;
         tick = tick > instance->clock ? instance->clock : tick;
@@ -329,6 +333,12 @@ void mvfxPlanDistance(mvfxInstance* instance, int32_t emitter)
     state->distanceTake = 0;
     state->distanceNext = 0;
     double owed = floor(state->distanceCarry + state->distanceDelta);
+    if (compiled->distanceCurve != nullptr)
+    {
+        mvfxCountWay(compiled, &state->way, instance->travel, instance->stepDistance,
+                     (double)state->rate.scale);
+        owed = state->way.owed;
+    }
     if (!(owed >= 1.0))
     {
         return;
@@ -352,6 +362,7 @@ void mvfxPlanDistance(mvfxInstance* instance, int32_t emitter)
 void mvfxEndDistance(mvfxInstance* instance, int32_t emitter)
 {
     mvfxEmitterState* state = &instance->emitters[emitter];
+    mvfxEndWay(&state->way);
     double total = state->distanceCarry + state->distanceDelta;
     // The fraction past the last birth; none after a jump too long for a
     // binary64 to hold one.
@@ -385,6 +396,13 @@ MVFX_NODISCARD static bool SourceMayWrite(const mvfxInstance* instance, int32_t 
            mvfxHasBirthsAhead(instance, source);
 }
 
+// Whether the way an emitter goes may owe births.
+MVFX_NODISCARD static bool OwesAlong(const mvfxCompiledEmitter* emitter)
+{
+    return emitter->ratePerDistance > 0.0f &&
+           (emitter->distanceCurve == nullptr || emitter->periodIntegral > 0.0);
+}
+
 bool mvfxHasBirthsAhead(const mvfxInstance* instance, int32_t emitter)
 {
     const mvfxCompiledEmitter* compiled = &instance->effect->emitters[emitter];
@@ -407,7 +425,7 @@ bool mvfxHasBirthsAhead(const mvfxInstance* instance, int32_t emitter)
     {
         return false;
     }
-    if (compiled->ratePerDistance > 0.0f || compiled->beam.enable)
+    if (OwesAlong(compiled) || compiled->beam.enable)
     {
         // It spawns whenever the instance moves, or strikes its beam again.
         return true;

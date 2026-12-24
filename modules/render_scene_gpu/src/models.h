@@ -46,29 +46,44 @@ class ModelPasses {
 public:
     explicit ModelPasses(mrhiDevice* native) noexcept;
 
+    /// What of a frame's models one sees through: whether any reaches what
+    /// lies behind it, as water does, whether any other transmits, with the
+    /// copy it reads halved into its levels when `blurred`, and whether any
+    /// is translucent but those that reach behind.
+    struct Seeing {
+        bool waters = false;
+        bool transmits = false;
+        bool blurred = false;
+        bool translucent = false;
+    };
+
     /// The targets declared for a frame of `width` by `height`, taking
     /// `samples` a pixel, with surfaces when `surfaced` and the normals the
-    /// materials bent when it also `bends`, and the copy of
-    /// what the opaque models made when one of its models `transmits`,
-    /// halved into its levels when `blurred`.
+    /// materials bent when it also `bends`, and a copy of what lies behind
+    /// the models one sees through.
     result::Status declare(std::uint32_t width,
                            std::uint32_t height,
                            std::uint32_t samples,
                            bool surfaced,
                            bool bends,
-                           bool transmits,
-                           bool blurred);
+                           const Seeing& seeing);
 
     /// The prepass and the depth's resolve, the prepass reading `reads`.
     result::Status addPrepass(const std::vector<mrhiAccess>& reads);
-    /// The lit pass, reading `reads`; where a model transmits, split in two
-    /// about the copy of what the opaque models made, which the second,
-    /// the translucent models', reads.
+    /// Where a model reaches what lies behind it: the opaque models' depth
+    /// copied, then the depth and surfaces of those that reach, over it, for
+    /// all that reads `depth`; what reads `solidDepth` alone stands before.
+    result::Status addWaterPrepass(const std::vector<mrhiAccess>& reads);
+    /// The lit pass, reading `reads`; where one sees through a model, split:
+    /// the opaque models and the sky, a copy of their light, the models that
+    /// reach behind them, reading it, another copy where one transmits, and
+    /// the translucent models, reading that.
     result::Status addLitPass(const std::vector<mrhiAccess>& reads);
 
     /// The prepass recorded, the masked runs cut, and the depth
     /// resolved unless nothing reads it.
     result::Status recordPrepass(const Drawing& with);
+    result::Status recordWaterPrepass(const Drawing& with);
     /// The lit pass recorded: the opaque runs, the masked, the sky with
     /// `sky`'s table, then the translucent over them, those that
     /// transmit reading the copy made between and its levels, each
@@ -79,6 +94,8 @@ public:
     [[nodiscard]] mrhiResourceId scene() const noexcept;
     [[nodiscard]] mrhiResourceId motion() const noexcept;
     [[nodiscard]] mrhiResourceId depth() const noexcept;
+    /// The opaque models' alone; `depth` where none reaches behind.
+    [[nodiscard]] mrhiResourceId solidDepth() const noexcept;
     [[nodiscard]] mrhiResourceId surfaces() const noexcept;
     /// Beside the surfaces, the normals their materials bent.
     [[nodiscard]] mrhiResourceId bent() const noexcept;
@@ -98,6 +115,8 @@ private:
     struct Shaded {
         Shade shade = Shade::Lit;
         bool decaled = false;
+        /// Whether at one sample a pixel in a multisampled frame too.
+        bool single = false;
     };
 
     /// Runs of models drawn in `pass` by `single`'s pipeline, or by
@@ -112,6 +131,9 @@ private:
                             const Runs& runs,
                             std::optional<Shaded> shaded = std::nullopt);
     [[nodiscard]] mrhiDepthTarget depthTarget() const noexcept;
+    /// The light made so far copied into `behind_`, in `pass`.
+    result::Status addBehindCopy(mrhiPassId& pass);
+    result::Status recordBehindCopy(mrhiPassId pass);
 
     const PassTimer* timer_ = nullptr;
     std::string_view depthNamed_;
@@ -123,6 +145,7 @@ private:
     mrhiResourceId scene_{};
     mrhiResourceId motion_{};
     mrhiResourceId depth_{};
+    mrhiResourceId solidDepth_{};
     mrhiResourceId surfaces_{};
     mrhiResourceId bent_{};
     mrhiResourceId sampledScene_{};
@@ -133,9 +156,15 @@ private:
     mrhiPassId prepass_{};
     mrhiPassId resolve_{};
     mrhiPassId lit_{};
-    /// Where a model transmits: the copy of what the opaque models
-    /// made, the pass copying it, and the translucent models' pass after.
-    bool transmits_ = false;
+    Seeing seeing_;
+    /// Where a model reaches behind it: the copies of the opaque models'
+    /// depth and light, and its passes.
+    mrhiPassId depthCopying_{};
+    mrhiPassId waterPrepass_{};
+    mrhiPassId belowCopying_{};
+    mrhiPassId water_{};
+    /// The copy of what lies behind, the pass copying it for the models that
+    /// transmit, and the translucent models' pass after.
     std::uint32_t width_ = 0;
     std::uint32_t height_ = 0;
     mrhiResourceId behind_{};

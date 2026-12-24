@@ -410,7 +410,7 @@ RAWFRAME_TEST(ViewsHoldOnceWhatTheyAllDraw) {
         float size = 1;
         for (const std::uint64_t kMesh : meshes) {
             frame.draws.push_back(box(4, 1, {1, 1, 1, 1}, kMesh));
-            frame.named.push_back({.mesh = kMesh, .size = size, .seen = true});
+            frame.named.push_back({.mesh = kMesh, .why = render_scene::NamedFor::View, .size = size});
             size /= 2;
         }
         return frame;
@@ -520,4 +520,125 @@ RAWFRAME_TEST(ViewsHoldOnceWhatTheyAllDraw) {
         kFrame(two, &kLarge, nullptr, true);
     }
     RAWFRAME_EXPECT(two.window->settled());
+}
+
+RAWFRAME_TEST(AFullStoreIsAtRestWhileAViewIsToCome) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    constexpr std::size_t kRoom = 6;
+    const render_scene_gpu::RendererLimits kLimits{
+        .maximumMeshes = 2, .maximumTextures = kRoom, .meshesAhead = kRoom - 2, .texturesAhead = 1};
+    auto framer = render::Framer::create(*kDevice);
+    auto window = render_scene_gpu::SceneRenderer::create(*kDevice, kLimits);
+    RAWFRAME_EXPECT(framer.has_value() && window.has_value());
+    if (!framer.has_value() || !window.has_value()) {
+        return;
+    }
+    auto screen = render_scene_gpu::TextureView::create(*kDevice, **window, 0, 16, 16, kLimits);
+    RAWFRAME_EXPECT(screen.has_value() && kDevice->adapter().has_value());
+    if (!screen.has_value() || !kDevice->adapter().has_value()) {
+        return;
+    }
+    // One mesh and two pictures can never be held: what is missing or still
+    // decoded, as a render texture is to a material, and what the device does
+    // not sample.
+    constexpr std::uint64_t kMissing = 99;
+    constexpr std::uint64_t kUnread = 98;
+    const auto kBox = render_scene::engineMesh(render_scene::kBox);
+    const render_scene_gpu::MeshSource kMeshes = [&kBox](std::uint64_t id) {
+        return id == kMissing ? nullptr : kBox;
+    };
+    const auto kPicture = [](texture::Format format, std::size_t bytes) {
+        texture::Texture made{.format = format};
+        made.levels.push_back(texture::Level{.width = 4, .height = 4, .bytes = std::vector<std::byte>(bytes)});
+        return std::make_shared<const texture::Texture>(std::move(made));
+    };
+    const auto kPlain = kPicture(texture::Format::Rgba8, 64);
+    // A Mac samples them all: there it is one more that is missing.
+    std::shared_ptr<const texture::Texture> other;
+    for (const texture::Format kFormat : {texture::Format::Bc7, texture::Format::Astc4x4, texture::Format::Etc2Rgba8}) {
+        if (!render::samples(*kDevice->adapter(), kFormat)) {
+            other = kPicture(kFormat, 16);
+        }
+    }
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == kMissing ? nullptr : id == kUnread ? other : kPlain;
+    };
+    const auto kSeeing = [](std::uint64_t mesh) {
+        SceneFrame frame = looking();
+        frame.shadows.count = 0;
+        frame.dither = false;
+        frame.draws = {box(4, 1, {1, 1, 1, 1}, mesh)};
+        frame.named = {{.mesh = mesh, .why = render_scene::NamedFor::View, .size = 1}};
+        frame.textures.resize(1);
+        return frame;
+    };
+    const auto kName = [](SceneFrame& frame, std::uint64_t mesh, std::uint64_t texture, render_scene::NamedFor why) {
+        frame.named.push_back(
+            {.mesh = mesh, .material = static_cast<std::uint32_t>(frame.textures.size()), .why = why, .size = 0.1F});
+        frame.textures.push_back({.base = {.id = texture}});
+    };
+    const SceneFrame kScreen = kSeeing(2);
+    // The screen draws every other frame, the window what `shown` says.
+    std::uint64_t made = 0;
+    const auto kDraw = [&](const SceneFrame& shown) {
+        (**window).prepare(&shown, kMeshes, kTextures);
+        (**screen).prepare(++made % 2 == 0 ? &kScreen : nullptr, kMeshes, kTextures);
+        const std::array<render::FrameRecorder*, 3> kRecorders = {screen->get(), window->get(), &(**window).ahead()};
+        RAWFRAME_EXPECT((*framer)->finish(kFrameWait).has_value() &&
+                        (*framer)->make(kRecorders, {.width = kSide, .height = kSide}).has_value());
+    };
+    const auto kMoved = [&] {
+        const auto& of = (**window).statistics();
+        return std::array{of.uploadsAhead,
+                          of.meshesUploaded + (**screen).statistics().meshesUploaded,
+                          of.texturesUploaded + (**screen).statistics().texturesUploaded,
+                          of.meshesLetGo};
+    };
+    // The World names more than there is room for.
+    SceneFrame shown = kSeeing(1);
+    for (std::uint64_t each = 0; each < 2 * kRoom; ++each) {
+        kName(shown, 10 + each, 20 + each, render_scene::NamedFor::World);
+    }
+    for (int frame = 0; frame < 60; ++frame) {
+        kDraw(shown);
+    }
+    const auto kFull = kMoved();
+    kName(shown, 30, 40, render_scene::NamedFor::Coming);
+    kName(shown, kMissing, kMissing, render_scene::NamedFor::Coming);
+    kName(shown, 31, kUnread, render_scene::NamedFor::Coming);
+    for (int frame = 0; frame < 60; ++frame) {
+        kDraw(shown);
+    }
+    // Both meshes and the picture there can be came, once, and then nothing
+    // goes in or out.
+    const auto kCame = kMoved();
+    RAWFRAME_EXPECT(kCame[0] == kFull[0] + 3 && kCame[3] == kFull[3] + 2);
+    const auto kRests = [&] {
+        const auto kBefore = kMoved();
+        for (int frame = 0; frame < 100; ++frame) {
+            kDraw(shown);
+        }
+        return kMoved() == kBefore;
+    };
+    RAWFRAME_EXPECT(kRests());
+    // What the window turns to meanwhile takes the places of the World's and of
+    // what it drew before.
+    for (std::uint64_t each = 0; each < kRoom; ++each) {
+        SceneFrame turned = shown;
+        turned.draws = {box(4, 1, {1, 1, 1, 1}, 50 + each)};
+        turned.named[0].mesh = 50 + each;
+        kDraw(turned);
+    }
+    RAWFRAME_EXPECT(kMoved()[0] == kCame[0]);
+    // The same where views are to come that want more than there is room for.
+    for (std::uint64_t each = 0; each < 2 * kRoom; ++each) {
+        kName(shown, 60 + each, 80 + each, render_scene::NamedFor::Coming);
+    }
+    for (int frame = 0; frame < 60; ++frame) {
+        kDraw(shown);
+    }
+    RAWFRAME_EXPECT(kRests());
 }

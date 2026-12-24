@@ -340,6 +340,7 @@ RAWFRAME_TEST(AClientKnowsTheTickItIsShown) {
         scenario.tick.value = 216'000;
         RAWFRAME_EXPECT(scenario.client->shownTick() == 0);
         std::uint64_t last = 0;
+        double lastMoment = 0;
         const auto kFollow = [&] {
             const std::uint64_t kShown = scenario.client->shownTick();
             RAWFRAME_EXPECT(kShown >= last && kShown <= scenario.client->serverTick());
@@ -349,6 +350,8 @@ RAWFRAME_TEST(AClientKnowsTheTickItIsShown) {
             RAWFRAME_EXPECT(kMoment.has_value() == (kShown != 0));
             RAWFRAME_EXPECT(!kMoment.has_value() ||
                             (*kMoment > 215'980 && *kMoment <= static_cast<double>(scenario.client->serverTick())));
+            RAWFRAME_EXPECT(kMoment.value_or(0) >= lastMoment);
+            lastMoment = kMoment.value_or(0);
             last = kShown;
         };
         for (int step = 0; step < 180; ++step) {

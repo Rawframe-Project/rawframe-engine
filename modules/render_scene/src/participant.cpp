@@ -201,6 +201,7 @@ public:
                                   .points = std::move(game->points),
                                   .spots = std::move(game->spots),
                                   .probes = std::move(game->probes),
+                                  .comings = std::move(game->comings),
                                   .decals = std::move(game->decals),
                                   .emitters = std::move(game->emitters),
                                   .trails = std::move(game->trails),
@@ -535,7 +536,13 @@ public:
             return nullptr;
         }
         queued_ = &scene_->queue(camera);
+        // What only this camera sees is asked for too.
+        pictures_.askAll(*queued_);
         return queued_;
+    }
+
+    std::optional<std::uint64_t> reading() const noexcept override {
+        return pictures_.reading();
     }
 
     std::span<const ProbeInstance> probes() const noexcept override {

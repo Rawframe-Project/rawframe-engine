@@ -9,6 +9,7 @@
 - [Input](user/input.md): action sets, bindings, the sample function, rebinding.
 - [Scenes and authoring](user/scenes-and-authoring.md): scenes, `rawframe-author`, sessions, agents over MCP, sharing.
 - [Assets](user/assets.md): sidecars, importers and cooking.
+- [The camera and the light](user/camera-and-light.md): exposure, color, bloom and the other effects, the sun, the sky and the air.
 - [UI](user/ui.md), [Sound](user/audio.md), [Animation](user/animation.md), [Localization](user/localization.md).
 - [Exporting](user/exporting.md): native folders, the web, Android and iOS, the client's picture settings, signing and updates.
 - [Running a server](user/dedicated-server.md): configuration, logs, stopping, inspecting.

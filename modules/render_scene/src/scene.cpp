@@ -40,6 +40,13 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, RenderScene
     return std::unexpected<result::Error>{result::fail(errorClass, kRenderSceneDomain, code(error), why).error()};
 }
 
+/// How large a sphere is from an eye `away` from its middle, near or in it no
+/// larger than at the near plane: nought where any of it is no number.
+float sizeAt(float away, float radius, float near) noexcept {
+    const float kSize = radius / std::max(near, away - radius);
+    return std::isfinite(kSize) ? kSize : 0;
+}
+
 /// A clear sky's color, sRGB: the sky's default.
 constexpr std::uint32_t kClearSky = 0x8FB8EBFF;
 /// The default ground's albedo, sRGB: a fifth, near the Earth's land's.
@@ -295,7 +302,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             ++frame.hidden;
             // It may be shown the next moment: named after all that is drawn.
             if (const auto kHidden = meshes.find(kModel.mesh); kHidden != meshes.end()) {
-                nameHidden(kHidden->second, kModel);
+                nameHidden(kHidden->second, *instance, camera.eye, kAspect, kNear, kShadows ? kAsked.distance : 0);
             }
             continue;
         }
@@ -455,8 +462,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             for (const Vector& kPlane : kPlanes) {
                 outside = outside || (kPlane[0] * kSeen[0]) + (kPlane[1] * kSeen[1]) + (kPlane[2] * kSeen[2]) > radius;
             }
+            const std::pair<NamedFor, float> kWanted =
+                outside ? wantedAt(center, radius, camera.eye, kAspect, kNear, kShadows ? kAsked.distance : 0)
+                        : std::pair{NamedFor::View, sizeAt(kAway, radius, kNear)};
             for (const SceneDraw& kRun : std::span{seen}.subspan(kFirst)) {
-                name(kRun.mesh, kRun.material, radius / std::max(kAway - radius, kNear), !outside);
+                name(kRun.mesh, kRun.material, kWanted.second, kWanted.first);
             }
             if (outside) {
                 seen.resize(kFirst);
@@ -617,12 +627,16 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                           },
                       .sun = frame.lights.toSun,
                       // Light falls on what a game's material does not say
-                      // is unlit; one with no material is its color.
+                      // is unlit; one with no material is its color. A masked
+                      // one is there or it is not, as a leaf and a stone are.
                       .lit =
                           [this](std::uint32_t material) {
-                              return material > 0 && material < frame.materials.size() &&
-                                     (static_cast<std::uint32_t>(frame.materials[material][kFlagsAt]) & kUnlitFlag) ==
-                                         0;
+                              if (material == 0 || material >= frame.materials.size() ||
+                                  (static_cast<std::uint32_t>(frame.materials[material][kFlagsAt]) & kUnlitFlag) != 0) {
+                                  return particles::Falls::Nothing;
+                              }
+                              return frame.materials[material][kCutoffAt] > 0 ? particles::Falls::Surface
+                                                                              : particles::Falls::Haze;
                           }},
                      materials,
                      settings.limits.particles,
@@ -639,7 +653,33 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     return frame;
 }
 
-void Scene::State::name(std::uint64_t mesh, std::uint32_t material, float size, bool inView) {
+std::pair<NamedFor, float> Scene::State::wantedAt(const Vector& center,
+                                                  float radius,
+                                                  const std::array<double, 3>& eye,
+                                                  float aspect,
+                                                  float near,
+                                                  float shadows) const {
+    const auto kAwayOf = [](const Vector& at) {
+        return std::sqrt((at[0] * at[0]) + (at[1] * at[1]) + (at[2] * at[2]));
+    };
+    std::optional<float> coming;
+    for (const ComingView& kView : comings) {
+        Vector at = center;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            at[axis] += static_cast<float>(eye[axis] - kView.eye[axis]);
+        }
+        const float kAway = kAwayOf(at);
+        const ViewShape kShape{.sees = true, .half = kView.half, .aspect = aspect, .near = near};
+        // What is near enough to cast into it counts as in it.
+        if (kAway - radius <= shadows || !outsideView(kView.axes, kShape, at, radius)) {
+            coming = std::max(coming.value_or(0), sizeAt(kAway, radius, near));
+        }
+    }
+    return coming.has_value() ? std::pair{NamedFor::Coming, *coming}
+                              : std::pair{NamedFor::World, sizeAt(kAwayOf(center), radius, near)};
+}
+
+void Scene::State::name(std::uint64_t mesh, std::uint32_t material, float size, NamedFor why) {
     // Models come by mesh, so what one draws was named where its material was
     // last, if at all. The places of frames before are told by what is there.
     if (material >= namedAt.size()) {
@@ -648,29 +688,58 @@ void Scene::State::name(std::uint64_t mesh, std::uint32_t material, float size, 
     std::size_t& at = namedAt[material];
     if (at >= frame.named.size() || frame.named[at].mesh != mesh || frame.named[at].material != material) {
         at = frame.named.size();
-        frame.named.push_back({.mesh = mesh, .material = material, .size = size, .seen = inView});
+        frame.named.push_back({.mesh = mesh, .material = material, .why = why, .size = size});
         return;
     }
     SceneNamed& known = frame.named[at];
-    if ((inView && !known.seen) || (inView == known.seen && size > known.size)) {
+    if (std::tie(known.why, known.size) < std::tie(why, size)) {
         // The largest in view, before any that is not.
         known.size = size;
-        known.seen = inView;
+        known.why = why;
     }
 }
 
-void Scene::State::nameHidden(const Bounded& bounds, const Model& model) {
-    const auto kName = [&](std::uint64_t mesh, std::span<const Run> runs) {
+void Scene::State::nameHidden(const Bounded& bounds,
+                              const ModelInstance& instance,
+                              const std::array<double, 3>& eye,
+                              float aspect,
+                              float near,
+                              float shadows) {
+    const Model& model = instance.model;
+    const bool kTurned = std::ranges::any_of(instance.rotation, [](float value) {
+        return value != 0;
+    });
+    const std::array<Vector, 3> kTurn = turnOf(kTurned ? instance.rotation : std::array<float, 4>{0, 0, 0, 1});
+    // One scaled to nothing is as large as its mesh once it is shown.
+    Vector scale = {model.scaleX, model.scaleY, model.scaleZ};
+    for (float& axis : scale) {
+        axis = axis == 0 ? 1 : axis;
+    }
+    const float kLargest = std::max({std::abs(scale[0]), std::abs(scale[1]), std::abs(scale[2])});
+    const auto kName = [&](std::uint64_t mesh, std::span<const Run> runs, const Vector& center, float radius) {
+        std::pair<NamedFor, float> wanted{NamedFor::World, 0};
+        if (!comings.empty()) {
+            Vector at{};
+            for (std::size_t row = 0; row < 3; ++row) {
+                at[row] = static_cast<float>(instance.position[row] - eye[row]);
+                for (std::size_t column = 0; column < 3; ++column) {
+                    at[row] += kTurn[column][row] * scale[column] * center[column];
+                }
+            }
+            wanted = wantedAt(at, radius * kLargest, eye, aspect, near, shadows);
+            // After all that is drawn, where no view to come wants it.
+            wanted.second = wanted.first == NamedFor::Coming ? wanted.second : 0;
+        }
         for (const Run& kRun : runs) {
             const auto kMaterial = materials.find(model.material != 0 ? model.material : kRun.material);
-            name(mesh, kMaterial != materials.end() ? kMaterial->second : 0, 0, false);
+            name(mesh, kMaterial != materials.end() ? kMaterial->second : 0, wanted.second, wanted.first);
         }
     };
     if (bounds.chunks.empty()) {
-        kName(model.mesh, bounds.runs);
+        kName(model.mesh, bounds.runs, bounds.center, bounds.radius);
     }
     for (const Chunked& kChunk : bounds.chunks) {
-        kName(kChunk.mesh, kChunk.levels.front().runs);
+        kName(kChunk.mesh, kChunk.levels.front().runs, kChunk.center, kChunk.radius);
     }
 }
 
@@ -678,7 +747,7 @@ void Scene::State::namePlants() {
     constexpr float kNear = 1;
     const auto kName = [this](std::uint64_t mesh, std::uint64_t material) {
         const auto kMaterial = materials.find(material);
-        name(mesh, kMaterial != materials.end() ? kMaterial->second : 0, kNear, false);
+        name(mesh, kMaterial != materials.end() ? kMaterial->second : 0, kNear, NamedFor::World);
     };
     for (const SceneCover& kCover : frame.covers) {
         for (const cover::Kind& kKind : kCover.cover->kinds) {
@@ -885,6 +954,10 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     }
     if (settings.mirror.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->mirror, kQueryOf(*settings.mirror, sizeof(Mirror)));
+    }
+    for (const schema::ComponentTypeId kId : settings.comings) {
+        RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(Coming)));
+        state->comingQueries.push_back(std::move(query));
     }
     for (const schema::ComponentTypeId kId : settings.decals) {
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(Decal)));

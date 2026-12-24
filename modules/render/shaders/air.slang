@@ -299,3 +299,12 @@ public float3 airOff(Air air, float3 placed, float3 seen)
     const float passes = max(airPasses(air, placed), 1e-4);
     return max(seen - airBefore(air, placed, passes), float3(0.0)) / passes;
 }
+
+// The same for the part of a way that goes on past `start`, `placed` relative
+// to that.
+public float3 airOffFrom(Air air, float3 start, float3 placed, float3 seen)
+{
+    const float passes = max(airPassesFrom<true>(air, start, placed), 1e-4);
+    const float far = max(length(placed), 1e-6);
+    return max(seen - airAdded<true>(air, start, placed / far, far, passes), float3(0.0)) / passes;
+}

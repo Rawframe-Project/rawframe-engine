@@ -10,6 +10,7 @@
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/stand/packed.h"
+#include "rawframe/test/device.h"
 #include "rawframe/test/test.h"
 
 #include <algorithm>
@@ -31,24 +32,7 @@ namespace {
 constexpr std::uint64_t kFrameWait = 60'000'000'000;
 constexpr std::size_t kWords = kInstanceBytes / 4;
 
-std::unique_ptr<render::Device> opened() {
-    auto device = render::Device::request({.adapters = render::Adapters::Any});
-    RAWFRAME_EXPECT(device.has_value());
-    for (int poll = 0; device.has_value() && poll < 1000; ++poll) {
-        const auto kOpen = (*device)->open();
-        if (!kOpen.has_value()) {
-            const char* kRequired = std::getenv("RAWFRAME_REQUIRE_GPU");
-            RAWFRAME_EXPECT(kRequired == nullptr || kRequired[0] == '\0');
-            std::puts("skip: no adapter");
-            return nullptr;
-        }
-        if (*kOpen) {
-            return std::move(*device);
-        }
-    }
-    RAWFRAME_EXPECT(false);
-    return nullptr;
-}
+using test::opened;
 
 mrhiResourceId resourceOf(std::uint64_t key) noexcept {
     return mrhiResourceId{.index1 = static_cast<std::uint32_t>(key >> 32U),

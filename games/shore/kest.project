@@ -1,0 +1,3 @@
+project shore
+source .
+source ../../modules/kest_library/kest

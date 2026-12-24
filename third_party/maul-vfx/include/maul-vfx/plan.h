@@ -403,6 +403,16 @@ extern "C"
         // mvfx_stopAndClear, restarted, or just created): the simulation
         // drops every particle it holds first.
         bool cleared;
+        // The plans of the instance that began after a clear, this one
+        // among them. One alone says cleared, so a simulation that did not
+        // take it finds here another count than it last took, and clears.
+        uint32_t clears;
+        // Whether nothing lives in the emitter from the plan's start to its
+        // end: every particle it held dies by the start whatever befalls
+        // it, or was cleared, and the plan gives none. A simulation that
+        // has taken every clear (clears) and one such step holds nothing
+        // and may leave out those that follow it.
+        bool idle;
         // Its forces as resolved for the step (the last, when the plan
         // covers several), held over the plan: each particle takes them
         // at its place at the plan's start, each birth at its birth.
@@ -490,6 +500,10 @@ extern "C"
         // mvfx_stopAndClear, restarted, or just created): the simulation
         // empties the gas first.
         bool cleared;
+        // The plans of the instance that began after a clear, this one
+        // among them. One alone says cleared, so a simulation that did not
+        // take it finds here another count than it last took, and clears.
+        uint32_t clears;
         // The gravity in the box's frame.
         float gravity[3];
         // Its forces as resolved for the step, in the box's frame: a
@@ -547,6 +561,10 @@ extern "C"
         // stills and empties the surface first, and shallow water fills it
         // again at this step.
         bool cleared;
+        // The plans of the instance that began after a clear, this one
+        // among them. One alone says cleared, so a simulation that did not
+        // take it finds here another count than it last took, and clears.
+        uint32_t clears;
         // Its substeps, the seconds each one takes, and whether the step
         // is slowed (its time past MVFX_MAX_WATER_SUBSTEPS of the longest
         // stable substep): the waves' from the def, shallow water's from

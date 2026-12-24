@@ -117,8 +117,9 @@ public:
     /// none, and never back within a session; nought before the first.
     [[nodiscard]] std::uint64_t shownTick() const noexcept;
     /// The same with its part of a tick, as of the last pump, which placed
-    /// the remote entities at it. It may go back a little, as they do, when
-    /// interpolation finds the network slower than it was. None before the
+    /// the remote entities at it. Never back within a session: it stands, as
+    /// they do, when interpolation finds the network slower than it was, or
+    /// the server paused. None before the
     /// session's first state, whose tick may be hours into the game.
     [[nodiscard]] std::optional<double> shownMoment() const noexcept;
 

@@ -23,6 +23,7 @@ struct Generated : IMaterial
         made.transmission = 0.0;
         made.transmissionColor = float3(1.0, 1.0, 1.0);
         made.transmissionDepth = 0.0;
+        made.transmissionScatter = float3(0.0, 0.0, 0.0);
         made.thickness = 0.0;
         made.thinWalled = false;
         made.subsurface = 0.0;

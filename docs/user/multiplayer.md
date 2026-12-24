@@ -35,7 +35,7 @@ Effects that should be felt at once, such as a jump's sound, are `effect <name> 
 
 ## Others, smoothly
 
-`interpolate` components of other entities are shown between received states, slightly in the past, rather than jumping as each arrives. The player's own are drawn a tick late between its last two ticks, so it moves smoothly when frames come faster than ticks; a correction or a respawn shows at once. Physics games usually interpolate their body poses.
+`interpolate` components of other entities are shown between received states, slightly in the past, rather than jumping as each arrives. The player's own are drawn a tick late between its last two ticks, so it moves smoothly when frames come faster than ticks; a correction or a respawn shows at once. Physics games usually interpolate their body poses. Every number is blended as a number, an angle too: a yaw that goes from 3.1 to -3.1 is shown on its way through nought, looking behind it. Let an angle go on past a half turn, or send the direction itself as numbers.
 
 ## Shooting what you saw
 

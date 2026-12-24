@@ -1,0 +1,66 @@
+{
+  "formatVersion": 1,
+  "kind": "surface",
+  "interface": {
+    "inputs": {
+      "color": {
+        "default": [
+          0.2,
+          0.7,
+          0.9
+        ],
+        "type": "color3"
+      },
+      "weight": {
+        "default": 1,
+        "type": "float"
+      }
+    }
+  },
+  "graph": {
+    "2f000000000000d1": {
+      "type": "rawframe/surface@1",
+      "params": {},
+      "inputs": {
+        "base_color": [
+          1,
+          1,
+          1
+        ],
+        "specular_ior": 1.333,
+        "specular_roughness": 0.05,
+        "transmission_color": {
+          "node": "2f000000000000d2",
+          "output": "out"
+        },
+        "transmission_depth": 2,
+        "transmission_scatter": [
+          0.02,
+          0.02,
+          0.02
+        ],
+        "transmission_weight": {
+          "node": "2f000000000000d3",
+          "output": "out"
+        }
+      }
+    },
+    "2f000000000000d2": {
+      "type": "rawframe/parameter@1",
+      "params": {
+        "name": "color"
+      },
+      "inputs": {}
+    },
+    "2f000000000000d3": {
+      "type": "rawframe/parameter@1",
+      "params": {
+        "name": "weight"
+      },
+      "inputs": {}
+    }
+  },
+  "states": {
+    "thickness": "behind"
+  }
+}

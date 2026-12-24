@@ -1,0 +1,69 @@
+{
+  "formatVersion": 1,
+  "kind": "surface",
+  "interface": {},
+  "graph": {
+    "0402362d53c9efc6": {
+      "type": "rawframe/water_ripples@1",
+      "params": {},
+      "inputs": {
+        "calm_slope": 0.06,
+        "flow": [
+          0.12,
+          0.05
+        ],
+        "ripples": "7370014d093464aa",
+        "ruffled_share": 0.4,
+        "ruffled_slope": 0.13,
+        "size": 2.4,
+        "time": {
+          "node": "d892aa68bfcc8c92",
+          "output": "seconds"
+        }
+      }
+    },
+    "cdf83fd989e60f21": {
+      "type": "rawframe/surface@1",
+      "params": {},
+      "inputs": {
+        "base_color": [
+          1,
+          1,
+          1
+        ],
+        "geometry_normal": {
+          "node": "0402362d53c9efc6",
+          "output": "normal"
+        },
+        "specular_ior": 1.333,
+        "specular_roughness": {
+          "node": "0402362d53c9efc6",
+          "output": "roughness"
+        },
+        "transmission_color": [
+          0.749,
+          0.928,
+          0.9
+        ],
+        "transmission_depth": 1,
+        "transmission_scatter": [
+          0.0084,
+          0.0096,
+          0.0124
+        ],
+        "transmission_weight": 1
+      }
+    },
+    "d892aa68bfcc8c92": {
+      "type": "rawframe/time@1",
+      "params": {
+        "period": 600,
+        "timeline": "simulation"
+      },
+      "inputs": {}
+    }
+  },
+  "states": {
+    "thickness": "behind"
+  }
+}

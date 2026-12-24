@@ -253,7 +253,9 @@ Matrix clippedAt(const Matrix& projection, const Matrix& view, const Vector& nor
 bool Scene::State::seenThrough(const ModelInstance& instance, const Bounded& mesh) const {
     const auto kClear = [this](std::uint64_t material) {
         const auto kPlace = materials.find(material);
-        return kPlace != materials.end() && translucent[kPlace->second];
+        // Water is seen into, and mirrors all the same.
+        return kPlace != materials.end() && translucent[kPlace->second] &&
+               (frame.programs[kPlace->second] == nullptr || !frame.programs[kPlace->second]->reachesBehind);
     };
     if (instance.model.material != 0) {
         return kClear(instance.model.material);

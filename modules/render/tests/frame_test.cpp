@@ -13,12 +13,12 @@
 #include "rawframe/render/frame.h"
 #include "rawframe/render/pace.h"
 #include "rawframe/render/timing.h"
+#include "rawframe/test/device.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
 
 #include <array>
 #include <cstdio>
-#include <cstdlib>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <memory>
@@ -41,29 +41,7 @@ using namespace rawframe;
 
 namespace {
 
-bool required() {
-    const char* value = std::getenv("RAWFRAME_REQUIRE_GPU");
-    return value != nullptr && value[0] != '\0';
-}
-
-std::unique_ptr<render::Device> opened(const render::DeviceSettings& settings = {.adapters = render::Adapters::Any}) {
-    auto device = render::Device::request(settings);
-    if (!device.has_value()) {
-        return nullptr;
-    }
-    for (int poll = 0; poll < 1000; ++poll) {
-        const auto kOpen = (*device)->open();
-        if (!kOpen.has_value()) {
-            RAWFRAME_EXPECT(!required());
-            std::puts("skip: no adapter");
-            return nullptr;
-        }
-        if (*kOpen) {
-            return std::move(*device);
-        }
-    }
-    return nullptr;
-}
+using test::opened;
 
 constexpr std::uint32_t kSide = 8;
 

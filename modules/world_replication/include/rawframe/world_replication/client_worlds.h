@@ -32,8 +32,11 @@ struct ClientView {
     /// the server tick its remote entities are shown at, or the
     /// newest heard without interpolation, over the tick rate, in seconds.
     /// Never past the newest heard, so it stands while the server is late,
-    /// as those entities do. None until the first state is heard.
+    /// as those entities do, and never back while the client stays admitted.
+    /// None until the first state is heard.
     std::optional<double> seconds;
+    /// The same in ticks, of the server's rate, whatever this client's is.
+    std::optional<double> moment;
     /// The whole tick it is shown at: never past the newest heard, and never
     /// back while the client stays admitted. None before admission, and
     /// nought from then until the first state is heard.

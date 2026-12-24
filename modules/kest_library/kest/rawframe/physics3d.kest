@@ -101,8 +101,9 @@ struct Target3D {
     set: bool
 }
 
-// Written by every step. Counts of the contacts touching now, begun, and
-// ended this step, and likewise of overlaps with sensors (on the sensor and
+// Written by every step. Counts of the contacts that hold or push it now, and
+// of those begun and ended this step, an edge it passes within millimeters
+// among these, and likewise of overlaps with sensors (on the sensor and
 // on what is inside it); the other body of the hardest hit this step, its
 // closing speed, and the normal from this body toward it; and the first
 // body that began to overlap this one this step. An Entity is the null one

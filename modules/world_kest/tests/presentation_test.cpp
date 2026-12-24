@@ -6,7 +6,8 @@
 // and a component started as a document says, and started again in
 // the fields an edit changed; what the platform covers of the player's
 // view read by a present system; a program reloaded as the game plays;
-// and the server's tick the mirror is shown at.
+// the server's tick the mirror is shown at; and the frame systems, run in
+// every frame drawn, told its time and refused what happens once.
 
 #include "../src/presentation.h"
 #include "rawframe/test/test.h"
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <optional>
@@ -683,6 +685,157 @@ RAWFRAME_TEST(APresentSystemReadsTheTickItIsShown) {
         RAWFRAME_EXPECT(look != nullptr && look->texture == kShown);
     }
     RAWFRAME_EXPECT((*presentation)->statistics().systemsFailed == 0);
+}
+
+RAWFRAME_TEST(AFrameSystemGoesWithEveryFrameDrawn) {
+    // A camera that follows what is blended in every frame, on a screen of
+    // 144 a second over 60 ticks: across as a present system has it, up as a
+    // frame system does. And systems that ask for what is not theirs.
+    constexpr std::string_view kFollow = R"(module follow
+
+import rawframe.canvas
+import rawframe.frame
+import rawframe.sound
+import rawframe.world
+
+struct Stick {
+    run: f32
+}
+
+struct Told {
+    seconds: f32
+    tick: f64
+}
+
+fn tick(count: i32, sticks: [Stick], views: [canvas.Camera]) {
+    views[0].offsetX = sticks[0].run
+}
+
+fn asks(count: i32, views: [canvas.Camera]) {
+    views[0].height = frame.seconds()
+}
+
+fn follow(count: i32, sticks: [Stick], views: [canvas.Camera], tolds: [Told]) {
+    views[0].offsetY = sticks[0].run
+    tolds[0].seconds = frame.seconds()
+    tolds[0].tick = frame.tick()
+}
+
+fn speaks(count: i32, views: [canvas.Camera]) {
+    views[0].height = 7.0
+    sound.volume(sound.EFFECTS, -12.0)
+}
+
+fn makes(count: i32, views: [canvas.Camera]) {
+    views[0].height = 8.0
+    let made = world.create()
+}
+)";
+    constexpr auto kToldId = schema::ComponentTypeId::fromText("51a3c0de-4444-4a2b-8c3d-4e5f60718293");
+    struct Told {
+        float seconds = 0;
+        double tick = 0;
+    };
+    const auto kFiles =
+        GameFiles::fromHeld("follow.game",
+                            {{"follow.game",
+                              "program follow.kest\n"
+                              "component 51a3c0de-1111-4a2b-8c3d-4e5f60718293 shown.stick Stick\n"
+                              "component 51a3c0de-3333-4a2b-8c3d-4e5f60718293 shown.view rawframe.canvas.Camera\n"
+                              "component 51a3c0de-4444-4a2b-8c3d-4e5f60718293 shown.told Told\n"
+                              "presentation shown.view shown.told on player\n"
+                              "present follow.tick tick read shown.stick write shown.view\n"
+                              "present follow.asks asks write shown.view\n"
+                              "frame follow.follow follow read shown.stick write shown.view write shown.told\n"
+                              "frame follow.speaks speaks write shown.view\n"
+                              "frame follow.makes makes write shown.view\n"},
+                             {"follow.kest", std::string{kFollow}}});
+    RAWFRAME_EXPECT(kFiles.has_value());
+    if (!kFiles.has_value()) {
+        return;
+    }
+    std::string report;
+    const auto kCompiled = kFiles->compile("follow.kest", {}, &report);
+    RAWFRAME_EXPECT(kCompiled.has_value());
+    if (!kCompiled.has_value()) {
+        std::fprintf(stderr, "%s\n", report.c_str());
+        return;
+    }
+    const std::vector<schema::ComponentDescriptor> kDescriptors = {
+        {.id = kStickId, .name = "shown.stick", .size = sizeof(Stick), .alignment = alignof(Stick), .plainData = true},
+        {.id = kViewId, .name = "shown.view", .size = sizeof(Camera), .alignment = alignof(Camera), .plainData = true},
+        {.id = kToldId, .name = "shown.told", .size = sizeof(Told), .alignment = alignof(Told), .plainData = true},
+        // What `rawframe.world` writes a created entity's identity into.
+        {.id = world::Persistent::kComponentTypeId,
+         .name = world::Persistent::kComponentName,
+         .size = sizeof(world::Persistent),
+         .alignment = alignof(world::Persistent),
+         .plainData = true}};
+    auto presentation = ClientPresentation::create(
+        PresentationSettings{.program = *kCompiled,
+                             .game = &kFiles->description(),
+                             .descriptors = kDescriptors,
+                             .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000}});
+    RAWFRAME_EXPECT(presentation.has_value() && *presentation != nullptr);
+    if (!presentation.has_value() || *presentation == nullptr) {
+        return;
+    }
+    PresentedVolumes volumes;
+    (*presentation)->setVolumesIn(&volumes);
+    schema::RegistryBuilder builder;
+    for (const schema::ComponentDescriptor& descriptor : kDescriptors) {
+        builder.add(descriptor);
+    }
+    const auto kRegistry = *builder.freeze();
+    world::World mirror{kRegistry};
+    const world::EntityHandle kPlayer = *mirror.create();
+    Stick stick;
+    RAWFRAME_EXPECT(mirror.insertErased(kPlayer, *kRegistry->find(kStickId), &stick).has_value());
+    const world::TickRate kRate = *world::TickRate::of(60);
+    Camera before;
+    int stoodByTick = 0;
+    int stoodByFrame = 0;
+    int uneven = 0;
+    std::uint64_t ticks = 0;
+    constexpr int kFrames = 288;
+    for (int drawn = 0; drawn < kFrames; ++drawn) {
+        // A meter a second, blended to this frame.
+        const double kNow = drawn / 144.0;
+        static_cast<Stick*>(mirror.getErased(kPlayer, *kRegistry->find(kStickId)))->run = static_cast<float>(kNow);
+        for (; static_cast<double>(ticks) / 60 <= kNow; ++ticks) {
+            RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, ticks, kRate).has_value());
+        }
+        RAWFRAME_EXPECT((*presentation)
+                            ->frame(mirror,
+                                    kPlayer,
+                                    {.tick = ticks - 1, .at = kNow * 60, .seconds = drawn == 100 ? 9.0F : 1 / 144.0F},
+                                    kRate)
+                            .has_value());
+        const auto* view = static_cast<const Camera*>(mirror.getErased(kPlayer, *kRegistry->find(kViewId)));
+        const auto* told = static_cast<const Told*>(mirror.getErased(kPlayer, *kRegistry->find(kToldId)));
+        RAWFRAME_EXPECT(view != nullptr && told != nullptr);
+        if (view == nullptr || told == nullptr) {
+            return;
+        }
+        // Nought in the first, and a halt is no longer than the most.
+        const float kSeconds = drawn == 0 ? 0 : drawn == 100 ? 0.25F : 1 / 144.0F;
+        RAWFRAME_EXPECT(told->seconds == kSeconds && told->tick == kNow * 60);
+        if (drawn > 0) {
+            stoodByTick += view->offsetX == before.offsetX ? 1 : 0;
+            stoodByFrame += view->offsetY == before.offsetY ? 1 : 0;
+            uneven += std::abs(view->offsetY - before.offsetY - (1 / 144.0F)) > 1e-5F ? 1 : 0;
+        }
+        // Each that did what is not a frame's, or asked in a tick for a
+        // frame's time, changed nothing.
+        RAWFRAME_EXPECT(view->height == 0);
+        before = *view;
+    }
+    std::printf(
+        "of %d frames the view stood in %d by the tick, in %d by the frame\n", kFrames, stoodByTick, stoodByFrame);
+    RAWFRAME_EXPECT(stoodByTick > kFrames / 2 && stoodByFrame == 0 && uneven == 0);
+    RAWFRAME_EXPECT(volumes.revision == 0);
+    RAWFRAME_EXPECT((*presentation)->statistics().frames == kFrames &&
+                    (*presentation)->statistics().systemsFailed == ticks + (2U * kFrames));
 }
 
 RAWFRAME_TEST(SnapshotsSentInAFrameAreReadInTheOrderSent) {

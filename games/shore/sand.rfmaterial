@@ -1,0 +1,25 @@
+{
+  "formatVersion": 1,
+  "kind": "surface",
+  "interface": {},
+  "graph": {
+    "8a67639f74080f56": {
+      "type": "rawframe/surface@1",
+      "params": {},
+      "inputs": {
+        "base_color": {
+          "node": "c5aa328f676226e2",
+          "output": "color"
+        },
+        "specular_roughness": 0.9
+      }
+    },
+    "c5aa328f676226e2": {
+      "type": "rawframe/sample_texture_2d@1",
+      "params": {
+        "texture": "5c93acb2891ad910"
+      },
+      "inputs": {}
+    }
+  }
+}

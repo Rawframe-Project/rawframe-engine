@@ -105,6 +105,7 @@ constexpr std::string_view kSteam = R"({
         }
       ],
       "brightness": 4,
+      "brightnessParameter": "throttle",
       "colorOverLife": [
         {
           "time": 0,
@@ -177,7 +178,7 @@ RAWFRAME_TEST(AVfxIsReadAsItIsWritten) {
     RAWFRAME_EXPECT(kPuffs.collision.has_value() && kPuffs.collision->colliders.size() == 1);
     RAWFRAME_EXPECT(kPuffs.sizeOverLife.size() == 2 && kPuffs.colorOverLife[1].color == 0xFFFFFF00);
     RAWFRAME_EXPECT(kPuffs.brightness == 4 && kPuffs.colorOverLife[0].brightness == 2.5F &&
-                    kPuffs.colorOverLife[1].brightness == 1);
+                    kPuffs.colorOverLife[1].brightness == 1 && kPuffs.brightnessParameter == 0U);
     RAWFRAME_EXPECT(kPuffs.columns == 4 && kPuffs.cycles == 1);
     RAWFRAME_EXPECT(kPuffs.wear == (Wear{.from = 0.1F, .to = 1, .after = 0.5F, .scale = 4}));
     RAWFRAME_EXPECT(kPuffs.wear->at(0.5F) == 0.1F && kPuffs.wear->at(0.75F) == 0.55F && kPuffs.wear->at(1) == 1);
@@ -219,6 +220,9 @@ RAWFRAME_TEST(ARuleBrokenIsRefusedAtItsField) {
         {with("\"emitter\": \"puffs\"", "\"emitter\": \"drops\""), "$.emitters[1].from.emitter"},
         {with("\"event\": \"collision\"", "\"event\": \"rest\""), "$.emitters[1].from.event"},
         {with("\"brightness\": 4", "\"brightness\": 1001"), "$.emitters[0].brightness"},
+        {with("\"brightnessParameter\": \"throttle\"", "\"brightnessParameter\": \"brake\""),
+         "$.emitters[0].brightnessParameter"},
+        {with("\"value\": 1\n", "\"value\": -1\n"), "$.emitters[0].brightnessParameter"},
         // What plays is within the limits, its parameter and its curve
         // counted: here the throttle is forty thousand.
         {with("\"value\": 1\n", "\"value\": 40000\n"), "$.emitters[0].rateParameter"},

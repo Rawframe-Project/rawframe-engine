@@ -206,6 +206,8 @@ struct EmitterDraw {
     /// Whether light falls on it: its particles know their body and what
     /// light is left them.
     bool lit = false;
+    /// Whether it is lit as a surface (`Falls::Surface`).
+    bool surface = false;
     /// Which of `kBodyChannels` its body's thickness is told apart in: the
     /// same for as long as the body is lit, and shared by two only where more
     /// bodies are lit than there are.
@@ -361,6 +363,16 @@ private:
 [[nodiscard]] float
 secondsOn(const std::optional<double>& before, const std::optional<double>& shown, float elapsed) noexcept;
 
+/// What light falls on, of what is drawn with a material: nothing; a haze,
+/// whose particles make one body of all an effect has of them and are lit by
+/// where each stands in it; or a surface, a leaf's or a stone's, each lit as
+/// if it were alone and no part of any body.
+enum class Falls : std::uint8_t {
+    Nothing,
+    Haze,
+    Surface
+};
+
 /// A view as the accounting sees it: where its eye is in the World,
 /// whether a sphere `radius` meters about a point relative to the eye may
 /// be seen, and the way it looks, or none for a flat view (a canvas's),
@@ -375,11 +387,11 @@ struct Viewer {
     /// The wind at a place in the World, meters a second along its axes, for
     /// the effects whose emitters feel it; none where there is none.
     std::function<Vector(const std::array<double, 3>& place)> wind;
-    /// The unit way to the sun; and whether light falls on what is drawn
+    /// The unit way to the sun; and what light falls on, of what is drawn
     /// with a material, by its place among the view's. Without either,
     /// nothing is lit.
     std::optional<Vector> sun;
-    std::function<bool(std::uint32_t material)> lit;
+    std::function<Falls(std::uint32_t material)> lit;
 };
 
 struct Placed;

@@ -97,6 +97,8 @@ public:
     /// It draws from none in the next frame: what it drew from last is let go
     /// after all else.
     void rest() noexcept;
+    /// As `rest`, with `ids` as what it drew from last.
+    void keep(std::span<const std::uint64_t> ids);
     /// Settles the planned frame, once for all who share, and gives what it
     /// lacks its uploads from `share`: the largest first, whoever wants it.
     void settle(UploadShare& share);
@@ -122,13 +124,16 @@ public:
     /// the frame has for it.
     std::size_t prepare(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image);
     /// Makes `places` free for `prepare`, if it can, of those that were not
-    /// used for some seconds and are not among `named`, in order.
-    void makeRoomAhead(std::size_t places, std::span<const std::uint64_t> named);
+    /// used for more than `rest` frames, that no resting drawer drew from and
+    /// that are not among `named`, in order.
+    void makeRoomAhead(std::size_t places, std::span<const std::uint64_t> named, std::uint64_t rest = kFramesAtRest);
     /// How many places are free, and the bytes of the textures held.
     [[nodiscard]] std::size_t places() const noexcept;
     [[nodiscard]] std::uint64_t bytes() const noexcept;
     /// What this frame's uploads take of it, once chosen.
     [[nodiscard]] UploadTakes takes() const noexcept;
+    /// Whether the texture `id` is not held, and `image` could be.
+    [[nodiscard]] bool couldHold(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image) const;
     /// Whether the texture `id` is held whole.
     [[nodiscard]] bool holds(std::uint64_t id) const noexcept;
     /// The textures `choose` refused since this was last asked, for a

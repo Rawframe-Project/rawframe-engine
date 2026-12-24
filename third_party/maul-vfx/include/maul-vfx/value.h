@@ -101,7 +101,9 @@ extern "C"
         mvfxCurve curve;
         // For the gradient kinds.
         mvfxGradient gradient;
-        // For the parameter kind: each component scales by the parameter's.
+        // For the parameter kind: each component scales by the parameter's
+        // own, also with `uniform`, so one scale for all is {s, s, s, s}; a
+        // component left 0 makes that one 0.
         int32_t parameter;
     } mvfxVectorSource;
 

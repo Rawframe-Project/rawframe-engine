@@ -24,12 +24,12 @@ using document::Value;
 constexpr std::array<std::string_view, 5> kDocumentFields = {
     "kind", "formatVersion", "warmup", "parameters", "emitters"};
 constexpr std::array<std::string_view, 2> kParameterFields = {"name", "value"};
-constexpr std::array<std::string_view, 33> kEmitterFields = {
-    "name",    "material",  "capacity", "attached",     "rate",    "ratePerMeter", "rateParameter",
-    "bursts",  "from",      "delay",    "duration",     "loops",   "lifetime",     "shape",
-    "heading", "way",       "spread",   "speed",        "inherit", "gravity",      "drag",
-    "forces",  "collision", "size",     "sizeOverLife", "color",   "brightness",   "colorOverLife",
-    "angle",   "turn",      "flipbook", "streak",       "wear"};
+constexpr std::array<std::string_view, 34> kEmitterFields = {
+    "name",          "material",  "capacity", "attached",     "rate",    "ratePerMeter", "rateParameter",
+    "bursts",        "from",      "delay",    "duration",     "loops",   "lifetime",     "shape",
+    "heading",       "way",       "spread",   "speed",        "inherit", "gravity",      "drag",
+    "forces",        "collision", "size",     "sizeOverLife", "color",   "brightness",   "brightnessParameter",
+    "colorOverLife", "angle",     "turn",     "flipbook",     "streak",  "wear"};
 constexpr std::array<std::string_view, 3> kDrawnFields = {"minimum", "maximum", "parameter"};
 constexpr std::array<std::string_view, 5> kBurstFields = {"time", "minimum", "maximum", "cycles", "interval"};
 constexpr std::array<std::string_view, 6> kFromFields = {"emitter", "event", "minimum", "maximum", "inherit", "color"};
@@ -665,6 +665,16 @@ private:
         RAWFRAME_TRY(within(largestOf(into.size) * largest, limits_.extent, record, "size"));
         RAWFRAME_TRY(color(into.color, record, "color"));
         RAWFRAME_TRY(real(into.brightness, record, "brightness", 0, limits_.brightness));
+        if (value.find("brightnessParameter") != nullptr) {
+            RAWFRAME_TRY_ASSIGN(into.brightnessParameter, parameterNamed(record, "brightnessParameter"));
+            if (vfx_.parameters[*into.brightnessParameter].value < 0) {
+                return invalid(record.pathOf("brightnessParameter"), "no light is below nought");
+            }
+            RAWFRAME_TRY(within(into.brightness * timesOf(into.brightnessParameter),
+                                limits_.brightness,
+                                record,
+                                "brightnessParameter"));
+        }
         const auto kKeyLook = [this](ColorKey& key, const Record& one) -> result::Status {
             RAWFRAME_TRY(color(key.color, one, "color"));
             return real(key.brightness, one, "brightness", 0, limits_.brightness);

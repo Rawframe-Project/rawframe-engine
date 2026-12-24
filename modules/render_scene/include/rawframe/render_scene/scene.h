@@ -78,6 +78,8 @@ inline constexpr std::uint32_t kBlendsFlag = 32;
 /// The flag `material::blobOf` gives a material no light falls on.
 inline constexpr std::uint32_t kUnlitFlag = 1;
 inline constexpr std::size_t kFlagsAt = 15;
+/// Where a masked material's cutoff is; nought for any other.
+inline constexpr std::size_t kCutoffAt = 14;
 
 /// A material's blob and its parameters as a device reads them.
 [[nodiscard]] MaterialBlob sceneBlobOf(const std::array<float, material::kBlobFloats>& blob,
@@ -863,6 +865,14 @@ struct SceneStand {
     friend bool operator==(const SceneStand&, const SceneStand&) = default;
 };
 
+/// Why a frame names a mesh: a model of the World would draw it, a view to
+/// come (`rawframe.model.Coming`) would, or the frame's own does.
+enum class NamedFor : std::uint8_t {
+    World,
+    Coming,
+    View
+};
+
 /// A mesh and a material that a model or a plant of the World would draw, seen
 /// in this frame or not, each pair once or a few times: what a device should hold
 /// before a view turns to it. A model with a scale or an alpha of nought is
@@ -871,9 +881,10 @@ struct SceneNamed {
     std::uint64_t mesh = 0;
     /// Its place among the frame's materials.
     std::uint32_t material = 0;
-    /// The largest it is from the eye: its radius over its distance.
+    /// The first of its reasons, the frame's own view before all.
+    NamedFor why = NamedFor::World;
+    /// The largest it is from that eye: its radius over its distance.
     float size = 0;
-    bool seen = false;
     friend bool operator==(const SceneNamed&, const SceneNamed&) = default;
 };
 
@@ -1040,10 +1051,14 @@ void withoutProbes(SceneFrame& frame) noexcept;
 
 /// The frame as a reflection probe's picture holds it: no probe's old
 /// picture in it, its rooms lit by their volumes alone, no mirror, whose
-/// frame is the scene's until it queues the next, nothing that needs the
-/// frames before, the sky at the share the surfaces reflect of it, and no
-/// sun's disc or glow, whose reflection is each surface's highlight.
+/// frame is the scene's until it queues the next, no particles, which have
+/// moved on by the time it is seen, nothing that needs the frames before,
+/// the sky at the share the surfaces reflect of it, and no sun's disc or
+/// glow, whose reflection is each surface's highlight.
 void asReflected(SceneFrame& frame) noexcept;
+
+/// The views to come a frame goes by.
+inline constexpr std::size_t kMostComings = 4;
 
 /// The limit points for the scene: the models one frame queues
 /// (the `recorded_commands_per_frame`, one draw each). Models past
@@ -1177,6 +1192,8 @@ struct SceneSettings {
     std::vector<schema::ComponentTypeId> spots;
     /// The game's reflection probe components.
     std::vector<schema::ComponentTypeId> probes;
+    /// The views to come.
+    std::vector<schema::ComponentTypeId> comings;
     /// The game's decal components.
     std::vector<schema::ComponentTypeId> decals;
     /// The game's particle emitter components.
@@ -1371,6 +1388,8 @@ struct GameScene {
     std::vector<schema::ComponentTypeId> points;
     std::vector<schema::ComponentTypeId> spots;
     std::vector<schema::ComponentTypeId> probes;
+    /// The views to come.
+    std::vector<schema::ComponentTypeId> comings;
     std::vector<schema::ComponentTypeId> decals;
     /// A camera's post processes, in the game's order.
     std::vector<schema::ComponentTypeId> postProcesses;
