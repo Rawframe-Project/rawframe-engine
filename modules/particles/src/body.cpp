@@ -97,38 +97,64 @@ middlesOf(std::span<const BodyPoint> points, std::span<const Station> stations, 
     return middles;
 }
 
-/// Where the middle line comes nearest to a particle, not far from `from`. Of
-/// stretches as near as each other, to a particle's size, it is the middle: were
-/// it one of them, the least move could make it the other.
-Station nearestTo(const BodyPoint& point, Station from, const std::array<Stations, 3>& middles) noexcept {
-    std::array<float, (2 * kSought) + 1> fars{};
-    std::array<float, (2 * kSought) + 1> places{};
+/// The stretches between a line's stations, made once for all particles.
+struct Stretches {
+    std::array<Stations, 3> from{};
+    std::array<Stations, 3> way{};
+    /// One over the square of its length; nought for one of none.
+    Stations perLong{};
+};
+
+Stretches stretchesOf(const std::array<Stations, 3>& middles) noexcept {
+    Stretches made{.from = middles};
+    for (std::size_t at = 0; at + 1 < kStations; ++at) {
+        float square = 0;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const float kWay = middles.at(axis).at(at + 1) - middles.at(axis).at(at);
+            made.way.at(axis).at(at) = kWay;
+            square += kWay * kWay;
+        }
+        made.perLong.at(at) = square > 0 ? 1 / square : 0;
+    }
+    return made;
+}
+
+/// Where the middle line comes nearest to a particle, not far from `from`, its
+/// age's station. It moves as evenly as the particle does: of stretches as near
+/// as each other, to a particle's size, it is their middle, and one far from
+/// `from` counts the less the farther it is, down to nothing.
+Station nearestTo(const BodyPoint& point, Station from, const Stretches& line) noexcept {
+    constexpr std::size_t kMost = (2 * kSought) + 1;
+    std::array<float, kMost> fars{};
+    std::array<float, kMost> places{};
     const std::size_t kFirst = from.first > kSought ? from.first - kSought : 0;
     const std::size_t kCount = std::min(from.first + kSought, kStations - 2) + 1 - kFirst;
-    float least = std::numeric_limits<float>::infinity();
-    for (std::size_t at = 0; at < kCount; ++at) {
-        Vector way{};
-        Vector away{};
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-            const Stations& kMiddle = middles.at(axis);
-            way.at(axis) = kMiddle.at(kFirst + at + 1) - kMiddle.at(kFirst + at);
-            away.at(axis) = point.place.at(axis) - kMiddle.at(kFirst + at);
-        }
-        const float kLong = dot(way, way);
-        const float kOn = kLong > 0 ? std::clamp(dot(away, way) / kLong, 0.0F, 1.0F) : 0.0F;
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-            away.at(axis) -= way.at(axis) * kOn;
-        }
-        fars.at(at) = dot(away, away);
-        places.at(at) = static_cast<float>(kFirst + at) + kOn;
-        least = std::min(least, fars.at(at));
-    }
+    const auto& [kFromX, kFromY, kFromZ] = line.from;
+    const auto& [kWayX, kWayY, kWayZ] = line.way;
     const float kAsNear = std::max(point.radius * point.radius, 1e-6F);
+    const float kHome = static_cast<float>(from.first) + from.second;
+    for (std::size_t each = 0; each < kCount; ++each) {
+        const std::size_t kAt = kFirst + each;
+        const float kX = point.place[0] - kFromX[kAt];
+        const float kY = point.place[1] - kFromY[kAt];
+        const float kZ = point.place[2] - kFromZ[kAt];
+        const float kAlong = ((kX * kWayX[kAt]) + (kY * kWayY[kAt]) + (kZ * kWayZ[kAt])) * line.perLong[kAt];
+        const float kOn = std::min(std::max(kAlong, 0.0F), 1.0F);
+        const float kAwayX = kX - (kWayX[kAt] * kOn);
+        const float kAwayY = kY - (kWayY[kAt] * kOn);
+        const float kAwayZ = kZ - (kWayZ[kAt] * kOn);
+        const float kPlace = static_cast<float>(kAt) + kOn;
+        const float kOff = (kPlace - kHome) / static_cast<float>(kSought);
+        const float kCounts = std::max(1 - (kOff * kOff), 1e-3F);
+        places[each] = kPlace;
+        fars[each] = ((kAwayX * kAwayX) + (kAwayY * kAwayY) + (kAwayZ * kAwayZ) + (0.25F * kAsNear)) / kCounts;
+    }
+    const float kLeast = *std::min_element(fars.begin(), fars.begin() + static_cast<std::ptrdiff_t>(kCount));
     float sum = 0;
     float counted = 0;
-    for (std::size_t at = 0; at < kCount; ++at) {
-        const float kNear = std::max(1 - ((fars.at(at) - least) / kAsNear), 0.0F);
-        sum += kNear * kNear * places.at(at);
+    for (std::size_t each = 0; each < kCount; ++each) {
+        const float kNear = std::max(1 - ((fars[each] - kLeast) / kAsNear), 0.0F);
+        sum += kNear * kNear * places[each];
         counted += kNear * kNear;
     }
     const float kPlace = sum / counted;
@@ -170,8 +196,9 @@ void placeInBody(std::span<const BodyPoint> given, std::vector<Across>& made) {
     Stations weights{};
     std::array<Stations, 3> middles = middlesOf(points, stations, weights);
     const auto kSeek = [&] {
+        const Stretches kLine = stretchesOf(middles);
         for (std::size_t at = 0; at < points.size(); ++at) {
-            stations[at] = nearestTo(points[at], stationOf(points[at].age, oldest), middles);
+            stations[at] = nearestTo(points[at], stationOf(points[at].age, oldest), kLine);
         }
     };
     kSeek();
