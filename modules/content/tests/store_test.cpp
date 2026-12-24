@@ -6,6 +6,7 @@
 
 #include "rawframe/base/platform.h"
 #include "rawframe/content/errors.h"
+#include "rawframe/content/reads_ahead.h"
 #include "rawframe/content/store.h"
 #include "rawframe/document/json.h"
 #include "rawframe/signature/errors.h"
@@ -228,6 +229,16 @@ RAWFRAME_TEST(AReadFinishesInTheGenerationItBeganIn) {
         allVerified = allVerified && handle.wait().hasValue();
     }
     RAWFRAME_EXPECT(allVerified);
+    // More than are read ahead at once, taken in their order, with one no
+    // catalog names among them.
+    std::vector<ResourceRef> wanted(100, {.id = idOf(1), .type = kSoundType});
+    wanted[50].id = idOf(9);
+    ReadsAhead reads{store, wanted};
+    for (const ResourceRef& kWanted : wanted) {
+        RAWFRAME_EXPECT(outcomeOf(reads.next()) == (kWanted.id == idOf(1)
+                                                        ? std::pair{std::uint32_t{0}, std::string{"two"}}
+                                                        : failure(ContentError::ResourceNotFound, "refused")));
+    }
 }
 
 RAWFRAME_TEST(CancellationAndDeadlinesStopPublication) {
