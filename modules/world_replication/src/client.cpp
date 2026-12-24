@@ -1,5 +1,6 @@
 #include "rawframe/world_replication/client.h"
 
+#include "changed_rows.h"
 #include "interpolation.h"
 #include "prediction.h"
 #include "rawframe/network/close.h"
@@ -93,6 +94,8 @@ struct ReplicationClient::State {
     struct Session {
         std::optional<network::Accept> accept;
         std::map<std::uint32_t, world::EntityHandle> mirrored;
+        /// The same the other way, by the entity's slot.
+        std::vector<std::pair<world::EntityHandle, std::uint32_t>> netAt;
         /// The server tick each entity's component was last applied at.
         std::map<std::pair<std::uint32_t, std::size_t>, std::uint64_t> appliedAt;
         world::EntityHandle owned;
@@ -141,6 +144,9 @@ struct ReplicationClient::State {
     std::vector<std::byte> staging;
     std::vector<Staged> staged;
     std::vector<std::byte> scratch;
+    /// The rows of each component shown between states or ticks, by its place
+    /// in the table: what tells of a write that was not the showing's own.
+    std::vector<std::pair<std::size_t, ChangedRows>> shownRows;
 
     void acknowledge(MappingRun run) {
         scratch.resize(32);
@@ -170,6 +176,8 @@ struct ReplicationClient::State {
                 return;
             }
             session.mirrored.emplace_hint(session.mirrored.end(), static_cast<std::uint32_t>(id), *entity);
+            session.netAt.resize(std::max(session.netAt.size(), std::size_t{entity->slot} + 1));
+            session.netAt[entity->slot] = {*entity, static_cast<std::uint32_t>(id)};
             if (declaration.ownedFirst && id == kRun.first.value) {
                 session.owned = *entity;
                 session.ownedNet = kRun.first.value;
@@ -207,6 +215,41 @@ struct ReplicationClient::State {
                                     kEnd > std::numeric_limits<std::uint32_t>::max()
                                         ? session.appliedAt.end()
                                         : session.appliedAt.lower_bound({static_cast<std::uint32_t>(kEnd), 0}));
+        }
+    }
+
+    /// Shows what lies between states and ticks. A value at rest is left as it
+    /// was shown, but where something else wrote it since, as a clip that moves
+    /// its field or a present system may: then it is shown again.
+    void show() {
+        for (auto& [component, rows] : shownRows) {
+            const auto kWake = [&, index = component](world::EntityHandle entity) {
+                if (entity.slot < session.netAt.size() && session.netAt[entity.slot].first == entity) {
+                    const std::uint32_t kNet = session.netAt[entity.slot].second;
+                    if (interpolation) {
+                        interpolation->wake(kNet, index);
+                    }
+                    if (tickBlend) {
+                        tickBlend->wake(kNet, index);
+                    }
+                }
+            };
+            rows.walk(*world, [&](const world::ColumnChunk& chunk, std::size_t first, std::size_t end, bool changed) {
+                if (changed) {
+                    std::ranges::for_each(chunk.entities.subspan(first, end - first), kWake);
+                }
+            });
+            std::ranges::for_each(rows.left(), kWake);
+        }
+        if (interpolation) {
+            interpolation->show(*world, session.mirrored, table);
+        }
+        if (tickBlend) {
+            tickBlend->show(*world, session.mirrored, table);
+        }
+        // What this wrote is as it should be.
+        for (auto& [component, rows] : shownRows) {
+            rows.walk(*world, [](const world::ColumnChunk&, std::size_t, std::size_t, bool) {});
         }
     }
 
@@ -740,6 +783,15 @@ ReplicationClient::create(network::Sessions& sessions, world::World& world, Clie
             state->neighborhood.push_back(static_cast<std::size_t>(kIn - settings.table.components.begin()));
         }
     }
+    for (std::size_t index = 0; index < settings.table.components.size(); ++index) {
+        if ((state->interpolation && state->interpolation->interpolates(index)) ||
+            (state->tickBlend && state->tickBlend->blends(index))) {
+            const world::ColumnTerm kTerm{.component = state->table[index]};
+            RAWFRAME_TRY_ASSIGN(world::ColumnQuery query,
+                                world::ColumnQuery::resolve(std::span{&kTerm, 1}, world.registry()));
+            state->shownRows.emplace_back(index, ChangedRows{std::move(query)});
+        }
+    }
     state->sessions = &sessions;
     state->world = &world;
     state->settings = std::move(settings);
@@ -838,11 +890,8 @@ void ReplicationClient::pump() {
     }
     // The pump's acknowledgements and mapping answers, together.
     state.sessions->flush();
-    if (state.session.accept && state.interpolation) {
-        state.interpolation->show(*state.world, state.session.mirrored, state.table);
-    }
-    if (state.session.accept && state.tickBlend) {
-        state.tickBlend->show(*state.world, state.session.mirrored, state.table);
+    if (state.session.accept) {
+        state.show();
     }
     if (state.session.accept && state.session.stateHeard) {
         // Interpolation's moment goes on while no state arrives, and what

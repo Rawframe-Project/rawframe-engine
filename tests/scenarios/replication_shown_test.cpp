@@ -55,45 +55,81 @@ RAWFRAME_TEST(RemoteEntitiesAreShownBetweenStates) {
     // though states arrive late, jittered, and not at all.
     double worst = 0;
     int compared = 0;
-    for (int step = 0; step < 120; ++step) {
-        if (step % 2 == 0) {
-            kStep();
-        } else {
-            scenario.betweenTicks(MonotonicDuration{8'333'334});
-        }
-        const std::optional<double> kPerceived = scenario.client->perceivedTick();
-        RAWFRAME_EXPECT(kPerceived.has_value());
-        if (!kPerceived.has_value()) {
-            return;
-        }
-        RAWFRAME_EXPECT(scenario.client->shownMoment() == *kPerceived);
-        const auto kBase = static_cast<std::uint64_t>(*kPerceived);
-        const double kFraction = *kPerceived - static_cast<double>(kBase);
-        const auto kBefore = truth.find(kBase);
-        const auto kAfter = truth.find(kBase + 1);
-        RAWFRAME_EXPECT(kBefore != truth.end() && kAfter != truth.end());
-        if (kBefore == truth.end() || kAfter == truth.end()) {
-            return;
-        }
-        auto query = world::Query<world::Read<Position>>::resolve(*scenario.schema);
-        query->forEach(scenario.clientWorld, [&](world::EntityHandle entity, const Position& shown) {
-            if (entity == scenario.client->owned()) {
+    const auto kWatch = [&] {
+        for (int step = 0; step < 120; ++step) {
+            if (step % 2 == 0) {
+                kStep();
+            } else {
+                scenario.betweenTicks(MonotonicDuration{8'333'334});
+            }
+            const std::optional<double> kPerceived = scenario.client->perceivedTick();
+            RAWFRAME_EXPECT(kPerceived.has_value());
+            if (!kPerceived.has_value()) {
                 return;
             }
-            const auto kIndex = static_cast<std::size_t>(shown.y);
-            const double kTrue =
-                kBefore->second[kIndex] + ((kAfter->second[kIndex] - kBefore->second[kIndex]) * kFraction);
-            worst = std::max(worst, std::abs(shown.x - kTrue));
-            ++compared;
-        });
-    }
-    RAWFRAME_EXPECT(compared == 600);
-    RAWFRAME_EXPECT(worst < 0.001);
+            RAWFRAME_EXPECT(scenario.client->shownMoment() == *kPerceived);
+            const auto kBase = static_cast<std::uint64_t>(*kPerceived);
+            const double kFraction = *kPerceived - static_cast<double>(kBase);
+            const auto kBefore = truth.find(kBase);
+            const auto kAfter = truth.find(kBase + 1);
+            RAWFRAME_EXPECT(kBefore != truth.end() && kAfter != truth.end());
+            if (kBefore == truth.end() || kAfter == truth.end()) {
+                return;
+            }
+            auto query = world::Query<world::Read<Position>>::resolve(*scenario.schema);
+            query->forEach(scenario.clientWorld, [&](world::EntityHandle entity, const Position& shown) {
+                if (entity == scenario.client->owned()) {
+                    return;
+                }
+                const auto kIndex = static_cast<std::size_t>(shown.y);
+                const double kTrue =
+                    kBefore->second[kIndex] + ((kAfter->second[kIndex] - kBefore->second[kIndex]) * kFraction);
+                worst = std::max(worst, std::abs(shown.x - kTrue));
+                ++compared;
+            });
+        }
+    };
+    kWatch();
     // The moment shown is the delay behind the newest state, give or take
     // the network's jitter.
     const double kBehind = static_cast<double>(scenario.client->serverTick()) - *scenario.client->perceivedTick();
     RAWFRAME_EXPECT(kBehind > 4 && kBehind < 9);
     RAWFRAME_EXPECT(scenario.client->interpolationStatistics().blended > 500);
+    RAWFRAME_EXPECT(worst < 0.001);
+    // At rest each is shown where it stopped, and written no more; and moving
+    // again it is where it was at the moment shown. On the way from one to the
+    // other a state lost may smear a tick.
+    const auto kSettled = [&](float along) {
+        for (const world::EntityHandle kProp : props) {
+            scenario.serverWorld.get(kProp, kSteer)->dx = along;
+        }
+        kWatch();
+        worst = 0;
+        const std::uint64_t kWritten = scenario.client->interpolationStatistics().newest;
+        kWatch();
+        RAWFRAME_EXPECT(worst < 0.001);
+        return scenario.client->interpolationStatistics().newest == kWritten;
+    };
+    RAWFRAME_EXPECT(kSettled(0));
+    // What something else writes there or takes away, as a clip or a present
+    // system may, is put right with the next frame.
+    const auto kMirrors = [&] {
+        std::vector<world::EntityHandle> mirrors;
+        auto query = world::Query<world::Read<Position>>::resolve(*scenario.schema);
+        query->forEach(scenario.clientWorld, [&](world::EntityHandle entity, const Position&) {
+            mirrors.push_back(entity);
+        });
+        std::erase(mirrors, scenario.client->owned());
+        return mirrors;
+    };
+    const std::vector<world::EntityHandle> kResting = kMirrors();
+    RAWFRAME_EXPECT(kResting.size() == 5);
+    scenario.clientWorld.get(kResting[1], kPosition)->x = 99;
+    RAWFRAME_EXPECT(scenario.clientWorld.remove(kResting[3], kPosition).has_value());
+    kWatch();
+    RAWFRAME_EXPECT(worst < 0.001);
+    static_cast<void>(kSettled(-0.5F));
+    RAWFRAME_EXPECT(compared == 3600);
 }
 
 RAWFRAME_TEST(LocalPlayDrawsThePlayerBetweenItsTicks) {
