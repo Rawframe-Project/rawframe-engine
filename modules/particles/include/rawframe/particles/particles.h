@@ -211,6 +211,9 @@ struct EmitterDraw {
     bool surface = false;
     /// The share of the light on such a surface that comes out behind it.
     float subsurfaceWeight = 0;
+    /// How thick a whole puff of it is, in free paths of light, where it is no
+    /// picture (`vfx::Emitter::thickness`).
+    float thickness = vfx::kUsualPuff;
     /// Which of `kBodyChannels` its body's thickness is told apart in: the
     /// same for as long as the body is lit, and shared by two only where more
     /// bodies are lit than there are.

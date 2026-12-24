@@ -63,8 +63,10 @@ struct View
 // where light falls on it, and the share of its life after which the air eats
 // more of a particle, and its body's channel of the thicknesses, and nought
 // for a haze, or one and the share of its light that a surface lets through;
-// and what the air eats: how much at birth, how much more by death, what makes meters cubes
-// of the billows' noise, and one where it does; where the eye is in those
+// and what the air eats: how much at birth, how much more by death, what
+// makes meters cubes of the billows' noise (nought where it eats none), and
+// how thick a whole puff of it is, nought where its particles are pictures and
+// hide as their opacity says; where the eye is in those
 // cubes, and how far the smaller billows have gone on over the great ones, in
 // cubes of their own.
 struct Emitter
@@ -189,8 +191,9 @@ struct Corner
     // has eaten; less than nought where it eats none.
     [[vk::location(11)]] float4 worn;
     // How far the smaller billows have gone on, and its flipbook's columns;
-    // and of a lit particle, its body's channel of the thicknesses.
-    [[vk::location(12)]] nointerpolation float3 gone;
+    // and of a lit particle, its body's channel of the thicknesses; and how
+    // thick a whole puff of it is, nought for a picture.
+    [[vk::location(12)]] nointerpolation float4 gone;
 }
 
 // The quads a streak is cut into.
@@ -400,7 +403,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     corner.angled = float2(1.0, 0.0);
     corner.rooms = float4(0.0);
     corner.worn = float4(0.0, 0.0, 0.0, -1.0);
-    corner.gone = float3(0.0, 1.0, 0.0);
+    corner.gone = float4(0.0, 1.0, 0.0, emitter.wear.w);
     const float streak = emitter.shown.x;
     if (streak > 0.0)
     {
@@ -441,7 +444,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     corner.placed = placed;
     corner.air = airTo(placed);
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
-    if (emitter.wear.w > 0.5)
+    if (emitter.wear.z > 0.0)
     {
         const float gone = max(particle.velocityThrough.w - emitter.lit.y, 0.0) / max(1.0 - emitter.lit.y, 1e-4);
         const float wear = clamp(emitter.wear.x + emitter.wear.y * gone, 0.0, 1.0);
@@ -459,6 +462,8 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
             float4(1.25 * float3(signedByte(body, 0u), signedByte(body, 1u), signedByte(body, 2u)), share);
         corner.rooms = roomsAt(here);
         corner.gone.z = emitter.lit.z;
+        // The body's shade counts its puffs as opaque particles are thick.
+        const float thicker = emitter.wear.w > 0.0 ? emitter.wear.w / kColored : 1.0;
         const float reach = share > 0.0 ? 0.5 * kSpreads * size / share : 0.5 * size;
         // How much of the picture's height it takes.
         const float tall =
@@ -468,8 +473,8 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         // Leaves and stones are no steam: no light goes about in them.
         const float deep =
             max(max(unpackHalf2x16ToFloat(particle.cell.z).x, unpackHalf2x16ToFloat(particle.cell.w).x), 0.0);
-        const float left = emitter.lit.w > 0.5 ? 1.0 : kSunOnTop * exp(-kLostDeeper * deep);
-        corner.lit = float3(reached * left, exp(-max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
+        const float left = emitter.lit.w > 0.5 ? 1.0 : kSunOnTop * exp(-kLostDeeper * thicker * deep);
+        corner.lit = float3(reached * left, exp(-thicker * max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
     }
     return corner;
 }
@@ -508,7 +513,7 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
     corner.angled = float2(1.0, 0.0);
     corner.rooms = float4(0.0);
     corner.worn = float4(0.0, 0.0, 0.0, -1.0);
-    corner.gone = float3(0.0, 1.0, 0.0);
+    corner.gone = float4(0.0, 1.0, 0.0, 0.0);
     return corner;
 }
 
@@ -555,6 +560,10 @@ float sunThrough(float thick, float ahead, float faces)
     return kGives * scattered * exp(-shaded * thick / kPasses) * (1.0 + kSided * faces);
 }
 
+// The most the map may tell, for what thousands of thick ones add up to is not
+// finite there.
+static const float kThickest = 10000.0;
+
 // How thick the particle's body is where `placed` is seen.
 float thickAt(float3 placed, float channel)
 {
@@ -565,7 +574,7 @@ float thickAt(float3 placed, float channel)
     // The sampler runs on past the picture's edges.
     const float2 half = 0.5 / float2(float(width), float(height));
     const float2 at = float2(0.5, 0.5) + float2(0.5, -0.5) * clip.xy / clip.w;
-    return thicknessMap.SampleLevel(billowsSampler, clamp(at, half, 1.0 - half), 0.0)[uint(channel)];
+    return min(thicknessMap.SampleLevel(billowsSampler, clamp(at, half, 1.0 - half), 0.0)[uint(channel)], kThickest);
 }
 
 // What `around` gives a place in a body: the share `open` of it straight, from
@@ -657,10 +666,14 @@ float thickness(Corner corner)
     return sqrt(max(1.0 - dot(corner.shape, corner.shape) / 1.04, 0.0) * inside);
 }
 
-// What the air has left of a puff that covers `alpha` here: its thickness less
-// what the billows' noise takes of it. The rim goes first, and where the noise
-// is thin; every particle asks the same noise at the same place, so a tear
-// runs through the whole plume.
+// How thick a puff is once the air has eaten most of it, in free paths of
+// light through its middle; a young one is as thick as its emitter says.
+static const float kWornPuff = 2.7;
+
+// What the air has left of a puff that covers `alpha` here, in thicknesses of a
+// whole one: its own less what the billows' noise takes of it. The rim goes
+// first, and where the noise is thin; every particle asks the same noise at the
+// same place, so a tear runs through the whole plume.
 float leftOf(Corner corner, float alpha, float wide)
 {
     if (alpha <= 0.0)
@@ -676,8 +689,7 @@ float leftOf(Corner corner, float alpha, float wide)
     const float thin = 1.0 - clamp(noise * 1.7 + 0.5, 0.0, 1.0);
     const float wear = corner.worn.w;
     const float thick = alpha * thickness(corner);
-    const float left = clamp((thick - (0.18 + 1.15 * wear) * thin - 0.4 * wear * wear) / 0.75, 0.0, 1.0);
-    return left * (2.0 - left) * (1.0 - wear * wear * wear);
+    return max(thick - (0.18 + 1.15 * wear) * thin - 0.4 * wear * wear, 0.0);
 }
 
 // A particle's or a ribbon's color times its material's color, a
@@ -703,6 +715,8 @@ float4 fs(Corner corner) : SV_Target0
     bent.xy *= asfloat(material.flags.y);
     // How many of the noise's texels a pixel is.
     const float wide = 64.0 * length(fwidth(corner.worn.xyz));
+    // How much of its radius a pixel is.
+    const float pixel = length(fwidth(corner.shape));
     // Behind the depth it is given (reversed-Z: nearer is greater), hidden,
     // once its textures are sampled; nearer, faded in over half its size.
     // The sky is never in front. Its texel, held to the depth's sides: a
@@ -725,22 +739,48 @@ float4 fs(Corner corner) : SV_Target0
     const float4 tinted = material.color + material.colorTexture * sampled;
     float disc = shaped ? sampled.a : 1.0 - smoothstep(0.5, 1.0, length(corner.shape));
     float kept = shaped ? 1.0 : disc;
+    // How thick a whole puff is by now, and what is left of all of them.
+    const bool matter = corner.gone.w > 0.0;
+    float whole = corner.gone.w;
+    float fades = 1.0;
     if (corner.worn.w >= 0.0)
     {
+        const float wear = corner.worn.w;
         const float left = leftOf(corner, disc, wide);
+        fades = 1.0 - wear * wear * wear;
+        whole = lerp(whole, min(whole, kWornPuff), clamp((wear - 0.25) / 0.6, 0.0, 1.0));
         kept *= left / max(disc, 1e-4);
         disc = left;
     }
     float3 color = corner.color.rgb * tinted.rgb;
-    const float opacity = clamp(tinted.a * corner.color.a * kept * fade, 0.0, 1.0);
+    float opacity = clamp(tinted.a * corner.color.a * kept * fade, 0.0, 1.0);
+    // Of smoke the particle's opacity is how much of a whole puff there is, and
+    // the rest its shape. It hides as much as so much of it does, and is lit by
+    // that same number: nothing is read back out of how much it hides. From a
+    // ball's rim inward the way through it grows as the root of how far in that
+    // is, so its rim is some 2.6 of its radius wide over the square of how thick
+    // it is; none is drawn narrower than a pixel.
+    const float full = whole * corner.color.a;
+    const float shape = max(tinted.a * kept, 0.0);
+    float shines = corner.color.a * disc;
+    if (matter)
+    {
+        const float finest = 1.6 / sqrt(max(pixel, 1e-4));
+        const float dense = min(full, finest);
+        opacity = (1.0 - exp(-dense * shape)) * fades * fade;
+        // Smoke stands in its own light as in that from behind it. What hides
+        // nothing does not: a spark shines by how much of it there is.
+        const float alone = corner.worn.w < 0.0 ? shines : corner.color.a * (1.0 - exp(-min(whole, finest) * disc)) * fades;
+        shines = lerp(alone, (1.0 - exp(-dense * disc)) * fades, clamp(material.color.a + material.colorTexture.a, 0.0, 1.0));
+    }
     // Where light falls on it, its color is what it gives back of it.
     if (corner.lit.z > 0.5)
     {
         // One alone is as thick as it is drawn, and so is a surface: what
         // lies before or behind it is no part of it.
         const bool surface = corner.lit.z > 1.5;
-        const float drawn = -log(1.0 - min(opacity, 0.98));
-        const float thick = kThickOfDrawn * (surface ? drawn : max(thickAt(corner.placed, corner.gone.z), drawn));
+        const float drawn = matter ? full * shape : kThickOfDrawn * -log(1.0 - min(opacity, 0.98));
+        const float thick = surface ? drawn : max(thickAt(corner.placed, corner.gone.z), drawn);
         // What is brighter than white takes nothing: that light is on top.
         // The particle's color is what is in the air, the material's what
         // the surface looks like: that one is as it is however thick.
@@ -760,8 +800,8 @@ float4 fs(Corner corner) : SV_Target0
     }
     // Its emission in physical units, over the coverage alone: a material
     // of no opacity only adds its light.
-    const float3 glow = (material.emission.rgb + material.emissionTexture.rgb * glowing) * corner.color.a * disc * fade *
-                        exposure[0].value.y;
+    const float3 glow = (material.emission.rgb + material.emissionTexture.rgb * glowing) *
+                        (shines * fade * exposure[0].value.y);
     const float3 before = corner.air.rgb * exposure[0].value.y;
     return float4(bounded(bounded(color * opacity + glow) * passes + before * opacity), opacity);
 }
@@ -774,6 +814,7 @@ struct ThickCorner
     [[vk::location(1)]] float opacity;
     [[vk::location(2)]] float2 shape;
     [[vk::location(3)]] nointerpolation float channel;
+    [[vk::location(4)]] nointerpolation float whole;
 }
 
 [shader("vertex")]
@@ -786,6 +827,7 @@ ThickCorner thickVs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     corner.shape = square.shape;
     corner.opacity = particle.color.a;
     corner.channel = emitter.lit.z;
+    corner.whole = emitter.wear.w;
     const float3 placed =
         particle.placeSize.xyz + (view.right.xyz * square.turned.x + view.up.xyz * square.turned.y) * particle.placeSize.w;
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
@@ -801,6 +843,8 @@ float4 thick(ThickCorner corner) : SV_Target0
         material.colorTexture.a * baseTexture.Sample(baseSampler, corner.uv * material.baseMap.xy + material.baseMap.zw).a;
     const float disc = (material.flags.x & 1u) != 0u ? 1.0 : 1.0 - smoothstep(0.5, 1.0, length(corner.shape));
     float4 thicknesses = float4(0.0);
-    thicknesses[uint(corner.channel)] = -log(1.0 - clamp(drawn * corner.opacity * disc, 0.0, 0.98));
+    const float share = max(drawn * corner.opacity * disc, 0.0);
+    thicknesses[uint(corner.channel)] =
+        corner.whole > 0.0 ? corner.whole * share : kThickOfDrawn * -log(1.0 - min(share, 0.98));
     return thicknesses;
 }

@@ -282,8 +282,44 @@ An effect has up to 13 parameters and 16 emitters, whose capacities together are
 | `angle`, `turn`, `flipbook`, `streak` | Its angle and how fast it turns; its material's `columns` and `rows`, and how many `cycles` it runs through them in its life (0: it keeps one cell, drawn at random); and the seconds of its past drawn as a streak |
 | `wear` | What the air eats of its particles as they age: `from` (0) at birth and `to` (1) at death, 1 being all of it, the share of its life `after` which it begins to grow (0; 1 for never), and `scale`, how large its largest billows are, in meters. Not for a streak |
 | `subsurfaceWeight` | The share of the light on one side of a leaf that comes out of the other (0), so it glows against the sun; as a material's `subsurface_weight` with a `subsurface_scatter_anisotropy` of 1. For a material with an alpha cutoff; steam and smoke take none of it |
+| `thickness` | How thick a whole puff of smoke or steam is: how often light is turned on its way through its middle, 0.1 to 100 (5.3). A puff hides as much as that much of it does, and is lit by the same number: the thicker, the darker its heart against the sun, the brighter with the sun behind you, and the firmer its rim ([below](#how-thick-a-puff-is)) |
 
 Smoke that ends by `colorOverLife` alone thins evenly and keeps its texture's hard rim, so the last puffs of a trail hang in the air as lumps. With `wear` the rim and the thin places go first, neighbours tear together, and the trail comes apart; `colorOverLife` then keeps its opacity to the end. Without `after` the air eats from birth on, and a dense plume is thin and pale long before its end: give it a `from` of about 0.3 for soft rims and let the rest begin after a third of its life. A `scale` far above the size of a puff wears it away evenly, and one far below it leaves crumbs. A `from` above `to` goes the other way: torn at birth, a puff closes as it ages. The body of the effect is shaded for what is left, so a worn trail casts a fainter shadow; an emitter that hands its color on (`from` with `"color": true` in another) is shaded as if nothing were worn.
+
+### How thick a puff is
+
+**The opacity of lit smoke is how much of a whole puff there is, and not how much of the picture it covers:** at the usual `thickness` of 5.3, an opacity of 0.5 hides 93 of 100 of what is behind it. An opacity could not say how much smoke there is: a puff that light crosses in 5 turns and one that takes 20 both hide everything, and yet the second is far darker against the sun. `thickness` says it, and the rest follows: a puff of 0.4 hides a third of what is behind it, one of 2 nearly nine tenths, and half of a puff of 10 is the same as a whole one of 5.
+
+- **Smoke is what a lit material without an alpha cutoff is drawn on,** and whatever has `wear`. Everything else is a picture, which covers as its opacity says and has no thickness: a spark or a flame of an unlit material or of none, a leaf or a stone, whose material has an alpha cutoff, and a streak of any material. A material of no opacity that only shines hides nothing, and shines by its opacity over life.
+- **For smoke that is thin from the start,** write a smaller `thickness` and leave the opacity at 1.
+- **A fade that looks even** falls fast first and slowly then, the more so the thicker the puff is ([below](#an-even-fade)). Better still, let `wear` eat it.
+- **Puffs before each other add up.** The numbers below are for all of the smoke the eye looks through. Where it goes through four puffs, each has a quarter.
+- **With `wear`** a thick young puff has a firm rim, and grows soft as the air eats it.
+
+Of drops of water, the thickness is 1.5 times the grams of water in a cubic meter, times the width of the smoke in meters, over the drops' radius in micrometers. The numbers here are reckoned from the amounts beside them, which are assumed and not measured:
+
+| Seen through | `thickness`, in all | Reckoned from |
+|---|---|---|
+| Steam at a chimney or a kettle | 10 to 20 | 6 g of water a cubic meter, 5 m wide, drops of 4 micrometers: 11 |
+| Smoke of a wood or coal fire | 2 to 8 | 1 g of smoke a cubic meter, a meter wide, 4 square meters hidden by a gram: 4 |
+| Dust behind a wheel | 0.3 to 3 | 5 g a cubic meter, 3 m wide, grains of 10 micrometers and 2.6 times as heavy as water: 0.9 |
+| Mist and fog | 0.2 to 2 | 0.2 g of water a cubic meter, 10 m wide, drops of 8 micrometers: 0.4 |
+
+The shadow such a body casts on the ground does not know its thickness yet.
+
+#### An even fade
+
+Straight from 1 to 0, a puff of the usual thickness stays dense for most of its life and goes in its last tenth; a thin one fades evenly by a nearly straight line. For a whole puff that goes evenly, `colorOverLife` has an opacity of 1 at the start, 0 at the end, and between them:
+
+| `thickness` | At a quarter | At half | At three quarters |
+|---|---|---|---|
+| 0.4 | 0.71 | 0.45 | 0.22 |
+| 1 | 0.64 | 0.38 | 0.17 |
+| 2 | 0.52 | 0.28 | 0.12 |
+| 5.3 | 0.26 | 0.13 | 0.05 |
+| 12 | 0.12 | 0.06 | 0.02 |
+
+For any share `s` of what the whole puff hides, the opacity is `-ln(1 - s * (1 - exp(-t))) / t` at a `thickness` of `t`.
 
 ### The color of smoke
 
