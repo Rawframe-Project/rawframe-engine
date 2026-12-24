@@ -343,10 +343,25 @@ class Tools(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("spirv-dis: installed not found", result.stdout)
         # A cook of the engine's own containers asks the same first.
-        result = subprocess.run([sys.executable, "-B", str(self.copy / "tools/gen_shaders.py")],
+        result = subprocess.run([sys.executable, "-B", str(self.copy / "tools/gen_shaders.py"), "--try"],
                                 capture_output=True, text=True, env={**os.environ, "PATH": str(self.copy / "bin")})
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("spirv-dis: installed not found", result.stderr)
+
+    def test_a_mac_cooks_the_engines_only_for_trying(self):
+        def told(*arguments):
+            program = ("import runpy, sys, urllib.request\n"
+                       "sys.platform = 'darwin'\n"
+                       "sys.argv = sys.argv[1:]\n"
+                       "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+            return subprocess.run([sys.executable, "-B", "-c", program, str(self.copy / "tools/gen_shaders.py"),
+                                   *arguments], capture_output=True, text=True,
+                                  env={**os.environ, "PATH": str(self.copy / "bin")}).stderr
+        self.assertIn("cooked on Linux or Windows", told())
+        # One for trying goes on to the tools, and what a game's cook asks for.
+        out = str(self.copy)
+        for arguments in (("--try",), ("--material", "a.slang", out), ("--program-scene", out)):
+            self.assertNotIn("cooked on Linux or Windows", told(*arguments))
 
 
 if __name__ == "__main__":
