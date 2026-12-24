@@ -44,3 +44,9 @@ else()
 endif()
 set(MAUL_RHI_TEST_DRIVER ${RAWFRAME_BUILD_TESTS} CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/maul-rhi" "${CMAKE_BINARY_DIR}/third_party/maul-rhi" EXCLUDE_FROM_ALL)
+# A pipeline is compiled on a worker and taken by the thread that draws. The
+# library hands it over by an atomic of its own, which ThreadSanitizer sees only
+# in a library built with it: without, each hand-over reads as a race.
+if(RAWFRAME_SANITIZE STREQUAL "thread")
+    target_compile_options(maul-rhi PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+endif()

@@ -224,20 +224,25 @@ build_and_test() {
     elif grep -q 'No tests were found' "out/$preset.$labels.log"; then
         printf '   %s: built in %ss, no %s test selected\n' "$preset" "$((built - began))" "$labels"
     else
-        # Each failed test's last lines, cut short, then what the reaper
+        # Each failed test's last lines, cut short, after the first thing a
+        # sanitizer said of it, whose stacks begin there, and the cases that
+        # failed further up with what they expected; then what the reaper
         # killed while the tests ran, then the summary. The reaper's lines
         # fall among the tests' output, and a process left running fails
         # the tier with no test failed, so they are printed on their own.
         # CI's logs are public, and libFuzzer prints a finding's input from
         # its first mutation line on, so a fuzz target's output stops there:
         # the finding is reproduced by running the target locally.
-        awk 'function flush() { if (shown) { print head; for (i = (n > 40 ? n - 39 : 1); i <= n; i++) print kept[i] } }
+        awk 'function flush() { if (shown) { print head; for (i = 1; i <= a && n - 40 >= from; i++) print said[i]
+                                                       for (i = 1; i <= n - 40; i++) if (kept[i] ~ /^FAIL |: expected /) print kept[i]
+                                                       for (i = (n > 40 ? n - 39 : 1); i <= n; i++) print kept[i] } }
              /^reap: / { next }
-             /Test +#[0-9]+: / { flush(); shown = /\*\*\*|Failed|Exception|Timeout/; head = $0; n = 0
+             /Test +#[0-9]+: / { flush(); shown = /\*\*\*|Failed|Exception|Timeout/; head = $0; n = a = 0
                                  fuzz = /_fuzz_/; dump = 0; next }
              /^(The following tests|[0-9]+% tests passed)/ { flush(); shown = 0 }
              fuzz && /^MS: [0-9]/ { dump = 1 }
-             shown && !dump { kept[++n] = substr($0, 1, 1200) }
+             shown && !dump && a == 0 && /ThreadSanitizer: |AddressSanitizer: |LeakSanitizer: |: runtime error: / { from = n; a = 1; said[1] = substr($0, 1, 1200); kept[++n] = said[1]; next }
+             shown && !dump { kept[++n] = substr($0, 1, 1200); if (a > 0 && a < 45) said[++a] = kept[n] }
              END { flush() }' "out/$preset.$labels.log"
         sed -n '/^[0-9]*% tests passed/q; /reap: /p' "out/$preset.$labels.log"
         sed -n '/^[0-9]*% tests passed/,$p' "out/$preset.$labels.log"

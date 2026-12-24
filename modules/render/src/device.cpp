@@ -548,6 +548,15 @@ struct Device::State {
         // 5 MB more than the defaults.
         def.budgets.buffers = kDeviceBuffers;
         def.budgets.textures = kDeviceTextures;
+        // Each answer the device owes holds a place among its notifications
+        // from the question on, and a frame's submission asks for one: with
+        // none left the frame is refused, and the run ends. A pipeline owes its
+        // own for as long as it waits for its compile, so there is a place for
+        // every pipeline there can be, as many again for those that went before
+        // their answers were taken, and what frames, readbacks and present
+        // times need beside them. Some 50 KB.
+        def.budgets.notifications =
+            (2 * def.budgets.pipelines) + def.budgets.readbacks + def.budgets.presentTimings + 64;
         // Where Maul RHI says which check or limit refused a call: a frame's
         // failure names its limit, a pipeline's refusal its check. Maul RHI
         // keeps none unless asked; frames take what is there as each begins.
