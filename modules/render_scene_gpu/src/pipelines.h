@@ -40,6 +40,10 @@ constexpr mrhiFormat kReflectionFormat = mrhi_formatRgba16Float;
 constexpr mrhiFormat kNormalsFormat = mrhi_formatRgba8Unorm;
 /// The reflection probes' atlas, as the pictures it holds are.
 constexpr mrhiFormat kProbeFormat = mrhi_formatRgba16Float;
+/// The land's heights, and how high its shadow reaches with how far off
+/// what casts it is, in meters.
+constexpr mrhiFormat kLandHeightFormat = mrhi_formatR32Float;
+constexpr mrhiFormat kLandFormat = mrhi_formatRg32Float;
 /// The frame's picture, as `render` declares it.
 constexpr mrhiFormat kPictureFormat = mrhi_formatRgba8UnormSrgb;
 
@@ -167,9 +171,10 @@ enum class Effect : std::uint8_t {
     Overlay,
     Skies,
     Places,
-    MultisampledMirror
+    MultisampledMirror,
+    Land
 };
-inline constexpr std::size_t kEffects = 17;
+inline constexpr std::size_t kEffects = 18;
 
 /// The scene's shaders, samplers, and pipelines: what every
 /// frame draws with asked of the device at once, each effect's when a view
@@ -197,6 +202,7 @@ struct Pipelines {
     mrhiShaderId probeShader{};
     mrhiShaderId placesShader{};
     mrhiShaderId skiesShader{};
+    mrhiShaderId landShader{};
     mrhiShaderId resolveShader{};
     mrhiShaderId reexposeShader{};
     mrhiShaderId postShader{};
@@ -255,6 +261,11 @@ struct Pipelines {
     Asked probeFill;
     /// The sky between two pictures drawn into a cube.
     Asked skyBlend;
+    /// The land's heights laid into one map, the first look toward the sun,
+    /// and each doubling of the way.
+    Asked landSeed;
+    Asked landBegin;
+    Asked landReach;
     Asked lit;
     /// The masked models lit only where their depth is the prepass's.
     Asked maskedLit;

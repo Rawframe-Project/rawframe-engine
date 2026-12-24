@@ -2,7 +2,7 @@
 // draws a shadow's edge through more shades than the hardware's blend of
 // four, the shadow as dark within and the floor as lit without; and the
 // top class draws it as sharp as the soft class near its caster
-// and wider away from it.
+// and wider away from it. And the far land's shadow, past the cascades.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -11,8 +11,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <memory>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -166,4 +171,113 @@ RAWFRAME_TEST(TheTopFilterHardensShadowsAtContact) {
     // wider and lighter, the penumbra wider than the rod.
     RAWFRAME_EXPECT(std::abs(darkest[1][0] - darkest[0][0]) < 10 && shaded[1][0] <= shaded[0][0] + 1);
     RAWFRAME_EXPECT(shaded[1][1] > shaded[0][1] + 1 && darkest[1][1] > darkest[0][1] + 30);
+}
+
+RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // Two terrains side by side, 320 meters wide each, a sample every ten:
+    // flat but for a ridge 40 meters high across the first.
+    constexpr std::uint64_t kRidge = 0xf00d1;
+    constexpr std::uint64_t kFlat = 0xf00d2;
+    constexpr std::uint32_t kColumns = 33;
+    constexpr std::uint32_t kRows = 65;
+    const auto kHeights = [](std::uint32_t ridge) {
+        texture::Texture heights{.format = texture::Format::R32Float};
+        texture::Level level{.width = kColumns, .height = kRows};
+        for (std::uint32_t at = 0; at < kColumns * kRows; ++at) {
+            const float kHeight = at % kColumns == ridge ? 40.0F : 0.0F;
+            for (const std::byte kByte : std::bit_cast<std::array<std::byte, 4>>(kHeight)) {
+                level.bytes.push_back(kByte);
+            }
+        }
+        heights.levels.push_back(std::move(level));
+        return std::make_shared<const texture::Texture>(std::move(heights));
+    };
+    const auto kRidged = kHeights(12);
+    const auto kLevel = kHeights(kColumns);
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
+        return id == kRidge ? kRidged : id == kFlat ? kLevel : nullptr;
+    };
+    // From 300 meters up straight down, far from the World's origin: a
+    // floor, and a tower 30 meters high 100 meters behind the ridge.
+    const auto kSchema = *schema::RegistryBuilder{}.freeze();
+    auto scene = *render_scene::Scene::create(*kSchema, {});
+    SceneFrame frame = scene->queue({.eye = {50000, 300, -70000},
+                                     .pitch = -1.5707964F,
+                                     .fovY = 1.5707964F,
+                                     .near = 0.1F,
+                                     .exposure = 14,
+                                     .aspect = 1});
+    frame.temporal.enabled = false;
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    frame.dither = false;
+    frame.lights.sky = {0, 0, 0};
+    frame.lights.ground = {0, 0, 0};
+    const auto kPlaced = [](float x, float top, float half) {
+        SceneDraw draw = box(0, half, {1, 1, 1, 1});
+        draw.model[5] = 1;
+        draw.model[12] = x;
+        draw.model[13] = top - 1 - 300;
+        draw.previous = draw.model;
+        return draw;
+    };
+    frame.draws = {kPlaced(0, 0, 320), kPlaced(-100, 30, 20)};
+    for (const auto& [kX, kId] : {std::pair{-320.0, kRidge}, std::pair{0.0, kFlat}}) {
+        frame.grounds.push_back({.position = {50000 + kX, 0, -70000 - 320.0},
+                                 .columns = kColumns,
+                                 .rows = kRows,
+                                 .cell = 10,
+                                 .height = kId});
+    }
+    // The sun over the ridge, climbing one in five: its shadow is 200
+    // meters long, from -200 to nought.
+    const auto kLook = [&](float climbs) {
+        const float kLong = std::hypot(1.0F, climbs);
+        frame.lights.toSun = {-1 / kLong, climbs / kLong, 0};
+        frame.lights.sun = {60000, 60000, 60000};
+        const auto kPixels = drawnWith(
+            **framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::framesLandShadowed, kTextures);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        std::vector<float> row(kSide);
+        for (std::uint32_t x = 0; x < kSide && kPixels.has_value(); ++x) {
+            row[x] = lightAt(*kPixels, x, 20)[1];
+        }
+        std::printf("a sun one in %.1f:", 1 / climbs);
+        for (std::uint32_t x = 0; x < kSide; x += 4) {
+            std::printf(" %.2f", row[x]);
+        }
+        std::printf(" and the tower's top %.2f\n", kPixels.has_value() ? lightAt(*kPixels, 21, 32)[1] : 0);
+        return std::pair{row, kPixels.has_value() ? lightAt(*kPixels, 21, 32)[1] : 0};
+    };
+    // A pixel is 300 / 32 meters of the floor.
+    const auto kAt = [](float x) {
+        return static_cast<std::size_t>((x / 300 * 32) + 32);
+    };
+    const auto [kLow, kTower] = kLook(0.2F);
+    const float kOpen = kLow[kAt(150)];
+    RAWFRAME_EXPECT(kOpen > 0.05F && std::abs(kLow[kAt(-250)] - kOpen) < 0.02F &&
+                    std::abs(kLow[kAt(30)] - kOpen) < 0.02F);
+    RAWFRAME_EXPECT(kLow[kAt(-180)] == 0 && kLow[kAt(-100)] == 0 && kLow[kAt(-25)] < kOpen * 0.1F);
+    // The tower stands in the shadow and its top is out of it.
+    RAWFRAME_EXPECT(kTower > kOpen * 0.9F);
+    // The map is kept while the sun stands, and made again when it moves:
+    // twice as high, its shadow is half as long.
+    const std::uint64_t kMade = (*made)->statistics().landShadowsMade;
+    static_cast<void>(kLook(0.2F));
+    RAWFRAME_EXPECT(kMade == 1 && (*made)->statistics().landShadowsMade == kMade);
+    const auto [kHigh, kSame] = kLook(0.4F);
+    RAWFRAME_EXPECT((*made)->statistics().landShadowsMade == kMade + 1);
+    RAWFRAME_EXPECT(kHigh[kAt(-180)] == 0 && kHigh[kAt(-125)] < 0.02F && kHigh[kAt(-70)] > kOpen);
 }

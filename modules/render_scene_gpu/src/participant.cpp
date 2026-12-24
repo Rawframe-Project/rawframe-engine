@@ -40,6 +40,7 @@ constexpr diagnostics::EventIdentity kProgramsOfAnotherScene{"scene", "scene_pro
 constexpr diagnostics::EventIdentity kMeshesPast{"scene", "scene_meshes_past"};
 constexpr diagnostics::EventIdentity kHeldSummary{"scene", "scene_held_summary"};
 constexpr diagnostics::EventIdentity kCoversSummary{"scene", "scene_covers_summary"};
+constexpr diagnostics::EventIdentity kLandSummary{"scene", "scene_land_summary"};
 constexpr diagnostics::EventIdentity kStandsSummary{"scene", "scene_stands_summary"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
 constexpr diagnostics::EventIdentity kOverlaySummary{"scene", "scene_overlay_summary"};
@@ -551,6 +552,13 @@ public:
                       diagnostics::field("uploadsAhead", given.uploadsAhead),
                       diagnostics::field("framesNoRoomAhead", given.framesNoRoomAhead),
                       diagnostics::field("meshesLetGo", given.meshesLetGo)});
+        if (statistics.framesLandShadowed > 0) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kLandSummary,
+                         "how often the far land shaded one client's scene, and how often its map was made for it",
+                         {diagnostics::field("framesLandShadowed", statistics.framesLandShadowed),
+                          diagnostics::field("landShadowsMade", statistics.landShadowsMade)});
+        }
         if (statistics.clumpDraws + statistics.clumpsLeftOut + statistics.coverGroundsLeftOut > 0) {
             emitter_.log(diagnostics::Severity::Info,
                          kCoversSummary,

@@ -1,4 +1,11 @@
-// The scene's contact shadows, in Slang:
+// What of the sun's light reaches each point past what no cascade holds, in
+// Slang: the scene's contact shadows, and the far land's.
+//
+// The far land's: a point lower than the land's shadow reaches at its place
+// (`land.slang`) is shaded, whatever stands there, softer the farther off
+// what casts it is.
+//
+// The contact shadows:
 // from each point the prepass left, sixteen steps toward the sun over the
 // camera's length, each seen from the eye. Where one passes behind what
 // the prepass left there by less than the length (what stands there is
@@ -12,14 +19,19 @@ import screen;
 
 // The jittered view's inverse, from clip space to the eye-relative World;
 // the view; the direction toward the sun; the length (nought for none), the
-// near plane, how many bodies there are, and whether a model in view casts
-// nothing.
+// near plane, how many bodies there are, and one where the land's shadow is;
+// where the eye is on the land's map, in texels, the texels a meter, and its
+// height over the map's base; and how wide the sun is, twice the tangent of
+// half its angle, the meters between two texels, and whether a model in view
+// casts nothing.
 struct Contact
 {
     float4x4 toPoint;
     float4x4 viewProjection;
     float4 toSun;
     float4 settings;
+    float4 eye;
+    float4 land;
 }
 
 [[vk::binding(0, 0)]] DepthTexture2D depth;
@@ -83,6 +95,7 @@ float passedBodies(float3 place)
     }
     return passed;
 }
+[[vk::binding(5, 0)]] Texture2D<float4> reaches;
 
 static const int kSteps = 16;
 
@@ -101,6 +114,73 @@ Bare vs(uint vertex : SV_VulkanVertexID)
     return bareOf(vertex);
 }
 
+// What the far land leaves of the sun at `place`.
+float pastLand(float3 place)
+{
+    uint width;
+    uint height;
+    reaches.GetDimensions(width, height);
+    const int2 size = int2(int(width), int(height));
+    const float2 at = contact.eye.xy + place.xz * contact.eye.z;
+    const float here = contact.eye.w + place.y;
+    if (any(at < float2(0.0)) || any(at > float2(size - 1)))
+    {
+        return 1.0;
+    }
+    const int2 low = int2(floor(at));
+    const float2 within = at - float2(low);
+    float2 shadow = float2(0.0);
+    for (uint corner = 0u; corner < 4u; ++corner)
+    {
+        const int2 aside = int2(int(corner & 1u), int(corner >> 1));
+        const float2 share = lerp(1.0 - within, within, float2(aside));
+        const float2 held = reaches.Load(int3(min(low + aside, size - 1), 0)).rg;
+        // Nothing casts there: as if it reached just this high.
+        shadow += share.x * share.y * (held.r < -0.5e9 ? float2(here, 0.0) : held);
+    }
+    // All of the sun is seen from the shadow's height on, and less of it
+    // below, over the sun's width as far off as what hides it; and never
+    // over less than what the map's texels leave open.
+    const float soft = shadow.y * contact.land.x + 0.05 * contact.land.y;
+    return saturate(1.0 + (here - shadow.x) / soft);
+}
+
+// What stands close by leaves of it.
+float pastContact(float3 place, float2 pixel, float2 size)
+{
+    const float reach = contact.settings.x;
+    const float near = contact.settings.y;
+    const float step = reach / float(kSteps);
+    const float thickness = reach;
+    // Interleaved gradient noise (Jimenez 2014).
+    const float jitter = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+    for (int taken = 0; taken < kSteps; ++taken)
+    {
+        const float along = step * (float(taken) + 0.5 + jitter);
+        const float3 on = seenAt(place + contact.toSun.xyz * along);
+        if (on.z <= near || any(on.xy < float2(0.0)) || any(on.xy >= float2(1.0)))
+        {
+            return 1.0;
+        }
+        const int3 met = int3(int2(on.xy * size), 0);
+        const float there = depth.Load(met);
+        if (there <= 0.0)
+        {
+            continue;
+        }
+        const float behind = on.z - near / there;
+        if (behind > 0.002 * on.z && behind < thickness)
+        {
+            if (contact.land.z > 0.0 && surfaces.Load(met).w >= 2.0)
+            {
+                continue;
+            }
+            return smoothstep(0.5, 1.0, along / reach);
+        }
+    }
+    return 1.0;
+}
+
 [shader("fragment")]
 float shade(Bare bare) : SV_Target0
 {
@@ -117,40 +197,18 @@ float shade(Bare bare) : SV_Target0
     const float2 middle = (float2(at) + 0.5) / size;
     const float4 seen = mul(contact.toPoint, float4(middle.x * 2.0 - 1.0, 1.0 - middle.y * 2.0, here, 1.0));
     const float3 place = seen.xyz / seen.w;
-    const float passed = passedBodies(place);
-    const float reach = contact.settings.x;
-    if (reach <= 0.0)
+    float left = 1.0;
+    if (contact.settings.w > 0.5)
     {
-        return passed;
+        left = pastLand(place);
     }
-    const float near = contact.settings.y;
-    const float step = reach / float(kSteps);
-    const float thickness = reach;
-    // Interleaved gradient noise (Jimenez 2014).
-    const float jitter = frac(52.9829189 * frac(dot(bare.position.xy, float2(0.06711056, 0.00583715))));
-    for (int taken = 0; taken < kSteps; ++taken)
+    if (left > 0.0)
     {
-        const float along = step * (float(taken) + 0.5 + jitter);
-        const float3 on = seenAt(place + contact.toSun.xyz * along);
-        if (on.z <= near || any(on.xy < float2(0.0)) || any(on.xy >= float2(1.0)))
-        {
-            return passed;
-        }
-        const int3 met = int3(int2(on.xy * size), 0);
-        const float there = depth.Load(met);
-        if (there <= 0.0)
-        {
-            continue;
-        }
-        const float behind = on.z - near / there;
-        if (behind > 0.002 * on.z && behind < thickness)
-        {
-            if (contact.settings.w > 0.0 && surfaces.Load(met).w >= 2.0)
-            {
-                continue;
-            }
-            return passed * smoothstep(0.5, 1.0, along / reach);
-        }
+        left *= passedBodies(place);
     }
-    return passed;
+    if (contact.settings.x > 0.0 && left > 0.0)
+    {
+        left *= pastContact(place, bare.position.xy, size);
+    }
+    return left;
 }
