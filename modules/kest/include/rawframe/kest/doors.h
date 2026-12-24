@@ -126,10 +126,10 @@ private:
     std::vector<Door> doors_;
 };
 
-/// Adds the doors `std.math` asks for: `Math.sqrt`, `Math.floor`, and
-/// `Math.ceil`. Each is exact on every machine (IEEE-754 rounds a square root
-/// correctly; a floor and a ceiling round nothing) and touches nothing, so
-/// each is safe for untrusted code.
+/// Adds `Math.sqrt`, `Math.floor`, and `Math.ceil`, for a program that declares
+/// them itself; `std.math` asks for none of them. Each is exact on every
+/// machine (IEEE-754 rounds a square root correctly; a floor and a ceiling round
+/// nothing) and touches nothing, so each is safe for untrusted code.
 [[nodiscard]] result::Status addStandardMath(DoorTable& table);
 
 } // namespace rawframe::kest

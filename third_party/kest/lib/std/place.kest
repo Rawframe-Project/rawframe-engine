@@ -45,7 +45,7 @@ fn apart(from: Place, to: Place) -> vec3 no.alloc no.host deterministic {
     return vec3(f32(to.x - from.x), f32(to.y - from.y), f32(to.z - from.z))
 }
 
-fn distance(a: Place, b: Place) -> f64 no.alloc deterministic {
+fn distance(a: Place, b: Place) -> f64 no.alloc no.host deterministic {
     return math.hypot(math.hypot(b.x - a.x, b.y - a.y), b.z - a.z)
 }
 

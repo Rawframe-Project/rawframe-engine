@@ -3,8 +3,9 @@ module std.fdlibm
 import std.wrapping
 
 // The sine, the cosine, where two numbers point, one number to the power of
-// another, the exponential and the logarithms, in `f64`, which `std.math`
-// hands its own on to in both widths. They
+// another, the exponential, the logarithms, the square root and the whole
+// number below, in `f64`, which `std.math` hands its own on to in both widths.
+// They
 // are written in Kest rather than declared, so that they are in the
 // deterministic profile: every step of each is an addition, a multiplication or
 // a division, which IEEE-754 rounds the same way on every machine, and the two
@@ -820,6 +821,7 @@ fn log10(value: f64) -> f64 no.alloc no.host deterministic {
 
 const SPLIT: f64 = 134217729.0
 const TWO_TO_MINUS_64: f64 = float(u64(0x3BF0000000000000))
+const TWO_TO_54: f64 = float(u64(0x4350000000000000))
 const TWO_TO_510: f64 = float(u64(0x5FD0000000000000))
 const TWO_TO_700: f64 = float(u64(0x6BB0000000000000))
 const TWO_TO_MINUS_450: f64 = float(u64(0x23D0000000000000))
@@ -833,10 +835,75 @@ fn leftOver(value: f64, square: f64) -> f64 no.alloc no.host deterministic {
     return head * head - square + 2.0 * head * tail + tail * tail
 }
 
+// The greatest whole number not above a number, out of its bits: what is after
+// the point is the low bits of the fraction, as many as the exponent leaves.
+fn floor(value: f64) -> f64 no.alloc no.host deterministic {
+    let raw = bits(value)
+    let exponent = i32(raw >> 52 & 0x7FF) - 1023
+    // Too large to have a part after the point, or no number at all.
+    if exponent >= 52 {
+        return value + 0.0
+    }
+    if value == 0.0 {
+        return value
+    }
+    if exponent < 0 {
+        return if value < 0.0 -> -1.0 else -> 0.0
+    }
+    let after = u64(0xFFFFFFFFFFFFF) >> u64(exponent)
+    if raw & after == 0 {
+        return value
+    }
+    if value < 0.0 {
+        raw += after
+    }
+    return float(raw & ~after)
+}
+
+// The square root, rounded to the nearest, a bit at a time as it is done by
+// hand: two bits of the number come down for each bit of the root. Fifty-three
+// bits are the answer and one more says which way it rounds. It never stands
+// in the middle, because the square of a number that did would have more bits
+// than a double. A processor's own root is this one.
+fn sqrt(value: f64) -> f64 no.alloc no.host deterministic {
+    let raw = bits(value)
+    if value == 0.0 || value != value || raw == 0x7FF0000000000000 {
+        return value + value
+    }
+    if value < 0.0 {
+        let apart = value - value
+        return apart / apart
+    }
+    let exponent = i32(raw >> 52) - 1023
+    // The numbers too small to have their first bit left out, made large by an
+    // even power of two, and the root small again by half of it.
+    if exponent == -1023 {
+        raw = bits(value * TWO_TO_54)
+        exponent = i32(raw >> 52) - 1023 - 54
+    }
+    let left = raw & 0xFFFFFFFFFFFFF | 0x10000000000000
+    if exponent & 1 != 0 {
+        left = left << 1
+        exponent -= 1
+    }
+    let rest: u64 = 0
+    let root: u64 = 0
+    for turn in 0..54 {
+        let pair = if turn < 27 -> left >> u64(52 - 2 * turn) & 3 else -> u64(0)
+        rest = rest << 2 | pair
+        let tried = root << 2 | 1
+        root = root << 1
+        if rest >= tried {
+            rest -= tried
+            root += 1
+        }
+    }
+    return float((u64(exponent / 2 + 1022) << 52) + (root + 1 >> 1))
+}
+
 // The sum of two squares, of numbers both divided by `scale` first where the
-// squares would not fit as they are. A root is the host's to take, so what is
-// here is everything of a length but that. A `scale` of nought says `square`
-// is the length already.
+// squares would not fit as they are. What is here is everything of a length but
+// its root. A `scale` of nought says `square` is the length already.
 struct Squares {
     square: f64
     scale: f64

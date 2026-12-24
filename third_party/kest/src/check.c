@@ -55,9 +55,10 @@ typedef struct {
     // what is left.
     bool made_with_no_room;
     bool fitted;
-    // And whether anything could have given it room since: `room` and `push`
-    // by name, and being handed to any other function, which is where this
-    // stops being able to see. Any one of them and nothing is said.
+    // And whether anything could have given it room since: `room` by name,
+    // and being handed to any other function, which is where this stops being
+    // able to see. Either of them and nothing is said. A `push` makes room for
+    // what it puts in and leaves none for `fit`.
     bool given_room;
     // What was in scope before it, as `Checker.among` counts, which is what is
     // again once it is dropped.
@@ -686,11 +687,6 @@ static bool has_length(const KestType *type) {
            type->tag == KEST_T_STORE || type->tag == KEST_T_TEXT;
 }
 
-static bool is_numeric(const KestType *type) {
-    return type != NULL &&
-           (type->tag == KEST_T_INT || type->tag == KEST_T_FLOAT);
-}
-
 static bool is_error(const KestType *type) {
     return type == NULL || type->tag == KEST_T_ERROR;
 }
@@ -837,7 +833,7 @@ static double worked_out(const Checker *checker, const KestExpr *expr,
     if (expr->kind == KEST_EXPR_UNARY) {
         value = -worked_out(checker, expr->unary.operand, narrow);
     } else if (expr->kind != KEST_EXPR_BINARY) {
-        value = kest_literal_real(checker->program->source, expr->span);
+        value = kest_literal_real(checker->program->source, expr->span, narrow);
     } else {
         double left = worked_out(checker, expr->binary.left, narrow);
         double right = worked_out(checker, expr->binary.right, narrow);
@@ -1134,7 +1130,7 @@ static bool has_order(const KestProgram *program, const KestType *type) {
     if (type->tag == KEST_T_PARAM) {
         return kest_wants((KestProgram *)program, type, KEST_WANTS_ORDERS);
     }
-    return is_numeric(type) || type->tag == KEST_T_TEXT;
+    return kest_is_numeric(type) || type->tag == KEST_T_TEXT;
 }
 
 // What a copy was asked for with, held to what the generic says it needs. The
@@ -1263,6 +1259,7 @@ static KestType *check_name(Checker *checker, KestExpr *expr,
     size_t length = expr->span.length;
 
     Local *local = find_local(checker, name, length);
+    expr->name.of_body = local != NULL;
     if (local != NULL) {
         // Read, unless this is the whole of what is being written to. The same
         // walk checks a target and a value, and a name written to is not a
@@ -1435,9 +1432,10 @@ static KestType *check_name(Checker *checker, KestExpr *expr,
         // Where the module ends is wherever this name begins, which is the
         // only split that answers the question being asked: a name lives under
         // the whole of its module and what comes after may hold dots of its
-        // own -- `std.math.Math.floor` is a crossing the file declares, and
-        // what a reader would write for that is `math.Math.floor` rather than
-        // `floor`. So the tail is matched and the head is whatever is left.
+        // own -- `std.os.Host.clock` is a crossing the file declares, and
+        // what a reader would write for that is `os.Host.clock` rather
+        // than `clock`. So the tail is matched and the head is whatever is
+        // left.
         size_t reach = strlen(whole);
         const char *dot =
             reach > length + 1 && whole[reach - length - 1] == '.' &&
@@ -1962,7 +1960,8 @@ static bool bytes_run(const KestType *array) {
 
 static void check_ref_argument(Checker *checker, KestExpr *expr, uint32_t at,
                                const KestType *store) {
-    KestType *wanted = kest_ref_of(checker->program, store->element);
+    KestType *wanted = kest_ref_of(checker->program, store->element,
+                                   checker->program->source, expr->span);
     KestType *handle = check_expr(checker, expr->call.args[at], wanted);
     if (!kest_type_equal(handle, wanted)) {
         expected_but(checker, expr->call.args[at]->span, wanted, handle,
@@ -1972,7 +1971,7 @@ static void check_ref_argument(Checker *checker, KestExpr *expr, uint32_t at,
 
 // A builtin is not somebody else. Reading a name inside one -- `len(xs)`,
 // `fit(xs, v)`, an index -- says nothing about whether it was given room, and
-// the two that do give room say so themselves. Cleared across the whole of
+// `room`, which does give it, says so itself. Cleared across the whole of
 // one rather than around each argument, because a call to somebody's own
 // function nested inside a builtin sets it again on its own way down.
 static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
@@ -1980,6 +1979,10 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
 
 static KestType *check_builtin(Checker *checker, KestExpr *expr,
                                const KestType *expected, bool *handled) {
+    // The language's own is no function and no name of the body, whatever
+    // another copy of this body called here.
+    expr->call.callee->type = NULL;
+    expr->call.callee->name.of_body = false;
     bool was_handing = checker->handing_a_name_over;
     checker->handing_a_name_over = false;
     KestType *answered = check_builtin_here(checker, expr, expected, handled);
@@ -2072,20 +2075,11 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
         // What it holds comes from what it is filled with, so nothing has to
         // be written down twice.
         KestType *element = check_expr(checker, expr->call.args[1], NULL);
-        return kest_array_of(checker->program, element);
+        return kest_array_of(checker->program, element,
+                             checker->program->source, expr->span);
     }
 
     if (is_builtin(checker, expr, name, "push")) {
-        // And this one gives it room, so nothing is said about it.
-        if (expr->call.arg_count > 0 &&
-            expr->call.args[0]->kind == KEST_EXPR_NAME) {
-            Local *held = find_local(
-                checker, span_text(checker, expr->call.args[0]->span),
-                expr->call.args[0]->span.length);
-            if (held != NULL) {
-                held->given_room = true;
-            }
-        }
         if (check_arity(checker, expr, 2) < 2) {
             for (uint32_t i = 0; i < expr->call.arg_count; i++) {
                 check_expr(checker, expr->call.args[i], NULL);
@@ -2488,7 +2482,8 @@ static KestType *check_builtin_here(Checker *checker, KestExpr *expr,
             expected_but(checker, expr->call.args[1]->span, store->element,
                          value, "this value");
         }
-        return kest_ref_of(checker->program, store->element);
+        return kest_ref_of(checker->program, store->element,
+                           checker->program->source, expr->span);
     }
 
     if (is_builtin(checker, expr, name, "get")) {
@@ -3067,6 +3062,39 @@ static const char *instance_symbol(KestProgram *program, const char *base,
     return written;
 }
 
+// Whether something passed gives nothing back. A type name may stand for that
+// where a function gives it, and what is passed is a value.
+static bool passes_nothing(Checker *checker, const KestExpr *call,
+                           KestType *const *given, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        if (given[i] != NULL && given[i]->tag == KEST_T_VOID) {
+            report(checker, word_of(call->call.args[i]), "K0356",
+                   "this gives nothing back, and what is passed is a value");
+            return true;
+        }
+    }
+    return false;
+}
+
+// Says of what was said since `before` which call asked for it, where a type
+// name of that call stands for what gives nothing back: what would hold a value
+// of it is refused where it is written, which may be another file.
+static void where_nothing(Checker *checker, uint32_t before, const char **names,
+                          KestType *const *bindings, uint32_t generics,
+                          KestSpan where) {
+    KestProgram *program = checker->program;
+    for (uint32_t g = 0; g < generics; g++) {
+        if (bindings[g]->tag != KEST_T_VOID) {
+            continue;
+        }
+        for (uint32_t d = before; d < program->diags->count; d++) {
+            kest_diags_note_at(program->diags, d, program->source, where,
+                               "asked for here, where `%s` is `nothing`",
+                               names[g]);
+        }
+    }
+}
+
 // Gives a copy of a function its signature, the first time it is asked for.
 // What is wrong with one is said as it is made, so one that was made while
 // nothing was said is made again where it is asked for out loud.
@@ -3082,9 +3110,12 @@ static bool signed_as(Checker *checker, KestInstance *instance,
         return true;
     }
     uint32_t unheard = diags->unheard;
+    uint32_t before = diags->count;
     KestType *made = kest_substitute(program, (KestType *)callee,
                                      instance->names, instance->bindings,
                                      instance->count, program->source, where);
+    where_nothing(checker, before, instance->names, instance->bindings,
+                  instance->count, where);
     // A copy that could not be made is nothing to write a name into, and what
     // comes after this reads it as a signature: `symbol` is sixty-four bytes
     // into a type. Out of memory is a refusal like any other.
@@ -3282,6 +3313,9 @@ static KestType *copy_wanted(Checker *checker, KestExpr *expr, KestType *shape,
         return NULL;
     }
     uint32_t count = expr->call.arg_count;
+    if (passes_nothing(checker, expr, given, count)) {
+        return error_type(checker);
+    }
 
     uint32_t generics = shape->type_param_count;
     const char **names = KEST_ARENA_ARRAY(checker->program->arena, const char *,
@@ -3324,7 +3358,10 @@ static KestType *copy_wanted(Checker *checker, KestExpr *expr, KestType *shape,
     if (!agreed) {
         return NULL;
     }
-    return kest_struct_of(program, shape, bindings, generics);
+    uint32_t before = program->diags->count;
+    KestType *made = kest_struct_of(program, shape, bindings, generics);
+    where_nothing(checker, before, names, bindings, generics, expr->span);
+    return made;
 }
 
 static const KestVariantType *
@@ -3362,6 +3399,9 @@ static KestType *copy_of_case(Checker *checker, KestExpr *expr, KestType *shape,
         return NULL;
     }
     uint32_t count = expr == NULL ? 0 : expr->call.arg_count;
+    if (passes_nothing(checker, expr, given, count)) {
+        return NULL;
+    }
 
     uint32_t generics = shape->type_param_count;
     const char **names = KEST_ARENA_ARRAY(program->arena, const char *,
@@ -3396,7 +3436,11 @@ static KestType *copy_of_case(Checker *checker, KestExpr *expr, KestType *shape,
             return NULL;
         }
     }
-    return kest_struct_of(program, shape, bindings, generics);
+    uint32_t before = program->diags->count;
+    KestType *made = kest_struct_of(program, shape, bindings, generics);
+    where_nothing(checker, before, names, bindings, generics,
+                  expr == NULL ? case_name : expr->span);
+    return made;
 }
 
 // A call to a generic function makes the copy it needs. What each type name
@@ -3426,6 +3470,9 @@ static KestType *called_as_copy(Checker *checker, KestExpr *expr,
         return error_type(checker);
     }
     uint32_t count = expr->call.arg_count;
+    if (passes_nothing(checker, expr, given, count)) {
+        return error_type(checker);
+    }
 
     uint32_t generics = callee->type_param_count;
     const char **names = KEST_ARENA_ARRAY(checker->program->arena, const char *,
@@ -3473,9 +3520,14 @@ static KestType *called_as_copy(Checker *checker, KestExpr *expr,
         if (callee->params[i] == NULL || callee->params[i]->tag != KEST_T_FN) {
             continue;
         }
+        // What is wrong with the shape is said when the copy is signed.
+        KestCeilings already = program->said;
+        bool was_quiet = kest_diags_mute(program->diags, true);
         KestType *wanted =
             kest_substitute(program, callee->params[i], names, bindings,
                             generics, program->source, expr->span);
+        kest_diags_mute(program->diags, was_quiet);
+        program->said = already;
         given[i] = asked_quietly(checker, expr->call.args[i], wanted);
         KestType *was[16] = {0};
         for (uint32_t g = 0; g < generics && g < 16; g++) {
@@ -3552,7 +3604,9 @@ static KestType *called_as_copy(Checker *checker, KestExpr *expr,
         instance->site_source =
             inside ? checker->asking_source : program->source;
     }
-    if (!signed_as(checker, instance, callee, expr->span)) {
+    uint32_t before = program->diags->error_count;
+    if (!signed_as(checker, instance, callee, expr->span) ||
+        program->diags->error_count > before) {
         return error_type(checker);
     }
     expr->call.callee->type = instance->type;
@@ -3575,18 +3629,24 @@ static KestType *check_generic(Checker *checker, KestExpr *expr,
     return type;
 }
 
+// Whether a name is one this body declared, asked before it is checked: what is
+// after a dot then is a part of its value, and no module, host or type of that
+// name is meant.
+static bool of_this_body(Checker *checker, const KestExpr *name) {
+    return find_local(checker, span_text(checker, name->span),
+                      name->span.length) != NULL;
+}
+
 // `Doing` or `world.Doing`: a name for a type, written the way a file writes
 // one -- bare for its own and with the module in front for anybody else's.
 // Either way it is one span, and `kest_lookup_type` reads either. A case of an
 // enum another module declared could be matched and could not be made until
 // this said so: the name in front of the case was read as a value, and a type
 // is not one.
-static bool names_a_type(const KestExpr *expr) {
-    if (expr->kind == KEST_EXPR_NAME) {
-        return true;
-    }
-    return expr->kind == KEST_EXPR_FIELD &&
-           expr->field.object->kind == KEST_EXPR_NAME;
+static bool names_a_type(Checker *checker, const KestExpr *expr) {
+    const KestExpr *first =
+        expr->kind == KEST_EXPR_FIELD ? expr->field.object : expr;
+    return first->kind == KEST_EXPR_NAME && !of_this_body(checker, first);
 }
 
 static KestSymbol **methods_taking(Checker *checker, const KestType *object,
@@ -3971,12 +4031,20 @@ static KestType *check_method(Checker *checker, KestExpr *expr,
                               const KestType *expected);
 static bool is_method_call(Checker *checker, const KestExpr *expr);
 static bool calls_a_field(Checker *checker, KestExpr *expr);
+static bool calls_what_is_held(Checker *checker, const KestExpr *callee);
+static KestType *check_called(Checker *checker, KestExpr *expr,
+                              KestType *callee, const KestType *expected);
 
 static KestType *check_call(Checker *checker, KestExpr *expr,
                             const KestType *expected) {
     if (expr->call.method ||
         (is_method_call(checker, expr) && !calls_a_field(checker, expr))) {
         return check_method(checker, expr, expected);
+    }
+    // What the body holds is what is called, whatever else has the name: the
+    // language, a type, a module or a function of the file.
+    if (calls_what_is_held(checker, expr->call.callee)) {
+        return check_called(checker, expr, NULL, expected);
     }
     if (expr->call.callee->kind == KEST_EXPR_NAME) {
         bool handled = false;
@@ -4003,7 +4071,7 @@ static KestType *check_call(Checker *checker, KestExpr *expr,
     // another module declared is named with the module in front, which is two
     // dots and the same one name.
     if (expr->call.callee->kind == KEST_EXPR_FIELD &&
-        names_a_type(expr->call.callee->field.object)) {
+        names_a_type(checker, expr->call.callee->field.object)) {
         KestSpan owner = expr->call.callee->field.object->span;
         KestType *choice = kest_lookup_type(
             checker->program, span_text(checker, owner), owner.length);
@@ -4211,6 +4279,31 @@ static KestType *check_call(Checker *checker, KestExpr *expr,
             return error_type(checker);
         }
     }
+    return check_called(checker, expr, callee, expected);
+}
+
+// Whether a call is of a function this body holds: a name of its own that is
+// one, or a part of a value of its own. A name that holds anything else calls
+// nothing, and `bits(x)` beside a `let bits = 0` is the language's.
+static bool calls_what_is_held(Checker *checker, const KestExpr *callee) {
+    const KestExpr *root = callee;
+    while (root->kind == KEST_EXPR_FIELD || root->kind == KEST_EXPR_INDEX) {
+        root = root->kind == KEST_EXPR_FIELD ? root->field.object
+                                             : root->index.object;
+    }
+    const Local *local =
+        root->kind == KEST_EXPR_NAME
+            ? find_local(checker, span_text(checker, root->span),
+                         root->span.length)
+            : NULL;
+    return local != NULL && (root != callee || (local->type != NULL &&
+                                                local->type->tag == KEST_T_FN));
+}
+
+// A call once what is called is settled, or is to be read as any value is where
+// `callee` is NULL.
+static KestType *check_called(Checker *checker, KestExpr *expr,
+                              KestType *callee, const KestType *expected) {
     if (callee == NULL) {
         bool was = checker->naming_callee;
         checker->naming_callee = true;
@@ -4587,7 +4680,8 @@ static KestType *check_field(Checker *checker, KestExpr *expr,
     // `Clock.now` outside a call. An extern is a name the host answers when
     // it is called, and there is no value to hand around: which function the
     // host bound is settled when the program starts, not when it compiles.
-    if (expr->field.object->kind == KEST_EXPR_NAME) {
+    if (expr->field.object->kind == KEST_EXPR_NAME &&
+        !of_this_body(checker, expr->field.object)) {
         KestSymbol *host =
             kest_lookup_global(checker->program, span_text(checker, expr->span),
                                expr->span.length);
@@ -4652,7 +4746,7 @@ static KestType *check_field(Checker *checker, KestExpr *expr,
 
     // A case that carries nothing is written without brackets, so it looks
     // like a field of the enum and is the enum.
-    if (names_a_type(expr->field.object)) {
+    if (names_a_type(checker, expr->field.object)) {
         KestSpan owner = expr->field.object->span;
         KestType *choice = kest_lookup_type(
             checker->program, span_text(checker, owner), owner.length);
@@ -4875,7 +4969,8 @@ static KestType *check_array(Checker *checker, KestExpr *expr,
         return kest_fixed_of(checker->program, element, expr->array.count,
                              checker->program->source, expr->span);
     }
-    return kest_array_of(checker->program, element);
+    return kest_array_of(checker->program, element, checker->program->source,
+                         expr->span);
 }
 
 // True when the number is known here, whatever it is, so that a caller with
@@ -4975,7 +5070,8 @@ static bool applies(const KestProgram *program, const KestType *type,
         return is_comparison(op) &&
                kest_wants((KestProgram *)program, type, KEST_WANTS_ORDERS);
     }
-    return is_numeric(type) || (is_comparison(op) && type->tag == KEST_T_TEXT);
+    return kest_is_numeric(type) ||
+           (is_comparison(op) && type->tag == KEST_T_TEXT);
 }
 
 static KestType *check_binary(Checker *checker, KestExpr *expr,
@@ -5894,7 +5990,7 @@ static KestType *check_expr_kind(Checker *checker, KestExpr *expr,
             check_expr(checker, expr->unary.operand, inside(expected));
         checker->negating = was_negating;
         // A vector is turned round a component at a time.
-        if (!is_error(operand) && !is_numeric(operand) &&
+        if (!is_error(operand) && !kest_is_numeric(operand) &&
             !kest_is_vector(operand)) {
             report(checker, expr->span, "K0314", "`-` does not apply to `%s`",
                    type_name(checker, operand));
@@ -6378,185 +6474,375 @@ static void check_fields_walk(Checker *checker, KestStmt *stmt) {
     each->index_written = true;
 }
 
+static void check_let(Checker *checker, KestStmt *stmt) {
+    KestType *declared = NULL;
+    if (stmt->let.type != NULL) {
+        declared = kest_resolve_type_ref(checker->program, stmt->let.type);
+        // A type name may stand for what gives nothing back, and a name is of
+        // a value.
+        if (declared != NULL && declared->tag == KEST_T_VOID) {
+            report(checker, stmt->let.type->span, "K0356",
+                   "a `let` names a value, and what gives nothing back is no "
+                   "value");
+            declared = error_type(checker);
+        }
+    }
+    uint32_t said = checker->program->diags->count;
+    checker->may_try = stmt->let.value;
+    KestType *value = check_expr(checker, stmt->let.value, declared);
+    if (declared != NULL && !kest_type_equal(value, declared)) {
+        expected_but(checker, stmt->let.value->span, declared, value,
+                     "this binding");
+    }
+    // A name that holds nothing is a name that cannot be read, and every
+    // reading of it was refused somewhere else with a message about
+    // `void`. It is refused where it is written now -- but only where
+    // nothing has been said already: a type written on the binding says it
+    // better, and an `if` whose arms are blocks has said it itself.
+    if (declared == NULL && checker->program->diags->count == said &&
+        value != NULL && value->tag == KEST_T_VOID) {
+        report(checker, word_of(stmt->let.value), "K0356",
+               "this gives nothing back, and a `let` names a value");
+        kest_diags_suggest(checker->program->diags,
+                           "call it on its own if what was wanted is what "
+                           "it does");
+    }
+    // A name bound to nothing is named all the same, so the reader is not
+    // also told the name does not exist -- but what it holds is the error
+    // type, so every reading of it is quiet. One mistake, one message.
+    if (declared == NULL && value != NULL && value->tag == KEST_T_VOID) {
+        value = error_type(checker);
+    }
+    // `let _ = f()` throws the value away on purpose: it names nothing,
+    // so it can be written twice in one scope, nothing is told it was
+    // not read, and a reading of `_` finds no name.
+    if (let_discards(checker, stmt)) {
+        return;
+    }
+    declare_local(checker, stmt->let.name, declared != NULL ? declared : value);
+    if (checker->local_count > 0) {
+        checker->locals[checker->local_count - 1].from_let = true;
+        checker->locals[checker->local_count - 1].declared_by = stmt;
+        checker->locals[checker->local_count - 1].made_with_no_room =
+            made_with_no_room(checker, stmt->let.value);
+    }
+}
+
+static void check_assign(Checker *checker, KestStmt *stmt) {
+    char spelling[8];
+    bool was_writing = checker->writing_to_a_name;
+    checker->writing_to_a_name = stmt->assign.target->kind == KEST_EXPR_NAME;
+    KestType *target = check_expr(checker, stmt->assign.target, NULL);
+    checker->writing_to_a_name = was_writing;
+    // Written down where the name is known, because a walk that is about
+    // to bind its count to a name needs to know before it does it, and
+    // only the checker ever resolved the name.
+    //
+    // The name itself and the name something inside it was reached
+    // through are two answers to two questions, so both are kept: a walk
+    // asks whether the count was written and a `let` asks whether
+    // anything went into the value at all.
+    const KestExpr *assigned_to = stmt->assign.target;
+    while (assigned_to != NULL && assigned_to->kind != KEST_EXPR_NAME) {
+        assigned_to =
+            assigned_to->kind == KEST_EXPR_FIELD   ? assigned_to->field.object
+            : assigned_to->kind == KEST_EXPR_INDEX ? assigned_to->index.object
+                                                   : NULL;
+    }
+    if (assigned_to != NULL) {
+        Local *assigned =
+            find_local(checker, span_text(checker, assigned_to->span),
+                       assigned_to->span.length);
+        if (assigned != NULL) {
+            assigned->written_into = true;
+            if (stmt->assign.target->kind == KEST_EXPR_NAME) {
+                assigned->written = true;
+            }
+        }
+    }
+    KestType *value = check_expr(checker, stmt->assign.value, target);
+    const KestExpr *root = NULL;
+    bool is_index = false;
+    const KestExpr *handed = NULL;
+    if (writes_a_handed_copy(checker, stmt->assign.target, &handed)) {
+        kest_diags_add(checker->program->diags, KEST_SEVERITY_WARNING, "K0346",
+                       stmt->assign.target->span,
+                       "`%.*s` is a value here, so this is discarded",
+                       (int)handed->span.length,
+                       span_text(checker, handed->span));
+        // What not to say here: *hold what changes behind a handle*.
+        // That was the suggestion and it taught the thing this project
+        // was asked about from outside -- a struct is a value and a
+        // handle inside one is not, so moving the field behind a handle
+        // turns a write the caller cannot see into a write the caller
+        // cannot see coming. Giving the changed one back is the answer,
+        // and a caller that wants the change is a caller that takes it.
+        kest_diags_suggest(checker->program->diags,
+                           "answer with the changed one and let the "
+                           "caller take it: `fn f(one: T) -> T`");
+    }
+    if (writes_only_a_copy(checker, stmt->assign.target, &root, &is_index)) {
+        kest_diags_add(checker->program->diags, KEST_SEVERITY_WARNING, "K0321",
+                       stmt->assign.target->span,
+                       "`%.*s` is the loop's own, so this is discarded",
+                       (int)root->span.length, span_text(checker, root->span));
+        // What to do instead depends on what is being walked, and the
+        // three answers are different enough that one of them would be
+        // wrong for the other two.
+        const KestType *walked = target;
+        kest_diags_suggest(
+            checker->program->diags,
+            is_index ? "the walk keeps its own count, which this is a "
+                       "copy of"
+            : walked != NULL && walked->tag == KEST_T_FLAGS
+                ? "the walk gives one bit at a time; build the set you "
+                  "want"
+                : "index the array to write to it: `a[i]` names the "
+                  "element");
+    }
+    if (is_constant_target(checker, stmt->assign.target)) {
+        report(checker, stmt->assign.target->span, "K0311",
+               "`%.*s` is a constant", (int)stmt->assign.target->span.length,
+               span_text(checker, stmt->assign.target->span));
+    }
+    // A name bound to a function is that function, and the cost proof
+    // follows it there. A variable that holds any function of a shape is
+    // a different thing and is written as one: the shape is on the `let`.
+    // Without this a promise could be proved through the function a name
+    // was bound to and broken by the one assigned to it later.
+    if (target != NULL && target->tag == KEST_T_FN && target->symbol != NULL &&
+        stmt->assign.target->kind == KEST_EXPR_NAME) {
+        report(checker, stmt->assign.target->span, "K0350",
+               "`%.*s` names one function, and a name for one is not a "
+               "variable that holds any",
+               (int)stmt->assign.target->span.length,
+               span_text(checker, stmt->assign.target->span));
+        suggest(checker, "write the shape on the `let`: `let %.*s: %s = ...`",
+                (int)stmt->assign.target->span.length,
+                span_text(checker, stmt->assign.target->span),
+                type_name(checker, target));
+    }
+    // `+=` and its like on a vector, which are what the operators are:
+    // `*=` and `/=` scale it by an `f32`.
+    bool vector_step = stmt->assign.op != KEST_TOK_EQ && kest_is_vector(target);
+    if (vector_step) {
+        as_component(checker, stmt->assign.value, &value);
+    }
+    // What is written has to fit where it goes, and not the other way
+    // round: a function goes into a place only if it promises at least
+    // what the place does, since a call through the place counts on it.
+    if (vector_step &&
+        vector_answer(stmt->assign.op, target, value) == target) {
+        // One of the four, with what it may take.
+    } else if (!kest_type_equal(value, target)) {
+        expected_but(checker, stmt->assign.value->span, target, value,
+                     "this assignment");
+    }
+    if (stmt->assign.op != KEST_TOK_EQ && !is_error(target) &&
+        !kest_is_numeric(target) && !kest_is_vector(target)) {
+        report(checker, stmt->span, "K0314", "`%s` does not apply to `%s`",
+               kest_token_bare(stmt->assign.op, spelling, sizeof(spelling)),
+               type_name(checker, target));
+    }
+}
+
+static void check_while(Checker *checker, KestStmt *stmt) {
+    uint32_t mark = checker->local_count;
+    if (stmt->loop.binding.length == 0) {
+        check_condition(checker, stmt->loop.condition, "`while`");
+    } else {
+        // The same shape `if let` has: what it holds is named for as long
+        // as there was something to name.
+        KestType *optional = check_expr(checker, stmt->loop.condition, NULL);
+        KestType *held = error_type(checker);
+        if (!is_error(optional)) {
+            if (optional->tag == KEST_T_OPTIONAL) {
+                held = optional->element;
+            } else {
+                report(checker, stmt->loop.condition->span, "K0323",
+                       "`while let` opens an optional, found `%s`",
+                       type_name(checker, optional));
+            }
+        }
+        checker->depth++;
+        declare_local(checker, stmt->loop.binding, held);
+    }
+    checker->loop_depth++;
+    check_block(checker, &stmt->loop.body);
+    checker->loop_depth--;
+    if (stmt->loop.binding.length > 0) {
+        checker->depth--;
+        drop_locals(checker, mark);
+    }
+}
+
+static void check_for(Checker *checker, KestStmt *stmt) {
+    if (is_fields_walk(checker, stmt)) {
+        check_fields_walk(checker, stmt);
+        return;
+    }
+    // `for i in from..to` counts rather than walks. Both ends are one
+    // type, and the name is that type, so a walk of an array's positions
+    // reads the same as an index into it.
+    if (stmt->each->until != NULL) {
+        KestType *from = check_expr(checker, stmt->each->sequence, NULL);
+        KestType *to = check_expr(checker, stmt->each->until, from);
+        // A literal at one end takes the type of the other, so
+        // `0..count` counts in whatever `count` is. It is the rule an
+        // operator already follows, and the node is corrected so the
+        // compiler reads the same type the checker settled on.
+        if (!kest_type_equal(from, to) && is_literal(stmt->each->sequence) &&
+            !is_error(to) && from != NULL && from->tag == to->tag) {
+            from = to;
+            stmt->each->sequence->type = to;
+        }
+        if (!is_error(from) && from->tag != KEST_T_INT) {
+            report(checker, stmt->each->sequence->span, "K0341",
+                   "a count runs between integers, found `%s`",
+                   type_name(checker, from));
+            from = error_type(checker);
+        } else if (!kest_type_equal(from, to)) {
+            expected_but(checker, stmt->each->until->span, from, to,
+                         "this end");
+        }
+        if (stmt->each->index.length > 0) {
+            report(checker, stmt->each->index, "K0317",
+                   "a count has no positions to walk by");
+            kest_diags_suggest(checker->program->diags,
+                               "the number is the position");
+        }
+        uint32_t counted = checker->local_count;
+        checker->depth++;
+        declare_local(checker, stmt->each->name, from);
+        if (checker->local_count > counted) {
+            checker->locals[checker->local_count - 1].is_loop_element = true;
+            checker->locals[checker->local_count - 1].is_loop_index = true;
+        }
+        checker->loop_depth++;
+        check_block(checker, &stmt->each->body);
+        checker->loop_depth--;
+        checker->depth--;
+        // A name the body never assigns to can be the count itself. A
+        // name that was refused before it was declared is one the body's
+        // writes went somewhere else, so it counts as written.
+        stmt->each->name_written =
+            checker->local_count <= counted || checker->locals[counted].written;
+        forget_from(checker, counted);
+        return;
+    }
+    KestType *sequence = check_expr(checker, stmt->each->sequence, NULL);
+    KestType *element = error_type(checker);
+    if (!is_error(sequence)) {
+        if (!walks(sequence)) {
+            report(checker, stmt->each->sequence->span, "K0317",
+                   "`for` walks an array, text, a store or a set of bits, "
+                   "found `%s`",
+                   type_name(checker, sequence));
+            if (sequence->element != NULL && walks(sequence->element)) {
+                say_if_let(checker, sequence, NULL);
+            }
+        } else if (sequence->tag == KEST_T_ARRAY ||
+                   sequence->tag == KEST_T_FIXED) {
+            element = sequence->element;
+        } else if (sequence->tag == KEST_T_STORE) {
+            if (stmt->each->index.length > 0) {
+                report(checker, stmt->each->index, "K0317",
+                       "a store has no positions to walk by");
+                kest_diags_suggest(checker->program->diags,
+                                   "the reference is what names a slot");
+            }
+            // What a walk of a store has to give is a reference, because
+            // a reference is what removing and writing take. The value is
+            // a `get` away, and that `get` returns an optional it cannot
+            // fail, which is noise.
+            element = kest_ref_of(checker->program, sequence->element,
+                                  checker->program->source, stmt->span);
+        } else if (sequence->tag == KEST_T_FLAGS) {
+            if (stmt->each->index.length > 0) {
+                report(checker, stmt->each->index, "K0317",
+                       "a set of bits has no positions to walk by");
+                kest_diags_suggest(checker->program->diags,
+                                   "the flag is what names the bit");
+            }
+            // What is walked is the flags that are set, each one a value
+            // of the set with that one bit in it, so nothing has to be
+            // asked about what came out.
+            element = sequence;
+        } else if (sequence->tag == KEST_T_TEXT) {
+            // Text is its bytes, so walking it gives them. There is no
+            // character type and this does not invent one.
+            element = builtin(checker, "u8");
+        }
+    }
+    uint32_t mark = checker->local_count;
+    checker->depth++;
+    if (stmt->each->index.length > 0) {
+        declare_local(checker, stmt->each->index, builtin(checker, "i32"));
+        if (checker->local_count > mark) {
+            checker->locals[checker->local_count - 1].is_loop_element = true;
+            checker->locals[checker->local_count - 1].is_loop_index = true;
+        }
+    }
+    uint32_t before_element = checker->local_count;
+    declare_local(checker, stmt->each->name, element);
+    if (checker->local_count > before_element) {
+        checker->locals[checker->local_count - 1].is_loop_element = true;
+    }
+    checker->loop_depth++;
+    check_block(checker, &stmt->each->body);
+    checker->loop_depth--;
+    checker->depth--;
+    stmt->each->index_written = stmt->each->index.length == 0 ||
+                                before_element <= mark ||
+                                checker->locals[mark].written;
+    drop_locals(checker, mark);
+}
+
+static void check_return(Checker *checker, KestStmt *stmt) {
+    if (checker->in_a_block) {
+        report(checker, stmt->span, "K0367",
+               "a block runs inside the function it is handed to, so "
+               "`return` has nowhere to go");
+        suggest(checker, "a block that gives a value is written "
+                         "`|x| value`");
+        return;
+    }
+    KestType *want = checker->result;
+    if (stmt->result == NULL) {
+        if (want != NULL && want->tag != KEST_T_VOID) {
+            report(checker, stmt->span, "K0310",
+                   "this function returns `%s`, so `return` needs a value",
+                   type_name(checker, want));
+        }
+        return;
+    }
+    checker->may_try = stmt->result;
+    KestType *value = check_expr(checker, stmt->result, want);
+    if (want != NULL && want->tag == KEST_T_VOID) {
+        // `return run()` in a copy whose `run` gives nothing is the answer it
+        // is for every other type, and a function says the same.
+        if (value != NULL && (value->tag == KEST_T_VOID || is_error(value))) {
+            return;
+        }
+        report(checker, stmt->result->span, "K0310",
+               "this function returns nothing, so `return` takes no value");
+    } else if (!kest_type_equal(value, want)) {
+        expected_but(checker, stmt->result->span, want, value, "this return");
+    }
+}
+
 static void check_stmt(Checker *checker, KestStmt *stmt) {
     if (!kest_diags_work(checker->program->diags, 1)) {
         return;
     }
     switch (stmt->kind) {
-    case KEST_STMT_LET: {
-        KestType *declared = NULL;
-        if (stmt->let.type != NULL) {
-            declared = kest_resolve_type_ref(checker->program, stmt->let.type);
-        }
-        uint32_t said = checker->program->diags->count;
-        checker->may_try = stmt->let.value;
-        KestType *value = check_expr(checker, stmt->let.value, declared);
-        if (declared != NULL && !kest_type_equal(value, declared)) {
-            expected_but(checker, stmt->let.value->span, declared, value,
-                         "this binding");
-        }
-        // A name that holds nothing is a name that cannot be read, and every
-        // reading of it was refused somewhere else with a message about
-        // `void`. It is refused where it is written now -- but only where
-        // nothing has been said already: a type written on the binding says it
-        // better, and an `if` whose arms are blocks has said it itself.
-        if (declared == NULL && checker->program->diags->count == said &&
-            value != NULL && value->tag == KEST_T_VOID) {
-            report(checker, word_of(stmt->let.value), "K0356",
-                   "this gives nothing back, and a `let` names a value");
-            kest_diags_suggest(checker->program->diags,
-                               "call it on its own if what was wanted is what "
-                               "it does");
-        }
-        // A name bound to nothing is named all the same, so the reader is not
-        // also told the name does not exist -- but what it holds is the error
-        // type, so every reading of it is quiet. One mistake, one message.
-        if (declared == NULL && value != NULL && value->tag == KEST_T_VOID) {
-            value = error_type(checker);
-        }
-        // `let _ = f()` throws the value away on purpose: it names nothing,
-        // so it can be written twice in one scope, nothing is told it was
-        // not read, and a reading of `_` finds no name.
-        if (let_discards(checker, stmt)) {
-            break;
-        }
-        declare_local(checker, stmt->let.name,
-                      declared != NULL ? declared : value);
-        if (checker->local_count > 0) {
-            checker->locals[checker->local_count - 1].from_let = true;
-            checker->locals[checker->local_count - 1].declared_by = stmt;
-            checker->locals[checker->local_count - 1].made_with_no_room =
-                made_with_no_room(checker, stmt->let.value);
-        }
+    case KEST_STMT_LET:
+        check_let(checker, stmt);
         break;
-    }
 
-    case KEST_STMT_ASSIGN: {
-        char spelling[8];
-        bool was_writing = checker->writing_to_a_name;
-        checker->writing_to_a_name =
-            stmt->assign.target->kind == KEST_EXPR_NAME;
-        KestType *target = check_expr(checker, stmt->assign.target, NULL);
-        checker->writing_to_a_name = was_writing;
-        // Written down where the name is known, because a walk that is about
-        // to bind its count to a name needs to know before it does it, and
-        // only the checker ever resolved the name.
-        //
-        // The name itself and the name something inside it was reached
-        // through are two answers to two questions, so both are kept: a walk
-        // asks whether the count was written and a `let` asks whether
-        // anything went into the value at all.
-        const KestExpr *assigned_to = stmt->assign.target;
-        while (assigned_to != NULL && assigned_to->kind != KEST_EXPR_NAME) {
-            assigned_to = assigned_to->kind == KEST_EXPR_FIELD
-                              ? assigned_to->field.object
-                          : assigned_to->kind == KEST_EXPR_INDEX
-                              ? assigned_to->index.object
-                              : NULL;
-        }
-        if (assigned_to != NULL) {
-            Local *assigned =
-                find_local(checker, span_text(checker, assigned_to->span),
-                           assigned_to->span.length);
-            if (assigned != NULL) {
-                assigned->written_into = true;
-                if (stmt->assign.target->kind == KEST_EXPR_NAME) {
-                    assigned->written = true;
-                }
-            }
-        }
-        KestType *value = check_expr(checker, stmt->assign.value, target);
-        const KestExpr *root = NULL;
-        bool is_index = false;
-        const KestExpr *handed = NULL;
-        if (writes_a_handed_copy(checker, stmt->assign.target, &handed)) {
-            kest_diags_add(checker->program->diags, KEST_SEVERITY_WARNING,
-                           "K0346", stmt->assign.target->span,
-                           "`%.*s` is a value here, so this is discarded",
-                           (int)handed->span.length,
-                           span_text(checker, handed->span));
-            // What not to say here: *hold what changes behind a handle*.
-            // That was the suggestion and it taught the thing this project
-            // was asked about from outside -- a struct is a value and a
-            // handle inside one is not, so moving the field behind a handle
-            // turns a write the caller cannot see into a write the caller
-            // cannot see coming. Giving the changed one back is the answer,
-            // and a caller that wants the change is a caller that takes it.
-            kest_diags_suggest(checker->program->diags,
-                               "answer with the changed one and let the "
-                               "caller take it: `fn f(one: T) -> T`");
-        }
-        if (writes_only_a_copy(checker, stmt->assign.target, &root,
-                               &is_index)) {
-            kest_diags_add(checker->program->diags, KEST_SEVERITY_WARNING,
-                           "K0321", stmt->assign.target->span,
-                           "`%.*s` is the loop's own, so this is discarded",
-                           (int)root->span.length,
-                           span_text(checker, root->span));
-            // What to do instead depends on what is being walked, and the
-            // three answers are different enough that one of them would be
-            // wrong for the other two.
-            const KestType *walked = target;
-            kest_diags_suggest(
-                checker->program->diags,
-                is_index ? "the walk keeps its own count, which this is a "
-                           "copy of"
-                : walked != NULL && walked->tag == KEST_T_FLAGS
-                    ? "the walk gives one bit at a time; build the set you "
-                      "want"
-                    : "index the array to write to it: `a[i]` names the "
-                      "element");
-        }
-        if (is_constant_target(checker, stmt->assign.target)) {
-            report(checker, stmt->assign.target->span, "K0311",
-                   "`%.*s` is a constant",
-                   (int)stmt->assign.target->span.length,
-                   span_text(checker, stmt->assign.target->span));
-        }
-        // A name bound to a function is that function, and the cost proof
-        // follows it there. A variable that holds any function of a shape is
-        // a different thing and is written as one: the shape is on the `let`.
-        // Without this a promise could be proved through the function a name
-        // was bound to and broken by the one assigned to it later.
-        if (target != NULL && target->tag == KEST_T_FN &&
-            target->symbol != NULL &&
-            stmt->assign.target->kind == KEST_EXPR_NAME) {
-            report(checker, stmt->assign.target->span, "K0350",
-                   "`%.*s` names one function, and a name for one is not a "
-                   "variable that holds any",
-                   (int)stmt->assign.target->span.length,
-                   span_text(checker, stmt->assign.target->span));
-            suggest(checker,
-                    "write the shape on the `let`: `let %.*s: %s = ...`",
-                    (int)stmt->assign.target->span.length,
-                    span_text(checker, stmt->assign.target->span),
-                    type_name(checker, target));
-        }
-        // `+=` and its like on a vector, which are what the operators are:
-        // `*=` and `/=` scale it by an `f32`.
-        bool vector_step =
-            stmt->assign.op != KEST_TOK_EQ && kest_is_vector(target);
-        if (vector_step) {
-            as_component(checker, stmt->assign.value, &value);
-        }
-        // What is written has to fit where it goes, and not the other way
-        // round: a function goes into a place only if it promises at least
-        // what the place does, since a call through the place counts on it.
-        if (vector_step &&
-            vector_answer(stmt->assign.op, target, value) == target) {
-            // One of the four, with what it may take.
-        } else if (!kest_type_equal(value, target)) {
-            expected_but(checker, stmt->assign.value->span, target, value,
-                         "this assignment");
-        }
-        if (stmt->assign.op != KEST_TOK_EQ && !is_error(target) &&
-            !is_numeric(target) && !kest_is_vector(target)) {
-            report(checker, stmt->span, "K0314", "`%s` does not apply to `%s`",
-                   kest_token_bare(stmt->assign.op, spelling, sizeof(spelling)),
-                   type_name(checker, target));
-        }
+    case KEST_STMT_ASSIGN:
+        check_assign(checker, stmt);
         break;
-    }
 
     case KEST_STMT_EXPR:
     case KEST_STMT_DEFER: {
@@ -6614,192 +6900,17 @@ static void check_stmt(Checker *checker, KestStmt *stmt) {
         break;
     }
 
-    case KEST_STMT_WHILE: {
-        uint32_t mark = checker->local_count;
-        if (stmt->loop.binding.length == 0) {
-            check_condition(checker, stmt->loop.condition, "`while`");
-        } else {
-            // The same shape `if let` has: what it holds is named for as long
-            // as there was something to name.
-            KestType *optional =
-                check_expr(checker, stmt->loop.condition, NULL);
-            KestType *held = error_type(checker);
-            if (!is_error(optional)) {
-                if (optional->tag == KEST_T_OPTIONAL) {
-                    held = optional->element;
-                } else {
-                    report(checker, stmt->loop.condition->span, "K0323",
-                           "`while let` opens an optional, found `%s`",
-                           type_name(checker, optional));
-                }
-            }
-            checker->depth++;
-            declare_local(checker, stmt->loop.binding, held);
-        }
-        checker->loop_depth++;
-        check_block(checker, &stmt->loop.body);
-        checker->loop_depth--;
-        if (stmt->loop.binding.length > 0) {
-            checker->depth--;
-            drop_locals(checker, mark);
-        }
+    case KEST_STMT_WHILE:
+        check_while(checker, stmt);
         break;
-    }
 
-    case KEST_STMT_FOR: {
-        if (is_fields_walk(checker, stmt)) {
-            check_fields_walk(checker, stmt);
-            break;
-        }
-        // `for i in from..to` counts rather than walks. Both ends are one
-        // type, and the name is that type, so a walk of an array's positions
-        // reads the same as an index into it.
-        if (stmt->each->until != NULL) {
-            KestType *from = check_expr(checker, stmt->each->sequence, NULL);
-            KestType *to = check_expr(checker, stmt->each->until, from);
-            // A literal at one end takes the type of the other, so
-            // `0..count` counts in whatever `count` is. It is the rule an
-            // operator already follows, and the node is corrected so the
-            // compiler reads the same type the checker settled on.
-            if (!kest_type_equal(from, to) &&
-                is_literal(stmt->each->sequence) && !is_error(to) &&
-                from != NULL && from->tag == to->tag) {
-                from = to;
-                stmt->each->sequence->type = to;
-            }
-            if (!is_error(from) && from->tag != KEST_T_INT) {
-                report(checker, stmt->each->sequence->span, "K0341",
-                       "a count runs between integers, found `%s`",
-                       type_name(checker, from));
-                from = error_type(checker);
-            } else if (!kest_type_equal(from, to)) {
-                expected_but(checker, stmt->each->until->span, from, to,
-                             "this end");
-            }
-            if (stmt->each->index.length > 0) {
-                report(checker, stmt->each->index, "K0317",
-                       "a count has no positions to walk by");
-                kest_diags_suggest(checker->program->diags,
-                                   "the number is the position");
-            }
-            uint32_t counted = checker->local_count;
-            checker->depth++;
-            declare_local(checker, stmt->each->name, from);
-            if (checker->local_count > counted) {
-                checker->locals[checker->local_count - 1].is_loop_element =
-                    true;
-                checker->locals[checker->local_count - 1].is_loop_index = true;
-            }
-            checker->loop_depth++;
-            check_block(checker, &stmt->each->body);
-            checker->loop_depth--;
-            checker->depth--;
-            // A name the body never assigns to can be the count itself. A
-            // name that was refused before it was declared is one the body's
-            // writes went somewhere else, so it counts as written.
-            stmt->each->name_written = checker->local_count <= counted ||
-                                       checker->locals[counted].written;
-            forget_from(checker, counted);
-            break;
-        }
-        KestType *sequence = check_expr(checker, stmt->each->sequence, NULL);
-        KestType *element = error_type(checker);
-        if (!is_error(sequence)) {
-            if (!walks(sequence)) {
-                report(checker, stmt->each->sequence->span, "K0317",
-                       "`for` walks an array, text, a store or a set of bits, "
-                       "found `%s`",
-                       type_name(checker, sequence));
-                if (sequence->element != NULL && walks(sequence->element)) {
-                    say_if_let(checker, sequence, NULL);
-                }
-            } else if (sequence->tag == KEST_T_ARRAY ||
-                       sequence->tag == KEST_T_FIXED) {
-                element = sequence->element;
-            } else if (sequence->tag == KEST_T_STORE) {
-                if (stmt->each->index.length > 0) {
-                    report(checker, stmt->each->index, "K0317",
-                           "a store has no positions to walk by");
-                    kest_diags_suggest(checker->program->diags,
-                                       "the reference is what names a slot");
-                }
-                // What a walk of a store has to give is a reference, because
-                // a reference is what removing and writing take. The value is
-                // a `get` away, and that `get` returns an optional it cannot
-                // fail, which is noise.
-                element = kest_ref_of(checker->program, sequence->element);
-            } else if (sequence->tag == KEST_T_FLAGS) {
-                if (stmt->each->index.length > 0) {
-                    report(checker, stmt->each->index, "K0317",
-                           "a set of bits has no positions to walk by");
-                    kest_diags_suggest(checker->program->diags,
-                                       "the flag is what names the bit");
-                }
-                // What is walked is the flags that are set, each one a value
-                // of the set with that one bit in it, so nothing has to be
-                // asked about what came out.
-                element = sequence;
-            } else if (sequence->tag == KEST_T_TEXT) {
-                // Text is its bytes, so walking it gives them. There is no
-                // character type and this does not invent one.
-                element = builtin(checker, "u8");
-            }
-        }
-        uint32_t mark = checker->local_count;
-        checker->depth++;
-        if (stmt->each->index.length > 0) {
-            declare_local(checker, stmt->each->index, builtin(checker, "i32"));
-            if (checker->local_count > mark) {
-                checker->locals[checker->local_count - 1].is_loop_element =
-                    true;
-                checker->locals[checker->local_count - 1].is_loop_index = true;
-            }
-        }
-        uint32_t before_element = checker->local_count;
-        declare_local(checker, stmt->each->name, element);
-        if (checker->local_count > before_element) {
-            checker->locals[checker->local_count - 1].is_loop_element = true;
-        }
-        checker->loop_depth++;
-        check_block(checker, &stmt->each->body);
-        checker->loop_depth--;
-        checker->depth--;
-        stmt->each->index_written = stmt->each->index.length == 0 ||
-                                    before_element <= mark ||
-                                    checker->locals[mark].written;
-        drop_locals(checker, mark);
+    case KEST_STMT_FOR:
+        check_for(checker, stmt);
         break;
-    }
 
-    case KEST_STMT_RETURN: {
-        if (checker->in_a_block) {
-            report(checker, stmt->span, "K0367",
-                   "a block runs inside the function it is handed to, so "
-                   "`return` has nowhere to go");
-            suggest(checker, "a block that gives a value is written "
-                             "`|x| value`");
-            break;
-        }
-        KestType *want = checker->result;
-        if (stmt->result == NULL) {
-            if (want != NULL && want->tag != KEST_T_VOID) {
-                report(checker, stmt->span, "K0310",
-                       "this function returns `%s`, so `return` needs a value",
-                       type_name(checker, want));
-            }
-            break;
-        }
-        checker->may_try = stmt->result;
-        KestType *value = check_expr(checker, stmt->result, want);
-        if (want != NULL && want->tag == KEST_T_VOID) {
-            report(checker, stmt->result->span, "K0310",
-                   "this function returns nothing, so `return` takes no value");
-        } else if (!kest_type_equal(value, want)) {
-            expected_but(checker, stmt->result->span, want, value,
-                         "this return");
-        }
+    case KEST_STMT_RETURN:
+        check_return(checker, stmt);
         break;
-    }
 
     case KEST_STMT_BREAK:
     case KEST_STMT_CONTINUE:
@@ -7191,6 +7302,14 @@ static bool check_function(KestProgram *program, Checker *checker,
     // rewinds: a block inside it is dropped where it ends, and this is where
     // the outermost one does.
     drop_locals(checker, body);
+    // A parameter the body writes is not what it was called with all the way
+    // through, which is what the compiler asks before it takes one as known.
+    for (uint32_t p = 0;
+         p < decl->function.param_count && p < checker->local_count; p++) {
+        if (checker->locals[p].written_into) {
+            decl->function.params[p]->written = true;
+        }
+    }
 
     // Nothing is said about a result nobody could read. A signature already
     // refused is a signature this has no opinion about, and saying `can end

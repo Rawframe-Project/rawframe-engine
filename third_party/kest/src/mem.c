@@ -708,6 +708,10 @@ size_t kest_arena_used(const KestArena *arena) {
     return arena->handed + arena->also;
 }
 
+const size_t *kest_arena_handed_at(const KestArena *arena) {
+    return &arena->handed;
+}
+
 size_t kest_arena_askings(const KestArena *arena) {
     return arena->allocations;
 }

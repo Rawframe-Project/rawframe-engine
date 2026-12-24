@@ -22,8 +22,10 @@ add_library(rawframe_kest_vendor STATIC
     src/lower.c
     src/lsp.c
     src/mem.c
+    src/mode.c
     src/parser.c
     src/project.c
+    src/real.c
     src/types.c
     src/value.c
     src/verify.c

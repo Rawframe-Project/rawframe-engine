@@ -1,5 +1,7 @@
 #include "lexer.h"
 
+#include "real.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -290,8 +292,9 @@ uint32_t kest_escape_width(const KestSource *source, uint32_t at) {
 // Read where it stands rather than copied out: a copy had sixty-four bytes,
 // and a literal longer than that was read as nothing at all, so
 // `1.5000...` written out to seventy places was nought.
-double kest_literal_real(const KestSource *source, KestSpan span) {
-    return kest_real_read_within(kest_span_text(source, span), span.length);
+double kest_literal_real(const KestSource *source, KestSpan span, bool narrow) {
+    return kest_real_read_within(kest_span_text(source, span), span.length,
+                                 narrow);
 }
 
 // One name a kind, and the compiler counts them. `check-tables.sh` holds the

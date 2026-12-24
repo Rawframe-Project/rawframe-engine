@@ -54,6 +54,12 @@ struct KestLower {
     uint16_t writes_index;
     uint16_t left;
 
+    // The float sum whose left side is the local it is written back to, left
+    // there while the right side is worked out, and that local's slot, or no
+    // operation.
+    uint32_t sums_at;
+    uint16_t sums_in;
+
     bool out_of_memory;
     // What bodies carried into this one at their calls need of the frame: the
     // slots one of them takes, above the body's own, and how much deeper the
@@ -159,6 +165,7 @@ static bool one_operand_before(const Lower *lower, uint8_t op,
 static uint16_t load_before(const Lower *lower, uint16_t *slot) {
     uint32_t width = lower->last_op == KEST_OP_LOAD    ? 3
                      : lower->last_op == KEST_OP_LOADN ? 5
+                     : lower->last_op == KEST_OP_LOAD2 ? 5
                                                        : 0;
     if (width == 0 || lower->last_at < lower->pointed_at ||
         lower->last_at + width != lower->chunk->code_count) {
@@ -166,7 +173,15 @@ static uint16_t load_before(const Lower *lower, uint16_t *slot) {
     }
     const uint8_t *at = lower->chunk->code + lower->last_at;
     *slot = (uint16_t)(at[1] | ((uint16_t)at[2] << 8));
-    return (uint16_t)(width == 3 ? 1 : (at[3] | ((uint16_t)at[4] << 8)));
+    if (width == 3) {
+        return 1;
+    }
+    uint16_t second = (uint16_t)(at[3] | ((uint16_t)at[4] << 8));
+    if (lower->last_op == KEST_OP_LOADN) {
+        return second;
+    }
+    // Two that do not sit next to each other are no run.
+    return (uint32_t)*slot + 1 == second ? 2 : 0;
 }
 
 // Two loads of slots that sit next to each other are one load of both. A struct
@@ -193,6 +208,14 @@ static void emit_load(Lower *lower, uint16_t slot, uint16_t size,
         emit(lower, KEST_OP_LOAD2, origin);
         emit_u16(lower, first, origin);
         emit_u16(lower, slot, origin);
+        return;
+    }
+    // A run of two, a piece of text among them, is the same instruction: it
+    // names both and counts nothing.
+    if (size == 2) {
+        emit(lower, KEST_OP_LOAD2, origin);
+        emit_u16(lower, slot, origin);
+        emit_u16(lower, (uint16_t)(slot + 1), origin);
         return;
     }
     emit(lower, size == 1 ? KEST_OP_LOAD : KEST_OP_LOADN, origin);
@@ -273,12 +296,24 @@ static uint8_t arithmetic_before(const Lower *lower, uint16_t *kind) {
 static bool two_locals_before(const Lower *lower, uint16_t *first,
                               uint16_t *second);
 
+// Whether this is an element read out of a run by an index, both in locals:
+// `index.ll`, or what stands for it where the element is whole words.
+static bool reads_element(uint8_t op) {
+    switch (op) {
+    case KEST_OP_INDEX_LL:
+    case KEST_OP_INDEX_LL_W:
+    case KEST_OP_INDEX_LL_T:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // Whether the last thing written was `index.ll` of an element this many slots
 // wide, and what it read. The store after it takes it whole.
 static bool index_ll_before(const Lower *lower, uint16_t size, uint16_t *holds,
                             uint16_t *at, uint16_t *layout) {
-    if (lower->last_op != KEST_OP_INDEX_LL ||
-        lower->last_at < lower->pointed_at ||
+    if (!reads_element(lower->last_op) || lower->last_at < lower->pointed_at ||
         lower->last_at + 7 != lower->chunk->code_count) {
         return false;
     }
@@ -294,6 +329,14 @@ static bool index_ll_before(const Lower *lower, uint16_t size, uint16_t *holds,
     return true;
 }
 
+// `index.to.ll`, or what stands for it where the element is moved without
+// asking what it is.
+static uint8_t reads_into(const Lower *lower, uint16_t layout) {
+    return kest_moves_whole(&lower->module->layouts[layout])
+               ? KEST_OP_INDEX_TO_LL_W
+               : KEST_OP_INDEX_TO_LL;
+}
+
 static void emit_store(Lower *lower, uint16_t slot, uint16_t size,
                        KestSpan origin) {
     uint16_t layout = 0;
@@ -303,7 +346,7 @@ static void emit_store(Lower *lower, uint16_t slot, uint16_t size,
         index_ll_before(lower, size, &read_from, &read_at, &layout)) {
         KestSpan read = written_last(lower);
         take_back(lower);
-        emit(lower, KEST_OP_INDEX_TO_LL, read);
+        emit(lower, reads_into(lower, layout), read);
         emit_u16(lower, layout, read);
         emit_u16(lower, slot, read);
         emit_u16(lower, read_from, read);
@@ -322,7 +365,7 @@ static void emit_store(Lower *lower, uint16_t slot, uint16_t size,
         uint16_t at = 0;
         if (two_locals_before(lower, &holds, &at)) {
             take_back(lower);
-            emit(lower, KEST_OP_INDEX_TO_LL, read);
+            emit(lower, reads_into(lower, layout), read);
             emit_u16(lower, layout, read);
             emit_u16(lower, slot, read);
             emit_u16(lower, holds, read);
@@ -430,6 +473,19 @@ static void emit_store(Lower *lower, uint16_t slot, uint16_t size,
         emit(lower, KEST_OP_STORE_K, origin);
         emit_u16(lower, slot, origin);
         emit_u16(lower, constant, origin);
+        return;
+    }
+    uint16_t from = 0;
+    if (size == 1 && fusing() &&
+        one_operand_before(lower, KEST_OP_LOAD, &from)) {
+        // Nor is what is moved.
+        if (lower->chunk->fused_slots < 1) {
+            lower->chunk->fused_slots = 1;
+        }
+        take_back(lower);
+        emit(lower, KEST_OP_MOVE, origin);
+        emit_u16(lower, slot, origin);
+        emit_u16(lower, from, origin);
         return;
     }
     emit(lower, size == 1 ? KEST_OP_STORE : KEST_OP_STOREN, origin);
@@ -546,33 +602,38 @@ static uint8_t by_a_constant(uint8_t narrowed, bool of_a_local) {
 // index is.
 // `a || b` asks whether the first one is true, and `!x` asks the same question
 // of one thing, so both were written as `not` and then a jump that reads what
-// `not` wrote. The jump asks it directly.
+// `not` wrote. The jump asks it directly. Where a comparison has an opposite,
+// asking whether one is true is asking whether the other is false: that is
+// every one of whole numbers, and equal and not equal of floats. A float that
+// is not a number is neither less than another nor not less, so of the other
+// four `>` has a jump of its own, and the rest stay a comparison and a jump,
+// but for `<` of a local and a constant (`WEIGHED`).
 static uint8_t fused_with_jump(uint8_t compare, bool asking_true) {
     switch (compare) {
     case KEST_OP_LT_I:
-        return asking_true ? KEST_OP_JUMP_TRUE_LT_I : KEST_OP_JUMP_FALSE_LT_I;
+        return asking_true ? KEST_OP_JUMP_FALSE_GE_I : KEST_OP_JUMP_FALSE_LT_I;
     case KEST_OP_LE_I:
-        return asking_true ? KEST_OP_JUMP_TRUE_LE_I : KEST_OP_JUMP_FALSE_LE_I;
+        return asking_true ? KEST_OP_JUMP_FALSE_GT_I : KEST_OP_JUMP_FALSE_LE_I;
     case KEST_OP_GT_I:
-        return asking_true ? KEST_OP_JUMP_TRUE_GT_I : KEST_OP_JUMP_FALSE_GT_I;
+        return asking_true ? KEST_OP_JUMP_FALSE_LE_I : KEST_OP_JUMP_FALSE_GT_I;
     case KEST_OP_GE_I:
-        return asking_true ? KEST_OP_JUMP_TRUE_GE_I : KEST_OP_JUMP_FALSE_GE_I;
+        return asking_true ? KEST_OP_JUMP_FALSE_LT_I : KEST_OP_JUMP_FALSE_GE_I;
     case KEST_OP_EQ_I:
-        return asking_true ? KEST_OP_JUMP_TRUE_EQ_I : KEST_OP_JUMP_FALSE_EQ_I;
+        return asking_true ? KEST_OP_JUMP_FALSE_NE_I : KEST_OP_JUMP_FALSE_EQ_I;
     case KEST_OP_NE_I:
-        return asking_true ? KEST_OP_JUMP_TRUE_NE_I : KEST_OP_JUMP_FALSE_NE_I;
+        return asking_true ? KEST_OP_JUMP_FALSE_EQ_I : KEST_OP_JUMP_FALSE_NE_I;
     case KEST_OP_LT_F:
-        return asking_true ? KEST_OP_JUMP_TRUE_LT_F : KEST_OP_JUMP_FALSE_LT_F;
+        return asking_true ? KEST_OP_JUMP_TRUE : KEST_OP_JUMP_FALSE_LT_F;
     case KEST_OP_LE_F:
-        return asking_true ? KEST_OP_JUMP_TRUE_LE_F : KEST_OP_JUMP_FALSE_LE_F;
+        return asking_true ? KEST_OP_JUMP_TRUE : KEST_OP_JUMP_FALSE_LE_F;
     case KEST_OP_GT_F:
         return asking_true ? KEST_OP_JUMP_TRUE_GT_F : KEST_OP_JUMP_FALSE_GT_F;
     case KEST_OP_GE_F:
-        return asking_true ? KEST_OP_JUMP_TRUE_GE_F : KEST_OP_JUMP_FALSE_GE_F;
+        return asking_true ? KEST_OP_JUMP_TRUE : KEST_OP_JUMP_FALSE_GE_F;
     case KEST_OP_EQ_F:
-        return asking_true ? KEST_OP_JUMP_TRUE_EQ_F : KEST_OP_JUMP_FALSE_EQ_F;
+        return asking_true ? KEST_OP_JUMP_FALSE_NE_F : KEST_OP_JUMP_FALSE_EQ_F;
     case KEST_OP_NE_F:
-        return asking_true ? KEST_OP_JUMP_TRUE_NE_F : KEST_OP_JUMP_FALSE_NE_F;
+        return asking_true ? KEST_OP_JUMP_FALSE_EQ_F : KEST_OP_JUMP_FALSE_NE_F;
     default:
         return asking_true ? KEST_OP_JUMP_TRUE : KEST_OP_JUMP_FALSE;
     }
@@ -814,7 +875,8 @@ static uint8_t asks(Lower *lower, bool when_true) {
 // The jump a comparison was taken into, and the two it can become when what
 // is before it is a `load.k` or a `const` nothing points between: a local
 // weighed against a constant, or what is on the stack. One row a comparison;
-// a float one has the first and not the second, and has it both ways round.
+// a float one has the first and not the second. The last is a comparison of
+// floats a jump on true reads, which is not taken into the jump alone.
 static const struct {
     uint8_t jump;
     uint8_t local;
@@ -824,13 +886,13 @@ static const struct {
     uint8_t element;
 } WEIGHED[] = {
     {KEST_OP_JUMP_FALSE_LT_I, KEST_OP_JUMP_FALSE_LT_K, KEST_OP_JUMP_FALSE_LT_C,
-     KEST_OP_JUMP_FALSE_LT_E},
+     0},
     {KEST_OP_JUMP_FALSE_LE_I, KEST_OP_JUMP_FALSE_LE_K, KEST_OP_JUMP_FALSE_LE_C,
      KEST_OP_JUMP_FALSE_LE_E},
     {KEST_OP_JUMP_FALSE_GT_I, KEST_OP_JUMP_FALSE_GT_K, KEST_OP_JUMP_FALSE_GT_C,
      KEST_OP_JUMP_FALSE_GT_E},
     {KEST_OP_JUMP_FALSE_GE_I, KEST_OP_JUMP_FALSE_GE_K, KEST_OP_JUMP_FALSE_GE_C,
-     KEST_OP_JUMP_FALSE_GE_E},
+     0},
     {KEST_OP_JUMP_FALSE_EQ_I, KEST_OP_JUMP_FALSE_EQ_K, KEST_OP_JUMP_FALSE_EQ_C,
      KEST_OP_JUMP_FALSE_EQ_E},
     {KEST_OP_JUMP_FALSE_NE_I, KEST_OP_JUMP_FALSE_NE_K, KEST_OP_JUMP_FALSE_NE_C,
@@ -841,12 +903,7 @@ static const struct {
     {KEST_OP_JUMP_FALSE_GE_F, KEST_OP_JUMP_FALSE_GE_FK, 0, 0},
     {KEST_OP_JUMP_FALSE_EQ_F, KEST_OP_JUMP_FALSE_EQ_FK, 0, 0},
     {KEST_OP_JUMP_FALSE_NE_F, KEST_OP_JUMP_FALSE_NE_FK, 0, 0},
-    {KEST_OP_JUMP_TRUE_LT_F, KEST_OP_JUMP_TRUE_LT_FK, 0, 0},
-    {KEST_OP_JUMP_TRUE_LE_F, KEST_OP_JUMP_TRUE_LE_FK, 0, 0},
-    {KEST_OP_JUMP_TRUE_GT_F, KEST_OP_JUMP_TRUE_GT_FK, 0, 0},
-    {KEST_OP_JUMP_TRUE_GE_F, KEST_OP_JUMP_TRUE_GE_FK, 0, 0},
-    {KEST_OP_JUMP_TRUE_EQ_F, KEST_OP_JUMP_TRUE_EQ_FK, 0, 0},
-    {KEST_OP_JUMP_TRUE_NE_F, KEST_OP_JUMP_TRUE_NE_FK, 0, 0},
+    {KEST_OP_LT_F, KEST_OP_JUMP_TRUE_LT_FK, 0, 0},
 };
 
 static uint8_t weighed(uint8_t jump, bool against_local) {
@@ -871,8 +928,7 @@ static uint8_t weighed_element(uint8_t jump) {
 // an `index.ll` nothing points between: the run, the index and the layout.
 static bool element_before(const Lower *lower, uint16_t *holds, uint16_t *at,
                            uint16_t *layout) {
-    if (lower->last_op != KEST_OP_INDEX_LL ||
-        lower->last_at < lower->pointed_at ||
+    if (!reads_element(lower->last_op) || lower->last_at < lower->pointed_at ||
         lower->last_at + 7 != lower->chunk->code_count) {
         return false;
     }
@@ -954,7 +1010,17 @@ static const struct {
     {KEST_OP_ADD_F_TO, {A_SLOT}},
     {KEST_OP_ADD_F_LL, {A_SLOT, A_SLOT, A_SLOT}},
     {KEST_OP_SUB_F_LL, {A_SLOT, A_SLOT, A_SLOT}},
+    {KEST_OP_MUL_F_LL, {A_SLOT, A_SLOT}},
+    {KEST_OP_MOVE, {A_SLOT, A_SLOT}},
     {KEST_OP_SUB_F_TO, {A_SLOT}},
+    {KEST_OP_ADD_F_SELF, {A_SLOT}},
+    {KEST_OP_SUB_F_SELF, {A_SLOT}},
+    {KEST_OP_ADD_MUL_F_SELF, {A_SLOT}},
+    {KEST_OP_SUB_MUL_F_SELF, {A_SLOT}},
+    {KEST_OP_ADD_F32_SELF, {A_SLOT}},
+    {KEST_OP_SUB_F32_SELF, {A_SLOT}},
+    {KEST_OP_ADD_MUL_F32_SELF, {A_SLOT}},
+    {KEST_OP_SUB_MUL_F32_SELF, {A_SLOT}},
     {KEST_OP_ROTATE, {A_NUMBER}},
     {KEST_OP_POPN, {A_NUMBER}},
     {KEST_OP_POP, {NO_OPERAND}},
@@ -973,6 +1039,7 @@ static const struct {
     {KEST_OP_U2F, {NO_OPERAND}},
     {KEST_OP_F2I, {A_NUMBER}},
     {KEST_OP_TO_F32, {NO_OPERAND}},
+    {KEST_OP_I2F32, {A_NUMBER}},
     {KEST_OP_FLOAT_BITS, {A_NUMBER}},
     {KEST_OP_BITS_F32, {NO_OPERAND}},
     {KEST_OP_ADD_F, {NO_OPERAND}},
@@ -987,6 +1054,7 @@ static const struct {
     {KEST_OP_NEG_F32, {NO_OPERAND}},
     {KEST_OP_SIN_F, {NO_OPERAND}},
     {KEST_OP_COS_F, {NO_OPERAND}},
+    {KEST_OP_EXACT_F, {A_NUMBER}},
     {KEST_OP_LT_I, {NO_OPERAND}},
     {KEST_OP_LE_I, {NO_OPERAND}},
     {KEST_OP_GT_I, {NO_OPERAND}},
@@ -1014,24 +1082,13 @@ static const struct {
     {KEST_OP_JUMP_FALSE_GE_I, {A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_EQ_I, {A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_NE_I, {A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_LT_I, {A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_LE_I, {A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_GT_I, {A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_GE_I, {A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_EQ_I, {A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_NE_I, {A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_LT_F, {A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_LE_F, {A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_GT_F, {A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_GE_F, {A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_EQ_F, {A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_NE_F, {A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_LT_F, {A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_LE_F, {A_DISTANCE}},
     {KEST_OP_JUMP_TRUE_GT_F, {A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_GE_F, {A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_EQ_F, {A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_NE_F, {A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_LT_K, {A_SLOT, A_CONSTANT, A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_LE_K, {A_SLOT, A_CONSTANT, A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_GT_K, {A_SLOT, A_CONSTANT, A_DISTANCE}},
@@ -1053,11 +1110,12 @@ static const struct {
     {KEST_OP_JUMP_FALSE_EQ_FK, {A_SLOT, A_CONSTANT, A_DISTANCE}},
     {KEST_OP_JUMP_FALSE_NE_FK, {A_SLOT, A_CONSTANT, A_DISTANCE}},
     {KEST_OP_JUMP_TRUE_LT_FK, {A_SLOT, A_CONSTANT, A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_LE_FK, {A_SLOT, A_CONSTANT, A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_GT_FK, {A_SLOT, A_CONSTANT, A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_GE_FK, {A_SLOT, A_CONSTANT, A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_EQ_FK, {A_SLOT, A_CONSTANT, A_DISTANCE}},
-    {KEST_OP_JUMP_TRUE_NE_FK, {A_SLOT, A_CONSTANT, A_DISTANCE}},
+    {KEST_OP_EQ_T, {NO_OPERAND}},
+    {KEST_OP_NE_T, {NO_OPERAND}},
+    {KEST_OP_LT_T, {NO_OPERAND}},
+    {KEST_OP_LE_T, {NO_OPERAND}},
+    {KEST_OP_GT_T, {NO_OPERAND}},
+    {KEST_OP_GE_T, {NO_OPERAND}},
     // Carried as a jump to the end, which is the one thing about it that
     // changes.
     {KEST_OP_RETURN, {A_DISTANCE}},
@@ -1066,11 +1124,28 @@ static const struct {
 // Which of those can stop the program: every one that cuts a whole number
 // and asks whether it fit.
 static const uint8_t STOPS[] = {
-    KEST_OP_NARROW,          KEST_OP_ADD_I_NARROW,   KEST_OP_SUB_I_NARROW,
-    KEST_OP_MUL_I_NARROW,    KEST_OP_NEG_I_NARROW,   KEST_OP_ADD_I_NARROW_TO,
-    KEST_OP_SUB_I_NARROW_TO, KEST_OP_ADD_I_NARROW_C, KEST_OP_SUB_I_NARROW_C,
-    KEST_OP_MUL_I_NARROW_C,  KEST_OP_ADD_I_NARROW_K, KEST_OP_SUB_I_NARROW_K,
-    KEST_OP_MUL_I_NARROW_K,  KEST_OP_ADD_K_SELF,     KEST_OP_SUB_K_SELF,
+    KEST_OP_NARROW,
+    KEST_OP_ADD_I_NARROW,
+    KEST_OP_SUB_I_NARROW,
+    KEST_OP_MUL_I_NARROW,
+    KEST_OP_NEG_I_NARROW,
+    KEST_OP_ADD_I_NARROW_TO,
+    KEST_OP_SUB_I_NARROW_TO,
+    KEST_OP_ADD_I_NARROW_C,
+    KEST_OP_SUB_I_NARROW_C,
+    KEST_OP_MUL_I_NARROW_C,
+    KEST_OP_ADD_I_NARROW_K,
+    KEST_OP_SUB_I_NARROW_K,
+    KEST_OP_MUL_I_NARROW_K,
+    KEST_OP_ADD_K_SELF,
+    KEST_OP_SUB_K_SELF,
+    // The two pieces are read against the budget a run was given.
+    KEST_OP_EQ_T,
+    KEST_OP_NE_T,
+    KEST_OP_LT_T,
+    KEST_OP_LE_T,
+    KEST_OP_GT_T,
+    KEST_OP_GE_T,
 };
 
 static bool among(const uint8_t *ops, size_t count, uint8_t op) {
@@ -1098,21 +1173,39 @@ static const Operand *carried_operands(const Lower *lower, uint8_t op) {
 // or so rather than thirty.
 #define MOST_CARRIED 256
 
-uint8_t kest_lower_answers(const KestModule *module, uint32_t index) {
+KestAnswered kest_lower_answers(const KestModule *module, uint32_t index) {
+    static const struct {
+        const char *name;
+        KestAnswered answered;
+    } ANSWERED[] = {
+        {"std.math.sqrt#f64", {KEST_OP_EXACT_F, KEST_EXACT_ROOT, false}},
+        {"std.math.sqrt#f32", {KEST_OP_EXACT_F, KEST_EXACT_ROOT, true}},
+        {"std.math.floor#f64", {KEST_OP_EXACT_F, KEST_EXACT_FLOOR, false}},
+        {"std.math.floor#f32", {KEST_OP_EXACT_F, KEST_EXACT_FLOOR, true}},
+        {"std.math.ceil#f64", {KEST_OP_EXACT_F, KEST_EXACT_CEIL, false}},
+        {"std.math.ceil#f32", {KEST_OP_EXACT_F, KEST_EXACT_CEIL, true}},
+        {"std.fdlibm.sqrt#f64", {KEST_OP_EXACT_F, KEST_EXACT_ROOT, false}},
+        {"std.fdlibm.floor#f64", {KEST_OP_EXACT_F, KEST_EXACT_FLOOR, false}},
+        {"std.math.sin#f64", {KEST_OP_SIN_F, 0, false}},
+        {"std.math.cos#f64", {KEST_OP_COS_F, 0, false}},
+        {"std.fdlibm.sin#f64", {KEST_OP_SIN_F, 0, false}},
+        {"std.fdlibm.cos#f64", {KEST_OP_COS_F, 0, false}},
+    };
+    const KestAnswered called = {0, 0, false};
     if (!fusing() || module == NULL || module->carrying_off ||
         index >= module->count) {
-        return 0;
+        return called;
     }
     const char *name = module->functions[index]->name;
-    if (strcmp(name, "std.fdlibm.sin#f64") == 0 ||
-        strcmp(name, "std.math.sin#f64") == 0) {
-        return KEST_OP_SIN_F;
+    if (strncmp(name, "std.", 4) != 0) {
+        return called;
     }
-    if (strcmp(name, "std.fdlibm.cos#f64") == 0 ||
-        strcmp(name, "std.math.cos#f64") == 0) {
-        return KEST_OP_COS_F;
+    for (size_t i = 0; i < sizeof ANSWERED / sizeof ANSWERED[0]; i++) {
+        if (strcmp(name, ANSWERED[i].name) == 0) {
+            return ANSWERED[i].answered;
+        }
     }
-    return 0;
+    return called;
 }
 
 // Whether the function at `index` may be carried to a call of it from the
@@ -1205,6 +1298,35 @@ static uint16_t operand_at(const uint8_t *code, uint32_t at) {
     return (uint16_t)(code[at] | ((uint16_t)code[at + 1] << 8));
 }
 
+// Whether an instruction a body may be carried with writes a slot it names.
+static bool writes_a_slot(uint8_t op) {
+    switch (op) {
+    case KEST_OP_STORE:
+    case KEST_OP_STOREN:
+    case KEST_OP_STORE_K:
+    case KEST_OP_ADD_K_SELF:
+    case KEST_OP_SUB_K_SELF:
+    case KEST_OP_ADD_I_NARROW_TO:
+    case KEST_OP_SUB_I_NARROW_TO:
+    case KEST_OP_ADD_F_TO:
+    case KEST_OP_SUB_F_TO:
+    case KEST_OP_ADD_F_LL:
+    case KEST_OP_SUB_F_LL:
+    case KEST_OP_ADD_F_SELF:
+    case KEST_OP_SUB_F_SELF:
+    case KEST_OP_ADD_MUL_F_SELF:
+    case KEST_OP_SUB_MUL_F_SELF:
+    case KEST_OP_ADD_F32_SELF:
+    case KEST_OP_SUB_F32_SELF:
+    case KEST_OP_ADD_MUL_F32_SELF:
+    case KEST_OP_SUB_MUL_F32_SELF:
+    case KEST_OP_MOVE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // Whether a carried body writes any of its parameters. One that does not can
 // read them where the caller's locals are, which is what a call that pushed
 // them out of a local and a carry that stored them back into a slot was two
@@ -1213,15 +1335,11 @@ static bool writes_a_parameter(const Lower *lower, const KestChunk *callee) {
     for (uint32_t at = 0; at < callee->code_count;) {
         uint8_t op = callee->code[at];
         const Operand *operands = carried_operands(lower, op);
-        bool writes = op == KEST_OP_STORE || op == KEST_OP_STOREN ||
-                      op == KEST_OP_STORE_K || op == KEST_OP_ADD_K_SELF ||
-                      op == KEST_OP_SUB_K_SELF ||
-                      op == KEST_OP_ADD_I_NARROW_TO ||
-                      op == KEST_OP_SUB_I_NARROW_TO || op == KEST_OP_ADD_F_TO ||
-                      op == KEST_OP_SUB_F_TO || op == KEST_OP_ADD_F_LL ||
-                      op == KEST_OP_SUB_F_LL;
+        bool writes = writes_a_slot(op);
+        // Of a move's two slots the first is the one written.
+        int most = op == KEST_OP_MOVE ? 1 : 3;
         uint32_t read = at + 1;
-        for (int o = 0; writes && o < 3 && operands[o] != NO_OPERAND; o++) {
+        for (int o = 0; writes && o < most && operands[o] != NO_OPERAND; o++) {
             if (operands[o] == A_SLOT &&
                 operand_at(callee->code, read) < callee->param_slots) {
                 return true;
@@ -1346,6 +1464,55 @@ static void keep_stopping(Lower *lower, uint32_t from, uint16_t index,
     kept->callee = index;
 }
 
+// How far into a carried body the loads go that put every argument on the
+// stack in the order the caller pushed them, where nothing after them reads or
+// writes a parameter: nought for a body that starts any other way. The caller
+// left the arguments there, so storing them for the body to load again was two
+// copies of each, and `a < b` over two pieces of text spent more on those than
+// on the reading.
+static uint32_t arguments_as_pushed(const Lower *lower, const KestChunk *callee,
+                                    uint16_t argument_slots) {
+    if (argument_slots == 0 || argument_slots != callee->param_slots) {
+        return 0;
+    }
+    uint32_t at = 0;
+    uint16_t loaded = 0;
+    while (loaded < argument_slots && at < callee->code_count) {
+        uint8_t op = callee->code[at];
+        if (op != KEST_OP_LOAD && op != KEST_OP_LOAD2 && op != KEST_OP_LOADN) {
+            return 0;
+        }
+        uint16_t slot = operand_at(callee->code, at + 1);
+        uint16_t many = op == KEST_OP_LOAD ? 1
+                        : op == KEST_OP_LOAD2
+                            ? 2
+                            : operand_at(callee->code, at + 3);
+        if (slot != loaded || many > argument_slots - loaded ||
+            (op == KEST_OP_LOAD2 &&
+             operand_at(callee->code, at + 3) != loaded + 1)) {
+            return 0;
+        }
+        loaded = (uint16_t)(loaded + many);
+        at += kest_op_wide(op);
+    }
+    if (loaded != argument_slots) {
+        return 0;
+    }
+    for (uint32_t rest = at; rest < callee->code_count;) {
+        const Operand *operands = carried_operands(lower, callee->code[rest]);
+        uint32_t read = rest + 1;
+        for (int o = 0; o < 3 && operands[o] != NO_OPERAND; o++) {
+            if (operands[o] == A_SLOT &&
+                operand_at(callee->code, read) < argument_slots) {
+                return 0;
+            }
+            read += 2;
+        }
+        rest += kest_op_wide(callee->code[rest]);
+    }
+    return at;
+}
+
 // The function at `index`, written where it is called. The arguments are on
 // the stack where the call would have handed them over, so they are stored
 // into the slots the body calls its parameters, and the body runs above the
@@ -1374,7 +1541,8 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
     into->carried[into->carried_count++] = index;
     uint16_t from[MOST_ALIASED];
     uint16_t aliased = 0;
-    if (argument_slots == callee->param_slots &&
+    uint32_t begins = arguments_as_pushed(lower, callee, argument_slots);
+    if (begins == 0 && argument_slots == callee->param_slots &&
         !writes_a_parameter(lower, callee)) {
         aliased = loaded_just_now(lower, argument_slots, from);
         if (aliased > 0 &&
@@ -1390,7 +1558,7 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
     if (aliased > 0) {
         take_back(lower);
     }
-    if (stored > 0) {
+    if (stored > 0 && begins == 0) {
         emit_store(lower, base, stored, span);
     }
     uint32_t first = 0;
@@ -1446,7 +1614,7 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
         before = at;
     }
     uint32_t written = 0;
-    for (uint32_t at = 0; at < end;) {
+    for (uint32_t at = begins; at < end;) {
         uint32_t wide = kest_op_wide(callee->code[at]);
         moved_to[at] = (uint16_t)written;
         written += callee->code[at] == KEST_OP_CONST && at + wide < end &&
@@ -1459,8 +1627,11 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
     uint32_t began = lower->chunk->code_count;
     bool stopping = false;
     uint32_t which = 0;
+    for (uint32_t at = 0; at < begins; at += kest_op_wide(callee->code[at])) {
+        which++;
+    }
     uint32_t made = 0;
-    for (uint32_t at = 0; at < end; which++) {
+    for (uint32_t at = begins; at < end; which++) {
         uint8_t op = callee->code[at];
         uint32_t wide = kest_op_wide(op);
         KestSpan where = {which < callee->origin_count ? callee->origins[which]
@@ -1617,7 +1788,11 @@ static bool row_read_before(Lower *lower, uint16_t at, uint16_t layout,
     if (lower->chunk->fused_slots < 2) {
         lower->chunk->fused_slots = 2;
     }
-    emit(lower, KEST_OP_INDEX_LLL, origin);
+    emit(lower,
+         kest_word_or_i32(&lower->module->layouts[layout])
+             ? KEST_OP_INDEX_LLL
+             : KEST_OP_INDEX_LLL_S,
+         origin);
     emit_u16(lower, holds, origin);
     emit_u16(lower, row_at, origin);
     emit_u16(lower, at, origin);
@@ -1679,7 +1854,13 @@ static void read_place(Lower *lower, const KestIrOp *op) {
                     lower->chunk->fused_slots = 2;
                 }
                 take_back(lower);
-                emit(lower, KEST_OP_INDEX_LL, op->span);
+                const KestLaid *element =
+                    &lower->module->layouts[place->layout];
+                emit(lower,
+                     kest_word_or_i32(element)        ? KEST_OP_INDEX_LL_W
+                     : kest_words_whole(element) == 2 ? KEST_OP_INDEX_LL_T
+                                                      : KEST_OP_INDEX_LL,
+                     op->span);
                 emit_u16(lower, holds, op->span);
                 emit_u16(lower, at, op->span);
                 emit_u16(lower, place->layout, op->span);
@@ -1729,6 +1910,16 @@ static bool writes_here(const Lower *lower, const KestIrOp *op) {
     return (size_t)(op - lower->body->ops) == lower->writes_at;
 }
 
+// Whether a write of this place writes all of an element of an array, and the
+// element is moved without asking what it is.
+static bool writes_whole(const Lower *lower, const KestIrPlace *place) {
+    const KestType *run = lower->body->values[place->base].type;
+    const KestLaid *layout = &lower->module->layouts[place->layout];
+    return place->offset == 0 && run != NULL && run->tag == KEST_T_ARRAY &&
+           run->element != NULL && run->element->byte_size == layout->size &&
+           kest_moves_whole(layout);
+}
+
 static void write_place(Lower *lower, const KestIrOp *op) {
     const KestIrPlace *place = &lower->body->places[op->place];
     switch (place->kind) {
@@ -1770,8 +1961,12 @@ static void write_place(Lower *lower, const KestIrOp *op) {
                 if (!left) {
                     take_back(lower);
                 }
-                emit(lower, KEST_OP_ELEM_FROM_LL, op->span);
-                emit_u16(lower, place->offset, op->span);
+                if (writes_whole(lower, place)) {
+                    emit(lower, KEST_OP_ELEM_FROM_LL_W, op->span);
+                } else {
+                    emit(lower, KEST_OP_ELEM_FROM_LL, op->span);
+                    emit_u16(lower, place->offset, op->span);
+                }
                 emit_u16(lower, place->layout, op->span);
                 emit_u16(lower, from, op->span);
                 emit_u16(lower, holds, op->span);
@@ -1791,8 +1986,12 @@ static void write_place(Lower *lower, const KestIrOp *op) {
             return;
         }
         if (writes_here(lower, op)) {
-            emit(lower, KEST_OP_STORE_ELEM_LL, op->span);
-            emit_u16(lower, place->offset, op->span);
+            if (writes_whole(lower, place)) {
+                emit(lower, KEST_OP_STORE_ELEM_LL_W, op->span);
+            } else {
+                emit(lower, KEST_OP_STORE_ELEM_LL, op->span);
+                emit_u16(lower, place->offset, op->span);
+            }
             emit_u16(lower, place->layout, op->span);
             emit_u16(lower, lower->writes_run, op->span);
             emit_u16(lower, lower->writes_index, op->span);
@@ -1883,6 +2082,7 @@ static bool only_works_out(const KestIrBody *body, const KestIrOp *op) {
     case KEST_IR_NARROW:
     case KEST_IR_TO_FLOAT:
     case KEST_IR_TO_WHOLE:
+    case KEST_IR_TO_F32:
     case KEST_IR_BITS:
     case KEST_IR_LT:
     case KEST_IR_LE:
@@ -1955,6 +2155,82 @@ static bool place_left_in_locals(Lower *lower, uint32_t at) {
         }
     }
     return false;
+}
+
+// Whether the operation at `at` reads a float local that a sum further on adds
+// to and writes back, `sum = sum + e`, with nothing in `e` that could change it
+// or be arrived at from elsewhere. The sum then changes the local where it is.
+// A call is one more thing that cannot: a body writes no slots but its own.
+static bool sum_left_in_local(Lower *lower, uint32_t at) {
+    const KestIrBody *body = lower->body;
+    const KestIrOp *read = &body->ops[at];
+    if (!fusing() || read->kind != KEST_IR_LOAD ||
+        lower->sums_at != UINT32_MAX || read->type == NULL ||
+        read->type->tag != KEST_T_FLOAT) {
+        return false;
+    }
+    const KestIrPlace *from = &body->places[read->place];
+    if (from->kind != KEST_IR_PLACE_SLOT || from->slots != 1) {
+        return false;
+    }
+    for (uint32_t i = at + 1; i + 1 < body->op_count && i < at + MOST_VALUED;
+         i++) {
+        const KestIrOp *op = &body->ops[i];
+        if (lower->landed_on[i]) {
+            return false;
+        }
+        if ((op->kind == KEST_IR_ADD || op->kind == KEST_IR_SUB) &&
+            body->args[op->first_arg] == read->dest) {
+            const KestIrOp *put = &body->ops[i + 1];
+            const KestIrPlace *into = &body->places[put->place];
+            // Two locals are read where they are by an instruction of their
+            // own.
+            const KestIrOp *right = &body->ops[at + 1];
+            bool local = i == at + 2 && right->kind == KEST_IR_LOAD &&
+                         body->places[right->place].kind == KEST_IR_PLACE_SLOT;
+            if (local || put->kind != KEST_IR_PUT || lower->landed_on[i + 1] ||
+                into->kind != KEST_IR_PLACE_SLOT || into->slots != 1 ||
+                into->slot != from->slot) {
+                return false;
+            }
+            lower->sums_at = i;
+            lower->sums_in = from->slot;
+            if (lower->left < 1) {
+                lower->left = 1;
+            }
+            return true;
+        }
+        if (op->kind != KEST_IR_CALL && !only_works_out(body, op)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+// The sum itself, and the store after it, with the product it adds where that
+// is what was written last.
+static void sum_in_place(Lower *lower, const KestIrOp *op) {
+    static const struct {
+        uint8_t alone;
+        uint8_t product;
+    } SUMS[2][2] = {
+        {{KEST_OP_ADD_F_SELF, KEST_OP_ADD_MUL_F_SELF},
+         {KEST_OP_SUB_F_SELF, KEST_OP_SUB_MUL_F_SELF}},
+        {{KEST_OP_ADD_F32_SELF, KEST_OP_ADD_MUL_F32_SELF},
+         {KEST_OP_SUB_F32_SELF, KEST_OP_SUB_MUL_F32_SELF}},
+    };
+    bool narrow = kest_is_narrow(op->type);
+    bool takes = op->kind == KEST_IR_SUB;
+    uint8_t does = SUMS[narrow][takes].alone;
+    if (lower->last_op == (narrow ? KEST_OP_MUL_F32 : KEST_OP_MUL_F) &&
+        lower->last_at >= lower->pointed_at &&
+        lower->last_at + 1 == lower->chunk->code_count) {
+        take_back(lower);
+        does = SUMS[narrow][takes].product;
+    }
+    emit(lower, does, op->span);
+    emit_u16(lower, lower->sums_in, op->span);
+    lower->sums_at = UINT32_MAX;
 }
 
 static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
@@ -2065,6 +2341,20 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
             fault(lower, span, "this is arithmetic with no instruction");
             return;
         }
+        uint16_t first = 0;
+        uint16_t second = 0;
+        if (fusing() && does == KEST_OP_MUL_F &&
+            two_locals_before(lower, &first, &second)) {
+            // One of the two is never on the stack now.
+            if (lower->chunk->fused_slots < 1) {
+                lower->chunk->fused_slots = 1;
+            }
+            take_back(lower);
+            emit(lower, KEST_OP_MUL_F_LL, span);
+            emit_u16(lower, first, span);
+            emit_u16(lower, second, span);
+            return;
+        }
         // A division by a constant, of a local or of what is on the stack.
         // What it refuses it still refuses: the machine asks of the constant
         // what it asked of the operand.
@@ -2145,6 +2435,11 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
         emit_u16(lower, op->imm[0], span);
         return;
     case KEST_IR_TO_F32:
+        if (op->type->tag == KEST_T_INT) {
+            emit(lower, KEST_OP_I2F32, span);
+            emit_u16(lower, kest_scalar_of(op->type), span);
+            return;
+        }
         emit(lower, KEST_OP_TO_F32, span);
         return;
     case KEST_IR_BITS:
@@ -2346,9 +2641,16 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
         reaches_back(lower, op->target, 2, span);
         return;
 
-    case KEST_IR_CALL:
-        if (kest_lower_answers(lower->module, op->imm[0]) != 0) {
-            emit(lower, kest_lower_answers(lower->module, op->imm[0]), span);
+    case KEST_IR_CALL: {
+        KestAnswered answers = kest_lower_answers(lower->module, op->imm[0]);
+        if (answers.op != 0) {
+            emit(lower, answers.op, span);
+            if (answers.op == KEST_OP_EXACT_F) {
+                emit_u16(lower, answers.which, span);
+            }
+            if (answers.narrows) {
+                emit(lower, KEST_OP_TO_F32, span);
+            }
             return;
         }
         if (may_carry(lower, op->imm[0])) {
@@ -2363,6 +2665,7 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
         emit_u16(lower, op->imm[0], span);
         emit_u16(lower, op->imm[1], span);
         return;
+    }
     // With the type it is called as, which is what the machine holds the
     // function it finds to.
     case KEST_IR_CALL_VALUE: {
@@ -2406,7 +2709,23 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
         return;
     case KEST_IR_ASK: {
         uint8_t jump = asks(lower, op->imm[1] != 0);
-        uint8_t against = fusing() ? weighed(jump, true) : 0;
+        // A float comparison the jump asks to be true, taken back for what it
+        // compares to be looked at, and written again where that is not a
+        // local and a constant.
+        uint8_t compares_first = 0;
+        KestSpan compared = span;
+        if (fusing() && jump == KEST_OP_JUMP_TRUE &&
+            weighed(lower->last_op, true) != 0 &&
+            lower->last_at + 1 == lower->chunk->code_count &&
+            lower->last_at >= lower->pointed_at) {
+            compares_first = lower->last_op;
+            compared = written_last(lower);
+            take_back(lower);
+        }
+        uint8_t against =
+            !fusing()
+                ? 0
+                : weighed(compares_first != 0 ? compares_first : jump, true);
         uint16_t slot = 0;
         uint16_t which = 0;
         // Two locals: every `while i < n`, and every `<=`.
@@ -2465,6 +2784,9 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
                 emit_u16(lower, which, span);
             }
         } else {
+            if (compares_first != 0) {
+                emit(lower, compares_first, compared);
+            }
             emit(lower, jump, span);
         }
         waits_for(lower, op->target, span);
@@ -2531,6 +2853,7 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
     lower->pointed_at = 0;
     lower->writes_at = UINT32_MAX;
     lower->left = 0;
+    lower->sums_at = UINT32_MAX;
     lower->carried_slots = 0;
     lower->carried_stack = 0;
     lower->carried_slack = 0;
@@ -2580,6 +2903,15 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
             lower->pointed_at = chunk->code_count;
         }
         if (place_left_in_locals(lower, i)) {
+            i++;
+            lower->at[i] = chunk->code_count;
+            continue;
+        }
+        if (sum_left_in_local(lower, i)) {
+            continue;
+        }
+        if (i == lower->sums_at) {
+            sum_in_place(lower, &body->ops[i]);
             i++;
             lower->at[i] = chunk->code_count;
             continue;

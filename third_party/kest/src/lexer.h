@@ -148,10 +148,9 @@ const char *kest_literal_text(KestArena *arena, const KestSource *source,
 // 1605 written into it.
 uint32_t kest_escape_width(const KestSource *source, uint32_t at);
 
-// What a number literal is worth, as a double. An `f32` is narrowed by
-// whatever wanted it, because the narrowing is about the type and not about
-// the spelling.
-double kest_literal_real(const KestSource *source, KestSpan span);
+// What a number literal is worth: the nearest `f64`, or where `narrow` the
+// nearest `f32`, which is not always the one nearest to that.
+double kest_literal_real(const KestSource *source, KestSpan span, bool narrow);
 
 // The value an integer literal spells. Sets `overflow` when it does not fit
 // in sixty-four bits, which is the widest anything here can be.

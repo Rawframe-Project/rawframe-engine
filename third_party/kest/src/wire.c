@@ -1,5 +1,7 @@
 #include "wire.h"
 
+#include "real.h"
+
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -344,15 +346,15 @@ static KestJson *read_any(Reading *reading) {
     if (spelt(reading, "null")) {
         return made(reading, KEST_JSON_NOTHING);
     }
-    // A number as JSON writes one and nothing else `strtod` reads: `inf`,
+    // A number as JSON writes one and nothing else C reads as one: `inf`,
     // `NaN`, `0x10` and `+1` were numbers, and so was `1e400`, as infinity.
     // A reply writes an id back as the number it was, and infinity written
     // back is not JSON, so the client never had its answer.
     const char *stop = number_end(reading->at, reading->end);
-    double value =
-        stop == NULL
-            ? 0.0
-            : kest_real_read_within(reading->at, (size_t)(stop - reading->at));
+    double value = stop == NULL
+                       ? 0.0
+                       : kest_real_read_within(
+                             reading->at, (size_t)(stop - reading->at), false);
     if (stop == NULL || !isfinite(value)) {
         reading->broke = true;
         return NULL;

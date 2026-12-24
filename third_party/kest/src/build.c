@@ -1,5 +1,6 @@
 #include "build.h"
 
+#include "mode.h"
 #include "verify.h"
 
 #include <stdio.h>
@@ -8,10 +9,10 @@
 
 // Reading nothing but the files it is handed, when it is handed any: every
 // path a read asks for is one of those or is not there.
-static KestBuild *opened(const char *library, char **paths, int count,
-                         const KestFile *handed, uint32_t handed_count,
-                         const KestFile *over, uint32_t over_count, size_t room,
-                         uint64_t work) {
+static KEST_IN_ONE_MODE KestBuild *
+open_it(const char *library, char **paths, int count, const KestFile *handed,
+        uint32_t handed_count, const KestFile *over, uint32_t over_count,
+        size_t room, uint64_t work) {
     // A build begins with nobody refused, because its arena is new: what was
     // refused before this one, or beside it on another thread, is another
     // build's, and a host that compiles twice should not have the first one's
@@ -51,6 +52,18 @@ static KestBuild *opened(const char *library, char **paths, int count,
     // Read while the build opens and not after: the texts are the caller's.
     build->units.over = NULL;
     build->units.over_count = 0;
+    return build;
+}
+
+// A number written in a file is read in the profile's mode (see mode.h).
+static KestBuild *opened(const char *library, char **paths, int count,
+                         const KestFile *handed, uint32_t handed_count,
+                         const KestFile *over, uint32_t over_count, size_t room,
+                         uint64_t work) {
+    uint32_t host = kest_mode_enter();
+    KestBuild *build = open_it(library, paths, count, handed, handed_count,
+                               over, over_count, room, work);
+    kest_mode_leave(host);
     return build;
 }
 
@@ -100,7 +113,7 @@ void kest_build_calls_as_written(KestBuild *build) {
     }
 }
 
-bool kest_build_check(KestBuild *build) {
+static KEST_IN_ONE_MODE bool check_it(KestBuild *build) {
     if (build->diags.error_count > 0 || build->units.count == 0) {
         return false;
     }
@@ -129,6 +142,19 @@ bool kest_build_check(KestBuild *build) {
     build->spent.promises +=
         kest_ir_ticked(build->now, build->now_context) - at;
     return build->diags.error_count == 0;
+}
+
+// One stage of a build, in the profile's mode (see mode.h): a constant is
+// worked out where the bodies are checked and where they are compiled.
+static bool in_one_mode(bool (*stage)(KestBuild *), KestBuild *build) {
+    uint32_t host = kest_mode_enter();
+    bool went = stage(build);
+    kest_mode_leave(host);
+    return went;
+}
+
+bool kest_build_check(KestBuild *build) {
+    return in_one_mode(check_it, build);
 }
 
 // What the optimizer found in one body, for whoever is writing a pass. It
@@ -167,7 +193,7 @@ static void say_what_the_optimizer_found(const KestIrBody *body,
             found->materialized, found->proved, found->checks);
 }
 
-bool kest_build_emit(KestBuild *build) {
+static KEST_IN_ONE_MODE bool emit_it(KestBuild *build) {
     if (build->compiled) {
         return true;
     }
@@ -316,6 +342,10 @@ bool kest_build_emit(KestBuild *build) {
         build->units.trees = NULL;
     }
     return build->compiled;
+}
+
+bool kest_build_emit(KestBuild *build) {
+    return in_one_mode(emit_it, build);
 }
 
 // The options a host hands over, and the structs a host and the library

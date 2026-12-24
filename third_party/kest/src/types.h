@@ -187,6 +187,9 @@ struct KestType {
     // Set while the size is being worked out, so a struct that contains
     // itself is caught rather than followed forever.
     bool sizing;
+    // How many values it is one inside another, itself among them, set with
+    // its size: nought until then, and for what is one word.
+    uint8_t deep;
     // Whether anything in the program wrote its name: a field, a parameter,
     // a binding, a value built out of it. A type nothing names is compiled,
     // laid out, and never reachable -- see the warning `check` gives for it.
@@ -267,6 +270,8 @@ typedef struct {
     // first that is refused are over it for what is left, which says nothing
     // about them.
     bool spread;
+    // And on how deep values stand one inside another.
+    bool deep;
 } KestCeilings;
 
 // A set of names in scope, as the one it was made from and the name that was
@@ -358,7 +363,8 @@ typedef struct {
     // While a walk written out once a turn is being compiled, what a name the
     // body declared is worth: true for a name the body has, with the value
     // where it holds one and NULL where it does not. NULL otherwise, and then
-    // every name the folder reads is a constant's.
+    // no name of a body is worth anything. Asked only of those the checker says
+    // are a body's: what a constant is made of are other constants.
     bool (*held_name)(void *context, const char *name, uint32_t length,
                       const KestValue **value, uint32_t *slots);
     void *held_context;
@@ -534,7 +540,9 @@ typedef struct {
     // of shapes are having theirs filled in; and the types made meanwhile,
     // which have no size until neither is going on.
     bool reading;
-    uint32_t filling;
+    bool filling;
+    // How many types are being given a size, each for the one before it.
+    uint32_t sizing;
     KestType **unsettled;
     uint32_t unsettled_count;
     uint32_t unsettled_capacity;
@@ -703,8 +711,9 @@ KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
 
 // How deep `type` is: one, and one more than the deepest type it is made of --
 // what it holds, what it takes and gives, and what it is a copy over -- and
-// never more than one past `KEST_MOST_TYPE_DEPTH`. A struct's fields are not
-// what it is made of here, because a field may name the struct again.
+// never more than one past `KEST_MOST_TYPES`. A struct's fields are not what it
+// is made of here, because a field may name the struct again. What holds
+// another is given its depth as it is made, so nothing walks far for it.
 uint32_t kest_type_depth(KestType *type);
 
 // How many types `type` is written with: one, and every mention of each type
@@ -769,13 +778,17 @@ void kest_say_unsaid(KestProgram *program, KestType *type);
 // holds.
 void kest_types_hold_together(const KestProgram *program);
 
-KestType *kest_array_of(KestProgram *program, KestType *element);
+// Something that holds another. One made of more than `KEST_MOST_TYPES`, or too
+// big for a value, is refused at `where` and is a type that is wrong.
+KestType *kest_array_of(KestProgram *program, KestType *element,
+                        const KestSource *where, KestSpan span);
 // What has no type because something was wrong with it. It is one word, so what
 // holds one has a size like any other.
 KestType *kest_error_type(KestProgram *program);
 KestType *kest_optional_of(KestProgram *program, KestType *element,
                            const KestSource *where, KestSpan span);
-KestType *kest_ref_of(KestProgram *program, KestType *element);
+KestType *kest_ref_of(KestProgram *program, KestType *element,
+                      const KestSource *where, KestSpan span);
 // That many of something, laid out where it stands rather than behind a
 // handle. Copying one copies all of it. One bigger than a value may be is
 // refused with K0327 at `where`, and is a type that is wrong.
@@ -819,6 +832,9 @@ bool kest_takes_a_block(const KestType *function);
 // And whether it is a whole number with no sign, which decides which way a
 // comparison, a shift and a widening go. Two bodies for that as well.
 bool kest_is_unsigned(const KestType *type);
+
+// Whether it is a number, whole or not: what arithmetic is done on.
+bool kest_is_numeric(const KestType *type);
 
 // Whether it is a float at all, which is what says arithmetic on it is the
 // machine's floating instruction rather than its whole-number one.
@@ -1102,6 +1118,24 @@ static inline KEST_NARROW_INLINE bool kest_arith_fits(uint16_t scalar,
 
 int64_t kest_real_to_int(uint16_t scalar, double value);
 
+// Where one piece of text stands to another: below nought, nought, or above,
+// the way the bytes stand, which is an order that is the same everywhere
+// rather than one that depends on where the program is run. How far it
+// had to read comes back in `read`, because what comparing costs is how far it
+// got and the machine charges for that -- two long pieces that differ in the
+// first byte are cheap and two that are the same are not. A generated file
+// passes nothing for `read`: it has no budget to charge.
+int64_t kest_text_order(const char *left, int64_t left_length,
+                        const char *right, int64_t right_length, int64_t *read);
+
+// The `f32` nearest to a whole number. A `double` holds every one of thirty-two
+// bits, and one of sixty-four would be rounded into it and again out of it,
+// which next to half way between two is another `f32`.
+static inline double kest_whole_to_f32(uint16_t scalar, int64_t value) {
+    return scalar == KEST_L_U64 ? (double)(float)(uint64_t)value
+                                : (double)(float)value;
+}
+
 // Where `kest_real_to_int` stops for a width: a number strictly between the
 // two is converted as C converts it, which is that function's middle case, and
 // the other backend writes that case where it is used. False for a `u64`,
@@ -1146,6 +1180,8 @@ typedef struct {
     const KestType **met;
     size_t count;
     size_t room;
+    // How many of them have what they hold folded.
+    size_t folded;
 } KestTypeWalk;
 
 // Everything a type is made of folded into `*mark`: the whole graph reachable

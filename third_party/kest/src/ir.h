@@ -101,10 +101,10 @@ typedef struct {
     uint16_t guard_scale;
     uint16_t guard_plus;
     // ELEM, in bounds or guarded: nothing in the walk calls, allocates or
-    // moves what a handle points at, so where the array's elements are and
-    // how far apart they sit are read once where the walk begins. An element
-    // proved in bounds says its count in `guard_counter` for this, and the
-    // operation the walk goes back to in `guard_from`.
+    // moves what a handle points at, so where the array's elements are is read
+    // once where the walk begins. An element proved in bounds says its count in
+    // `guard_counter` for this, and the operation the walk goes back to in
+    // `guard_from`.
     bool still;
     uint32_t guard_from;
     KestSpan span;
@@ -176,6 +176,8 @@ typedef enum {
     // named, so none of them happens on its own.
     KEST_IR_TO_FLOAT,
     KEST_IR_TO_WHOLE,
+    // From an `f64`, or from a whole number of sixty-four bits, which an
+    // `f64` between them would round twice. Which is the type's to say.
     KEST_IR_TO_F32,
     // A float as the bits it is made of, or the other way: `imm[0]` is
     // nought for the bits and one for the float. Typed by the float.

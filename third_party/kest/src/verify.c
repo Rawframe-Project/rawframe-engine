@@ -83,6 +83,19 @@ static const char *names_only_what_is_there(const KestModule *module,
          at += kest_op_wide(chunk->code[at])) {
         starts[at / 8] = (uint8_t)(starts[at / 8] | (1u << (at % 8)));
     }
+    // A call through a value costs the worst of the functions marked as one,
+    // so one that is made a value of and not marked costs more than was said.
+    for (uint32_t c = 0; c < chunk->constant_count; c++) {
+        uint64_t which = (uint64_t)chunk->constants[c].integer;
+        if (chunk->constant_classes[c] == KEST_CONST_FN &&
+            (which >= module->count || !module->functions[which]->as_value)) {
+            snprintf(said, room,
+                     "constant %u makes a value of function %llu, which is "
+                     "not marked as one",
+                     c, (unsigned long long)which);
+            return "K0408";
+        }
+    }
     for (uint32_t at = 0; at < chunk->code_count;) {
         uint8_t op = chunk->code[at];
         uint32_t wide = kest_op_wide(op);
@@ -195,7 +208,8 @@ static const char *names_only_what_is_there(const KestModule *module,
         // asks this only in the build that checks itself.
         uint32_t into = UINT32_MAX;
         uint32_t width = 0;
-        if (op == KEST_OP_INDEX_TO || op == KEST_OP_INDEX_TO_LL) {
+        if (op == KEST_OP_INDEX_TO || op == KEST_OP_INDEX_TO_LL ||
+            op == KEST_OP_INDEX_TO_LL_W || op == KEST_OP_ELEM_FROM_LL_W) {
             into = kest_chunk_u16(chunk, at + 3);
             width = module->layouts[kest_chunk_u16(chunk, at + 1)].slots;
         } else if (op == KEST_OP_ELEM_FROM || op == KEST_OP_ELEM_FROM_LL) {
@@ -1970,6 +1984,26 @@ static const char *called_as_promised(Kinds *w, uint32_t of) {
     return "K0405";
 }
 
+// An element read by an instruction that knows what it is, and is not that.
+static const char *misread(Kinds *w) {
+    snprintf(w->said, w->room,
+             "`%s` at %u reads an element that is not one it can", w->name,
+             w->at);
+    return "K0411";
+}
+
+// An element written whole by an instruction that goes by how far apart the
+// elements stand: a value moved without asking what it is, and as wide as an
+// element rather than a field of one.
+static const char *whole_of(Kinds *w, Kind array, uint32_t which) {
+    const KestLaid *layout = &w->module->layouts[which];
+    uint32_t of = LAID_OF(array);
+    return kest_moves_whole(layout) &&
+                   (of == 0 || w->module->layouts[of - 1].size == layout->size)
+               ? NULL
+               : misread(w);
+}
+
 // What one instruction does to what every slot holds, read off the machine's
 // handler for it the way `kest_op_stack` reads what it does to the depth.
 // Answers the refusal's code, with what was wrong in `said`, or NULL.
@@ -2019,14 +2053,10 @@ static const char *kinds_step(Kinds *w) {
             (wrong = needs_slot(w, u[1], NEEDS_ANYTHING)) != NULL) {
             return wrong;
         }
-        // Two slots side by side are what they were side by side, and a tag
-        // among them is a tag only where all its enum carries came too.
+        // Two slots side by side are a run of two, as `load.n` loads one.
         if (u[1] == u[0] + 1) {
-            Kind two[2] = {resolved(v, w->now, 0, u[0]),
-                           resolved(v, w->now, 0, u[1])};
-            tags_whole(v, two, 2);
-            push(w, two[0]);
-            push(w, two[1]);
+            carried_over(w, u[0], 0, chunk->slot_count + w->depth, 2);
+            w->depth += 2;
         } else {
             push(w, alone(resolved(v, w->now, 0, u[0])));
             push(w, alone(resolved(v, w->now, 0, u[1])));
@@ -2055,6 +2085,12 @@ static const char *kinds_step(Kinds *w) {
         SLOT(w, u[0]) = alone(resolved(v, w->now, chunk->slot_count,
                                        chunk->slot_count + w->depth - 1));
         w->depth--;
+        return NULL;
+    case KEST_OP_MOVE:
+        if ((wrong = needs_slot(w, u[1], NEEDS_ANYTHING)) != NULL) {
+            return wrong;
+        }
+        SLOT(w, u[0]) = alone(resolved(v, w->now, 0, u[1]));
         return NULL;
     case KEST_OP_STOREN:
         for (uint32_t i = 0; i < u[1]; i++) {
@@ -2226,6 +2262,14 @@ static const char *kinds_step(Kinds *w) {
         push_laid_at(w, u[1], made);
         return NULL;
     }
+    case KEST_OP_INDEX_LL_W:
+    case KEST_OP_INDEX_LL_T:
+        if (op == KEST_OP_INDEX_LL_W
+                ? !kest_word_or_i32(&module->layouts[u[2]])
+                : kest_words_whole(&module->layouts[u[2]]) != 2) {
+            return misread(w);
+        }
+        // fallthrough
     case KEST_OP_INDEX_LL:
         if ((wrong = needs_slot_of(w, u[0], NEEDS_ARRAY, u[2] + 1)) != NULL ||
             (wrong = needs_slot(w, u[1], NEEDS_NUMBER)) != NULL) {
@@ -2245,7 +2289,12 @@ static const char *kinds_step(Kinds *w) {
     }
     // The two above, one after the other: the row the first leaves is what the
     // second reads, so it is held to being an array of what is read out of it.
-    case KEST_OP_INDEX_LLL: {
+    case KEST_OP_INDEX_LLL:
+    case KEST_OP_INDEX_LLL_S: {
+        if (op == KEST_OP_INDEX_LLL &&
+            !kest_word_or_i32(&module->layouts[u[4]])) {
+            return misread(w);
+        }
         if ((wrong = needs_slot_of(w, u[0], NEEDS_ARRAY, u[3] + 1)) != NULL ||
             (wrong = needs_slot(w, u[1], NEEDS_NUMBER)) != NULL ||
             (wrong = needs_slot(w, u[2], NEEDS_NUMBER)) != NULL) {
@@ -2271,6 +2320,11 @@ static const char *kinds_step(Kinds *w) {
             set_laid_at(w, u[0], u[1], made);
         }
         return NULL;
+    case KEST_OP_INDEX_TO_LL_W:
+        if (!kest_moves_whole(&module->layouts[u[0]])) {
+            return misread(w);
+        }
+        // fallthrough
     case KEST_OP_INDEX_TO_LL:
         if ((wrong = needs_slot_of(w, u[2], NEEDS_ARRAY, u[0] + 1)) != NULL ||
             (wrong = needs_slot(w, u[3], NEEDS_NUMBER)) != NULL) {
@@ -2293,6 +2347,13 @@ static const char *kinds_step(Kinds *w) {
             return wrong;
         }
         return written_from(w, SLOT(w, u[3]), u[0], u[1], u[2]);
+    case KEST_OP_ELEM_FROM_LL_W:
+        if ((wrong = needs_slot(w, u[2], NEEDS_ARRAY)) != NULL ||
+            (wrong = needs_slot(w, u[3], NEEDS_NUMBER)) != NULL ||
+            (wrong = whole_of(w, SLOT(w, u[2]), u[0])) != NULL) {
+            return wrong;
+        }
+        return written_from(w, SLOT(w, u[2]), 0, u[0], u[1]);
     case KEST_OP_POP_LAST: {
         if ((wrong = needs_top_of(w, 1, NEEDS_ARRAY, u[0] + 1)) != NULL) {
             return wrong;
@@ -2414,6 +2475,19 @@ static const char *kinds_step(Kinds *w) {
             (wrong = element_field(w, SLOT(w, u[2]), u[0], u[1], true)) !=
                 NULL ||
             (wrong = kept_in(w, SLOT(w, u[2]), slots, slots)) != NULL) {
+            return wrong;
+        }
+        w->depth -= slots;
+        return NULL;
+    }
+    case KEST_OP_STORE_ELEM_LL_W: {
+        uint32_t slots = module->layouts[u[0]].slots;
+        if ((wrong = needs_slot(w, u[1], NEEDS_ARRAY)) != NULL ||
+            (wrong = needs_slot(w, u[2], NEEDS_NUMBER)) != NULL ||
+            (wrong = whole_of(w, SLOT(w, u[1]), u[0])) != NULL ||
+            (wrong = fits_top(w, u[0], slots)) != NULL ||
+            (wrong = element_field(w, SLOT(w, u[1]), 0, u[0], true)) != NULL ||
+            (wrong = kept_in(w, SLOT(w, u[1]), slots, slots)) != NULL) {
             return wrong;
         }
         w->depth -= slots;
@@ -2732,10 +2806,12 @@ static const char *kinds_step(Kinds *w) {
     case KEST_OP_U2F:
     case KEST_OP_F2I:
     case KEST_OP_TO_F32:
+    case KEST_OP_I2F32:
     case KEST_OP_NEG_F:
     case KEST_OP_NEG_F32:
     case KEST_OP_SIN_F:
     case KEST_OP_COS_F:
+    case KEST_OP_EXACT_F:
     case KEST_OP_NOT:
     case KEST_OP_HASH_I:
     case KEST_OP_HASH_F:
@@ -2783,6 +2859,26 @@ static const char *kinds_step(Kinds *w) {
         }
         SLOT(w, u[0]) = HOLDS_NUMBER;
         return NULL;
+    case KEST_OP_ADD_F_SELF:
+    case KEST_OP_ADD_F32_SELF:
+    case KEST_OP_SUB_F_SELF:
+    case KEST_OP_SUB_F32_SELF:
+        if ((wrong = simply(w, "n", "")) != NULL ||
+            (wrong = needs_slot(w, u[0], NEEDS_NUMBER)) != NULL) {
+            return wrong;
+        }
+        SLOT(w, u[0]) = HOLDS_NUMBER;
+        return NULL;
+    case KEST_OP_ADD_MUL_F_SELF:
+    case KEST_OP_ADD_MUL_F32_SELF:
+    case KEST_OP_SUB_MUL_F_SELF:
+    case KEST_OP_SUB_MUL_F32_SELF:
+        if ((wrong = simply(w, "nn", "")) != NULL ||
+            (wrong = needs_slot(w, u[0], NEEDS_NUMBER)) != NULL) {
+            return wrong;
+        }
+        SLOT(w, u[0]) = HOLDS_NUMBER;
+        return NULL;
     case KEST_OP_ADD_F_LL:
     case KEST_OP_SUB_F_LL:
         if ((wrong = needs_slot(w, u[1], NEEDS_NUMBER)) != NULL ||
@@ -2790,6 +2886,13 @@ static const char *kinds_step(Kinds *w) {
             return wrong;
         }
         SLOT(w, u[0]) = HOLDS_NUMBER;
+        return NULL;
+    case KEST_OP_MUL_F_LL:
+        if ((wrong = needs_slot(w, u[0], NEEDS_NUMBER)) != NULL ||
+            (wrong = needs_slot(w, u[1], NEEDS_NUMBER)) != NULL) {
+            return wrong;
+        }
+        push(w, alone(HOLDS_NUMBER));
         return NULL;
     case KEST_OP_ADD_K_SELF:
     case KEST_OP_SUB_K_SELF:
@@ -2820,24 +2923,13 @@ static const char *kinds_step(Kinds *w) {
     case KEST_OP_JUMP_FALSE_GE_I:
     case KEST_OP_JUMP_FALSE_EQ_I:
     case KEST_OP_JUMP_FALSE_NE_I:
-    case KEST_OP_JUMP_TRUE_LT_I:
-    case KEST_OP_JUMP_TRUE_LE_I:
-    case KEST_OP_JUMP_TRUE_GT_I:
-    case KEST_OP_JUMP_TRUE_GE_I:
-    case KEST_OP_JUMP_TRUE_EQ_I:
-    case KEST_OP_JUMP_TRUE_NE_I:
     case KEST_OP_JUMP_FALSE_LT_F:
     case KEST_OP_JUMP_FALSE_LE_F:
     case KEST_OP_JUMP_FALSE_GT_F:
     case KEST_OP_JUMP_FALSE_GE_F:
     case KEST_OP_JUMP_FALSE_EQ_F:
     case KEST_OP_JUMP_FALSE_NE_F:
-    case KEST_OP_JUMP_TRUE_LT_F:
-    case KEST_OP_JUMP_TRUE_LE_F:
     case KEST_OP_JUMP_TRUE_GT_F:
-    case KEST_OP_JUMP_TRUE_GE_F:
-    case KEST_OP_JUMP_TRUE_EQ_F:
-    case KEST_OP_JUMP_TRUE_NE_F:
         return simply(w, "nn", "");
     case KEST_OP_JUMP_FALSE_LT_K:
     case KEST_OP_JUMP_FALSE_LE_K:
@@ -2852,11 +2944,6 @@ static const char *kinds_step(Kinds *w) {
     case KEST_OP_JUMP_FALSE_EQ_FK:
     case KEST_OP_JUMP_FALSE_NE_FK:
     case KEST_OP_JUMP_TRUE_LT_FK:
-    case KEST_OP_JUMP_TRUE_LE_FK:
-    case KEST_OP_JUMP_TRUE_GT_FK:
-    case KEST_OP_JUMP_TRUE_GE_FK:
-    case KEST_OP_JUMP_TRUE_EQ_FK:
-    case KEST_OP_JUMP_TRUE_NE_FK:
         return needs_slot(w, u[0], NEEDS_NUMBER);
     case KEST_OP_JUMP_FALSE_LT_LL:
     case KEST_OP_JUMP_FALSE_LE_LL:
@@ -2864,10 +2951,8 @@ static const char *kinds_step(Kinds *w) {
             return wrong;
         }
         return needs_slot(w, u[1], NEEDS_NUMBER);
-    case KEST_OP_JUMP_FALSE_LT_E:
     case KEST_OP_JUMP_FALSE_LE_E:
     case KEST_OP_JUMP_FALSE_GT_E:
-    case KEST_OP_JUMP_FALSE_GE_E:
     case KEST_OP_JUMP_FALSE_EQ_E:
     case KEST_OP_JUMP_FALSE_NE_E: {
         // An element read as the number it is weighed as: a layout that is
