@@ -352,7 +352,7 @@ void shadowLights(SceneFrame& frame,
             const std::size_t kRoom = limits.maximumModels - out.casters.size();
             out.overLimit += casters.size() - std::min(casters.size(), kRoom);
             casters.resize(std::min(casters.size(), kRoom));
-            resting.sort(slot, shadowed[sharer.at].entity, light.spot ? 6 : face, casters, frame.materialIds);
+            resting.sort(slot, shadowed[sharer.at].entity, light.spot ? 6 : face, casters, frame);
             slot.firstCaster = static_cast<std::uint32_t>(out.casters.size());
             slot.casterCount = static_cast<std::uint32_t>(casters.size());
             for (const ShadowCandidate* const kCaster : casters) {

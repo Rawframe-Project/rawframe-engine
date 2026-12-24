@@ -46,6 +46,7 @@ std::uint64_t RestingCasters::knownBy(const Square& square) noexcept {
         kTake(kCaster.mesh);
         kTake(kCaster.material);
         kTake((std::uint64_t{kCaster.firstIndex} << 32U) | kCaster.indexCount);
+        kTake(std::bit_cast<std::uint32_t>(kCaster.alpha));
         for (const Vector& kPlaced : kCaster.placed) {
             for (const float kEach : kPlaced) {
                 kTake(std::bit_cast<std::uint32_t>(kEach));
@@ -55,9 +56,13 @@ std::uint64_t RestingCasters::knownBy(const Square& square) noexcept {
     return std::max<std::uint64_t>(made, 1);
 }
 
+bool castsWithTime(const material::ProgramMaterial* program) noexcept {
+    return program != nullptr && (program->moves || program->blend != material::Blend::Opaque);
+}
+
 bool RestingCasters::Caster::same(const Caster& other) const noexcept {
     return entity == other.entity && mesh == other.mesh && material == other.material &&
-           firstIndex == other.firstIndex && indexCount == other.indexCount;
+           firstIndex == other.firstIndex && indexCount == other.indexCount && alpha == other.alpha;
 }
 
 void RestingCasters::begin() {
@@ -69,7 +74,7 @@ void RestingCasters::sort(ShadowSlot& slot,
                           world::EntityHandle entity,
                           std::uint32_t face,
                           std::vector<const ShadowCandidate*>& casters,
-                          std::span<const std::uint64_t> materials) {
+                          const SceneFrame& frame) {
     Square square{
         .entity = entity, .face = face, .side = slot.side, .tangent = slot.tangent, .near = slot.near, .casters = {}};
     const auto kHad = std::ranges::find_if(before_, [&square](const Square& had) {
@@ -90,11 +95,16 @@ void RestingCasters::sort(ShadowSlot& slot,
             return Vector{kDot(slot.right), kDot(slot.up), kDot(slot.forward)};
         };
         const SceneDraw& kDraw = kCaster->draw;
+        const bool kCut =
+            kDraw.material < frame.materials.size() &&
+            (frame.materials[kDraw.material][14] > 0 ||
+             (static_cast<std::uint32_t>(frame.materials[kDraw.material][kFlagsAt]) & kBlendsFlag) != 0);
         Caster now{.entity = kDraw.entity,
                    .mesh = kDraw.mesh,
-                   .material = kDraw.material < materials.size() ? materials[kDraw.material] : 0,
+                   .material = kDraw.material < frame.materialIds.size() ? frame.materialIds[kDraw.material] : 0,
                    .firstIndex = kDraw.firstIndex,
                    .indexCount = kDraw.indexCount,
+                   .alpha = kCut ? kDraw.color[3] : 1.0F,
                    .placed = {kAlong({kCaster->center[0] - slot.position[0],
                                       kCaster->center[1] - slot.position[1],
                                       kCaster->center[2] - slot.position[2]}),

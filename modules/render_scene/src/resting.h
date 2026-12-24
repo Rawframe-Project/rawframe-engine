@@ -9,10 +9,14 @@
 
 #include <array>
 #include <cstdint>
-#include <span>
 #include <vector>
 
 namespace rawframe::render_scene {
+
+/// Whether what a program's caster throws changes with time: it moves its
+/// vertices, or cuts holes into it. What it works out of a color is not in the
+/// shadow.
+[[nodiscard]] bool castsWithTime(const material::ProgramMaterial* program) noexcept;
 
 /// What a view's squares held in the frame before. A caster stands still while
 /// it keeps its place to the light, not to the World: the table in a coach
@@ -27,12 +31,12 @@ public:
     /// Sorts what `slot`, the square of `face` of the light of `entity`, takes,
     /// into those that stand still and those that do not, each in the order it
     /// came in, and writes into `slot` how many the first are and what they are
-    /// known by. `materials` are the identities of the frame's.
+    /// known by. The materials are those of `frame`.
     void sort(ShadowSlot& slot,
               world::EntityHandle entity,
               std::uint32_t face,
               std::vector<const ShadowCandidate*>& casters,
-              std::span<const std::uint64_t> materials);
+              const SceneFrame& frame);
 
 private:
     /// A caster, and where the middle and the half sides of its box are to the
@@ -43,6 +47,8 @@ private:
         std::uint64_t material = 0;
         std::uint32_t firstIndex = 0;
         std::uint32_t indexCount = 0;
+        /// How much of one that is cut is there; one for any other.
+        float alpha = 1;
         std::array<Vector, 4> placed{};
         /// How many frames it has kept its place, up to those it needs.
         std::uint32_t rested = 0;

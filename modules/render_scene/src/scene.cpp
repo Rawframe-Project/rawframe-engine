@@ -483,7 +483,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                                           .center = center,
                                           .radius = radius,
                                           .half = half,
-                                          .moves = instance->joints != 0 || (kProgram != nullptr && kProgram->moves)});
+                                          .moves = instance->joints != 0 || castsWithTime(kProgram)});
                 }
                 if (frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance) {
                     sunCandidates.push_back({.draw = kRun, .center = center, .radius = radius, .half = half});

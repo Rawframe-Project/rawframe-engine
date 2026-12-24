@@ -21,7 +21,7 @@ struct ShadowCandidate {
     float radius = 0;
     /// The box's half sides, at right angles to each other.
     std::array<Vector, 3> half{};
-    /// Whether it may move within its box: posed, or by its material.
+    /// Whether it may change where it stands: posed, or by its material.
     bool moves = false;
 
     /// How far it reaches from its middle along `way`, times as long as that is.
