@@ -4,8 +4,12 @@
 #include "rawframe/base/sha256.h"
 #include "rawframe/test/test.h"
 
+#include <cstdio>
 #include <span>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 using namespace rawframe::base;
 
@@ -46,6 +50,30 @@ RAWFRAME_TEST(Sha256IsTheSameInAnyPieces) {
             pieces.update(std::string_view{kText}.substr(at, kPiece));
         }
         RAWFRAME_EXPECT(pieces.finish() == kWhole);
+    }
+}
+
+RAWFRAME_TEST(Sha256IsTheSameWithTheProcessorsInstructionsAndWithout) {
+    // Every byte another, begun off any boundary: one block, several, and a rest.
+    std::vector<std::byte> bytes(1000);
+    for (std::size_t at = 0; at < bytes.size(); ++at) {
+        bytes[at] = static_cast<std::byte>((at * 151) ^ (at >> 3U));
+    }
+    const auto kBy = [&bytes](Sha256::By by, std::size_t length) {
+        Sha256 hasher{by};
+        hasher.update(std::span{bytes}.subspan(1, length));
+        return hex(hasher.finish());
+    };
+    if (!sha256Instructions()) {
+        std::printf("this processor has no SHA-256 instructions: only the plain code was run\n");
+    }
+    for (const auto& [kLength, kDigest] :
+         {std::pair{std::size_t{64},
+                    std::string_view{"5fb185ea7714ebb52a20006c176b50da4229ba9f900663cc44852125cd5b0794"}},
+          std::pair{std::size_t{999},
+                    std::string_view{"f90a302e0a2cbf39a86331b6801a4c08455a8b43dfacc5ddec8c45329071ef18"}}}) {
+        RAWFRAME_EXPECT(kBy(Sha256::By::PlainCode, kLength) == kDigest);
+        RAWFRAME_EXPECT(!sha256Instructions() || kBy(Sha256::By::Instructions, kLength) == kDigest);
     }
 }
 

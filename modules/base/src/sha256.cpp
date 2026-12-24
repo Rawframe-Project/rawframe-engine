@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstring>
 
-// The processor's own rounds, where it may have them: asked once as the program
+// The processor's own instructions, where it may have them: asked once as the program
 // runs on x86-64 and on Arm's Linux and Android, and always there on Apple's.
 #if defined(__x86_64__) || defined(_M_X64)
 #define RAWFRAME_SHA256_X86 1
@@ -40,7 +40,7 @@ using State = std::array<std::uint32_t, 8>;
 
 #if RAWFRAME_SHA256_X86
 
-bool hasRounds() noexcept {
+bool hasInstructions() noexcept {
     unsigned a = 0;
     unsigned b = 0;
     unsigned c = 0;
@@ -93,7 +93,7 @@ roundsOf(State& state, const std::byte* data, std::size_t blocks) noexcept {
 
 #elif RAWFRAME_SHA256_ARM
 
-bool hasRounds() noexcept {
+bool hasInstructions() noexcept {
 #if defined(__ARM_FEATURE_SHA2)
     return true;
 #else
@@ -135,7 +135,7 @@ void roundsOf(State& state, const std::byte* data, std::size_t blocks) noexcept 
 
 #else
 
-constexpr bool hasRounds() noexcept {
+constexpr bool hasInstructions() noexcept {
     return false;
 }
 
@@ -146,13 +146,20 @@ void roundsOf(State& /*state*/, const std::byte* /*data*/, std::size_t /*blocks*
 
 } // namespace
 
-Sha256::Sha256() noexcept
-    : state_{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19} {
+bool sha256Instructions() noexcept {
+    static const bool kHas = hasInstructions();
+    return kHas;
+}
+
+Sha256::Sha256() noexcept : Sha256(sha256Instructions() ? By::Instructions : By::PlainCode) {
+}
+
+Sha256::Sha256(By by) noexcept
+    : state_{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19}, by_(by) {
 }
 
 void Sha256::blocks(const std::byte* data, std::size_t count) noexcept {
-    static const bool kHasRounds = hasRounds();
-    if (kHasRounds) {
+    if (by_ == By::Instructions) {
         roundsOf(state_, data, count);
         return;
     }
