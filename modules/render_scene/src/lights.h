@@ -4,17 +4,26 @@
 #include "rawframe/render_scene/scene.h"
 #include "space.h"
 
+#include <array>
 #include <span>
 #include <vector>
 
 namespace rawframe::render_scene {
 
-/// A model a punctual light's shadow may take: its draw, and its
-/// bounding sphere relative to the eye.
+/// A model a shadow may take: its draw, and what holds it relative to the eye,
+/// a sphere and a box about the same middle. Along a wide flat model the sphere
+/// reaches far past it, and into every lamp above it.
 struct ShadowCandidate {
     SceneDraw draw;
     Vector center{};
     float radius = 0;
+    /// The box's half sides, at right angles to each other.
+    std::array<Vector, 3> half{};
+
+    /// How far it reaches from its middle along `way`, times as long as that is.
+    [[nodiscard]] float along(const Vector& way) const noexcept;
+    /// Whether some of its box lies within `reach` of `place`.
+    [[nodiscard]] bool within(const Vector& place, float reach) const noexcept;
 };
 
 /// A light a frame keeps, by whose it is: whether it asks for shadows, and the

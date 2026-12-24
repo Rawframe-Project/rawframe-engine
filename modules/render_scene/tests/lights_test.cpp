@@ -369,6 +369,21 @@ RAWFRAME_TEST(AModelCastsAsItsEntitySays) {
         RAWFRAME_EXPECT(kFrame.unknownCasting.has_value() == (kOf.kind == 3) &&
                         kFrame.malformed == (kOf.kind == 3 ? 1 : 0));
     }
+    // A wide floor and a wide wall just out of the lamp's reach cast nothing
+    // into it, though the spheres round them hold it; nearer, all its faces but
+    // the one that looks away take them.
+    const float kQuarter = std::sqrt(0.5F);
+    const auto kCasters = [&](const physics3d::Pose3D& pose) {
+        const world::EntityHandle kSlab =
+            rig.spawn(Model{.mesh = kBox, .scaleX = 200, .scaleY = 1, .scaleZ = 200}, pose);
+        const std::size_t kCast = rig.frame({}).lightShadows.casters.size();
+        RAWFRAME_EXPECT(rig.world.destroy(kSlab).has_value());
+        return kCast;
+    };
+    RAWFRAME_EXPECT(kCasters({.y = 4 - 12, .z = -10, .qw = 1}) == 0 &&
+                    kCasters({.x = 12, .y = 4, .z = -10, .qz = kQuarter, .qw = kQuarter}) == 0);
+    RAWFRAME_EXPECT(kCasters({.y = 4 - 9, .z = -10, .qw = 1}) == 5 &&
+                    kCasters({.x = 9, .y = 4, .z = -10, .qz = kQuarter, .qw = kQuarter}) == 5);
 }
 
 RAWFRAME_TEST(ProbesInViewAreOrderedAsAPointTakesThemAndClustered) {
