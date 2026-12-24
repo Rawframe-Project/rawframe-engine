@@ -94,7 +94,8 @@ private:
     std::vector<std::uint64_t> comingMeshes_;
     std::vector<std::uint64_t> comingTextures_;
     /// The last frame in which the device had no memory for one of them, though
-    /// there was a place. Others are let go for none again for some seconds.
+    /// there was a place; none once one of them was loaded after it. Others
+    /// are let go for none again for some seconds.
     std::optional<std::uint64_t> refusedIn_;
     std::optional<render::UploadShare> share_;
     std::optional<mrhiPassId> pass_;
