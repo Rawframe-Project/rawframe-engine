@@ -867,6 +867,14 @@ def main():
                         file.write(data)
         writeProgramScene(sys.argv[3])
         return
+    # DXC's build for the Mac declares a program's local arrays in another
+    # order than the one for Linux and Windows, of the same version: the same
+    # program in other bytes. So the Mac cooks the engine's containers for
+    # trying alone: `--try` leaves the stamps, and the check refuses them.
+    trying = sys.argv[1:] == ["--try"]
+    if sys.platform == "darwin" and not trying:
+        sys.exit("the engine's containers are cooked on Linux or Windows, since the Mac's DXC writes other bytes; "
+                 "`--try` cooks them here without their stamps")
     # The engine's own containers, committed with a stamp that says the
     # pinned tools made them: spirv-dis and spirv-as write a part of the
     # scene's too. A game's material takes a distribution's.
@@ -896,8 +904,9 @@ def main():
                 with open(target, "wb") as file:
                     file.write(data)
                 print(f"{target}: {len(data)} bytes")
-    for directory, names in containers(ROOT).items():
-        stamp(directory, names, flags)
+    if not trying:
+        for directory, names in containers(ROOT).items():
+            stamp(directory, names, flags)
     writeProgramScene(os.path.join(ROOT, "modules", "render_scene_gpu", "src", "generated"))
 
 
