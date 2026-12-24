@@ -2,6 +2,7 @@
 
 #include "rawframe/composition/composition.h"
 #include "rawframe/content/errors.h"
+#include "rawframe/content/reads_ahead.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/material/instance.h"
 #include "rawframe/render_scene/errors.h"
@@ -34,12 +35,15 @@ MaterialBlob noMaterial() noexcept {
 
 namespace {
 
-/// A material's cooked bytes of `type`, read and waited for.
-result::Result<content::VerifiedContent>
-readCooked(content::ContentStore& store, base::Bits128 id, base::Bits128 type) {
-    RAWFRAME_TRY_ASSIGN(
-        execution::AsyncHandle<content::VerifiedContent> read,
-        store.read(content::ResourceRef{.id = content::ResourceId{id}, .type = content::ResourceTypeId{type}}));
+using Reading = result::Result<execution::AsyncHandle<content::VerifiedContent>>;
+
+content::ResourceRef cookedAs(base::Bits128 id, base::Bits128 type) {
+    return {.id = content::ResourceId{id}, .type = content::ResourceTypeId{type}};
+}
+
+/// A material's cooked bytes, waited for where their read began.
+result::Result<content::VerifiedContent> waitedFor(Reading started) {
+    RAWFRAME_TRY_ASSIGN(execution::AsyncHandle<content::VerifiedContent> read, std::move(started));
     return execution::toResult(read.wait(),
                                execution::CancellationMapping{.errorClass = result::ErrorClass::Unavailable,
                                                               .domain = kRenderSceneDomain,
@@ -47,22 +51,39 @@ readCooked(content::ContentStore& store, base::Bits128 id, base::Bits128 type) {
                                                               .description = "a material's read was cancelled"});
 }
 
-/// A surface material as the scene draws it, read from `store`:
+CookedMaterial cookedMaterialOf(const content::VerifiedContent& read) {
+    return {.representation = std::string{read.descriptor().representation.text()},
+            .revision = read.descriptor().digest,
+            .bytes = {read.bytes().begin(), read.bytes().end()}};
+}
+
+/// A surface material as the scene draws it, its own read `started`:
 /// what `sceneMaterialOf` makes of its cooked bytes, an instance's base
 /// read from the same store.
 result::Result<SceneMaterial> readMaterial(content::ContentStore& store,
+                                           Reading started,
                                            std::uint64_t identity,
                                            base::Bits128 id,
                                            material::Quality quality,
                                            Programs& programs) {
-    const CookedMaterials kRead = [&store](base::Bits128 at) -> result::Result<CookedMaterial> {
-        RAWFRAME_TRY_ASSIGN(const content::VerifiedContent kCooked, readCooked(store, at, material::kMaterialType));
-        return CookedMaterial{.representation = std::string{kCooked.descriptor().representation.text()},
-                              .revision = kCooked.descriptor().digest,
-                              .bytes = {kCooked.bytes().begin(), kCooked.bytes().end()}};
+    const CookedMaterials kBases = [&store, &programs](base::Bits128 at) -> result::Result<CookedMaterial> {
+        // A program that many instances share is megabytes: taken as it was
+        // read, where the content still says the same of it.
+        const std::shared_ptr<const content::ContentCatalog> kCatalog = store.catalog();
+        if (const auto kKnown = programs.find(at); kKnown != programs.end() && kCatalog != nullptr) {
+            const auto kNow = kCatalog->resolve(cookedAs(at, material::kMaterialType));
+            if (kNow.has_value() && (*kNow)->digest == kKnown->second.revision) {
+                return CookedMaterial{.representation = std::string{(*kNow)->representation.text()},
+                                      .revision = (*kNow)->digest,
+                                      .bytes = {}};
+            }
+        }
+        RAWFRAME_TRY_ASSIGN(const content::VerifiedContent kCooked,
+                            waitedFor(store.read(cookedAs(at, material::kMaterialType))));
+        return cookedMaterialOf(kCooked);
     };
-    RAWFRAME_TRY_ASSIGN(const CookedMaterial kCooked, kRead(id));
-    return sceneMaterialOf(identity, id, kCooked, quality, programs, kRead);
+    RAWFRAME_TRY_ASSIGN(const content::VerifiedContent kCooked, waitedFor(std::move(started)));
+    return sceneMaterialOf(identity, id, cookedMaterialOf(kCooked), quality, programs, kBases);
 }
 
 /// Whether a read found no resource of that identity, or (`other`) one of
@@ -263,11 +284,16 @@ void readMaterials(content::ContentStore& store,
                    std::vector<SceneMaterial>& materials,
                    std::vector<ScenePostProcessMaterial>& postProcesses,
                    std::vector<std::pair<std::string, std::string>>& unread) {
+    std::vector<content::ResourceRef> references;
     for (const world_kest::GameMaterialResource& each : files.materials()) {
-        auto read = readMaterial(store, each.id, each.material, quality, programs);
+        references.push_back(cookedAs(each.material, material::kMaterialType));
+    }
+    content::ReadsAhead reads{store, std::move(references)};
+    for (const world_kest::GameMaterialResource& each : files.materials()) {
+        auto read = readMaterial(store, reads.next(), each.id, each.material, quality, programs);
         // One of another type may be a post process.
         if (!read.has_value() && missing(read.error(), content::ContentError::ResourceTypeMismatch)) {
-            auto cooked = readCooked(store, each.material, material::kPostProcessType);
+            auto cooked = waitedFor(store.read(cookedAs(each.material, material::kPostProcessType)));
             auto process = cooked.has_value()
                                ? material::decodePostProcess(cooked->bytes())
                                : result::Result<material::PostProcess>{std::unexpected{std::move(cooked).error()}};
