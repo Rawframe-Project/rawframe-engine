@@ -65,8 +65,8 @@ struct TickBlendSettings {
 struct InterpolationStatistics {
     /// Values shown between two states.
     std::uint64_t blended = 0;
-    /// Values shown as the newest state, the moment being past it: each once,
-    /// as it then stands until the next.
+    /// Values shown as the newest state, the moment being past it: once as
+    /// it comes to rest, and again where something else wrote among its rows.
     std::uint64_t newest = 0;
     /// Values tick blending showed between their last two ticks.
     std::uint64_t tickBlended = 0;

@@ -48,8 +48,6 @@ public:
         return left_;
     }
 
-    [[nodiscard]] std::size_t heldBytes() const noexcept;
-
 private:
     /// An archetype's rows as the last walk found them, and the version of
     /// each block.
