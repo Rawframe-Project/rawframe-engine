@@ -1,0 +1,58 @@
+#pragma once
+
+// What the driver compiles beside the frames. One pipeline can take a second,
+// so none is compiled on the thread that draws: a frame asks for it and goes
+// on without it until the device answers.
+
+#include "rawframe/base/threads.h"
+#include "rawframe/execution/executor.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <list>
+#include <map>
+
+namespace rawframe::render {
+
+/// Builds run on an executor's workers, so many at a time, in the order they
+/// were added. Of those that share a shader the first runs alone: a driver
+/// keeps what it compiled of a shader, and two at once would compile it twice.
+class Builds {
+public:
+    /// On `executor`, which admitted `owner` for `atOnce` tasks and outlives
+    /// this; one for calls that block, as a step may not wait for a compiler.
+    Builds(execution::Executor& executor, execution::OwnerId owner, std::size_t atOnce) noexcept;
+    Builds(const Builds&) = delete;
+    Builds& operator=(const Builds&) = delete;
+    /// What has not begun never does; what runs is waited for.
+    ~Builds();
+
+    /// `build` is run on a worker; `shader` tells what it shares.
+    void add(std::uint64_t shader, std::function<void()> build);
+    /// Begins what an executor without room refused before.
+    void pump() noexcept;
+
+private:
+    struct Build {
+        std::uint64_t shader = 0;
+        std::function<void()> run;
+    };
+
+    /// Begins as many as may run. Requires mutex_.
+    void beginLocked() noexcept;
+    void run(std::list<Build>::iterator build) noexcept;
+
+    execution::Executor& executor_;
+    execution::OwnerId owner_;
+    std::size_t atOnce_;
+
+    base::Mutex mutex_;
+    base::Condition ended_;
+    std::list<Build> waiting_;
+    std::list<Build> running_;
+    /// The shaders of what began, and whether a first build of each ended.
+    std::map<std::uint64_t, bool> built_;
+};
+
+} // namespace rawframe::render

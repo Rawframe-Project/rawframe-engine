@@ -180,6 +180,10 @@ struct KestSystemsSettings {
     /// Commands all the systems may record in one tick; a system that would
     /// pass it is refused for the tick and changes nothing.
     std::size_t journalOperationsPerTick = kMaximumJournalOperations;
+    /// Whether what `World.jumped` counts here is heard with the pose it
+    /// belongs to. Not in the predictor of a game that does not predict the
+    /// count, which would come a round trip after the pose: the door refuses.
+    bool jumpsHeard = true;
 };
 
 /// The Kest systems of one program on one machine, contributed to a World.

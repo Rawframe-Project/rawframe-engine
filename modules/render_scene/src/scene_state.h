@@ -128,6 +128,8 @@ struct Scene::State {
     /// The extracted skinned models' palettes, and the joints each mesh's
     /// skin names found among its skeleton's bones.
     std::vector<Matrix> posed;
+    /// The figure being posed, as the frame shows it.
+    animation::Pose shownPose;
     Skinning skinning;
 
     /// A skinned model's palette, if its entity was played.

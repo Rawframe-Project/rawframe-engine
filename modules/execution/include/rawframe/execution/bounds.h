@@ -18,7 +18,9 @@ inline constexpr std::size_t kReservedSchedulingThreads = 1; // the thread drivi
 // Blocking-I/O workers: bounded by the device, not derived from the CPU count.
 inline constexpr std::size_t kMinimumBlockingIoWorkers = 1;
 inline constexpr std::size_t kMaximumBlockingIoWorkers = 8;
-inline constexpr std::size_t kDefaultBlockingIoWorkers = 2;
+// Two for the files, and in a client two for the pipelines, whose compiles block
+// for up to a second.
+inline constexpr std::size_t kDefaultBlockingIoWorkers = 4;
 
 // The foundation admits zero dedicated service loops; this caps later gates.
 inline constexpr std::size_t kMaximumAdmittedDedicatedLoops = 4;

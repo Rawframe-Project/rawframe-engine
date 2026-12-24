@@ -2,6 +2,7 @@
 
 #include "generated/display_container.h"
 #include "rawframe/render/errors.h"
+#include "rawframe/render/pipelines.h"
 
 #include <array>
 #include <map>
@@ -87,8 +88,7 @@ struct Display::State {
             def.colorTargets[0].format = static_cast<mrhiFormat>(format);
             Pipeline made;
             mrhiRequestId request{};
-            if (const mrhiResult kMade = mrhiCreateGraphicsPipeline(native, &def, &made.pipeline, &request);
-                kMade != mrhi_success) {
+            if (const mrhiResult kMade = createPipeline(*device, def, made.pipeline, request); kMade != mrhi_success) {
                 return failed("the display pipeline could not be asked for", kMade);
             }
             made.request = requestKey(request.index1, request.generation);

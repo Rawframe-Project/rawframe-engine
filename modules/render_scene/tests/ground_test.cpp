@@ -78,11 +78,11 @@ RAWFRAME_TEST(ATerrainIsDrawnInChunksByHowFarTheyAre) {
     RAWFRAME_EXPECT(kMost == (2 * 64 * 64) + (2 * 4 * 64));
     RAWFRAME_EXPECT(kStanding.chunksCulled > 0 && kStanding.chunks + kStanding.chunksCulled == 9);
     // The farther the fewer. The hills' coarser levels are about 0.1, 0.4 and
-    // 1.4 m off, and a line of this view is 1.6 mm high for each meter to
+    // 1.4 m off, and half a line of this view is 0.8 mm high for each meter to
     // the nearest point: from 70 m the chunk below is still whole, and from
-    // 200, 400 and 1,500 m each is at its second, third and last level.
+    // 400, 800 and 3,000 m each is at its second, third and last level.
     std::size_t before = SIZE_MAX;
-    for (const double kHigh : {70.0, 200.0, 400.0, 1500.0}) {
+    for (const double kHigh : {70.0, 400.0, 800.0, 3000.0}) {
         camera = {.eye = {0, kHigh, 0}, .pitch = -1.57F, .fovY = 1.4F, .aspect = 1};
         const std::size_t kTriangles = trianglesOf(rig.frame(camera));
         RAWFRAME_EXPECT(kTriangles < before);

@@ -90,6 +90,12 @@ public:
 
 struct ServerReplicationSettings {
     ReplicationTable table;
+    /// Components a client shows between two states, `world::Jumps` among them
+    /// where the game counts jumps. While a client is not known to hold an
+    /// entity's count, all of these it is not known to hold go in one datagram
+    /// or not at all, where one holds them: a pose without its count would be
+    /// slid to.
+    std::vector<schema::ComponentTypeId> interpolated;
     /// Components a player entity starts with, zeroed.
     std::vector<schema::ComponentTypeId> playerComponents;
     /// The component a connection's input commands are written into, one of

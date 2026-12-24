@@ -188,6 +188,9 @@ public:
     const render_scene::SceneFrame* queueFrom(const render_scene::SceneCamera& /*camera*/) noexcept override {
         return nullptr;
     }
+    void hold(bool /*holds*/) noexcept override {
+    }
+
     std::optional<std::uint64_t> reading() const noexcept override {
         return std::nullopt;
     }

@@ -76,7 +76,8 @@ struct Frame
     // Whether the view's ambient occlusion is on, and how far this frame moves
     // the noise that shares the pixels out between two levels of a plant, a
     // share of its whole range; whether its screen-space
-    // reflections, its contact shadows, and whether it has decals; and how
+    // reflections, its contact shadows and what they mark by (`surfaceOf`),
+    // and whether it has decals; and how
     // many probes lie before its own: a mirror's follow the view's.
     float4 occlusion;
     float4 reflections;
@@ -223,8 +224,9 @@ struct Corner
     [[vk::location(3)]] float3 now;
     [[vk::location(4)]] float3 before;
     // The model's material's place among the frame's materials
-    // (`placeOf`), and in the eight highest bits which of its pixels a level
-    // of a plant keeps, nought for all (`changedAway`).
+    // (`placeOf`); in the seven bits above which of its pixels a level of a
+    // plant keeps, nought for all (`changedAway`); and in the highest whether
+    // it casts nothing (`kCastsNothing`).
     [[vk::location(5)]] nointerpolation uint material;
     [[vk::location(6)]] float2 uv;
     [[vk::location(7)]] float4 tangent;
@@ -245,6 +247,15 @@ uint placeOf(Corner corner)
 {
     return corner.material & 0xFFFFFFu;
 }
+
+// Which of the pixels are the plant's level's (changedAway).
+uint pixelsOf(Corner corner)
+{
+    return (corner.material >> 24u) & 127u;
+}
+
+// Set where the model casts nothing.
+static const uint kCastsNothing = 0x80000000u;
 
 // A mesh's vertex and its instance's rows.
 struct Vertex
@@ -302,7 +313,7 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
     here.wind = frame.wind;
     here.drift = frame.drift.xy;
     here.view = normalize(-still);
-    here.material = uint(vertex.material);
+    here.material = uint(abs(vertex.material));
     here.spaces = spacesOf(vertex.model0, vertex.model1, vertex.model2);
     const float3 placed = still + Material.offset(here);
     Corner corner;
@@ -327,11 +338,13 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
     corner.before = mul(frame.previous, float4(was, 1.0)).xyw;
     // A plant that changes its level says in its place's fraction which
     // pixels are this level's (cover_gpu's choose.slang).
-    corner.material = uint(vertex.material) | (uint(frac(vertex.material) * 128.0 + 0.5) << 24u);
+    // Its sign says that the model casts nothing.
+    const float place = abs(vertex.material);
+    corner.material = uint(place) | (uint(frac(place) * 128.0 + 0.5) << 24u) | (asuint(vertex.material) & kCastsNothing);
     // The next level lies the least bit deeper, so that where both have the
     // same face the lit pass, which asks for the depth the prepass left,
     // does not draw the one over the other's pixels.
-    corner.position.z *= corner.material >= (64u << 24u) ? 1.0 - 1.0 / 262144.0 : 1.0;
+    corner.position.z *= pixelsOf(corner) >= 64u ? 1.0 - 1.0 / 262144.0 : 1.0;
     corner.uv = vertex.uv;
     // A tangent turns with the model; a mirrored model flips its sign.
     const float4 tangent = tangentOf(vertex.shading.y);
@@ -432,7 +445,7 @@ Point pointOf(Corner corner, bool front)
 // from there on how many are not, so that each pixel is one level's alone.
 bool changedAway(Corner corner)
 {
-    const uint pixels = corner.material >> 24u;
+    const uint pixels = pixelsOf(corner);
     // Jimenez's interleaved gradient noise, fixed to the picture's pixels but
     // where a blend over time sees each of them show both levels in turn.
     const float noise = frac(52.9829189 * frac(dot(floor(corner.position.xy), float2(0.06711056, 0.00583715))) +
@@ -474,7 +487,13 @@ Left surfaceOf(Corner corner, Evaluated evaluated)
     const float3 normal = normalize(corner.normal);
     const float side = dot(normal, corner.placed) > 0.0 ? -1.0 : 1.0;
     Left left;
-    left.surface = float4(normal * side, evaluated.roughness);
+    // The mark of what casts nothing: on a pixel's roughness it is two for each
+    // of its samples, so that the mean of them all still tells both apart. The
+    // contact shadows pass over it, and the reflections take it off. A roughness
+    // past its range, as of a texture that is not held to one, would pass for a
+    // mark or hide it.
+    const float mark = (corner.material & kCastsNothing) != 0u ? frame.contact.y : 0.0;
+    left.surface = float4(normal * side, saturate(evaluated.roughness) + mark);
     // A graph's normal is what is connected: of any length, or none.
     const float square = dot(evaluated.normal, evaluated.normal);
     const float3 bent = square > 1e-12 && square < 1e12 ? evaluated.normal / sqrt(square) : normal;
@@ -1193,12 +1212,16 @@ Beyond beyond(float3 placed, float3 bent, float3 up, float reach, float2 size)
     const float steep = smoothstep(0.15, 0.55, -dot(straight, up));
     float3 way = normalize(lerp(straight, bent, steep));
     float along = followedInto(placed, way, up, reach, size, tilt);
-    const float2 on = drawnOn(from + mul(frame.viewProjection, float4(way, 0.0)) * along, size, tilt).xy;
-    const float2 inside = min(on, 1.0 - on);
-    const float held = smoothstep(0.0, 0.1, min(inside.x, inside.y));
-    if (held < 1.0)
+    // Toward the edge it goes over within six times as far as it is moved: any
+    // sooner, and it would come back as fast as the picture goes on, and draw
+    // one line of what is beneath out into stripes. A way that ends at the
+    // edge itself, once as far, is not bent at all.
+    const float2 moved = drawnOn(from + mul(frame.viewProjection, float4(way, 0.0)) * along, size, tilt).xy - start.xy;
+    const float2 room = lerp(start.xy, 1.0 - start.xy, step(0.0, moved)) / max(abs(moved), 1e-6);
+    const float past = saturate((6.0 - min(room.x, room.y)) * 0.2);
+    if (past > 0.0)
     {
-        way = normalize(lerp(straight, bent, steep * held));
+        way = normalize(lerp(straight, bent, steep * (1.0 - past * past)));
         along = followedInto(placed, way, up, reach, size, tilt);
     }
     const float4 seen = drawnOn(from + mul(frame.viewProjection, float4(way, 0.0)) * along, size, tilt);
@@ -1599,7 +1622,7 @@ Lit shade(Corner corner, bool decaled, bool front)
     // there is, whoever divides gets its light, the bank's.
     if (frame.mirror.w > 0.0)
     {
-        const uint states = uint(materials[blobOf(corner.material) + 3u].w);
+        const uint states = uint(materials[blobOf(placeOf(corner)) + 3u].w);
         lit.color.a = (states & 32u) != 0u ? lit.color.a : 1.0;
         lit.color = !frontOf(corner, front) && (states & 96u) == 0u ? float4(lit.color.rgb, 1.0) / 1024.0 : lit.color;
     }

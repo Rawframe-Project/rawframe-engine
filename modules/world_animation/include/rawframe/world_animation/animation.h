@@ -115,6 +115,18 @@ struct MachineView {
     std::optional<double> progress;
 };
 
+/// A figure's pose as a frame shows it: the last step's, or `share` of the way
+/// to it from the step's before. Good until the next step.
+struct ShownPose {
+    const animation::Pose* last = nullptr;
+    /// None for a figure shown as the last step left it.
+    const animation::Pose* before = nullptr;
+    double share = 1;
+
+    /// A bone of it, one the skeleton has.
+    [[nodiscard]] animation::Transform bone(std::size_t at) const noexcept;
+};
+
 /// What the last step left, for the game's queries. Only from the World's
 /// thread, between steps or from a system.
 class AnimationQueries {
@@ -127,6 +139,9 @@ public:
     /// The entity's pose in model space (each bone relative to the entity),
     /// in its skeleton's order, or null for an entity not played here.
     [[nodiscard]] virtual const animation::Pose* pose(world::EntityHandle entity) const noexcept = 0;
+    /// The same as the frame being shown has it, which may lie between two
+    /// steps; no pose for an entity not played here.
+    [[nodiscard]] virtual ShownPose shown(world::EntityHandle entity) const noexcept = 0;
     /// Each bone of the entity's pose by its target identity, in the same
     /// order, which a skinned mesh's joints name; none for an entity
     /// not played here.
@@ -161,12 +176,19 @@ public:
     /// long, outside any schedule: what kStepSystem does in one.
     [[nodiscard]] result::Status play(world::World& world, world::TickRate rate);
 
+    /// The frame shown from now is `share` of a tick after the last step, 0 to
+    /// 1. Its figures are that far from the pose of the step before to the
+    /// last one's, so their limbs go on evenly at any frame rate, a tick
+    /// late. Until told, and for a figure that just began, it is the last.
+    void show(double share) noexcept;
+
     [[nodiscard]] AnimationStatistics statistics() const noexcept;
     /// Every pose and event of the last step, digested in entity order:
     /// equal on two machines exactly when they played the same.
     [[nodiscard]] std::uint64_t digest() const noexcept;
 
     [[nodiscard]] const animation::Pose* pose(world::EntityHandle entity) const noexcept override;
+    [[nodiscard]] ShownPose shown(world::EntityHandle entity) const noexcept override;
     [[nodiscard]] std::span<const base::Bits128> bones(world::EntityHandle entity) const noexcept override;
     [[nodiscard]] std::span<const animation::GraphEvent> events(world::EntityHandle entity) const noexcept override;
     [[nodiscard]] std::optional<MachineView> machine(world::EntityHandle entity,

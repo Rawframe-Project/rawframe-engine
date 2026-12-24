@@ -3,20 +3,26 @@
 // lists, materials and their images become subassets the parts name, a
 // skinned mesh keeps its space and names its joints' bones, what is not
 // supported is refused by name, and damaged sources are refused without a
-// crash.
+// crash; and a mesh's coarser levels keep to its surface.
 
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/base/sha256.h"
 #include "rawframe/mesh/errors.h"
 #include "rawframe/mesh/shape.h"
 #include "rawframe/mesh_import/import.h"
+#include "rawframe/mesh_import/levels.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -581,4 +587,146 @@ RAWFRAME_TEST(SkinsAMeshCannotFollowAreRefused) {
     for (const Leg& kLeg : {mixed, past, unweighted, noWeights, negative}) {
         RAWFRAME_EXPECT(refusedWith(importedLeg(kLeg), MeshError::BadSource));
     }
+}
+
+namespace {
+
+/// How many cells a side of the hill has, and how many meters that is.
+constexpr std::uint32_t kCells = 64;
+constexpr float kHillSide = 8;
+/// How long the wing of the bird over it is, and how high it flies.
+constexpr float kWing = 0.5F;
+constexpr float kBirdHigh = 6;
+
+/// A hill of two materials that meet at its middle, each triangle with
+/// vertices of its own, as a faceted model has them.
+mesh::Shape hill(std::uint32_t cells = kCells) {
+    mesh::Shape made;
+    const auto kCorner = [&made, cells](std::uint32_t column, std::uint32_t row) {
+        const float kX = kHillSide * static_cast<float>(column) / static_cast<float>(cells);
+        const float kZ = kHillSide * static_cast<float>(row) / static_cast<float>(cells);
+        const float kAcross = kX * (kHillSide - kX) / 16;
+        const float kAlong = kZ * (kHillSide - kZ) / 16;
+        made.indices.push_back(static_cast<std::uint32_t>(made.positions.size()));
+        made.positions.push_back({kX, 2 * kAcross * kAcross * kAlong, kZ});
+        made.uvs.push_back({kX / 2, kZ / 2});
+    };
+    for (std::uint32_t half = 0; half < 2; ++half) {
+        for (std::uint32_t column = half * cells / 2; column < (half + 1) * cells / 2; ++column) {
+            for (std::uint32_t row = 0; row < cells; ++row) {
+                for (const auto& [right, down] :
+                     {std::pair{0U, 0U}, {0U, 1U}, {1U, 0U}, {1U, 0U}, {0U, 1U}, {1U, 1U}}) {
+                    kCorner(column + right, row + down);
+                }
+            }
+        }
+        const auto kHalf = static_cast<std::uint32_t>(cells * cells * 3);
+        made.parts.push_back({.firstIndex = half * kHalf, .indexCount = kHalf, .material = half + 1});
+    }
+    // And a bird over it, thin and by itself.
+    for (std::uint32_t side = 0; side < 8; ++side) {
+        const float kX = (side & 1U) != 0 ? kWing : -kWing;
+        const float kY = (side & 2U) != 0 ? 0.02F : -0.02F;
+        const float kZ = (side & 4U) != 0 ? 0.1F : -0.1F;
+        const bool kTurned = kX * kY * kZ < 0;
+        for (const mesh::Vector3& kPlace : {mesh::Vector3{kX, 0, 0},
+                                            kTurned ? mesh::Vector3{0, 0, kZ} : mesh::Vector3{0, kY, 0},
+                                            kTurned ? mesh::Vector3{0, kY, 0} : mesh::Vector3{0, 0, kZ}}) {
+            made.indices.push_back(static_cast<std::uint32_t>(made.positions.size()));
+            made.positions.push_back({kPlace[0] + 1, kPlace[1] + kBirdHigh, kPlace[2] + 1});
+            made.uvs.push_back({kPlace[0], kPlace[2]});
+            ++made.parts.back().indexCount;
+        }
+    }
+    return made;
+}
+
+/// How high the triangles of `level` are over a place, if one is there.
+std::optional<float> heightAt(const mesh::Mesh& mesh, const mesh::Level& level, float x, float z) {
+    for (std::size_t at = 0; at < level.indices.size(); at += 3) {
+        const mesh::Vector3& a = mesh.positions[level.indices[at]];
+        const mesh::Vector3& b = mesh.positions[level.indices[at + 1]];
+        const mesh::Vector3& c = mesh.positions[level.indices[at + 2]];
+        const float kArea = ((b[0] - a[0]) * (c[2] - a[2])) - ((c[0] - a[0]) * (b[2] - a[2]));
+        const float kSecond = (((x - a[0]) * (c[2] - a[2])) - ((c[0] - a[0]) * (z - a[2]))) / kArea;
+        const float kThird = (((b[0] - a[0]) * (z - a[2])) - ((x - a[0]) * (b[2] - a[2]))) / kArea;
+        if (kArea != 0 && kSecond > -1e-4F && kThird > -1e-4F && kSecond + kThird < 1 + 1e-4F) {
+            return a[1] + (kSecond * (b[1] - a[1])) + (kThird * (c[1] - a[1]));
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+RAWFRAME_TEST(AMeshGetsLevelsThatKeepToItsSurface) {
+    mesh::Mesh made = *mesh::cooked(hill());
+    addLevels(made);
+    RAWFRAME_EXPECT(made.levels.size() > 4 && mesh::validate(made).has_value());
+    for (const mesh::Level& kLevel : made.levels) {
+        // Nowhere far from the hill, and no hole in it; at its rim, which
+        // may draw in as far, there is nothing to ask.
+        float furthest = 0;
+        for (std::size_t vertex = 0; vertex < made.positions.size(); vertex += 37) {
+            const mesh::Vector3& kPlace = made.positions[vertex];
+            if (kPlace[1] > kBirdHigh / 2 ||
+                std::min(std::min(kPlace[0], kPlace[2]), kHillSide - std::max(kPlace[0], kPlace[2])) < kLevel.error) {
+                continue;
+            }
+            const std::optional<float> kHeight = heightAt(made, kLevel, kPlace[0], kPlace[2]);
+            furthest = std::max(furthest, kHeight.has_value() ? std::abs(*kHeight - kPlace[1]) : kHillSide);
+        }
+        RAWFRAME_EXPECT(furthest < 2 * kLevel.error);
+        // The bird is there, its wings no shorter than the level says.
+        float wings = 0;
+        for (const std::uint32_t kIndex : kLevel.indices) {
+            const mesh::Vector3& kPlace = made.positions[kIndex];
+            wings = kPlace[1] > kBirdHigh / 2 ? std::max(wings, std::abs(kPlace[0] - 1)) : wings;
+        }
+        RAWFRAME_EXPECT(wings > 0 && wings >= kWing - kLevel.error);
+        // Both halves hold every place where they meet.
+        RAWFRAME_EXPECT(kLevel.parts.size() == 2);
+        for (const mesh::Part& kPart : kLevel.parts) {
+            std::vector<float> met;
+            for (std::uint32_t at = kPart.firstIndex; at < kPart.firstIndex + kPart.indexCount; ++at) {
+                if (const mesh::Vector3& kPlace = made.positions[kLevel.indices[at]]; kPlace[0] == kHillSide / 2) {
+                    met.push_back(kPlace[2]);
+                }
+            }
+            std::ranges::sort(met);
+            const auto kSame = std::ranges::unique(met);
+            RAWFRAME_EXPECT(met.size() - kSame.size() == kCells + 1);
+        }
+    }
+    RAWFRAME_EXPECT(made.levels.front().indices.size() * 2 < made.indices.size());
+    // One of few triangles has none to spare.
+    mesh::Mesh small = *mesh::cooked(hill(6));
+    addLevels(small);
+    RAWFRAME_EXPECT(small.levels.empty());
+    // One colored by a palette, a square of it for each stripe, has no
+    // triangle that reaches from one square to another.
+    mesh::Shape striped = hill();
+    for (std::size_t at = 0; at < striped.positions.size(); ++at) {
+        const std::size_t kFirst = at / 3 * 3;
+        const float kMiddle =
+            (striped.positions[kFirst][0] + striped.positions[kFirst + 1][0] + striped.positions[kFirst + 2][0]) / 3;
+        striped.uvs[at] = {std::fmod(std::floor(kMiddle) * 0.37F, 1.0F), 0.5F};
+    }
+    mesh::Mesh palette = *mesh::cooked(striped);
+    addLevels(palette);
+    RAWFRAME_EXPECT(!palette.levels.empty() && palette.levels.back().indices.size() * 8 < palette.indices.size());
+    for (const mesh::Level& kLevel : palette.levels) {
+        for (std::size_t at = 0; at < kLevel.indices.size(); at += 3) {
+            const mesh::Vector2& kSquare = palette.shading[kLevel.indices[at]].uv;
+            RAWFRAME_EXPECT(palette.shading[kLevel.indices[at + 1]].uv == kSquare &&
+                            palette.shading[kLevel.indices[at + 2]].uv == kSquare);
+        }
+    }
+    // The same bytes on every machine.
+    std::string digest;
+    for (const std::byte kByte : base::sha256(*mesh::encode(made))) {
+        digest += "0123456789abcdef"[std::to_integer<std::size_t>(kByte) >> 4U];
+        digest += "0123456789abcdef"[std::to_integer<std::size_t>(kByte) & 0xFU];
+    }
+    RAWFRAME_EXPECT(digest == "c8fc1fbd41c32bf0349cdaec372e7b6f20a683ecf453d857c449437ac85b7a2d");
 }

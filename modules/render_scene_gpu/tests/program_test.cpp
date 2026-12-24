@@ -39,6 +39,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -47,6 +49,7 @@
 #include <map>
 #include <memory>
 #include <span>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -996,3 +999,61 @@ RAWFRAME_TEST(AMeshIsPaintedAndGivesItsMaterialItsValues) {
     RAWFRAME_EXPECT(kPaintOff <= 1 && kValueOff <= 1 && kFurthest(kPlain, kTinted) > 40);
     RAWFRAME_EXPECT(kNone[0] + kNone[1] + kNone[2] < 12);
 }
+
+#if RAWFRAME_THREADS
+
+RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
+    // Of a hundred materials each asks for its program's pipelines in the same
+    // frame, and none is compiled: the frames go on without them.
+    constexpr execution::OwnerId kOwner{1};
+    std::atomic<bool> released = false; // outlives the workers that read it
+    execution::Executor workers{{.kind = execution::ExecutorKind::BlockingIo, .workers = 2}};
+    RAWFRAME_EXPECT(workers.admitOwner(kOwner, {.maximumPendingTasks = 4}).has_value());
+    const auto kDevice = opened({.adapters = render::Adapters::Any, .builders = &workers, .builder = kOwner});
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    SceneFrame frame = looking();
+    frame.draws = {box(4, 1.5F, {1, 1, 1, 1})};
+    // The scene's own pipelines first, however long this machine compiles them.
+    for (int wait = 0; wait < 60'000 && (**made).statistics().frames == 0; ++wait) {
+        RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    RAWFRAME_EXPECT((**made).statistics().frames > 0);
+    for (int worker = 0; worker < 2; ++worker) {
+        RAWFRAME_EXPECT(workers
+                            .submit(kOwner,
+                                    execution::Priority::Normal,
+                                    [&released]() noexcept {
+                                        while (!released) {
+                                            std::this_thread::yield();
+                                        }
+                                    })
+                            .has_value());
+    }
+    frame.programs = {nullptr};
+    frame.materials = {render_scene::noMaterial()};
+    for (int each = 0; each < 100; ++each) {
+        frame.programs.push_back(checker());
+        frame.materials.push_back(render_scene::noMaterial());
+        frame.draws.push_back(box(4, 0.1F, {1, 1, 1, 1}));
+        frame.draws.back().material = static_cast<std::uint32_t>(frame.programs.size() - 1);
+    }
+    const std::uint64_t kBefore = (**made).statistics().frames;
+    for (int index = 0; index < 4; ++index) {
+        RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
+    }
+    const render_scene_gpu::RendererStatistics& kCounts = (**made).statistics();
+    RAWFRAME_EXPECT(kCounts.frames == kBefore + 4 && kCounts.programModelsDrawn == 0 &&
+                    kCounts.programModelsWaiting >= 400);
+    released = true;
+}
+
+#endif

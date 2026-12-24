@@ -1,6 +1,7 @@
 #include "rawframe/world_replication/server.h"
 
 #include "rawframe/schema/stable_id.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world_replication/checksum.h"
 #include "server_state.h"
 
@@ -567,6 +568,11 @@ result::Result<std::unique_ptr<ReplicationServer>> ReplicationServer::create(net
     for (const ComponentCodec& codec : state->settings.table.components) {
         state->naming.push_back(codec.namesEntities() ? 1 : 0);
         state->ownOnly.push_back(std::ranges::contains(state->settings.own, codec.component) ? 1 : 0);
+        const bool kShownBetween = std::ranges::contains(state->settings.interpolated, codec.component);
+        if (kShownBetween && codec.component == world::Jumps::kComponentTypeId) {
+            state->jumps = state->withJumps.size();
+        }
+        state->withJumps.push_back(kShownBetween ? 1 : 0);
     }
     for (const schema::ComponentTypeId& component : state->settings.own) {
         if (!std::ranges::contains(state->settings.table.components, component, &ComponentCodec::component)) {

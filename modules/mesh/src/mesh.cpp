@@ -6,6 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <type_traits>
 
 namespace rawframe::mesh {
@@ -30,8 +31,31 @@ std::unexpected<result::Error> overLimit(std::string_view why) {
     return result::fail(result::ErrorClass::ResourceExhausted, kMeshDomain, code(MeshError::OverLimit), why);
 }
 
-result::Status withinLimits(
-    std::size_t vertices, std::size_t indices, std::size_t parts, std::size_t joints, const MeshLimits& limits) {
+/// How much of each a mesh holds, its levels' with its own.
+struct Counts {
+    std::size_t vertices = 0;
+    std::size_t indices = 0;
+    /// Those besides the whole mesh.
+    std::size_t levels = 0;
+    std::size_t parts = 0;
+    std::size_t joints = 0;
+};
+
+Counts countsOf(const Mesh& mesh) noexcept {
+    Counts made{.vertices = mesh.positions.size(),
+                .indices = mesh.indices.size(),
+                .levels = mesh.levels.size(),
+                .parts = mesh.parts.size(),
+                .joints = mesh.joints.size()};
+    for (const Level& kLevel : mesh.levels) {
+        made.indices += kLevel.indices.size();
+        made.parts += kLevel.parts.size();
+    }
+    return made;
+}
+
+result::Status withinLimits(const Counts& counts, const MeshLimits& limits) {
+    const auto& [vertices, indices, levels, parts, joints] = counts;
     if (vertices > limits.maximumVertices) {
         return overLimit("a mesh holds more vertices than its limits allow");
     }
@@ -40,6 +64,9 @@ result::Status withinLimits(
     }
     if (parts > limits.maximumParts) {
         return overLimit("a mesh holds more parts than its limits allow");
+    }
+    if (levels > limits.maximumLevels) {
+        return overLimit("a mesh holds more levels than its limits allow");
     }
     if (joints > limits.maximumJoints) {
         return overLimit("a skin holds more joints than its limits allow");
@@ -219,16 +246,44 @@ std::uint8_t attributesOf(const Mesh& mesh) noexcept {
 }
 
 /// How long the cooked form is; within the limits none of it can overflow.
-std::size_t
-lengthOf(std::uint8_t attributes, std::size_t vertices, std::size_t indices, std::size_t parts, std::size_t joints) {
+std::size_t lengthOf(std::uint8_t attributes, const Counts& counts) {
     std::size_t perVertex = sizeof(Vector3) + sizeof(Shading);
     perVertex += (attributes & kColored) != 0 ? sizeof(std::uint32_t) : 0;
     for (const std::uint8_t kSet : kValued) {
         perVertex += (attributes & kSet) != 0 ? sizeof(Values) : 0;
     }
     perVertex += (attributes & kSkinned) != 0 ? sizeof(Influence) : 0;
-    return kHeaderBytes + kLevelBytes + (parts * kPartBytes) + (joints * kJointBytes) + (vertices * perVertex) +
-           (indices * 4);
+    return kHeaderBytes + ((counts.levels + 1) * kLevelBytes) + (counts.parts * kPartBytes) +
+           (counts.joints * kJointBytes) + (counts.vertices * perVertex) + (counts.indices * 4);
+}
+
+/// The indices name vertices there are, and the parts are runs of them.
+result::Status
+validateTriangles(std::span<const std::uint32_t> indices, std::span<const Part> parts, std::size_t vertices) {
+    if (std::ranges::any_of(indices, [vertices](std::uint32_t index) {
+            return index >= vertices;
+        })) {
+        return bad("an index of a mesh names a vertex it does not hold");
+    }
+    std::size_t next = 0;
+    for (const Part& kPart : parts) {
+        if (kPart.firstIndex != next || kPart.indexCount == 0 || kPart.indexCount % 3 != 0) {
+            return bad("a mesh's parts are whole triangles, in order, with no gap");
+        }
+        next += kPart.indexCount;
+        if (next > indices.size()) {
+            return bad("a mesh's parts run past its indices");
+        }
+        if (!finite(kPart.bounds.center) || !(kPart.bounds.radius >= 0) || !std::isfinite(kPart.bounds.radius) ||
+            !ordered(kPart.bounds.low, kPart.bounds.high) || !(kPart.uvPerMeter >= 0) ||
+            !std::isfinite(kPart.uvPerMeter)) {
+            return bad("a part's bounds are finite and not turned inside out");
+        }
+    }
+    if (next != indices.size()) {
+        return bad("a mesh's parts cover all of its indices");
+    }
+    return {};
 }
 
 float fractionOf(std::uint32_t bits) noexcept {
@@ -261,7 +316,7 @@ std::array<float, 4> tangentOf(const Shading& shading) noexcept {
 
 result::Status validate(const Mesh& mesh, const MeshLimits& limits) {
     const std::size_t kVertices = mesh.positions.size();
-    RAWFRAME_TRY(withinLimits(kVertices, mesh.indices.size(), mesh.parts.size(), mesh.joints.size(), limits));
+    RAWFRAME_TRY(withinLimits(countsOf(mesh), limits));
     if (mesh.indices.empty() || mesh.parts.empty()) {
         return bad("a mesh holds at least one triangle in one part");
     }
@@ -285,28 +340,19 @@ result::Status validate(const Mesh& mesh, const MeshLimits& limits) {
             }
         }
     }
-    if (std::ranges::any_of(mesh.indices, [kVertices](std::uint32_t index) {
-            return index >= kVertices;
-        })) {
-        return bad("an index of a mesh names a vertex it does not hold");
-    }
-    std::size_t next = 0;
-    for (const Part& kPart : mesh.parts) {
-        if (kPart.firstIndex != next || kPart.indexCount == 0 || kPart.indexCount % 3 != 0) {
-            return bad("a mesh's parts are whole triangles, in order, with no gap");
+    RAWFRAME_TRY(validateTriangles(mesh.indices, mesh.parts, kVertices));
+    std::size_t before = mesh.indices.size();
+    float error = 0;
+    for (const Level& kLevel : mesh.levels) {
+        if (kLevel.indices.empty() || kLevel.indices.size() >= before) {
+            return bad("each of a mesh's levels has fewer triangles than the one before, and some");
         }
-        next += kPart.indexCount;
-        if (next > mesh.indices.size()) {
-            return bad("a mesh's parts run past its indices");
+        if (!std::isfinite(kLevel.error) || !(kLevel.error > error)) {
+            return bad("each of a mesh's levels has a larger error than the one before");
         }
-        if (!finite(kPart.bounds.center) || !(kPart.bounds.radius >= 0) || !std::isfinite(kPart.bounds.radius) ||
-            !ordered(kPart.bounds.low, kPart.bounds.high) || !(kPart.uvPerMeter >= 0) ||
-            !std::isfinite(kPart.uvPerMeter)) {
-            return bad("a part's bounds are finite and not turned inside out");
-        }
-    }
-    if (next != mesh.indices.size()) {
-        return bad("a mesh's parts cover all of its indices");
+        RAWFRAME_TRY(validateTriangles(kLevel.indices, kLevel.parts, kVertices));
+        before = kLevel.indices.size();
+        error = kLevel.error;
     }
     return validateSkin(mesh);
 }
@@ -314,34 +360,48 @@ result::Status validate(const Mesh& mesh, const MeshLimits& limits) {
 result::Result<std::vector<std::byte>> encode(const Mesh& mesh, const MeshLimits& limits) {
     RAWFRAME_TRY(validate(mesh, limits));
     const std::uint8_t kAttributes = attributesOf(mesh);
-    Writer out{
-        lengthOf(kAttributes, mesh.positions.size(), mesh.indices.size(), mesh.parts.size(), mesh.joints.size())};
+    const Counts kCounts = countsOf(mesh);
+    Writer out{lengthOf(kAttributes, kCounts)};
     for (const char kCharacter : kCookedMeshSignature) {
         out.put(static_cast<std::byte>(kCharacter));
     }
     out.put(std::byte{kCookedMeshVersion});
     out.put(std::byte{kAttributes});
     out.put(std::uint16_t{0});
-    const auto kParts = static_cast<std::uint32_t>(mesh.parts.size());
-    out.put(static_cast<std::uint32_t>(mesh.positions.size()));
-    out.put(static_cast<std::uint32_t>(mesh.indices.size()));
-    out.put(std::uint32_t{1});
-    out.put(kParts);
-    out.put(static_cast<std::uint32_t>(mesh.joints.size()));
+    out.put(static_cast<std::uint32_t>(kCounts.vertices));
+    out.put(static_cast<std::uint32_t>(kCounts.indices));
+    out.put(static_cast<std::uint32_t>(kCounts.levels + 1));
+    out.put(static_cast<std::uint32_t>(kCounts.parts));
+    out.put(static_cast<std::uint32_t>(kCounts.joints));
     out.put(std::uint32_t{0});
-    // The one level.
-    out.put(std::uint32_t{0});
-    out.put(kParts);
-    out.put(0.0F);
-    for (const Part& kPart : mesh.parts) {
-        out.put(kPart.firstIndex);
-        out.put(kPart.indexCount);
-        out.put(kPart.material);
-        out.put(kPart.bounds.center);
-        out.put(kPart.bounds.radius);
-        out.put(kPart.bounds.low);
-        out.put(kPart.bounds.high);
-        out.put(kPart.uvPerMeter);
+    std::uint32_t firstPart = 0;
+    const auto kPutLevel = [&](std::size_t parts, float error) {
+        out.put(firstPart);
+        out.put(static_cast<std::uint32_t>(parts));
+        out.put(error);
+        firstPart += static_cast<std::uint32_t>(parts);
+    };
+    kPutLevel(mesh.parts.size(), 0);
+    for (const Level& kLevel : mesh.levels) {
+        kPutLevel(kLevel.parts.size(), kLevel.error);
+    }
+    std::uint32_t firstIndex = 0;
+    const auto kPutParts = [&](const std::vector<Part>& parts) {
+        for (const Part& kPart : parts) {
+            out.put(firstIndex);
+            out.put(kPart.indexCount);
+            out.put(kPart.material);
+            out.put(kPart.bounds.center);
+            out.put(kPart.bounds.radius);
+            out.put(kPart.bounds.low);
+            out.put(kPart.bounds.high);
+            out.put(kPart.uvPerMeter);
+            firstIndex += kPart.indexCount;
+        }
+    };
+    kPutParts(mesh.parts);
+    for (const Level& kLevel : mesh.levels) {
+        kPutParts(kLevel.parts);
     }
     for (const Joint& kJoint : mesh.joints) {
         out.put(kJoint.bone.high);
@@ -360,6 +420,9 @@ result::Result<std::vector<std::byte>> encode(const Mesh& mesh, const MeshLimits
     }
     out.put(mesh.influences);
     out.put(mesh.indices);
+    for (const Level& kLevel : mesh.levels) {
+        out.put(kLevel.indices);
+    }
     return out.take();
 }
 
@@ -385,32 +448,70 @@ result::Result<Mesh> decode(std::span<const std::byte> bytes, const MeshLimits& 
     std::array<std::uint32_t, 6> counts{};
     in.get(counts);
     const auto [kVertices, kIndices, kLevels, kParts, kJoints, kMorphs] = counts;
-    RAWFRAME_TRY(withinLimits(kVertices, kIndices, kParts, kJoints, limits));
-    if (kLevels != 1 || kMorphs != 0) {
-        return bad("a cooked mesh with levels or morph targets, which nothing draws yet");
+    if (kLevels == 0) {
+        return bad("a cooked mesh's first level is the whole mesh");
+    }
+    const Counts kCounts{
+        .vertices = kVertices, .indices = kIndices, .levels = kLevels - 1, .parts = kParts, .joints = kJoints};
+    RAWFRAME_TRY(withinLimits(kCounts, limits));
+    if (kMorphs != 0) {
+        return bad("a cooked mesh with morph targets, which nothing draws yet");
     }
     if ((kJoints != 0) != ((kAttributes & kSkinned) != 0)) {
         return bad("a cooked mesh's skin holds joints");
     }
-    if (bytes.size() != lengthOf(kAttributes, kVertices, kIndices, kParts, kJoints)) {
+    if (bytes.size() != lengthOf(kAttributes, kCounts)) {
         return bad("a cooked mesh is not as long as its counts say");
     }
-    std::array<std::uint32_t, 3> level{};
-    in.get(level);
-    if (level != std::array<std::uint32_t, 3>{0, kParts, 0}) {
-        return bad("a cooked mesh's one level is every part, with no error");
-    }
     Mesh mesh;
-    mesh.parts.resize(kParts);
-    for (Part& part : mesh.parts) {
-        in.get(part.firstIndex);
-        in.get(part.indexCount);
-        in.get(part.material);
-        in.get(part.bounds.center);
-        in.get(part.bounds.radius);
-        in.get(part.bounds.low);
-        in.get(part.bounds.high);
-        in.get(part.uvPerMeter);
+    mesh.levels.resize(kCounts.levels);
+    // The parts of each, the whole mesh's first, and how many there are.
+    std::vector<std::vector<Part>*> partsOf = {&mesh.parts};
+    std::uint32_t nextPart = 0;
+    for (std::size_t at = 0; at < kLevels; ++at) {
+        std::uint32_t first = 0;
+        std::uint32_t count = 0;
+        float error = 0;
+        in.get(first);
+        in.get(count);
+        in.get(error);
+        if (first != nextPart || count > kParts - nextPart || (at == 0 && std::bit_cast<std::uint32_t>(error) != 0)) {
+            return bad("a cooked mesh's levels are its parts, in order, with no gap, the first with no error");
+        }
+        nextPart += count;
+        if (at > 0) {
+            mesh.levels[at - 1].error = error;
+            partsOf.push_back(&mesh.levels[at - 1].parts);
+        }
+        partsOf[at]->resize(count);
+    }
+    if (nextPart != kParts) {
+        return bad("a cooked mesh's levels cover all of its parts");
+    }
+    // Where each one's indices begin and end among them all.
+    std::vector<std::uint32_t> ends;
+    std::uint32_t nextIndex = 0;
+    for (std::vector<Part>* const kInto : partsOf) {
+        const std::uint32_t kFirst = nextIndex;
+        for (Part& part : *kInto) {
+            in.get(part.firstIndex);
+            in.get(part.indexCount);
+            in.get(part.material);
+            in.get(part.bounds.center);
+            in.get(part.bounds.radius);
+            in.get(part.bounds.low);
+            in.get(part.bounds.high);
+            in.get(part.uvPerMeter);
+            if (part.firstIndex != nextIndex || part.indexCount > kIndices - nextIndex) {
+                return bad("a mesh's parts are whole triangles, in order, with no gap");
+            }
+            nextIndex += part.indexCount;
+            part.firstIndex -= kFirst;
+        }
+        ends.push_back(nextIndex);
+    }
+    if (nextIndex != kIndices) {
+        return bad("a mesh's parts cover all of its indices");
     }
     mesh.joints.resize(kJoints);
     for (Joint& joint : mesh.joints) {
@@ -435,7 +536,10 @@ result::Result<Mesh> decode(std::span<const std::byte> bytes, const MeshLimits& 
         in.get(mesh.values[set], (kAttributes & kValued[set]) != 0 ? kVertices : 0);
     }
     in.get(mesh.influences, kJoints != 0 ? kVertices : 0);
-    in.get(mesh.indices, kIndices);
+    in.get(mesh.indices, ends.front());
+    for (std::size_t at = 0; at < mesh.levels.size(); ++at) {
+        in.get(mesh.levels[at].indices, ends[at + 1] - ends[at]);
+    }
     RAWFRAME_TRY(validate(mesh, limits));
     return mesh;
 }

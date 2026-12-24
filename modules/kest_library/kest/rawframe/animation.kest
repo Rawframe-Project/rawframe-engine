@@ -70,7 +70,8 @@ struct BonePose {
 
 extern fn Animation.bone(entity: world.Entity, index: u32) -> BonePose
 
-// Bone `index`, in its skeleton's order, of the entity's pose.
+// Bone `index`, in its skeleton's order, of the entity's pose: the last
+// step's, and in a frame system the one the frame draws, between two steps.
 fn bone(entity: world.Entity, index: u32) -> BonePose {
     return Animation.bone(entity, index)
 }

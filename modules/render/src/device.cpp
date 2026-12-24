@@ -1,6 +1,7 @@
 #include "rawframe/render/device.h"
 
 #include "present.h"
+#include "rawframe/render/builds.h"
 #include "rawframe/render/errors.h"
 
 #include <algorithm>
@@ -314,6 +315,8 @@ struct Device::State {
     /// Answers not yet taken, by request, with their outcomes; at most the
     /// device's own notification bound, since each asker takes its own.
     std::map<std::uint64_t, mrhiResult> answers;
+    /// The pipelines' requests the device owes an answer for.
+    std::set<std::uint64_t> compiling;
     bool lost = false;
     /// The settings handed a cache past `kMostPipelineCacheBytes`.
     bool cacheTooLarge = false;
@@ -325,8 +328,11 @@ struct Device::State {
     /// handed over by the next frame.
     std::set<std::uint64_t> sharing;
     std::vector<std::uint64_t> handing;
+    std::unique_ptr<Builds> builds;
 
     ~State() {
+        // A device is not destroyed while a pipeline of it is compiled.
+        builds.reset();
         // Surfaces, then the device, then the instance that made both, then
         // the Vulkan objects a runtime made for them.
         for (const auto& [key, surface] : surfaces) {
@@ -542,6 +548,15 @@ struct Device::State {
         // 5 MB more than the defaults.
         def.budgets.buffers = kDeviceBuffers;
         def.budgets.textures = kDeviceTextures;
+        // Each answer the device owes holds a place among its notifications
+        // from the question on, and a frame's submission asks for one: with
+        // none left the frame is refused, and the run ends. A pipeline owes its
+        // own for as long as it waits for its compile, so there is a place for
+        // every pipeline there can be, as many again for those that went before
+        // their answers were taken, and what frames, readbacks and present
+        // times need beside them. Some 50 KB.
+        def.budgets.notifications =
+            (2 * def.budgets.pipelines) + def.budgets.readbacks + def.budgets.presentTimings + 64;
         // Where Maul RHI says which check or limit refused a call: a frame's
         // failure names its limit, a pipeline's refusal its check. Maul RHI
         // keeps none unless asked; frames take what is there as each begins.
@@ -658,6 +673,15 @@ result::Result<bool> Device::open() {
                 continue;
             }
             state.phase = Phase::Ready;
+            if (execution::Executor* const kBuilders = state.settings.builders;
+                kBuilders != nullptr && kBuilders->workerCount() > 1) {
+                // Half of the workers at the most: the rest go on reading what
+                // the game loads.
+                state.builds =
+                    std::make_unique<Builds>(*kBuilders,
+                                             state.settings.builder,
+                                             std::min<std::size_t>(kBuilders->workerCount() / 2, kMostBuildsAtOnce));
+            }
             // Read once made; not held past it.
             state.pipelineCache = {};
         }
@@ -675,6 +699,10 @@ std::span<const RefusedAdapter> Device::refusedAdapters() const noexcept {
 
 mrhiDevice* Device::native() const noexcept {
     return state_->phase == Phase::Ready ? state_->device : nullptr;
+}
+
+Builds* Device::builds() const noexcept {
+    return state_->builds.get();
 }
 
 std::optional<VulkanObjects> Device::vulkan() const noexcept {
@@ -866,7 +894,12 @@ void Device::pump() {
             state_->lost = true;
             continue;
         }
-        state_->answers[requestKey(record.request.index1, record.request.generation)] = record.outcome;
+        const std::uint64_t kRequest = requestKey(record.request.index1, record.request.generation);
+        state_->answers[kRequest] = record.outcome;
+        state_->compiling.erase(kRequest);
+    }
+    if (state_->builds != nullptr) {
+        state_->builds->pump();
     }
 }
 
@@ -881,6 +914,14 @@ std::optional<result::Status> Device::answer(std::uint64_t request) {
         return result::Status{failed("the device's work failed", kOutcome)};
     }
     return result::Status{};
+}
+
+bool Device::compiling() const noexcept {
+    return !state_->compiling.empty();
+}
+
+void Device::compiles(std::uint64_t request) {
+    state_->compiling.insert(request);
 }
 
 bool Device::lost() const noexcept {
@@ -916,11 +957,18 @@ result::Result<std::vector<std::byte>> Device::pipelineCache() const {
     if (size > kMostPipelineCacheBytes) {
         return refuse(result::ErrorClass::ResourceExhausted, RenderError::Device, "the pipeline cache is too large");
     }
-    std::vector<std::byte> bytes(size);
-    if (const mrhiResult kWritten = mrhiDevice_GetPipelineCache(state_->device, bytes.data(), bytes.size(), &size);
-        kWritten != mrhi_success) {
-        return failed("the pipeline cache could not be written", kWritten);
+    // A pipeline compiled between the two calls makes the cache larger than was
+    // said: it is asked for again, as often as the last few can end.
+    mrhiResult written = mrhi_errorCapacity;
+    std::vector<std::byte> bytes;
+    for (int asked = 0; written == mrhi_errorCapacity && asked < 8 && size <= kMostPipelineCacheBytes; ++asked) {
+        bytes.resize(size);
+        written = mrhiDevice_GetPipelineCache(state_->device, bytes.data(), bytes.size(), &size);
     }
+    if (written != mrhi_success) {
+        return failed("the pipeline cache could not be written", written);
+    }
+    bytes.resize(size);
     return bytes;
 }
 

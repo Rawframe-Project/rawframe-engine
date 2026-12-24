@@ -208,7 +208,8 @@ readSettings(const composition::Configuration& configuration, Settings& settings
 
 /// The executor progress evidence: work waits or runs while no task
 /// finishes. A long task alone is a stall too; nothing a Host runs should
-/// hold a worker for seconds.
+/// hold a worker for seconds, but what waits for something outside the engine
+/// and says so (`Quota::mayOutlast`).
 class StallWatch {
 public:
     explicit StallWatch(execution::MonotonicInstant start) noexcept : since_(start) {

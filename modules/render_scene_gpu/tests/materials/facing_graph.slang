@@ -14,7 +14,7 @@ struct Generated : IMaterial
         made.roughness = 0.3;
         made.glowing = (float3(1.0, 1.0, 1.0)) * (0.0);
         made.ior = 1.5;
-        made.opacity = point.color.a * (v1);
+        made.opacity = point.color.a * (saturate(v1));
         made.occlusion = 1.0;
         made.normal = point.normal;
         made.coat = 0.0;

@@ -8,6 +8,7 @@
 
 #include "rawframe/network_loopback/loopback.h"
 #include "rawframe/test/test.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/query.h"
 #include "rawframe/world_replication/client.h"
 #include "rawframe/world_replication/records.h"
@@ -71,9 +72,15 @@ inline ComponentCodec aimCodec() {
             .fields = {{offsetof(Aim, target), WireKind::Entity}, {offsetof(Aim, range), WireKind::F32}}};
 }
 
+inline ComponentCodec jumpsCodec() {
+    return {.component = world::Jumps::kComponentTypeId,
+            .size = sizeof(world::Jumps),
+            .fields = {{offsetof(world::Jumps, count), WireKind::U32}}};
+}
+
 inline std::shared_ptr<const schema::SchemaRegistry> registry() {
     schema::RegistryBuilder builder;
-    builder.add<Position>().add<Steer>().add<Aim>();
+    builder.add<Position>().add<Steer>().add<Aim>().add<world::Jumps>();
     return *builder.freeze();
 }
 
@@ -175,6 +182,8 @@ struct Options {
     bool blending = false;
     /// What the two above are for.
     std::vector<schema::ComponentTypeId> shownBetween = {Position::kComponentTypeId};
+    /// The count of jumps replicates too.
+    bool jumping = false;
     /// The World's ticks a second, as the server tells a client.
     std::uint64_t tickRate = 60;
     /// How much time one step is.
@@ -209,6 +218,14 @@ inline std::vector<network::EventLaneDeclaration> lanesFor(const Options& option
         lanes.push_back(world_replication::gameMessageLane(4));
     }
     return lanes;
+}
+
+inline world_replication::ReplicationTable tableFor(const Options& options) {
+    world_replication::ReplicationTable table{.components = {positionCodec(), steerCodec(), aimCodec()}};
+    if (options.jumping) {
+        table.components.push_back(jumpsCodec());
+    }
+    return table;
 }
 
 /// Everything on both sides of one connection.
@@ -247,7 +264,8 @@ struct Scenario {
         RAWFRAME_EXPECT(serverSessions->listen({"server"}).has_value());
         server = *world_replication::ReplicationServer::create(
             *serverSessions,
-            {.table = {.components = {positionCodec(), steerCodec(), aimCodec()}},
+            {.table = tableFor(options),
+             .interpolated = options.shownBetween,
              .playerComponents =
                  options.aiming
                      ? std::vector{Position::kComponentTypeId, Steer::kComponentTypeId, Aim::kComponentTypeId}
@@ -275,7 +293,7 @@ struct Scenario {
         client = *world_replication::ReplicationClient::create(
             *clientSessions,
             clientWorld,
-            {.table = {.components = {positionCodec(), steerCodec(), aimCodec()}},
+            {.table = tableFor(options),
              .input = options.aiming ? aimCodec() : steerCodec(),
              .prediction = options.predicting ? std::optional{world_replication::PredictionSettings{
                                                     .predictor = &predictor,

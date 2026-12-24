@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <maul-rhi/encoder.h>
+#include <span>
 #include <utility>
 
 namespace rawframe::render_scene_gpu {
@@ -27,6 +28,13 @@ bool ContactPass::asked(const render_scene::SceneFrame& frame) noexcept {
     return frame.contactShadows.enabled || !frame.particles.shadows.empty();
 }
 
+bool ContactPass::tells(const render_scene::SceneFrame& frame) noexcept {
+    // The translucent ones, the last, are not in the depth it reads.
+    const std::span kOpaque =
+        std::span{frame.draws}.first(frame.draws.size() - std::min(frame.translucent, frame.draws.size()));
+    return frame.contactShadows.enabled && std::ranges::any_of(kOpaque, &render_scene::SceneDraw::castsNothing);
+}
+
 result::Status ContactPass::declare(const render_scene::SceneFrame& frame,
                                     bool made,
                                     const FrameBlock& block,
@@ -44,7 +52,7 @@ result::Status ContactPass::declare(const render_scene::SceneFrame& frame,
                           .settings = {frame.contactShadows.enabled ? frame.contactShadows.length : 0.0F,
                                        frame.projection[14],
                                        static_cast<float>(frame.particles.shadows.size()),
-                                       0}};
+                                       tells(frame) ? 1.0F : 0.0F}};
     bodies_ = &frame.particles;
     mrhiTextureDef def = mrhiDefaultTextureDef();
     def.format = kAmbientFormat;
@@ -87,12 +95,15 @@ mrhiResourceId ContactPass::lit() const noexcept {
     return lit_;
 }
 
-result::Status ContactPass::addPasses(mrhiResourceId depth) {
+result::Status ContactPass::addPasses(mrhiResourceId depth, mrhiResourceId surfaces, bool surfaced) {
     if (!enabled_) {
         return {};
     }
     depth_ = depth;
-    const std::array<mrhiAccess, 4> kReads = {mrhiAccess{.resource = depth_,
+    surfaces_ = surfaces;
+    // Until the surfaces' pipelines are made there is nothing to tell by.
+    block_.settings[3] = surfaced ? block_.settings[3] : 0.0F;
+    const std::array<mrhiAccess, 5> kReads = {mrhiAccess{.resource = depth_,
                                                          .kind = mrhi_accessSampled,
                                                          .range = {.baseMip = 0,
                                                                    .mipCount = MRHI_REMAINING,
@@ -101,7 +112,8 @@ result::Status ContactPass::addPasses(mrhiResourceId depth) {
                                                                    .aspect = mrhi_aspectDepthOnly}},
                                               wholeOf(blockResource_, mrhi_accessUniform),
                                               wholeOf(shadowsResource_, mrhi_accessStorageRead),
-                                              wholeOf(cellsResource_, mrhi_accessStorageRead)};
+                                              wholeOf(cellsResource_, mrhi_accessStorageRead),
+                                              wholeOf(surfaces_, mrhi_accessSampled)};
     mrhiPassDef def = mrhiDefaultPassDef();
     def.colorTargets[0].resource = lit_;
     def.colorTargets[0].load = mrhi_loadDiscard;
@@ -139,10 +151,11 @@ result::Status ContactPass::record(const Pipelines& pipelines) {
     if (!enabled_) {
         return {};
     }
-    const std::array<mrhiBinding, 4> kBindings = {depthAt(0, depth_),
+    const std::array<mrhiBinding, 5> kBindings = {depthAt(0, depth_),
                                                   bufferAt(1, blockResource_, sizeof(ContactBlock)),
                                                   bufferAt(2, shadowsResource_, shadowBytes()),
-                                                  bufferAt(3, cellsResource_, cellBytes())};
+                                                  bufferAt(3, cellsResource_, cellBytes()),
+                                                  textureAt(4, surfaces_)};
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, pass_)) != mrhi_success ||
         (outcome = mrhiPass_SetGraphicsPipeline(native_, pass_, pipelines.contactShade.pipeline)) != mrhi_success ||

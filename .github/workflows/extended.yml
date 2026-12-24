@@ -312,6 +312,10 @@ jobs:
       (inputs.only == '' || inputs.only == null || inputs.only == 'windows')
     runs-on: windows-2025
     timeout-minutes: 120
+    env:
+      SCCACHE_CACHE_SIZE: 600M
+      # The compiler runs by itself where sccache's server fails.
+      SCCACHE_IGNORE_SERVER_IO_ERROR: 1
     permissions:
       contents: read
     steps:
@@ -340,6 +344,24 @@ jobs:
           # the image raises the Clang the STL accepts, and a separately
           # installed LLVM falls behind it.
           "$vs\VC\Tools\Llvm\x64\bin" >> $env:GITHUB_PATH
+      # The compiler's cache: ccache keeps nothing that is compiled with
+      # clang-cl's /clang: options, as the engine is. Kept by runs on main alone.
+      - name: sccache
+        env:
+          VERSION: v0.23.0
+          SHA256: 7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e
+        run: |
+          name="sccache-$VERSION-x86_64-pc-windows-msvc"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sccache.zip" "https://github.com/mozilla/sccache/releases/download/$VERSION/$name.zip"
+          echo "$SHA256 *$RUNNER_TEMP/sccache.zip" | sha256sum -c -
+          /c/Windows/System32/tar.exe -xf "$RUNNER_TEMP/sccache.zip" -C "$RUNNER_TEMP"
+          cygpath -w "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - name: Restore the compiler's cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/Mozilla/sccache
+          key: sccache-windows-development-${{ github.run_id }}
+          restore-keys: sccache-windows-development-
       - name: Restore MsQuic and OpenSSL
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -352,6 +374,8 @@ jobs:
         run: >-
           cmake --preset windows-development "-DRAWFRAME_BASH=C:/Program Files/Git/bin/bash.exe"
           "-DPython3_EXECUTABLE=$((Get-Command python).Source)"
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
       - name: Keep MsQuic and OpenSSL
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -361,6 +385,13 @@ jobs:
       - name: Build
         shell: pwsh
         run: cmake --build out/windows-development -- -k 0
+      - name: Keep the compiler's cache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/Mozilla/sccache
+          key: sccache-windows-development-${{ github.run_id }}
+        continue-on-error: true
       - name: Test
         shell: pwsh
         env:

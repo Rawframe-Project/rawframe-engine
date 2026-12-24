@@ -26,33 +26,33 @@ struct Run {
     std::uint64_t material = 0;
 };
 
-/// The lines of the picture a chunk's level is judged by, whatever the
-/// picture has: the same view draws the same chunks at any size.
-inline constexpr float kChunkLines = 1080;
+/// A mesh or a chunk of a ground as it is drawn from some distance on, and
+/// how far that is from the whole of it in meters.
+struct DrawnLevel {
+    std::vector<Run> runs;
+    /// Those of them that cast, where not all do: a ground without its skirt.
+    std::vector<Run> casts;
+    float error = 0;
+};
 
 /// A chunk of a ground: the mesh it is in among the scene's, the sphere round
 /// it in the ground's space, and its levels, the ground's own triangles
-/// first, each with how far it is from them in meters.
+/// first.
 struct Chunked {
-    struct Level {
-        std::vector<Run> runs;
-        /// Those of them that cast: the ground without its skirt.
-        std::vector<Run> casts;
-        float error = 0;
-    };
     std::uint64_t mesh = 0;
     Vector center{};
     float radius = 0;
-    std::vector<Level> levels;
+    std::vector<DrawnLevel> levels;
 };
 
-/// The level to draw a chunk at whose sphere is at `center`, relative to the
-/// eye, and `radius` wide, its model `scale` large, in a view `half` its
-/// height's angle each way: the coarsest whose error is no higher, at the
-/// sphere's nearest point, than one of the picture's kChunkLines lines. It
-/// asks nothing else of the frame, so it can be chosen elsewhere alike.
-[[nodiscard]] const Chunked::Level&
-levelSeen(const Chunked& chunk, const Vector& center, float radius, float scale, float half) noexcept;
+/// The one of `levels`, of which there is one at least, the finest first, to
+/// draw what lies in a sphere at `center`, relative to the eye, and `radius`
+/// wide, its model `scale` large, in a view that shows what is off by more than
+/// `most` meters a meter ahead: the coarsest that is not seen to be off at the
+/// sphere's nearest point. It asks nothing else of the frame, so it can be
+/// chosen elsewhere alike.
+[[nodiscard]] const DrawnLevel&
+levelSeen(std::span<const DrawnLevel> levels, const Vector& center, float radius, float scale, float most) noexcept;
 
 /// A mesh with the sphere around it, in its own space.
 struct Bounded {
@@ -62,8 +62,9 @@ struct Bounded {
     /// Its least and its greatest along each axis.
     Vector low{};
     Vector high{};
-    /// Its parts, the next joined to one of the same material.
-    std::vector<Run> runs;
+    /// Its parts, the next joined to one of the same material, and those of
+    /// its coarser levels, whose indices lie behind its own.
+    std::vector<DrawnLevel> levels;
     /// What it is drawn as instead where it is a ground.
     std::vector<Chunked> chunks;
     /// And what a frame lists it as, its entity and place left to that.

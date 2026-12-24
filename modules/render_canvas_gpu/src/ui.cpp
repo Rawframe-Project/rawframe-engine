@@ -2,6 +2,7 @@
 
 #include "generated/ui_container.h"
 #include "rawframe/render/errors.h"
+#include "rawframe/render/pipelines.h"
 #include "rawframe/render/textures.h"
 #include "rawframe/render/timing.h"
 
@@ -354,7 +355,7 @@ struct UiRenderer::State {
                 .srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOneMinusSrcAlpha, .operation = mrhi_blendAdd};
             def.colorTargets[0].alpha = def.colorTargets[0].color;
             mrhiRequestId asked{};
-            if (const mrhiResult kMade = mrhiCreateGraphicsPipeline(native, &def, &pipelines.at(at), &asked);
+            if (const mrhiResult kMade = render::createPipeline(*device, def, pipelines.at(at), asked);
                 kMade != mrhi_success) {
                 return failed("a UI pipeline could not be asked for", kMade);
             }

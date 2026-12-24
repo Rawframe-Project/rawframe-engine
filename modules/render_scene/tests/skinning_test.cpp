@@ -49,6 +49,9 @@ public:
         const auto kFound = poses.find(entity);
         return kFound == poses.end() ? nullptr : &kFound->second;
     }
+    world_animation::ShownPose shown(world::EntityHandle entity) const noexcept override {
+        return {.last = pose(entity)};
+    }
     std::span<const base::Bits128> bones(world::EntityHandle entity) const noexcept override {
         return poses.contains(entity) ? std::span<const base::Bits128>{skeleton} : std::span<const base::Bits128>{};
     }

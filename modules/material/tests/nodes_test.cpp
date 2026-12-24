@@ -552,7 +552,7 @@ RAWFRAME_TEST(AConstantIsWrittenAsItsTypedValue) {
     RAWFRAME_EXPECT(validateSurface(kColor).has_value());
     const auto kMade = generateSlang(kColor);
     RAWFRAME_EXPECT(kMade.has_value() && kMade->source.contains("float3(0.25, 0.5, 0.75)") &&
-                    kMade->source.contains("made.roughness = 0.375;"));
+                    kMade->source.contains("made.roughness = saturate(0.375);"));
     // A bool selecting, a vec2 swizzled.
     const graph::Document kChosen = surfaceOf(
         objectOf({{"specular_roughness", from(kWave, "out")}}),

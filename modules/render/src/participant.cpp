@@ -143,6 +143,12 @@ public:
         if (context.has(window::kSurfaces.name)) {
             RAWFRAME_TRY_ASSIGN(windows_, context.capability(window::kSurfaces));
         }
+        // A run that keeps its pictures compiles each pipeline as it is asked
+        // for, so that a picture holds the same whatever a compiler took.
+        if (!context.configuration().path("render.capture").has_value()) {
+            settings_->builders = context.blockingIoExecutor();
+            settings_->builder = context.owner();
+        }
         readCache(context.configuration());
         return {};
     }
@@ -551,9 +557,13 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .providedCapabilities = kProvided,
         .optionalCapabilities = kMaybe,
         .eligibility = {.roles = ~kServer},
+        .executor = {.blockingIo = true, .quota = {.maximumPendingTasks = kMostBuildsAtOnce, .mayOutlast = true}},
         // Stopping releases surfaces, which waits for nothing; destroying the
         // device waits for it to idle and the driver to end its own threads,
         // some 20 ms on lavapipe and ten times that on a loaded machine.
+        // One that ends in its first seconds may wait for a compile besides,
+        // which nothing can stop: that is told as an overrun and stays within
+        // the whole's budget.
         .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(250)},
         .observabilityIdentity = "render.device",
         .budgetOwner = "render",

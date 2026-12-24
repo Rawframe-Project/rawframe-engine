@@ -167,6 +167,7 @@ std::optional<EyeView> eyeViewOf(const SceneCamera& player, const view::HeadsetE
     view.camera.aspect = kAcross / kHigh;
     view.width = static_cast<std::uint32_t>(std::clamp(std::ceil(kWide), 1.0F, kWidestEye));
     view.height = static_cast<std::uint32_t>(std::clamp(std::ceil(kTall), 1.0F, kWidestEye));
+    view.camera.lines = static_cast<float>(view.height);
     view.viewport = {
         (-kAcross - kLeft) / (kRight - kLeft) * kWidth, (kUp - kHigh) / (kUp - kDown) * kHeight, kWide, kTall};
     return view;

@@ -67,6 +67,17 @@ SceneFrame steamed() {
     return made;
 }
 
+/// How many pixels of `picture` are darker than `other`'s.
+int darker(const std::vector<std::byte>& picture, const std::vector<std::byte>& other) {
+    int count = 0;
+    for (std::uint32_t y = 0; y < kSide; ++y) {
+        for (std::uint32_t x = 0; x < kSide; ++x) {
+            count += at(picture, x, y)[1] + 3 < at(other, x, y)[1] ? 1 : 0;
+        }
+    }
+    return count;
+}
+
 bool red(const std::array<int, 3>& pixel) {
     return pixel[0] > pixel[1] + 40;
 }
@@ -128,4 +139,34 @@ RAWFRAME_TEST(TheFloorBesideABlockIsShadedByContactShadows) {
     RAWFRAME_EXPECT(kFarSteamed[1] + 20 < kFarLit[1] && kFarSteamed[1] > kBesideShaded[1] + 6);
     RAWFRAME_EXPECT(std::abs(kBesideSteamed[1] - kBesideLit[1]) <= 3);
     RAWFRAME_EXPECT(kBesideShaded[1] + 30 < kBesideLit[1] && std::abs(kFarShaded[1] - kFarLit[1]) <= 3);
+    // The block drawn as before, and casting nothing: the picture is the one
+    // without contact shadows, along the block's edge too, where some of a
+    // pixel's samples are its and some the floor's. A roughness past its range,
+    // which a texture can give, is no mark and hides none.
+    for (const std::uint32_t kSamples : {1U, 4U}) {
+        std::array<std::optional<std::vector<std::byte>>, 3> pictures;
+        for (std::size_t which = 0; which < pictures.size(); ++which) {
+            SceneFrame frame = yard(which > 0);
+            frame.samples = kSamples;
+            frame.draws[1].castsNothing = which == 2;
+            frame.materials.push_back(render_scene::noMaterial());
+            frame.materials.back()[7] = which == 2 ? -0.5F : 2.5F;
+            frame.materials.back()[render_scene::kFlagsAt] = render_scene::kUnlitFlag;
+            frame.draws[1].material = static_cast<std::uint32_t>(frame.materials.size() - 1);
+            // The first frames ask for what the later ones draw with.
+            for (int index = 0; index < 4; ++index) {
+                pictures.at(which) = drawn(**framer, **made, frame, kMeshes);
+            }
+        }
+        const auto& [kWithout, kCast, kNothing] = pictures;
+        RAWFRAME_EXPECT(kWithout.has_value() && kCast.has_value() && kNothing.has_value());
+        if (!kWithout.has_value() || !kCast.has_value() || !kNothing.has_value()) {
+            return;
+        }
+        std::printf("%u samples: %d pixels darker for what casts, %d for what casts nothing\n",
+                    kSamples,
+                    darker(*kCast, *kWithout),
+                    darker(*kNothing, *kWithout));
+        RAWFRAME_EXPECT(darker(*kCast, *kWithout) > 10 && darker(*kNothing, *kWithout) == 0);
+    }
 }

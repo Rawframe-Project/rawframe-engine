@@ -253,6 +253,16 @@ RAWFRAME_TEST(ScansAreDeclaredByLine) {
                               "4"));
 }
 
+RAWFRAME_TEST(AGameThatInterpolatesPosesInterpolatesJumpsWithThem) {
+    constexpr std::string_view kHead = "program p.kest\nphysics3d gravity 0 -9.8 0\n"
+                                       "replicate rawframe.physics3d.pose rawframe.world.jumps\n";
+    RAWFRAME_EXPECT(parseGame(kHead).has_value());
+    RAWFRAME_EXPECT(
+        parseGame(std::string{kHead} + "interpolate rawframe.physics3d.pose rawframe.world.jumps\n").has_value());
+    const auto kAlone = parseGame(std::string{kHead} + "interpolate rawframe.physics3d.pose\n");
+    RAWFRAME_EXPECT(!kAlone.has_value() && kAlone.error().description().contains("rawframe.world.jumps"));
+}
+
 RAWFRAME_TEST(PhysicsIsDeclaredByLine) {
     auto game = parseGame("program p.kest\nphysics2d gravity 0.5 -9.8 substeps 8\n"
                           "spawn 1 rawframe.physics2d.body width=1 rawframe.physics2d.pose y=2\n");

@@ -13,6 +13,8 @@ namespace rawframe::world_kest {
 /// World's animation while it lives (the doors refuse while it is null).
 struct AnimationDoorContext {
     const world_animation::AnimationQueries* queries = nullptr;
+    /// Whether a frame system asks, which is told the pose the frame shows.
+    bool framing = false;
 };
 
 /// Adds `Animation.bone`, `Animation.event`, and `Animation.state`,

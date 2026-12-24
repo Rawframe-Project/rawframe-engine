@@ -12,7 +12,8 @@ import screen;
 
 // The jittered view's inverse, from clip space to the eye-relative World;
 // the view; the direction toward the sun; the length (nought for none), the
-// near plane, and how many bodies there are.
+// near plane, how many bodies there are, and whether a model in view casts
+// nothing.
 struct Contact
 {
     float4x4 toPoint;
@@ -39,6 +40,9 @@ struct Body
 // The optical depth at each, and that times how far along the body's way it
 // stands on the mean (halves).
 [[vk::binding(3, 0)]] StructuredBuffer<uint> cells;
+// The prepass's surfaces where a model in view casts nothing: a pixel's
+// roughness is two or more where one of its samples shows it.
+[[vk::binding(4, 0)]] Texture2D surfaces;
 
 // The least of the sun's light a body leaves, however deep: what it scatters
 // on, as its own particles have it (particles_gpu's particle.slang).
@@ -132,7 +136,8 @@ float shade(Bare bare) : SV_Target0
         {
             return passed;
         }
-        const float there = depth.Load(int3(int2(on.xy * size), 0));
+        const int3 met = int3(int2(on.xy * size), 0);
+        const float there = depth.Load(met);
         if (there <= 0.0)
         {
             continue;
@@ -140,6 +145,10 @@ float shade(Bare bare) : SV_Target0
         const float behind = on.z - near / there;
         if (behind > 0.002 * on.z && behind < thickness)
         {
+            if (contact.settings.w > 0.0 && surfaces.Load(met).w >= 2.0)
+            {
+                continue;
+            }
             return passed * smoothstep(0.5, 1.0, along / reach);
         }
     }

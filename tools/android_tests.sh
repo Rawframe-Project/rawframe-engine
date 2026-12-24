@@ -41,7 +41,7 @@ for program in $(xargs -n1 basename <"$work/programs" | grep '_tests$' | grep -F
     else
         failed=$((failed + 1))
         echo "FAIL $program: $(tr '\n' ' ' <<<"$said")"
-        "${adb[@]}" shell "grep -v '^ok' $scratch/output | head -20" | sed 's/^/    /'
+        "${adb[@]}" shell "grep -E ': (expected|error)|FAIL|Assert' $scratch/output | head -20; tail -20 $scratch/output" | sed 's/^/    /'
     fi
 done
 echo "android tests: $failed failed"

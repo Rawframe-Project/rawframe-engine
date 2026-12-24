@@ -506,6 +506,15 @@ public:
             return;
         }
         const std::uint64_t kPlacedBefore = framer_->statistics().imagesPlaced;
+        // A frame may go without what is drawn by a pipeline still compiled, be
+        // it the whole UI or the window's own: it never stands for the next. One
+        // that is answered while the frame is made may have come too late for
+        // it, so what was owed before it counts.
+        Device* const kDevice = devices_->ready();
+        if (kDevice != nullptr) {
+            kDevice->pump();
+        }
+        const bool kLacked = kDevice != nullptr && kDevice->compiling();
         // What the device idles while this one is made is not counted as the
         // frame's: whether the one before still runs is seen at the last.
         const auto kMade = framer_->make(joined_.recorders(), target_, [this] {
@@ -521,7 +530,11 @@ public:
             tellFrames();
             lastShared_ = sharing_ && framer_->statistics().imagesPlaced > kPlacedBefore;
             shared_ += lastShared_ ? 1U : 0U;
-            madeAt_ = now_;
+            if (kLacked || (kDevice != nullptr && kDevice->compiling())) {
+                madeAt_.reset();
+            } else {
+                madeAt_ = now_;
+            }
             if (framePeriod_.has_value()) {
                 dueAt_ = dueAt_.has_value() && now_ - *dueAt_ < *framePeriod_ ? *dueAt_ + *framePeriod_
                                                                               : now_ + *framePeriod_;

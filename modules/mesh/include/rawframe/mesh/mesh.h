@@ -113,6 +113,19 @@ struct Joint {
     friend bool operator==(const Joint&, const Joint&) noexcept = default;
 };
 
+/// The mesh once more with fewer triangles, over the same vertices, for where
+/// it is small on the picture.
+struct Level {
+    /// How far its surface may lie from the whole mesh's, in meters.
+    float error = 0;
+    std::vector<std::uint32_t> indices;
+    /// As the mesh's own, runs of this level's indices; a part of which
+    /// nothing is left is not among them.
+    std::vector<Part> parts;
+
+    friend bool operator==(const Level&, const Level&) noexcept = default;
+};
+
 /// Triangles as indices into the vertices, counter-clockwise from the front.
 /// Every stream but the indices has one entry a vertex, or, of the optional
 /// ones, none; a skinned mesh's positions and directions are in the space its
@@ -130,6 +143,10 @@ struct Mesh {
     std::vector<std::uint32_t> indices;
     /// In order, together covering every index exactly once.
     std::vector<Part> parts;
+    /// The indices and the parts above are the whole mesh, which is what it
+    /// collides with. These are drawn in its place from afar, each with fewer
+    /// triangles and a larger error than the one before; often none.
+    std::vector<Level> levels;
     /// None for a mesh that follows no skeleton.
     std::vector<Joint> joints;
     std::vector<Influence> influences;
@@ -145,9 +162,11 @@ struct Mesh {
 
 /// The explicit limit profile of one mesh.
 struct MeshLimits {
+    /// The indices and the parts are those of the mesh and its levels together.
     std::size_t maximumVertices = std::size_t{1} << 22U;
     std::size_t maximumIndices = std::size_t{3} << 22U;
     std::size_t maximumParts = std::size_t{1} << 12U;
+    std::size_t maximumLevels = 8;
     /// What one draw's bone palette holds.
     std::size_t maximumJoints = 256;
 };
@@ -157,7 +176,9 @@ struct MeshLimits {
 /// are empty, hold partial triangles, or do not tile the indices in order;
 /// bounds turned inside out; influences without joints or joints without
 /// influences, one that names a joint the mesh does not hold, or whose weights
-/// are not one whole; and (`OverLimit`) one past the limits.
+/// are not one whole; a level that is as the mesh may not be, or that has no
+/// fewer triangles and no larger an error than the one before; and
+/// (`OverLimit`) one past the limits.
 [[nodiscard]] result::Status validate(const Mesh& mesh, const MeshLimits& limits = {});
 
 /// The cooked form, all little-endian and in steps of four bytes. First the
@@ -165,8 +186,8 @@ struct MeshLimits {
 /// 2 and 4 the sets of values, 8 a skin) and two noughts; then 32 bits each:
 /// the count of vertices, indices, levels, parts, joints and morph targets.
 ///
-/// Then each level: its first part, its count of parts, and its error in
-/// meters. Then each part: its first index and count, its material as 64 bits,
+/// Then each level, the whole mesh first: its first part, its count of parts,
+/// and its error in meters. Then each part: its first index and count, its material as 64 bits,
 /// the center and radius of its sphere, its box's low and high corner, and its
 /// texture's scale. Then each joint: its bone, high then low 64 bits, its
 /// inverse bind's sixteen floats, one or nought for whether it moves
@@ -175,10 +196,10 @@ struct MeshLimits {
 /// Then the streams, each whole: the positions, the shading, the colors, the
 /// sets of values, the influences, and the indices as 32 bits each.
 ///
-/// There is one level, of every part, with no error; and there are no morph
-/// targets. Both have their place for when something draws them, and a mesh
-/// with more is refused until then, as is a second stream of influences
-/// (attribute 16).
+/// The levels' parts, and those parts' indices, lie one after another. There
+/// are no morph targets: they have their place for when something draws them,
+/// and a mesh with some is refused until then, as is a second stream of
+/// influences (attribute 16).
 inline constexpr std::array<char, 4> kCookedMeshSignature = {'R', 'F', 'M', 'S'};
 inline constexpr std::uint8_t kCookedMeshVersion = 3;
 

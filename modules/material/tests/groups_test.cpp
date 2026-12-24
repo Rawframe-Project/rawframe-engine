@@ -54,7 +54,7 @@ RAWFRAME_TEST(ACoatIsWrittenOverItsBase) {
                 nodeOf(kWorn, kVertexColorType, Value::object(), Value::object())});
     RAWFRAME_EXPECT(validateSurface(kMade).has_value());
     const auto kWritten = generateSlang(kMade);
-    RAWFRAME_EXPECT(kWritten.has_value() && kWritten->source.contains("made.coat = point.color.a;") &&
+    RAWFRAME_EXPECT(kWritten.has_value() && kWritten->source.contains("made.coat = saturate(point.color.a);") &&
                     kWritten->source.contains("made.coatRoughness = 0.0;") &&
                     kWritten->source.contains("made.coatNormal = float3(0.0, 1.0, 0.0);"));
     RAWFRAME_EXPECT(refusedWith(compile(kMade), MaterialError::Unsupported));

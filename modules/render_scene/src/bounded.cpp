@@ -9,14 +9,14 @@
 
 namespace rawframe::render_scene {
 
-const Chunked::Level&
-levelSeen(const Chunked& chunk, const Vector& center, float radius, float scale, float half) noexcept {
+const DrawnLevel&
+levelSeen(std::span<const DrawnLevel> levels, const Vector& center, float radius, float scale, float most) noexcept {
     const float kNearest =
         std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2])) - radius;
-    const float kLine = std::max(kNearest, 0.0F) * 2 * std::tan(half) / kChunkLines;
+    const float kMost = std::max(kNearest, 0.0F) * most;
     // Each level is at least as far off as the one before it.
-    const auto kPast = std::ranges::find_if(chunk.levels.begin() + 1, chunk.levels.end(), [&](const auto& level) {
-        return level.error * scale > kLine;
+    const auto kPast = std::ranges::find_if(levels.begin() + 1, levels.end(), [&](const auto& level) {
+        return level.error * scale > kMost;
     });
     return *(kPast - 1);
 }
@@ -79,13 +79,22 @@ std::vector<Run> runsOf(std::span<const mesh::Part> parts) {
 
 Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
     const Round kRound = roundOf(made->positions);
-    std::vector<Run> runs = runsOf(made->parts);
+    std::vector<DrawnLevel> levels = {{.runs = runsOf(made->parts), .casts = {}}};
+    auto first = static_cast<std::uint32_t>(made->indices.size());
+    for (const mesh::Level& kLevel : made->levels) {
+        DrawnLevel& level = levels.emplace_back(DrawnLevel{.runs = runsOf(kLevel.parts), .casts = {}});
+        level.error = kLevel.error;
+        for (Run& run : level.runs) {
+            run.firstIndex += first;
+        }
+        first += static_cast<std::uint32_t>(kLevel.indices.size());
+    }
     return Bounded{.mesh = std::move(made),
                    .center = kRound.center,
                    .radius = kRound.radius,
                    .low = kRound.low,
                    .high = kRound.high,
-                   .runs = std::move(runs)};
+                   .levels = std::move(levels)};
 }
 
 Chunked packed(const terrain::Chunk& chunk, mesh::Shape& pack, std::uint64_t mesh) {

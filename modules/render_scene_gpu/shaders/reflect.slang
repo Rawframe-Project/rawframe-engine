@@ -460,7 +460,9 @@ float4 march(Bare bare) : SV_Target0
     const float2 middle = (float2(at) + 0.5) / float2(float(width), float(height));
     const float4 seen = mul(reflections.toPoint, float4(middle.x * 2.0 - 1.0, 1.0 - middle.y * 2.0, here, 1.0));
     const float3 place = seen.xyz / seen.w;
-    const float4 surface = surfaces.Load(int3(at, 0));
+    float4 surface = surfaces.Load(int3(at, 0));
+    // Without the mark of what casts nothing (scene.slang's surfaceOf).
+    surface.w -= 2.0 * floor(surface.w * 0.5);
     const float3 leaning = unfolded(bent.Load(int3(at, 0)).xy);
     // Interleaved gradient noise (Jimenez 2014), another each frame.
     const float noise = 52.9829189 * frac(dot(bare.position.xy, float2(0.06711056, 0.00583715)));

@@ -502,19 +502,16 @@ if(RAWFRAME_BUILD_TESTS)
         # Shore: its water, a material as thick as the way to what lies
         # behind it, cooked by the toolchain and drawn by the renderer.
         set(SHORE_CONTENT ${CMAKE_CURRENT_BINARY_DIR}/shore_content)
-        add_test(NAME shore_cooked
-                 COMMAND rawframe_host_cook_tool ${PROJECT_SOURCE_DIR}/games/shore ${SHORE_CONTENT}
-                         ${CMAKE_CURRENT_BINARY_DIR}/shore_cook_cache)
-        set_tests_properties(shore_cooked PROPERTIES FIXTURES_SETUP shore_content PASS_REGULAR_EXPRESSION "failed 0")
         configure_file(tests/shore_drawn.conf.in ${CMAKE_CURRENT_BINARY_DIR}/shore_drawn.conf @ONLY)
         add_test(NAME shore_drawn
-                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/drawn.py
+                 COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cooked_drawn.sh
+                         $<TARGET_FILE:rawframe_host_cook_tool> ${PROJECT_SOURCE_DIR}/games/shore ${SHORE_CONTENT}
+                         ${CMAKE_CURRENT_BINARY_DIR}/shore_cook_cache ${Python3_EXECUTABLE}
                          $<TARGET_FILE:rawframe_host_arena> ${CMAKE_CURRENT_BINARY_DIR}/shore_drawn.conf
                          "\"code\":\"frames_made\"" 10
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(shore_drawn PROPERTIES
-                             FIXTURES_REQUIRED shore_content
-                             SKIP_REGULAR_EXPRESSION "skip: no device"
+                             SKIP_REGULAR_EXPRESSION "skip: no device;skip: no shader toolchain"
                              PASS_REGULAR_EXPRESSION
                              "\"code\":\"scene_drawing_summary\"[^\n]*\"modelsLeftOut\":0,.*\"code\":\"scene_summary\"[^\n]*\"gameMaterials\":5,\"unknownMaterials\":0,")
         add_test(NAME plaza_split

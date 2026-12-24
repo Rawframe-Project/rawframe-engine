@@ -735,14 +735,22 @@ RAWFRAME_TEST(AMeshsPartsDrawWithTheirOwnMaterials) {
                     {.firstIndex = 2 * kThird,
                      .indexCount = static_cast<std::uint32_t>(crate->indices.size()) - (2 * kThird),
                      .material = 0xa2}};
+    // From afar one brass and one stone triangle, half a meter off.
+    crate->levels = {{.error = 0.5F, .indices = {0, 1, 2, 3, 4, 5}, .parts = {crate->parts[0], crate->parts[3]}}};
+    crate->levels[0].parts[0].indexCount = 3;
+    crate->levels[0].parts[1].firstIndex = 3;
+    crate->levels[0].parts[1].indexCount = 3;
     constexpr std::uint64_t kCrate = 0xc4a7e;
+    auto waving = std::make_shared<material::ProgramMaterial>();
+    waving->moves = true;
     auto schema = registry();
     world::World world{schema};
-    auto scene =
-        *Scene::create(*schema,
-                       {.models = {kModelId},
-                        .meshes = {{.id = kCrate, .mesh = crate}},
-                        .materials = {{.id = 0xa1, .blob = noMaterial()}, {.id = 0xa2, .blob = noMaterial()}}});
+    auto scene = *Scene::create(*schema,
+                                {.models = {kModelId},
+                                 .meshes = {{.id = kCrate, .mesh = crate}},
+                                 .materials = {{.id = 0xa1, .blob = noMaterial()},
+                                               {.id = 0xa2, .blob = noMaterial()},
+                                               {.id = 0xa3, .blob = noMaterial(), .program = waving}}});
     const auto kPlace = [&](std::uint64_t material, double z) {
         const world::EntityHandle kEntity = *world.create();
         Model model{.mesh = kCrate, .material = material};
@@ -774,6 +782,28 @@ RAWFRAME_TEST(AMeshsPartsDrawWithTheirOwnMaterials) {
                         return draw.firstIndex == 0 && draw.indexCount == crate->indices.size() && draw.material == 2;
                     }) == 1);
     RAWFRAME_EXPECT(kBoth.unknownMaterials == 0);
+
+    // Past a kilometer, where half a line of this narrow view is half a meter
+    // high, the level, whose indices lie behind the mesh's own.
+    const auto kFar = [&](float lines) {
+        scene->extract(world);
+        const SceneFrame& kFrame =
+            scene->queue({.fovY = 2 * std::atan(1080.0F / 4000), .near = 0.1F, .aspect = 1, .lines = lines});
+        const auto kCoarse = std::ranges::count_if(kFrame.draws, [&](const SceneDraw& draw) {
+            return draw.firstIndex >= crate->indices.size() && draw.indexCount == 3;
+        });
+        return std::pair{kFrame.draws.size(), kCoarse};
+    };
+    kPlace(0, -998);
+    RAWFRAME_EXPECT(kFar(540) == std::pair(std::size_t{7}, std::ptrdiff_t{0}));
+    kPlace(0, -1002);
+    RAWFRAME_EXPECT(kFar(540) == std::pair(std::size_t{9}, std::ptrdiff_t{2}));
+    // What its material moves stays whole however far, or a flat flag would
+    // not wave.
+    kPlace(0xa3, -5000);
+    RAWFRAME_EXPECT(kFar(540) == std::pair(std::size_t{10}, std::ptrdiff_t{2}));
+    // And whole for a picture of twice the lines.
+    RAWFRAME_EXPECT(kFar(1080) == std::pair(std::size_t{11}, std::ptrdiff_t{0}));
 }
 
 RAWFRAME_TEST(TranslucentModelsComeLastFarthestFirst) {

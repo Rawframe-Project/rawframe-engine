@@ -91,6 +91,11 @@ struct KestSystems::Doorway {
     std::vector<KestStaging*> staging;
     std::vector<Component> components;
     std::vector<Prefab> prefabs;
+    /// Where `World.jumped` counts, null in a World whose game names no
+    /// `rawframe.world.jumps`.
+    const schema::ComponentDescriptor* jumps = nullptr;
+    schema::ComponentRuntimeId jumpsRuntime;
+    bool jumpsHeard = true;
     // Reused by every spawn, sized when the systems are declared, so a
     // spawn allocates nothing.
     std::vector<std::byte> prefabScratch;
@@ -135,6 +140,7 @@ inline constexpr std::array<kest::Parameter, 1> kPrefabParameter = {kest::Parame
 void createDoor(kest::DoorCall& call, void* context) noexcept;
 void spawnDoor(kest::DoorCall& call, void* context) noexcept;
 void destroyDoor(kest::DoorCall& call, void* context) noexcept;
+void jumpedDoor(kest::DoorCall& call, void* context) noexcept;
 void tickDoor(kest::DoorCall& call, void* context) noexcept;
 void belowDoor(kest::DoorCall& call, void* context) noexcept;
 void below64Door(kest::DoorCall& call, void* context) noexcept;

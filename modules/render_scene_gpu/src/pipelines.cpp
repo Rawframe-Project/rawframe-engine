@@ -25,6 +25,7 @@
 #include "generated/sky_container.h"
 #include "generated/temporal_container.h"
 #include "generated/tonemap_container.h"
+#include "rawframe/render/pipelines.h"
 #include "rawframe/render_scene_gpu/errors.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 
@@ -163,8 +164,7 @@ result::Status Pipelines::refused(mrhiResult outcome, const char* label, std::si
 
 result::Status Pipelines::ask(const mrhiGraphicsPipelineDef& def, Asked& asked) {
     mrhiRequestId request{};
-    if (const mrhiResult kMade = mrhiCreateGraphicsPipeline(native, &def, &asked.pipeline, &request);
-        kMade != mrhi_success) {
+    if (const mrhiResult kMade = render::createPipeline(*device, def, asked.pipeline, request); kMade != mrhi_success) {
         return refused(kMade, def.label, def.labelLength);
     }
     asked.request = render::requestKey(request.index1, request.generation);
@@ -173,8 +173,7 @@ result::Status Pipelines::ask(const mrhiGraphicsPipelineDef& def, Asked& asked) 
 
 result::Status Pipelines::ask(const mrhiComputePipelineDef& def, Asked& asked) {
     mrhiRequestId request{};
-    if (const mrhiResult kMade = mrhiCreateComputePipeline(native, &def, &asked.compute, &request);
-        kMade != mrhi_success) {
+    if (const mrhiResult kMade = render::createPipeline(*device, def, asked.compute, request); kMade != mrhi_success) {
         return refused(kMade, def.label, def.labelLength);
     }
     asked.request = render::requestKey(request.index1, request.generation);
