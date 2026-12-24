@@ -303,7 +303,7 @@ result::Result<CommitReport> World::apply(CommandBuffer& buffer) {
     return report;
 }
 
-void* World::getErased(EntityHandle entity, schema::ComponentRuntimeId component) noexcept {
+void* World::writeErased(EntityHandle entity, schema::ComponentRuntimeId component) noexcept {
     if (!alive(entity)) {
         return nullptr;
     }

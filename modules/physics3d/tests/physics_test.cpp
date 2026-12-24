@@ -9,6 +9,7 @@
 #include "rawframe/physics3d/physics.h"
 #include "rawframe/terrain/ground.h"
 #include "rawframe/test/test.h"
+#include "rawframe/world/column_query.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world/world.h"
 
@@ -136,6 +137,32 @@ RAWFRAME_TEST(ABodyOfHigherDominanceIsNotPushedByWhatItMeets) {
     // and target the check builds, x86-64 and wasm32 alike.
     std::printf("dominance digest %016llx\n", static_cast<unsigned long long>(scene.physics->digest()));
     RAWFRAME_EXPECT(scene.physics->digest() == 0xdf2bab9360d13d30ULL);
+}
+
+RAWFRAME_TEST(AStepLeavesAtRestWhatItOnlyReads) {
+    // An impulse of nought, no target, and what its shape is made of: none is
+    // handed out to be written, so replication has nothing to look at again.
+    Scene scene;
+    const world::EntityHandle kBody =
+        scene.body(Body3D{.motion = static_cast<std::uint8_t>(Motion::Dynamic)}, {.x = 0});
+    RAWFRAME_EXPECT(scene.world.insert(kBody, *scene.schema->key<Target3D>(), Target3D{}).has_value());
+    RAWFRAME_EXPECT(scene.world.insert(kBody, *scene.schema->key<Mesh3D>(), Mesh3D{}).has_value());
+    const std::array<world::ColumnTerm, 3> kTerms = {
+        world::ColumnTerm{*scene.schema->find(Impulse3D::kComponentTypeId)},
+        world::ColumnTerm{*scene.schema->find(Target3D::kComponentTypeId)},
+        world::ColumnTerm{*scene.schema->find(Mesh3D::kComponentTypeId)}};
+    auto read = *world::ColumnQuery::resolve(kTerms, *scene.schema);
+    const auto kVersion = [&] {
+        std::uint64_t version = 0;
+        read.forEachChunk(scene.world, [&version](const world::ColumnChunk& chunk) {
+            version = chunk.version;
+        });
+        return version;
+    };
+    scene.run(2);
+    const std::uint64_t kBefore = kVersion();
+    scene.run(5);
+    RAWFRAME_EXPECT(kBefore != 0 && kVersion() == kBefore);
 }
 
 RAWFRAME_TEST(AKinematicBodyIsCarriedToItsTargetPushingWhatItMeets) {

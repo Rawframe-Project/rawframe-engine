@@ -422,7 +422,7 @@ struct Physics2D::State {
     }
 
     [[nodiscard]] Contact2D* contactOf(world::World& world, world::EntityHandle entity) const {
-        return entity.isNull() ? nullptr : static_cast<Contact2D*>(world.getErased(entity, *contact));
+        return entity.isNull() ? nullptr : static_cast<Contact2D*>(world.writeErased(entity, *contact));
     }
 
     /// Every Contact2D of a body, from this step's event streams and what
@@ -763,7 +763,7 @@ struct Physics2D::State {
                             rows.push_back(Row{.entity = entity, .body = &body, .pose = &pose, .velocity = &velocity});
                         });
         for (Row& row : rows) {
-            row.character = static_cast<Character2D*>(world.getErased(row.entity, *character));
+            row.character = static_cast<Character2D*>(world.writeErased(row.entity, *character));
             row.tiles = static_cast<const Tiles2D*>(world.getErased(row.entity, *tilesShape));
         }
         std::sort(rows.begin(), rows.end(), [](const Row& left, const Row& right) {
@@ -825,18 +825,19 @@ struct Physics2D::State {
                 }
             }
             if (impulse) {
-                auto* const kImpulse = static_cast<Impulse2D*>(world.getErased(row.entity, *impulse));
+                // Read first: one at nought is left at rest.
+                const auto* const kImpulse = static_cast<const Impulse2D*>(world.getErased(row.entity, *impulse));
                 if (kImpulse != nullptr && !same(*kImpulse, Impulse2D{})) {
                     if (finite(kImpulse->x) && finite(kImpulse->y) && finite(kImpulse->angular)) {
                         m2Body_ApplyLinearImpulse(physics, entry.body, m2Vec2{kImpulse->x, kImpulse->y});
                         m2Body_ApplyAngularImpulse(physics, entry.body, kImpulse->angular);
                         ++statistics.impulses;
                     }
-                    *kImpulse = Impulse2D{};
+                    *static_cast<Impulse2D*>(world.writeErased(row.entity, *impulse)) = Impulse2D{};
                 }
             }
             if (target) {
-                auto* const kTarget = static_cast<Target2D*>(world.getErased(row.entity, *target));
+                const auto* const kTarget = static_cast<const Target2D*>(world.getErased(row.entity, *target));
                 if (kTarget != nullptr && kTarget->set) {
                     const Pose2D kGoal{.x = kTarget->x, .y = kTarget->y, .c = kTarget->c, .s = kTarget->s};
                     if (entry.made.motion == static_cast<std::uint8_t>(physics::Motion::Kinematic) &&
@@ -849,7 +850,7 @@ struct Physics2D::State {
                             ++statistics.targets;
                         }
                     }
-                    kTarget->set = false;
+                    static_cast<Target2D*>(world.writeErased(row.entity, *target))->set = false;
                 }
             }
         }

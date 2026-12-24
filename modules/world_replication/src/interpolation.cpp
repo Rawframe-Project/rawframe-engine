@@ -161,7 +161,7 @@ void Interpolation::show(world::World& world,
         if (entity == mirrored.end() || entity->first != key.first || states.empty()) {
             continue;
         }
-        void* const kInto = world.getErased(entity->second, table[key.second]);
+        void* const kInto = world.writeErased(entity->second, table[key.second]);
         const ComponentCodec& codec = table_[key.second];
         // The newest state at or before the moment, and the one after it.
         std::size_t earlier = 0;
@@ -308,7 +308,7 @@ void TickBlend::show(world::World& world,
                 ++shownBlended_;
             }
         }
-        void* const kInto = world.getErased(entity->second, table[key.second]);
+        void* const kInto = world.writeErased(entity->second, table[key.second]);
         if (kInto != nullptr) {
             std::memcpy(kInto, value.data(), codec.size);
         } else {

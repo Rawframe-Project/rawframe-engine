@@ -292,8 +292,10 @@ struct WorldAnimation::State {
         evaluator.evaluateProperties(played.instance, values);
         const std::vector<PropertyField>& fields = settings.animators[played.settings].properties;
         for (std::size_t at = 0; at < values.size(); ++at) {
-            auto* data = static_cast<std::byte*>(stepped.getErased(entity, components[at]));
-            if (values[at].has_value() && data != nullptr) {
+            if (!values[at].has_value()) {
+                continue;
+            }
+            if (auto* data = static_cast<std::byte*>(stepped.writeErased(entity, components[at])); data != nullptr) {
                 write(data, fields[at], *values[at]);
             }
         }
@@ -365,7 +367,7 @@ struct WorldAnimation::State {
     }
 
     /// Parameters from the fields the animator binds them to, as committed.
-    void takeParameters(world::World& stepped, world::EntityHandle entity, Playing& played) {
+    void takeParameters(const world::World& stepped, world::EntityHandle entity, Playing& played) {
         const std::optional<schema::ComponentRuntimeId>& component = parameters[played.settings];
         if (!component.has_value()) {
             return;

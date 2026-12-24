@@ -173,14 +173,13 @@ SceneFollower::apply(world::World& world, const GameScenes& scenes, FollowedScen
         for (auto& [component, bytes] : authored[index]) {
             RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kId, world.registry().find(component));
             const std::vector<std::byte>* kWas = kBefore != nullptr ? valuesOf(*kBefore, component) : nullptr;
-            void* held = world.getErased(kEntity, kId);
-            if (held == nullptr) {
+            if (world.getErased(kEntity, kId) == nullptr) {
                 std::vector<std::byte> copy = bytes;
                 RAWFRAME_TRY(world.insertErased(kEntity, kId, copy.data()));
                 changed = true;
             } else if (kWas == nullptr || *kWas != bytes) {
                 // Only what the scene changed: play's own changes stand.
-                std::memcpy(held, bytes.data(), bytes.size());
+                std::memcpy(world.writeErased(kEntity, kId), bytes.data(), bytes.size());
                 changed = true;
             }
         }

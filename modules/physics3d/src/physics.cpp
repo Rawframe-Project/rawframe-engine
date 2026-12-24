@@ -583,7 +583,7 @@ struct Physics3D::State {
                             rows.push_back(Row{.entity = entity, .body = &body, .pose = &pose, .velocity = &velocity});
                         });
         for (Row& row : rows) {
-            row.character = static_cast<Character3D*>(world.getErased(row.entity, *character));
+            row.character = static_cast<Character3D*>(world.writeErased(row.entity, *character));
             row.mesh = static_cast<const Mesh3D*>(world.getErased(row.entity, *meshShape));
         }
         std::sort(rows.begin(), rows.end(), [](const Row& left, const Row& right) {
@@ -648,7 +648,8 @@ struct Physics3D::State {
                 }
             }
             if (simulated && impulse) {
-                auto* const kImpulse = static_cast<Impulse3D*>(world.getErased(row.entity, *impulse));
+                // Read first: one at nought is left at rest.
+                const auto* const kImpulse = static_cast<const Impulse3D*>(world.getErased(row.entity, *impulse));
                 if (kImpulse != nullptr && !same(*kImpulse, Impulse3D{})) {
                     if (finite(kImpulse->x) && finite(kImpulse->y) && finite(kImpulse->z) &&
                         finite(kImpulse->angularX) && finite(kImpulse->angularY) && finite(kImpulse->angularZ)) {
@@ -657,11 +658,11 @@ struct Physics3D::State {
                             physics, entry.body, m3Vec3{kImpulse->angularX, kImpulse->angularY, kImpulse->angularZ});
                         ++statistics.impulses;
                     }
-                    *kImpulse = Impulse3D{};
+                    *static_cast<Impulse3D*>(world.writeErased(row.entity, *impulse)) = Impulse3D{};
                 }
             }
             if (simulated && target) {
-                auto* const kTarget = static_cast<Target3D*>(world.getErased(row.entity, *target));
+                const auto* const kTarget = static_cast<const Target3D*>(world.getErased(row.entity, *target));
                 if (kTarget != nullptr && kTarget->set) {
                     const Pose3D kGoal{.x = kTarget->x,
                                        .y = kTarget->y,
@@ -681,7 +682,7 @@ struct Physics3D::State {
                             ++statistics.targets;
                         }
                     }
-                    kTarget->set = false;
+                    static_cast<Target3D*>(world.writeErased(row.entity, *target))->set = false;
                 }
             }
         }

@@ -146,7 +146,7 @@ void GameSequences::play(world::World& world, double seconds) {
                         }
                         for (const auto& [kTrack, kEntity] : kCast->second) {
                             auto* const animator =
-                                static_cast<world_animation::Animator*>(world.getErased(kEntity, *animator_));
+                                static_cast<world_animation::Animator*>(world.writeErased(kEntity, *animator_));
                             if (kTrack == key.track && animator != nullptr) {
                                 animator->graph = key.animator;
                             }
