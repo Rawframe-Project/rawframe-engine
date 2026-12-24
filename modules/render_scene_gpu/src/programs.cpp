@@ -70,6 +70,16 @@ std::string refusalOf(const result::Error& error, std::string_view part) {
     return made;
 }
 
+/// Whether a pipeline of it is asked for and not made.
+bool waits(const ProgramShading& shading) {
+    for (std::size_t variant = 0; variant < shading.variants.size() && !shading.refused; ++variant) {
+        if (shading.asked.at(variant) && !shading.variants.at(variant).ready) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::string textOf(const base::Bits128& digest) {
     std::string text(base::kBits128HexDigits, '0');
     base::formatBits128Hex(digest, std::span<char, base::kBits128HexDigits>{text.data(), text.size()});
@@ -176,6 +186,10 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
                 shading.refusal = refusalOf(kAsked.error(), kLabels.at(variant));
             }
         }
+    }
+    // Those of a material that changed meanwhile too, which nothing names now:
+    // one never answered would be held, and waited for, for good.
+    for (auto& [program, shading] : programs) {
         for (std::size_t variant = 0; variant < shading.variants.size() && !shading.refused; ++variant) {
             if (shading.asked.at(variant) && !shading.variants.at(variant).ready) {
                 const auto kAnswered = answered({&shading.variants.at(variant)});
@@ -189,23 +203,15 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
 }
 
 bool Pipelines::programsMade(std::span<const std::shared_ptr<const material::ProgramMaterial>> named) const {
-    return !programsWaiting() && std::ranges::all_of(named, [this](const auto& each) {
-        return each == nullptr || programs.contains(each.get());
+    return std::ranges::all_of(named, [this](const auto& each) {
+        const auto kHeld = programs.find(each.get());
+        return each == nullptr || (kHeld != programs.end() && !waits(kHeld->second));
     });
 }
 
 bool Pipelines::programsWaiting() const {
     return std::ranges::any_of(programs, [](const auto& each) {
-        const ProgramShading& kShading = each.second;
-        if (kShading.refused) {
-            return false;
-        }
-        for (std::size_t variant = 0; variant < kShading.variants.size(); ++variant) {
-            if (kShading.asked.at(variant) && !kShading.variants.at(variant).ready) {
-                return true;
-            }
-        }
-        return false;
+        return waits(each.second);
     });
 }
 
