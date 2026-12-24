@@ -411,7 +411,8 @@ result::Result<CookedGame> readCookedGame(std::string_view bytes) {
         textures == nullptr || textures->kind() != Value::Kind::Array || materials == nullptr ||
         materials->kind() != Value::Kind::Array || fonts == nullptr || fonts->kind() != Value::Kind::Array ||
         text == nullptr || std::ranges::any_of(kOptional, [](const Value* part) {
-            return part != nullptr && part->kind() != Value::Kind::Array;
+            // An empty one is left out, so that a game has one record alone.
+            return part != nullptr && (part->kind() != Value::Kind::Array || part->items().empty());
         })) {
         return std::unexpected<result::Error>{invalid("a cooked game is game.description, format 8, and its parts")};
     }
