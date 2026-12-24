@@ -93,7 +93,7 @@ RAWFRAME_TEST(ACoverKeepsClearOfTheSplinesItNames) {
     rig.scene = *Scene::create(*rig.schema, settings);
     // Thinned away, or of a document the game has not, none is shown.
     for (const Cover& kNone : {Cover{.cover = kField, .thinned = 1}, Cover{.cover = 0x77}}) {
-        *static_cast<Cover*>(rig.world.getErased(kEntity, *rig.schema->find(test_rig::kCoverId))) = kNone;
+        *static_cast<Cover*>(rig.world.writeErased(kEntity, *rig.schema->find(test_rig::kCoverId))) = kNone;
         const SceneFrame& kEmpty = rig.frame({.fovY = 1, .aspect = 1});
         RAWFRAME_EXPECT(kEmpty.covers.empty() && kEmpty.unknownCovers == (kNone.cover == kField ? 0U : 1U));
     }

@@ -139,7 +139,7 @@ inline std::vector<world::EntityHandle> holding(world::World& world, schema::Com
 
 /// An entity's component `id`, as the program lays it out, or none.
 template <typename T> T* valueOf(world::World& world, world::EntityHandle entity, schema::ComponentTypeId id) {
-    return static_cast<T*>(world.getErased(entity, *world.registry().find(id)));
+    return static_cast<T*>(world.writeErased(entity, *world.registry().find(id)));
 }
 
 template <typename T> void put(world::World& world, world::EntityHandle entity, schema::ComponentTypeId id, T value) {

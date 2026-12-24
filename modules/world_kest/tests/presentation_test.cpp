@@ -456,7 +456,7 @@ fn draw(count: i32, views: [canvas.Camera]) {
     RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     // The line alone: the view's offset is past the box's and sphere's.
     RAWFRAME_EXPECT(kCount(drawings, Kind::Line) == 1 && drawings.shapes.size() == 1 && drawings.tick == 1);
-    auto* view = static_cast<Camera*>(mirror.getErased(kPlayer, *kRegistry->find(kViewId)));
+    auto* view = static_cast<Camera*>(mirror.writeErased(kPlayer, *kRegistry->find(kViewId)));
     RAWFRAME_EXPECT(view != nullptr);
     if (view == nullptr) {
         return;
@@ -801,7 +801,7 @@ fn makes(count: i32, views: [canvas.Camera]) {
     for (int drawn = 0; drawn < kFrames; ++drawn) {
         // A meter a second, blended to this frame.
         const double kNow = drawn / 144.0;
-        static_cast<Stick*>(mirror.getErased(kPlayer, *kRegistry->find(kStickId)))->run = static_cast<float>(kNow);
+        static_cast<Stick*>(mirror.writeErased(kPlayer, *kRegistry->find(kStickId)))->run = static_cast<float>(kNow);
         for (; static_cast<double>(ticks) / 60 <= kNow; ++ticks) {
             RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, ticks, kRate).has_value());
         }

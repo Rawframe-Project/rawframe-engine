@@ -483,7 +483,7 @@ struct ReplicationClient::State {
                 continue;
             }
             const schema::ComponentRuntimeId kId = table[record.component];
-            void* const kValue = world->getErased(record.entity, kId);
+            void* const kValue = world->writeErased(record.entity, kId);
             if (kValue != nullptr) {
                 std::memcpy(kValue, staging.data() + record.offset, settings.table.components[record.component].size);
             } else {
@@ -591,7 +591,7 @@ struct ReplicationClient::State {
                     value = interpolation->newest(net, kIndex);
                 } else if (tickBlend && tickBlend->blends(kIndex) && !tickBlend->newest(net, kIndex).empty()) {
                     value = tickBlend->newest(net, kIndex);
-                } else if (const void* const kHeld = std::as_const(*world).getErased(entity, table[kIndex])) {
+                } else if (const void* const kHeld = world->getErased(entity, table[kIndex])) {
                     value = std::span{static_cast<const std::byte*>(kHeld), codec.size};
                 }
                 if (!value.empty()) {
@@ -631,7 +631,7 @@ struct ReplicationClient::State {
                 }
                 continue;
             }
-            void* const kInto = world->getErased(session.owned, table[index]);
+            void* const kInto = world->writeErased(session.owned, table[index]);
             if (kInto != nullptr) {
                 std::memcpy(kInto, kValue->data(), kValue->size());
             }

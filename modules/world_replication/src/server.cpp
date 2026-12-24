@@ -350,7 +350,7 @@ void ReplicationServer::State::applyInputs(world::World& world) {
         }
         if (perception) {
             // A held command keeps the moment of the one it repeats.
-            auto* const kInto = static_cast<Perception*>(world.getErased(peer.player, *perception));
+            auto* const kInto = static_cast<Perception*>(world.writeErased(peer.player, *perception));
             if (kInto != nullptr) {
                 *kInto = peer.seen;
             }
@@ -362,7 +362,7 @@ void ReplicationServer::State::applyInputs(world::World& world) {
         // A game may keep the input from its player for a while, as a stun
         // does. Its ticks are consumed too, or the client would be early by
         // all of them once it is back, and not heard until it had waited.
-        if (auto* const kValue = static_cast<std::byte*>(world.getErased(peer.player, *input)); kValue != nullptr) {
+        if (auto* const kValue = static_cast<std::byte*>(world.writeErased(peer.player, *input)); kValue != nullptr) {
             network::Reader reader{command};
             const PeerNames kNames{peer};
             static_cast<void>(settings.input->decode(reader, kValue, &kNames));

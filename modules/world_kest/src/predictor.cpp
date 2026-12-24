@@ -215,14 +215,14 @@ public:
         if (!kRuntime.has_value()) {
             return {};
         }
-        const auto* value = static_cast<const std::byte*>(std::as_const(*world_).getErased(player_, *kRuntime));
+        const auto* value = static_cast<const std::byte*>(world_->getErased(player_, *kRuntime));
         return value == nullptr ? std::span<const std::byte>{}
                                 : std::span{value, registry_->descriptor(*kRuntime).size};
     }
 
     result::Status set(schema::ComponentTypeId component, std::span<const std::byte> value) override {
         RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kRuntime, registry_->find(component));
-        void* const kInto = world_->getErased(player_, kRuntime);
+        void* const kInto = world_->writeErased(player_, kRuntime);
         if (kInto == nullptr || value.size() != registry_->descriptor(kRuntime).size) {
             return result::fail(result::ErrorClass::InvalidArgument,
                                 kWorldKestDomain,
@@ -310,7 +310,7 @@ private:
             if (value.value.size() != registry_->descriptor(kRuntime).size) {
                 continue;
             }
-            if (void* const kInto = world_->getErased(entity, kRuntime)) {
+            if (void* const kInto = world_->writeErased(entity, kRuntime)) {
                 std::memcpy(kInto, value.value.data(), value.value.size());
             } else {
                 std::vector<std::byte> copy(value.value.begin(), value.value.end());
