@@ -360,11 +360,13 @@ struct Pipelines {
     /// for, plain and, where the frame wants them, under decals and
     /// multisampled (`sampled`); those asked before polled. A program refused
     /// is refused for good, and is no frame's failure. `ids` are the materials'
-    /// identities, at the places of `named`.
+    /// identities, at the places of `named`. At most `most` programs not seen
+    /// before have their shaders made.
     void wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named,
                       std::span<const std::uint64_t> ids,
                       bool decaled,
-                      bool sampled);
+                      bool sampled,
+                      std::size_t most = SIZE_MAX);
 
     /// The pipeline `program` draws `shade` with, made; none before, and
     /// for a program refused.

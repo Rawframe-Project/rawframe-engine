@@ -565,8 +565,13 @@ void DeviceTextures::settle(UploadShare& share) {
     store.letGoUntil(kAnyMay, [&] {
         return fresh <= places();
     });
+    bool uploads = true;
     for (const auto& [id, image] : lacking) {
         auto found = store.held.find(id);
+        // One that gets none of this frame's uploads is made when it does.
+        if (image != nullptr && !uploads) {
+            continue;
+        }
         if (image != nullptr) {
             std::optional<Held> made = places() > 0 ? store.made(image) : std::nullopt;
             if (!made.has_value()) {
@@ -579,6 +584,7 @@ void DeviceTextures::settle(UploadShare& share) {
         Held& held = found->second;
         held.granted = kNow;
         held.pieces = piecesOf(*held.source, held.written, share.left());
+        uploads = uploads && !held.pieces.empty();
         for (const Piece& kPiece : held.pieces) {
             share.take(kPiece.staged);
         }
