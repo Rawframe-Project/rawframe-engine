@@ -725,6 +725,35 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
                 kStoneWithin);
     RAWFRAME_EXPECT(kThinBelow > kThickBelow + 20 && kThinBelow > kLeafBelow + 20);
     RAWFRAME_EXPECT(kWithin < kOutside - 15 && kWithin > 0 && kStoneWithin == kStone);
+    // A leaf or a stone takes the sun as a box of its look does, whose face
+    // is where its middle is: bright with the sun behind the eye, and in its
+    // own shade against it.
+    const auto kLikeABox = [&](std::array<float, 3> toSun, bool boxed) {
+        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(grey)), 0, 3);
+        given.shadows.count = 0;
+        given.lights.toSun = toSun;
+        given.lights.sun = {15000, 15000, 15000};
+        given.lights.sky = {0, 0, 0};
+        given.lights.ground = {0, 0, 0};
+        given.particles.emitters[0].lit = true;
+        given.particles.emitters[0].surface = true;
+        if (boxed) {
+            given.particles = {};
+            given.draws = {box(6, 1, {1, 1, 1, 1})};
+        }
+        const auto kPixels =
+            boxed ? drawn(**framer, **made, given, kMeshes)
+                  : drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
+    };
+    const int kStoneWith = kLikeABox(kBack, false);
+    const int kBoxWith = kLikeABox(kBack, true);
+    const int kStoneAgainst = kLikeABox(kAhead, false);
+    const int kBoxAgainst = kLikeABox(kAhead, true);
+    std::printf(
+        "with the sun: a stone %d, a box %d; against it %d and %d\n", kStoneWith, kBoxWith, kStoneAgainst, kBoxAgainst);
+    RAWFRAME_EXPECT(kBoxWith > 60 && std::abs(kStoneWith - kBoxWith) < 15);
+    RAWFRAME_EXPECT(kStoneAgainst < 5 && kBoxAgainst < 5);
     // Brighter than white, an orange one is brighter and as orange.
     const auto kOrange = [&](float brightness) {
         SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(white)), 0, 3);

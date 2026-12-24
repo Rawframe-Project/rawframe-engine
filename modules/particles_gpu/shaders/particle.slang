@@ -604,7 +604,11 @@ float3 lightOn(Corner corner, float3 bent, float thick, bool surface)
         corner.body.xyz + corner.across * (corner.body.w * (1.0 - own)) + kOwnRound * lerp(toEye, round, own);
     const float3 normal = faces / max(length(faces), 1e-3);
     const float3 toSun = view.light.toSun.xyz;
-    const float3 sun = view.light.sun.rgb * (sunThrough(thick, -dot(toEye, toSun), dot(normal, toSun)) * corner.lit.x);
+    // A leaf or a stone gives back what falls on its face, as a matte model
+    // does, and none of it goes on through.
+    const float faced = dot(normal, toSun);
+    const float given = surface ? max(faced, 0.0) / 3.14159265 : sunThrough(thick, -dot(toEye, toSun), faced);
+    const float3 sun = view.light.sun.rgb * (given * corner.lit.x);
     // In a body what lies behind it, as the eye sees it, shines on through: the
     // rest is what falls on its face.
     const float through = surface ? 0.0 : min(kComesThrough / (1.0 + thick / kHeldBack), 1.0);
