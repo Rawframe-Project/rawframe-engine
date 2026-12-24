@@ -79,6 +79,9 @@ public:
         scene_->restsWhen([frames = frames_](const composition::HostFrame& frame) {
             return frames->resting(frame);
         });
+        scene_->lostWhen([frames = frames_] {
+            return frames->lost();
+        });
         // An editor's preview, whose frames' passes are timed.
         if (context.has(view::kPreviewCamera.name)) {
             RAWFRAME_TRY_ASSIGN(preview_, context.capability(view::kPreviewCamera));
@@ -178,11 +181,6 @@ public:
         if (const render::FramePace kPace = frames_->pace(); kPace.done != paced_) {
             paced_ = kPace.done;
             scene_->paced(kPace.atLeast, kPace.atMost, kPace.budget);
-        }
-        // Nor does the scene ask for what the device had no room for again.
-        if (const std::uint64_t kRefused = frames_->refused(); kRefused != refused_) {
-            refused_ = kRefused;
-            scene_->crowded();
         }
         const auto kPlanned = frames_->planned();
         if (!kPlanned.has_value()) {
@@ -446,6 +444,7 @@ public:
             return;
         }
         scene_->restsWhen({});
+        scene_->lostWhen({});
         RendererStatistics statistics;
         // In split-screen, the first player's view's.
         const bool kSplit = !regions_.empty();
@@ -786,8 +785,6 @@ private:
     bool failed_ = false;
     /// The frames done the scene was told of.
     std::uint64_t paced_ = 0;
-    /// The frames the device had no room for, as the scene was last told.
-    std::uint64_t refused_ = 0;
     /// The materials linked with another engine's scene, that scene, and
     /// whether the run's log was told.
     std::uint64_t strangers_ = 0;

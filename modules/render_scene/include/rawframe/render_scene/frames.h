@@ -90,6 +90,11 @@ public:
     /// is not drawn again, is taken too. A render texture's drawn on demand
     /// that it did not take is offered again, as one missed.
     virtual void taken() noexcept = 0;
+    /// `lost` is asked before each extraction, where the frames queued last
+    /// were `taken`: where it says yes they came to nothing on the device
+    /// (`render::Frames::lost`), and are as if none had taken them. Empty, what
+    /// is taken is drawn.
+    virtual void lostWhen(std::function<bool()> lost) = 0;
     /// The color around the regions, 8-bit sRGB: a constrained aspect's
     /// bars, else black.
     [[nodiscard]] virtual std::array<std::uint8_t, 3> bars() const noexcept = 0;
@@ -108,11 +113,6 @@ public:
     /// given: one drawn on demand is offered it again in the next
     /// iteration, unless a new one is due.
     virtual void missed(std::uint64_t id) noexcept = 0;
-    /// The device had no room for the last frame and left it out
-    /// (`render::Frames::refused`): from now on the squares of the lamps'
-    /// shadows draw at most three quarters of what that frame's did, the
-    /// smallest lamps without a shadow.
-    virtual void crowded() noexcept = 0;
     /// The view's size in pixels: `scene.width` and `scene.height` until
     /// what shows it sets another.
     [[nodiscard]] virtual std::uint32_t width() const noexcept = 0;

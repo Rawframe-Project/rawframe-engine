@@ -1142,10 +1142,6 @@ const std::optional<Clouds>& Scene::extractedClouds() const noexcept {
     return state_->cloudsNow;
 }
 
-void Scene::boundLampCasters(std::size_t most) noexcept {
-    state_->settings.limits.maximumLampCasters = most;
-}
-
 void Scene::carryClouds(const std::array<double, 2>& drift) noexcept {
     state_->cloudsDrift = drift;
 }

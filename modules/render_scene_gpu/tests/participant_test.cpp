@@ -86,8 +86,8 @@ public:
     render::FramePace pace() const noexcept override {
         return {};
     }
-    std::uint64_t refused() const noexcept override {
-        return 0;
+    bool lost() const noexcept override {
+        return false;
     }
     void timePasses(bool /*timed*/) noexcept override {
     }
@@ -165,6 +165,8 @@ public:
     }
     void restsWhen(std::function<bool(const composition::HostFrame&)> /*resting*/) override {
     }
+    void lostWhen(std::function<bool()> /*lost*/) override {
+    }
     void taken() noexcept override {
         took = true;
     }
@@ -177,8 +179,6 @@ public:
     void paced(execution::MonotonicDuration /*atLeast*/,
                execution::MonotonicDuration /*atMost*/,
                execution::MonotonicDuration /*budget*/) noexcept override {
-    }
-    void crowded() noexcept override {
     }
     void missed(std::uint64_t /*id*/) noexcept override {
     }

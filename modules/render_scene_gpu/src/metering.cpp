@@ -184,7 +184,8 @@ Metering::record(const Pipelines& pipelines, mrhiResourceId scene, std::uint32_t
 }
 
 void Metering::ended(bool submitted) noexcept {
-    carried_ = submitted && metered_;
+    // A frame that was dropped wrote nothing: what the last one left is there.
+    carried_ = submitted ? metered_ : carried_;
 }
 
 bool Metering::atOnce() const noexcept {

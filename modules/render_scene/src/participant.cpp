@@ -43,7 +43,6 @@ constexpr std::string_view kProvided[] = {kSceneFrames.name};
 constexpr diagnostics::EventIdentity kMaterialUnread{"scene", "material_unread"};
 constexpr diagnostics::EventIdentity kMaterialsReloaded{"scene", "materials_reloaded"};
 constexpr diagnostics::EventIdentity kRenderScaleChanged{"scene", "render_scale_changed"};
-constexpr diagnostics::EventIdentity kLampsCrowded{"scene", "lamp_shadows_crowded"};
 constexpr diagnostics::EventIdentity kEyesSummary{"scene", "scene_eyes_summary"};
 constexpr diagnostics::EventIdentity kCastingUnknown{"scene", "scene_casting_unknown"};
 constexpr diagnostics::EventIdentity kCoverUnknown{"scene", "scene_cover_unknown"};
@@ -253,7 +252,7 @@ public:
             return;
         }
         if (phase == composition::HostPhase::PresentationExtract) {
-            if (!taken_) {
+            if (!taken_ || (lost_ && lost_())) {
                 textureViews_.undrawn();
                 notTaken_ += queued_ != nullptr ? 1 : 0;
                 undrawn();
@@ -326,7 +325,6 @@ public:
             }
             presentEyes();
             tellViews();
-            lampsDrewBefore_ = std::exchange(lampsDrew_, lampsDraw());
             ++frames_;
             drawn_ += kFrame.drawn;
             placed_ += kFrame.placed;
@@ -497,45 +495,16 @@ public:
         return eyeFrames_;
     }
 
-    /// What the lamps' squares draw in the view queued that draws the most:
-    /// the others share its limit.
-    std::size_t lampsDraw() const noexcept {
-        std::size_t most = 0;
-        const auto kOf = [&most](const SceneFrame* frame) {
-            most = std::max(most, frame != nullptr ? frame->lightShadows.casters.size() : 0);
-        };
-        kOf(queued_);
-        std::ranges::for_each(regionFrames(), kOf, &RegionFrame::frame);
-        std::ranges::for_each(eyeFrames(), kOf, &EyeFrame::frame);
-        std::ranges::for_each(textureFrames(), kOf, &TextureFrame::frame);
-        return most;
-    }
-
-    void crowded() noexcept override {
-        // That frame's: the one queued now was not drawn yet.
-        const std::size_t kDrew = queued_ != nullptr ? lampsDrewBefore_ : lampsDrew_;
-        std::size_t& most = settings_.limits.maximumLampCasters;
-        if (kDrew == 0 || kDrew * 3 / 4 >= most) {
-            return;
-        }
-        most = kDrew * 3 / 4;
-        // Once: each step after it is the same news.
-        if (std::exchange(lampsCrowded_, true)) {
-            return;
-        }
-        emitter_.log(diagnostics::Severity::Warning,
-                     kLampsCrowded,
-                     "the device had no room for all that casts a lamp's shadow: the smallest lamps go without",
-                     {diagnostics::field("drew", static_cast<std::uint64_t>(kDrew)),
-                      diagnostics::field("most", static_cast<std::uint64_t>(most))});
-    }
-
     void missed(std::uint64_t id) noexcept override {
         textureViews_.missed(id);
     }
 
     void restsWhen(std::function<bool(const composition::HostFrame&)> resting) override {
         resting_ = std::move(resting);
+    }
+
+    void lostWhen(std::function<bool()> lost) override {
+        lost_ = std::move(lost);
     }
 
     void taken() noexcept override {
@@ -679,7 +648,6 @@ private:
         scene_->blow(wind_);
         cloudsWent_ = carriedClouds_.at(scene_->extractedClouds(), shown_, preview_ != nullptr && preview_->edited());
         scene_->carryClouds(cloudsWent_);
-        scene_->boundLampCasters(settings_.limits.maximumLampCasters);
         extracted_ = true;
         extractSplits(*kView.world, kSeen);
         extractEyes(*kView.world, hands);
@@ -806,7 +774,6 @@ private:
             eyeScenes_[at]->shownAt(shown_, stands_);
             eyeScenes_[at]->blow(wind_);
             eyeScenes_[at]->carryClouds(cloudsWent_);
-            eyeScenes_[at]->boundLampCasters(settings_.limits.maximumLampCasters);
             eyeScenes_[at]->extract(world, posesOf(world), &hands);
         }
     }
@@ -865,7 +832,6 @@ private:
             each.scene->shownAt(kView.seconds.value_or(0), !kView.seconds.has_value());
             each.scene->blow(wind_);
             each.scene->carryClouds(cloudsWent_);
-            each.scene->boundLampCasters(settings_.limits.maximumLampCasters);
             each.scene->extract(*kView.world, posesOf(*kView.world));
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
                 static_cast<void>(cameras_.read(*kView.world, kView.owned, each.camera));
@@ -900,7 +866,6 @@ private:
             splitScenes_[at]->shownAt(shown_, stands_);
             splitScenes_[at]->blow(wind_);
             splitScenes_[at]->carryClouds(cloudsWent_);
-            splitScenes_[at]->boundLampCasters(settings_.limits.maximumLampCasters);
             splitScenes_[at]->hideLayers(preview_->hidden());
             splitScenes_[at]->hold(preview_->held());
             splitScenes_[at]->extract(world, posesOf(world));
@@ -1120,6 +1085,7 @@ private:
     std::optional<execution::MonotonicInstant> presented_;
     /// Whether the device draws nothing in an iteration; empty for never.
     std::function<bool(const composition::HostFrame&)> resting_;
+    std::function<bool()> lost_;
     std::size_t gameMeshes_ = 0;
     /// Frames seen through the player's own camera.
     std::uint64_t viewed_ = 0;
@@ -1162,11 +1128,6 @@ private:
     /// Whether a tool holds the World last extracted.
     bool standing_ = false;
     const SceneFrame* queued_ = nullptr;
-    /// What the lamps' squares of the frames queued last drew, by the view
-    /// that drew the most, and of those before them.
-    std::size_t lampsDrew_ = 0;
-    std::size_t lampsDrewBefore_ = 0;
-    bool lampsCrowded_ = false;
     /// Whether a device took this iteration's frames, and how many
     /// iterations' it did not.
     bool taken_ = false;

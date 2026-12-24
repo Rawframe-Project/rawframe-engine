@@ -129,7 +129,6 @@ void TextureViews::extract(world::World& world,
         each.scene->shownAt(shown, stands);
         each.scene->blow(wind);
         each.scene->carryClouds(clouds);
-        each.scene->boundLampCasters(settings.limits.maximumLampCasters);
         each.scene->extract(world, poses);
         static_cast<void>(cameras.read(world, *each.entity, each.camera));
     }

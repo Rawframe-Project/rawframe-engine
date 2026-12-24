@@ -275,15 +275,6 @@ RAWFRAME_TEST(PunctualShadowsShareOneAtlasByCover) {
     const SceneFrame& kBudget = budget.frame(kCamera);
     RAWFRAME_EXPECT(kBudget.lightShadows.slots.size() == 1 && kBudget.lightShadows.evicted == 1 &&
                     kBudget.lights3d[0].shadowSlots == 1 && kBudget.lights3d[1].shadowSlots == 0);
-    // Room for what the spot's square draws alone: the lamp, with a box by it
-    // now, casts none at all, not that of a side or two.
-    rig.spawn(Model{.mesh = kBox}, physics3d::Pose3D{.x = 100, .y = 1, .z = -41, .qw = 1});
-    RAWFRAME_EXPECT(rig.frame(kCamera).lightShadows.casters.size() > 1);
-    rig.scene->boundLampCasters(1);
-    const SceneFrame& kCrowded = rig.frame(kCamera);
-    RAWFRAME_EXPECT(kCrowded.lightShadows.slots.size() == 1 && kCrowded.lightShadows.casters.size() == 1 &&
-                    kCrowded.lightShadows.evicted == 1 && kCrowded.lights3d[0].shadowSlots == 1 &&
-                    kCrowded.lights3d[1].shadowSlots == 0);
     auto none = *Scene::create(*rig.schema,
                                {.models = {kModelId},
                                 .points = {kPointId},

@@ -165,7 +165,11 @@ result::Status TemporalPass::record(const Pipelines& pipelines, mrhiResourceId s
 }
 
 void TemporalPass::ended(bool submitted) noexcept {
-    ready_ = submitted && enabled_;
+    // A frame that was dropped drew nothing: the picture kept is still whole.
+    if (!submitted) {
+        return;
+    }
+    ready_ = enabled_;
     if (ready_) {
         last_ = writing_;
     }
