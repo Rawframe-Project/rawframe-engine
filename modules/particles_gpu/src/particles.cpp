@@ -95,7 +95,9 @@ constexpr std::uint64_t kBlockStride = 256;
 /// particles have, and their drag; and the seconds of a particle's past its
 /// streak shows, the fewest seconds one lives, and its flipbook's columns
 /// and rows; one where light falls on it, and the share of its life after
-/// which the air eats more of it; and what that is: at birth, by how much more
+/// which the air eats more of it, and its body's channel, and nought for a
+/// haze, or one and the share of its light that a surface lets through; and
+/// what the air eats: at birth, by how much more
 /// at death, cubes of the billows' noise a meter, and
 /// one where it does; and where the eye is in those, and how far the smaller
 /// billows have gone on.

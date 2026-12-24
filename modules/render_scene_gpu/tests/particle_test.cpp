@@ -755,11 +755,12 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
         "with the sun: a stone %d, a box %d; against it %d and %d\n", kStoneWith, kBoxWith, kStoneAgainst, kBoxAgainst);
     RAWFRAME_EXPECT(kBoxWith > 60 && std::abs(kStoneWith - kBoxWith) < 15);
     RAWFRAME_EXPECT(kStoneAgainst < 5 && kBoxAgainst < 5);
-    // A leaf that lets half the light through is as bright from either side.
-    const int kLeafWith = kLikeABox(kBack, false, 0.5F);
-    const int kLeafAgainst = kLikeABox(kAhead, false, 0.5F);
+    // A leaf that lets a quarter of the light through shows that quarter from
+    // behind, and three from before.
+    const int kLeafWith = kLikeABox(kBack, false, 0.25F);
+    const int kLeafAgainst = kLikeABox(kAhead, false, 0.25F);
     std::printf("a leaf with the sun %d, against it %d\n", kLeafWith, kLeafAgainst);
-    RAWFRAME_EXPECT(kLeafWith < kStoneWith - 10 && std::abs(kLeafAgainst - kLeafWith) < 8);
+    RAWFRAME_EXPECT(kLeafWith < kStoneWith && kLeafWith > kLeafAgainst + 10 && kLeafAgainst > 15);
     // Brighter than white, an orange one is brighter and as orange.
     const auto kOrange = [&](float brightness) {
         SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(white)), 0, 3);

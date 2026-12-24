@@ -61,8 +61,9 @@ struct View
 // the seconds of a particle's past its streak shows (nought for none), the
 // fewest seconds one lives, and its flipbook's columns and rows; and one
 // where light falls on it, and the share of its life after which the air eats
-// more of a particle, and its body's channel of the thicknesses; and what the
-// air eats: how much at birth, how much more by death, what makes meters cubes
+// more of a particle, and its body's channel of the thicknesses, and nought
+// for a haze, or one and the share of its light that a surface lets through;
+// and what the air eats: how much at birth, how much more by death, what makes meters cubes
 // of the billows' noise, and one where it does; where the eye is in those
 // cubes, and how far the smaller billows have gone on over the great ones, in
 // cubes of their own.
@@ -174,7 +175,7 @@ struct Corner
     [[vk::location(6)]] float3 across;
     // The share of the sun's light that reaches it, and that of the light
     // from around that does so straight; and one where light falls on it, two
-    // where it is a surface and no haze.
+    // and the share that comes out of its other side where it is a surface.
     [[vk::location(7)]] float3 lit;
     // The cosine and the sine of its angle.
     [[vk::location(8)]] float2 angled;
