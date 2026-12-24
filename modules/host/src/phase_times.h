@@ -32,7 +32,7 @@ private:
     static constexpr std::size_t kSteps = 16;
     /// Up to half a minute; one longer counts as that.
     static constexpr std::size_t kDoublings = 32;
-    std::array<std::uint32_t, kSteps * kDoublings> counts_{};
+    std::array<std::uint64_t, kSteps * kDoublings> counts_{};
     std::uint64_t count_ = 0;
     std::int64_t longest_ = 0;
     std::int64_t total_ = 0;

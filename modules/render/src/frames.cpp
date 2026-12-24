@@ -266,8 +266,8 @@ public:
         if (windows_ != nullptr) {
             // Shown on the window, drawn at its size; a window that shows
             // nothing this frame is not drawn for, unless a headset is.
-            const auto kPrepared =
-                windows_->states().empty() ? std::nullopt : devices_->prepare(windows_->states()[0].window);
+            const std::span<const window::SurfaceState> kWindows = devices_->windows();
+            const auto kPrepared = kWindows.empty() ? std::nullopt : devices_->prepare(kWindows[0].window);
             if (kPrepared.has_value() && kPrepared->second.drawable) {
                 target_.width = kPrepared->second.size.width;
                 target_.height = kPrepared->second.size.height;
@@ -278,8 +278,8 @@ public:
             }
             // Each window beside it that shows something, where an editor
             // shows a panel apart: drawn with the picture.
-            for (std::size_t at = 1; at < windows_->states().size(); ++at) {
-                const window::WindowId kWindow = windows_->states()[at].window;
+            for (std::size_t at = 1; at < kWindows.size(); ++at) {
+                const window::WindowId kWindow = kWindows[at].window;
                 const auto kAside = devices_->prepare(kWindow);
                 if (kAside.has_value() && kAside->second.drawable) {
                     target_.asides.push_back(

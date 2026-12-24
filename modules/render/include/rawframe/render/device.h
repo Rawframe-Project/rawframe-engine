@@ -426,7 +426,8 @@ private:
 
 /// The process's one device as the rendering cluster reaches it:
 /// the device participant (registrar.h) asks for it, opens it, and lends
-/// it once it is ready.
+/// it once it is ready. One thread uses it at a time, so it is for the Host's
+/// `present` phase alone.
 class DeviceHolder {
 public:
     DeviceHolder() = default;
@@ -440,6 +441,10 @@ public:
     /// Why no device could be had, once one was asked for and none came;
     /// none before, while it opens, and once it is ready.
     [[nodiscard]] virtual std::optional<std::string> failure() const = 0;
+    /// The process's windows as they were when this frame was taken over from
+    /// the program; none without windows. What draws reads them here and never
+    /// from the program, which goes on changing them.
+    [[nodiscard]] virtual std::span<const window::SurfaceState> windows() const noexcept = 0;
     /// The `prepare` for a window's surface, by the process's
     /// present policy: the surface and what was found, or none while the
     /// window has no surface on the device. Once a frame, before drawing.

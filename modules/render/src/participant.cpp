@@ -8,6 +8,7 @@
 #include "rawframe/render/registrar.h"
 #include "rawframe/window/windows.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <map>
 #include <memory>
@@ -156,6 +157,7 @@ public:
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
         context_ = &context;
+        takeWindows();
         poll();
         return {};
     }
@@ -184,8 +186,12 @@ public:
         }
     }
 
-    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
-        poll();
+    void runHostPhase(composition::HostPhase phase, const composition::HostFrame& /*frame*/) noexcept override {
+        if (phase == composition::HostPhase::PresentationExtract) {
+            takeWindows();
+        } else {
+            poll();
+        }
     }
 
     composition::CapabilityObject provide(std::string_view capability) noexcept override {
@@ -203,13 +209,17 @@ public:
         return failure_;
     }
 
+    std::span<const window::SurfaceState> windows() const noexcept override {
+        return states_;
+    }
+
     std::optional<std::pair<std::uint64_t, PreparedSurface>> prepare(window::WindowId window) noexcept override {
         Device* device = ready();
         const auto kSurface = surfaces_.find(window);
         if (device == nullptr || windows_ == nullptr || kSurface == surfaces_.end()) {
             return std::nullopt;
         }
-        for (const window::SurfaceState& state : windows_->states()) {
+        for (const window::SurfaceState& state : states_) {
             if (state.window != window) {
                 continue;
             }
@@ -279,15 +289,40 @@ private:
         if (windows_ == nullptr || requested_ || !settings_.has_value()) {
             return;
         }
-        const auto kStates = windows_->states();
-        const window::SurfaceState kFirst = kStates.empty() ? window::SurfaceState{} : kStates[0];
+        const window::SurfaceState kFirst = states_.empty() ? window::SurfaceState{} : states_[0];
         emitter_.log(diagnostics::Severity::Warning,
                      kUnasked,
                      "no device was asked for: no window had a surface to present to",
-                     {diagnostics::field("windows", kStates.size()),
+                     {diagnostics::field("windows", states_.size()),
                       diagnostics::field("generation", kFirst.generation),
                       diagnostics::field("width", kFirst.pixelSize.width),
                       diagnostics::field("height", kFirst.pixelSize.height)});
+    }
+
+    /// The program's windows copied, and the handles of each new surface taken:
+    /// what draws has no part in the program's own.
+    void takeWindows() noexcept {
+        if (windows_ == nullptr || !settings_.has_value()) {
+            return;
+        }
+        const std::span<const window::SurfaceState> kStates = windows_->states();
+        states_.assign(kStates.begin(), kStates.end());
+        for (const window::SurfaceState& state : states_) {
+            if (auto bundle = windows_->take(state.window)) {
+                handles_[state.window] = *bundle;
+            }
+        }
+        std::erase_if(handles_, [&](const auto& held) {
+            return std::ranges::none_of(states_, [&](const window::SurfaceState& state) {
+                return state.window == held.first && state.generation == held.second.generation;
+            });
+        });
+    }
+
+    /// The handles of `window`'s surface, given once; none while it has none.
+    std::optional<window::HandleBundle> handlesOf(window::WindowId window) {
+        const auto kHeld = handles_.extract(window);
+        return kHeld.empty() ? std::nullopt : std::optional{kHeld.mapped()};
     }
 
     /// The device asked for, the opening moved on while it lasts, a loss
@@ -302,10 +337,10 @@ private:
             // to, so the adapter chosen presents there.
             std::optional<window::HandleBundle> first;
             if (windows_ != nullptr) {
-                if (windows_->states().empty()) {
+                if (states_.empty()) {
                     return;
                 }
-                first = windows_->take(windows_->states()[0].window);
+                first = handlesOf(states_[0].window);
                 if (!first.has_value()) {
                     return;
                 }
@@ -321,7 +356,7 @@ private:
             }
             device_ = std::move(*device);
             if (first.has_value()) {
-                associate(windows_->states()[0].window, *first);
+                associate(states_[0].window, *first);
             }
         }
         if (device_ == nullptr) {
@@ -386,7 +421,7 @@ private:
     void follow() noexcept {
         for (auto at = surfaces_.begin(); at != surfaces_.end();) {
             bool current = false;
-            for (const window::SurfaceState& state : windows_->states()) {
+            for (const window::SurfaceState& state : states_) {
                 current = current || (state.window == at->first && state.generation == at->second.generation);
             }
             if (current) {
@@ -396,11 +431,11 @@ private:
                 at = surfaces_.erase(at);
             }
         }
-        for (const window::SurfaceState& state : windows_->states()) {
+        for (const window::SurfaceState& state : states_) {
             if (state.generation == 0 || surfaces_.contains(state.window)) {
                 continue;
             }
-            if (auto bundle = windows_->take(state.window)) {
+            if (auto bundle = handlesOf(state.window)) {
                 associate(state.window, *bundle);
             }
         }
@@ -528,6 +563,10 @@ private:
     OutputMode output_ = OutputMode::SdrSrgb;
     std::optional<PresentPolicy> used_;
     window::Surfaces* windows_ = nullptr;
+    /// The windows as this frame has them, and the handles of the surfaces not
+    /// yet made on the device.
+    std::vector<window::SurfaceState> states_;
+    std::map<window::WindowId, window::HandleBundle> handles_;
     bool requested_ = false;
     std::unique_ptr<Device> device_;
     std::map<window::WindowId, Surface> surfaces_;
@@ -567,7 +606,9 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(250)},
         .observabilityIdentity = "render.device",
         .budgetOwner = "render",
-        .hostPhases = composition::hostPhaseBit(composition::HostPhase::PlatformPoll),
+        .hostPhases =
+            static_cast<std::uint16_t>(composition::hostPhaseBit(composition::HostPhase::PresentationExtract) |
+                                       composition::hostPhaseBit(composition::HostPhase::Present)),
     });
     registerFrames(registrar);
 }
