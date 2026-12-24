@@ -522,6 +522,7 @@ struct Particles::State {
     mrhiResourceId viewResource{};
     mrhiResourceId depth{};
     mrhiResourceId sunMap{};
+    mrhiResourceId landMap{};
     mrhiResourceId exposure{};
     mrhiResourceId billows{};
     mrhiResourceId thickness{};
@@ -758,6 +759,7 @@ struct Particles::State {
             depth = resourceOf(*with.depth);
         }
         sunMap = with.sunMap.has_value() ? resourceOf(*with.sunMap) : depth;
+        landMap = resourceOf(with.landMap.value_or(materials.front().color.texture));
         mrhiPassDef uploadDef = mrhiDefaultPassDef();
         uploadDef.passClass = mrhi_passTransfer;
         uploadDef.accesses = writes.data();
@@ -792,7 +794,7 @@ struct Particles::State {
             reads.push_back(wholeOf(ribbonsResource, mrhi_accessUniform));
         }
         // Each texture a drawn material samples, once.
-        std::set<std::uint64_t> textures;
+        std::set<std::uint64_t> textures{with.landMap.value_or(materials.front().color.texture)};
         for (const std::uint32_t kMaterial : ribbonMaterials) {
             textures.insert(materials[kMaterial].color.texture);
             textures.insert(materials[kMaterial].emission.texture);
@@ -857,7 +859,7 @@ struct Particles::State {
         if (const mrhiResult kOutcome = mrhiPass_Begin(native, kPass); kOutcome != mrhi_success) {
             return failed("the particles' thickness could not begin", kOutcome);
         }
-        std::array<mrhiBinding, 16> table = tableOf();
+        std::array<mrhiBinding, 17> table = tableOf();
         table[1].resource = blocksResource;
         table[2] = bufferAt(2, recordsResource, recordBytes());
         bool begun = false;
@@ -922,8 +924,8 @@ struct Particles::State {
     }
 
     /// What every draw binds, its emitter or ribbon and its material aside.
-    [[nodiscard]] std::array<mrhiBinding, 16> tableOf() const noexcept {
-        std::array<mrhiBinding, 16> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
+    [[nodiscard]] std::array<mrhiBinding, 17> tableOf() const noexcept {
+        std::array<mrhiBinding, 17> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
                                              bufferAt(1, {}, sizeof(EmitterBlock)),
                                              bufferAt(2, {}, 0),
                                              bufferAt(3, exposure, 16),
@@ -938,15 +940,17 @@ struct Particles::State {
                                              samplerAt(12),
                                              textureAt(13),
                                              samplerAt(14),
-                                             textureAt(15)};
+                                             textureAt(15),
+                                             textureAt(16)};
         table[13].resource = billows;
         table[13].viewKind = mrhi_texture3d;
         table[14].sampler = programs->billowsSampler;
+        table[16].resource = landMap;
         return table;
     }
 
     /// A draw's material bound: its block, and its textures.
-    static void bindMaterial(std::array<mrhiBinding, 16>& table, const Material& material, std::uint32_t place) {
+    static void bindMaterial(std::array<mrhiBinding, 17>& table, const Material& material, std::uint32_t place) {
         table[4].offset = place * kBlockStride;
         table[6].resource = resourceOf(material.color.texture);
         table[7].sampler = samplerOf(material.color.sampler);
@@ -976,7 +980,7 @@ struct Particles::State {
                 return failed("the particles' region could not be set", outcome);
             }
         }
-        std::array<mrhiBinding, 16> table = tableOf();
+        std::array<mrhiBinding, 17> table = tableOf();
         table[15].resource = thickness;
         if (ribboned) {
             table[1].resource = ribbonsResource;

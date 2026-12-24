@@ -9,6 +9,7 @@
 // that their light reads.
 
 import air;
+import land_shadow;
 import light;
 
 // The most rooms a view's particles know.
@@ -29,8 +30,11 @@ struct LitRoom
 // and how far its shadows go; the luminance from all around, what a surface
 // takes whichever way it faces, and what one facing +X, +Y or +Z takes more;
 // the eye's forward; each cascade's far end; what sees the World relative to
-// the eye through each; and the rooms whose light is their own, as many as the
-// first of what comes from all around has in its fourth.
+// the eye through each; where the eye is on the land's map, in texels, the
+// texels a meter, and its height over the map's base; how wide the sun is, the
+// meters between two texels, how much of the sun's disc is over the horizon, and
+// one where there is a map; and the rooms whose light is their own, as many as
+// the first of what comes from all around has in its fourth.
 struct Light
 {
     float4 toSun;
@@ -39,6 +43,8 @@ struct Light
     float4 forward;
     float4 cascadeFar;
     float4x4 cascades[4];
+    float4 land;
+    float4 landSun;
     LitRoom rooms[kMostLitRooms];
 }
 
@@ -157,6 +163,8 @@ struct Exposure
 [[vk::binding(14, 0)]] SamplerState billowsSampler;
 // How thick each lit body is along the eye's way, a channel each.
 [[vk::binding(15, 0)]] Texture2D thicknessMap;
+// How high the far land's shadow reaches; any texture where there is no map.
+[[vk::binding(16, 0)]] Texture2D<float4> landMap;
 
 struct Corner
 {
@@ -468,8 +476,16 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         // How much of the picture's height it takes.
         const float tall =
             abs(mul(view.viewProjection, float4(view.up.xyz * size, 0.0)).y) / max(2.0 * corner.position.w, 1e-3);
-        const float reached =
+        float reached =
             sunAbout(placed, reach, clamp(tall * kPointsATall, 1.0, kSunPoints), here.y - 0.5 * size);
+        // The far land's shadow is soft over meters: once a corner is enough.
+        if (view.light.landSun.w > 0.5)
+        {
+            reached *= view.light.landSun.z * leftByLand(landMap,
+                                                         view.light.land.xy + placed.xz * view.light.land.z,
+                                                         view.light.land.w + placed.y,
+                                                         view.light.landSun.xy);
+        }
         // Leaves and stones are no steam: no light goes about in them.
         const float deep =
             max(max(unpackHalf2x16ToFloat(particle.cell.z).x, unpackHalf2x16ToFloat(particle.cell.w).x), 0.0);

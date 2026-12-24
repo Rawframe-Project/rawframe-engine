@@ -44,7 +44,10 @@ static_assert(sizeof(RoomBlock) == 112, "the particles' shaders read a room as 1
 /// has (nought for no shadows); its illuminance, and how far its shadows go;
 /// the luminance from all around, what a surface takes whichever way it
 /// faces, and what one facing +X, +Y or +Z takes more; the eye's forward; each
-/// cascade's far end; the cascades' projections (column-major); and the
+/// cascade's far end; the cascades' projections (column-major); where the eye is
+/// on the far land's map, in texels, the texels a meter, and its height over the
+/// map's base; the sun's width, the meters between two of the map's texels, how
+/// much of its disc is over the horizon, and one where there is a map; and the
 /// rooms with a light of their own in place of that from all around, in the
 /// order a point takes them, as many as the first of `around` has in its
 /// fourth.
@@ -55,9 +58,11 @@ struct LightBlock {
     std::array<float, 4> forward{};
     std::array<float, 4> cascadeFar{};
     std::array<std::array<float, 16>, 4> cascades{};
+    std::array<float, 4> land{};
+    std::array<float, 4> landSun{};
     std::array<RoomBlock, 32> rooms{};
 };
-static_assert(sizeof(LightBlock) == 3968, "the particles' shaders read the light as 3968 bytes");
+static_assert(sizeof(LightBlock) == 4000, "the particles' shaders read the light as 4000 bytes");
 
 /// The view as the shaders read it (std140): its projection of the
 /// World relative to the eye (column-major); the eye's right and up in the
@@ -73,7 +78,7 @@ struct ViewBlock {
     /// The light on the emitters it falls on (`particles::EmitterDraw::lit`).
     LightBlock light{};
 };
-static_assert(sizeof(ViewBlock) == 6720, "the particles' shaders read the view as 6720 bytes");
+static_assert(sizeof(ViewBlock) == 6752, "the particles' shaders read the view as 6752 bytes");
 
 /// A material as the shaders read it (std140): its color, a constant
 /// plus a constant times its texture's color (its alpha in the fourth);
@@ -142,7 +147,8 @@ enum class Target : std::uint8_t {
 /// none for one; and the depth they are hidden by and fade into
 /// (reversed-Z, its depth aspect sampled), or none for nought, hiding
 /// nothing; the sun's shadow map (a depth, its cascades two by two), or
-/// none where `LightBlock` names no cascade; and the region of the picture they draw in, its left, top,
+/// none where `LightBlock` names no cascade; how high the far land's shadow
+/// reaches, or none where it names no map; and the region of the picture they draw in, its left, top,
 /// width, and height in pixels (a local player's in split-screen),
 /// or none for the whole.
 struct Drawing {
@@ -150,6 +156,7 @@ struct Drawing {
     std::optional<std::uint64_t> exposure;
     std::optional<std::uint64_t> depth;
     std::optional<std::uint64_t> sunMap;
+    std::optional<std::uint64_t> landMap;
     std::optional<std::array<std::uint32_t, 4>> region;
     /// The most to upload of the emitters and ribbons (`uploadBytesOf`).
     std::uint64_t uploadBytes = std::numeric_limits<std::uint64_t>::max();

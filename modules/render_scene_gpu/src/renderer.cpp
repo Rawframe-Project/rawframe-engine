@@ -887,6 +887,10 @@ struct SceneRenderer::State {
         };
         particles_gpu::ViewBlock particleView = particleViewOf(*frame, now.block);
         probeAtlas->giveRooms(particleView.light, *frame);
+        if (land->enabled()) {
+            particleView.light.land = land->placeOf(frame->eye);
+            particleView.light.landSun = {frame->lights.sunWidth, land->cell(), LandShadow::discOf(*frame), 1};
+        }
         RAWFRAME_TRY(particles->declare(frame->particles,
                                         particleMaterialsOf(now.materials, frame->textures, *textures, *pipelines),
                                         particleView,
@@ -894,6 +898,7 @@ struct SceneRenderer::State {
                                          .exposure = kKey(metering->exposure()),
                                          .depth = kKey(models->depth()),
                                          .sunMap = kKey(shadows->sunMap()),
+                                         .landMap = land->enabled() ? std::optional{kKey(land->map())} : std::nullopt,
                                          .uploadBytes = kParticleBytes,
                                          .timed = &open}));
         unfinished = unfinished || particles->waits();

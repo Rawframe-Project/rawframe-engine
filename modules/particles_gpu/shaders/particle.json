@@ -57,7 +57,7 @@
      "outputs": [{"location": 0, "type": "float32", "components": 4}]}
   ],
   "bindings": [
-    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["vertex", "fragment"], "min_size": 6720},
+    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["vertex", "fragment"], "min_size": 6752},
     {"table": 0, "slot": 1, "kind": "uniform_buffer", "stages": ["vertex"], "min_size": 80},
     {"table": 0, "slot": 2, "kind": "read_only_storage_buffer", "stages": ["vertex"], "min_size": 64},
     {"table": 0, "slot": 3, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 16},
@@ -79,7 +79,9 @@
      "sample_type": "float", "view_dimension": "3d", "multisampled": false},
     {"table": 0, "slot": 14, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"},
     {"table": 0, "slot": 15, "kind": "sampled_texture", "stages": ["fragment"],
-     "sample_type": "float", "view_dimension": "2d", "multisampled": false}
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 16, "kind": "sampled_texture", "stages": ["vertex"],
+     "sample_type": "unfilterable_float", "view_dimension": "2d", "multisampled": false}
   ],
   "constants": []
 }
