@@ -206,6 +206,8 @@ struct ModelInstance {
     std::uint32_t layer = 0;
     Model model;
     std::array<double, 3> position{};
+    /// Its entity's `rawframe.model.Casting`; none of a kind there is not.
+    std::optional<Casts> casts = Casts::Seen;
     /// Drawn where its entity is placed, not at its pose.
     bool placed = false;
     /// Drawn where a headset's hand is this frame.
@@ -1050,10 +1052,13 @@ struct SceneFrame {
     std::optional<SceneMirror> mirror;
     std::size_t mirrorsLeftOut = 0;
     std::size_t mirrorsBent = 0;
-    /// Drawing nothing: mesh nought, alpha nought, or a scale of nought.
+    /// Drawing nothing: mesh nought, alpha nought, or a scale of nought, or
+    /// only casting shadows.
     std::size_t hidden = 0;
-    /// A value not finite.
+    /// A value not finite, or a kind of casting there is not; and the first
+    /// entity of the latter, with its mesh.
     std::size_t malformed = 0;
+    std::optional<std::pair<world::EntityHandle, std::uint64_t>> unknownCasting;
     /// A mesh neither the engine's nor the game's.
     std::size_t unknownMeshes = 0;
     /// A material the game has not, drawn with none.
@@ -1211,6 +1216,9 @@ struct SceneSettings {
     /// The game's components of `rawframe.model.Placed`'s type: an
     /// entity's models are drawn where the first placed one says.
     std::vector<schema::ComponentTypeId> placements;
+    /// The game's components of `rawframe.model.Casting`'s type: an entity's
+    /// models cast as the first it has says.
+    std::vector<schema::ComponentTypeId> castings;
     /// The game's components of `rawframe.model.Tracked`'s type: an
     /// entity's models are drawn where the first one's hand is, where it
     /// is this frame, before any placement.
@@ -1413,6 +1421,7 @@ private:
 struct GameScene {
     std::vector<schema::ComponentTypeId> models;
     std::vector<schema::ComponentTypeId> placements;
+    std::vector<schema::ComponentTypeId> castings;
     std::vector<schema::ComponentTypeId> tracking;
     std::vector<schema::ComponentTypeId> cameras;
     /// The views into render textures.

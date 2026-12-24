@@ -43,6 +43,7 @@ struct Water : Rig {
     Water() {
         scene = *Scene::create(*schema,
                                {.models = {kModelId},
+                                .castings = {kCastingId},
                                 .sun = kSunId,
                                 .stars = kStarsId,
                                 .clouds = kCloudsId,
@@ -214,6 +215,13 @@ RAWFRAME_TEST(AViewsMirrorIsTheSurfaceThatFillsMostOfIt) {
     camera.eye = {-6, 15, 0};
     camera.fovY = 0.4F;
     RAWFRAME_EXPECT(!draws(*rig.frame(camera).mirror->frame, kPond));
+    // One that casts unseen is none: from above again, the pond is left.
+    camera.eye = {0, 15, 0};
+    camera.fovY = 1.5F;
+    Casting unseen{.kind = 2};
+    RAWFRAME_EXPECT(rig.world.insertErased(kLake, *rig.schema->find(kCastingId), &unseen).has_value());
+    const SceneFrame& kLeft = rig.frame(camera);
+    RAWFRAME_EXPECT(kLeft.mirror.has_value() && kLeft.mirrorsLeftOut == 0);
     // From below, or with nothing asked of it, a surface is no mirror.
     camera = {.eye = {0, -5, 0}, .pitch = 1.5F, .fovY = 1.5F, .aspect = 1};
     RAWFRAME_EXPECT(!rig.frame(camera).mirror.has_value());

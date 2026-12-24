@@ -105,8 +105,9 @@ struct Scene::State {
     std::uint64_t heldMet = 0;
     std::uint64_t heldSeen = 0;
     physics3d::Pose3D heldFrom;
-    /// The game's placements, and its tracking.
+    /// The game's placements, how its models cast, and its tracking.
     std::vector<schema::ComponentRuntimeId> placements;
+    std::vector<schema::ComponentRuntimeId> castings;
     std::vector<schema::ComponentRuntimeId> tracking;
     std::map<std::uint64_t, Bounded> meshes;
     /// The grounds' textures, each by its place from the first identity.

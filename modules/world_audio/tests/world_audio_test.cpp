@@ -140,7 +140,7 @@ struct Rig {
 
     /// One frame: the World heard, then 10 ms rendered; the last sample.
     std::pair<float, float> frame(const std::optional<HeadPose>& head = std::nullopt) {
-        heard->update(world, 0.01F, head);
+        heard->update(world, 0.01F, 0.01, head);
         std::vector<float> out(960);
         mixer->render(out);
         return {out[958], out[959]};
@@ -275,7 +275,7 @@ RAWFRAME_TEST(AClientHearsThroughTheWallsOfItsStaticBodies) {
 
     const auto kFrame = [&](const world_kest::StaticsView& statics) {
         heard->hearStatics(statics);
-        heard->update(world, 0.01F);
+        heard->update(world, 0.01F, 0.01);
         std::vector<float> out(960);
         mixer->render(out);
         return std::pair{out[958], out[959]};
@@ -356,6 +356,13 @@ RAWFRAME_TEST(CuesPlayOneShotsFromWhenFirstSeen) {
     for (const std::uint32_t kCue : {106U, 107U}) {
         rig.emitterOf(kClicker).cue = kCue;
         static_cast<void>(rig.frame());
+        RAWFRAME_EXPECT(rig.heard->statistics().cues == 2 + kMaximumCuesPerUpdate);
+    }
+    // Nor where the World goes at a tenth of its speed: the correction takes
+    // more than half a second of the Host's time, and little of the World's.
+    for (const std::uint32_t kCue : {106U, 106U, 106U, 107U}) {
+        rig.emitterOf(kClicker).cue = kCue;
+        rig.heard->update(rig.world, 0.4F, 0.04);
         RAWFRAME_EXPECT(rig.heard->statistics().cues == 2 + kMaximumCuesPerUpdate);
     }
     // A looping sound is never cued.
@@ -480,7 +487,7 @@ RAWFRAME_TEST(AZoneBringsItsSnapshotInWhileTheListenerIsInIt) {
         return kEntity;
     };
     const auto kStep = [&](float seconds) {
-        heard.update(rig.world, seconds);
+        heard.update(rig.world, seconds, seconds);
         snapshots.update(seconds, *rig.mixer);
     };
     const auto kWeight = [&snapshots](std::string_view name) {

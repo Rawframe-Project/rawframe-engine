@@ -163,6 +163,9 @@ result::Status Ahead::declare(render::Frame& open) {
             joins -= kBuffers;
             writes -= kStreams;
             ++statistics_->uploadsAhead;
+            if (kComing) {
+                refusedIn_.reset();
+            }
         } else if (kComing && held_.store().places() > 0 && held_.couldHold(kEach.named->mesh, *kEach.view->meshes)) {
             refusedIn_ = held_.store().frame();
         }
@@ -181,6 +184,9 @@ result::Status Ahead::declare(render::Frame& open) {
                 --joins;
                 writes -= std::min<std::uint64_t>(writes, kWrites);
                 ++statistics_->uploadsAhead;
+                if (kComing) {
+                    refusedIn_.reset();
+                }
             } else if (kComing && textures_->places() > 0 && textures_->couldHold(id, (*kEach.view->sampled)(id))) {
                 refusedIn_ = held_.store().frame();
             }

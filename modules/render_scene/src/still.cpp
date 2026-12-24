@@ -63,10 +63,20 @@ bool movesWithTime(const SceneFrame& frame) noexcept {
     const auto kPrograms = [&frame](std::uint32_t material) {
         return material < frame.programs.size() && frame.programs[material] != nullptr;
     };
+    // A shadow moves with time where the program moves its caster's vertices, or
+    // cuts holes into it, in view or not. What it works out of a color is not
+    // in the shadow.
+    const auto kCasts = [&](const std::vector<SceneDraw>& casters) {
+        return std::ranges::any_of(casters, [&](const SceneDraw& caster) {
+            return kPrograms(caster.material) && (frame.programs[caster.material]->moves ||
+                                                  frame.programs[caster.material]->blend != material::Blend::Opaque);
+        });
+    };
     return std::ranges::any_of(frame.draws,
                                [&](const SceneDraw& draw) {
                                    return kPrograms(draw.material);
                                }) ||
+           kCasts(frame.shadows.casters) || kCasts(frame.lightShadows.casters) ||
            std::ranges::any_of(frame.covers,
                                [&](const SceneCover& cover) {
                                    return std::ranges::any_of(cover.materials, [&](const auto& each) {

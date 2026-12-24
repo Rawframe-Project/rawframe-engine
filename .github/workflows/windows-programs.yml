@@ -1,0 +1,92 @@
+# Windows programs of a branch, built here and fetched by
+# tools/remote_build.sh, for a machine that has the graphics card to run them
+# on and not the room to build them.
+name: windows-programs
+run-name: windows programs ${{ inputs.id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "The targets to build, by spaces; all for the whole tree"
+        required: true
+        default: "rawframe_host_arena"
+      id:
+        description: "What tools/remote_build.sh finds its run by"
+        required: false
+        default: ""
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.repository == 'Rawframe-Project/rawframe-engine'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: MSVC's developer environment for every later step
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV }
+          }
+          # The clang-cl that Visual Studio ships with its STL: an update of
+          # the image raises the Clang the STL accepts, and a separately
+          # installed LLVM falls behind it.
+          "$vs\VC\Tools\Llvm\x64\bin" >> $env:GITHUB_PATH
+      - name: Restore MsQuic and OpenSSL
+        id: quic
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/rawframe
+          key: windows-quic-${{ hashFiles('tools/build_quic.sh', 'third_party/quic.cmake') }}
+      # The tests read the engine's files from where they are run, the root of
+      # the worktree they are unpacked in.
+      - name: Configure
+        shell: pwsh
+        env:
+          RAWFRAME_PERL: C:/Strawberry/perl/bin/perl.exe
+        run: >-
+          cmake --preset windows-development "-DRAWFRAME_BASH=C:/Program Files/Git/bin/bash.exe"
+          "-DPython3_EXECUTABLE=$((Get-Command python).Source)" "-DRAWFRAME_TEST_FILES:PATH=."
+      - name: Keep MsQuic and OpenSSL
+        if: steps.quic.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/rawframe
+          key: windows-quic-${{ hashFiles('tools/build_quic.sh', 'third_party/quic.cmake') }}
+        continue-on-error: true
+      - name: Build
+        env:
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          read -ra targets <<<"$TARGETS"
+          for target in "${targets[@]}"; do
+            [[ "$target" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || { echo "not a target: $target"; exit 2; }
+          done
+          cmake --build out/windows-development --target "${targets[@]}"
+      - name: Gather the programs
+        run: |
+          cd out/windows-development
+          mkdir ../programs
+          find . \( -name '*.exe' -o -name '*.dll' -o -path '*/shader-tools/*' \) -type f \
+            -not -path './CMakeFiles/*' -not -path './_deps/*' -print0 | xargs -0 cp --parents -t ../programs
+          { echo "commit $GITHUB_SHA"; echo "preset windows-development"; clang-cl --version | head -1; } >../programs/built.txt
+          du -sh ../programs
+      - name: Keep the programs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs
+          path: out/programs/
+          if-no-files-found: error
+          retention-days: 3

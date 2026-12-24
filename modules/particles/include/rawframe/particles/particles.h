@@ -354,15 +354,6 @@ private:
     bool uncoveredTold_ = false;
 };
 
-/// The seconds a view's particles go on for in a frame: as far as the
-/// presented World's time went, from `before` to `shown`, so what flies keeps
-/// with what moves where the World is late; nought for the first, where it
-/// went back, and where `elapsed` is, as in a view shown again. Where the
-/// World has no time that runs, as an edited one, `shown` is none and it is
-/// the Host's `elapsed`.
-[[nodiscard]] float
-secondsOn(const std::optional<double>& before, const std::optional<double>& shown, float elapsed) noexcept;
-
 /// What light falls on, of what is drawn with a material: nothing; a haze,
 /// whose particles make one body of all an effect has of them and are lit by
 /// where each stands in it; or a surface, a leaf's or a stone's, each lit as

@@ -289,6 +289,10 @@ void Scene::State::reflect(const SceneCamera& camera) {
         if (kMirror == mirrors.end() || kMirror->entity != kModel.entity) {
             continue;
         }
+        // One drawn nowhere shows nothing.
+        if (kModel.casts.value_or(Casts::Unseen) == Casts::Unseen) {
+            continue;
+        }
         const auto kMesh = meshes.find(kModel.model.mesh);
         if (kMesh == meshes.end() || !(kMirror->mirror.resolution > 0) || !wellFormed(kModel) ||
             seenThrough(kModel, kMesh->second)) {

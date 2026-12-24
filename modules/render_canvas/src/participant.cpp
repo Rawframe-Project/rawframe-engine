@@ -1,3 +1,4 @@
+#include "rawframe/base/steps.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/content/errors.h"
@@ -308,10 +309,10 @@ public:
             // The seconds since the frame before, by which the particles go
             // on: the World's, or the Host's timeline's where that stands,
             // nought for the first.
-            camera_.elapsed = particles::secondsOn(
+            camera_.elapsed = static_cast<float>(base::secondsOn(
                 flownTo_,
                 running_,
-                presented_.has_value() ? static_cast<float>((frame.now - *presented_).nanoseconds) / 1e9F : 0.0F);
+                presented_.has_value() ? static_cast<double>((frame.now - *presented_).nanoseconds) / 1e9 : 0.0));
             flownTo_ = running_;
             presented_ = frame.now;
             if (!regions_.empty()) {
@@ -600,10 +601,10 @@ private:
                 continue;
             }
             each.camera.aspect = static_cast<float>(region.width) / static_cast<float>(region.height);
-            each.camera.elapsed = particles::secondsOn(
+            each.camera.elapsed = static_cast<float>(base::secondsOn(
                 each.flownTo,
                 each.running,
-                each.presented.has_value() ? static_cast<float>((now - *each.presented).nanoseconds) / 1e9F : 0.0F);
+                each.presented.has_value() ? static_cast<double>((now - *each.presented).nanoseconds) / 1e9 : 0.0));
             each.flownTo = each.running;
             each.presented = now;
             region.frame = &each.canvas->queue(each.camera);

@@ -738,8 +738,8 @@ bool chosenOf(DeviceTextures::State& state,
     if (!state.upload(id, found->second, always)) {
         return false;
     }
-    // A revision still coming is of an image given up since, unless another
-    // drawer writes it in this frame.
+    // A revision still coming is of an image given up since, unless a drawer
+    // that chose before this one writes it in this frame.
     if (const auto kComing = store.coming.find(id);
         kComing != store.coming.end() && kComing->second.uploaded != state.frame) {
         store.drop(id);

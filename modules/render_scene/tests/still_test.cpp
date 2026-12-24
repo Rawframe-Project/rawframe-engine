@@ -55,17 +55,25 @@ RAWFRAME_TEST(AFrameThatMovesWithTimeIsNeverStill) {
     programmed.programs[0] = std::make_shared<const material::ProgramMaterial>();
     SceneFrame starry = aFrame(1);
     starry.stars = {.luminance = 1, .side = 9, .twinkle = 0.5F};
-    for (const SceneFrame& kFrame : {emitting, processed, programmed, starry}) {
+    // One that only casts, whose program moves its vertices.
+    material::ProgramMaterial swaying;
+    swaying.moves = true;
+    SceneFrame shaded = aFrame(1);
+    shaded.programs.push_back(std::make_shared<const material::ProgramMaterial>(swaying));
+    shaded.shadows.casters.push_back({.material = 1});
+    for (const SceneFrame& kFrame : {emitting, processed, programmed, shaded, starry}) {
         Stillness stillness;
         RAWFRAME_EXPECT(movesWithTime(kFrame));
         for (int frame = 0; frame < 4; ++frame) {
             RAWFRAME_EXPECT(!stillness.still(kFrame, true));
         }
     }
-    // A program the game has that nothing draws moves nothing; a trail's
-    // or beam's points are the frame's own.
+    // A program the game has that nothing draws moves nothing, nor does one
+    // that only works out the color of what casts; a trail's or beam's points
+    // are the frame's own.
     SceneFrame unused = aFrame(1);
     unused.programs.push_back(std::make_shared<const material::ProgramMaterial>());
+    unused.shadows.casters.push_back({.material = 1});
     unused.particles.ribbons.emplace_back();
     RAWFRAME_EXPECT(!movesWithTime(unused));
 }

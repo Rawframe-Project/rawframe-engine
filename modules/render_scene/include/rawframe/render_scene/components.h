@@ -24,6 +24,21 @@ struct Model {
     float lift = 0;
 };
 
+/// `rawframe.model.Casting` as C++ reads it: how an entity's models cast
+/// shadows, one of `Casts`.
+struct Casting {
+    std::uint32_t kind = 0;
+};
+
+enum class Casts : std::uint8_t {
+    /// As models do that say nothing of it.
+    Seen,
+    /// Drawn, and in no shadow.
+    Nothing,
+    /// In the shadows, and drawn nowhere.
+    Unseen
+};
+
 /// `rawframe.model.Placed` as C++ reads it: where an entity's
 /// models are drawn in place of its pose, while placed.
 struct Placed {

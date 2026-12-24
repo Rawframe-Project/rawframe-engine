@@ -6,6 +6,7 @@
 #include "pictures.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/game_content/game_content.h"
+#include "rawframe/graph/graph.h"
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
@@ -43,6 +44,7 @@ constexpr diagnostics::EventIdentity kMaterialUnread{"scene", "material_unread"}
 constexpr diagnostics::EventIdentity kMaterialsReloaded{"scene", "materials_reloaded"};
 constexpr diagnostics::EventIdentity kRenderScaleChanged{"scene", "render_scale_changed"};
 constexpr diagnostics::EventIdentity kEyesSummary{"scene", "scene_eyes_summary"};
+constexpr diagnostics::EventIdentity kCastingUnknown{"scene", "scene_casting_unknown"};
 constexpr diagnostics::EventIdentity kCoverUnknown{"scene", "scene_cover_unknown"};
 constexpr diagnostics::EventIdentity kStandUnknown{"scene", "scene_stand_unknown"};
 constexpr diagnostics::EventIdentity kVolumeUnknown{"scene", "scene_light_volume_unknown"};
@@ -188,6 +190,7 @@ public:
         RAWFRAME_TRY(pictures_.read(context, *files, kConfigured.textureBudgetBytes, materials, postProcesses));
         settings_ = SceneSettings{.models = std::move(game->models),
                                   .placements = std::move(game->placements),
+                                  .castings = std::move(game->castings),
                                   .tracking = std::move(game->tracking),
                                   .sun = game->sun,
                                   .sky = game->sky,
@@ -325,6 +328,14 @@ public:
             malformed_ += kFrame.malformed;
             unknownMeshes_ += kFrame.unknownMeshes;
             unknownMaterials_ += kFrame.unknownMaterials;
+            if (kFrame.unknownCasting.has_value() && !castingUnknown_) {
+                castingUnknown_ = true;
+                emitter_.log(diagnostics::Severity::Warning,
+                             kCastingUnknown,
+                             "an entity's models cast shadows of a kind there is not, and are not drawn",
+                             {diagnostics::field("entity", std::uint64_t{kFrame.unknownCasting->first.slot}),
+                              diagnostics::field("mesh", graph::nodeIdText(kFrame.unknownCasting->second))});
+            }
             if (kFrame.unknownVolumes != 0 && !volumeUnknown_) {
                 volumeUnknown_ = true;
                 emitter_.log(diagnostics::Severity::Warning,
@@ -1133,6 +1144,7 @@ private:
     /// enough.
     bool coverUnknown_ = false;
     bool standUnknown_ = false;
+    bool castingUnknown_ = false;
     bool volumeUnknown_ = false;
     bool volumeUncooked_ = false;
     /// The particles' frames, summed.
