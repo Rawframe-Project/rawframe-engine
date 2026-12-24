@@ -11,8 +11,8 @@
 // It cooks as many sources at once as the machine has processors, at most
 // eight, or as `--jobs` says; what it writes is the same for any number.
 //
-// Textures, meshes, materials and light volumes, which take longest, are
-// cooked last. Where another source is refused, the cook ends before them, as
+// Textures, meshes, materials, light volumes and sounds, which take longest,
+// are cooked last. Where another source is refused, the cook ends before them, as
 // it would publish nothing; `--all` cooks them nevertheless, so the next cook
 // finds them in the cache. What is refused is told at once, on the error
 // output.
@@ -414,9 +414,9 @@ int main(int argc, char** argv) {
     }
     std::printf("cooked %zu, reused %zu, failed %zu\n", kReport->cooked, kReport->reused, kReport->failures.size());
     if (kReport->left > 0) {
-        std::printf(
-            "%zu textures, meshes, materials and light volumes left until the others cook (--all cooks them now)\n",
-            kReport->left);
+        std::printf("%zu textures, meshes, materials, light volumes and sounds left until the others cook "
+                    "(--all cooks them now)\n",
+                    kReport->left);
     }
     return kReport->failures.empty() ? 0 : 1;
 }

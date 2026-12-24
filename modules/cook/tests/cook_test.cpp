@@ -337,13 +337,13 @@ RAWFRAME_TEST(ASourcesSubassetsAreResourcesItsSidecarNames) {
     RAWFRAME_EXPECT(!fs::exists(kProject.output / "content.manifest"));
 
     // Mapped, each is a resource of its own, and a key the source no longer
-    // has keeps its identity unused.
+    // has keeps its identity unused. The project's sounds were left before.
     writeText(kProject.sources / "parts.txt.rfmeta",
               splitSidecar("    \"part/gone\": \"000000000000000000000000000000b9\",\n"
                            "    \"part/left\": \"000000000000000000000000000000b1\",\n"
                            "    \"part/right\": \"000000000000000000000000000000b2\""));
     const CookReport kCooked = cookSplit(kProject);
-    RAWFRAME_EXPECT(kCooked.failures.empty() && kCooked.cooked == 1 && kCooked.reused == 2);
+    RAWFRAME_EXPECT(kCooked.failures.empty() && kCooked.cooked == 3 && kCooked.reused == 0);
     const auto kRead = [&kProject](std::string_view id) {
         const auto kManifest = content::readManifest(readText(kProject.output / "content.manifest"));
         RAWFRAME_EXPECT(kManifest.has_value());
