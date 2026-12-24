@@ -651,6 +651,23 @@ result::Result<bool> Framer::done() {
     return state_->running.size() < state_->mostRunning;
 }
 
+result::Status Framer::awaitRoom(std::uint64_t nanoseconds) {
+    state_->takeDone();
+    if (state_->running.size() < state_->mostRunning) {
+        return {};
+    }
+    const std::uint64_t kOldest = state_->running.front().token;
+    const mrhiRequestId kToken{.index1 = static_cast<std::uint32_t>(kOldest >> 32U),
+                               .generation = static_cast<std::uint32_t>(kOldest)};
+    // One that takes longer is found done by a later `done`.
+    const mrhiResult kWaited = mrhiRequest_WaitFrame(state_->native, kToken, nanoseconds);
+    if (kWaited != mrhi_success && kWaited != mrhi_timeout) {
+        return failed("the frame did not finish", kWaited);
+    }
+    state_->takeDone();
+    return {};
+}
+
 result::Status Framer::finish(std::uint64_t nanoseconds) {
     if (state_->running.empty()) {
         return {};

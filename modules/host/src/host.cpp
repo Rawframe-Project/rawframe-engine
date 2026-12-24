@@ -540,6 +540,7 @@ struct Host::State {
             }
             if (kPhase == composition::HostPhase::Present && drawer.has_value() && !composition->keepsInRow()) {
                 drawnFrame = kFrame;
+                drawnFrame.beside = true;
                 composition->beginBeside();
                 drawing = true;
                 drawer->begin();

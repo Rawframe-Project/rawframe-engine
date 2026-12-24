@@ -56,6 +56,10 @@ constexpr std::string_view kPresentationFailed = "presentation_failed";
 /// scanned for the records: the first, then one a second at 60.
 constexpr std::uint64_t kScannedEvery = 60;
 
+/// The longest the drawing thread waits for the device to have room for the
+/// next picture; less than the Host waits for the picture.
+constexpr std::uint64_t kLongestForRoom = 30'000'000;
+
 /// A frame's budget where `render.frame_rate` sets none.
 constexpr execution::MonotonicDuration kSixtieth{1'000'000'000 / 60};
 constexpr std::string_view kMaybe[] = {kDevice.name, window::kSurfaces.name, kHeadset.name};
@@ -223,6 +227,7 @@ public:
         unchanged_.clear();
         waiting_ = false;
         now_ = frame.now;
+        beside_ = frame.beside;
         if (devices_ == nullptr || failed_ || joined_.recorders().empty()) {
             return;
         }
@@ -568,6 +573,12 @@ public:
             for (const FrameTarget::Aside& kAside : target_.asides) {
                 lastAsides_.push_back({kAside.window, kAside.width, kAside.height});
             }
+            // The device has as many as it may: the next picture begins the
+            // moment it has room, not at the iteration that finds it has. A
+            // failure is told where that one is planned.
+            if (beside_) {
+                static_cast<void>(framer_->awaitRoom(kLongestForRoom));
+            }
         }
     }
 
@@ -839,6 +850,8 @@ private:
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;
     std::uint64_t readEvery_ = 60;
+    /// Whether this iteration's `present` runs on a thread of its own.
+    bool beside_ = false;
     /// Of `render.tell_frames`, those still to be made; nought once said.
     std::uint64_t tellFrames_ = 0;
     /// Whether what this iteration's frame is to show is on its way.

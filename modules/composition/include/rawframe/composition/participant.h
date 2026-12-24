@@ -46,6 +46,9 @@ struct HostFrame {
     /// nothing: it runs on, but nothing reaches a person, neither
     /// pictures nor sound.
     bool suspended = false;
+    /// In `present`: it runs on a thread of its own, which may wait for the
+    /// device for a while without holding the World up.
+    bool beside = false;
 };
 
 namespace detail {

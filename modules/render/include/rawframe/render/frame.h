@@ -248,6 +248,9 @@ public:
     /// the last one is done, its pixels ready if it read them back. Never
     /// waits.
     [[nodiscard]] result::Result<bool> done();
+    /// Waits at most `nanoseconds` until it has, on a thread nothing else waits
+    /// for.
+    [[nodiscard]] result::Status awaitRoom(std::uint64_t nanoseconds);
     /// Waits at most `nanoseconds` for the last frame submitted: for
     /// captures, tests, and stopping, never on a frame's path.
     [[nodiscard]] result::Status finish(std::uint64_t nanoseconds);
