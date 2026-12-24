@@ -41,7 +41,10 @@
 #include "writes.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <maul-rhi/encoder.h>
@@ -493,6 +496,7 @@ struct SceneRenderer::State {
         timer.declaring(&open);
         auto declaredNow = declareTimed(open);
         timer.declaring(nullptr);
+        lap("rest");
         return declaredNow;
     }
 
@@ -508,11 +512,30 @@ struct SceneRenderer::State {
     /// A frame that cannot draw yet, its pipelines still being compiled, takes
     /// up what the first that can will draw with: its share of the meshes and
     /// the textures, and one material's program.
+    static void lap(const char* what, bool begins = false) {
+        static std::FILE* const kInto =
+            std::getenv("RF_TAKE") != nullptr ? std::fopen(std::getenv("RF_TAKE"), "w") : nullptr;
+        static auto last = std::chrono::steady_clock::now();
+        const auto kNow = std::chrono::steady_clock::now();
+        if (kInto != nullptr) {
+            std::fprintf(kInto,
+                         begins ? "\n%s" : " %s %.1f",
+                         what,
+                         std::chrono::duration<double, std::milli>(kNow - last).count());
+            std::fflush(kInto);
+        }
+        last = std::chrono::steady_clock::now();
+    }
+
     result::Status takeUp(render::Frame& open) {
+        lap("take", true);
         pipelines->wantPrograms(frame->programs, frame->materialIds, false, false, 1);
+        lap("programs");
         render::UploadShare& share = shareOf(open);
         static_cast<void>(meshesOf(meshes, share));
+        lap("meshes");
         texturesOf(*frame, share);
+        lap("textures");
         std::vector<mrhiAccess> writes;
         std::vector<mrhiAccess> reads;
         RAWFRAME_TRY(held->import(writes, reads));
@@ -523,6 +546,7 @@ struct SceneRenderer::State {
         if (!writes.empty()) {
             RAWFRAME_TRY(addUpload(writes, taking.emplace()));
         }
+        lap("import");
         return {};
     }
 
@@ -539,11 +563,14 @@ struct SceneRenderer::State {
     }
 
     result::Status recordTaking() {
+        lap("between");
         if (const mrhiResult kOutcome = mrhiPass_Begin(native, *taking); kOutcome != mrhi_success) {
             return failed("the upload pass could not begin", kOutcome);
         }
         RAWFRAME_TRY(held->write(*taking));
+        lap("meshwrite");
         RAWFRAME_TRY(textures->write(render::requestKey(taking->index1, taking->generation)));
+        lap("texwrite");
         if (const mrhiResult kOutcome = mrhiPass_End(native, *taking); kOutcome != mrhi_success) {
             return failed("the upload pass could not end", kOutcome);
         }
@@ -567,6 +594,7 @@ struct SceneRenderer::State {
         }
         // Each part of the frame says what it goes without.
         unfinished = false;
+        lap("drawn", true);
         Declared now;
         // What the frame writes anew comes first (`plan`), then the particles
         // that find room; the meshes, then the textures, take from this
@@ -579,8 +607,11 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(places->hold(*frame, share));
         unfinished = unfinished || places->waits();
         RAWFRAME_TRY(stood->hold(*frame, share));
+        lap("rooms");
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(meshes, share);
+        lap("meshes");
         texturesOf(*frame, share);
+        lap("textures");
         now.take(*frame, kUsable, open.width, open.height, statistics.modelsLeftOut);
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || clumps->waiting();
@@ -773,7 +804,9 @@ struct SceneRenderer::State {
         // drawn in that runs a material's code has its program's pipeline.
         const bool kDecaled = decalAtlas->drawn() > 0;
         const bool kSurfaced = occlusion->enabled() || reflecting->enabled();
+        lap("parts");
         pipelines->wantPrograms(frame->programs, frame->materialIds, kDecaled, kSampling);
+        lap("programs");
         unfinished = unfinished || pipelines->programsWaiting();
         pipelines->forgetPrograms();
         pipelines->tellRefused(statistics);
