@@ -596,6 +596,90 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     RAWFRAME_EXPECT(std::abs(kInTheOpen - kOverGround) < 3);
 }
 
+RAWFRAME_TEST(OnlySmokeGoesByHowThickItIs) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // The light in the picture's middle, green and blue, of 1000.
+    const auto kSeen = [&](const SceneFrame& given, bool any) {
+        const auto kPixels =
+            any ? drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn)
+                : drawn(**framer, **made, given, kMeshes);
+        const auto kThere = kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{0, 0, 0};
+        const auto kLight = [](int shown) {
+            const double kShare = shown / 255.0;
+            return 1000 * (kShare <= 0.04045 ? kShare / 12.92 : std::pow((kShare + 0.055) / 1.055, 2.4));
+        };
+        return std::array<double, 2>{kLight(kThere[1]), kLight(kThere[2])};
+    };
+    material::Material black;
+    black.surface.baseColor = {0, 0, 0};
+    material::Material spark;
+    spark.surface.geometryOpacity = 0;
+    spark.surface.emissionColor = {0, 1, 0};
+    spark.surface.emissionLuminance = 20000;
+    const std::array<double, 2> kSky = kSeen(empty(render_scene::sceneBlobOf(material::blobOf(black))), false);
+    // What of a hundred one large particle hides of the sky, and adds of the
+    // spark's green, by its opacity.
+    struct Kind {
+        bool lit = false;
+        bool surface = false;
+        bool streak = false;
+        bool wear = false;
+    };
+    const auto kOf = [&](const material::Material& of, const Kind& kind, float opacity) {
+        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(of)), 0, 3);
+        given.particles.records[0].color[3] = opacity;
+        particles::EmitterDraw& emitter = given.particles.emitters[0];
+        emitter.lit = kind.lit;
+        emitter.surface = kind.surface;
+        if (kind.streak) {
+            emitter.streak = 1;
+            given.particles.records[0].velocity = {2, 0, 0};
+            given.particles.records[0].place[0] = 1;
+            given.particles.records[0].through = 0.5F;
+        }
+        if (kind.wear) {
+            emitter.wear = particles::WearDraw{.wear = {.from = 0.01F, .to = 0.01F}};
+        }
+        const std::array<double, 2> kThere = kSeen(given, true);
+        return std::array<double, 2>{100 * (1 - kThere[1] / kSky[1]), (kThere[0] - kSky[0]) / 10};
+    };
+    // Straight by its opacity what is a picture, and dense what is smoke.
+    const auto kHides = [&](const char* name, const Kind& kind) {
+        const double kHidden = kOf(black, kind, 0.3F)[0];
+        std::printf("%s at 0.3 hides %.0f\n", name, kHidden);
+        return kHidden;
+    };
+    const auto kPicture = [](double hidden) {
+        return hidden > 20 && hidden < 33;
+    };
+    RAWFRAME_EXPECT(kPicture(kHides("unlit", {})));
+    RAWFRAME_EXPECT(kPicture(kHides("a leaf", {.lit = true, .surface = true})));
+    RAWFRAME_EXPECT(kPicture(kHides("an unlit streak", {.streak = true})));
+    RAWFRAME_EXPECT(kPicture(kHides("a lit streak", {.lit = true, .streak = true})));
+    RAWFRAME_EXPECT(kHides("smoke", {.lit = true}) > 70);
+    RAWFRAME_EXPECT(kHides("unlit and worn", {.wear = true}) > 60);
+    RAWFRAME_EXPECT(kHides("smoke that wears", {.lit = true, .wear = true}) > 60);
+    // What hides nothing shines by its share, lit or not, worn or not.
+    for (const Kind& kKind : {Kind{}, Kind{.lit = true}, Kind{.wear = true}, Kind{.lit = true, .wear = true}}) {
+        const double kWhole = kOf(spark, kKind, 0.8F)[1];
+        const double kFaded = kOf(spark, kKind, 0.2F)[1];
+        std::printf("a spark, lit %d, worn %d: %.1f, at a quarter %.1f\n", kKind.lit, kKind.wear, kWhole, kFaded);
+        RAWFRAME_EXPECT(std::abs(kFaded * 4 - kWhole) < 0.15 * kWhole);
+    }
+}
+
 RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
@@ -627,7 +711,9 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
                             std::array<float, 3> toSun,
                             Behind behind = Behind::Nothing,
                             float kept = 1,
-                            bool surface = false) {
+                            bool surface = false,
+                            float thickness = vfx::kUsualPuff,
+                            float amount = 1) {
         SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(surface ? grey : white)), 0, 3);
         given.shadows.count = 0;
         given.lights.toSun = toSun;
@@ -636,9 +722,10 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
         given.lights.ground = {0, 0, 0};
         given.particles.emitters[0].lit = true;
         given.particles.records.resize(1);
-        given.particles.records[0].color = {kept, kept, kept, 1};
+        given.particles.records[0].color = {kept, kept, kept, amount};
         given.particles.records.resize(many, given.particles.records[0]);
         given.particles.emitters[0].count = static_cast<std::uint32_t>(many);
+        given.particles.emitters[0].thickness = thickness;
         if (behind != Behind::Nothing) {
             // Drawn before the nearer one.
             particles::EmitterDraw far = given.particles.emitters[0];
@@ -678,6 +765,22 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
                 kApart,
                 kAsOne);
     RAWFRAME_EXPECT(kThin > kThick + 20 && kThickWith > kThinWith + 10 && kThinWith > 0);
+    // One four times as thick is lit as four in one place are, from either side;
+    // and half as much of one twice as thick is the same puff.
+    const int kFour = kShown(4, kAhead);
+    const int kFourWith = kShown(4, kBack);
+    constexpr float kFourThick = 4 * vfx::kUsualPuff;
+    const int kDense = kShown(1, kAhead, Behind::Nothing, 1, false, kFourThick);
+    const int kDenseWith = kShown(1, kBack, Behind::Nothing, 1, false, kFourThick);
+    const int kHalf = kShown(1, kAhead, Behind::Nothing, 1, false, 2 * kFourThick, 0.5F);
+    std::printf("four puffs %d and %d, one as thick as they %d and %d, half of twice %d\n",
+                kFour,
+                kFourWith,
+                kDense,
+                kDenseWith,
+                kHalf);
+    RAWFRAME_EXPECT(kFour < kThin - 10 && std::abs(kDense - kFour) < 4 && std::abs(kDenseWith - kFourWith) < 4);
+    RAWFRAME_EXPECT(std::abs(kHalf - kDense) < 3);
     // Soot takes the more the thicker it is: what is bright as steam is dark.
     RAWFRAME_EXPECT(kSooty < kThinWith && kThickSooty < kSooty - 3 && kThickSooty > 0);
     // What the surface looks like is no soot: many deep it is as light as one
@@ -988,6 +1091,18 @@ RAWFRAME_TEST(AWornParticleTearsUntilItIsGone) {
     }
     const auto kWorn = kSeen(0.5F);
     const auto kGone = kSeen(1);
+    // Hardly worn, a thick one hides nearly all of what is behind it halfway to
+    // its rim, for its edge is a narrow one; a thin one does not.
+    frame.particles.records[0].through = 0.05F;
+    const auto kHalfway = [&](float thickness) {
+        frame.particles.emitters[0].thickness = thickness;
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes);
+        return kPixels.has_value() ? std::abs(at(*kPixels, 45, 32)[1] - at(*kEmpty, 45, 32)[1]) : -1;
+    };
+    const int kThick = kHalfway(12);
+    const int kThin = kHalfway(1);
+    std::printf("halfway to its rim, a thick one hides %d, a thin one %d\n", kThick, kThin);
+    RAWFRAME_EXPECT(kThin > 0 && kThick > kThin + 20);
     std::printf("whole %d uneven %d, worn %d uneven %d, gone %d\n",
                 kWhole.first,
                 kWhole.second,

@@ -649,6 +649,7 @@ void Particles::Playback::draw(Frame& frame,
                                                 .acceleration = kEmitter.gravity,
                                                 .drag = kEmitter.drag,
                                                 .subsurfaceWeight = kEmitter.subsurfaceWeight,
+                                                .thickness = kEmitter.thickness,
                                                 .wear = wear}});
             }
         }

@@ -228,6 +228,12 @@ struct Wear {
     friend bool operator==(const Wear&, const Wear&) = default;
 };
 
+/// How thick a puff is that says nothing of it, and the least and the most one
+/// can say.
+inline constexpr float kUsualPuff = 5.3F;
+inline constexpr double kThinnestPuff = 0.1;
+inline constexpr double kThickestPuff = 100;
+
 /// An emitter of an effect.
 struct Emitter {
     std::string name;
@@ -299,6 +305,12 @@ struct Emitter {
     /// The share of the light on a leaf's one side that comes out of its
     /// other; for a surface alone.
     float subsurfaceWeight = 0;
+    /// How thick one of its puffs is, where light falls on it as on smoke or
+    /// the air wears it: how often light is turned on its way through a whole
+    /// one's middle, on the mean. It hides and is lit by this, and its opacity
+    /// says how much of a whole one there is. What is neither is a picture,
+    /// which hides as its opacity says.
+    float thickness = kUsualPuff;
 
     friend bool operator==(const Emitter&, const Emitter&) = default;
 };

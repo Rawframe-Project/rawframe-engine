@@ -97,10 +97,11 @@ constexpr std::uint64_t kBlockStride = 256;
 /// and rows; one where light falls on it, and the share of its life after
 /// which the air eats more of it, and its body's channel, and nought for a
 /// haze, or one and the share of its light that a surface lets through; and
-/// what the air eats: at birth, by how much more
-/// at death, cubes of the billows' noise a meter, and
-/// one where it does; and where the eye is in those, and how far the smaller
-/// billows have gone on.
+/// what the air eats: at birth, by how much more at death, cubes of the
+/// billows' noise a meter (nought where it eats none), and how thick a
+/// whole puff is (nought for a picture, which hides as its opacity says); and
+/// where the eye is in those cubes, and how far the smaller billows have gone
+/// on.
 struct EmitterBlock {
     std::array<float, 4> acceleration{};
     std::array<float, 4> shown{};
@@ -117,6 +118,8 @@ constexpr std::uint64_t kPointBytes = 48;
 
 EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
     const particles::WearDraw kWear = emitter.wear.value_or(particles::WearDraw{});
+    // Light falls on no streak, nor does the air eat one: it is a picture.
+    const bool kSmoke = emitter.streak <= 0 && ((emitter.lit && !emitter.surface) || emitter.wear.has_value());
     return EmitterBlock{
         .acceleration = {emitter.acceleration[0], emitter.acceleration[1], emitter.acceleration[2], emitter.drag},
         .shown = {emitter.streak,
@@ -129,8 +132,8 @@ EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
                 emitter.surface ? 1.0F + emitter.subsurfaceWeight : 0.0F},
         .wear = {kWear.wear.from,
                  kWear.wear.to - kWear.wear.from,
-                 1 / kWear.across,
-                 emitter.wear.has_value() ? 1.0F : 0.0F},
+                 emitter.wear.has_value() ? 1 / kWear.across : 0.0F,
+                 kSmoke ? emitter.thickness : 0.0F},
         .billows = {kWear.eye[0], kWear.eye[1], kWear.eye[2], kWear.gone}};
 }
 
