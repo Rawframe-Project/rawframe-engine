@@ -4,11 +4,14 @@
 // schedule steps played as one that does.
 
 #include "rawframe/test/test.h"
+#include "rawframe/world/column_query.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world/world.h"
 #include "rawframe/world_animation/animation.h"
 #include "rawframe/world_animation/errors.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
@@ -139,6 +142,19 @@ struct Stage {
         }
     }
 
+    /// The version of the block of rows that holds the component of `entity`:
+    /// another one once anything there was taken to be written.
+    template <class Component> std::uint64_t version(world::EntityHandle entity) {
+        std::uint64_t found = 0;
+        const std::array<world::ColumnTerm, 1> kColumns{
+            world::ColumnTerm{schema->key<Component>()->id, world::Access::Read}};
+        world::ColumnQuery::resolve(kColumns, *schema)->forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+            const auto kRow =
+                static_cast<std::size_t>(std::ranges::find(chunk.entities, entity) - chunk.entities.begin());
+            found = kRow < chunk.entities.size() ? chunk.version(kRow / world::ColumnChunk::kBlockRows) : found;
+        });
+        return found;
+    }
     Animator& animator(world::EntityHandle entity) {
         return *world.get(entity, *schema->key<Animator>());
     }
@@ -309,9 +325,15 @@ RAWFRAME_TEST(RootMotionMovesTheCharacterNotItsPose) {
                                  GraphNode{.id = 2, .node = OutputNode{.pose = {.node = 1}}}},
                        .presentation = {}};
     const std::vector<NamedClip> kClips{{kWalkId, kWalk}};
+    Clip stands = *kWalk;
+    stands.tracks[0].drift.reset();
+    const std::vector<NamedClip> kStands{{kWalkId, std::make_shared<const Clip>(stands)}};
+    constexpr std::uint64_t kStanding = 0x79;
     Stage stage{AnimationSettings{
-        .animators = {AnimatorSettings{.id = kLocomotion,
-                                       .graph = *CompiledGraph::compile(kGraph, walker, kSkeletonId, kClips)}}}};
+        .animators = {
+            AnimatorSettings{.id = kLocomotion, .graph = *CompiledGraph::compile(kGraph, walker, kSkeletonId, kClips)},
+            AnimatorSettings{.id = kStanding,
+                             .graph = *CompiledGraph::compile(kGraph, walker, kSkeletonId, kStands)}}}};
     const world::EntityHandle kMoved = stage.walker(0.0F);
     const world::EntityHandle kKept = stage.walker(0.0F);
     RAWFRAME_EXPECT(stage.world.insert(kMoved, *stage.schema->key<RootMotion>(), RootMotion{}).has_value());
@@ -329,6 +351,12 @@ RAWFRAME_TEST(RootMotionMovesTheCharacterNotItsPose) {
     stage.run(1);
     const RootMotion& still = *stage.world.get(kMoved, *stage.schema->key<RootMotion>());
     RAWFRAME_EXPECT(still.moveX == 0.0 && std::abs(still.travelX - 1.0) < 1e-9);
+    // Standing, it is written once, for the move that ended, and then no more.
+    stage.animator(kMoved).graph = kStanding;
+    stage.run(1);
+    const std::uint64_t kStood = stage.version<RootMotion>(kMoved);
+    stage.run(20);
+    RAWFRAME_EXPECT(kStood != 0 && stage.version<RootMotion>(kMoved) == kStood);
 }
 
 RAWFRAME_TEST(StagesTurnThePoseWhereItIsDrawn) {
@@ -396,6 +424,11 @@ RAWFRAME_TEST(ClipsAnimateTheGamesFields) {
     RAWFRAME_EXPECT(std::abs(stage.stride(kEntity).aimX - 0.5F) < 1e-6F && stage.stride(kEntity).armed == 0);
     stage.run(30);
     RAWFRAME_EXPECT(std::abs(stage.stride(kEntity).aimX - 1.5F) < 1e-6F && stage.stride(kEntity).armed == 1);
+    // Once the clip has ended, nothing is written.
+    stage.run(20);
+    const std::uint64_t kEnded = stage.version<Stride>(kEntity);
+    stage.run(20);
+    RAWFRAME_EXPECT(kEnded != 0 && stage.version<Stride>(kEntity) == kEnded);
     // A field of the wrong kind, or one short, is refused.
     AnimatorSettings wrong = animator;
     wrong.properties[1].type = schema::FieldType::F32;

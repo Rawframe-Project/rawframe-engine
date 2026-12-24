@@ -232,15 +232,23 @@ struct WorldAnimation::State {
                     written.request = 0;
                 }
             };
-            RootMotion* moved = rootMotion.has_value() ? stepped.get(kEntity, *rootMotion) : nullptr;
-            if (moved != nullptr) {
-                moved->moveX = moved->moveY = moved->moveZ = 0.0;
-                moved->turnX = moved->turnY = moved->turnZ = 0.0;
-                moved->turnW = 1.0;
-            }
+            const RootMotion* before =
+                rootMotion.has_value() ? std::as_const(stepped).get(kEntity, *rootMotion) : nullptr;
+            const auto kMoved = [this, &stepped, kEntity, before](const RootMotion& made) {
+                if (std::memcmp(before, &made, sizeof made) != 0) {
+                    *stepped.get(kEntity, *rootMotion) = made;
+                }
+            };
             Playing* played = play(kEntity, *animator);
             if (played == nullptr) {
                 kFired(0);
+                if (before != nullptr) {
+                    RootMotion still = *before;
+                    still.moveX = still.moveY = still.moveZ = 0.0;
+                    still.turnX = still.turnY = still.turnZ = 0.0;
+                    still.turnW = 1.0;
+                    kMoved(still);
+                }
                 continue;
             }
             if (kRequest != 0) {
@@ -260,11 +268,13 @@ struct WorldAnimation::State {
                                    ? std::span<const std::uint8_t>{settings.animators[played->settings].subset}
                                    : std::span<const std::uint8_t>{});
             digested.update(std::as_bytes(std::span{&kEntity, 1}));
-            if (moved != nullptr) {
+            if (before != nullptr) {
                 animation::removeRootMotion(played->instance.graph(), local);
-                commitMotion(played->instance.rootMotion(), *moved);
+                RootMotion moved = *before;
+                commitMotion(played->instance.rootMotion(), moved);
+                kMoved(moved);
                 ++statistics.rootMotions;
-                digested.update(std::as_bytes(std::span{moved, 1}));
+                digested.update(std::as_bytes(std::span{&moved, 1}));
             }
             // The graph's stages, on the pose where the entity is; a server
             // runs only the simulation's.
@@ -304,8 +314,17 @@ struct WorldAnimation::State {
             if (!values[at].has_value()) {
                 continue;
             }
-            if (auto* data = static_cast<std::byte*>(stepped.writeErased(entity, components[at])); data != nullptr) {
-                write(data, fields[at], *values[at]);
+            const auto* before = static_cast<const std::byte*>(stepped.getErased(entity, components[at]));
+            if (before == nullptr) {
+                continue;
+            }
+            // Written only where the field changes, as the animator is.
+            PropertyField alone = fields[at];
+            alone.offset = 0;
+            std::array<std::byte, sizeof(double)> made{};
+            write(made.data(), alone, *values[at]);
+            if (std::memcmp(before + fields[at].offset, made.data(), sizeOf(alone.type)) != 0) {
+                write(static_cast<std::byte*>(stepped.writeErased(entity, components[at])), fields[at], *values[at]);
             }
         }
     }
