@@ -972,12 +972,14 @@ result::Status ReplicationClient::sampleInput(std::span<const std::byte> value) 
     network::Writer commandWriter{wire};
     RAWFRAME_TRY(state.settings.input->encode(value.data(), commandWriter, &state.names));
     if (state.settings.perception) {
-        // What is shown now: between two states, or the newest.
+        // What is shown now: between two states, or the newest, which goes on
+        // being shown while the one after it is late.
         PerceptionContext seen{.baseTick = state.session.serverTick, .fraction = 0};
         if (const auto kShown = state.interpolation ? state.interpolation->perceivedTick() : std::nullopt;
             kShown.has_value() && *kShown > 0) {
-            seen.baseTick = static_cast<std::uint64_t>(*kShown);
-            seen.fraction = static_cast<std::uint16_t>((*kShown - static_cast<double>(seen.baseTick)) * 65536.0);
+            const double kAt = std::min(*kShown, static_cast<double>(state.session.serverTick));
+            seen.baseTick = static_cast<std::uint64_t>(kAt);
+            seen.fraction = static_cast<std::uint16_t>((kAt - static_cast<double>(seen.baseTick)) * 65536.0);
         }
         RAWFRAME_TRY(encodePerception(commandWriter, seen));
     }

@@ -39,7 +39,7 @@ Effects that should be felt at once, such as a jump's sound, are `effect <name> 
 
 ## Shooting what you saw
 
-With `input <component> perceived`, each command records the moment its player saw, and `castRayAt` in `rawframe.physics2d` or `rawframe.physics3d` casts back to it: a shot hits what the shooter saw, only among what the shooter's client had been sent.
+With `input <component> perceived`, each command records the moment its player saw, and `castRayAt` in `rawframe.physics2d` or `rawframe.physics3d` casts back to it: a shot hits what the shooter saw, only among what the shooter's client had been sent. An opponent that respawned or went through a portal is hit where the shooter still saw it, if the game says its jumps as above.
 
 ## Sending less
 

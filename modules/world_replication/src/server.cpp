@@ -176,6 +176,12 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
             continue;
         }
         sent->acknowledged = true;
+        if (peer.heard.empty() || peer.heard.back() < sent->tick) {
+            peer.heard.push_back(sent->tick);
+            while (peer.heard.front() + kInterestKept < sent->tick) {
+                peer.heard.pop_front();
+            }
+        }
         peer.unanswered -= sent->lost ? 0 : sent->bytes;
         if (kBehind == 0) {
             peer.answered(sent->tick, pumpTick);
@@ -801,6 +807,34 @@ ReplicationServer::sentSince(std::uint32_t viewer, world::EntityHandle entity, s
         return kThen != peer.retired.end() ? std::optional{kThen->from} : std::nullopt;
     }
     return std::nullopt;
+}
+
+StatesSeen ReplicationServer::statesSeen(const Perception& seen) const noexcept {
+    const auto kFound = std::ranges::find_if(state_->peers, [&](const auto& each) {
+        return each.second.viewer == seen.viewer;
+    });
+    if (kFound == state_->peers.end()) {
+        return {.from = seen.baseTick, .ticks = 1, .fraction = seen.fraction};
+    }
+    const Peer& peer = kFound->second;
+    // Between two states it answered for, those lost between them passed over.
+    // What it has not answered for yet counts as come, at the ticks
+    // `publishTo` publishes at; and so does all of a longer gap, since what a
+    // client answers for is its own word, and leaving states out would take
+    // every body back as far as it likes.
+    const std::uint64_t kPeriod = state_->settings.statePeriod;
+    std::uint64_t from = seen.baseTick - std::min((seen.baseTick + peer.connection.value) % kPeriod, seen.baseTick);
+    std::uint64_t until = from + kPeriod;
+    if (const auto kLater = std::ranges::upper_bound(peer.heard, seen.baseTick);
+        kLater != peer.heard.begin() && kLater != peer.heard.end() &&
+        *kLater - *std::prev(kLater) <= (kLostInARow + 1) * kPeriod) {
+        from = *std::prev(kLater);
+        until = *kLater;
+    }
+    const std::uint64_t kTicks = until - from;
+    return {.from = from,
+            .ticks = static_cast<std::uint32_t>(kTicks),
+            .fraction = static_cast<std::uint16_t>((((seen.baseTick - from) * 65536) + seen.fraction) / kTicks)};
 }
 
 ServerReplicationStatistics ReplicationServer::statistics() const noexcept {

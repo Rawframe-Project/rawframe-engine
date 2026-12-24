@@ -5,9 +5,11 @@
 
 #include "rawframe/world/entity.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace rawframe::physics {
 
@@ -39,12 +41,60 @@ public:
 };
 
 /// A moment to cast back to: `fraction` 65536ths of the way from the pose
-/// committed at tick `base` to the next, as a client shows it between
-/// states, and what is taken back to it (every body without a gate).
+/// committed at tick `base` to the one `ticks` later, as a client shows it
+/// between two states, and what is taken back to it (every body without a
+/// gate).
 struct Moment {
     std::uint64_t base = 0;
     std::uint16_t fraction = 0;
+    std::uint32_t ticks = 1;
     const RewindGate* gate = nullptr;
+};
+
+/// The poses a moment lies between in a history: the tick of the earlier, the
+/// ticks to the later, and how far along the way. A moment before the oldest
+/// kept is at that one, and one on the way to a tick that is not over is at
+/// the earlier, as a client shows the newest state it has.
+struct Between {
+    std::uint64_t from = 0;
+    std::uint32_t ticks = 1;
+    double along = 0;
+    bool clamped = false;
+};
+
+[[nodiscard]] constexpr Between
+between(const Moment& moment, std::uint64_t lastTick, std::uint32_t historyTicks) noexcept {
+    const std::uint64_t kOldest = lastTick + 1 >= historyTicks ? lastTick + 1 - historyTicks : 0;
+    const std::uint64_t kFrom = std::clamp(moment.base, kOldest, lastTick);
+    const bool kKept = kFrom == moment.base && (moment.fraction == 0 || moment.ticks <= lastTick - kFrom);
+    return {.from = kFrom, .ticks = moment.ticks, .along = kKept ? moment.fraction / 65536.0 : 0, .clamped = !kKept};
+}
+
+/// When a body's entity jumped (world::Jumps), as far back as its poses are
+/// kept: on the way from one state to another a client shows what jumped where
+/// it was, until the moment it is there.
+class JumpsKept {
+public:
+    /// The entity's count after the step of `tick`, nought without one.
+    void tell(std::uint64_t tick, std::uint32_t count, std::uint32_t historyTicks) {
+        if (count_.has_value() && *count_ != count) {
+            at_.push_back(tick);
+        }
+        count_ = count;
+        std::erase_if(at_, [&](std::uint64_t each) {
+            return each + historyTicks <= tick;
+        });
+    }
+    /// Whether it jumped after `from` and within the `ticks` that follow.
+    [[nodiscard]] bool within(std::uint64_t from, std::uint32_t ticks) const noexcept {
+        return std::ranges::any_of(at_, [&](std::uint64_t each) {
+            return each > from && each - from <= ticks;
+        });
+    }
+
+private:
+    std::optional<std::uint32_t> count_;
+    std::vector<std::uint64_t> at_;
 };
 
 } // namespace rawframe::physics
