@@ -253,8 +253,15 @@ def withImports(root, shared, shaders, sources, interfaces):
             sys.exit(f"gen_shaders: {os.path.relpath(path, root)} is built or imported, and is not there")
         files.add(path)
         with open(path, encoding="utf-8") as file:
-            left += [moduleOf(shaders, name, shared)
-                     for name in re.findall(r"^\s*(?:__exported\s+)?import\s+(\w+)\s*;", file.read(), re.M)]
+            text = file.read()
+        # Any other way to another file would go unseen here, and so into no
+        # digest.
+        unseen = re.search(r"^\s*(#\s*include|__include|implementing|(?:__exported\s+)?import\b(?!\s+\w+\s*;)).*", text, re.M)
+        if unseen:
+            sys.exit(f"gen_shaders: {os.path.relpath(path, root)} takes another file by \"{unseen[0].strip()}\"; "
+                     "write `import <module>;`")
+        left += [moduleOf(shaders, name, shared)
+                 for name in re.findall(r"^\s*(?:__exported\s+)?import\s+(\w+)\s*;", text, re.M)]
     # A container may have no interface of its own.
     return files | {path for path in interfaces if os.path.isfile(path)}
 
