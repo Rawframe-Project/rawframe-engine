@@ -149,7 +149,8 @@ using Documents = std::map<std::uint64_t, std::shared_ptr<const vfx::Vfx>>;
 /// velocity (meters a second) and how far through its life it is, nought to
 /// one; its flipbook's cell; where it is across the body its emitter's
 /// particles make, for a lit one, each axis from minus one to one of 127ths,
-/// 1.25 times its edge; how deep in it the sun and the sky above are hidden
+/// 1.25 times its edge, and its own radius in the body's, two of 127ths; how
+/// deep in it the sun and the sky above are hidden
 /// from it, as optical depths (halves), the sun by a finer or a coarser map,
 /// the third, whose other is nought, and all nought for an unlit one; and its
 /// turn about the eye's way (radians, a half).

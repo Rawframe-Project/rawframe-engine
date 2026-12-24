@@ -78,7 +78,8 @@ struct Emitter
 // A particle: where it is relative to the eye, and its size; its color; its
 // velocity, and how far through its life it is; and its flipbook's cell,
 // with where it is across the body its emitter's particles make (three signed
-// bytes, one 1.25 times the body's edge), how deep in it the sun and the sky
+// bytes, one 1.25 times the body's edge) and its own radius in the body's (a
+// fourth, one twice as large), how deep in it the sun and the sky
 // above are hidden from it (optical depths, two half floats),
 // and, in the last word's low half, how far it is turned (radians, a half
 // float, counterclockwise as the eye sees it).
@@ -417,8 +418,12 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     if (emitter.lit.x > 0.5)
     {
         const uint body = particle.cell.y;
-        corner.body = 1.25 * float3(signedByte(body, 0u), signedByte(body, 1u), signedByte(body, 2u));
         corner.across = 2.0 * (view.right.xyz * turned.x + view.up.xyz * turned.y);
+        // Where this very point is across the body, and not the particle's
+        // middle: all that is seen at a pixel then faces one way, whichever
+        // particle it is of, and none shows as a disc of its own.
+        corner.body = 1.25 * float3(signedByte(body, 0u), signedByte(body, 1u), signedByte(body, 2u)) +
+                      corner.across * (2.0 * signedByte(body, 3u));
         corner.rooms = roomsAt(here);
         corner.gone.z = emitter.lit.z;
         // Light spreads sideways in a body, so the edge of the World's shadow
