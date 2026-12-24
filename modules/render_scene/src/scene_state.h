@@ -48,6 +48,9 @@ struct Scene::State {
     std::optional<world::ColumnQuery> clouds;
     std::optional<world::ColumnQuery> fog;
     std::optional<world::ColumnQuery> wind;
+    std::vector<world::ColumnQuery> sourceQueries;
+    /// `world::Jumps`, in a World that counts them.
+    std::optional<schema::ComponentRuntimeId> jumps;
     /// The mirrors' query, and what the frame extracted.
     std::optional<world::ColumnQuery> mirror;
     std::vector<MirrorInstance> mirrors;
@@ -146,6 +149,7 @@ struct Scene::State {
     std::array<double, 2> cloudsDrift{};
     std::optional<Fog> fogNow;
     std::optional<Wind> windNow;
+    std::vector<PlacedSource> sources;
     /// Whether the sky is drawn graded.
     bool gradedSky = false;
     std::vector<const ModelInstance*> order;
@@ -157,6 +161,7 @@ struct Scene::State {
         Placements placed;
         std::optional<double> seconds;
         std::optional<SceneWind> wind;
+        std::vector<AirRow> moved;
         std::optional<std::array<double, 3>> eye;
         Matrix viewProjection{};
         bool metered = false;

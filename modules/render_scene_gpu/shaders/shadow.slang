@@ -76,6 +76,7 @@ float4 placed(Caster caster, uint which)
     here.time = cascade.time.xy;
     here.wind = cascade.wind;
     here.drift = cascade.drift.xy;
+    here.air = uint(cascade.drift.z);
     here.view = normalize(-there);
     here.material = uint(caster.material);
     here.spaces = spacesOf(caster.model0, caster.model1, caster.model2);
@@ -162,6 +163,7 @@ void cut(Cut cut, bool front: SV_IsFrontFace)
     point.time = cascade.time.xy;
     point.wind = cascade.wind;
     point.drift = cascade.drift.xy;
+    point.air = uint(cascade.drift.z);
     point.view = float3(0.0, 0.0, 1.0);
     point.front = front != (cut.mirrored != 0u);
     point.spaces = spacesOf(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0));

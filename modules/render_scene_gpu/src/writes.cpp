@@ -33,6 +33,13 @@ std::uint64_t written(std::uint64_t count, std::uint64_t each) noexcept {
     return render::bufferUploadBytes(std::max<std::uint64_t>(count, 1) * each);
 }
 
+/// The writes of a frame's materials and of the moved air behind them.
+std::uint64_t materialBytesOf(const render_scene::SceneFrame& frame) noexcept {
+    const std::size_t kMoved = frame.moved[0].size() + frame.moved[1].size();
+    return written(frame.materials.size(), sizeof(render_scene::MaterialBlob)) +
+           (kMoved > 0 ? written(kMoved, sizeof(render_scene::AirRow)) : 0);
+}
+
 } // namespace
 
 std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
@@ -49,7 +56,7 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
     // The view's own blocks and tables.
     bytes += written(1, sizeof(FrameBlock)) + written(1, sizeof(SkyBlock));
     bytes += written(frame.lights3d.size(), sizeof(LightBlock));
-    bytes += written(frame.materials.size(), sizeof(render_scene::MaterialBlob));
+    bytes += materialBytesOf(frame);
     bytes += written(std::max<std::size_t>(frame.clusters.ranges.size(), 4), sizeof(std::uint32_t));
     bytes += written(frame.clusters.indices.size(), sizeof(std::uint32_t));
     bytes += written(frame.decals.size(), sizeof(DecalBlock));
@@ -89,8 +96,7 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
         }
         bytes += shown.shadows.count * written(1, sizeof(CasterBlock));
         bytes += written(placed, kInstanceBytes) + written(1, sizeof(FrameBlock)) + written(1, sizeof(SkyBlock)) +
-                 written(shown.lights3d.size(), sizeof(LightBlock)) +
-                 written(shown.materials.size(), sizeof(render_scene::MaterialBlob)) +
+                 written(shown.lights3d.size(), sizeof(LightBlock)) + materialBytesOf(shown) +
                  written(std::max<std::size_t>(shown.clusters.ranges.size(), 4), sizeof(std::uint32_t)) +
                  written(shown.clusters.indices.size(), sizeof(std::uint32_t)) +
                  written(shown.probes.size(), sizeof(ProbeBlock)) + skinnedBytesOf(shown);

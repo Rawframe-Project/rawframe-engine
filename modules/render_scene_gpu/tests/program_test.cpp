@@ -814,11 +814,12 @@ RAWFRAME_TEST(AMaterialBendsToTheWindTheProcessorKnows) {
     };
     int lowest = 255;
     int highest = 0;
-    for (int at = 0; at < 48; ++at) {
+    float movedMost = 0;
+    for (int at = 0; at < 60; ++at) {
         // The first with a size that divides exactly. The rest with one that
         // does not, across the strip where the pattern repeats, whose cell is
         // the one a device's division may miss.
-        const bool kRepeats = at >= 24;
+        const bool kRepeats = at >= 24 && at < 48;
         const render_scene::SceneWind kWind =
             kRepeats ? render_scene::SceneWind{.velocity = {5, -4},
                                                .gust = 0.8F,
@@ -832,11 +833,39 @@ RAWFRAME_TEST(AMaterialBendsToTheWindTheProcessorKnows) {
                              : std::array<double, 3>{-60.0 + (at * 7.3), 1, 25.0 - (at * 11.9)};
         frame.wind = {kWind, kWind};
         // The middle pixel's place on the box's face, two and a half meters
-        // ahead.
-        const std::array<float, 2> kThere = render_scene::windAt(kWind, frame.eye[0] + (2.5 / 64), frame.eye[2] - 2.5);
+        // ahead; and in the last twelve pictures what a coach and a fan do to
+        // the air there, over the wind.
+        const std::array<double, 3> kPlace = {frame.eye[0] + (2.5 / 64), frame.eye[1] - (2.5 / 64), frame.eye[2] - 2.5};
+        std::array<float, 2> there = render_scene::windAt(kWind, kPlace[0], kPlace[2]);
+        frame.moved = {};
+        if (at >= 48) {
+            const double kAside = 0.4 + ((at - 48) * 0.4);
+            const std::array<render_scene::AirPiece, 2> kPieces = {
+                render_scene::AirPiece{.from = {kPlace[0] - kAside, 1, kPlace[2] + 14},
+                                       .to = {kPlace[0] - kAside, 1, kPlace[2] - 3},
+                                       .radius = 0.5F,
+                                       .reach = {6, 4},
+                                       .age = {0.8F, 0.1F},
+                                       .life = 3,
+                                       .flow = {0, 0, -6},
+                                       .ends = 2,
+                                       .rough = 0.6F},
+                render_scene::AirPiece{.from = {kPlace[0] + 1, 0, kPlace[2]},
+                                       .to = {kPlace[0] + 1, 0.5, kPlace[2]},
+                                       .radius = 0.2F,
+                                       .reach = {5, 5},
+                                       .life = 2,
+                                       .outward = -2,
+                                       .around = 3}};
+            std::size_t leftOut = 0;
+            frame.moved[0] = render_scene::packedAir(kPieces, frame.eye, leftOut);
+            const std::array<float, 3> kMoved = render_scene::airAt(frame.moved[0], kPlace);
+            movedMost = std::max(movedMost, std::hypot(kMoved[0], kMoved[2]));
+            there = {there[0] + kMoved[0], there[1] + kMoved[2]};
+        }
         const std::array<int, 3> kBent = scene_fixture::at(kPicture(1, {}), 32, 32);
         const std::array<int, 3> kKnown =
-            scene_fixture::at(kPicture(2, {0.5F + (0.05F * kThere[0]), 0.5F + (0.05F * kThere[1]), 0}), 32, 32);
+            scene_fixture::at(kPicture(2, {0.5F + (0.05F * there[0]), 0.5F + (0.05F * there[1]), 0}), 32, 32);
         for (std::size_t channel = 0; channel < 3; ++channel) {
             RAWFRAME_EXPECT(std::abs(kBent.at(channel) - kKnown.at(channel)) <= 1);
         }
@@ -848,7 +877,7 @@ RAWFRAME_TEST(AMaterialBendsToTheWindTheProcessorKnows) {
         highest = std::max(highest, kBent[0]);
     }
     std::printf("the wind's red from %d to %d\n", lowest, highest);
-    RAWFRAME_EXPECT(highest > lowest + 20);
+    RAWFRAME_EXPECT(highest > lowest + 20 && movedMost > 1);
     // Its vertices rise with it: half a meter in a steady wind of five meters
     // a second.
     const auto kTop = [](const std::vector<std::byte>& pixels) {
@@ -860,6 +889,7 @@ RAWFRAME_TEST(AMaterialBendsToTheWindTheProcessorKnows) {
         return static_cast<int>(kSide);
     };
     frame.wind = {};
+    frame.moved = {};
     const int kStill = kTop(kPicture(1, {}));
     frame.wind[0].velocity = {5, 0};
     const int kRisen = kTop(kPicture(1, {}));

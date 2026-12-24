@@ -200,6 +200,85 @@ public float2 windAt(float4 wind, float2 drift, float2 place)
     return wind.xy * (1.0 + wind.z * swing);
 }
 
+// A cell of the moved air's grid is this many meters a side; the most pieces
+// it lists, and a piece's rows.
+static const float kAirCell = 8.0;
+static const uint kAirPieces = 16u;
+static const uint kAirPieceRows = 5u;
+
+// How much of a piece `radius` wide is felt `away` from it.
+float airFelt(float away, float radius, float reach)
+{
+    const float near = max(1.0 - max(away - radius, 0.0) / reach, 0.0);
+    return near * near * near;
+}
+
+// What the World's sources give the air at `place`, in meters a second along
+// the World's axes: a fan's, a blast's, a passing train's. `air` is where the
+// frame's pieces begin among the materials' rows, nought for none. The same
+// formula as the engine's own (rawframe::render_scene::airAt).
+public float3 airAt(uint air, float3 place)
+{
+    if (air == 0u)
+    {
+        return float3(0.0);
+    }
+    const float4 head = materials[air];
+    const float2 cell = floor((place.xz - head.xy) / kAirCell);
+    if (any(cell < 0.0) || any(cell >= head.zw))
+    {
+        return float3(0.0);
+    }
+    const float4 list = materials[air + 1u + uint(cell.y * head.z + cell.x)];
+    const uint entries = air + uint(list.x);
+    const uint count = min(uint(list.y), kAirPieces);
+    const uint pieces = air + uint(list.z);
+    float3 total = float3(0.0);
+    float strongest = 0.0;
+    for (uint at = 0u; at < count; ++at)
+    {
+        const float entry = materials[entries + at / 4u][at % 4u];
+        const uint row = pieces + uint(entry) * kAirPieceRows;
+        const float4 from = materials[row];
+        const float4 to = materials[row + 1u];
+        const float4 flow = materials[row + 2u];
+        const float4 does = materials[row + 3u];
+        const float4 rest = materials[row + 4u];
+        const float radius = flow.w;
+        const float3 way = to.xyz - from.xyz;
+        const float share = clamp(dot(place - from.xyz, way) / max(dot(way, way), 1e-6), 0.0, 1.0);
+        const float3 off = place - (from.xyz + way * share);
+        const float away = length(off);
+        const float reach = lerp(from.w, to.w, share);
+        const float age = lerp(does.x, does.y, share);
+        const float left = (1.0 - age) * (1.0 - age) * frac(entry) * 2.0;
+        const float3 outward = off / max(away, radius);
+        const float3 axis = way / max(length(way), 1e-3);
+        float3 given = (flow.xyz + outward * does.z + cross(axis, outward) * does.w) * airFelt(away, radius, reach);
+        // Pushed away before one end, and drawn in behind the other.
+        const float3 before = place - to.xyz;
+        const float3 behind = from.xyz - place;
+        const float toNose = length(before);
+        const float toTail = length(behind);
+        given += before * (rest.x * airFelt(toNose, radius, reach) / max(toNose, radius)) +
+                 behind * (rest.x * airFelt(toTail, radius, reach) / max(toTail, radius));
+        given *= left;
+        // Its eddies go as far as its air has gone since, and stop with it.
+        const float gone = rest.z * age * (1.0 - age + age * age / 3.0);
+        const float size = max(radius, 0.5);
+        const float swing =
+            rest.y * gustPattern((place.xz - flow.xz * gone) / size, max(round(kWindWrap / size), 1.0));
+        given = float3(given.x * (1.0 + 0.5 * swing) - given.z * swing,
+                       given.y * (1.0 + 0.5 * swing),
+                       given.z * (1.0 + 0.5 * swing) + given.x * swing);
+        total += given;
+        strongest = max(strongest, length(given));
+    }
+    // Pieces that lie over one another blow as the strongest and not as all.
+    const float all = length(total);
+    return all > strongest ? total * (strongest / all) : total;
+}
+
 // Where a material is evaluated: the mesh's texture coordinates and their
 // derivatives across the pixel, taken before anything branches; the
 // surface's normal, normalized, and its tangent with the bitangent's sign;
@@ -209,7 +288,8 @@ public float2 windAt(float4 wind, float2 drift, float2 place)
 // whole seconds and the fraction left; the way to the eye from it,
 // a unit vector; whether the face drawn is its front; the
 // spaces a transform reads; and the World's wind, its velocity along x and
-// z, its gust and the gusts' size, and its drift, which windAt reads.
+// z, its gust and the gusts' size, and its drift, which windAt reads; and
+// where the air its sources move begins, which airAt reads.
 public struct Point
 {
     public float2 uv;
@@ -228,6 +308,7 @@ public struct Point
     public Spaces spaces;
     public float4 wind;
     public float2 drift;
+    public uint air;
 }
 
 // Where a material moves a vertex: the
@@ -237,8 +318,8 @@ public struct Point
 // seconds, now or the frame before, its whole seconds and the fraction left,
 // the way to the eye, a unit vector, the draw's material
 // among the frame's, whose parameters it reads, the spaces a
-// transform reads, and the World's wind and its drift, of the same moment
-// as the time.
+// transform reads, and the World's wind, its drift and its sources' air, of the
+// same moment as the time.
 public struct Placed
 {
     public float3 position;
@@ -253,6 +334,7 @@ public struct Placed
     public Spaces spaces;
     public float4 wind;
     public float2 drift;
+    public uint air;
 }
 
 // What a material gives the lit shading model:

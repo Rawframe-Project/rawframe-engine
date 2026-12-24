@@ -350,6 +350,45 @@ struct Wind {
     gustSize: f32
 }
 
+// Air moved at a place, over the World's own wind, on an entity with a pose:
+// by a fan, a blast, an eddy, or a train or a runner going by. What is drawn
+// with a material that has a `rawframe/wind@1` node takes it as it takes the
+// wind. Particles do not yet: they feel the World's wind alone.
+//
+// It is a capsule `radius` meters wide each way and `length` long, nought
+// for a ball, along the entity's forward. Its air is felt up to `reach`
+// meters past that, less the farther. New air goes `along` the forward,
+// `outward` from the capsule and `around` it, each in meters a second and
+// any of them less than nought for the other way. Of its own speed it gives
+// the air the share `carry`, nought to one: the wake of what passes, and
+// where it goes along its forward or back, air pushed away before it and
+// drawn in behind. A third of that is left after `settle` seconds and
+// nothing after two and a half times as long; meanwhile it widens by
+// `spread` meters a second. Eddies swing it by `rough`, nought to one.
+//
+// Things in a row blow as one: where the air of several meets, it goes no
+// faster than the fastest of them. A place takes sixteen stretches of air at
+// most, the strongest first, and a source that moves has up to nine. An
+// entity put elsewhere (`world.jumped`) leaves its wake where it was, and
+// one that is gone leaves its last air to settle.
+//
+// For a train at 18 meters a second a `carry` of a third and a `reach` of 8
+// move the air by some 4 meters a second a meter beside it, by 2.5 at two
+// meters and by next to nothing past five. Where a wake lies is each
+// screen's own, so no rule of the game goes by it.
+struct WindSource {
+    radius: f32
+    length: f32
+    reach: f32
+    along: f32
+    outward: f32
+    around: f32
+    carry: f32
+    settle: f32
+    spread: f32
+    rough: f32
+}
+
 // The sky's light, arriving from above the horizon (the ambient
 // term): `luminance` candela per square meter (about 5,000 on a clear
 // day), in `color`. From below it comes what the ground gives back of the
