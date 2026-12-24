@@ -8,11 +8,14 @@
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics2d/physics.h"
 #include "rawframe/test/test.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/query.h"
 #include "rawframe/world_replication/client.h"
 #include "rawframe/world_replication/perception.h"
 #include "rawframe/world_replication/server.h"
 
+#include <cmath>
+#include <cstdio>
 #include <optional>
 #include <vector>
 
@@ -44,6 +47,12 @@ ComponentCodec poseCodec() {
                        {offsetof(Pose2D, s), WireKind::F32}}};
 }
 
+ComponentCodec jumpsCodec() {
+    return {.component = world::Jumps::kComponentTypeId,
+            .size = sizeof(world::Jumps),
+            .fields = {{offsetof(world::Jumps, count), WireKind::U32}}};
+}
+
 ComponentCodec aimCodec() {
     return {.component = Aim::kComponentTypeId, .size = sizeof(Aim), .fields = {{offsetof(Aim, x), WireKind::F64}}};
 }
@@ -63,6 +72,7 @@ std::shared_ptr<const schema::SchemaRegistry> registry() {
         .add<physics2d::Align2D>()
         .add<physics2d::Tiles2D>()
         .add<Aim>()
+        .add<world::Jumps>()
         .add<Perception>();
     return *builder.freeze();
 }
@@ -102,11 +112,16 @@ private:
     Perception seen_;
 };
 
+/// Half the target's width.
+constexpr double kHalfWidth = 0.5;
+
 /// What the shooter counted.
 struct Shots {
     int shots = 0;
     /// Straight down at the aim, cast back through the gate: hit the target.
     int compensated = 0;
+    /// Through the gate, the target was within a centimeter of the aim.
+    int exact = 0;
     /// The same, cast now.
     int present = 0;
     /// Along the target's track, which meets it wherever it is: through the
@@ -135,14 +150,17 @@ public:
             }
             ++counted.shots;
             const SentGate kGate{*interest_, seen};
-            const physics::Moment kGated{.base = seen.baseTick, .fraction = seen.fraction, .gate = &kGate};
-            const physics::Moment kEvery{.base = seen.baseTick, .fraction = seen.fraction};
+            const world_replication::StatesSeen kStates = interest_->statesSeen(seen);
+            const physics::Moment kGated{
+                .base = kStates.from, .fraction = kStates.fraction, .ticks = kStates.ticks, .gate = &kGate};
+            const physics::Moment kEvery{.base = kStates.from, .fraction = kStates.fraction, .ticks = kStates.ticks};
             counted.compensated +=
                 physics_->castRayAt(aim.x, trackY_ + 5, 0, -10, kGated, physics::kEveryClass).entity == target_;
             counted.present += physics_->castRay(aim.x, trackY_ + 5, 0, -10, physics::kEveryClass).entity == target_;
             const double kGatedX = physics_->castRayAt(-60, trackY_, 120, 0, kGated, physics::kEveryClass).x;
             const double kRewoundX = physics_->castRayAt(-60, trackY_, 120, 0, kEvery, physics::kEveryClass).x;
             const double kNowX = physics_->castRay(-60, trackY_, 120, 0, physics::kEveryClass).x;
+            counted.exact += std::abs(kGatedX + kHalfWidth - aim.x) < 0.01;
             counted.gatedAsRewound += kGatedX == kRewoundX;
             counted.gatedAsNow += kGatedX == kNowX;
             counted.rewoundNotNow += kRewoundX != kNowX;
@@ -165,16 +183,28 @@ struct Played {
     world_replication::ServerReplicationStatistics replication;
 };
 
+/// What a play is about.
+struct Play {
+    bool unseen = false;
+    /// The target jumps back and forth as well, some ticks apart.
+    bool jumping = false;
+    /// Ticks from one state to the next.
+    std::uint32_t statePeriod = 1;
+    std::uint32_t lossPerMillion = 0;
+};
+
 /// Three seconds of play. With `unseen`, each connection is sent only what
 /// is within a meter of its player, who stands at the origin, and the target
 /// slides by fifty meters above it: the client never sees it and aims
 /// blindly; otherwise it is sent everything and aims where it shows the
 /// target.
-Played play(bool unseen) {
+Played play(const Play& about) {
+    const bool unseen = about.unseen;
     ManualClock clock;
     network_loopback::LoopbackNetwork network{clock,
                                               {.latency = MonotonicDuration::fromMilliseconds(50),
                                                .jitter = MonotonicDuration::fromMilliseconds(10),
+                                               .datagramLossPerMillion = about.lossPerMillion,
                                                .seed = 21}};
     const auto kSchema = registry();
     const double kTrackY = unseen ? 50 : 0;
@@ -201,10 +231,12 @@ Played play(bool unseen) {
         *serverTransport, clock, {.profile = kSessions, .expected = compatibility(), .seed = 1});
     RAWFRAME_EXPECT(serverSessions->listen({"server"}).has_value());
     world_replication::ServerReplicationSettings settings{
-        .table = {.components = {poseCodec()}},
+        .table = {.components = {poseCodec(), jumpsCodec()}},
+        .interpolated = {Pose2D::kComponentTypeId, world::Jumps::kComponentTypeId},
         .playerComponents = {Aim::kComponentTypeId, Perception::kComponentTypeId},
         .input = aimCodec(),
-        .perception = true};
+        .perception = true,
+        .statePeriod = about.statePeriod};
     if (unseen) {
         // The player stands at the origin, and its own pose keeps states
         // coming.
@@ -234,11 +266,11 @@ Played play(bool unseen) {
     auto client = *world_replication::ReplicationClient::create(
         *clientSessions,
         mirror,
-        {.table = {.components = {poseCodec()}},
+        {.table = {.components = {poseCodec(), jumpsCodec()}},
          .input = aimCodec(),
          .perception = true,
-         .interpolation =
-             world_replication::InterpolationSettings{.interpolated = {Pose2D::kComponentTypeId}, .clock = &clock}});
+         .interpolation = world_replication::InterpolationSettings{
+             .interpolated = {Pose2D::kComponentTypeId, world::Jumps::kComponentTypeId}, .clock = &clock}});
     RAWFRAME_EXPECT(
         client
             ->connect({"server"},
@@ -246,11 +278,17 @@ Played play(bool unseen) {
             .has_value());
     auto shown = *world::Query<world::Read<Pose2D>>::resolve(*kSchema);
 
+    world::Jumps jumps;
     // Half a tick for the server, half a tick later the client aims: what it
     // shows then lies between two states.
     for (int step = 0; step < 180; ++step) {
         clock.advance(MonotonicDuration{8'333'333});
         replication->pump(server, tick);
+        if (about.jumping && step % 7 == 3) {
+            jumps.count += 1;
+            server.get(kTarget, *kSchema->key<Pose2D>())->x += jumps.count % 2 == 0 ? -5 : 5;
+            RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<world::Jumps>(), jumps).has_value());
+        }
         RAWFRAME_EXPECT(schedule.runTick(server, tick, *world::TickRate::of(60)).has_value());
         client->pump();
         clock.advance(MonotonicDuration{8'333'334});
@@ -272,7 +310,7 @@ Played play(bool unseen) {
 } // namespace
 
 RAWFRAME_TEST(AShotCastBackToWhatThePlayerSawHits) {
-    const Played kPlayed = play(false);
+    const Played kPlayed = play({});
     const Shots& kShots = kPlayed.shots;
     // Shot after shot at what the client saw hits, though the target has
     // moved on by more than its half width; cast now, they miss.
@@ -288,8 +326,25 @@ RAWFRAME_TEST(AShotCastBackToWhatThePlayerSawHits) {
     RAWFRAME_EXPECT(kPlayed.replication.perceptionsClamped == 0);
 }
 
+RAWFRAME_TEST(AShotHitsWhatJumpedWhereThePlayerSawIt) {
+    // Held to what the client's interpolation really showed: the target goes
+    // on and jumps, and every shot finds it to the centimeter where it was
+    // shown, on its way or before a jump, also with a state every third tick
+    // and with a tenth of all datagrams lost.
+    for (const std::uint32_t kLoss : {0U, 100'000U}) {
+        const Played kPlayed = play({.jumping = true, .statePeriod = 3, .lossPerMillion = kLoss});
+        std::printf("%u lost of a million: %d shots, %d to the centimeter, %d of them now\n",
+                    kLoss,
+                    kPlayed.shots.shots,
+                    kPlayed.shots.exact,
+                    kPlayed.shots.present);
+        RAWFRAME_EXPECT(kPlayed.shots.shots > 120 && kPlayed.shots.exact == kPlayed.shots.shots);
+        RAWFRAME_EXPECT(kPlayed.physics.rewindsClamped == 0);
+    }
+}
+
 RAWFRAME_TEST(WhatAClientWasNeverSentIsNotTakenBack) {
-    const Played kPlayed = play(true);
+    const Played kPlayed = play({.unseen = true});
     const Shots& kShots = kPlayed.shots;
     // Cast back without the gate, the target is where it was; through the
     // gate, it is where it is now, as a client that never saw it would have

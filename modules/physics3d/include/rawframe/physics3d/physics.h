@@ -187,8 +187,9 @@ public:
                                            float towardY,
                                            float towardZ,
                                            std::uint64_t among) const noexcept = 0;
-    /// The same ray against every body where it was at an earlier moment.
-    /// The moment is clamped into the kept
+    /// The same ray against every body where it was at an earlier moment: on
+    /// its way between two poses, and at the earlier of them if its entity
+    /// jumped meanwhile (world::Jumps). The moment is clamped into the kept
     /// history, and never past the last step; a body without a trail back
     /// to it is tried where it is and its hit marked discontinuous, and one
     /// the moment's gate keeps is tried where it is. Nothing moves.

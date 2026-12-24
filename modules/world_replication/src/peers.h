@@ -261,6 +261,9 @@ struct Peer {
     /// Its name in Perception and InterestHistory.
     std::uint32_t viewer = 0;
     std::vector<Sent> retired;
+    /// The ticks of the states it answered for, but those that came after a
+    /// newer one, which it passes over.
+    std::deque<std::uint64_t> heard;
     /// Ticks its claimed moments lag their arrival, smoothed; none before
     /// the first claim.
     std::optional<double> lag;

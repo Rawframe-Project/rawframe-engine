@@ -13,6 +13,7 @@
 #include "rawframe/physics/rewind.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/errors.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/query.h"
 
 #include <algorithm>
@@ -71,6 +72,7 @@ struct Physics3D::State {
     std::optional<schema::ComponentRuntimeId> target;
     std::optional<schema::ComponentRuntimeId> contact;
     std::optional<schema::ComponentRuntimeId> character;
+    std::optional<schema::ComponentRuntimeId> jumps;
     std::optional<schema::ComponentRuntimeId> meshShape;
     std::map<std::uint64_t, PreparedMesh> meshes;
     std::optional<world::Query<world::Write<Joint3D>>> jointQuery;
@@ -630,11 +632,15 @@ struct Physics3D::State {
             } else {
                 // 2. What gameplay wrote since the last step.
                 if (!same(entry.pose, *row.pose)) {
+                    // The same body elsewhere: where it was before still
+                    // counts for who saw it there.
+                    const std::optional<std::uint64_t> kSince = entry.since;
                     remove(row.entity, entry);
                     ++statistics.teleports;
                     if (!make(row, entry)) {
                         continue;
                     }
+                    entry.since = kSince;
                 }
                 if (!same(entry.velocity, *row.velocity)) {
                     const Velocity3D& velocity = *row.velocity;
@@ -734,6 +740,9 @@ struct Physics3D::State {
                 entry.history.resize(settings.historyTicks);
                 entry.history[tick.value % settings.historyTicks] = entry.pose;
                 entry.since = entry.since.value_or(tick.value);
+                const auto* const kJumps =
+                    jumps ? static_cast<const world::Jumps*>(world.getErased(row.entity, *jumps)) : nullptr;
+                entry.jumps.tell(tick.value, kJumps != nullptr ? kJumps->count : 0, settings.historyTicks);
             }
         }
 
@@ -904,6 +913,10 @@ result::Status Physics3D::declareSystems(const schema::SchemaRegistry& registry,
     RAWFRAME_TRY_ASSIGN(state.target, registry.find(Target3D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.contact, registry.find(Contact3D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.character, registry.find(Character3D::kComponentTypeId));
+    // Only a game that says its jumps has the component.
+    if (const auto kJumps = registry.find(world::Jumps::kComponentTypeId); kJumps.has_value()) {
+        state.jumps = *kJumps;
+    }
     RAWFRAME_TRY_ASSIGN(state.meshShape, registry.find(Mesh3D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.jointQuery, (world::Query<world::Write<Joint3D>>::resolve(registry)));
     state.reads = state.bodies->reads();
@@ -914,6 +927,9 @@ result::Status Physics3D::declareSystems(const schema::SchemaRegistry& registry,
     RAWFRAME_TRY_ASSIGN(state.drives, Drives::resolve(registry));
     const std::vector<schema::ComponentRuntimeId> kDriveReads = state.drives->reads();
     state.reads.insert(state.reads.end(), kDriveReads.begin(), kDriveReads.end());
+    if (state.jumps) {
+        state.reads.push_back(*state.jumps);
+    }
     state.writes = state.bodies->writes();
     state.writes.push_back(*state.impulse);
     state.writes.push_back(*state.target);
@@ -1042,14 +1058,10 @@ RayHit3D Physics3D::castRayAt(double originX,
         return RayHit3D{};
     }
     ++state.raysRewound;
-    const std::uint64_t kOldest = state.lastTick + 1 >= kKept ? state.lastTick + 1 - kKept : 0;
-    if (moment.base < kOldest || moment.base > state.lastTick ||
-        (moment.base == state.lastTick && moment.fraction != 0)) {
-        ++state.rewindsClamped;
-    }
-    const std::uint64_t kBase = std::clamp(moment.base, kOldest, state.lastTick);
-    const std::uint16_t kFraction = kBase == state.lastTick ? std::uint16_t{0} : moment.fraction;
-    const double kAlong = kFraction / 65536.0;
+    const physics::Between kBetween = physics::between(moment, state.lastTick, kKept);
+    state.rewindsClamped += kBetween.clamped ? 1 : 0;
+    const std::uint64_t kBase = kBetween.from;
+    const double kAlong = kBetween.along;
     const Turned kOrigin{originX, originY, originZ};
     const Turned kToward{towardX, towardY, towardZ};
 
@@ -1069,10 +1081,10 @@ RayHit3D Physics3D::castRayAt(double originX,
         if (kTrail && kRewound) {
             const Pose3D& from = entry.history[kTick % kKept];
             Pose3D at = from;
-            if (kFraction != 0 && kTick == kBase) {
+            if (kAlong != 0 && kTick == kBase && !entry.jumps.within(kBase, kBetween.ticks)) {
                 // The client's blend of two states (interpolation.cpp),
                 // field by field, made unit when shown.
-                const Pose3D& to = entry.history[(kTick + 1) % kKept];
+                const Pose3D& to = entry.history[(kTick + kBetween.ticks) % kKept];
                 const auto kBlend = [kAlong](float one, float other) {
                     return static_cast<float>(one + ((static_cast<double>(other) - one) * kAlong));
                 };

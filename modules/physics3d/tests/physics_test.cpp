@@ -308,6 +308,17 @@ RAWFRAME_TEST(RaysFindBodiesNowAndThen) {
     const double kEdge = zAt[2] + 0.5 + ((zAt[3] - zAt[2]) / 4);
     RAWFRAME_EXPECT(scene.physics->castRayAt(0, 0, kEdge, 10, 0, 0, {.base = 2, .fraction = 32768}, kTargets).hit);
     RAWFRAME_EXPECT(!scene.physics->castRayAt(0, 0, kEdge, 10, 0, 0, {.base = 2, .fraction = 0}, kTargets).hit);
+    // Put elsewhere by a jump: seen before it, the target is where it was, also
+    // on the way to a state after it, and there once that state is reached.
+    const auto kPose = *scene.schema->key<Pose3D>();
+    const double kLeft = scene.pose(kTarget).z;
+    scene.world.get(kTarget, kPose)->z += 20;
+    RAWFRAME_EXPECT(scene.world.insert(kTarget, *scene.schema->key<world::Jumps>(), world::Jumps{1}).has_value());
+    scene.run(1);
+    const double kThere = scene.pose(kTarget).z;
+    RAWFRAME_EXPECT(scene.physics->castRayAt(0, 0, kLeft, 10, 0, 0, {.base = 11, .fraction = 60000}, kTargets).hit);
+    RAWFRAME_EXPECT(!scene.physics->castRayAt(0, 0, kThere, 10, 0, 0, {.base = 11, .fraction = 60000}, kTargets).hit);
+    RAWFRAME_EXPECT(scene.physics->castRayAt(0, 0, kThere, 10, 0, 0, {.base = 12}, kTargets).hit);
     // Earlier than the history keeps: clamped, and counted.
     static_cast<void>(scene.physics->castRayAt(0, 0, 0, 10, 0, 0, {.base = 0, .fraction = 0}, kTargets));
     static_cast<void>(scene.physics->castRayAt(0, 0, 0, 10, 0, 0, {.base = 100, .fraction = 0}, kTargets));

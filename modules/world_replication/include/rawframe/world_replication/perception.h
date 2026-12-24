@@ -3,8 +3,8 @@
 // What moment a player saw (PerceptionContext), where the
 // World's systems can read it. For a game whose input is perceived, the
 // server writes it into the player's entity with each command it applies:
-// the server tick of the older of the two states the client showed between,
-// and 65536ths of the way to the next. A held command keeps its moment; a
+// the server tick the client showed, and 65536ths of the way to the next
+// tick. A held command keeps its moment; a
 // neutral one has none (tick nought). The server clamps each claim to within
 // a skew of the lag it measures for the connection, and names the connection
 // seeing, so a lag-compensated query rewinds only what that connection was
@@ -31,6 +31,14 @@ struct Perception {
     std::uint32_t viewer = 0;
 };
 
+/// The two states of its connection a player saw between: the tick of the
+/// earlier, the ticks to the later, and 65536ths of the way.
+struct StatesSeen {
+    std::uint64_t from = 0;
+    std::uint32_t ticks = 1;
+    std::uint16_t fraction = 0;
+};
+
 /// Which entities each connection was sent, back in time: the victim gate's
 /// record. Kept for 1024 ticks, the most a physics history holds.
 class InterestHistory {
@@ -47,6 +55,9 @@ public:
     /// first as it is.
     [[nodiscard]] virtual std::optional<std::uint64_t>
     sentSince(std::uint32_t viewer, world::EntityHandle entity, std::uint64_t tick) const noexcept = 0;
+    /// The states `seen` lies between, of those its connection answered for;
+    /// without that connection, the ticks around it.
+    [[nodiscard]] virtual StatesSeen statesSeen(const Perception& seen) const noexcept = 0;
 };
 
 } // namespace rawframe::world_replication

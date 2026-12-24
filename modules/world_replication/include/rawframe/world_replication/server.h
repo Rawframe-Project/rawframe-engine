@@ -384,6 +384,7 @@ public:
 
     [[nodiscard]] std::optional<std::uint64_t>
     sentSince(std::uint32_t viewer, world::EntityHandle entity, std::uint64_t tick) const noexcept override;
+    [[nodiscard]] StatesSeen statesSeen(const Perception& seen) const noexcept override;
 
     struct State;
     explicit ReplicationServer(std::unique_ptr<State> state) noexcept;
