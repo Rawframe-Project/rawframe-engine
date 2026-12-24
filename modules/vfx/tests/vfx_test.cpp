@@ -144,7 +144,8 @@ constexpr std::string_view kSteam = R"({
         "from": 0.1,
         "after": 0.5,
         "scale": 4
-      }
+      },
+      "subsurfaceWeight": 0.4
     },
     {
       "name": "drops",
@@ -203,6 +204,7 @@ RAWFRAME_TEST(AVfxIsReadAsItIsWritten) {
     RAWFRAME_EXPECT(kPuffs.brightness == 4 && kPuffs.colorOverLife[0].brightness == 2.5F &&
                     kPuffs.colorOverLife[1].brightness == 1 && kPuffs.brightnessParameter == 0U);
     RAWFRAME_EXPECT(kPuffs.columns == 4 && kPuffs.cycles == 1);
+    RAWFRAME_EXPECT(kPuffs.subsurfaceWeight == 0.4F);
     RAWFRAME_EXPECT(kPuffs.wear == (Wear{.from = 0.1F, .to = 1, .after = 0.5F, .scale = 4}));
     RAWFRAME_EXPECT(kPuffs.wear->at(0.5F) == 0.1F && kPuffs.wear->at(0.75F) == 0.55F && kPuffs.wear->at(1) == 1);
     // At the one end it wears away from its birth on, at the other never.
@@ -267,6 +269,7 @@ RAWFRAME_TEST(ARuleBrokenIsRefusedAtItsField) {
          "$.emitters[0].flipbook.cycles"},
         {with(",\n        \"scale\": 4", ""), "$.emitters[0].wear.scale"},
         {with("\"after\": 0.5", "\"after\": 1.5"), "$.emitters[0].wear.after"},
+        {with("\"subsurfaceWeight\": 0.4", "\"subsurfaceWeight\": 1.5"), "$.emitters[0].subsurfaceWeight"},
         {with("      \"wear\"", "      \"streak\": 1,\n      \"wear\""), "$.emitters[0].wear"},
         // What an effect costs: its emitters' particles together, and those
         // it plays through before it is seen.

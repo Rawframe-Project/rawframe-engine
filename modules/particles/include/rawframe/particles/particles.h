@@ -209,6 +209,8 @@ struct EmitterDraw {
     bool lit = false;
     /// Whether it is lit as a surface (`Falls::Surface`).
     bool surface = false;
+    /// The share of the light on such a surface that comes out behind it.
+    float subsurfaceWeight = 0;
     /// Which of `kBodyChannels` its body's thickness is told apart in: the
     /// same for as long as the body is lit, and shared by two only where more
     /// bodies are lit than there are.

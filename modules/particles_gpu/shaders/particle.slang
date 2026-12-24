@@ -61,8 +61,9 @@ struct View
 // the seconds of a particle's past its streak shows (nought for none), the
 // fewest seconds one lives, and its flipbook's columns and rows; and one
 // where light falls on it, and the share of its life after which the air eats
-// more of a particle, and its body's channel of the thicknesses; and what the
-// air eats: how much at birth, how much more by death, what makes meters cubes
+// more of a particle, and its body's channel of the thicknesses, and nought
+// for a haze, or one and the share of its light that a surface lets through;
+// and what the air eats: how much at birth, how much more by death, what makes meters cubes
 // of the billows' noise, and one where it does; where the eye is in those
 // cubes, and how far the smaller billows have gone on over the great ones, in
 // cubes of their own.
@@ -174,7 +175,7 @@ struct Corner
     [[vk::location(6)]] float3 across;
     // The share of the sun's light that reaches it, and that of the light
     // from around that does so straight; and one where light falls on it, two
-    // where it is a surface and no haze.
+    // and the share that comes out of its other side where it is a surface.
     [[vk::location(7)]] float3 lit;
     // The cosine and the sine of its angle.
     [[vk::location(8)]] float2 angled;
@@ -581,8 +582,9 @@ float3 facing(float4 around[4], float3 way, float open, float shut)
 // sun's through its body, by how thick that is here; and the sky's and the
 // ground's from all around, or that of the rooms it is in. `bent` is the normal
 // its material's texture gives, in the particle's own axes (right, up, and
-// toward the eye); a ball's where it has none. A `surface` lets nothing through.
-float3 lightOn(Corner corner, float3 bent, float thick, bool surface)
+// toward the eye); a ball's where it has none. A `surface` is no steam: `beyond`
+// of the light on its one side comes out of the other, as of a thin leaf.
+float3 lightOn(Corner corner, float3 bent, float thick, bool surface, float beyond)
 {
     const float3 toEye = -normalize(corner.placed + float3(0.0, 0.0, 1e-9));
     float3 round = corner.across + toEye * sqrt(max(1.0 - dot(corner.across, corner.across), 0.0));
@@ -605,15 +607,16 @@ float3 lightOn(Corner corner, float3 bent, float thick, bool surface)
     const float3 normal = faces / max(length(faces), 1e-3);
     const float3 toSun = view.light.toSun.xyz;
     // A leaf or a stone gives back what falls on its face, as a matte model
-    // does, and none of it goes on through.
+    // does, and a leaf some of what falls on its back.
     const float faced = dot(normal, toSun);
-    const float given = surface ? max(faced, 0.0) / 3.14159265 : sunThrough(thick, -dot(toEye, toSun), faced);
+    const float given = surface ? (max(faced, 0.0) * (1.0 - beyond) + max(-faced, 0.0) * beyond) / 3.14159265
+                                : sunThrough(thick, -dot(toEye, toSun), faced);
     const float3 sun = view.light.sun.rgb * (given * corner.lit.x);
     // In a body what lies behind it, as the eye sees it, shines on through: the
     // rest is what falls on its face.
     const float through = surface ? 0.0 : min(kComesThrough / (1.0 + thick / kHeldBack), 1.0);
     const float open = corner.lit.y * (1.0 - through);
-    const float3 way = normal * open - toEye * through;
+    const float3 way = normal * (open * (1.0 - 2.0 * beyond)) - toEye * through;
     const float shut = 1.0 - through - open;
     float3 around = facing(view.light.around, way, open + through, shut) * (1.0 - corner.rooms.y - corner.rooms.w);
     if (corner.rooms.y > 0.0)
@@ -745,7 +748,7 @@ float4 fs(Corner corner) : SV_Target0
         const float over = max(max(max(air.r, air.g), air.b), 1.0);
         const float3 taken = over * pow(max(air / over, float3(1e-4)), float3(sqrt(thick / kColored)));
         const float3 left = tinted.rgb * (surface ? air : taken);
-        color = bounded(left * lightOn(corner, bent, thick, surface) * exposure[0].value.y);
+        color = bounded(left * lightOn(corner, bent, thick, surface, max(corner.lit.z - 2.0, 0.0)) * exposure[0].value.y);
     }
     // Seen through the air: what arrives of it, and the air's own light
     // before what it covers. What multiplies does so less, for the air in
