@@ -31,15 +31,31 @@ struct ColumnTerm {
 /// term in term order, the first byte of that component's column. Row `n` of
 /// a column is at `columns[i] + n * size` for the component's size.
 ///
-/// `archetype` names the archetype in its World, and `version` moves
-/// whenever a row came or went or one of those columns was handed out to be
-/// written, this chunk's Write terms included: a reader that saw the same
-/// pair before sees the same rows and values.
+/// `archetype` names the archetype in its World. `version` is of a block of
+/// `kBlockRows` rows, the first from row nought: it moves whenever a row of the
+/// block came or went or a value in one of those columns there was handed out
+/// to be written, by this chunk's Write terms too. A reader that saw the same
+/// archetype, block and version before sees the same rows and values; where
+/// they lie in memory may have changed.
 struct ColumnChunk {
+    static constexpr std::size_t kBlockRows = detail::kBlockRows;
+
     std::span<const EntityHandle> entities;
     std::span<std::byte* const> columns;
     std::size_t archetype = 0;
-    std::uint64_t version = 0;
+
+    [[nodiscard]] std::uint64_t version(std::size_t block) const noexcept {
+        std::uint64_t version = rows->reshaped(block);
+        for (const int kColumn : read) {
+            const detail::Column& column = rows->column(kColumn);
+            version += column.written + column.writtenIn[block];
+        }
+        return version;
+    }
+
+    /// What `version` counts from.
+    const detail::Archetype* rows = nullptr;
+    std::span<const int> read;
 };
 
 /// The Query of code that knows components only by runtime ID: a script, a
@@ -62,17 +78,16 @@ public:
             if (archetype.size() == 0) {
                 continue;
             }
-            std::uint64_t version = archetype.reshaped();
             for (std::size_t index = 0; index < match.columns.size(); ++index) {
                 detail::Column& column = archetype.column(match.columns[index]);
                 column.written += match.writes[index] ? 1 : 0;
-                version += column.written;
                 columns_[index] = column.data;
             }
             function(ColumnChunk{.entities = archetype.entities(),
                                  .columns = columns_,
                                  .archetype = match.archetype,
-                                 .version = version});
+                                 .rows = &archetype,
+                                 .read = match.columns});
         }
     }
 

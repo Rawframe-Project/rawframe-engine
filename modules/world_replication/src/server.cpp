@@ -714,10 +714,10 @@ void ReplicationServer::forgetWorld() noexcept {
     state.previousEncoded.clear();
     state.previousEntities.clear();
     state.changed.clear();
-    // Its archetypes and their versions are no earlier chunks of the next
+    // Its archetypes and their versions are no earlier blocks of the next
     // one's.
     state.previousGathered.clear();
-    state.previousChunks.clear();
+    state.previousBlocks.clear();
 }
 
 void ReplicationServer::pump(world::World& world, world::TickIndex tick) {
@@ -884,8 +884,8 @@ std::size_t ReplicationServer::heldBytes() const noexcept {
         capacityBytes(state.records) + capacityBytes(state.datagram) + capacityBytes(state.frame) +
         capacityBytes(state.inDatagram) + capacityBytes(state.previousPresent) + capacityBytes(state.previousEncoded) +
         capacityBytes(state.looking) + capacityBytes(state.unsettling) + capacityBytes(state.previousEntities) +
-        capacityBytes(state.comings) + capacityBytes(state.previousGathered) + capacityBytes(state.chunks) +
-        capacityBytes(state.previousChunks);
+        capacityBytes(state.comings) + capacityBytes(state.previousGathered) + capacityBytes(state.blocks) +
+        capacityBytes(state.previousBlocks);
     for (const State::Changed& kChanged : state.changed) {
         bytes += sizeof(State::Changed) + capacityBytes(kChanged.entities) + capacityBytes(kChanged.appeared) +
                  capacityBytes(kChanged.gone);

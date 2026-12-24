@@ -255,7 +255,7 @@ RAWFRAME_TEST(AStepLeavesAtRestWhatItOnlyReads) {
     const auto kVersion = [&] {
         std::uint64_t version = 0;
         read.forEachChunk(scene.world, [&version](const world::ColumnChunk& chunk) {
-            version = chunk.version;
+            version = chunk.version(0);
         });
         return version;
     };
@@ -263,6 +263,32 @@ RAWFRAME_TEST(AStepLeavesAtRestWhatItOnlyReads) {
     const std::uint64_t kBefore = kVersion();
     scene.run(5);
     RAWFRAME_EXPECT(kBefore != 0 && kVersion() == kBefore);
+    // Nor are the pose and velocity of a body that stands, beside one of its
+    // kind that falls.
+    Scene many;
+    const Body2D kStands{.motion = static_cast<std::uint8_t>(physics::Motion::Static),
+                         .shape = static_cast<std::uint8_t>(Shape::Box),
+                         .width = 0.5F,
+                         .height = 0.5F};
+    for (std::size_t index = 0; index < world::ColumnChunk::kBlockRows; ++index) {
+        many.body(kStands, {.x = 2.0 * static_cast<double>(index)});
+    }
+    many.body(kCrate, {.y = 50});
+    const std::array<world::ColumnTerm, 2> kPlace = {
+        world::ColumnTerm{*many.schema->find(Pose2D::kComponentTypeId)},
+        world::ColumnTerm{*many.schema->find(Velocity2D::kComponentTypeId)}};
+    auto places = *world::ColumnQuery::resolve(kPlace, *many.schema);
+    const auto kVersions = [&] {
+        std::array<std::uint64_t, 2> versions{};
+        places.forEachChunk(many.world, [&versions](const world::ColumnChunk& chunk) {
+            versions = {chunk.version(0), chunk.version(1)};
+        });
+        return versions;
+    };
+    many.run(2);
+    const auto kStood = kVersions();
+    many.run(5);
+    RAWFRAME_EXPECT(kStood[0] != 0 && kVersions()[0] == kStood[0] && kVersions()[1] >= kStood[1] + 10);
 }
 
 RAWFRAME_TEST(ATilesBodyIsStaticSolidAndOfAKnownTilemap) {

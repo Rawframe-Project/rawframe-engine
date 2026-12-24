@@ -67,7 +67,7 @@ struct Physics3D::State {
     /// The bodies refused and not yet told of, and why.
     std::vector<std::pair<world::EntityHandle, std::string_view>> untold;
     std::map<world::EntityHandle, Mapped> mapped;
-    std::optional<world::Query<world::Read<Body3D>, world::Write<Pose3D>, world::Write<Velocity3D>>> bodies;
+    std::optional<world::Query<world::Read<Body3D>, world::Change<Pose3D>, world::Change<Velocity3D>>> bodies;
     std::optional<schema::ComponentRuntimeId> impulse;
     std::optional<schema::ComponentRuntimeId> target;
     std::optional<schema::ComponentRuntimeId> contact;
@@ -581,8 +581,11 @@ struct Physics3D::State {
     void follow(world::World& world, bool simulated) {
         rows.clear();
         bodies->forEach(world,
-                        [this](world::EntityHandle entity, const Body3D& body, Pose3D& pose, Velocity3D& velocity) {
-                            rows.push_back(Row{.entity = entity, .body = &body, .pose = &pose, .velocity = &velocity});
+                        [this](world::EntityHandle entity,
+                               const Body3D& body,
+                               world::Cell<Pose3D> pose,
+                               world::Cell<Velocity3D> velocity) {
+                            rows.push_back(Row{.entity = entity, .body = &body, .pose = pose, .velocity = velocity});
                         });
         for (Row& row : rows) {
             row.character = static_cast<Character3D*>(world.writeErased(row.entity, *character));
@@ -713,7 +716,8 @@ struct Physics3D::State {
         report(world);
         breakJoints();
 
-        // 5. Every body's pose and velocity back into the World.
+        // 5. Every body's pose and velocity back into the World, where the
+        // step changed them: one at rest is not handed out to be written.
         for (const Row& row : rows) {
             Mapped& entry = mapped.find(row.entity)->second;
             if (entry.refused) {
@@ -722,21 +726,21 @@ struct Physics3D::State {
             const m3Transform kTransform = m3Body_GetTransform(physics, entry.body);
             const m3Vec3 kLinear = m3Body_GetLinearVelocity(physics, entry.body);
             const m3Vec3 kAngular = m3Body_GetAngularVelocity(physics, entry.body);
-            *row.pose = Pose3D{.x = kTransform.p.x,
-                               .y = kTransform.p.y,
-                               .z = kTransform.p.z,
-                               .qx = kTransform.q.x,
-                               .qy = kTransform.q.y,
-                               .qz = kTransform.q.z,
-                               .qw = kTransform.q.w};
-            *row.velocity = Velocity3D{.x = kLinear.x,
-                                       .y = kLinear.y,
-                                       .z = kLinear.z,
-                                       .angularX = kAngular.x,
-                                       .angularY = kAngular.y,
-                                       .angularZ = kAngular.z};
-            entry.pose = *row.pose;
-            entry.velocity = *row.velocity;
+            entry.pose = Pose3D{.x = kTransform.p.x,
+                                .y = kTransform.p.y,
+                                .z = kTransform.p.z,
+                                .qx = kTransform.q.x,
+                                .qy = kTransform.q.y,
+                                .qz = kTransform.q.z,
+                                .qw = kTransform.q.w};
+            entry.velocity = Velocity3D{.x = kLinear.x,
+                                        .y = kLinear.y,
+                                        .z = kLinear.z,
+                                        .angularX = kAngular.x,
+                                        .angularY = kAngular.y,
+                                        .angularZ = kAngular.z};
+            row.pose.set(entry.pose);
+            row.velocity.set(entry.velocity);
             if (settings.historyTicks != 0) {
                 entry.history.resize(settings.historyTicks);
                 entry.history[tick.value % settings.historyTicks] = entry.pose;
@@ -910,7 +914,7 @@ result::Status Physics3D::declareSystems(const schema::SchemaRegistry& registry,
     }
     RAWFRAME_TRY_ASSIGN(
         state.bodies,
-        (world::Query<world::Read<Body3D>, world::Write<Pose3D>, world::Write<Velocity3D>>::resolve(registry)));
+        (world::Query<world::Read<Body3D>, world::Change<Pose3D>, world::Change<Velocity3D>>::resolve(registry)));
     RAWFRAME_TRY_ASSIGN(state.impulse, registry.find(Impulse3D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.target, registry.find(Target3D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.contact, registry.find(Contact3D::kComponentTypeId));

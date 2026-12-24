@@ -604,7 +604,7 @@ RAWFRAME_TEST(LookupsOfWhatIsNotThereAnswerWithoutHarm) {
             const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kMark, world::Access::Read}};
             world::ColumnQuery::resolve(kTerms, world.registry())
                 ->forEachChunk(world, [&version](const world::ColumnChunk& chunk) {
-                    version = chunk.version;
+                    version = chunk.version(0);
                 });
         });
         return version;

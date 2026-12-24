@@ -37,7 +37,7 @@ struct Turn {
 
 result::Result<Attachments> Attachments::resolve(const schema::SchemaRegistry& registry) {
     Attachments made;
-    RAWFRAME_TRY_ASSIGN(made.query_, (world::Query<world::Read<Attach2D>, world::Write<Pose2D>>::resolve(registry)));
+    RAWFRAME_TRY_ASSIGN(made.query_, (world::Query<world::Read<Attach2D>, world::Change<Pose2D>>::resolve(registry)));
     RAWFRAME_TRY_ASSIGN(made.pose_, registry.find(Pose2D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(made.body_, registry.find(Body2D::kComponentTypeId));
     return made;
@@ -45,8 +45,8 @@ result::Result<Attachments> Attachments::resolve(const schema::SchemaRegistry& r
 
 void Attachments::follow(world::World& world, std::uint64_t& refused) {
     rows_.clear();
-    query_->forEach(world, [this](world::EntityHandle entity, const Attach2D& attach, Pose2D& pose) {
-        rows_.push_back(Row{.entity = entity, .attach = &attach, .pose = &pose});
+    query_->forEach(world, [this](world::EntityHandle entity, const Attach2D& attach, world::Cell<Pose2D> pose) {
+        rows_.push_back(Row{.entity = entity, .attach = &attach, .pose = pose});
     });
     std::ranges::sort(rows_, {}, &Row::entity);
     const auto kRowOf = [this](world::EntityHandle entity) -> Row* {
@@ -76,7 +76,8 @@ void Attachments::follow(world::World& world, std::uint64_t& refused) {
             refused += refused_.contains(row.entity) ? 0U : 1U;
             continue;
         }
-        *row.pose = placed(*kParent, *row.attach);
+        // One whose parent rests is not written, and stays asleep.
+        row.pose.set(placed(*kParent, *row.attach));
     }
     refused_ = std::move(refusedNow);
 }

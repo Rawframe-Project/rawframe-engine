@@ -282,7 +282,7 @@ struct ServerReplicationStatistics {
     /// Input-lane records dropped unread past the input ceilings.
     std::uint64_t inputsLimited = 0;
     /// Replicated values a publish encoded, and those it took from the
-    /// publish before because nothing wrote their chunk since: dormant.
+    /// publish before because nothing wrote their block of rows since: dormant.
     std::uint64_t valuesEncoded = 0;
     std::uint64_t valuesDormant = 0;
     /// Game messages sent, on the game's lane or each in a datagram, one

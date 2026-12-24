@@ -178,9 +178,8 @@ result::Status World::insertErased(EntityHandle entity, schema::ComponentRuntime
     if (current.has(component)) {
         if (descriptor.size != 0) {
             detail::Column& column = current.column(current.columnIndex(component));
-            ++column.written;
             column.destroy(column.at(record.row));
-            column.moveConstruct(column.at(record.row), value);
+            column.moveConstruct(column.write(record.row), value);
         }
         return {};
     }
@@ -313,10 +312,7 @@ void* World::writeErased(EntityHandle entity, schema::ComponentRuntimeId compone
     if (kColumn < 0) {
         return nullptr;
     }
-    // Handed out to be written.
-    detail::Column& column = archetype.column(kColumn);
-    ++column.written;
-    return column.at(record.row);
+    return archetype.column(kColumn).write(record.row);
 }
 
 const void* World::getErased(EntityHandle entity, schema::ComponentRuntimeId component) const noexcept {

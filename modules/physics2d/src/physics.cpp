@@ -118,8 +118,8 @@ struct Mapped {
 struct Row {
     world::EntityHandle entity;
     const Body2D* body = nullptr;
-    Pose2D* pose = nullptr;
-    Velocity2D* velocity = nullptr;
+    world::Cell<Pose2D> pose;
+    world::Cell<Velocity2D> velocity;
     Character2D* character = nullptr;
     const Tiles2D* tiles = nullptr;
 };
@@ -194,7 +194,7 @@ struct Physics2D::State {
     m2World* physics = nullptr;
     Physics2DStatistics statistics;
     std::map<world::EntityHandle, Mapped> mapped;
-    std::optional<world::Query<world::Read<Body2D>, world::Write<Pose2D>, world::Write<Velocity2D>>> bodies;
+    std::optional<world::Query<world::Read<Body2D>, world::Change<Pose2D>, world::Change<Velocity2D>>> bodies;
     std::optional<schema::ComponentRuntimeId> impulse;
     std::optional<schema::ComponentRuntimeId> target;
     std::optional<schema::ComponentRuntimeId> contact;
@@ -762,8 +762,11 @@ struct Physics2D::State {
         }
         rows.clear();
         bodies->forEach(world,
-                        [this](world::EntityHandle entity, const Body2D& body, Pose2D& pose, Velocity2D& velocity) {
-                            rows.push_back(Row{.entity = entity, .body = &body, .pose = &pose, .velocity = &velocity});
+                        [this](world::EntityHandle entity,
+                               const Body2D& body,
+                               world::Cell<Pose2D> pose,
+                               world::Cell<Velocity2D> velocity) {
+                            rows.push_back(Row{.entity = entity, .body = &body, .pose = pose, .velocity = velocity});
                         });
         for (Row& row : rows) {
             row.character = static_cast<Character2D*>(world.writeErased(row.entity, *character));
@@ -892,7 +895,8 @@ struct Physics2D::State {
         report(world);
         breakJoints();
 
-        // 5. Every body's pose and velocity back into the World.
+        // 5. Every body's pose and velocity back into the World, where the
+        // step changed them: one at rest is not handed out to be written.
         for (const Row& row : rows) {
             Mapped& entry = mapped.find(row.entity)->second;
             if (entry.refused) {
@@ -900,11 +904,11 @@ struct Physics2D::State {
             }
             const m2Transform kTransform = m2Body_GetTransform(physics, entry.body);
             const m2Vec2 kLinear = m2Body_GetLinearVelocity(physics, entry.body);
-            *row.pose = Pose2D{.x = kTransform.p.x, .y = kTransform.p.y, .c = kTransform.q.c, .s = kTransform.q.s};
-            *row.velocity =
+            entry.pose = Pose2D{.x = kTransform.p.x, .y = kTransform.p.y, .c = kTransform.q.c, .s = kTransform.q.s};
+            entry.velocity =
                 Velocity2D{.x = kLinear.x, .y = kLinear.y, .angular = m2Body_GetAngularVelocity(physics, entry.body)};
-            entry.pose = *row.pose;
-            entry.velocity = *row.velocity;
+            row.pose.set(entry.pose);
+            row.velocity.set(entry.velocity);
             if (settings.historyTicks != 0) {
                 entry.history.resize(settings.historyTicks);
                 entry.history[tick.value % settings.historyTicks] = entry.pose;
@@ -1010,7 +1014,7 @@ result::Status Physics2D::declareSystems(const schema::SchemaRegistry& registry,
     }
     RAWFRAME_TRY_ASSIGN(
         state.bodies,
-        (world::Query<world::Read<Body2D>, world::Write<Pose2D>, world::Write<Velocity2D>>::resolve(registry)));
+        (world::Query<world::Read<Body2D>, world::Change<Pose2D>, world::Change<Velocity2D>>::resolve(registry)));
     RAWFRAME_TRY_ASSIGN(state.impulse, registry.find(Impulse2D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.target, registry.find(Target2D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.contact, registry.find(Contact2D::kComponentTypeId));
