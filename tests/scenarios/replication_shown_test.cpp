@@ -349,10 +349,13 @@ RAWFRAME_TEST(AJumpIsNotSlidThrough) {
     // little more than the mover. In every frame its place and its direction
     // are among those it had while its count was the one shown: never on the
     // way between two places, and the count neither ahead of them nor behind.
+    // Once it has rested a while, over the same link, it is shown as it is.
     std::uint64_t frames = 0;
     std::uint64_t jumps = 0;
     std::uint64_t wrong = 0;
-    for (std::uint64_t seed = 0; seed < 60; ++seed) {
+    std::uint64_t arrived = 0;
+    constexpr std::uint64_t kSeeds = 60;
+    for (std::uint64_t seed = 0; seed < kSeeds; ++seed) {
         std::mt19937_64 chance{seed};
         const auto kOneIn = [&chance](std::uint64_t many) {
             return chance() % many == 0;
@@ -389,14 +392,20 @@ RAWFRAME_TEST(AJumpIsNotSlidThrough) {
         }
         std::vector<std::pair<Range, Range>> truth(1);
         std::uint64_t moving = 1;
-        for (int ran = 0; ran < 180; ++ran) {
-            moving = kOneIn(12) ? 1 - moving : moving;
+        bool there = false;
+        for (int ran = 0; ran < 300; ++ran) {
+            const bool kGoes = ran < 180;
+            if (!kGoes) {
+                moving = 0;
+            } else if (kOneIn(12)) {
+                moving = 1 - moving;
+            }
             place.x += static_cast<float>(moving);
-            if (kOneIn(9)) {
+            if (kGoes && kOneIn(9)) {
                 direction.dy += 1;
             }
             // Jumps follow one another at times, and half of them turn it too.
-            if (ran > 20 && kOneIn(15)) {
+            if (kGoes && ran > 20 && kOneIn(15)) {
                 ++count;
                 ++jumps;
                 truth.emplace_back();
@@ -406,7 +415,7 @@ RAWFRAME_TEST(AJumpIsNotSlidThrough) {
             }
             *scenario.serverWorld.get(kMover, kPosition) = place;
             *scenario.serverWorld.get(kMover, kSteer) = Steer{0, direction.dy};
-            if (kOneIn(2)) {
+            if (kGoes && kOneIn(2)) {
                 scenario.serverWorld.get(kMover, kAim)->range += 1;
             }
             truth.back().first.take(place.x);
@@ -437,15 +446,20 @@ RAWFRAME_TEST(AJumpIsNotSlidThrough) {
                                                    kAt,
                                                    count);
                                    }
+                                   there = shown.x == place.x && looking.dy == direction.dy && kAt == count;
                                    ++frames;
                                });
             }
         }
+        arrived += there ? 1 : 0;
     }
-    std::printf("%llu jumps, %llu frames, %llu of them wrong\n",
+    std::printf("%llu jumps, %llu frames, %llu of them wrong, %llu movers of %llu there at the end\n",
                 static_cast<unsigned long long>(jumps),
                 static_cast<unsigned long long>(frames),
-                static_cast<unsigned long long>(wrong));
+                static_cast<unsigned long long>(wrong),
+                static_cast<unsigned long long>(arrived),
+                static_cast<unsigned long long>(kSeeds));
+    RAWFRAME_EXPECT(arrived == kSeeds);
     RAWFRAME_EXPECT(wrong == 0 && jumps > 400 && frames > 20'000);
 }
 
