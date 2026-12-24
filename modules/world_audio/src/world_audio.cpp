@@ -325,7 +325,7 @@ struct WorldAudio::State {
         }
     }
 
-    void update(world::World& world, float seconds, const std::optional<HeadPose>& head) {
+    void update(world::World& world, float seconds, double shown, const std::optional<HeadPose>& head) {
         // The bound listener, or the one active listener, or none.
         std::optional<audio::Listener> heard;
         std::size_t active = 0;
@@ -373,8 +373,8 @@ struct WorldAudio::State {
             if (kNew) {
                 follow.cues = base::Steps{kEmitter.cue};
             }
-            const std::uint32_t kCues = follow.cues.to(kEmitter.cue, seconds);
-            follow.cues.take(kEmitter.cue, seconds);
+            const std::uint32_t kCues = follow.cues.to(kEmitter.cue, shown);
+            follow.cues.take(kEmitter.cue, shown);
             // Sound nought is none: an emitter that is quiet for now.
             if (kEmitter.sound == 0) {
                 continue;
@@ -548,8 +548,8 @@ void WorldAudio::bindListener(std::optional<world::EntityHandle> entity) {
     state_->bound = entity;
 }
 
-void WorldAudio::update(world::World& world, float seconds, const std::optional<HeadPose>& head) {
-    state_->update(world, seconds, head);
+void WorldAudio::update(world::World& world, float seconds, double shown, const std::optional<HeadPose>& head) {
+    state_->update(world, seconds, shown, head);
 }
 
 void WorldAudio::hearStatics(const world_kest::StaticsView& statics) {
