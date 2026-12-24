@@ -5,6 +5,7 @@
 // is.
 
 #include "rawframe/physics/filters.h"
+#include "rawframe/physics/rewind.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/world/entity.h"
 
@@ -196,6 +197,7 @@ struct Mapped {
     /// length, and the first tick of its unbroken trail.
     std::vector<Pose3D> history;
     std::optional<std::uint64_t> since;
+    physics::JumpsKept jumps;
     bool refused = false;
     /// Made as a character's, which character queries do not see.
     bool character = false;

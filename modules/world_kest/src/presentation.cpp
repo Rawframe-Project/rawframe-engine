@@ -286,7 +286,7 @@ struct ClientPresentation::State {
                     missing.insert(missing.end(), chunk.entities.begin(), chunk.entities.end());
                 });
                 for (const world::EntityHandle kEntity : missing) {
-                    auto* value = static_cast<std::byte*>(mirror.getErased(kEntity, kComponent));
+                    auto* value = static_cast<std::byte*>(mirror.writeErased(kEntity, kComponent));
                     for (const auto& [kFrom, kTo] : changed) {
                         std::copy(started.begin() + static_cast<std::ptrdiff_t>(kFrom),
                                   started.begin() + static_cast<std::ptrdiff_t>(kTo),

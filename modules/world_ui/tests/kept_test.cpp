@@ -68,7 +68,7 @@ struct Rig {
 
     void put(std::size_t player, schema::ComponentTypeId id, ui::NodeFields value) {
         const schema::ComponentRuntimeId kComponent = *schema->find(id);
-        if (void* held = worlds[player].getErased(players[player], kComponent)) {
+        if (void* held = worlds[player].writeErased(players[player], kComponent)) {
             std::memcpy(held, &value, sizeof value);
             return;
         }

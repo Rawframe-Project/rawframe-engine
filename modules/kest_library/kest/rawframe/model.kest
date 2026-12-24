@@ -234,6 +234,20 @@ struct Bloom {
     threshold: f32
 }
 
+// A camera's local exposure, on the same entity as its camera: a dim room
+// and the day outside its window, or a tunnel's wall and the lamp on it, both
+// shown in one picture, as an eye adapts place by place. Places darker than
+// middle grey (0.18 of the light the exposure makes white) are lifted toward
+// it by the share `shadows`, and brighter ones lowered by `highlights`,
+// fractions from nought, which leaves them as they are, to nine tenths; a
+// half does much, and past that a picture turns flat. What is within a stop
+// of its neighbors, as brick and wood grain are, keeps its contrast. An evenly
+// lit picture hardly changes. `AutoExposure` meters the light as it is.
+struct LocalExposure {
+    shadows: f32
+    highlights: f32
+}
+
 // A camera's screen-space reflections, on the same entity
 // as its camera: a smooth surface reflects what the view saw the frame
 // before where its reflection meets it, within `distance` meters, in
@@ -548,7 +562,14 @@ struct Mirror {
 // it, each reflection projected onto the box, in place of the sky: a room
 // whose picture is dark is dark, and so is the `Fog` in it. Past the box's
 // sides it fades into the sky's across a tenth of its size. Where boxes
-// overlap, the higher `priority` wins, then the smaller box. Sides of
+// overlap, the higher `priority` wins, then the smaller box. So give what
+// moves through a room the higher one, a coach than its tunnel: it stands
+// then in that room, whose light comes in where a `LightVolume` of the coach
+// sees out. Among equals the sizes say so, and a box as wide and as high as the
+// other that laps over its end counts as its neighbor. Two rooms side by side
+// want one priority, or boxes that end at the wall between them: else the
+// higher one takes its daylight through the lower one where the two overlap,
+// and has a darker band there, a little wider than the overlap. Sides of
 // nought, or no environment, are no probe.
 struct ReflectionProbe {
     halfX: f32

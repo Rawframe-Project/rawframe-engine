@@ -162,7 +162,7 @@ struct WorldAnimation::State {
     std::vector<std::optional<schema::ComponentRuntimeId>> parameters;
     std::vector<schema::ComponentRuntimeId> reads;
     std::vector<schema::ComponentRuntimeId> writes;
-    std::optional<world::Query<world::Write<Animator>>> query;
+    std::optional<world::Query<world::Read<Animator>>> query;
     /// None in a World without root motion.
     std::optional<schema::ComponentKey<RootMotion>> rootMotion;
     /// Each animator's property components, beside its properties.
@@ -189,7 +189,7 @@ struct WorldAnimation::State {
     const world::World* world = nullptr;
     animation::PoseEvaluator evaluator;
     animation::Pose local;
-    std::vector<std::pair<world::EntityHandle, Animator*>> rows;
+    std::vector<std::pair<world::EntityHandle, const Animator*>> rows;
     AnimationStatistics statistics;
     std::uint64_t digest = 0;
 
@@ -202,7 +202,7 @@ struct WorldAnimation::State {
         }
         ++statistics.steps;
         rows.clear();
-        query->forEach(stepped, [this](world::EntityHandle entity, Animator& animator) {
+        query->forEach(stepped, [this](world::EntityHandle entity, const Animator& animator) {
             rows.emplace_back(entity, &animator);
         });
         std::ranges::sort(rows, {}, [](const auto& row) {
@@ -222,8 +222,16 @@ struct WorldAnimation::State {
         const double kDelta = static_cast<double>(rate.seconds) / static_cast<double>(rate.ticks);
         base::Sha256 digested;
         for (const auto& [kEntity, animator] : rows) {
-            animator->events = 0;
-            const std::uint64_t kRequest = std::exchange(animator->request, 0);
+            const std::uint64_t kRequest = animator->request;
+            // Written only where it changes: replication looks again at what
+            // was handed out to be written.
+            const auto kFired = [&stepped, kEntity, animator, kRequest](std::uint32_t events) {
+                if (animator->events != events || kRequest != 0) {
+                    Animator& written = *stepped.get(kEntity, *stepped.registry().key<Animator>());
+                    written.events = events;
+                    written.request = 0;
+                }
+            };
             RootMotion* moved = rootMotion.has_value() ? stepped.get(kEntity, *rootMotion) : nullptr;
             if (moved != nullptr) {
                 moved->moveX = moved->moveY = moved->moveZ = 0.0;
@@ -232,6 +240,7 @@ struct WorldAnimation::State {
             }
             Playing* played = play(kEntity, *animator);
             if (played == nullptr) {
+                kFired(0);
                 continue;
             }
             if (kRequest != 0) {
@@ -243,7 +252,7 @@ struct WorldAnimation::State {
             if (!played->instance.advance(kDelta, played->events)) {
                 ++statistics.eventsOverflowed;
             }
-            animator->events = static_cast<std::uint32_t>(played->events.size());
+            kFired(static_cast<std::uint32_t>(played->events.size()));
             statistics.eventsFired += played->events.size();
             evaluator.evaluate(played->instance,
                                local,
@@ -292,8 +301,10 @@ struct WorldAnimation::State {
         evaluator.evaluateProperties(played.instance, values);
         const std::vector<PropertyField>& fields = settings.animators[played.settings].properties;
         for (std::size_t at = 0; at < values.size(); ++at) {
-            auto* data = static_cast<std::byte*>(stepped.getErased(entity, components[at]));
-            if (values[at].has_value() && data != nullptr) {
+            if (!values[at].has_value()) {
+                continue;
+            }
+            if (auto* data = static_cast<std::byte*>(stepped.writeErased(entity, components[at])); data != nullptr) {
                 write(data, fields[at], *values[at]);
             }
         }
@@ -365,7 +376,7 @@ struct WorldAnimation::State {
     }
 
     /// Parameters from the fields the animator binds them to, as committed.
-    void takeParameters(world::World& stepped, world::EntityHandle entity, Playing& played) {
+    void takeParameters(const world::World& stepped, world::EntityHandle entity, Playing& played) {
         const std::optional<schema::ComponentRuntimeId>& component = parameters[played.settings];
         if (!component.has_value()) {
             return;
@@ -476,7 +487,7 @@ result::Status WorldAnimation::bind(const schema::SchemaRegistry& registry) noex
         return invalid("the World does not hold the engine's animation component");
     }
     state.animatorComponent = *kAnimator;
-    RAWFRAME_TRY_ASSIGN(state.query, (world::Query<world::Write<Animator>>::resolve(registry)));
+    RAWFRAME_TRY_ASSIGN(state.query, (world::Query<world::Read<Animator>>::resolve(registry)));
     state.parameters.clear();
     state.reads.clear();
     for (const AnimatorSettings& animator : state.settings.animators) {

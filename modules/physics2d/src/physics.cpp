@@ -9,6 +9,7 @@
 #include "rawframe/physics/rewind.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics2d/errors.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/query.h"
 
 #include <algorithm>
@@ -97,6 +98,7 @@ struct Mapped {
     /// length, and the first tick of its unbroken trail.
     std::vector<Pose2D> history;
     std::optional<std::uint64_t> since;
+    physics::JumpsKept jumps;
     bool refused = false;
     /// Made as a character's, which character queries do not see.
     bool character = false;
@@ -197,6 +199,7 @@ struct Physics2D::State {
     std::optional<schema::ComponentRuntimeId> target;
     std::optional<schema::ComponentRuntimeId> contact;
     std::optional<schema::ComponentRuntimeId> character;
+    std::optional<schema::ComponentRuntimeId> jumps;
     std::optional<schema::ComponentRuntimeId> tilesShape;
     /// Each settings tilemap's solid runs, by its identity.
     std::map<std::uint64_t, std::vector<tilemap::SolidRun>> tilemaps;
@@ -422,7 +425,7 @@ struct Physics2D::State {
     }
 
     [[nodiscard]] Contact2D* contactOf(world::World& world, world::EntityHandle entity) const {
-        return entity.isNull() ? nullptr : static_cast<Contact2D*>(world.getErased(entity, *contact));
+        return entity.isNull() ? nullptr : static_cast<Contact2D*>(world.writeErased(entity, *contact));
     }
 
     /// Every Contact2D of a body, from this step's event streams and what
@@ -763,7 +766,7 @@ struct Physics2D::State {
                             rows.push_back(Row{.entity = entity, .body = &body, .pose = &pose, .velocity = &velocity});
                         });
         for (Row& row : rows) {
-            row.character = static_cast<Character2D*>(world.getErased(row.entity, *character));
+            row.character = static_cast<Character2D*>(world.writeErased(row.entity, *character));
             row.tiles = static_cast<const Tiles2D*>(world.getErased(row.entity, *tilesShape));
         }
         std::sort(rows.begin(), rows.end(), [](const Row& left, const Row& right) {
@@ -810,11 +813,15 @@ struct Physics2D::State {
             } else {
                 // 2. What gameplay wrote since the last step.
                 if (!same(entry.pose, *row.pose)) {
+                    // The same body elsewhere: where it was before still
+                    // counts for who saw it there.
+                    const std::optional<std::uint64_t> kSince = entry.since;
                     remove(entry);
                     ++statistics.teleports;
                     if (!make(row, entry)) {
                         continue;
                     }
+                    entry.since = kSince;
                 }
                 if (!same(entry.velocity, *row.velocity)) {
                     if (finite(row.velocity->x) && finite(row.velocity->y) && finite(row.velocity->angular)) {
@@ -825,18 +832,19 @@ struct Physics2D::State {
                 }
             }
             if (impulse) {
-                auto* const kImpulse = static_cast<Impulse2D*>(world.getErased(row.entity, *impulse));
+                // Read first: one at nought is left at rest.
+                const auto* const kImpulse = static_cast<const Impulse2D*>(world.getErased(row.entity, *impulse));
                 if (kImpulse != nullptr && !same(*kImpulse, Impulse2D{})) {
                     if (finite(kImpulse->x) && finite(kImpulse->y) && finite(kImpulse->angular)) {
                         m2Body_ApplyLinearImpulse(physics, entry.body, m2Vec2{kImpulse->x, kImpulse->y});
                         m2Body_ApplyAngularImpulse(physics, entry.body, kImpulse->angular);
                         ++statistics.impulses;
                     }
-                    *kImpulse = Impulse2D{};
+                    *static_cast<Impulse2D*>(world.writeErased(row.entity, *impulse)) = Impulse2D{};
                 }
             }
             if (target) {
-                auto* const kTarget = static_cast<Target2D*>(world.getErased(row.entity, *target));
+                const auto* const kTarget = static_cast<const Target2D*>(world.getErased(row.entity, *target));
                 if (kTarget != nullptr && kTarget->set) {
                     const Pose2D kGoal{.x = kTarget->x, .y = kTarget->y, .c = kTarget->c, .s = kTarget->s};
                     if (entry.made.motion == static_cast<std::uint8_t>(physics::Motion::Kinematic) &&
@@ -849,7 +857,7 @@ struct Physics2D::State {
                             ++statistics.targets;
                         }
                     }
-                    kTarget->set = false;
+                    static_cast<Target2D*>(world.writeErased(row.entity, *target))->set = false;
                 }
             }
         }
@@ -901,6 +909,10 @@ struct Physics2D::State {
                 entry.history.resize(settings.historyTicks);
                 entry.history[tick.value % settings.historyTicks] = entry.pose;
                 entry.since = entry.since.value_or(tick.value);
+                const auto* const kJumps =
+                    jumps ? static_cast<const world::Jumps*>(std::as_const(world).getErased(row.entity, *jumps))
+                          : nullptr;
+                entry.jumps.tell(tick.value, kJumps != nullptr ? kJumps->count : 0, settings.historyTicks);
             }
         }
         // 6. Attached entities follow their parents where they now are.
@@ -1003,6 +1015,10 @@ result::Status Physics2D::declareSystems(const schema::SchemaRegistry& registry,
     RAWFRAME_TRY_ASSIGN(state.target, registry.find(Target2D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.contact, registry.find(Contact2D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.character, registry.find(Character2D::kComponentTypeId));
+    // Only a game that says its jumps has the component.
+    if (const auto kJumps = registry.find(world::Jumps::kComponentTypeId); kJumps.has_value()) {
+        state.jumps = *kJumps;
+    }
     RAWFRAME_TRY_ASSIGN(state.tilesShape, registry.find(Tiles2D::kComponentTypeId));
     RAWFRAME_TRY_ASSIGN(state.jointQuery, (world::Query<world::Write<Joint2D>>::resolve(registry)));
     RAWFRAME_TRY_ASSIGN(state.attachments, Attachments::resolve(registry));
@@ -1013,6 +1029,9 @@ result::Status Physics2D::declareSystems(const schema::SchemaRegistry& registry,
     RAWFRAME_TRY_ASSIGN(state.drives, Drives::resolve(registry));
     const std::vector<schema::ComponentRuntimeId> kDriveReads = state.drives->reads();
     state.reads.insert(state.reads.end(), kDriveReads.begin(), kDriveReads.end());
+    if (state.jumps) {
+        state.reads.push_back(*state.jumps);
+    }
     state.writes = state.bodies->writes();
     state.writes.push_back(*state.impulse);
     state.writes.push_back(*state.target);
@@ -1138,14 +1157,10 @@ RayHit2D Physics2D::castRayAt(double originX,
         return RayHit2D{};
     }
     ++state.raysRewound;
-    const std::uint64_t kOldest = state.lastTick + 1 >= kKept ? state.lastTick + 1 - kKept : 0;
-    if (moment.base < kOldest || moment.base > state.lastTick ||
-        (moment.base == state.lastTick && moment.fraction != 0)) {
-        ++state.rewindsClamped;
-    }
-    const std::uint64_t kBase = std::clamp(moment.base, kOldest, state.lastTick);
-    const std::uint16_t kFraction = kBase == state.lastTick ? std::uint16_t{0} : moment.fraction;
-    const double kAlong = kFraction / 65536.0;
+    const physics::Between kBetween = physics::between(moment, state.lastTick, kKept);
+    state.rewindsClamped += kBetween.clamped ? 1 : 0;
+    const std::uint64_t kBase = kBetween.from;
+    const double kAlong = kBetween.along;
 
     RayHit2D closest;
     const m2Vec2 kToward{towardX, towardY};
@@ -1164,9 +1179,9 @@ RayHit2D Physics2D::castRayAt(double originX,
         if (kTrail && kRewound) {
             const Pose2D& from = entry.history[kTick % kKept];
             Pose2D at = from;
-            if (kFraction != 0 && kTick == kBase) {
+            if (kAlong != 0 && kTick == kBase && !entry.jumps.within(kBase, kBetween.ticks)) {
                 // The client's blend of two states (interpolation.cpp).
-                const Pose2D& to = entry.history[(kTick + 1) % kKept];
+                const Pose2D& to = entry.history[(kTick + kBetween.ticks) % kKept];
                 at.x = from.x + ((to.x - from.x) * kAlong);
                 at.y = from.y + ((to.y - from.y) * kAlong);
                 at.c = static_cast<float>(from.c + ((static_cast<double>(to.c) - from.c) * kAlong));

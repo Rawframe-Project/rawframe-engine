@@ -739,6 +739,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     if (declaring.has_value()) {
         peer.unacknowledged.push_back(*declaring);
         peer.declaredAt = peer.declaredAt.value_or(tick.value);
+        peer.roundTrip.sent(tick.value);
         mappingBytes += sendDeclaration(peer, *declaring, ownedFirst);
     }
     peer.mapped.settle(kSettled);
@@ -783,6 +784,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
                 ++statistics.stateDatagrams;
                 statistics.stateBytes += writer.written().size();
                 ++peer.stateDatagrams;
+                peer.roundTrip.sent(tick.value);
                 peer.stateBytes += writer.written().size();
                 if (peer.sent.size() < kSentWindow) {
                     peer.unanswered += writer.written().size();

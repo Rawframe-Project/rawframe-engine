@@ -259,6 +259,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     postProcessesOf(camera);
     frame.occlusion = occlusionOf(camera.occlusion);
     frame.bloom = bloomOf(camera.bloom);
+    frame.localExposure = localExposureOf(camera.localExposure);
     frame.reflections = reflectionsOf(camera.reflections);
     frame.motionBlur = motionBlurOf(camera.motionBlur);
     frame.depthOfField = depthOfFieldOf(camera.depthOfField);

@@ -74,8 +74,13 @@ struct Seen {
     if (doors.interest != nullptr && perception.viewer != 0) {
         seen.gate.emplace(*doors.interest, perception.viewer, perception.baseTick);
     }
-    seen.moment = physics::Moment{.base = perception.baseTick,
-                                  .fraction = perception.fraction,
+    const world_replication::StatesSeen kStates =
+        doors.interest != nullptr && perception.viewer != 0
+            ? doors.interest->statesSeen(perception)
+            : world_replication::StatesSeen{.from = perception.baseTick, .fraction = perception.fraction};
+    seen.moment = physics::Moment{.base = kStates.from,
+                                  .fraction = kStates.fraction,
+                                  .ticks = kStates.ticks,
                                   .gate = seen.gate.has_value() ? &*seen.gate : nullptr};
     return true;
 }

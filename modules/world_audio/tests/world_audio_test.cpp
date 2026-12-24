@@ -135,7 +135,7 @@ struct Rig {
     }
 
     Emitter& emitterOf(world::EntityHandle entity) {
-        return *static_cast<Emitter*>(world.getErased(entity, *schema->find(kEmitterId)));
+        return *static_cast<Emitter*>(world.writeErased(entity, *schema->find(kEmitterId)));
     }
 
     /// One frame: the World heard, then 10 ms rendered; the last sample.
@@ -383,7 +383,7 @@ RAWFRAME_TEST(TwoEmittersOnOneEntityAreHeardApart) {
     RAWFRAME_EXPECT(rig.world.insertErased(kPlayer, *rig.schema->find(kOwnEmitterId), &own).has_value());
     static_cast<void>(rig.frame());
     RAWFRAME_EXPECT(rig.heard->statistics().cues == 0);
-    static_cast<Emitter*>(rig.world.getErased(kPlayer, *rig.schema->find(kOwnEmitterId)))->cue = 1;
+    static_cast<Emitter*>(rig.world.writeErased(kPlayer, *rig.schema->find(kOwnEmitterId)))->cue = 1;
     static_cast<void>(rig.frame());
     RAWFRAME_EXPECT(rig.heard->statistics().cues == 1 &&
                     (rig.heard->statistics().emitterCues == std::vector<std::uint64_t>{0, 1}));
@@ -429,7 +429,7 @@ RAWFRAME_TEST(TwoActiveListenersHearNothing) {
     static_cast<void>(rig.frame());
     RAWFRAME_EXPECT(rig.frame() == std::pair(0.0F, 0.0F) && rig.heard->statistics().listenerConflicts == 2);
     // One steps down: heard again.
-    static_cast<Listener*>(rig.world.getErased(kFirst, *rig.schema->find(kListenerId)))->active = false;
+    static_cast<Listener*>(rig.world.writeErased(kFirst, *rig.schema->find(kListenerId)))->active = false;
     static_cast<void>(rig.frame());
     RAWFRAME_EXPECT(rig.frame().first > 0);
 }
@@ -530,15 +530,15 @@ RAWFRAME_TEST(AZoneBringsItsSnapshotInWhileTheListenerIsInIt) {
     kStep(0.125F);
     RAWFRAME_EXPECT(kWeight("cave") == 1 && near(kWeight("hall"), 0.25F) && near(kWeight("open"), 0.125F));
     // The cave of no snapshot keeps the hall under it out.
-    static_cast<Zone*>(rig.world.getErased(kCave, *rig.schema->find(kZoneId)))->snapshot = 0;
+    static_cast<Zone*>(rig.world.writeErased(kCave, *rig.schema->find(kZoneId)))->snapshot = 0;
     kStep(0.125F);
     RAWFRAME_EXPECT(kWeight("cave") == 0 && kWeight("hall") == 0 && kWeight("open") == 0);
     // Of a snapshot the mixer lacks, it is no zone: the hall again.
-    static_cast<Zone*>(rig.world.getErased(kCave, *rig.schema->find(kZoneId)))->snapshot = 0x99;
+    static_cast<Zone*>(rig.world.writeErased(kCave, *rig.schema->find(kZoneId)))->snapshot = 0x99;
     kStep(0.25F);
     RAWFRAME_EXPECT(near(kWeight("hall"), 0.5F) && heard.statistics().unknownZoneSnapshots == 1);
     // No listener, no zone.
-    static_cast<Listener*>(rig.world.getErased(kListener, *rig.schema->find(kListenerId)))->active = false;
+    static_cast<Listener*>(rig.world.writeErased(kListener, *rig.schema->find(kListenerId)))->active = false;
     kStep(0.25F);
     RAWFRAME_EXPECT(kWeight("hall") == 0 && kWeight("open") == 0 && heard.statistics().zoneChanges == 6);
     // A 2D listener in a rectangle turned a quarter round, three meters by

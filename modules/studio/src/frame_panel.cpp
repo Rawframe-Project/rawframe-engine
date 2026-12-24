@@ -127,6 +127,7 @@ void ShellParticipant::readFrame(double seconds, std::string_view capture) {
                                                "fxaa",
                                                "occlusion",
                                                "bloom",
+                                               "local_exposure",
                                                "reflections",
                                                "motion_blur",
                                                "depth_of_field",

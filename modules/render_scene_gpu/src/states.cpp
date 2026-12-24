@@ -27,6 +27,7 @@ constexpr std::array<std::string_view, kEffects> kNames{"surfaces",
                                                         "skies",
                                                         "places",
                                                         "multisampled_mirror",
+                                                        "local_exposure",
                                                         "land"};
 static_assert(static_cast<std::size_t>(Effect::Land) + 1 == kEffects);
 

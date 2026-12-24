@@ -261,6 +261,9 @@ struct Peer {
     /// Its name in Perception and InterestHistory.
     std::uint32_t viewer = 0;
     std::vector<Sent> retired;
+    /// The ticks of the states it answered for, but those that came after a
+    /// newer one, which it passes over.
+    std::deque<std::uint64_t> heard;
     /// Ticks its claimed moments lag their arrival, smoothed; none before
     /// the first claim.
     std::optional<double> lag;
@@ -307,6 +310,8 @@ struct Peer {
     std::optional<double> answer;
     double answerVaries = 0;
     std::optional<std::uint64_t> declaredAt;
+    /// The least of its answers, by which its claimed moments are bounded.
+    RoundTrip roundTrip;
 
     void answered(std::uint64_t sentAt, std::uint64_t now) noexcept {
         const auto kTook = static_cast<double>(now - std::min(sentAt, now));

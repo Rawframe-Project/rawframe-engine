@@ -591,11 +591,8 @@ struct Framer::State {
         }
         mrhiRequestId token{};
         if (const mrhiResult kSubmitted = mrhiDevice_SubmitFrame(native, &token); kSubmitted != mrhi_success) {
-            for (FrameRecorder* recorder : recorders) {
-                recorder->ended(false);
-            }
-            return std::unexpected<result::Error>{
-                named(failed("the frame could not be submitted", kSubmitted).error())};
+            // Some limits leave it open, and none could begin after it.
+            return drop(recorders, failed("the frame could not be submitted", kSubmitted).error());
         }
         statistics.mostUnnamedBytes = std::max(statistics.mostUnnamedBytes, uploads.unnamed(measure()));
         device->handedOver(kHanding);

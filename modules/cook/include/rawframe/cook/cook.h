@@ -174,15 +174,18 @@ struct Importer {
     /// The digest of the tools the importer runs besides this one, in its
     /// key (tool identity is always in the key); nought for none.
     base::Sha256Digest tools{};
+    /// Takes a source seconds: a picture to compress, a program to compile, the
+    /// walls of a room to work out.
+    /// Such a source is cooked after every other.
+    bool slow = false;
     /// Cooked on the thread that asked for the cook, never beside others: for
     /// one that compiles Kest, whose compiler goes as deep into the stack as
     /// a program nests, where some systems give any other thread a small one.
     bool onCallingThread = false;
 };
 
-/// One source a cook is about to cook or reuse: its place among the
-/// sources the sidecars name, how many they name, and its path under the
-/// sources.
+/// One source a cook is about to cook or reuse: how many were begun before
+/// it, how many the sidecars name, and its path under the sources.
 struct CookStep {
     std::size_t index = 0;
     std::size_t count = 0;
@@ -222,6 +225,12 @@ struct CookRequest {
     /// thread, and asked whether to go on: false stops the cook there,
     /// publishing nothing, as a failure would. None cooks every source.
     std::function<bool(const CookStep&)> step;
+    /// Told each failure as soon as it is known, on the calling thread, with
+    /// what a compiler said of the source.
+    std::function<void(const result::Error& failure, std::string_view said)> refused;
+    /// Cook the slow sources (`Importer::slow`) also when another was refused,
+    /// though nothing is published: to have them in the cache for the next.
+    bool goesOn = false;
 };
 
 struct CookReport {
@@ -237,10 +246,13 @@ struct CookReport {
     /// Stopped by its request's `step` before every source was cooked:
     /// nothing published, the last manifest and receipt left as they were.
     bool stopped = false;
+    /// How many slow sources were left, as another was refused before them.
+    std::size_t left = 0;
 };
 
 /// Scans `sources` for sidecars (`<source file>.rfmeta`) in path order,
-/// cooks each source with its importer (twice, compared) or takes its
+/// cooks each source with its importer (twice, compared), the slow ones last
+/// and only if no other was refused, or takes its
 /// artifact from the cache after verifying it and every read that made it,
 /// writes each artifact and subasset to `objects/<digest>` under the output
 /// (each subasset under the resource its sidecar maps it to, and refused as

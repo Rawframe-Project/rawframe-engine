@@ -24,7 +24,7 @@ using document::Value;
 constexpr std::array<std::string_view, 5> kDocumentFields = {
     "kind", "formatVersion", "warmup", "parameters", "emitters"};
 constexpr std::array<std::string_view, 2> kParameterFields = {"name", "value"};
-constexpr std::array<std::string_view, 37> kEmitterFields = {"name",
+constexpr std::array<std::string_view, 38> kEmitterFields = {"name",
                                                              "material",
                                                              "capacity",
                                                              "attached",
@@ -60,7 +60,8 @@ constexpr std::array<std::string_view, 37> kEmitterFields = {"name",
                                                              "turn",
                                                              "flipbook",
                                                              "streak",
-                                                             "wear"};
+                                                             "wear",
+                                                             "subsurfaceWeight"};
 constexpr std::array<std::string_view, 3> kDrawnFields = {"minimum", "maximum", "parameter"};
 constexpr std::array<std::string_view, 5> kBurstFields = {"time", "minimum", "maximum", "cycles", "interval"};
 constexpr std::array<std::string_view, 6> kFromFields = {"emitter", "event", "minimum", "maximum", "inherit", "color"};
@@ -744,7 +745,8 @@ private:
         RAWFRAME_TRY(within(largestOf(into.turn), limits_.extent, record, "turn"));
         RAWFRAME_TRY(part(into, record, "flipbook", &Reader::flipbook));
         RAWFRAME_TRY(real(into.streak, record, "streak", 0, limits_.seconds));
-        return part(into, record, "wear", &Reader::wear);
+        RAWFRAME_TRY(part(into, record, "wear", &Reader::wear));
+        return real(into.subsurfaceWeight, record, "subsurfaceWeight", 0, 1);
     }
 
     result::Status emitter(const Value& value, std::string path) {

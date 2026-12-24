@@ -8,6 +8,7 @@
 #include "generated/fxaa_container.h"
 #include "generated/gather_container.h"
 #include "generated/land_container.h"
+#include "generated/local_container.h"
 #include "generated/meter_container.h"
 #include "generated/motion_container.h"
 #include "generated/occlusion_container.h"
@@ -99,6 +100,11 @@ Pipelines::~Pipelines() {
                          &bloomDown,
                          &mirrorDown,
                          &bloomUp,
+                         &localFirst,
+                         &localDown,
+                         &localLast,
+                         &localUp,
+                         &localEdges,
                          &overlay,
                          &overlaid,
                          &multisampled.depth,
@@ -129,7 +135,7 @@ Pipelines::~Pipelines() {
          {sceneShader,    tonemapShader,   shadowShader,   temporalShader, skyShader,     meterShader,  skinShader,
           fxaaShader,     occlusionShader, bloomShader,    gatherShader,   reflectShader, motionShader, focusShader,
           contactShader,  decalShader,     probeShader,    skiesShader,    resolveShader, postShader,   overlayShader,
-          overlaidShader, placesShader,    reexposeShader, landShader}) {
+          overlaidShader, placesShader,    reexposeShader, localShader,    landShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     for (auto& [kProgram, shading] : programs) {
@@ -652,6 +658,41 @@ result::Status Pipelines::askFor(Effect effect) {
         }
         return {};
     }
+    case Effect::LocalExposure: {
+        RAWFRAME_TRY(makeShader(kLocalContainer, localShader));
+        // The pyramid's levels are the light in stops and its fifteen pictures.
+        for (const auto& [kEntry, kLabel, kFormat, kAsked] :
+             {std::tuple{
+                  std::string_view{"first"}, std::string_view{"rawframe.scene.local.first"}, kSceneFormat, &localFirst},
+              std::tuple{
+                  std::string_view{"down"}, std::string_view{"rawframe.scene.local.down"}, kSceneFormat, &localDown},
+              std::tuple{
+                  std::string_view{"last"}, std::string_view{"rawframe.scene.local.last"}, kStopsFormat, &localLast},
+              std::tuple{std::string_view{"up"}, std::string_view{"rawframe.scene.local.up"}, kStopsFormat, &localUp},
+              std::tuple{std::string_view{"edges"},
+                         std::string_view{"rawframe.scene.local.edges"},
+                         kLiftFormat,
+                         &localEdges}}) {
+            mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+            def.label = kLabel.data();
+            def.labelLength = kLabel.size();
+            def.shader = localShader;
+            def.vertexEntry = "vs";
+            def.vertexEntryLength = 2;
+            def.fragmentEntry = kEntry.data();
+            def.fragmentEntryLength = kEntry.size();
+            def.colorTargetCount = 1;
+            def.colorTargets[0].format = kFormat;
+            if (kAsked == &localFirst || kAsked == &localDown) {
+                def.colorTargetCount = 4;
+                for (std::uint32_t at = 0; at < def.colorTargetCount; ++at) {
+                    def.colorTargets[at].format = kSceneFormat;
+                }
+            }
+            RAWFRAME_TRY(ask(def, *kAsked));
+        }
+        return {};
+    }
     case Effect::Skinning: {
         // Posed models' vertices, skinned into the frame's.
         RAWFRAME_TRY(makeShader(kSkinContainer, skinShader));
@@ -894,6 +935,8 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
         return answered({&focusPrefilter, &focusBokeh, &focusCombine});
     case Effect::Bloom:
         return answered({&bloomFirst, &bloomDown, &mirrorDown, &bloomUp});
+    case Effect::LocalExposure:
+        return answered({&localFirst, &localDown, &localLast, &localUp, &localEdges});
     case Effect::Fxaa:
         return answered({&fxaa});
     case Effect::Overlay:

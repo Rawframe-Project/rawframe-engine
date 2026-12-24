@@ -23,6 +23,7 @@
 #include "rawframe/render_scene/camera.h"
 #include "rawframe/render_scene/components.h"
 #include "rawframe/render_scene/draw.h"
+#include "rawframe/render_scene/lens.h"
 #include "rawframe/render_scene/wind.h"
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
@@ -380,17 +381,17 @@ struct SceneDecal {
     friend bool operator==(const SceneDecal&, const SceneDecal&) = default;
 };
 
-/// A reflection probe as a device reads it: its box's middle
-/// relative to the eye, how the box and what it holds are turned (a
-/// quaternion's x, y, z, w), its half sides, what it holds, and its light's
-/// scale; and what the places of its box see, none for a box that is lit
-/// alike all through.
+/// A reflection probe as a device reads it: its box's middle relative to the
+/// eye, how the box and what it holds are turned (a quaternion's x, y, z, w), its
+/// half sides, what it holds, its light's scale, its priority, and what the
+/// places of its box see, none for a box that is lit alike all through.
 struct SceneProbe {
     std::array<float, 3> position{};
     std::array<float, 4> turn{0, 0, 0, 1};
     std::array<float, 3> half{};
     std::uint64_t environment = 0;
     float intensity = 0;
+    std::uint32_t priority = 0;
     std::shared_ptr<const light_volume::Volume> places;
 
     friend bool operator==(const SceneProbe&, const SceneProbe&) = default;
@@ -597,22 +598,6 @@ struct SceneOcclusion {
 /// none for a value not finite, or a radius or an intensity not
 /// above nought.
 [[nodiscard]] SceneOcclusion occlusionOf(const std::optional<AmbientOcclusion>& asked) noexcept;
-
-/// The bloom: whether the view has it, how much of the
-/// spread light is mixed with the light as it is (up to one), and how
-/// bright light must be to spread, as the exposure scales it: nought for
-/// all, and above that what spreads is added.
-struct SceneBloom {
-    bool enabled = false;
-    float intensity = 0;
-    float threshold = 0;
-
-    friend bool operator==(const SceneBloom&, const SceneBloom&) = default;
-};
-
-/// The bloom a camera's `Bloom` asks for, made sound: none for an
-/// intensity not finite or not above nought, or a threshold not finite.
-[[nodiscard]] SceneBloom bloomOf(const std::optional<Bloom>& asked) noexcept;
 
 /// The screen-space reflections: whether the view has them,
 /// and how far a reflection is followed, in meters (a tenth to a hundred).
@@ -833,6 +818,7 @@ struct SceneFrame {
     SceneGrading grading;
     SceneOcclusion occlusion;
     SceneBloom bloom;
+    SceneLocalExposure localExposure;
     SceneScreenReflections reflections;
     SceneMotionBlur motionBlur;
     SceneDepthOfField depthOfField;
@@ -1325,6 +1311,7 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> grading;
     std::optional<schema::ComponentTypeId> occlusion;
     std::optional<schema::ComponentTypeId> bloom;
+    std::optional<schema::ComponentTypeId> localExposure;
     std::optional<schema::ComponentTypeId> reflections;
     std::optional<schema::ComponentTypeId> motionBlur;
     std::optional<schema::ComponentTypeId> depthOfField;
@@ -1370,7 +1357,7 @@ struct GameScene {
 /// in `program` must be what this module reads, and its meshes. Refuses
 /// (`NoModels`) a game with no model component, and (`BadComponents`) one
 /// with two cameras, auto-exposures, gradings, ambient occlusions, blooms,
-/// screen-space reflections, motion blurs, depths of field, contact
+/// local exposures, screen-space reflections, motion blurs, depths of field, contact
 /// shadows, suns, or skies.
 [[nodiscard]] result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const kest::Program& program);
 

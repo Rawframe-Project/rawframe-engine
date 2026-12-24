@@ -15,8 +15,9 @@ constexpr Camera kDefaultCamera{
 
 GameCameras::GameCameras(const GameScene& game)
     : cameras_(game.cameras), autoExposure_(game.autoExposure), grading_(game.grading), occlusion_(game.occlusion),
-      bloom_(game.bloom), reflections_(game.reflections), motionBlur_(game.motionBlur),
-      depthOfField_(game.depthOfField), contactShadows_(game.contactShadows), postProcesses_(game.postProcesses) {
+      bloom_(game.bloom), localExposure_(game.localExposure), reflections_(game.reflections),
+      motionBlur_(game.motionBlur), depthOfField_(game.depthOfField), contactShadows_(game.contactShadows),
+      postProcesses_(game.postProcesses) {
 }
 
 bool GameCameras::read(world::World& world, world::EntityHandle entity, SceneCamera& camera) const {
@@ -56,6 +57,7 @@ bool GameCameras::read(world::World& world, world::EntityHandle entity, SceneCam
     kRead(depthOfField_, camera.depthOfField);
     kRead(contactShadows_, camera.contactShadows);
     kRead(bloom_, camera.bloom);
+    kRead(localExposure_, camera.localExposure);
     kRead(occlusion_, camera.occlusion);
     kRead(autoExposure_, camera.metering);
     // Its post processes, in the game's order.

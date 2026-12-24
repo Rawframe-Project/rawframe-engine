@@ -263,6 +263,89 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
         }
     }
 
+    // A coach that is all window rides out of the room by its open side, five
+    // centimeters a picture: a panel in it is lit as the room alone lights one
+    // there, dark within and light at the mouth, and no more in steps.
+    frame.lights.environment = 0;
+    frame.lights.sky = {15000, 15000, 15000};
+    frame.lights.ground = {5000, 5000, 5000};
+    frame.lights.above = frame.lights.below = {0, 0, 0};
+    frame.draws = {box(1, 0.2F, {1, 1, 1, 1})};
+    const auto kOf = [&open](const Vector3& half, std::uint8_t outside) {
+        auto volume = std::make_shared<light_volume::Volume>(*open);
+        volume->half = half;
+        for (light_volume::Seen& seen : volume->seen) {
+            seen.outside.fill(outside);
+        }
+        return std::shared_ptr<const light_volume::Volume>(std::move(volume));
+    };
+    const std::shared_ptr<const light_volume::Volume> kWindows = kOf({0.6F, 0.3F, 0.3F}, 255);
+    float farthest = 0;
+    std::array<float, 2> steps{};
+    std::array<float, 2> before{};
+    for (int at = 0; at <= 80; ++at) {
+        const float kAlong = -1.8F + (static_cast<float>(at) * 0.05F);
+        const render_scene::SceneProbe kRound{
+            .position = {-kAlong, -0.2F, kPanel[2] - 0.1F}, .half = {2, 2, 2}, .places = kRoom};
+        const render_scene::SceneProbe kCoach{.position = kPanel, .half = {0.6F, 0.3F, 0.3F}, .places = kWindows};
+        const std::array<float, 2> kLit = {kSeen({kCoach, kRound}, true)[1] / kOpen, kSeen({kRound}, true)[1] / kOpen};
+        if (at % 10 == 0) {
+            std::printf("a coach at %.2f takes %.0f, the room alone gives %.0f\n",
+                        static_cast<double>(kAlong),
+                        static_cast<double>(kLit[0]),
+                        static_cast<double>(kLit[1]));
+        }
+        // About the opening the room goes over to the sky by its fade, and the
+        // coach by how much of a stretch of it is out.
+        if (kAlong < 1.78F || kAlong > 2.22F) {
+            farthest = std::max(farthest, std::abs(kLit[0] - kLit[1]));
+        }
+        for (std::size_t each = 0; each < 2 && at > 0; ++each) {
+            steps.at(each) = std::max(steps.at(each), std::abs(kLit.at(each) - before.at(each)));
+        }
+        before = kLit;
+    }
+    std::printf("a coach's light lies %.0f off at most, steps by %.0f at most, the room's by %.0f\n",
+                static_cast<double>(farthest),
+                static_cast<double>(steps[0]),
+                static_cast<double>(steps[1]));
+    RAWFRAME_EXPECT(farthest < 300 && steps[0] < steps[1] * 1.2F);
+
+    // The shares of the rooms a coach stands in add up to one, whatever their
+    // sizes: across the joint of two that let half through, one of them more
+    // than twice as long, it has what it has in either; with both within a
+    // third, half of that; and at a dark hall's wall, a hand's breadth past
+    // its end, all of its own windows' light.
+    const auto kLitIn = [&](const std::vector<render_scene::SceneProbe>& rooms, float aside) {
+        std::vector<render_scene::SceneProbe> all{
+            {.position = {kPanel[0] - aside, kPanel[1], kPanel[2]}, .half = {0.6F, 0.3F, 0.3F}, .places = kWindows}};
+        all.insert(all.end(), rooms.begin(), rooms.end());
+        return kSeen(all, true)[1] / kOpen;
+    };
+    const auto kRoomAt = [&](float along, const Vector3& half) {
+        return render_scene::SceneProbe{
+            .position = {kPanel[0] + along, kPanel[1], kPanel[2]}, .half = half, .places = kOf(half, 128)};
+    };
+    const render_scene::SceneProbe kShort = kRoomAt(-2, {2, 2, 2});
+    const render_scene::SceneProbe kLongRoom = kRoomAt(5, {5, 2, 2});
+    const float kInOne = kLitIn({kRoomAt(0, {5, 2, 2})}, 0);
+    const float kAcross = kLitIn({kShort, kLongRoom}, 0);
+    const float kNested = kLitIn({kRoomAt(0, {5, 2, 2}), kRoomAt(0, {12, 9, 9})}, 0);
+    const float kFree = kLitIn({}, 0.5F);
+    const float kBeside = kLitIn({{.position = {kPanel[0] + 0.1F + 0.2F + 6, kPanel[1], kPanel[2]},
+                                   .half = {6, 6, 6},
+                                   .places = kOf({6, 6, 6}, 0)}},
+                                 0.5F);
+    std::printf("a coach takes %.0f in one room, %.0f across two, %.0f in one within another; %.0f beside a dark hall, "
+                "%.0f without it\n",
+                static_cast<double>(kInOne),
+                static_cast<double>(kAcross),
+                static_cast<double>(kNested),
+                static_cast<double>(kBeside),
+                static_cast<double>(kFree));
+    RAWFRAME_EXPECT(kInOne > 1000 && std::abs(kAcross - kInOne) < 0.02F * kInOne &&
+                    std::abs(kNested - (0.5F * kInOne)) < 0.02F * kInOne && std::abs(kBeside - kFree) < 0.01F * kFree);
+
     // As its probe's picture is taken, the closed room is dark: its old
     // picture is not in it, nor does the sky come through its walls.
     static_cast<void>(kSeen({green}, true));

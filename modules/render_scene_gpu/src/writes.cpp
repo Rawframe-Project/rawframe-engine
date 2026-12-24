@@ -6,6 +6,7 @@
 #include "decals.h"
 #include "focus.h"
 #include "land.h"
+#include "local.h"
 #include "metering.h"
 #include "motion.h"
 #include "occlusion.h"
@@ -59,9 +60,9 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
     bytes += written(kSlots, sizeof(SlotBlock));
     bytes += skinnedBytesOf(frame);
     // A block an effect, asked for or not: some kilobytes in all.
-    bytes += written(1, sizeof(TemporalBlock)) + written(1, sizeof(OcclusionBlock)) + written(1, sizeof(ContactBlock)) +
-             written(1, sizeof(MotionBlock)) + written(1, sizeof(GatherBlock)) + written(1, sizeof(LensBlock)) +
-             (2 * written(1, sizeof(PictureBlock)));
+    bytes += written(1, sizeof(LocalBlock)) + written(1, sizeof(TemporalBlock)) + written(1, sizeof(OcclusionBlock)) +
+             written(1, sizeof(ContactBlock)) + written(1, sizeof(MotionBlock)) + written(1, sizeof(GatherBlock)) +
+             written(1, sizeof(LensBlock)) + (2 * written(1, sizeof(PictureBlock)));
     // The reflections' has the air and its rooms, so it counts where asked for.
     if (frame.reflections.enabled || frame.mirror.has_value()) {
         bytes += written(1, sizeof(ReflectionBlock));

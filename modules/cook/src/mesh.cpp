@@ -148,7 +148,8 @@ constexpr std::array<SettingField, 2> kFields = {
     SettingField{.name = "levels", .kind = SettingField::Kind::Truth, .fallback = "true"}};
 
 Importer meshImporter() noexcept {
-    return Importer{.identity = "rawframe.mesh", .fields = kFields, .normalize = &normalize, .cook = &cookMesh};
+    return Importer{
+        .identity = "rawframe.mesh", .fields = kFields, .normalize = &normalize, .cook = &cookMesh, .slow = true};
 }
 
 } // namespace rawframe::cook

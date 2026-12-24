@@ -54,6 +54,10 @@ inline constexpr std::uint64_t kOwnedPriority = std::uint64_t{1} << 40U;
 /// Ticks of retired mappings the victim gate remembers: the most a physics
 /// history keeps.
 inline constexpr std::uint64_t kInterestKept = 1024;
+/// The states lost one after another that a moment seen is still taken over,
+/// from the one before them to the one after. At a tenth of all states lost, a
+/// client shows four moments of a thousand in a longer gap.
+inline constexpr std::uint64_t kLostInARow = 2;
 /// The tombstones per connection: retired mappings remembered at
 /// most, the oldest forgotten past them.
 inline constexpr std::size_t kMaximumTombstones = 16'384;
@@ -299,6 +303,9 @@ struct ReplicationServer::State {
     /// The ticks after which a value sent and unanswered goes again: as long
     /// as this connection's answers take, by the usual smoothing.
     [[nodiscard]] std::uint64_t waitOf(const Peer& peer) const noexcept;
+    [[nodiscard]] std::uint64_t ticksASecond(const Peer& peer) const noexcept;
+    /// How many ticks back `peer` may claim to have seen.
+    [[nodiscard]] double furthestOf(const Peer& peer) const noexcept;
 
     void onInput(Peer& peer, const network::SessionEvent& event);
 

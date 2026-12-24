@@ -594,6 +594,22 @@ RAWFRAME_TEST(LookupsOfWhatIsNotThereAnswerWithoutHarm) {
         });
         RAWFRAME_EXPECT(seen[0] == 14 && seen[1] == 3 && seen[2] == 21);
     });
+    // Asked for in three runs or in six, the marks are not handed out to be
+    // written, so replication lets them sleep.
+    const auto kVersionAfter = [](int ticks) {
+        std::uint64_t version = 0;
+        play("peek.game", ticks, [&version](world::World& world) {
+            const auto kMark =
+                world.registry().find(schema::ComponentTypeId::fromText("9a41f7c5-2e6d-4b38-91fa-0c5d8e3b7a12"));
+            const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kMark, world::Access::Read}};
+            world::ColumnQuery::resolve(kTerms, world.registry())
+                ->forEachChunk(world, [&version](const world::ColumnChunk& chunk) {
+                    version = chunk.version;
+                });
+        });
+        return version;
+    };
+    RAWFRAME_EXPECT(kVersionAfter(3) != 0 && kVersionAfter(3) == kVersionAfter(6));
 }
 
 RAWFRAME_TEST(LifespansEndAndTimersFireAsTheEngineCountsThem) {

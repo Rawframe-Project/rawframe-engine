@@ -65,7 +65,6 @@ void clusterProbes(SceneFrame& frame,
     struct Kept {
         SceneProbe probe;
         world::EntityHandle entity;
-        std::uint32_t priority = 0;
         float away = 0;
         float radius = 0;
     };
@@ -112,12 +111,9 @@ void clusterProbes(SceneFrame& frame,
                                  .half = {kProbe.halfX, kProbe.halfY, kProbe.halfZ},
                                  .environment = kProbe.environment,
                                  .intensity = kProbe.intensity,
+                                 .priority = kProbe.priority,
                                  .places = std::move(places)};
-        kept.push_back({.probe = kPlaced,
-                        .entity = each.entity,
-                        .priority = kProbe.priority,
-                        .away = awayFrom(kPlaced),
-                        .radius = kRadius});
+        kept.push_back({.probe = kPlaced, .entity = each.entity, .away = awayFrom(kPlaced), .radius = kRadius});
     }
     // The one the eye is in first, however far its middle is.
     std::ranges::stable_sort(kept, {}, &Kept::away);
@@ -142,7 +138,7 @@ void clusterProbes(SceneFrame& frame,
     // equals as their entities are, the same from wherever the eye is.
     const auto kRank = [](const Kept& each) {
         const std::array<float, 3>& kHalf = each.probe.half;
-        return std::tuple{-static_cast<std::int64_t>(each.priority), kHalf[0] * kHalf[1] * kHalf[2], each.entity};
+        return std::tuple{-static_cast<std::int64_t>(each.probe.priority), kHalf[0] * kHalf[1] * kHalf[2], each.entity};
     };
     std::ranges::stable_sort(kept, {}, kRank);
     for (const Kept& each : kept) {
@@ -171,6 +167,7 @@ void asReflected(SceneFrame& frame) noexcept {
     frame.temporal.history = false;
     frame.fxaa = false;
     frame.metering.enabled = false;
+    frame.localExposure = {};
     frame.mirror.reset();
     frame.lights.skyShown = frame.lights.skyShare;
     frame.lights.disc = {0, 0, 0};

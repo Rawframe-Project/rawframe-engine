@@ -13,8 +13,10 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <numeric>
 #include <system_error>
 #include <tuple>
+#include <utility>
 
 namespace rawframe::cook {
 
@@ -426,55 +428,53 @@ Done cookOne(const CookRequest& request, const std::filesystem::path& sources, c
     return done;
 }
 
-/// Cooks every source, `request.atOnce` at a time, and hands each to
-/// `takeIn` on this thread in the plan's order. Those begun and not taken in
-/// yet are held to a few a worker, so one slow source keeps neither the
-/// others waiting nor every artifact in memory.
+/// Cooks the sources of `plan` that `which` names, in its order and
+/// `request.atOnce` at a time, and hands each to `takeIn` on this thread as it
+/// is done. `begun` counts those begun, over every call for one plan.
 result::Status cookEach(const CookRequest& request,
                         const std::filesystem::path& sources,
                         std::span<const Planned> plan,
+                        std::span<const std::size_t> which,
+                        std::size_t& begun,
                         bool& stopped,
                         const auto& takeIn) {
     const auto kGoesOn = [&](std::size_t index) {
         stopped =
-            request.step && !request.step(CookStep{.index = index, .count = plan.size(), .source = plan[index].source});
+            request.step && !request.step(CookStep{.index = begun, .count = plan.size(), .source = plan[index].source});
+        begun += stopped ? 0 : 1;
         return !stopped;
     };
-    const std::size_t kWorkers = std::min({request.atOnce, plan.size(), std::size_t{execution::kMaximumCpuWorkers}});
+    const std::size_t kWorkers = std::min({request.atOnce, which.size(), std::size_t{execution::kMaximumCpuWorkers}});
     if (kWorkers < 2) {
-        for (std::size_t index = 0; index < plan.size() && kGoesOn(index); ++index) {
-            Done done = cookOne(request, sources, plan[index]);
-            takeIn(plan[index], done);
+        for (const std::size_t kIndex : which) {
+            if (!kGoesOn(kIndex)) {
+                break;
+            }
+            Done done = cookOne(request, sources, plan[kIndex]);
+            takeIn(kIndex, done);
         }
         return {};
     }
-    constexpr std::size_t kHeldPerWorker = 8;
     constexpr execution::OwnerId kOwner{1};
     base::Mutex mutex;
     base::Condition finished;
-    std::vector<std::optional<Done>> held(plan.size());
+    // Done and not taken in yet: at most one a worker, as this thread takes
+    // them in before it begins another.
+    std::vector<std::pair<std::size_t, Done>> done;
     std::size_t running = 0;
-    // Of the plan, touched by this thread alone.
-    std::size_t begun = 0;
-    std::size_t taken = 0;
-    const auto kReady = [&] {
-        return taken < begun && held[taken].has_value();
-    };
-    const auto kRoom = [&] {
-        return running < kWorkers && begun - taken < kWorkers * kHeldPerWorker;
-    };
-    const auto kTakeNext = [&](std::unique_lock<base::Mutex>& lock) {
-        std::optional<Done> done;
-        done.swap(held[taken]);
+    const auto kTakeIn = [&](std::unique_lock<base::Mutex>& lock) {
+        std::vector<std::pair<std::size_t, Done>> taken;
+        taken.swap(done);
         lock.unlock();
-        takeIn(plan[taken], *done);
-        ++taken;
+        for (auto& [kIndex, each] : taken) {
+            takeIn(kIndex, each);
+        }
         lock.lock();
     };
     const auto kCook = [&](std::size_t index) {
-        Done done = cookOne(request, sources, plan[index]);
+        Done made = cookOne(request, sources, plan[index]);
         const std::lock_guard kLock{mutex};
-        held[index] = std::move(done);
+        done.emplace_back(index, std::move(made));
         --running;
         finished.notify_one();
     };
@@ -483,30 +483,29 @@ result::Status cookEach(const CookRequest& request,
     // by the executor while the next is submitted.
     RAWFRAME_TRY(executor.admitOwner(kOwner, execution::Quota{.maximumPendingTasks = kWorkers * 2}));
     std::unique_lock lock{mutex};
-    while (begun < plan.size()) {
-        finished.wait(lock, [&] {
-            return kReady() || kRoom();
-        });
-        if (kReady()) {
-            kTakeNext(lock);
-            continue;
-        }
+    for (auto next = which.begin(); next != which.end();) {
         // Begun only when a worker is free for it, so that a step tells what
         // is cooked now, and a stop waits for no more than a source a worker.
+        finished.wait(lock, [&] {
+            return !done.empty() || running < kWorkers;
+        });
+        if (!done.empty()) {
+            kTakeIn(lock);
+            continue;
+        }
+        const std::size_t kIndex = *next++;
         lock.unlock();
-        if (!kGoesOn(begun)) {
+        if (!kGoesOn(kIndex)) {
             lock.lock();
             break;
         }
-        lock.lock();
-        const std::size_t kIndex = begun++;
         if (plan[kIndex].importer->onCallingThread) {
-            lock.unlock();
-            Done done = cookOne(request, sources, plan[kIndex]);
+            Done made = cookOne(request, sources, plan[kIndex]);
+            takeIn(kIndex, made);
             lock.lock();
-            held[kIndex] = std::move(done);
             continue;
         }
+        lock.lock();
         ++running;
         lock.unlock();
         RAWFRAME_TRY(executor.submit(kOwner, execution::Priority::Normal, [&kCook, kIndex] {
@@ -514,9 +513,11 @@ result::Status cookEach(const CookRequest& request,
         }));
         lock.lock();
     }
-    while (taken < begun) {
-        finished.wait(lock, kReady);
-        kTakeNext(lock);
+    while (running > 0 || !done.empty()) {
+        finished.wait(lock, [&] {
+            return !done.empty();
+        });
+        kTakeIn(lock);
     }
     return {};
 }
@@ -717,6 +718,13 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         }
     }
 
+    const auto kTellFrom = [&](std::size_t first) {
+        for (std::size_t at = first; request.refused && at < report.failures.size(); ++at) {
+            request.refused(report.failures[at], {});
+        }
+    };
+    kTellFrom(0);
+
     // What a cook that was ended left behind.
     clearParts(kOutput);
     clearParts(kOutput / "objects");
@@ -727,16 +735,32 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     }
 
     std::vector<content::ManifestEntry> entries;
-    Value inputs = Value::array();
-    Value artifacts = Value::array();
-    // What one source came to, taken in in the plan's order whatever order
-    // they were done in.
-    const auto kTakeIn = [&](const Planned& planned, Done& done) {
+    // What each source came to, in the plan's order whatever order they were
+    // done in.
+    struct Came {
+        std::optional<Value> input;
+        std::vector<Value> artifacts;
+        std::vector<result::Error> failures;
+    };
+    std::vector<Came> cameTo(plan.size());
+    bool refused = !report.failures.empty();
+    const auto kTakeIn = [&](std::size_t index, Done& done) {
+        const Planned& planned = plan[index];
+        Came& came = cameTo[index];
+        const auto kRefuse = [&](result::Error failed) {
+            if (request.refused) {
+                request.refused(failed, done.said);
+            }
+            came.failures.push_back(std::move(failed));
+            refused = true;
+        };
         const std::string& kKey = done.key;
         const bool kReused = done.reused;
         std::optional<Artifact>& artifact = done.artifact;
         std::vector<Reads::Read>& readsMade = done.reads;
-        std::ranges::move(done.failures, std::back_inserter(report.failures));
+        for (result::Error& failed : done.failures) {
+            kRefuse(std::move(failed));
+        }
         if (!done.said.empty()) {
             report.said.emplace(planned.source, std::move(done.said));
         }
@@ -755,7 +779,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
             const bool kPresent =
                 kExisting.has_value() && content::sameDigest(content::ContentDigest::of(*kExisting), kDigest);
             if (!kPresent && !put(kOutput / kLocator, {bytes})) {
-                report.failures.push_back(failure(CookError::WriteFailed, "an artifact cannot be written", kLocator));
+                kRefuse(failure(CookError::WriteFailed, "an artifact cannot be written", kLocator));
                 return false;
             }
             entries.push_back(content::ManifestEntry{.id = id,
@@ -772,7 +796,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
             made.add("representation", Value::string(std::string{representation.text()}));
             made.add("digest", Value::string(kDigest.text()));
             made.add("byteLength", Value::integer(static_cast<std::int64_t>(bytes.size())));
-            artifacts.push(std::move(made));
+            came.artifacts.push_back(std::move(made));
             return true;
         };
         bool published = kPublished(planned.id, artifact->type, artifact->representation, artifact->bytes, "");
@@ -801,9 +825,36 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         }
         input.add("key", Value::string("sha256:" + kKey));
         input.add("reused", Value::boolean(kReused));
-        inputs.push(std::move(input));
+        came.input = std::move(input);
     };
-    RAWFRAME_TRY(cookEach(request, kSources, plan, report.stopped, kTakeIn));
+    // What takes a source little time first, so a slip in a document is told
+    // before the first texture is compressed or program compiled; and then
+    // none is, as nothing would be published.
+    std::vector<std::size_t> which(plan.size());
+    std::iota(which.begin(), which.end(), std::size_t{0});
+    const auto kSlow = std::ranges::stable_partition(which, [&plan](std::size_t index) {
+        return !plan[index].importer->slow;
+    });
+    std::size_t begun = 0;
+    RAWFRAME_TRY(cookEach(
+        request, kSources, plan, std::span{which}.first(which.size() - kSlow.size()), begun, report.stopped, kTakeIn));
+    if (refused && !request.goesOn) {
+        report.left = kSlow.size();
+    } else if (!report.stopped) {
+        RAWFRAME_TRY(cookEach(request, kSources, plan, kSlow, begun, report.stopped, kTakeIn));
+    }
+    Value inputs = Value::array();
+    Value artifacts = Value::array();
+    for (Came& came : cameTo) {
+        std::ranges::move(came.failures, std::back_inserter(report.failures));
+        for (Value& each : came.artifacts) {
+            artifacts.push(std::move(each));
+        }
+        if (came.input.has_value()) {
+            inputs.push(std::move(*came.input));
+        }
+    }
+    const std::size_t kKnown = report.failures.size();
     if (request.cache) {
         boundCache(*request.cache, request.cacheBytes);
     }
@@ -825,6 +876,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         }
     }
     if (!report.failures.empty()) {
+        kTellFrom(kKnown);
         return report;
     }
     // The receipt names the exact manifest it proves, by digest.
@@ -848,6 +900,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     if (!writeText(kOutput / "content.manifest", kManifest) ||
         !writeText(kOutput / "cook.receipt", document::write(receipt))) {
         report.failures.push_back(failure(CookError::WriteFailed, "the manifest or receipt cannot be written", ""));
+        kTellFrom(kKnown);
     }
     return report;
 }

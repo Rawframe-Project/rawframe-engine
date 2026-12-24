@@ -18,7 +18,7 @@ world::EntityHandle ownerOf(const ContactReport& report, m3ShapeId shape) {
 }
 
 Contact3D* contactOf(world::World& world, const ContactReport& report, world::EntityHandle entity) {
-    return entity.isNull() ? nullptr : static_cast<Contact3D*>(world.getErased(entity, report.contact));
+    return entity.isNull() ? nullptr : static_cast<Contact3D*>(world.writeErased(entity, report.contact));
 }
 
 bool dynamic(const m3World* world, m3ShapeId shape) {

@@ -46,7 +46,7 @@ struct Rig {
 
     template <typename Value> void put(world::EntityHandle entity, schema::ComponentTypeId id, Value value) {
         const schema::ComponentRuntimeId kComponent = *schema->find(id);
-        if (void* held = world.getErased(entity, kComponent)) {
+        if (void* held = world.writeErased(entity, kComponent)) {
             std::memcpy(held, &value, sizeof(Value));
             return;
         }

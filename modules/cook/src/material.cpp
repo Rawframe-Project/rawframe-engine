@@ -415,7 +415,8 @@ Importer materialImporter(std::optional<ShaderTools> tools) {
                         [tools = std::move(tools)](std::span<const std::byte> source, std::string_view, Reads& reads) {
                             return cookMaterial(source, tools, reads);
                         },
-                    .tools = kIdentity};
+                    .tools = kIdentity,
+                    .slow = true};
 }
 
 Importer postProcessImporter() noexcept {

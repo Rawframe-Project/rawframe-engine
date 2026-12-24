@@ -292,9 +292,26 @@ void Composition::runHostPhase(HostPhase phase, const HostFrame& frame) noexcept
         return;
     }
     const std::uint16_t kBit = hostPhaseBit(phase);
+    execution::MonotonicInstant begun = services_.clock->now();
     for (Slot& slot : slots_) {
         if ((slot.planned->hostPhases & kBit) != 0) {
             slot.object->runHostPhase(phase, frame);
+            const execution::MonotonicInstant kEnded = services_.clock->now();
+            slot.took[static_cast<std::size_t>(phase)] = kEnded - begun;
+            begun = kEnded;
+        }
+    }
+}
+
+void Composition::phaseTimes(std::vector<PhaseTime>& into) const {
+    into.clear();
+    for (std::size_t phase = 0; phase < kHostPhaseCount; ++phase) {
+        for (const Slot& slot : slots_) {
+            if (slot.planned != nullptr && (slot.planned->hostPhases & (1U << phase)) != 0) {
+                into.push_back(PhaseTime{.participant = slot.planned->identity,
+                                         .phase = static_cast<HostPhase>(phase),
+                                         .took = slot.took[phase]});
+            }
         }
     }
 }

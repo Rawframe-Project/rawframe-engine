@@ -125,23 +125,18 @@ Terms litBy(const Seen& seen, const std::function<Vector3(const Vector3&)>& outs
     return terms;
 }
 
-Vector3
-lightAt(const Volume& volume, std::span<const Terms> terms, const Vector3& point, const Vector3& normal) noexcept {
+Round roundOf(const Volume& volume, const Vector3& point) noexcept {
     std::array<std::size_t, 3> low{};
     Vector3 within{};
-    // A surface asks a little before itself, so that a wall's own places
-    // stand before it.
-    Vector3 asked = point;
     for (std::size_t axis = 0; axis < 3; ++axis) {
-        asked.at(axis) += normal.at(axis) * kBefore * apartAlong(volume, axis);
-        const float kAlong = std::clamp(((asked.at(axis) + volume.half.at(axis)) / apartAlong(volume, axis)) - kBefore,
+        const float kAlong = std::clamp(((point.at(axis) + volume.half.at(axis)) / apartAlong(volume, axis)) - kBefore,
                                         0.0F,
                                         static_cast<float>(volume.count.at(axis) - 1));
         low.at(axis) = std::min(static_cast<std::size_t>(kAlong), std::size_t{volume.count.at(axis)} - 2);
         within.at(axis) = kAlong - static_cast<float>(low.at(axis));
     }
-    Terms sum{};
-    float weight = 0;
+    Round round;
+    float whole = 0;
     const float kFarthest = farthestOf(volume);
     for (std::size_t corner = 0; corner < 8; ++corner) {
         const std::array<std::size_t, 3> kUp = {corner & 1U, (corner >> 1U) & 1U, corner >> 2U};
@@ -149,7 +144,7 @@ lightAt(const Volume& volume, std::span<const Terms> terms, const Vector3& point
             low[0] + kUp[0] + (volume.count[0] * (low[1] + kUp[1] + (volume.count[1] * (low[2] + kUp[2]))));
         const Seen& kSeen = volume.seen[kAt];
         const Vector3 kPlace = placeOf(volume, kAt);
-        const Vector3 kToward = {asked[0] - kPlace[0], asked[1] - kPlace[1], asked[2] - kPlace[2]};
+        const Vector3 kToward = {point[0] - kPlace[0], point[1] - kPlace[1], point[2] - kPlace[2]};
         const float kFar = std::sqrt((kToward[0] * kToward[0]) + (kToward[1] * kToward[1]) + (kToward[2] * kToward[2]));
         const float kSees = static_cast<float>(kSeen.distance.at(wayOf(kToward))) / 255 * kFarthest;
         float share = 1;
@@ -163,16 +158,31 @@ lightAt(const Volume& volume, std::span<const Terms> terms, const Vector3& point
         const float kPast = std::clamp((kFar - kSees) / std::max(0.25F * kSees, 1e-3F), 0.0F, 1.0F);
         share *= std::max((1 - kPast) * (1 - kPast), 1e-7F);
         share *= kSeen.backs > kMostBacks ? 1e-4F : 1.0F;
+        round.at.at(corner) = kAt;
+        round.share.at(corner) = share;
+        whole += share;
+    }
+    for (float& share : round.share) {
+        share /= whole;
+    }
+    return round;
+}
+
+Vector3
+lightAt(const Volume& volume, std::span<const Terms> terms, const Vector3& point, const Vector3& normal) noexcept {
+    // A surface asks a little before itself, so that a wall's own places
+    // stand before it.
+    Vector3 asked = point;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        asked.at(axis) += normal.at(axis) * kBefore * apartAlong(volume, axis);
+    }
+    const Round kRound = roundOf(volume, asked);
+    Terms sum{};
+    for (std::size_t corner = 0; corner < 8; ++corner) {
         for (std::size_t term = 0; term < 9; ++term) {
             for (std::size_t color = 0; color < 3; ++color) {
-                sum.at(term).at(color) += terms[kAt].at(term).at(color) * share;
+                sum.at(term).at(color) += terms[kRound.at.at(corner)].at(term).at(color) * kRound.share.at(corner);
             }
-        }
-        weight += share;
-    }
-    for (Vector3& term : sum) {
-        for (float& each : term) {
-            each /= weight;
         }
     }
     return taken(sum, normal);

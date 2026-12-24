@@ -12,6 +12,7 @@
 #include "rawframe/execution/time.h"
 #include "rawframe/result/result.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -176,6 +177,15 @@ public:
     /// Runs one Host phase: every running participant that declared it, in
     /// plan order. Does nothing unless running.
     void runHostPhase(HostPhase phase, const HostFrame& frame) noexcept;
+    /// How long each participant took the last time each of its phases ran,
+    /// phase by phase and in plan order within one; the identities outlive the
+    /// composition.
+    struct PhaseTime {
+        std::string_view participant;
+        HostPhase phase{};
+        execution::MonotonicDuration took;
+    };
+    void phaseTimes(std::vector<PhaseTime>& into) const;
     [[nodiscard]] ParticipantState state(std::string_view identity) const noexcept;
 
     /// The evidence participants reported: connections served, all
@@ -221,6 +231,7 @@ private:
         bool blockingIoAdmitted = false;
         std::size_t connections = 0;
         std::uint64_t memory = 0;
+        std::array<execution::MonotonicDuration, kHostPhaseCount> took{};
         Health health = Health::Healthy;
         std::string_view healthReason;
     };
