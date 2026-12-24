@@ -156,6 +156,7 @@ void TextureViews::present(execution::MonotonicInstant now, ScenePictures& pictu
         }
         each.shown = Shown{.entity = *each.entity, .request = each.request};
         each.camera.aspect = static_cast<float>(each.width) / static_cast<float>(each.height);
+        each.camera.lines = static_cast<float>(each.height);
         each.camera.elapsed =
             each.presented.has_value() ? static_cast<float>((now - *each.presented).nanoseconds) / 1e9F : 0.0F;
         each.presented = now;

@@ -205,6 +205,7 @@ SceneCamera mirrored(const SceneCamera& camera, const FlatSide& side) {
                      .near = camera.near,
                      .exposure = camera.exposure,
                      .aspect = camera.aspect,
+                     .lines = camera.lines,
                      .tonemapper = camera.tonemapper};
     const float kBefore = inFront(side, camera.eye);
     for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -260,7 +261,8 @@ bool Scene::State::seenThrough(const ModelInstance& instance, const Bounded& mes
     if (instance.model.material != 0) {
         return kClear(instance.model.material);
     }
-    return !mesh.runs.empty() && std::ranges::all_of(mesh.runs, [&kClear](const Run& run) {
+    const std::vector<Run>& runs = mesh.levels.front().runs;
+    return !runs.empty() && std::ranges::all_of(runs, [&kClear](const Run& run) {
         return kClear(run.material);
     });
 }
@@ -351,8 +353,9 @@ void Scene::State::reflect(const SceneCamera& camera) {
     shown.cloudsDrift = cloudsDrift;
     // The view's shadow maps hold what lies about its own way. What a mirror
     // shows of another gets maps of its own, half as wide.
-    const SceneCamera kSeen = mirrored(camera, chosen->side);
-    shadowedAlone = turnedAway(kAxes[2], axesOf(kSeen)[2], shadowedAlone);
+    SceneCamera shownFrom = mirrored(camera, chosen->side);
+    shownFrom.lines *= std::min(chosen->mirror.resolution, 1.0F);
+    shadowedAlone = turnedAway(kAxes[2], axesOf(shownFrom)[2], shadowedAlone);
     shown.sunShadowsNow = sunShadowsNow;
     shown.settings.shadows = settings.shadows;
     shown.settings.shadows.side = std::max(settings.shadows.side / 2, 1U);
@@ -368,7 +371,7 @@ void Scene::State::reflect(const SceneCamera& camera) {
     const std::array<float, 4> kWindow = windowOf(chosen->bounds, kView);
     const float kAsked = chosen->mirror.smallest;
     shown.behind = Behind{.normal = chosen->side.normal,
-                          .offset = inFront(chosen->side, kSeen.eye),
+                          .offset = inFront(chosen->side, shownFrom.eye),
                           .surface = chosen->entity,
                           .window = kWindow,
                           .reach = chosen->mirror.reach,
@@ -377,7 +380,7 @@ void Scene::State::reflect(const SceneCamera& camera) {
                                                    : kSmallest,
                           .withoutLayer = chosen->mirror.withoutLayer};
     kLend();
-    static_cast<void>(shown.queue(kSeen));
+    static_cast<void>(shown.queue(shownFrom));
     kLend();
     // The sky as it is seen, whatever share of it lights the World, but for
     // the sun's disc and glow, whose reflection is the surface's own

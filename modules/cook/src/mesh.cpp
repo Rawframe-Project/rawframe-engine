@@ -5,6 +5,7 @@
 #include "rawframe/material/material.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/mesh_import/import.h"
+#include "rawframe/mesh_import/levels.h"
 #include "rawframe/texture/texture.h"
 #include "rawframe/texture_import/import.h"
 
@@ -21,7 +22,8 @@ namespace {
 using document::Record;
 using document::Value;
 
-constexpr std::array<std::string_view, 2> kSettingsFields = {"exact", "values"};
+constexpr std::array<std::string_view, 3> kSettingsFields = {"exact", "levels", "values"};
+constexpr std::string_view kWithoutLevels = " levels=0";
 constexpr std::string_view kValues = " values=";
 constexpr std::size_t kLongestAttribute = 64;
 
@@ -57,21 +59,24 @@ result::Result<std::string> namesOf(const Value& listed) {
 }
 
 /// `exact=0|1`: whether the textures its materials sample are kept exact,
-/// as a texture's own setting keeps it. Then ` values=`, where it has any,
+/// as a texture's own setting keeps it. Then ` levels=0` for a mesh that is
+/// drawn whole however far away it is, and ` values=`, where it has any,
 /// and the attributes that become its values a vertex.
 result::Result<std::string> normalize(const Value* settings) {
     bool exact = false;
+    bool levels = true;
     std::string values;
     if (settings != nullptr) {
         RAWFRAME_TRY_ASSIGN(const Record kRecord, Record::of(*settings, kSettingsFields, "$.settings"));
         RAWFRAME_TRY_ASSIGN(exact, kRecord.truth("exact", false));
+        RAWFRAME_TRY_ASSIGN(levels, kRecord.truth("levels", true));
         RAWFRAME_TRY_ASSIGN(const Value* kListed, kRecord.optional("values", Value::Kind::Array));
         if (kListed != nullptr) {
             RAWFRAME_TRY_ASSIGN(const std::string kNames, namesOf(*kListed));
             values = std::string{kValues} + kNames;
         }
     }
-    return std::string{"exact="} + (exact ? "1" : "0") + values;
+    return std::string{"exact="} + (exact ? "1" : "0") + (levels ? "" : std::string{kWithoutLevels}) + values;
 }
 
 /// The mesh, and each material its primitives draw with and each image
@@ -100,20 +105,22 @@ result::Result<Artifact> cookMesh(std::span<const std::byte> source, std::string
             values.emplace_back(kName.begin(), kName.end());
         }
     }
-    RAWFRAME_TRY_ASSIGN(const mesh_import::Imported kImported,
-                        mesh_import::importGltf(source, kRead, kIdentify, {}, values));
-    RAWFRAME_TRY_ASSIGN(std::vector<std::byte> bytes, mesh::encode(kImported.mesh));
+    RAWFRAME_TRY_ASSIGN(mesh_import::Imported imported, mesh_import::importGltf(source, kRead, kIdentify, {}, values));
+    if (!settings.contains(kWithoutLevels)) {
+        mesh_import::addLevels(imported.mesh);
+    }
+    RAWFRAME_TRY_ASSIGN(std::vector<std::byte> bytes, mesh::encode(imported.mesh));
     Artifact made{.type = content::ResourceTypeId{mesh::kMeshType},
                   .representation = *content::RepresentationId::parse(mesh::kMeshRepresentation),
                   .bytes = std::move(bytes)};
-    for (const mesh_import::ImportedMaterial& kMaterial : kImported.materials) {
+    for (const mesh_import::ImportedMaterial& kMaterial : imported.materials) {
         made.subassets.push_back(
             Subasset{.key = kMaterial.key,
                      .type = content::ResourceTypeId{material::kMaterialType},
                      .representation = *content::RepresentationId::parse(material::kMaterialRepresentation),
                      .bytes = material::encode(kMaterial.made)});
     }
-    for (const mesh_import::ImportedTexture& kTexture : kImported.textures) {
+    for (const mesh_import::ImportedTexture& kTexture : imported.textures) {
         RAWFRAME_TRY_ASSIGN(const texture_import::Image kImage, texture_import::decodeImage(kTexture.image));
         RAWFRAME_TRY_ASSIGN(
             const texture::Texture kCooked,
@@ -128,16 +135,17 @@ result::Result<Artifact> cookMesh(std::span<const std::byte> source, std::string
     }
     std::ranges::sort(made.subassets, {}, &Subasset::key);
     // Each material a variant, the same at every quality.
-    if (!kImported.materials.empty()) {
-        made.report = {{"variants", static_cast<std::int64_t>(kImported.materials.size())}};
+    if (!imported.materials.empty()) {
+        made.report = {{"variants", static_cast<std::int64_t>(imported.materials.size())}};
     }
     return made;
 }
 
 } // namespace
 
-constexpr std::array<SettingField, 1> kFields = {
-    SettingField{.name = "exact", .kind = SettingField::Kind::Truth, .fallback = "false"}};
+constexpr std::array<SettingField, 2> kFields = {
+    SettingField{.name = "exact", .kind = SettingField::Kind::Truth, .fallback = "false"},
+    SettingField{.name = "levels", .kind = SettingField::Kind::Truth, .fallback = "true"}};
 
 Importer meshImporter() noexcept {
     return Importer{.identity = "rawframe.mesh", .fields = kFields, .normalize = &normalize, .cook = &cookMesh};

@@ -20,6 +20,7 @@
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/particles/particles.h"
 #include "rawframe/physics3d/components.h"
+#include "rawframe/render_scene/camera.h"
 #include "rawframe/render_scene/components.h"
 #include "rawframe/render_scene/draw.h"
 #include "rawframe/render_scene/wind.h"
@@ -29,9 +30,7 @@
 #include "rawframe/terrain/ground.h"
 #include "rawframe/texture/texture.h"
 #include "rawframe/view/gizmo.h"
-#include "rawframe/view/headset.h"
 #include "rawframe/view/preview.h"
-#include "rawframe/view/view.h"
 #include "rawframe/world/world.h"
 #include "rawframe/world_animation/animation.h"
 #include "rawframe/world_kest/game_files.h"
@@ -221,95 +220,6 @@ struct ModelInstance {
     std::uint32_t palette = 0;
     std::uint32_t joints = 0;
 };
-
-/// The view as the queue stage takes it: the eye's place, its direction
-/// and lens, and the view's aspect.
-struct SceneCamera {
-    std::array<double, 3> eye{0, 0, 0};
-    /// Between a headset's eyes, where this is one of them: what a limit
-    /// gives by distance goes by it, so both are given alike.
-    std::optional<std::array<double, 3>> head;
-    /// Radians about +Y (nought looks along -Z), and above the ground.
-    float yaw = 0;
-    float pitch = 0;
-    float fovY = 1;
-    float near = 0.1F;
-    /// EV100.
-    float exposure = 15;
-    float aspect = 16.0F / 9.0F;
-    /// The exposure metered from what the view sees, starting from
-    /// `exposure`, if the camera asks; and the seconds since the
-    /// frame before, on the Host's timeline.
-    std::optional<AutoExposure> metering;
-    /// The camera's grading, if it asks.
-    std::optional<Grading> grading;
-    /// The camera's ambient occlusion, if it asks.
-    std::optional<AmbientOcclusion> occlusion;
-    /// The camera's bloom, if it asks.
-    std::optional<Bloom> bloom;
-    /// The camera's screen-space reflections, if it asks.
-    std::optional<ScreenSpaceReflections> reflections;
-    /// The camera's motion blur, if it asks.
-    std::optional<MotionBlur> motionBlur;
-    /// The camera's depth of field, if it asks.
-    std::optional<DepthOfField> depthOfField;
-    /// The camera's contact shadows, if it asks.
-    std::optional<ContactShadows> contactShadows;
-    /// The camera's tonemapper, as its component numbers it: another
-    /// number is AgX.
-    std::uint32_t tonemapper = 0;
-    /// The camera's post processes, in the game's order.
-    std::vector<PostProcess> postProcesses;
-    float elapsed = 0;
-    /// The eye's own turn in the World's axes, a unit quaternion (x, y, z,
-    /// w), rolled as a head is: a headset's eye, for which `yaw` and
-    /// `pitch` say nothing; none for the eye `yaw` and `pitch` aim.
-    std::optional<std::array<float, 4>> orientation;
-    /// How an editor's preview draws the scene.
-    view::ViewMode mode = view::ViewMode::Lit;
-};
-
-/// A camera's view (World axes to the eye's, about the eye) and its
-/// projection (reversed-Z, the far plane at infinity), column-major, from
-/// its aim, lens, and aspect: what the scene draws by, and what picking
-/// agrees with.
-struct CameraMatrices {
-    Matrix view{};
-    Matrix projection{};
-};
-[[nodiscard]] CameraMatrices matricesOf(const SceneCamera& camera) noexcept;
-
-/// Where a headset's hands are in the World this frame, the left
-/// then the right; none for one not located.
-using HandsInWorld = std::array<std::optional<std::array<double, 3>>, 2>;
-
-/// A headset's eye's view of a player's camera: the camera the eye
-/// sees through, the size its picture is drawn at, and where that picture
-/// lies over the eye's image (left, top, width, height in the image's
-/// pixels).
-struct EyeView {
-    SceneCamera camera;
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    std::array<float, 4> viewport{};
-};
-
-/// `eye`'s view of `player`'s camera: the camera the play space's origin
-/// and heading (its yaw; its pitch is the head's, never the camera's), the
-/// eye placed and turned in it by the headset, seen through a frustum as
-/// wide each way as the eye's widest angle, at a size whose part over the
-/// image has the image's pixels (at most 4096 a side); none for an eye
-/// whose angles see nothing or whose image has no size.
-[[nodiscard]] std::optional<EyeView> eyeViewOf(const SceneCamera& player, const view::HeadsetEye& eye);
-
-/// A camera's view geometry for picking: its eye, aim,
-/// and lens; the view's size is the caller's.
-[[nodiscard]] view::Perspective perspectiveOf(const SceneCamera& camera) noexcept;
-
-/// Where a camera puts the eye in the World: its offsets from `pose`, or
-/// from the origin when it is fixed; none when it follows and its
-/// entity has no pose.
-[[nodiscard]] std::optional<std::array<double, 3>> eyeOf(const Camera& camera, const physics3d::Pose3D* pose) noexcept;
 
 /// The light a frame is drawn in, linear Rec. 709 in physical
 /// units: the sun's illuminance in lux and the direction toward

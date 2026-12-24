@@ -278,6 +278,7 @@ public:
                 return;
             }
             camera_.aspect = static_cast<float>(width_) / static_cast<float>(height_);
+            camera_.lines = static_cast<float>(height_);
             if (splits_ > 0) {
                 presentSplits(frame.now);
             } else if (regions_.empty() && preview_ != nullptr && preview_->placed().has_value()) {
@@ -291,6 +292,7 @@ public:
                 regionFrames_[0] = within(view::Region{});
                 camera_.aspect =
                     static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
+                camera_.lines = static_cast<float>(regionFrames_[0].height);
             } else {
                 // A split ended: its regions show nothing, as a game's own
                 // regions are placed again.
@@ -907,10 +909,12 @@ private:
             regionFrames_[at] = within(view::previewRegion(kCount, at));
         }
         camera_.aspect = static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
+        camera_.lines = static_cast<float>(regionFrames_[0].height);
         for (std::size_t at = 0; at < splits_; ++at) {
             RegionFrame& region = regionFrames_[at + 1];
             SceneCamera& camera = splitCameras_[at];
             camera.aspect = static_cast<float>(region.width) / static_cast<float>(region.height);
+            camera.lines = static_cast<float>(region.height);
             camera.elapsed = presented_.has_value() ? static_cast<float>((now - *presented_).nanoseconds) / 1e9F : 0.0F;
             const SceneFrame& kFrame = splitScenes_[at]->queue(camera);
             pictures_.askAll(kFrame);
@@ -933,6 +937,7 @@ private:
         }
         if (regionFrames_[0].width != 0 && regionFrames_[0].height != 0) {
             camera_.aspect = static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
+            camera_.lines = static_cast<float>(regionFrames_[0].height);
         }
         for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
             LocalPlayer& each = localPlayers_[at];
@@ -942,6 +947,7 @@ private:
                 continue;
             }
             each.camera.aspect = static_cast<float>(region.width) / static_cast<float>(region.height);
+            each.camera.lines = static_cast<float>(region.height);
             each.camera.elapsed =
                 each.presented.has_value() ? static_cast<float>((now - *each.presented).nanoseconds) / 1e9F : 0.0F;
             each.presented = now;
