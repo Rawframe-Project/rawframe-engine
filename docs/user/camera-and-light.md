@@ -93,7 +93,7 @@ A game declares at most one of each. Without a `Sun` and a `Sky` it is a clear n
 | `Wind` | `velocityX`, `velocityZ`, `gust`, `gustSize` | What bends plants and carries smoke. |
 | `WindSource` | `radius`, `length`, `reach`, `along`, `outward`, `around`, `carry`, `settle`, `spread`, `rough` | Air moved at a place, over the wind: a fan, a blast, an eddy, or the wake of what goes by. Any number of entities may have one; put it on a coach or a runner, give it a `carry`, and the plants beside it bow as it passes and settle behind it. Particles feel the World's wind alone. |
 
-Rooms have light of their own from a `ReflectionProbe`, a box with a picture of what is seen from its middle, and a `LightVolume`, by which a room is bright at its window and dim at its back. Lamps are `PointLight` and `SpotLight`, in lumens.
+Rooms have light of their own from a `ReflectionProbe`, a box with a picture of what is seen from its middle, and a `LightVolume`, by which a room is bright at its window and dim at its back. Lamps are `PointLight` and `SpotLight`, in lumens. A lamp's `radius` is how large what burns is, in meters: 0.1 for a table lamp's shade. The farther a thing stands from the surface it shades, the softer its shadow's edge, and what is smooth mirrors the lamp as large as it is seen from there. With 0 it is a point: hard shadows, and a dot for a mirror image.
 
 ## What casts a shadow
 

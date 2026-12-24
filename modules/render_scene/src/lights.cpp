@@ -146,7 +146,9 @@ void clusterLights(SceneFrame& frame,
         SceneLight made{.position = kPlace,
                         .range = kRange,
                         .intensity = {kColor[0] * kCandela, kColor[1] * kCandela, kColor[2] * kCandela},
-                        .spot = instance->spot};
+                        .spot = instance->spot,
+                        // Within its reach, or it would hold what it lights.
+                        .radius = std::isfinite(kLight.radius) ? std::clamp(kLight.radius, 0.0F, kRange / 2) : 0.0F};
         if (instance->spot) {
             const bool kTurned = std::ranges::any_of(instance->rotation, [](float value) {
                 return value != 0;

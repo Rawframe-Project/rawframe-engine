@@ -2,7 +2,7 @@
 // draws a shadow's edge through more shades than the hardware's blend of
 // four, the shadow as dark within and the floor as lit without; and the
 // top class draws it as sharp as the soft class near its caster
-// and wider away from it.
+// and wider away from it, as a lamp with a size does.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -64,6 +64,30 @@ SceneFrame wall(render_scene::ShadowFilter filter) {
     for (std::size_t at = 0; at < made.shadows.count; ++at) {
         made.shadows.cascades[at].firstCaster = 0;
         made.shadows.cascades[at].casterCount = 2;
+    }
+    return made;
+}
+
+/// The same wall and rod by night, under a lamp `radius` wide three meters
+/// over the rod and before its tip.
+SceneFrame wallByALamp(float radius) {
+    SceneFrame made = wall(render_scene::ShadowFilter::Soft);
+    made.exposure = 0;
+    made.shadows.count = 0;
+    made.lights.sun = {0, 0, 0};
+    made.lights.sky = {0.5F, 0.5F, 0.5F};
+    made.lights3d = {
+        {.position = {0, 3, -3.5F}, .range = 40, .intensity = {3000, 3000, 3000}, .radius = radius, .shadowSlots = 6}};
+    made.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, 1, 0, 0}, .indices = {0}};
+    made.lightShadows.side = 2048;
+    made.lightShadows.casters = made.draws;
+    for (std::uint32_t face = 0; face < 6; ++face) {
+        render_scene::ShadowSlot slot = render_scene::shadowSlotOf(made.lights3d[0], face);
+        slot.x = (face % 4) * 512;
+        slot.y = (face / 4) * 512;
+        slot.side = 512;
+        slot.casterCount = 2;
+        made.lightShadows.slots.push_back(slot);
     }
     return made;
 }
@@ -132,17 +156,21 @@ RAWFRAME_TEST(TheTopFilterHardensShadowsAtContact) {
         return render_scene::engineMesh(id);
     };
     // Across the rod's shadow, near where it meets the wall and a few
-    // meters down: how dark it is and how many pixels it shades, by filter.
-    std::array<std::array<std::size_t, 2>, 2> shaded{};
-    std::array<std::array<int, 2>, 2> darkest{};
-    for (const render_scene::ShadowFilter kFilter :
-         {render_scene::ShadowFilter::Soft, render_scene::ShadowFilter::ContactHardening}) {
-        const auto kPixels = drawn(**framer, **made, wall(kFilter), kMeshes);
+    // meters down: how dark it is and how many pixels it shades, by filter;
+    // then under a lamp, by a point's and by one 60 cm wide.
+    std::array<std::array<std::size_t, 2>, 4> shaded{};
+    std::array<std::array<int, 2>, 4> darkest{};
+    const std::array<SceneFrame, 4> kFrames = {wall(render_scene::ShadowFilter::Soft),
+                                               wall(render_scene::ShadowFilter::ContactHardening),
+                                               wallByALamp(0),
+                                               wallByALamp(0.3F)};
+    constexpr std::array<const char*, 4> kNames = {"soft", "hardening", "a point", "a lamp"};
+    for (std::size_t each = 0; each < kFrames.size(); ++each) {
+        const auto kPixels = drawn(**framer, **made, kFrames.at(each), kMeshes);
         RAWFRAME_EXPECT(kPixels.has_value());
         if (!kPixels.has_value()) {
             return;
         }
-        const std::size_t kClass = kFilter == render_scene::ShadowFilter::Soft ? 0 : 1;
         for (const std::uint32_t kRow : {34U, 48U}) {
             std::vector<int> row;
             for (std::uint32_t x = 8; x < 40; ++x) {
@@ -150,20 +178,22 @@ RAWFRAME_TEST(TheTopFilterHardensShadowsAtContact) {
             }
             const auto [kDarkest, kLitmost] = std::ranges::minmax(row);
             const std::size_t kFar = kRow == 48 ? 1 : 0;
-            darkest[kClass][kFar] = kDarkest;
-            shaded[kClass][kFar] = static_cast<std::size_t>(std::ranges::count_if(row, [&](int red) {
+            darkest.at(each)[kFar] = kDarkest;
+            shaded.at(each)[kFar] = static_cast<std::size_t>(std::ranges::count_if(row, [&](int red) {
                 return red < kLitmost - 8;
             }));
             std::printf("%s %s: shadow %d, lit %d, %zu shaded\n",
-                        kClass == 0 ? "soft" : "hardening",
+                        kNames.at(each),
                         kFar == 0 ? "near" : "far",
                         kDarkest,
                         kLitmost,
-                        shaded[kClass][kFar]);
+                        shaded.at(each)[kFar]);
         }
     }
     // Near the wall, as dark and narrow as the soft class draws it; away,
     // wider and lighter, the penumbra wider than the rod.
     RAWFRAME_EXPECT(std::abs(darkest[1][0] - darkest[0][0]) < 10 && shaded[1][0] <= shaded[0][0] + 1);
     RAWFRAME_EXPECT(shaded[1][1] > shaded[0][1] + 1 && darkest[1][1] > darkest[0][1] + 30);
+    RAWFRAME_EXPECT(std::abs(darkest[3][0] - darkest[2][0]) < 10 && shaded[3][0] <= shaded[2][0] + 1);
+    RAWFRAME_EXPECT(shaded[3][1] >= shaded[2][1] && darkest[3][1] > darkest[2][1] + 30);
 }

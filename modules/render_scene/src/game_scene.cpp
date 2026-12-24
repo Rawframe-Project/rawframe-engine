@@ -392,7 +392,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                           {{"lumens", offsetof(PointLight, lumens)},
                            {"range", offsetof(PointLight, range)},
                            {"color", offsetof(PointLight, color)},
-                           {"shadows", offsetof(PointLight, shadows)}}));
+                           {"shadows", offsetof(PointLight, shadows)},
+                           {"radius", offsetof(PointLight, radius)}}));
     RAWFRAME_TRY(kLaidOut(!loaded.spots.empty(),
                           "rawframe.model.SpotLight",
                           sizeof(SpotLight),
@@ -401,7 +402,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"inner", offsetof(SpotLight, inner)},
                            {"outer", offsetof(SpotLight, outer)},
                            {"color", offsetof(SpotLight, color)},
-                           {"shadows", offsetof(SpotLight, shadows)}}));
+                           {"shadows", offsetof(SpotLight, shadows)},
+                           {"radius", offsetof(SpotLight, radius)}}));
     RAWFRAME_TRY(kLaidOut(loaded.mirror.has_value(),
                           "rawframe.model.Mirror",
                           sizeof(Mirror),

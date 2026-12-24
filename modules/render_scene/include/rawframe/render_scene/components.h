@@ -344,6 +344,8 @@ struct PointLight {
     std::uint32_t color = 0xFFFFFFFF;
     /// Whether it casts shadows, within the view's budget.
     bool shadows = false;
+    /// How large what burns is, a ball's, in meters.
+    float radius = 0;
 };
 
 /// `rawframe.model.SpotLight` as C++ reads it.
@@ -354,6 +356,7 @@ struct SpotLight {
     float outer = 0;
     std::uint32_t color = 0xFFFFFFFF;
     bool shadows = false;
+    float radius = 0;
 };
 
 } // namespace rawframe::render_scene

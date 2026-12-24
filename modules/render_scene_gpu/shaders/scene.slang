@@ -759,6 +759,74 @@ float lightShadow(ShadowSlot slot, float3 placed, float3 normal)
     return lit;
 }
 
+// How much of a lamp `radius` wide reaches `placed` through its square: the
+// casters between them, found in the square as wide as they could hide any of
+// the lamp, stand at some mean distance from it, and the shadow's edge is as
+// wide as the lamp seen past them is. Sixteen of the hardware's blends of four
+// over that. Each tap is held against the depth the surface's own plane has
+// there, not that of its middle: over a wide edge the surface would else find
+// itself. Both spirals are turned by the pixel, and by the frame where a blend
+// over time takes them together: the edges are wide enough to show the grain.
+float lampShadow(ShadowSlot slot, float3 placed, float3 normal, float radius, float2 pixel)
+{
+    const float near = slot.rect.w;
+    const float away = max(dot(placed - slot.position.xyz, slot.forward.xyz), near);
+    const float3 from = placed + normal * (slot.position.w * away * 1.5) - slot.position.xyz;
+    const float ahead = dot(from, slot.forward.xyz);
+    if (ahead <= near)
+    {
+        return 1.0;
+    }
+    const float wide = slot.right.w;
+    const float2 seen = float2(dot(from, slot.right.xyz), dot(from, slot.up.xyz)) / ahead;
+    // The way the surface's depth goes over the square: a ray to it at `across`
+    // meets its plane so far ahead.
+    const float plane = dot(normal, from);
+    const float3 slope = float3(dot(normal, slot.right.xyz), dot(normal, slot.up.xyz), dot(normal, slot.forward.xyz));
+    const float turn =
+        6.2831853 * frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))) + frame.occlusion.y);
+    // A texel's width a meter ahead, and the widest the taps go: a sixteenth
+    // of the square, so that they stay few beside what they cover.
+    const float texel = slot.position.w;
+    const float most = 0.125 * wide;
+    const float2 bound = float2(wide - 0.75 * texel);
+    const float2 size = sizeOf(lightShadowMap);
+    float between = 0.0;
+    float casters = 0.0;
+    for (int tap = 0; tap < 16; ++tap)
+    {
+        const float2 across = clamp(seen + spiral(tap, turn) * most, -bound, bound);
+        const float met = plane / dot(slope, float3(across, 1.0));
+        const float here = met > near && met < 4.0 * ahead ? met : ahead;
+        const float2 there = slot.rect.xy + float2(across.x / wide * 0.5 + 0.5, 0.5 - across.y / wide * 0.5) * slot.rect.z;
+        const float held = lightShadowMap.Load(int3(int2(there * size), 0));
+        const float caster = near / max(held, 1e-6);
+        // It hides some of the lamp from here only where the lamp seen past it
+        // is as wide as the tap is aside.
+        if (caster < here && length(across - seen) <= radius * (ahead - caster) / (ahead * caster) + texel)
+        {
+            between += caster;
+            casters += 1.0;
+        }
+    }
+    if (casters == 0.0)
+    {
+        return 1.0;
+    }
+    const float caster = between / casters;
+    const float edge = clamp(radius * (ahead - caster) / (ahead * caster), texel, most);
+    float lit = 0.0;
+    for (int tap = 0; tap < 16; ++tap)
+    {
+        const float2 across = clamp(seen + spiral(tap, turn) * edge, -bound, bound);
+        const float met = plane / dot(slope, float3(across, 1.0));
+        const float here = met > near && met < 4.0 * ahead ? met : ahead;
+        const float2 there = slot.rect.xy + float2(across.x / wide * 0.5 + 0.5, 0.5 - across.y / wide * 0.5) * slot.rect.z;
+        lit += lightShadowMap.SampleCmpLevelZero(shadowSampler, there, near / here);
+    }
+    return lit / 16.0;
+}
+
 // The cluster `placed` falls in, by where the view puts it and how far
 // ahead it is: its first index, its lights, its decals, and its
 // probes.
@@ -787,7 +855,7 @@ float3 litSide(Surface surface, float3 normal, float3 toward)
 // The illuminance the point and spot lights of the cluster `range` give
 // `placed`: each light's inverse square windowed to nought at its range, a
 // spot's also faded across its cone's edge.
-float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, float3 toEye)
+float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, float3 toEye, float2 pixel)
 {
     float3 sum = float3(0.0);
     for (uint at = range.x; at < range.x + range.y; ++at)
@@ -823,11 +891,15 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
                             : axes.y >= axes.z                   ? (toLight.y <= 0.0 ? 2u : 3u)
                                                                  : (toLight.z <= 0.0 ? 4u : 5u);
                 }
-                falloff *= lightShadow(slots[slot], placed, litSide(surface, normal, toward));
+                const float3 facing = litSide(surface, normal, toward);
+                falloff *= light.shadow.z > 0.0 ? lampShadow(slots[slot], placed, facing, light.shadow.z, pixel)
+                                                : lightShadow(slots[slot], placed, facing);
             }
+            const float3 mirrored = light.shadow.z > 0.0
+                                        ? reflectedLamp(surface, normal, toEye, toLight, light.shadow.z)
+                                        : reflected(surface, normal, toEye, toward);
             sum += light.intensity.rgb * falloff *
-                   (reflected(surface, normal, toEye, toward) + passed(surface, normal, toEye, toward) +
-                    scattered(surface, normal, toEye, toward));
+                   (mirrored + passed(surface, normal, toEye, toward) + scattered(surface, normal, toEye, toward));
         }
     }
     return sum;
@@ -1477,7 +1549,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     float3 direct = sun * contact *
                         (reflected(surface, normal, toEye, frame.toSun.xyz) +
                          passed(surface, normal, toEye, frame.toSun.xyz)) +
-                    punctual(range, corner.placed, normal, surface, toEye);
+                    punctual(range, corner.placed, normal, surface, toEye, pixel);
     // The contact shadows march from the side the eye sees, where a wall lit
     // from behind stands between the two.
     if (surface.scatters)
