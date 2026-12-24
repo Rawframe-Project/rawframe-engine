@@ -347,6 +347,8 @@ RAWFRAME_TEST(ACookedGameIsRefusedInAnyOtherForm) {
         "{\"animators\":[],\"files\":[],\"fonts\":[],\"formatVersion\":8,\"kind\":\"game.description\",\"materials\":[{"
         "\"material\":\"00000000000000000000000000000000\",\"path\":\"a\"}],\"meshes\":[],\"programs\":[],"
         "\"scenes\":[],\"text\":\"\",\"texts\":[],\"textures\":[]}",
+        // A game without visual effects has no part for them.
+        "{\"animators\":[],\"files\":[]" + kTail.substr(0, kTail.size() - 1) + ",\"vfx\":[]}",
     };
     for (const std::string& bad : kBad) {
         RAWFRAME_EXPECT(refused(readCookedGame(bad)));
