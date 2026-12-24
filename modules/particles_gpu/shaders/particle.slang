@@ -588,18 +588,24 @@ float thickAt(float3 placed, float channel)
 // and the same lean that never does (Geomerics, "Reconstructing Diffuse Lighting
 // from Spherical Harmonic Data"): light from one point gives four times its mean
 // toward it, as a face's cosine does, and none away from it.
+//
+// With `h` half the lean over the mean and `x` how far a place faces the light,
+// nought to one, the curve is (1 - h) / (1 + h) + 4 h x^(1 + 2 h) of the mean.
+// Its power is read off x, x^2 and x^3, where h is 0, 1/2 and 1: this runs at
+// each pixel of each layer of smoke, and a power costs what all the rest does.
+// It is within 0.03 of the mean of the true one, and still never below nought.
 float3 facing(float4 around[4], float3 way, float open, float shut)
 {
-    const float3 mean = max(around[0].rgb, float3(0.0)) * open;
+    const float3 mean = max(around[0].rgb, float3(1e-9)) * open;
     const float3 toward = around[1].rgb * way.x + around[2].rgb * way.y + around[3].rgb * way.z;
-    const float3 lean = sqrt(around[1].rgb * around[1].rgb + around[2].rgb * around[2].rgb +
-                             around[3].rgb * around[3].rgb) *
-                        length(way);
-    const float3 share = min(0.5 * lean / max(mean, float3(1e-9)), float3(1.0));
-    const float3 faced = clamp(0.5 + 0.5 * toward / max(lean, float3(1e-9)), 1e-6, 1.0);
-    const float3 sharp = 1.0 + 2.0 * share;
-    const float3 level = (1.0 - share) / (1.0 + share);
-    const float3 straight = mean * (level + (1.0 - level) * (sharp + 1.0) * pow(faced, sharp));
+    const float3 square = (around[1].rgb * around[1].rgb + around[2].rgb * around[2].rgb +
+                           around[3].rgb * around[3].rgb) *
+                          dot(way, way);
+    const float3 over = rsqrt(max(square, float3(1e-18)));
+    const float3 h = min(0.5 * square * over / max(mean, float3(1e-9)), float3(1.0));
+    const float3 x = clamp(0.5 + 0.5 * toward * over, 0.0, 1.0);
+    const float3 power = x * ((1.0 - h) * (1.0 - 2.0 * h) + x * (4.0 * h * (1.0 - h) + x * h * (2.0 * h - 1.0)));
+    const float3 straight = mean * max((1.0 - h) / (1.0 + h) + 4.0 * h * power, float3(0.0));
     return straight + around[0].rgb * (kFromAll * shut);
 }
 
@@ -643,16 +649,27 @@ float3 lightOn(Corner corner, float3 bent, float thick, bool surface, float beyo
     const float open = corner.lit.y * (1.0 - through);
     const float3 way = normal * (open * (1.0 - 2.0 * beyond)) - toEye * through;
     const float shut = 1.0 - through - open;
-    float3 around = facing(view.light.around, way, open + through, shut) * (1.0 - corner.rooms.y - corner.rooms.w);
+    // The light of the open and of the rooms it is in, as one.
+    float4 around[4];
+    for (int term = 0; term < 4; ++term)
+    {
+        around[term] = view.light.around[term] * (1.0 - corner.rooms.y - corner.rooms.w);
+    }
     if (corner.rooms.y > 0.0)
     {
-        around += facing(view.light.rooms[uint(corner.rooms.x)].around, way, open + through, shut) * corner.rooms.y;
+        for (int term = 0; term < 4; ++term)
+        {
+            around[term] += view.light.rooms[uint(corner.rooms.x)].around[term] * corner.rooms.y;
+        }
     }
     if (corner.rooms.w > 0.0)
     {
-        around += facing(view.light.rooms[uint(corner.rooms.z)].around, way, open + through, shut) * corner.rooms.w;
+        for (int term = 0; term < 4; ++term)
+        {
+            around[term] += view.light.rooms[uint(corner.rooms.z)].around[term] * corner.rooms.w;
+        }
     }
-    return sun + around;
+    return sun + facing(around, way, open + through, shut);
 }
 
 // How much of a noise is left where a pixel is `wide` of its texels and its
