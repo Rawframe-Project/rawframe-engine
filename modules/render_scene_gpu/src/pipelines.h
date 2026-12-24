@@ -6,6 +6,7 @@
 #include "rawframe/result/result.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <initializer_list>
 #include <map>
@@ -52,6 +53,10 @@ constexpr mrhiFormat kLandHeightFormat = mrhi_formatR32Float;
 constexpr mrhiFormat kLandFormat = mrhi_formatRg32Float;
 /// The frame's picture, as `render` declares it.
 constexpr mrhiFormat kPictureFormat = mrhi_formatRgba8UnormSrgb;
+
+/// What a frame spends on asking for programs it sees for the first time: half
+/// of one at 60 a second, so that what a player sees goes on moving.
+inline constexpr std::chrono::milliseconds kLongestAsking{8};
 
 /// A pipeline asked of the device, graphics or compute, and whether it is
 /// made.
@@ -362,8 +367,10 @@ struct Pipelines {
     /// and plants are drawn with, whether any is in view yet or not: plain and,
     /// where the frame wants them, under decals and multisampled (`sampled`);
     /// those asked before polled. A program refused is refused for good, and is
-    /// no frame's failure.
-    void wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled);
+    /// no frame's failure. Of the programs not seen before one has its shaders
+    /// made, and more until `kLongestAsking` has passed: whether none is left for
+    /// the next frame.
+    bool wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled);
 
     /// The pipeline `program` draws `shade` with, made; none before, and
     /// for a program refused.

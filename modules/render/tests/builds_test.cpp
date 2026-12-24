@@ -33,7 +33,7 @@ void waitFor(const std::atomic<bool>& what) {
 
 RAWFRAME_TEST(PipelinesThatShareAShaderWaitForItsFirst) {
     Workers workers;
-    render::Builds builds{workers.executor, kOwner, 3};
+    render::Builds builds{workers.executor, kOwner, 1};
     std::atomic<bool> release = false;
     std::atomic<bool> firstEnded = false;
     std::atomic<bool> secondWaited = false;
@@ -51,6 +51,8 @@ RAWFRAME_TEST(PipelinesThatShareAShaderWaitForItsFirst) {
     builds.add(2, [&] {
         otherRan = true;
     });
+    RAWFRAME_EXPECT(!otherRan);
+    builds.allow(3);
     waitFor(otherRan);
     release = true;
     waitFor(secondRan);

@@ -226,6 +226,10 @@ struct DeviceTextures::Store {
     std::uint64_t wantedIn = 0;
     std::vector<const TextureGiven*> given;
     std::uint64_t settledIn = 0;
+    /// Those of the frame settled last that got none of its uploads and are not
+    /// on the device: each is made when it gets some, and keeps its place among
+    /// those drawn from meanwhile.
+    std::vector<std::uint64_t> waiting;
     std::map<std::uint64_t, Held> held;
     /// The new revisions larger than a frame's share, each beside the one
     /// held, which is drawn until this one is whole and takes its place.
@@ -280,13 +284,24 @@ struct DeviceTextures::Store {
         bytes -= bytesOf(*texture.source);
     }
 
-    /// Whether `texture` has a place among those the open frame draws from,
-    /// which it takes if there is one.
-    bool places(Held& texture, bool always) noexcept {
+    /// Keeps a place in the open frame for `id`, which waits for a later one.
+    void waits(std::uint64_t id) {
+        waiting.push_back(id);
+        openPlaces();
+        ++placed;
+    }
+
+    void openPlaces() noexcept {
         if (placedIn != frame.now()) {
             placedIn = frame.now();
             placed = 0;
         }
+    }
+
+    /// Whether `texture` has a place among those the open frame draws from,
+    /// which it takes if there is one.
+    bool places(Held& texture, bool always) noexcept {
+        openPlaces();
         if (texture.placed == frame.now()) {
             return true;
         }
@@ -533,6 +548,7 @@ void DeviceTextures::settle(UploadShare& share) {
         return kFound != store.held.end() && kFound->second.there(kNow);
     });
     store.wanted.clear();
+    store.waiting.clear();
     // Who is drawn from, and what of that is new; then room for all of it at
     // once.
     std::vector<std::pair<std::uint64_t, std::shared_ptr<const texture::Texture>>> lacking;
@@ -567,7 +583,14 @@ void DeviceTextures::settle(UploadShare& share) {
     });
     for (const auto& [id, image] : lacking) {
         auto found = store.held.find(id);
+        std::vector<Piece> pieces = image != nullptr
+                                        ? piecesOf(*image, 0, share.left())
+                                        : piecesOf(*found->second.source, found->second.written, share.left());
         if (image != nullptr) {
+            if (pieces.empty()) {
+                store.waits(id);
+                continue;
+            }
             std::optional<Held> made = places() > 0 ? store.made(image) : std::nullopt;
             if (!made.has_value()) {
                 continue;
@@ -576,12 +599,11 @@ void DeviceTextures::settle(UploadShare& share) {
             found->second.used = kNow;
             static_cast<void>(store.places(found->second, false));
         }
-        Held& held = found->second;
-        held.granted = kNow;
-        held.pieces = piecesOf(*held.source, held.written, share.left());
-        for (const Piece& kPiece : held.pieces) {
+        found->second.granted = kNow;
+        for (const Piece& kPiece : pieces) {
             share.take(kPiece.staged);
         }
+        found->second.pieces = std::move(pieces);
     }
 }
 
@@ -709,6 +731,14 @@ bool chosenOf(DeviceTextures::State& state,
         store.drop(id);
         ++state.statistics.texturesReplaced;
         found = store.held.end();
+    }
+    // One that gets none of this frame's uploads is made when it does: the
+    // memory for all that a view lacks would hold a frame up.
+    if (found == store.held.end() && placed == 0 && !always &&
+        ((store.settledIn == state.frame && std::ranges::contains(store.waiting, id)) ||
+         piecesOf(*image, 0, state.share->left()).empty())) {
+        state.defer();
+        return false;
     }
     if (found == store.held.end()) {
         store.letGoUntil(kAnyMay, [&] {

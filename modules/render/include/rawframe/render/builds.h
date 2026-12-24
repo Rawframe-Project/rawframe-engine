@@ -32,6 +32,9 @@ public:
     void add(std::uint64_t shader, std::function<void()> build);
     /// Begins what an executor without room refused before.
     void pump() noexcept;
+    /// From now on `atOnce` at a time, no more than the executor admitted for.
+    /// What runs already ends as it would have.
+    void allow(std::size_t atOnce) noexcept;
 
 private:
     struct Build {
