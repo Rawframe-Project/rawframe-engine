@@ -512,7 +512,7 @@ struct SceneRenderer::State {
     /// A frame that cannot draw yet, its pipelines still being compiled, takes
     /// up what the first that can will draw with: its share of the meshes and
     /// the textures, and one material's program.
-    static void lap(const char* what, bool begins = false) {
+    static void lap(const char* what, bool begins = false, unsigned long long count = 0) {
         static std::FILE* const kInto =
             std::getenv("RF_TAKE") != nullptr ? std::fopen(std::getenv("RF_TAKE"), "w") : nullptr;
         static auto last = std::chrono::steady_clock::now();
@@ -522,6 +522,9 @@ struct SceneRenderer::State {
                          begins ? "\n%s" : " %s %.1f",
                          what,
                          std::chrono::duration<double, std::milli>(kNow - last).count());
+            if (count != 0) {
+                std::fprintf(kInto, " (%llu)", count);
+            }
             std::fflush(kInto);
         }
         last = std::chrono::steady_clock::now();
@@ -533,7 +536,7 @@ struct SceneRenderer::State {
         lap("programs");
         render::UploadShare& share = shareOf(open);
         static_cast<void>(meshesOf(meshes, share));
-        lap("meshes");
+        lap("meshes", false, statistics.meshesUploaded);
         texturesOf(*frame, share);
         lap("textures");
         std::vector<mrhiAccess> writes;
@@ -609,7 +612,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(stood->hold(*frame, share));
         lap("rooms");
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(meshes, share);
-        lap("meshes");
+        lap("meshes", false, statistics.meshesUploaded);
         texturesOf(*frame, share);
         lap("textures");
         now.take(*frame, kUsable, open.width, open.height, statistics.modelsLeftOut);
