@@ -44,6 +44,8 @@ struct Scene::State {
     std::optional<world::ColumnQuery> skyChange;
     std::optional<world::ColumnQuery> sunDisc;
     std::optional<world::ColumnQuery> sunShadows;
+    std::optional<world::ColumnQuery> stars;
+    std::optional<world::ColumnQuery> clouds;
     std::optional<world::ColumnQuery> fog;
     std::optional<world::ColumnQuery> wind;
     /// The mirrors' query, and what the frame extracted.
@@ -85,6 +87,10 @@ struct Scene::State {
     std::vector<particles::BeamInstance> beams;
     std::vector<particles::VfxInstance> effects;
     particles::Particles particles;
+    /// What the first of a headset's eyes played for them all, from between
+    /// them, and where that is.
+    particles::Frame played;
+    std::array<double, 3> playedFrom{};
     /// The lines shown, and the gizmo with its part lit.
     std::vector<SceneLine> lines;
     std::optional<view::GizmoMark> gizmo;
@@ -103,8 +109,9 @@ struct Scene::State {
     std::uint64_t heldMet = 0;
     std::uint64_t heldSeen = 0;
     physics3d::Pose3D heldFrom;
-    /// The game's placements, and its tracking.
+    /// The game's placements, how its models cast, and its tracking.
     std::vector<schema::ComponentRuntimeId> placements;
+    std::vector<schema::ComponentRuntimeId> castings;
     std::vector<schema::ComponentRuntimeId> tracking;
     std::map<std::uint64_t, Bounded> meshes;
     /// The grounds' textures, each by its place from the first identity.
@@ -131,6 +138,10 @@ struct Scene::State {
     std::optional<SkyChange> skyChangeNow;
     std::optional<SunDisc> sunDiscNow;
     std::optional<SunShadows> sunShadowsNow;
+    std::optional<Stars> starsNow;
+    std::optional<Clouds> cloudsNow;
+    /// How far the clouds were carried, in meters (`Scene::carryClouds`).
+    std::array<double, 2> cloudsDrift{};
     std::optional<Fog> fogNow;
     std::optional<Wind> windNow;
     /// Whether the sky is drawn graded.
@@ -217,7 +228,9 @@ struct Scene::State {
     /// of the World, not the eye, so it does not shimmer as the eye moves.
     /// Its depth reaches the shadows' distance toward the sun, for casters
     /// between the sun and the view.
-    const SceneFrame& queue(const SceneCamera& camera);
+    const SceneFrame& queue(const SceneCamera& camera, const HeadsEyes& eyes = {});
+    /// The frame's particles, as `Scene::queueEye` has them.
+    void playParticles(const SceneCamera& camera, const HeadsEyes& eyes);
 
     /// Names `mesh` drawn with `material` for the frame, `size` large.
     void name(std::uint64_t mesh, std::uint32_t material, float size, NamedFor why);

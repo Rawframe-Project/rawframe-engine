@@ -24,6 +24,21 @@ struct Model {
     float lift = 0;
 };
 
+/// `rawframe.model.Casting` as C++ reads it: how an entity's models cast
+/// shadows, one of `Casts`.
+struct Casting {
+    std::uint32_t kind = 0;
+};
+
+enum class Casts : std::uint8_t {
+    /// As models do that say nothing of it.
+    Seen,
+    /// Drawn, and in no shadow.
+    Nothing,
+    /// In the shadows, and drawn nowhere.
+    Unseen
+};
+
 /// `rawframe.model.Placed` as C++ reads it: where an entity's
 /// models are drawn in place of its pose, while placed.
 struct Placed {
@@ -211,6 +226,26 @@ struct SunDisc {
     float luminance = 0;
     float halo = 0;
     float spread = 0;
+};
+
+/// `rawframe.model.Stars` as C++ reads it.
+struct Stars {
+    float luminance = 0;
+    float twinkle = 0;
+    std::uint32_t count = 0;
+};
+
+/// `rawframe.model.Clouds` as C++ reads it.
+struct Clouds {
+    float cover = 0;
+    float streaks = 0;
+    float size = 0;
+    float height = 0;
+    float windX = 0;
+    float windZ = 0;
+    float bearing = 0;
+    float sunlight = 0;
+    std::uint32_t color = 0xFFFFFFFF;
 };
 
 /// `rawframe.model.Fog` as C++ reads it.

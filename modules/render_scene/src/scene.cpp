@@ -9,6 +9,7 @@
 #include "lines.h"
 #include "mirror.h"
 #include "probes.h"
+#include "rawframe/base/steps.h"
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
@@ -161,7 +162,7 @@ void Scene::State::lights() {
     }
 }
 
-const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
+const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes& eyes) {
     frame.eye = camera.eye;
     frame.air = airOf(fogNow, camera.eye[1]);
     // The frame queued last is the one before this, unless it was not drawn:
@@ -182,6 +183,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     latest.seconds = running;
     frame.wind = {blowing, before.wind.value_or(blowing)};
     latest.wind = blowing;
+    frame.stars = starsOf(starsNow);
+    frame.clouds = cloudsOf(cloudsNow, camera.eye, cloudsDrift);
     frame.draws.clear();
     frame.named.clear();
     frame.palette.clear();
@@ -204,6 +207,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.standsOverLimit = 0;
     frame.hidden = 0;
     frame.malformed = 0;
+    frame.unknownCasting.reset();
     frame.unknownMeshes = 0;
     frame.unknownMaterials = 0;
     frame.overLimit = 0;
@@ -288,6 +292,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     auto lastMaterial = materials.end();
     for (const ModelInstance* instance : order) {
         const Model& kModel = instance->model;
+        // A view to come wants what casts into it, though it is not in it.
+        const float kCastsFrom = kShadows && instance->casts != Casts::Nothing ? kAsked.distance : 0;
         // A mirror shows what is before it, not itself.
         if (behind.has_value() && (behind->surface == instance->entity ||
                                    (behind->withoutLayer != 0 && behind->withoutLayer == instance->layer))) {
@@ -297,12 +303,19 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             ++frame.malformed;
             continue;
         }
+        if (!instance->casts.has_value()) {
+            ++frame.malformed;
+            if (!frame.unknownCasting.has_value()) {
+                frame.unknownCasting.emplace(instance->entity, kModel.mesh);
+            }
+            continue;
+        }
         if (kModel.mesh == 0 || (kModel.color & 0xFFU) == 0 || kModel.scaleX == 0 || kModel.scaleY == 0 ||
             kModel.scaleZ == 0) {
             ++frame.hidden;
             // It may be shown the next moment: named after all that is drawn.
             if (const auto kHidden = meshes.find(kModel.mesh); kHidden != meshes.end()) {
-                nameHidden(kHidden->second, *instance, camera.eye, kAspect, kNear, kShadows ? kAsked.distance : 0);
+                nameHidden(kHidden->second, *instance, camera.eye, kAspect, kNear, kCastsFrom);
             }
             continue;
         }
@@ -326,7 +339,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         const std::array<Vector, 3> kTurn = turnOf(kTurned ? instance->rotation : std::array<float, 4>{0, 0, 0, 1});
         const Vector kScale = {kModel.scaleX, kModel.scaleY, kModel.scaleZ};
         const Bounded& kBounds = kMesh->second;
-        if (kBounds.ground.has_value()) {
+        // Nothing grows on a ground that is drawn nowhere.
+        if (kBounds.ground.has_value() && instance->casts != Casts::Unseen) {
             // Turned by nothing, or by the unit quaternion either way.
             const bool kLevel =
                 !kTurned || (instance->rotation[0] == 0 && instance->rotation[1] == 0 && instance->rotation[2] == 0);
@@ -418,7 +432,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                 into.push_back(draw);
             }
         };
-        bool hidden = false;
+        bool hidden = instance->casts == Casts::Unseen;
         // Draws `runs` of what lies within a sphere: into the shadows
         // whether seen or not, or `casts` in their place where given, and
         // among what is seen where it is in view.
@@ -440,6 +454,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             // A model near enough casts into the shadows, seen or not: a
             // caster behind the eye still shades what is before it.
             const float kAway = std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2]));
+            if (instance->casts == Casts::Nothing) {
+                casters = {};
+            }
             for (const SceneDraw& kRun : casters) {
                 if (kLightShadows) {
                     candidates.push_back({.draw = kRun, .center = center, .radius = radius});
@@ -463,7 +480,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                 outside = outside || (kPlane[0] * kSeen[0]) + (kPlane[1] * kSeen[1]) + (kPlane[2] * kSeen[2]) > radius;
             }
             const std::pair<NamedFor, float> kWanted =
-                outside ? wantedAt(center, radius, camera.eye, kAspect, kNear, kShadows ? kAsked.distance : 0)
+                outside ? wantedAt(center, radius, camera.eye, kAspect, kNear, kCastsFrom)
                         : std::pair{NamedFor::View, sizeAt(kAway, radius, kNear)};
             for (const SceneDraw& kRun : std::span{seen}.subspan(kFirst)) {
                 name(kRun.mesh, kRun.material, kWanted.second, kWanted.first);
@@ -518,7 +535,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             frame.chunksCulled += kIn ? 0 : 1;
         }
         if (seen.empty()) {
-            ++frame.culled;
+            ++(instance->casts == Casts::Unseen ? frame.hidden : frame.culled);
             continue;
         }
         // Past the limit, this model and every one after it are left
@@ -605,43 +622,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                   named);
     packClusters(frame, named, settings.limits);
     shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits);
-    // The particles, on a clock the Host's timeline moves.
-    const std::array<Vector, 3> kAxes = {kRight, kUp, kForward};
-    const ViewShape kView{.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear};
-    particles.update(frame.particles,
-                     emitters,
-                     trails,
-                     beams,
-                     effects,
-                     {.eye = camera.eye,
-                      .head = camera.head,
-                      .sees =
-                          [&kAxes, &kView](const Vector& center, float radius) {
-                              return !outsideView(kAxes, kView, center, radius);
-                          },
-                      .forward = kForward,
-                      .wind =
-                          [this](const std::array<double, 3>& place) {
-                              const std::array<float, 2> kWind = windAt(blowing, place[0], place[2]);
-                              return Vector{kWind[0], 0, kWind[1]};
-                          },
-                      .sun = frame.lights.toSun,
-                      // Light falls on what a game's material does not say
-                      // is unlit; one with no material is its color. A masked
-                      // one is there or it is not, as a leaf and a stone are.
-                      .lit =
-                          [this](std::uint32_t material) {
-                              if (material == 0 || material >= frame.materials.size() ||
-                                  (static_cast<std::uint32_t>(frame.materials[material][kFlagsAt]) & kUnlitFlag) != 0) {
-                                  return particles::Falls::Nothing;
-                              }
-                              return frame.materials[material][kCutoffAt] > 0 ? particles::Falls::Surface
-                                                                              : particles::Falls::Haze;
-                          }},
-                     materials,
-                     settings.limits.particles,
-                     particles::secondsOn(flownTo, running, camera.elapsed));
-    flownTo = running;
+    playParticles(camera, eyes);
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
     // The gizmo over the picture, at its size on the screen.
@@ -651,6 +632,87 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     }
     frame.ground = ground && kSees;
     return frame;
+}
+
+void Scene::State::playParticles(const SceneCamera& camera, const HeadsEyes& eyes) {
+    const auto kFrom = [this, &camera](const State& by) {
+        frame.particles = by.played;
+        std::array<double, 3> offset{};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            offset.at(axis) = camera.eye.at(axis) - by.playedFrom.at(axis);
+        }
+        particles::moveEye(frame.particles, offset);
+    };
+    if (eyes.first != nullptr) {
+        kFrom(*eyes.first->state_);
+        return;
+    }
+    // Each eye that looks: from where it is played, its axes and its shape.
+    struct Eye {
+        Vector at{};
+        std::array<Vector, 3> axes{};
+        ViewShape shape;
+    };
+    const std::array<double, 3> kHead = eyes.cameras.empty() ? camera.eye : camera.head.value_or(camera.eye);
+    std::vector<Eye> seeing;
+    Vector forward{};
+    for (const SceneCamera& kEye : eyes.cameras.empty() ? std::span{&camera, 1} : eyes.cameras) {
+        const bool kSees = seesOf(kEye);
+        Eye& made = seeing.emplace_back(Eye{.axes = kSees ? axesOf(kEye) : axesOf(0, 0),
+                                            .shape = {.sees = kSees,
+                                                      .half = kSees ? kEye.fovY / 2 : 0.5F,
+                                                      .aspect = kSees ? kEye.aspect : 1.0F,
+                                                      .near = kSees ? kEye.near : 0.1F}});
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            made.at.at(axis) = static_cast<float>(kEye.eye.at(axis) - kHead.at(axis));
+            forward.at(axis) += made.axes[2].at(axis);
+        }
+    }
+    const float kLong = std::hypot(forward[0], forward[1], forward[2]);
+    for (float& each : forward) {
+        each /= kLong > 0 ? kLong : 1;
+    }
+    // On a clock the Host's timeline moves.
+    particles.update(
+        eyes.cameras.empty() ? frame.particles : played,
+        emitters,
+        trails,
+        beams,
+        effects,
+        {.eye = kHead,
+         .sees =
+             [&seeing](const Vector& center, float radius) {
+                 return std::ranges::any_of(seeing, [&](const Eye& eye) {
+                     const Vector kFromIt = {center[0] - eye.at[0], center[1] - eye.at[1], center[2] - eye.at[2]};
+                     return !outsideView(eye.axes, eye.shape, kFromIt, radius);
+                 });
+             },
+         .forward = eyes.cameras.empty() ? seeing.front().axes[2] : forward,
+         .wind =
+             [this](const std::array<double, 3>& place) {
+                 const std::array<float, 2> kWind = windAt(blowing, place[0], place[2]);
+                 return Vector{kWind[0], 0, kWind[1]};
+             },
+         .sun = frame.lights.toSun,
+         // Light falls on what a game's material does not say
+         // is unlit; one with no material is its color. A masked
+         // one is there or it is not, as a leaf and a stone are.
+         .lit =
+             [this](std::uint32_t material) {
+                 if (material == 0 || material >= frame.materials.size() ||
+                     (static_cast<std::uint32_t>(frame.materials[material][kFlagsAt]) & kUnlitFlag) != 0) {
+                     return particles::Falls::Nothing;
+                 }
+                 return frame.materials[material][kCutoffAt] > 0 ? particles::Falls::Surface : particles::Falls::Haze;
+             }},
+        materials,
+        settings.limits.particles,
+        static_cast<float>(base::secondsOn(flownTo, running, camera.elapsed)));
+    flownTo = running;
+    playedFrom = kHead;
+    if (!eyes.cameras.empty()) {
+        kFrom(*this);
+    }
 }
 
 std::pair<NamedFor, float> Scene::State::wantedAt(const Vector& center,
@@ -891,24 +953,23 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(Model)));
         state->models.push_back(std::move(query));
     }
-    for (const schema::ComponentTypeId kId : settings.placements) {
-        RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kComponent, registry.find(kId));
-        if (registry.descriptor(kComponent).size != sizeof(Placed)) {
-            return refuse(result::ErrorClass::InvalidArgument,
-                          RenderSceneError::BadComponents,
-                          "a rawframe.model component is not that module's size");
+    const auto kFound = [&registry](const std::vector<schema::ComponentTypeId>& ids,
+                                    std::size_t size,
+                                    std::vector<schema::ComponentRuntimeId>& into) -> result::Status {
+        for (const schema::ComponentTypeId kId : ids) {
+            RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kComponent, registry.find(kId));
+            if (registry.descriptor(kComponent).size != size) {
+                return refuse(result::ErrorClass::InvalidArgument,
+                              RenderSceneError::BadComponents,
+                              "a rawframe.model component is not that module's size");
+            }
+            into.push_back(kComponent);
         }
-        state->placements.push_back(kComponent);
-    }
-    for (const schema::ComponentTypeId kId : settings.tracking) {
-        RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kComponent, registry.find(kId));
-        if (registry.descriptor(kComponent).size != sizeof(Tracked)) {
-            return refuse(result::ErrorClass::InvalidArgument,
-                          RenderSceneError::BadComponents,
-                          "a rawframe.model component is not that module's size");
-        }
-        state->tracking.push_back(kComponent);
-    }
+        return {};
+    };
+    RAWFRAME_TRY(kFound(settings.placements, sizeof(Placed), state->placements));
+    RAWFRAME_TRY(kFound(settings.castings, sizeof(Casting), state->castings));
+    RAWFRAME_TRY(kFound(settings.tracking, sizeof(Tracked), state->tracking));
     if (settings.sun.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->sun, kQueryOf(*settings.sun, sizeof(Sun)));
     }
@@ -926,6 +987,12 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     }
     if (settings.sunShadows.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->sunShadows, kQueryOf(*settings.sunShadows, sizeof(SunShadows)));
+    }
+    if (settings.stars.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->stars, kQueryOf(*settings.stars, sizeof(Stars)));
+    }
+    if (settings.clouds.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->clouds, kQueryOf(*settings.clouds, sizeof(Clouds)));
     }
     if (settings.fog.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->fog, kQueryOf(*settings.fog, sizeof(Fog)));
@@ -1057,12 +1124,26 @@ void Scene::blow(const SceneWind& wind) noexcept {
     state_->blowing = wind;
 }
 
+const std::optional<Clouds>& Scene::extractedClouds() const noexcept {
+    return state_->cloudsNow;
+}
+
+void Scene::carryClouds(const std::array<double, 2>& drift) noexcept {
+    state_->cloudsDrift = drift;
+}
+
 void Scene::undrawn() noexcept {
     state_->undrawn = true;
 }
 
 const SceneFrame& Scene::queue(const SceneCamera& camera) {
     const SceneFrame& kFrame = state_->queue(camera);
+    state_->reflect(camera);
+    return kFrame;
+}
+
+const SceneFrame& Scene::queueEye(const SceneCamera& camera, const HeadsEyes& eyes) {
+    const SceneFrame& kFrame = state_->queue(camera, eyes);
     state_->reflect(camera);
     return kFrame;
 }

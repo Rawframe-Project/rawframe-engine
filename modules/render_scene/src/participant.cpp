@@ -6,6 +6,7 @@
 #include "pictures.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/game_content/game_content.h"
+#include "rawframe/graph/graph.h"
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
@@ -43,6 +44,7 @@ constexpr diagnostics::EventIdentity kMaterialUnread{"scene", "material_unread"}
 constexpr diagnostics::EventIdentity kMaterialsReloaded{"scene", "materials_reloaded"};
 constexpr diagnostics::EventIdentity kRenderScaleChanged{"scene", "render_scale_changed"};
 constexpr diagnostics::EventIdentity kEyesSummary{"scene", "scene_eyes_summary"};
+constexpr diagnostics::EventIdentity kCastingUnknown{"scene", "scene_casting_unknown"};
 constexpr diagnostics::EventIdentity kCoverUnknown{"scene", "scene_cover_unknown"};
 constexpr diagnostics::EventIdentity kStandUnknown{"scene", "scene_stand_unknown"};
 constexpr diagnostics::EventIdentity kVolumeUnknown{"scene", "scene_light_volume_unknown"};
@@ -188,6 +190,7 @@ public:
         RAWFRAME_TRY(pictures_.read(context, *files, kConfigured.textureBudgetBytes, materials, postProcesses));
         settings_ = SceneSettings{.models = std::move(game->models),
                                   .placements = std::move(game->placements),
+                                  .castings = std::move(game->castings),
                                   .tracking = std::move(game->tracking),
                                   .sun = game->sun,
                                   .sky = game->sky,
@@ -195,6 +198,8 @@ public:
                                   .skyChange = game->skyChange,
                                   .sunDisc = game->sunDisc,
                                   .sunShadows = game->sunShadows,
+                                  .stars = game->stars,
+                                  .clouds = game->clouds,
                                   .fog = game->fog,
                                   .wind = game->wind,
                                   .mirror = game->mirror,
@@ -323,6 +328,14 @@ public:
             malformed_ += kFrame.malformed;
             unknownMeshes_ += kFrame.unknownMeshes;
             unknownMaterials_ += kFrame.unknownMaterials;
+            if (kFrame.unknownCasting.has_value() && !castingUnknown_) {
+                castingUnknown_ = true;
+                emitter_.log(diagnostics::Severity::Warning,
+                             kCastingUnknown,
+                             "an entity's models cast shadows of a kind there is not, and are not drawn",
+                             {diagnostics::field("entity", std::uint64_t{kFrame.unknownCasting->first.slot}),
+                              diagnostics::field("mesh", graph::nodeIdText(kFrame.unknownCasting->second))});
+            }
             if (kFrame.unknownVolumes != 0 && !volumeUnknown_) {
                 volumeUnknown_ = true;
                 emitter_.log(diagnostics::Severity::Warning,
@@ -619,6 +632,8 @@ private:
         // views.
         wind_ = carried_.at(scene_->extractedWind(), shown_, preview_ != nullptr && preview_->edited());
         scene_->blow(wind_);
+        cloudsWent_ = carriedClouds_.at(scene_->extractedClouds(), shown_, preview_ != nullptr && preview_->edited());
+        scene_->carryClouds(cloudsWent_);
         extracted_ = true;
         extractSplits(*kView.world, kSeen);
         extractEyes(*kView.world, hands);
@@ -704,7 +719,7 @@ private:
             scene_->show(lines_);
         }
         textureViews_.extract(
-            *kView.world, settings_, shown_, stands_, wind_, posesOf(*kView.world), cameras_, emitter_);
+            *kView.world, settings_, shown_, stands_, wind_, cloudsWent_, posesOf(*kView.world), cameras_, emitter_);
         extractPlayers();
     }
 
@@ -731,10 +746,7 @@ private:
         eyesSeen_ = eyes_ != nullptr ? eyes_->eyes().size() : 0;
         for (std::size_t at = 0; at < eyesSeen_; ++at) {
             if (at == eyeScenes_.size()) {
-                // The eyes share what one view spends on its effects' shade.
-                SceneSettings settings = settings_;
-                settings.limits.particles.maximumCoverCells /= eyesSeen_;
-                auto made = Scene::create(world.registry(), settings);
+                auto made = Scene::create(world.registry(), settings_);
                 if (!made.has_value()) {
                     eyesSeen_ = at;
                     return;
@@ -747,6 +759,7 @@ private:
             }
             eyeScenes_[at]->shownAt(shown_, stands_);
             eyeScenes_[at]->blow(wind_);
+            eyeScenes_[at]->carryClouds(cloudsWent_);
             eyeScenes_[at]->extract(world, posesOf(world), &hands);
         }
     }
@@ -764,20 +777,25 @@ private:
                 head.at(axis) += kPlace.at(axis) / static_cast<double>(eyesSeen_);
             }
         }
+        std::vector<SceneCamera> cameras;
         for (const view::HeadsetEye& kEye : eyes_->eyes()) {
-            std::optional<EyeView> view = eyeViewOf(camera_, kEye);
-            if (!view.has_value()) {
+            const std::optional<EyeView> kView = eyeViewOf(camera_, kEye);
+            if (!kView.has_value()) {
                 eyeFrames_.clear();
                 return;
             }
-            view->camera.head = head;
-            const SceneFrame& kFrame = eyeScenes_[eyeFrames_.size()]->queue(view->camera);
+            cameras.push_back(kView->camera);
+            cameras.back().head = head;
+            eyeFrames_.push_back(EyeFrame{.width = kView->width, .height = kView->height, .viewport = kView->viewport});
+        }
+        for (std::size_t at = 0; at < cameras.size(); ++at) {
+            const SceneFrame& kFrame = eyeScenes_[at]->queueEye(
+                cameras[at], {.cameras = cameras, .first = at > 0 ? eyeScenes_.front().get() : nullptr});
             pictures_.askAll(kFrame);
-            eyeFrames_.push_back(
-                EyeFrame{.width = view->width, .height = view->height, .viewport = view->viewport, .frame = &kFrame});
+            eyeFrames_[at].frame = &kFrame;
             ++eyeFramesQueued_;
-            eyeWidth_ = view->width;
-            eyeHeight_ = view->height;
+            eyeWidth_ = eyeFrames_[at].width;
+            eyeHeight_ = eyeFrames_[at].height;
         }
     }
 
@@ -799,6 +817,7 @@ private:
             }
             each.scene->shownAt(kView.seconds.value_or(0), !kView.seconds.has_value());
             each.scene->blow(wind_);
+            each.scene->carryClouds(cloudsWent_);
             each.scene->extract(*kView.world, posesOf(*kView.world));
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
                 static_cast<void>(cameras_.read(*kView.world, kView.owned, each.camera));
@@ -832,6 +851,7 @@ private:
             }
             splitScenes_[at]->shownAt(shown_, stands_);
             splitScenes_[at]->blow(wind_);
+            splitScenes_[at]->carryClouds(cloudsWent_);
             splitScenes_[at]->hideLayers(preview_->hidden());
             splitScenes_[at]->hold(preview_->held());
             splitScenes_[at]->extract(world, posesOf(world));
@@ -1061,6 +1081,9 @@ private:
     /// The wind this client draws in, and how it came to it.
     CarriedWind carried_;
     SceneWind wind_;
+    /// How far its clouds were carried, in meters.
+    CarriedClouds carriedClouds_;
+    std::array<double, 2> cloudsWent_{};
     /// The lines the player's view shows.
     std::vector<SceneLine> lines_;
     /// The splines' paths' lines, the preview's paths last seen, and how
@@ -1123,6 +1146,7 @@ private:
     /// enough.
     bool coverUnknown_ = false;
     bool standUnknown_ = false;
+    bool castingUnknown_ = false;
     bool volumeUnknown_ = false;
     bool volumeUncooked_ = false;
     /// The particles' frames, summed.

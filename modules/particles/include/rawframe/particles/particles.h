@@ -328,6 +328,11 @@ struct Frame {
     friend bool operator==(const Frame&, const Frame&) = default;
 };
 
+/// `frame`, written for one eye, as an eye `offset` meters from that one draws
+/// it: every place from there. Which particles there are, their order and
+/// their light stay, so it is for a headset's eyes, some centimeters apart.
+void moveEye(Frame& frame, const std::array<double, 3>& offset) noexcept;
+
 /// What a view's frames drew and left out of the triad, summed for its
 /// host's summary: emitters and ribbons drawn, and what `Frame`
 /// counts left out and held.
@@ -354,15 +359,6 @@ private:
     bool uncoveredTold_ = false;
 };
 
-/// The seconds a view's particles go on for in a frame: as far as the
-/// presented World's time went, from `before` to `shown`, so what flies keeps
-/// with what moves where the World is late; nought for the first, where it
-/// went back, and where `elapsed` is, as in a view shown again. Where the
-/// World has no time that runs, as an edited one, `shown` is none and it is
-/// the Host's `elapsed`.
-[[nodiscard]] float
-secondsOn(const std::optional<double>& before, const std::optional<double>& shown, float elapsed) noexcept;
-
 /// What light falls on, of what is drawn with a material: nothing; a haze,
 /// whose particles make one body of all an effect has of them and are lit by
 /// where each stands in it; or a surface, a leaf's or a stone's, each lit as
@@ -379,9 +375,6 @@ enum class Falls : std::uint8_t {
 /// where no particle is behind another.
 struct Viewer {
     std::array<double, 3> eye{};
-    /// Where it is measured from how far the effects are, where that is not
-    /// the eye: between a headset's two, so both are given alike.
-    std::optional<std::array<double, 3>> head;
     std::function<bool(const Vector& center, float radius)> sees;
     std::optional<Vector> forward;
     /// The wind at a place in the World, meters a second along its axes, for

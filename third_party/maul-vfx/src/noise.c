@@ -246,7 +246,7 @@ void mvfxCurlNoise(const mvfxNoise* noise, uint32_t seed, const double place[3],
     double moved[3];
     for (int32_t k = 0; k < 3; ++k)
     {
-        moved[k] = place[k] + (double)noise->scroll[k] * time;
+        moved[k] = place[k] - (double)noise->scroll[k] * time;
     }
     double frequency = (double)noise->frequency;
     float weight = 1.0f;

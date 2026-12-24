@@ -49,6 +49,7 @@ public:
                  double shown,
                  bool stands,
                  const SceneWind& wind,
+                 const std::array<double, 2>& clouds,
                  const world_animation::AnimationQueries* poses,
                  const GameCameras& cameras,
                  diagnostics::Emitter& emitter);

@@ -83,6 +83,8 @@ A game declares at most one of each. Without a `Sun` and a `Sky` it is a clear n
 |---|---|---|
 | `Sun` | `directionX`, `directionY`, `directionZ`, `illuminance`, `color`, `angle` | The way its light travels and how much, in lux: about 100,000 at noon. `model.kelvin` gives a color by its temperature. `angle` is how wide its disc is, in radians, 0.0093 for the real one; a wider one has softer shadows. |
 | `SunDisc` | `luminance`, `halo`, `spread` | The sun as the sky shows it, a disc and a glow round it. A few hundred times the sky's luminance is white in a picture. |
+| `Stars` | `luminance`, `twinkle`, `count` | Points of light behind the clouds, `count` over the whole sky: about 9,000 as the eye sees them. `luminance` is the brightest one's in cd/m². A bright sky hides them, so they may stay on by day. A million is the most. |
+| `Clouds` | `cover`, `streaks`, `size`, `height`, `windX`, `windZ`, `bearing`, `sunlight`, `color` | Two flat layers over the sky, lit by the sun and the sky: heaps over a `cover` of it, each `size` meters across and `height` meters up, and thin `streaks` four times as high, drawn out along `bearing`, in radians from the World's X toward its Z. Set that once: another one lays the streaks anew. They drift with their own wind, the same for every player while it stays. `sunlight` is one by day and more when the sun has set down here and still shines up there; at nought the sun does not light them. A `size` of nought is no clouds. A `Mirror` shows clouds and stars; they light nothing, cast no shadow and are in no `ReflectionProbe`. |
 | `SunShadows` | `distance`, `first` | How far the sun's shadows reach, and how far the first and sharpest of their maps does: a few meters for a room, ten or twenty for open land. |
 | `Sky` | `luminance`, `color`, `ground`, `environment` | The light from all around in cd/m², about 5,000 on a clear day; and a picture of the sky, which is seen, lights and is reflected. |
 | `SkyLight` | `share`, `luminance`, `above`, `below` | How much of the sky's light the surfaces take, apart from how the sky looks, and a light from above and below that no picture holds. |
@@ -91,3 +93,18 @@ A game declares at most one of each. Without a `Sun` and a `Sky` it is a clear n
 | `Wind` | `velocityX`, `velocityZ`, `gust`, `gustSize` | What bends plants and carries smoke. |
 
 Rooms have light of their own from a `ReflectionProbe`, a box with a picture of what is seen from its middle, and a `LightVolume`, by which a room is bright at its window and dim at its back. Lamps are `PointLight` and `SpotLight`, in lumens.
+
+## What casts a shadow
+
+Every model that is drawn casts shadows, of the sun and of each lamp whose `shadows` is on. A `Casting` on its entity says otherwise, for all of that entity's models:
+
+| `kind` | Drawn | Casts |
+|---|---|---|
+| `model.CASTS` | yes | yes, as without a `Casting` |
+| `model.CASTS_NOTHING` | yes | no |
+| `model.CASTS_UNSEEN` | no | yes |
+
+- **A lamp in its shade:** a silk shade lets light through, and to a shadow it is a wall. With `model.CASTS_NOTHING` on the shade alone, the lamp's shadows can be on, and the table under it holds the light back while the silk does not.
+- **A stand-in:** a finely modelled chair that casts nothing, and a few plain boxes at its place that cast unseen. The shadow is plainer and costs less.
+- A system may change the `kind` at any time, as for a car's own body that casts nothing while the eye sits inside.
+- The view's `ContactShadows` go by what is drawn, so a model that casts nothing still has those.

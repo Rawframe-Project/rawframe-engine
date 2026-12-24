@@ -43,7 +43,10 @@ struct Water : Rig {
     Water() {
         scene = *Scene::create(*schema,
                                {.models = {kModelId},
+                                .castings = {kCastingId},
                                 .sun = kSunId,
+                                .stars = kStarsId,
+                                .clouds = kCloudsId,
                                 .mirror = kMirrorId,
                                 .volumes = {kVolumeId},
                                 .volumeDocuments = {{.id = kRoom, .volume = room()}},
@@ -92,12 +95,22 @@ RAWFRAME_TEST(AMirrorShowsWhatTheEyeSeesInItWhereItSeesIt) {
         rig.world
             .insertErased(rig.spawn({.mesh = kRock}, physics3d::Pose3D{.y = 5}), *rig.schema->find(kVolumeId), &lit)
             .has_value());
+    const world::EntityHandle kSky = *rig.world.create();
+    Clouds heaps{.cover = 0.5F, .size = 100, .height = 1010};
+    Stars night{.luminance = 1, .count = 9000};
+    RAWFRAME_EXPECT(rig.world.insertErased(kSky, *rig.schema->find(kCloudsId), &heaps).has_value() &&
+                    rig.world.insertErased(kSky, *rig.schema->find(kStarsId), &night).has_value());
+    rig.scene->carryClouds({-250, 0});
     const SceneFrame& kFrame = rig.frame(across());
     RAWFRAME_EXPECT(kFrame.mirror.has_value() && kFrame.mirror->frame != nullptr);
     if (!kFrame.mirror.has_value()) {
         return;
     }
     const SceneFrame& kShown = *kFrame.mirror->frame;
+    // Its sky has the view's clouds and stars, from its own eye 16 m lower.
+    RAWFRAME_EXPECT(kShown.stars == kFrame.stars && kShown.stars.luminance == 1 &&
+                    kShown.clouds.place == kFrame.clouds.place && near(kFrame.clouds.above, 10) &&
+                    near(kShown.clouds.above, 10.16F));
     RAWFRAME_EXPECT(near(kFrame.mirror->offset, 8) && near(kFrame.mirror->resolution, 0.5F) &&
                     std::abs(kShown.eye[1] + 6) < 1e-5);
     // A room lit by place is so in the mirror, by the same places.
@@ -202,6 +215,13 @@ RAWFRAME_TEST(AViewsMirrorIsTheSurfaceThatFillsMostOfIt) {
     camera.eye = {-6, 15, 0};
     camera.fovY = 0.4F;
     RAWFRAME_EXPECT(!draws(*rig.frame(camera).mirror->frame, kPond));
+    // One that casts unseen is none: from above again, the pond is left.
+    camera.eye = {0, 15, 0};
+    camera.fovY = 1.5F;
+    Casting unseen{.kind = 2};
+    RAWFRAME_EXPECT(rig.world.insertErased(kLake, *rig.schema->find(kCastingId), &unseen).has_value());
+    const SceneFrame& kLeft = rig.frame(camera);
+    RAWFRAME_EXPECT(kLeft.mirror.has_value() && kLeft.mirrorsLeftOut == 0);
     // From below, or with nothing asked of it, a surface is no mirror.
     camera = {.eye = {0, -5, 0}, .pitch = 1.5F, .fovY = 1.5F, .aspect = 1};
     RAWFRAME_EXPECT(!rig.frame(camera).mirror.has_value());

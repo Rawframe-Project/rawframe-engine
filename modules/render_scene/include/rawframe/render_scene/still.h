@@ -13,8 +13,9 @@ namespace rawframe::render_scene {
 
 /// Whether `frame`'s picture moves with time alone, so it is never the one
 /// before: a model drawn with a program material (which may read the
-/// World's time), an emitter's particles, or a post process. Trails and
-/// beams are drawn from the frame's own points.
+/// World's time), one that only casts and whose program moves its vertices or
+/// cuts it, an emitter's particles, or a post process. Trails and beams are
+/// drawn from the frame's own points.
 [[nodiscard]] bool movesWithTime(const SceneFrame& frame) noexcept;
 
 /// A view's frames, each taken as it is drawn.

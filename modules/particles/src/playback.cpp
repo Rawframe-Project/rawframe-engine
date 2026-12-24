@@ -88,6 +88,30 @@ Particles::Playback::~Playback() {
     mvfxDestroyContext(context_);
 }
 
+void moveEye(Frame& frame, const std::array<double, 3>& offset) noexcept {
+    const auto kMove = [&offset](auto& place) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            place.at(axis) = static_cast<float>(double{place.at(axis)} - offset.at(axis));
+        }
+    };
+    for (ParticleRecord& record : frame.records) {
+        kMove(record.place);
+    }
+    for (RibbonPoint& point : frame.ribbonPoints) {
+        kMove(point.place);
+    }
+    for (BodyShadow& shadow : frame.shadows) {
+        kMove(shadow.corner);
+    }
+    for (EmitterDraw& emitter : frame.emitters) {
+        for (std::size_t axis = 0; emitter.wear.has_value() && axis < 3; ++axis) {
+            const double kCubes = double{emitter.wear->eye.at(axis)} + (offset.at(axis) / emitter.wear->across);
+            emitter.wear->eye.at(axis) =
+                static_cast<float>(kCubes - (std::floor(kCubes / kBillowsRepeat) * kBillowsRepeat));
+        }
+    }
+}
+
 WearDraw Particles::Playback::wearOf(const vfx::Wear& wear, const Player& player, const Viewer& viewer) const {
     const double kAcross = kBillowsAcross * wear.scale;
     WearDraw made{.wear = wear, .across = static_cast<float>(kAcross)};
@@ -269,8 +293,8 @@ std::vector<Particles::Playback::Kept> Particles::Playback::choose(
                   .rotation = kSound ? turnOf(kInstance) : kPlayer->rotation,
                   .player = kPlayer,
                   .document = kDocument};
-        const std::array<double, 3>& kHead = viewer.head ? *viewer.head : viewer.eye;
-        each.away = std::hypot(each.position[0] - kHead[0], each.position[1] - kHead[1], each.position[2] - kHead[2]);
+        each.away = std::hypot(
+            each.position[0] - viewer.eye[0], each.position[1] - viewer.eye[1], each.position[2] - viewer.eye[2]);
         each.distance = static_cast<float>(each.away);
         if (kPlayer != nullptr) {
             // One that played through does not again until it is told to.

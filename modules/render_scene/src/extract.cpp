@@ -187,6 +187,14 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                                              static_cast<float>(state.held->turn[3])};
                     }
                 }
+                for (const schema::ComponentRuntimeId kCasting : state.castings) {
+                    if (const auto* casting = static_cast<const Casting*>(world.getErased(instance.entity, kCasting))) {
+                        instance.casts = casting->kind <= static_cast<std::uint32_t>(Casts::Unseen)
+                                             ? std::optional{static_cast<Casts>(casting->kind)}
+                                             : std::nullopt;
+                        break;
+                    }
+                }
                 // Drawn where it is placed, if it is.
                 for (const schema::ComponentRuntimeId kPlacement : state.placements) {
                     if (const auto* placed = static_cast<const Placed*>(world.getErased(instance.entity, kPlacement));
@@ -241,6 +249,8 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
     kFirstOf(state.skyChange, state.skyChangeNow);
     kFirstOf(state.sunDisc, state.sunDiscNow);
     kFirstOf(state.sunShadows, state.sunShadowsNow);
+    kFirstOf(state.stars, state.starsNow);
+    kFirstOf(state.clouds, state.cloudsNow);
     kFirstOf(state.fog, state.fogNow);
     kFirstOf(state.wind, state.windNow);
     state.punctual.clear();

@@ -64,6 +64,9 @@ SceneWind named(const Wind& now) noexcept {
     return made;
 }
 
+/// A presented time may step back by this much as its clock is set right.
+constexpr double kWoundBack = 1;
+
 /// A way in meters within the wrap; none where it is no number.
 double wrapped(double way) noexcept {
     const double kMoved = std::fmod(way, static_cast<double>(kWindWrap));
@@ -106,8 +109,6 @@ SceneWind windAfter(const SceneWind& before, const Wind& now, double seconds) no
 }
 
 const SceneWind& CarriedWind::at(const std::optional<Wind>& named, double seconds, bool edited) noexcept {
-    // A presented time may step back a little as its clock is set right.
-    constexpr double kWoundBack = 1;
     const bool kAnew = edited || !at_.has_value() || seconds < *at_ - kWoundBack;
     if (kAnew && !named.has_value()) {
         wind_ = SceneWind{};
@@ -124,6 +125,24 @@ const SceneWind& CarriedWind::at(const std::optional<Wind>& named, double second
         at_ = std::max(*at_, seconds);
     }
     return wind_;
+}
+
+const std::array<double, 2>&
+CarriedClouds::at(const std::optional<Clouds>& named, double seconds, bool edited) noexcept {
+    if (!named.has_value()) {
+        drift_ = {};
+        at_.reset();
+        return drift_;
+    }
+    if (edited || !at_.has_value() || seconds < *at_ - kWoundBack) {
+        drift_ = {};
+        at_ = 0;
+    }
+    const double kPast = std::max(seconds - *at_, 0.0);
+    drift_[0] += finite(named->windX) * kPast;
+    drift_[1] += finite(named->windZ) * kPast;
+    at_ = std::max(*at_, seconds);
+    return drift_;
 }
 
 std::array<float, 2> windAt(const SceneWind& wind, double x, double z) noexcept {

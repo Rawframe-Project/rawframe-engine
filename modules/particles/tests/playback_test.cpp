@@ -16,6 +16,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -159,6 +160,80 @@ RAWFRAME_TEST(WhatAnEffectLeftInTheAirStaysThere) {
     // Its entity gone, it keeps nothing.
     rig.effects.clear();
     RAWFRAME_EXPECT(rig.update(0.125F).records.empty());
+}
+
+RAWFRAME_TEST(ARateBeatsAlongTheWayWhateverTheFrames) {
+    // Sixteen puffs in the first meter of each two, and none in the second.
+    vfx::Emitter engine = steam();
+    engine.rate = 0;
+    engine.ratePerMeter = 8;
+    engine.stretch = 2;
+    engine.rateOverStretch = {{.time = 0, .value = 0}, {.time = 0.25F, .value = 4}, {.time = 0.5F, .value = 0}};
+    engine.lifetime = {.minimum = 4, .maximum = 4, .parameter = std::nullopt};
+    engine.speed = {};
+    for (const int kFrames : {12, 60}) {
+        Rig rig{effectOf({engine})};
+        static_cast<void>(rig.place(-5));
+        for (int frame = 0; frame <= kFrames; ++frame) {
+            rig.effects[0].position[0] = 12.0 * frame / kFrames;
+            static_cast<void>(rig.update(1.0F / static_cast<float>(kFrames)));
+        }
+        std::array<int, 6> beats{};
+        for (const ParticleRecord& kRecord : rig.frame.records) {
+            const float kAt = kRecord.place[0];
+            ++beats.at(static_cast<std::size_t>(std::clamp(kAt / 2, 0.0F, 5.0F)));
+            RAWFRAME_EXPECT(std::fmod(kAt, 2.0F) < 1.01F);
+        }
+        RAWFRAME_EXPECT(beats == (std::array{16, 16, 16, 16, 16, 16}));
+    }
+    // And over a loop: all of its puffs in the first half.
+    vfx::Emitter pulse = steam();
+    pulse.duration = 1;
+    pulse.rateOverLoop = {{.time = 0, .value = 2}, {.time = 0.5F, .value = 0}};
+    Rig rig{effectOf({pulse})};
+    static_cast<void>(rig.place(-5));
+    static_cast<void>(rig.run(9, 0.0625F));
+    const std::size_t kHalf = rig.frame.records.size();
+    static_cast<void>(rig.run(6, 0.0625F));
+    RAWFRAME_EXPECT(kHalf >= 31 && kHalf <= 33 && rig.frame.records.size() == kHalf);
+}
+
+RAWFRAME_TEST(EddiesGoTheWayTheirDocumentSays) {
+    // Going east through eddies that stand, or standing in eddies that go
+    // west: the same to what goes along with the effect.
+    constexpr float kSpeed = 4;
+    // The mean of where the particles are, from the effect.
+    const auto kPlayed = [](float eddies, float effect) {
+        vfx::Emitter carried = steam();
+        carried.attached = true;
+        carried.forces = {{.kind = vfx::ForceKind::Turbulence,
+                           .world = true,
+                           .strength = 4,
+                           .vector = {eddies, 0, 0},
+                           .frequency = 0.2F}};
+        Rig rig{effectOf({carried})};
+        static_cast<void>(rig.place(-5));
+        for (int tick = 0; tick < 60; ++tick) {
+            rig.effects[0].position[0] = double{effect} * tick / 60;
+            static_cast<void>(rig.update(1.0F / 60));
+        }
+        Vector mean{static_cast<float>(-rig.effects[0].position[0]), 0, 0};
+        for (const ParticleRecord& kRecord : rig.frame.records) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                mean.at(axis) += kRecord.place.at(axis) / static_cast<float>(rig.frame.records.size());
+            }
+        }
+        return mean;
+    };
+    const Vector kGoing = kPlayed(0, kSpeed);
+    const auto kOff = [&kGoing](const Vector& mean) {
+        return std::hypot(mean[0] - kGoing[0], mean[1] - kGoing[1], mean[2] - kGoing[2]);
+    };
+    const float kWest = kOff(kPlayed(-kSpeed, 0));
+    const float kEast = kOff(kPlayed(kSpeed, 0));
+    std::printf("eddies going west %.4f m off, going east %.4f\n", kWest, kEast);
+    // A tick lies between the two, for the effect moves within one.
+    RAWFRAME_EXPECT(kWest < 0.1F && kEast > 0.5F);
 }
 
 RAWFRAME_TEST(AWarmEffectIsInFullFlowAtOnce) {
@@ -447,6 +522,17 @@ RAWFRAME_TEST(WhatIsReadAtItsLimitsPlays) {
         effectSaying("-100000", R"("capacity":4,"rate":1,"rateParameter":"p")", "3600", ""),
         effectSaying("10000", R"("capacity":4,"rate":10,"ratePerMeter":1,"rateParameter":"p")", "1", ""),
         effectSaying("2", R"("capacity":4,"ratePerMeter":10000)", "1", ""),
+        effectSaying("2",
+                     R"("capacity":4,"ratePerMeter":2,"stretch":0.01,"rateOverStretch":[{"time":0.5,"value":5000}])",
+                     "1",
+                     ""),
+        effectSaying(
+            "10000",
+            R"("capacity":4,"ratePerMeter":0.5,"stretch":100000,"rateOverStretch":[{"time":0},{"time":1,"value":2}],"rateParameter":"p")",
+            "1",
+            ""),
+        effectSaying(
+            "2", R"("capacity":4,"rate":2,"rateOverLoop":[{"time":0,"value":50000}],"duration":0.001)", "1", ""),
         effectSaying("2",
                      R"("capacity":4,"bursts":[{"time":3600,"minimum":0,"maximum":1000,"cycles":0,"interval":0.001}])",
                      "1",
@@ -819,6 +905,58 @@ RAWFRAME_TEST(ViewsOfAnEffectHaveItsNoiseAtOnePlace) {
     const WearDraw kBoth = both.frame.emitters.at(0).wear.value_or(WearDraw{});
     // Four meters a second on the mean, not the slow one's two.
     RAWFRAME_EXPECT(kOne == kBoth && kOne.eye[1] != 0);
+}
+
+RAWFRAME_TEST(AFrameMovedToAnotherEyeIsWhatThatEyeWouldPlay) {
+    // Worn smoke in the sun, so that it has a noise and casts a shadow, a
+    // trail beside it, and an eye apart along every axis; the noise's cube is
+    // crossed on the way.
+    vfx::Emitter worn = steam();
+    worn.material = 1;
+    worn.size = {.minimum = 0.5F, .maximum = 0.5F, .parameter = std::nullopt};
+    worn.wear = vfx::Wear{.scale = 0.01F};
+    const std::array<double, 3> kApart = {0.0325, -0.01, 0.005};
+    std::array<Frame, 2> seen;
+    for (const bool kThere : {false, true}) {
+        Rig rig{effectOf({worn})};
+        static_cast<void>(rig.place(-5));
+        rig.materials = {{1, 1}};
+        rig.viewer.sun = Vector{0, 1, 0};
+        rig.viewer.lit = [](std::uint32_t material) {
+            return material == 1 ? Falls::Haze : Falls::Nothing;
+        };
+        rig.viewer.eye = kThere ? kApart : std::array<double, 3>{};
+        const std::array<BeamInstance, 1> kBeams = {
+            BeamInstance{.entity = {.slot = 9, .generation = 1},
+                         .ribbon = {.toX = 1, .segments = 2, .widthStart = 0.1F, .widthEnd = 0.1F},
+                         .position = {0, 0, -4}}};
+        for (int at = 0; at < 6; ++at) {
+            rig.particles.update(
+                rig.frame, rig.emitters, {}, kBeams, rig.effects, rig.viewer, rig.materials, rig.limits, 0.125F);
+        }
+        seen.at(kThere ? 1 : 0) = rig.frame;
+    }
+    auto& [moved, kPlayed] = seen;
+    RAWFRAME_EXPECT(moved.records.size() > 32 && moved.shadows.size() == 1 && moved.ribbonPoints.size() == 3);
+    moveEye(moved, kApart);
+    const auto kAlike = [](const auto& one, const auto& other) {
+        return near(one[0], other[0], 1e-5F) && near(one[1], other[1], 1e-5F) && near(one[2], other[2], 1e-5F);
+    };
+    RAWFRAME_EXPECT(
+        std::ranges::equal(moved.records, kPlayed.records, kAlike, &ParticleRecord::place, &ParticleRecord::place));
+    RAWFRAME_EXPECT(
+        std::ranges::equal(moved.shadows, kPlayed.shadows, kAlike, &BodyShadow::corner, &BodyShadow::corner));
+    RAWFRAME_EXPECT(
+        std::ranges::equal(moved.ribbonPoints, kPlayed.ribbonPoints, kAlike, &RibbonPoint::place, &RibbonPoint::place));
+    const std::optional<WearDraw>& kNoise = moved.emitters.at(0).wear;
+    const std::optional<WearDraw>& kWanted = kPlayed.emitters.at(0).wear;
+    RAWFRAME_EXPECT(kNoise.has_value() && kWanted.has_value());
+    for (std::size_t axis = 0; kNoise && kWanted && axis < 3; ++axis) {
+        // The same place in the noise, which comes again every two cubes.
+        const double kOff = (double{kNoise->eye.at(axis)} - kWanted->eye.at(axis)) / 2;
+        RAWFRAME_EXPECT(kNoise->eye.at(axis) >= 0 && kNoise->eye.at(axis) <= 2 &&
+                        std::abs(kOff - std::round(kOff)) < 1e-4);
+    }
 }
 
 RAWFRAME_TEST(WhatIsBornOfWornSmokeHasTheColorItWasGiven) {

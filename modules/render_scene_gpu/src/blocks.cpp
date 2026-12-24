@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <span>
 #include <utility>
 
 namespace rawframe::render_scene_gpu {
@@ -203,7 +204,81 @@ SkyBlock skyOf(const render_scene::SceneFrame& frame, const FrameBlock& block, c
                     .halo = {kLights.halo[0],
                              kLights.halo[1],
                              kLights.halo[2],
-                             kLights.haloSpread > 0 ? 1.0F / kLights.haloSpread : 0.0F}};
+                             kLights.haloSpread > 0 ? 1.0F / kLights.haloSpread : 0.0F},
+                    .stars = {frame.stars.luminance,
+                              static_cast<float>(std::max<std::uint32_t>(frame.stars.side, 1)),
+                              frame.stars.twinkle,
+                              static_cast<float>(std::fmod(frame.time[0], 1024.0))},
+                    .clouds = cloudsOf(frame, block)};
+}
+
+namespace {
+
+/// Where in its noise a cloud begins that takes `share` of the sky: the
+/// noise lies about a half as chance does, `spread` its deviation, and is a
+/// whole cloud `edge` further on; one, which it never reaches, for none.
+/// Measured over 400,000 places, the share is right to three hundredths.
+float beginsAt(float share, float spread, float edge) noexcept {
+    if (share <= 0) {
+        return 1;
+    }
+    const float kShare = std::clamp(share, 0.001F, 0.999F);
+    // The normal distribution's quantile, by the logistic's.
+    return 0.5F - (spread * 0.6F * std::log(kShare / (1 - kShare))) - (edge / 2);
+}
+
+/// Where `x` and `z` lie on the sizes of a noise, each turned and half of the
+/// one before, as `heaped` in `clouds.slang` goes through them.
+void layOn(std::span<CloudCell> sizes, double x, double z) noexcept {
+    constexpr double kCells = 4294967296.0;
+    const auto kCellOf = [](double floor) {
+        const double kLeft = std::fmod(floor, kCells);
+        return static_cast<std::uint32_t>(kLeft < 0 ? kLeft + kCells : kLeft);
+    };
+    for (CloudCell& size : sizes) {
+        const double kFloorX = std::floor(x);
+        const double kFloorZ = std::floor(z);
+        size = {.cell = {kCellOf(kFloorX), kCellOf(kFloorZ)},
+                .within = {static_cast<float>(x - kFloorX), static_cast<float>(z - kFloorZ)}};
+        const double kNextX = (x * 1.6) + (z * 1.2);
+        z = (z * 1.6) - (x * 1.2);
+        x = kNextX;
+    }
+}
+
+} // namespace
+
+CloudBlock cloudsOf(const render_scene::SceneFrame& frame, const FrameBlock& block) noexcept {
+    const render_scene::SceneClouds& kClouds = frame.clouds;
+    CloudBlock made;
+    if (!kClouds.enabled) {
+        return made;
+    }
+    // The spreads of `clouds.slang`'s noises, and its edges.
+    made.cover = {beginsAt(kClouds.cover, 0.0928F, 0.16F), beginsAt(kClouds.streaks, 0.0651F, 0.12F), kClouds.above, 1};
+    made.along = {kClouds.along[0], kClouds.along[1], kClouds.streaksAbove, 0};
+    // The noises `clouds.slang` names by their first size there: the heaps'
+    // and what bends them, then the streaks' three, along and across them.
+    const std::span<CloudCell> kCells{made.cells};
+    const auto [kX, kZ] = kClouds.place;
+    const double kAlong = (kX * kClouds.along[0]) + (kZ * kClouds.along[1]);
+    const double kAcross = (kZ * kClouds.along[0]) - (kX * kClouds.along[1]);
+    layOn(kCells.subspan(0, 6), kX, kZ);
+    layOn(kCells.subspan(6, 2), kX * 0.7, kZ * 0.7);
+    layOn(kCells.subspan(8, 3), kAlong * 0.09, kAcross * 0.2);
+    layOn(kCells.subspan(11, 4), kAlong * 0.09, kAcross * 0.25);
+    layOn(kCells.subspan(15, 7), kAlong * 0.3, kAcross * 1.2);
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        // The sun's light spread evenly, and the sky's from all around, all of
+        // it whatever share lights the ground: with a picture its mean, the
+        // first of its irradiance's terms.
+        constexpr float kFirstTerm = 0.282095F;
+        const bool kPictured = block.environment[3] > 0.5F;
+        made.sun[channel] = kClouds.albedo[channel] * kClouds.sunlight * block.sun[channel] / std::numbers::pi_v<float>;
+        made.around[channel] = kClouds.albedo[channel] * frame.lights.sky[channel] *
+                               (kPictured ? block.irradiance[0][channel] * kFirstTerm : 1.0F);
+    }
+    return made;
 }
 
 render::AirBlock skyAirOf(render::AirBlock air, bool pictured) noexcept {

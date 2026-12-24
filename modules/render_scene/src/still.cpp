@@ -37,6 +37,7 @@ bool same(SceneFrame& last, const SceneFrame& frame, bool held) {
     // An edited World's emitters and skinned poses are time's too: they
     // play on the client while the documents stand.
     if (held) {
+        last.clouds.place = frame.clouds.place;
         last.particles = frame.particles;
         last.palette = frame.palette;
     }
@@ -55,13 +56,27 @@ bool movesWithTime(const SceneFrame& frame) noexcept {
     if (!frame.particles.emitters.empty() || !frame.postProcesses.empty()) {
         return true;
     }
+    // Stars that flicker; clouds that drift are elsewhere in the next frame.
+    if (frame.stars.luminance > 0 && frame.stars.twinkle > 0) {
+        return true;
+    }
     const auto kPrograms = [&frame](std::uint32_t material) {
         return material < frame.programs.size() && frame.programs[material] != nullptr;
+    };
+    // A shadow moves with time where the program moves its caster's vertices, or
+    // cuts holes into it, in view or not. What it works out of a color is not
+    // in the shadow.
+    const auto kCasts = [&](const std::vector<SceneDraw>& casters) {
+        return std::ranges::any_of(casters, [&](const SceneDraw& caster) {
+            return kPrograms(caster.material) && (frame.programs[caster.material]->moves ||
+                                                  frame.programs[caster.material]->blend != material::Blend::Opaque);
+        });
     };
     return std::ranges::any_of(frame.draws,
                                [&](const SceneDraw& draw) {
                                    return kPrograms(draw.material);
                                }) ||
+           kCasts(frame.shadows.casters) || kCasts(frame.lightShadows.casters) ||
            std::ranges::any_of(frame.covers,
                                [&](const SceneCover& cover) {
                                    return std::ranges::any_of(cover.materials, [&](const auto& each) {

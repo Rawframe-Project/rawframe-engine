@@ -206,6 +206,8 @@ struct ModelInstance {
     std::uint32_t layer = 0;
     Model model;
     std::array<double, 3> position{};
+    /// Its entity's `rawframe.model.Casting`; none of a kind there is not.
+    std::optional<Casts> casts = Casts::Seen;
     /// Drawn where its entity is placed, not at its pose.
     bool placed = false;
     /// Drawn where a headset's hand is this frame.
@@ -411,6 +413,45 @@ struct SceneAir {
 /// The air a game's `Fog` asks for, seen from `eyeHeight` up the World's
 /// Y; none for a game with no fog.
 [[nodiscard]] SceneAir airOf(const std::optional<Fog>& asked, double eyeHeight) noexcept;
+
+/// The stars of the sky, made sound: the brightest one's luminance, nought
+/// for none; the cells along an edge of the cube they stand on; and how
+/// much they flicker, nought to one.
+struct SceneStars {
+    float luminance = 0;
+    std::uint32_t side = 0;
+    float twinkle = 0;
+
+    friend bool operator==(const SceneStars&, const SceneStars&) = default;
+};
+
+/// The stars a game asks for; none for a game with none.
+[[nodiscard]] SceneStars starsOf(const std::optional<Stars>& asked) noexcept;
+
+/// The clouds of the sky, made sound: how much of it their heaps and their
+/// streaks cover, nought to one; how far the layer of each is above the eye
+/// and where the eye is among them, in heaps, wound back by their drift; the
+/// level way the streaks are drawn out; how many times the sun's light on the
+/// ground reaches them; and the share of light they give back.
+struct SceneClouds {
+    bool enabled = false;
+    float cover = 0;
+    float streaks = 0;
+    float above = 0;
+    float streaksAbove = 0;
+    std::array<double, 2> place{0, 0};
+    std::array<float, 2> along{1, 0};
+    float sunlight = 1;
+    std::array<float, 3> albedo{1, 1, 1};
+
+    friend bool operator==(const SceneClouds&, const SceneClouds&) = default;
+};
+
+/// The clouds a game asks for, seen from `eye` in the World's axes once
+/// they went `drift` meters along its X and Z; none for a game with none.
+[[nodiscard]] SceneClouds cloudsOf(const std::optional<Clouds>& asked,
+                                   const std::array<double, 3>& eye,
+                                   const std::array<double, 2>& drift) noexcept;
 
 /// A punctual light as the extract stage copies it out of the World, where
 /// its entity's pose puts it: a point's or a spot's.
@@ -906,6 +947,8 @@ struct SceneFrame {
     std::array<SceneWind, 2> wind{};
     SceneShadows shadows;
     SceneAir air;
+    SceneStars stars;
+    SceneClouds clouds;
     SceneTemporal temporal;
     SceneLightShadows lightShadows;
     SceneMetering metering;
@@ -1009,10 +1052,13 @@ struct SceneFrame {
     std::optional<SceneMirror> mirror;
     std::size_t mirrorsLeftOut = 0;
     std::size_t mirrorsBent = 0;
-    /// Drawing nothing: mesh nought, alpha nought, or a scale of nought.
+    /// Drawing nothing: mesh nought, alpha nought, or a scale of nought, or
+    /// only casting shadows.
     std::size_t hidden = 0;
-    /// A value not finite.
+    /// A value not finite, or a kind of casting there is not; and the first
+    /// entity of the latter, with its mesh.
     std::size_t malformed = 0;
+    std::optional<std::pair<world::EntityHandle, std::uint64_t>> unknownCasting;
     /// A mesh neither the engine's nor the game's.
     std::size_t unknownMeshes = 0;
     /// A material the game has not, drawn with none.
@@ -1170,6 +1216,9 @@ struct SceneSettings {
     /// The game's components of `rawframe.model.Placed`'s type: an
     /// entity's models are drawn where the first placed one says.
     std::vector<schema::ComponentTypeId> placements;
+    /// The game's components of `rawframe.model.Casting`'s type: an entity's
+    /// models cast as the first it has says.
+    std::vector<schema::ComponentTypeId> castings;
     /// The game's components of `rawframe.model.Tracked`'s type: an
     /// entity's models are drawn where the first one's hand is, where it
     /// is this frame, before any placement.
@@ -1183,6 +1232,8 @@ struct SceneSettings {
     std::optional<schema::ComponentTypeId> skyChange;
     std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> sunShadows;
+    std::optional<schema::ComponentTypeId> stars;
+    std::optional<schema::ComponentTypeId> clouds;
     std::optional<schema::ComponentTypeId> fog;
     /// The game's wind component, if it declares one.
     std::optional<schema::ComponentTypeId> wind;
@@ -1252,6 +1303,16 @@ struct SceneLine {
 /// editor's overlays to outline a level's bodies.
 inline constexpr std::size_t kMostSceneLines = 1024;
 
+class Scene;
+
+/// The eyes of one headset as their scenes are queued for a frame, one after
+/// another: every eye's camera, for the first of them, and the first's scene,
+/// for each after it.
+struct HeadsEyes {
+    std::span<const SceneCamera> cameras;
+    const Scene* first = nullptr;
+};
+
 class Scene {
 public:
     [[nodiscard]] static result::Result<std::unique_ptr<Scene>> create(const schema::SchemaRegistry& registry,
@@ -1303,11 +1364,24 @@ public:
     /// in several scenes gives each the same one: how far the gusts were
     /// carried is summed once (`windAfter`).
     void blow(const SceneWind& wind) noexcept;
+    /// The clouds the World names, as extracted; none where it names none.
+    [[nodiscard]] const std::optional<Clouds>& extractedClouds() const noexcept;
+    /// How far the clouds of the frames queued from now were carried, in
+    /// meters: summed once for all the scenes that show a World, as the wind's
+    /// gusts are (`CarriedClouds`).
+    void carryClouds(const std::array<double, 2>& drift) noexcept;
 
     /// The view and queue stages, in `present`: the extracted models seen
     /// through `camera` and culled to its view, those in view in the order
     /// of their meshes, then of their entities, then of their components.
     const SceneFrame& queue(const SceneCamera& camera);
+    /// As `queue`, for one eye of a headset. What an effect does and how its
+    /// particles hide the light does not depend on the eye: the scene of the
+    /// first plays them for all, from the cameras' `head`, whatever any eye
+    /// sees, and each takes the same ones, in the same order, from its own
+    /// place. The scenes are made of the same settings and show the same
+    /// World.
+    const SceneFrame& queueEye(const SceneCamera& camera, const HeadsEyes& eyes);
     /// The frame queued last was never drawn, as when the device was busy: the
     /// next one's motion, and what else it has of the frame before, is from the
     /// one drawn before it, whose picture is still the one kept.
@@ -1364,6 +1438,7 @@ private:
 struct GameScene {
     std::vector<schema::ComponentTypeId> models;
     std::vector<schema::ComponentTypeId> placements;
+    std::vector<schema::ComponentTypeId> castings;
     std::vector<schema::ComponentTypeId> tracking;
     std::vector<schema::ComponentTypeId> cameras;
     /// The views into render textures.
@@ -1382,6 +1457,8 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> skyChange;
     std::optional<schema::ComponentTypeId> sunDisc;
     std::optional<schema::ComponentTypeId> sunShadows;
+    std::optional<schema::ComponentTypeId> stars;
+    std::optional<schema::ComponentTypeId> clouds;
     std::optional<schema::ComponentTypeId> fog;
     std::optional<schema::ComponentTypeId> wind;
     std::optional<schema::ComponentTypeId> mirror;

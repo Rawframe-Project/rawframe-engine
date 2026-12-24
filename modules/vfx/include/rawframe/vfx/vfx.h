@@ -242,9 +242,14 @@ struct Emitter {
 
     /// Particles a second, and a meter the effect goes, both times a
     /// parameter's value, by its place among the effect's, where it names
-    /// one; its bursts; and those born of another emitter's.
+    /// one; its bursts; and those born of another emitter's. What multiplies
+    /// the first over each loop, and the second over each stretch of the way
+    /// the effect goes, `stretch` meters long from where it starts.
     float rate = 0;
+    std::vector<Key> rateOverLoop;
     float ratePerMeter = 0;
+    float stretch = 0;
+    std::vector<Key> rateOverStretch;
     std::optional<std::uint32_t> rateParameter;
     std::vector<Burst> bursts;
     std::optional<From> from;

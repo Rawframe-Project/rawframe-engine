@@ -15,8 +15,8 @@ namespace {
 
 /// The engine's hints for its own types' fields, where a game declares a
 /// component of one: a color is a color wherever it is, and a body's motion
-/// and shape are named as rawframe.physics2d and rawframe.physics3d name
-/// them, and a particle emitter's, a trail's, and a beam's fields are in
+/// and shape and how a model casts are named as their modules name them, and
+/// a particle emitter's, a trail's, and a beam's fields are in
 /// the units model.kest gives them.
 struct EngineHint {
     std::string_view type;
@@ -31,6 +31,8 @@ struct EngineHint {
 
 constexpr std::array<std::pair<std::int64_t, std::string_view>, 3> kMotions{
     {{0, "static"}, {1, "kinematic"}, {2, "dynamic"}}};
+constexpr std::array<std::pair<std::int64_t, std::string_view>, 3> kCastings{
+    {{0, "casts"}, {1, "casts_nothing"}, {2, "casts_unseen"}}};
 constexpr std::array<std::pair<std::int64_t, std::string_view>, 4> kShapes2d{
     {{0, "circle"}, {1, "box"}, {2, "capsule"}, {3, "tiles"}}};
 constexpr std::array<std::pair<std::int64_t, std::string_view>, 5> kShapes3d{
@@ -49,6 +51,7 @@ const auto kEngineHints = std::to_array<EngineHint>({
     {.type = "rawframe.model.Cover", .field = "thinned", .least = 0.0, .most = 1.0},
     {.type = "rawframe.model.Model", .field = "mesh", .asset = "mesh"},
     {.type = "rawframe.model.Model", .field = "material", .asset = "material"},
+    {.type = "rawframe.model.Casting", .field = "kind", .labels = kCastings},
     {.type = "rawframe.sound.Emitter", .field = "sound", .asset = "sound"},
     {.type = "rawframe.model.Model", .field = "color", .color = true},
     {.type = "rawframe.model.Sun", .field = "color", .color = true},
@@ -66,6 +69,17 @@ const auto kEngineHints = std::to_array<EngineHint>({
     {.type = "rawframe.model.SunDisc", .field = "luminance", .unit = "cd/m2", .least = 0.0},
     {.type = "rawframe.model.SunDisc", .field = "halo", .unit = "cd/m2", .least = 0.0},
     {.type = "rawframe.model.SunDisc", .field = "spread", .unit = "rad", .least = 0.0},
+    {.type = "rawframe.model.Stars", .field = "luminance", .unit = "cd/m2", .least = 0.0},
+    {.type = "rawframe.model.Stars", .field = "twinkle", .least = 0.0, .most = 1.0},
+    {.type = "rawframe.model.Clouds", .field = "cover", .least = 0.0, .most = 1.0},
+    {.type = "rawframe.model.Clouds", .field = "streaks", .least = 0.0, .most = 1.0},
+    {.type = "rawframe.model.Clouds", .field = "size", .unit = "m", .least = 0.0},
+    {.type = "rawframe.model.Clouds", .field = "height", .unit = "m"},
+    {.type = "rawframe.model.Clouds", .field = "windX", .unit = "m/s"},
+    {.type = "rawframe.model.Clouds", .field = "windZ", .unit = "m/s"},
+    {.type = "rawframe.model.Clouds", .field = "bearing", .unit = "rad"},
+    {.type = "rawframe.model.Clouds", .field = "sunlight", .least = 0.0},
+    {.type = "rawframe.model.Clouds", .field = "color", .color = true},
     {.type = "rawframe.model.Fog", .field = "visibility", .unit = "m", .least = 0.0},
     {.type = "rawframe.model.Fog", .field = "depth", .unit = "m", .least = 0.0},
     {.type = "rawframe.model.Fog", .field = "mist", .unit = "m", .least = 0.0},
