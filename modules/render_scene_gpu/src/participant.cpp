@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -127,6 +129,30 @@ public:
                     }
                 }
                 preview_->passesTimed(std::move(timed));
+            }
+        }
+        if (const char* into = std::getenv("RF_CARD"); into != nullptr) {
+            frames_->timePasses(true);
+            static std::map<std::string, std::pair<double, std::uint64_t>> sums;
+            static std::uint64_t timed = 0;
+            if (const std::span<const render::PassTime> kTimes = frames_->passTimes();
+                !kTimes.empty() && ++timed > 1500) {
+                for (const render::PassTime& kEach : kTimes) {
+                    auto& sum = sums[std::string{kEach.pass}];
+                    sum.first += static_cast<double>(kEach.nanoseconds) / 1e6;
+                    ++sum.second;
+                }
+                if (timed % 1000 == 0) {
+                    std::FILE* const kFile = std::fopen(into, "w");
+                    for (const auto& [kPass, kSum] : sums) {
+                        std::fprintf(kFile,
+                                     "%.4f %.2f %s\n",
+                                     kSum.first / static_cast<double>(timed - 1500),
+                                     static_cast<double>(kSum.second) / static_cast<double>(timed - 1500),
+                                     kPass.c_str());
+                    }
+                    std::fclose(kFile);
+                }
             }
         }
         // Joined once the device is ready and there is something to draw,
