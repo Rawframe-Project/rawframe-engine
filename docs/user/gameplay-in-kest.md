@@ -138,6 +138,7 @@ Each system has a fuel budget per tick (`kest.fuel_per_system`) and the program 
   - What follows something seen, as a camera, belongs in a frame system. What happens once, or is counted, belongs in a present system: a frame system that plays a sound, sends a command, emits an effect, reads messages, asks for the cursor, draws for debugging, or creates, destroys, inserts or removes is refused, and changes nothing in that frame.
   - They run in the order of their lines, after the frame's present systems. Write first what moves and last the camera.
   - `rawframe.frame` gives the time. `frame.seconds()` is what passed since the frame before, at most 0.25 however long the game halted: multiply every speed by it. `frame.tick()` is the moment shown, as `world.tick()` with its fraction. It is the moment other entities are shown at, so a camera on the client's own player goes by that player's pose.
+  - What hangs on a figure's limb, a sword in a hand, belongs in a frame system: `Animation.bone` gives it the bone as it is drawn, between two ticks. A present system gets the tick's own.
   - A present system does not read what a frame system wrote to decide anything: how often it was written hangs on the screen.
 - **The sample function** (`sample` line) turns the player's actions into their input component each tick, and may send commands. It reads actions through `rawframe.input` (`input.x(action)`, `input.y(action)` and the others), by the action's identity in the action set.
 
