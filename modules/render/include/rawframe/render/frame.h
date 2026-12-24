@@ -377,9 +377,13 @@ public:
     /// is drawn.
     virtual void unchanged(FrameRecorder& recorder) noexcept = 0;
     /// Said before a recorder is ready: what it is there to show is still
-    /// on its way (a World whose player is not there yet), so this frame is
-    /// not one `render.tell_frames` counts.
-    virtual void waiting() noexcept = 0;
+    /// on its way (a World whose player is not there yet, a scene still being
+    /// taken up), so this frame is not one `render.tell_frames` counts. `left`
+    /// things are, at least one; said in every iteration, planned or not.
+    virtual void waiting(std::uint32_t left) noexcept = 0;
+    /// What all said to be left in the iteration before; one at the start,
+    /// before anybody could say.
+    [[nodiscard]] virtual std::uint32_t left() const noexcept = 0;
     /// How the last frame done kept up with the device.
     [[nodiscard]] virtual FramePace pace() const noexcept = 0;
     /// Whether the last frame planned came to nothing, so what was prepared for

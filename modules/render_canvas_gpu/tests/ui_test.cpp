@@ -12,6 +12,7 @@
 
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
+#include "rawframe/render_canvas_gpu/loading.h"
 #include "rawframe/render_canvas_gpu/ui.h"
 #include "rawframe/test/device.h"
 #include "rawframe/test/test.h"
@@ -665,4 +666,24 @@ RAWFRAME_TEST(AnImageOnTheDeviceIsDrawnWhereItIs) {
     RAWFRAME_EXPECT(near(at(*kPixels, 4, 4), {255, 0, 0}) && near(at(*kPixels, 20, 20), {255, 0, 0}));
     RAWFRAME_EXPECT(near(at(*kPixels, 40, 40), {0, 0, 0}));
     RAWFRAME_EXPECT(statistics.images == 1 && statistics.imagesWaiting == 0);
+}
+
+RAWFRAME_TEST(ALoadingNeverGoesBackAndGivesWayToThePicture) {
+    render_canvas_gpu::LoadingScreen screen;
+    const auto kAt = [&screen](std::int64_t milliseconds, std::uint32_t left) {
+        const ui::DrawList* list = screen.at({.nanoseconds = milliseconds * 1'000'000}, left, 1280, 720, 1);
+        return list != nullptr ? std::optional{list->boxes.size()} : std::nullopt;
+    };
+    // The ground alone at first; then more is found than was done, twice.
+    RAWFRAME_EXPECT(kAt(0, 4) == 1);
+    float before = 0;
+    for (std::int64_t step = 1; const std::uint32_t kLeft : {3U, 60U, 40U, 90U, 45U, 1U}) {
+        RAWFRAME_EXPECT(kAt(step * 200, kLeft) == (step < 3 ? 1 : 4));
+        RAWFRAME_EXPECT(screen.share() >= before && screen.share() < 1);
+        before = screen.share();
+        ++step;
+    }
+    // Whole: it fades over the picture and is gone, whatever loads later.
+    RAWFRAME_EXPECT(kAt(1'300, 0) == 4 && screen.share() == 1);
+    RAWFRAME_EXPECT(!kAt(1'600, 0).has_value() && !kAt(1'700, 9).has_value());
 }

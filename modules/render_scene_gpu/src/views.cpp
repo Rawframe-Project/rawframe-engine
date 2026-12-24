@@ -106,6 +106,10 @@ bool TextureView::settled() const {
     return state_->renderer->settled();
 }
 
+std::uint32_t TextureView::left() const {
+    return state_->renderer->left();
+}
+
 std::optional<MeshesPast> TextureView::meshesPast() noexcept {
     return state_->renderer->meshesPast();
 }

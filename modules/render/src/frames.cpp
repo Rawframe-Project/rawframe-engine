@@ -221,7 +221,7 @@ public:
         made_ = false;
         ready_.clear();
         unchanged_.clear();
-        waiting_ = false;
+        leftBefore_ = std::exchange(left_, 0);
         now_ = frame.now;
         if (devices_ == nullptr || failed_ || joined_.recorders().empty()) {
             return;
@@ -484,8 +484,12 @@ public:
         ready(recorder);
     }
 
-    void waiting() noexcept override {
-        waiting_ = true;
+    void waiting(std::uint32_t left) noexcept override {
+        left_ += left;
+    }
+
+    std::uint32_t left() const noexcept override {
+        return leftBefore_;
     }
 
     void ready(FrameRecorder& recorder) noexcept override {
@@ -610,7 +614,7 @@ private:
     /// Counts a frame made with all it was to show, or left as the last one
     /// is, and says once that as many as asked for were.
     void tellFrames() noexcept {
-        if (waiting_ || tellFrames_ == 0 || --tellFrames_ != 0) {
+        if (left_ != 0 || tellFrames_ == 0 || --tellFrames_ != 0) {
             return;
         }
         emitter_.log(diagnostics::Severity::Info,
@@ -841,8 +845,10 @@ private:
     std::uint64_t readEvery_ = 60;
     /// Of `render.tell_frames`, those still to be made; nought once said.
     std::uint64_t tellFrames_ = 0;
-    /// Whether what this iteration's frame is to show is on its way.
-    bool waiting_ = false;
+    /// How many things of what this iteration's frame is to show are on their
+    /// way, and were in the one before.
+    std::uint32_t left_ = 1;
+    std::uint32_t leftBefore_ = 1;
     std::optional<std::string> capture_;
     /// Where each picture read back is streamed, how many were, and how
     /// many could not be.

@@ -370,6 +370,8 @@ public:
     /// far as the last `pump` knows: a frame made meanwhile may lack what is
     /// drawn with it, so it does not stand for the ones after it.
     [[nodiscard]] bool compiling() const noexcept;
+    /// How many are.
+    [[nodiscard]] std::uint32_t pipelinesOpen() const noexcept;
     /// Notes a pipeline's request, for `createPipeline` only.
     void compiles(std::uint64_t request);
     /// Whether the device was lost: the terminal failure of
