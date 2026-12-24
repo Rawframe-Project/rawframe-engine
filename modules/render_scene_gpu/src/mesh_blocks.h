@@ -14,6 +14,7 @@
 #include <maul-rhi/resources.h>
 #include <optional>
 #include <set>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -71,11 +72,12 @@ public:
     MeshBlocks& operator=(const MeshBlocks&) = delete;
     ~MeshBlocks();
 
-    /// Makes blocks for `units` of each kind in all, those there counted, and an
-    /// eighth more, since a run's end is often too short for the next mesh: what
-    /// a game holds, asked for before its first picture. Fewer where the device
-    /// has no more.
-    void expect(const std::array<std::uint64_t, kKept>& units);
+    /// Makes blocks for meshes of so many units of each kind, those there
+    /// counted, and an eighth more, since a run's end is often too short for the
+    /// next mesh: what a game holds, asked for before its first picture. One
+    /// larger than any block gets its own. Past the most that is made ahead each
+    /// kind has its share of it; fewer where the device has no more.
+    void expect(std::span<const std::array<std::uint64_t, kKept>> meshes);
     /// A place for `units`, in a block made for it where none has room, each
     /// twice as large as the last; none where the device has no more.
     [[nodiscard]] std::optional<MeshPlace> take(Kept kept, std::uint64_t units);
@@ -110,7 +112,7 @@ private:
         mrhiBufferId buffer{};
         std::uint64_t units = 0;
         FreeRuns runs;
-        /// Made for one mesh larger than any block, with which it goes.
+        /// For one mesh larger than any block, with which it goes.
         bool alone = false;
     };
 

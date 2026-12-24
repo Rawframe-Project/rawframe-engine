@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <functional>
 #include <limits>
 #include <maul-rhi/encoder.h>
 #include <numeric>
@@ -116,10 +115,10 @@ void MeshStore::letGo(const HeldMesh& mesh) {
 }
 
 void MeshStore::expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes) {
-    std::array<std::uint64_t, kKept> units{};
+    std::vector<std::array<std::uint64_t, kKept>> units;
     for (const std::shared_ptr<const mesh::Mesh>& kMesh : meshes) {
         if (sound(kMesh)) {
-            std::ranges::transform(units, unitsOf(*kMesh), units.begin(), std::plus{});
+            units.push_back(unitsOf(*kMesh));
         }
     }
     blocks_.expect(units);
