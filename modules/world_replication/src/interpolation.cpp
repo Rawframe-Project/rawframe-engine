@@ -107,6 +107,7 @@ void Interpolation::sample(std::uint32_t net,
     while (states.size() > settings_.samples) {
         states.pop_front();
     }
+    moving_.try_emplace({net, component}, &states);
 }
 
 std::span<const std::byte> Interpolation::newest(std::uint32_t net, std::size_t component) const noexcept {
@@ -116,13 +117,21 @@ std::span<const std::byte> Interpolation::newest(std::uint32_t net, std::size_t 
                : std::span<const std::byte>{kStates->second.back().value};
 }
 
+void Interpolation::wake(std::uint32_t net, std::size_t component) {
+    if (const auto kStates = states_.find({net, component}); kStates != states_.end()) {
+        moving_.try_emplace(kStates->first, &kStates->second);
+    }
+}
+
 void Interpolation::retire(std::uint32_t net) {
+    eraseEntity(moving_, net);
     eraseEntity(states_, net);
     heard_.erase(net);
 }
 
 void Interpolation::reset() noexcept {
     offsets_.clear();
+    moving_.clear();
     states_.clear();
     heard_.clear();
     newest_ = 0;
@@ -159,14 +168,12 @@ void Interpolation::show(world::World& world,
                    return each.rose && each.tick > after && each.tick <= upTo;
                });
     };
-    // Both by ID: one walk along the mirrored entities.
-    auto entity = mirrored.begin();
-    for (auto& [key, states] : states_) {
-        while (entity != mirrored.end() && entity->first < key.first) {
-            ++entity;
-        }
-        if (entity == mirrored.end() || entity->first != key.first || states.empty()) {
-            continue;
+    std::erase_if(moving_, [&](const auto& moving) {
+        const auto& [key, kStates] = moving;
+        std::deque<State>& states = *kStates;
+        const auto entity = mirrored.find(key.first);
+        if (entity == mirrored.end()) {
+            return false;
         }
         void* const kInto = world.writeErased(entity->second, table[key.second]);
         const ComponentCodec& codec = table_[key.second];
@@ -182,8 +189,9 @@ void Interpolation::show(world::World& world,
         // every later state of it does: the count of jumps would else tell of
         // the first before the pose is there.
         if (kInto == nullptr && static_cast<double>(from.tick) > kAt && from.tick > heard_.at(key.first).first) {
-            continue;
+            return false;
         }
+        const bool kRests = states.size() == 1 && static_cast<double>(from.tick) <= kAt;
         if (states.size() == 1 || static_cast<double>(from.tick) > kAt) {
             // Past the newest, or before the first: that state as it is.
             shown_ = from.value;
@@ -202,10 +210,11 @@ void Interpolation::show(world::World& world,
         }
         if (kInto != nullptr) {
             std::memcpy(kInto, shown_.data(), codec.size);
-        } else {
-            static_cast<void>(world.insertErased(entity->second, table[key.second], shown_.data()));
+            return kRests;
         }
-    }
+        // One that found no room is tried again.
+        return world.insertErased(entity->second, table[key.second], shown_.data()).has_value() && kRests;
+    });
 }
 
 TickBlend::TickBlend(const TickBlendSettings& settings,
@@ -227,6 +236,7 @@ void TickBlend::sample(
     if (!kNew && !kJump && tick < held.laterTick) {
         return;
     }
+    moving_.try_emplace({net, component}, &held);
     // The entity's moment, which its first component of a new state moves on.
     Moments& moments = moments_[net];
     held.predicted = kind != Kind::Heard;
@@ -268,12 +278,20 @@ std::span<const std::byte> TickBlend::newest(std::uint32_t net, std::size_t comp
     return kHeld == held_.end() ? std::span<const std::byte>{} : std::span<const std::byte>{kHeld->second.later};
 }
 
+void TickBlend::wake(std::uint32_t net, std::size_t component) {
+    if (const auto kHeld = held_.find({net, component}); kHeld != held_.end()) {
+        moving_.try_emplace(kHeld->first, &kHeld->second);
+    }
+}
+
 void TickBlend::retire(std::uint32_t net) {
+    eraseEntity(moving_, net);
     eraseEntity(held_, net);
     moments_.erase(net);
 }
 
 void TickBlend::reset() noexcept {
+    moving_.clear();
     held_.clear();
     moments_.clear();
 }
@@ -282,18 +300,12 @@ void TickBlend::show(world::World& world,
                      const std::map<std::uint32_t, world::EntityHandle>& mirrored,
                      std::span<const schema::ComponentRuntimeId> table) {
     const std::int64_t kNow = settings_.clock->now().nanoseconds;
-    auto entity = mirrored.begin();
-    // Each held value's entity has its moments, so the two go side by side.
-    auto moments = moments_.begin();
-    for (auto& [key, held] : held_) {
-        while (entity != mirrored.end() && entity->first < key.first) {
-            ++entity;
-        }
-        while (moments->first < key.first) {
-            ++moments;
-        }
-        if (entity == mirrored.end() || entity->first != key.first) {
-            continue;
+    std::erase_if(moving_, [&](const auto& moving) {
+        const auto& [key, kHeld] = moving;
+        Held& held = *kHeld;
+        const auto entity = mirrored.find(key.first);
+        if (entity == mirrored.end()) {
+            return false;
         }
         const ComponentCodec& codec = table_[key.second];
         std::span<const std::byte> value = held.later;
@@ -301,7 +313,9 @@ void TickBlend::show(world::World& world,
             // A tick late: the earlier at the newest state's arrival, that
             // state once the ticks between them have passed again. What did
             // not change in it is already as it was.
-            const Moment& kMoment = held.predicted ? *moments->second.predicted : *moments->second.heard;
+            // Each held value's entity has its moments.
+            const Moments& kMoments = moments_.at(key.first);
+            const Moment& kMoment = held.predicted ? *kMoments.predicted : *kMoments.heard;
             const double kLength = static_cast<double>(kMoment.laterTick - kMoment.earlierTick) * nanosecondsPerTick_;
             const double kFraction = held.laterTick < kMoment.laterTick || kMoment.jumped
                                          ? 1
@@ -318,14 +332,15 @@ void TickBlend::show(world::World& world,
         void* const kInto = world.writeErased(entity->second, table[key.second]);
         if (kInto != nullptr) {
             std::memcpy(kInto, value.data(), codec.size);
-        } else {
-            // Not yet on the mirror: inserted from a copy the World may take.
-            if (value.data() != shown_.data()) {
-                shown_.assign(value.begin(), value.end());
-            }
-            static_cast<void>(world.insertErased(entity->second, table[key.second], shown_.data()));
+            return !held.blending;
         }
-    }
+        // Not yet on the mirror: inserted from a copy the World may take. One
+        // that found no room is tried again.
+        if (value.data() != shown_.data()) {
+            shown_.assign(value.begin(), value.end());
+        }
+        return world.insertErased(entity->second, table[key.second], shown_.data()).has_value() && !held.blending;
+    });
 }
 
 } // namespace rawframe::world_replication

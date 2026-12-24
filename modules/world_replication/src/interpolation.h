@@ -31,6 +31,10 @@ void blendFields(const ComponentCodec& codec,
 /// one it changed in, and only from there does it blend. All of an entity is
 /// then shown as of one moment, and one that rested does not set out before
 /// the others.
+///
+/// A value at its newest state is written once and then left alone until its
+/// next, as the moment shown never goes back before a state it reached, or
+/// until something else wrote where it stands (`wake`).
 class Interpolation {
 public:
     /// `interpolated` is by replication table index.
@@ -48,6 +52,9 @@ public:
     void heard(std::uint64_t serverTick);
     /// A received state of one entity's component, in memory layout.
     void sample(std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value);
+    /// The value in the World may be another than was shown there: it is
+    /// written again.
+    void wake(std::uint32_t net, std::size_t component);
     void retire(std::uint32_t net);
     /// The newest state received of one entity's component; empty if none.
     [[nodiscard]] std::span<const std::byte> newest(std::uint32_t net, std::size_t component) const noexcept;
@@ -56,8 +63,8 @@ public:
     /// The server tick shown now, fractional; none before the first state.
     /// Never before one that was shown.
     [[nodiscard]] std::optional<double> perceivedTick() const noexcept;
-    /// Writes into `world` what each interpolated value is at the moment
-    /// shown. `mirrored` maps IDs to entities and `table` indices to
+    /// Writes into `world` what each interpolated value that does not rest is
+    /// at the moment shown. `mirrored` maps IDs to entities and `table` indices to
     /// component IDs.
     void show(world::World& world,
               const std::map<std::uint32_t, world::EntityHandle>& mirrored,
@@ -102,6 +109,8 @@ private:
     double newest_ = 0;
     double shownAt_ = 0;
     std::map<std::pair<std::uint32_t, std::size_t>, std::deque<State>> states_;
+    /// Those of `states_` that do not rest.
+    std::map<std::pair<std::uint32_t, std::size_t>, std::deque<State>*> moving_;
     std::map<std::uint32_t, Ticks> heard_;
     std::vector<std::byte> shown_;
     InterpolationStatistics statistics_;
@@ -114,6 +123,8 @@ private:
 /// before the newest to the newest, and a component that did not change in the
 /// newest is as it was by then. Where two states arrive in one frame, a value
 /// that changed only in the first is so shown with those that changed in both.
+/// Blended to its end, a value is left alone until its next, as in
+/// `Interpolation`.
 class TickBlend {
 public:
     /// Whose ticks a value is by, and how it is shown.
@@ -140,12 +151,14 @@ public:
     /// correction.
     void
     sample(std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value, Kind kind);
+    /// As `Interpolation::wake`.
+    void wake(std::uint32_t net, std::size_t component);
     /// The newest value held of one entity's component; empty if none.
     [[nodiscard]] std::span<const std::byte> newest(std::uint32_t net, std::size_t component) const noexcept;
     void retire(std::uint32_t net);
     void reset() noexcept;
 
-    /// Writes into `world` what each blended value is now. `mirrored` maps
+    /// Writes into `world` what each value that does not rest is now. `mirrored` maps
     /// IDs to entities and `table` indices to component IDs.
     void show(world::World& world,
               const std::map<std::uint32_t, world::EntityHandle>& mirrored,
@@ -186,6 +199,8 @@ private:
     std::optional<std::size_t> jumps_;
     double nanosecondsPerTick_ = 0;
     std::map<std::pair<std::uint32_t, std::size_t>, Held> held_;
+    /// Those of `held_` that do not rest.
+    std::map<std::pair<std::uint32_t, std::size_t>, Held*> moving_;
     std::map<std::uint32_t, Moments> moments_;
     std::vector<std::byte> shown_;
     std::uint64_t shownBlended_ = 0;
