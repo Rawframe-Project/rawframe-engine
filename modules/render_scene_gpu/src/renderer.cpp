@@ -16,6 +16,7 @@
 #include "meshes.h"
 #include "metering.h"
 #include "mirror.h"
+#include "missing_effects.h"
 #include "models.h"
 #include "motion.h"
 #include "occlusion.h"
@@ -495,6 +496,7 @@ struct SceneRenderer::State {
         pipelines->frameWants(effect);
         RAWFRAME_TRY_ASSIGN(const bool kMade, pipelines->wanted(effect));
         unfinished = unfinished || !kMade;
+        noteMissing(kMade, statistics.framesWaiting, statistics.frames, static_cast<int>(effect));
         return kMade;
     }
 
