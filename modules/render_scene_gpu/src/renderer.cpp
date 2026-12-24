@@ -43,6 +43,7 @@
 #include "writes.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -75,6 +76,11 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
 /// The textures the renderer itself has every frame sample: white, dark, and
 /// a plain grading table.
 constexpr std::size_t kOwnTextures = 3;
+
+/// How long a picture that lacks something is waited for while no more of it
+/// comes: a thing missing for good, as a mesh that cannot be read, holds it up
+/// no longer.
+constexpr std::chrono::seconds kLongestForNothing{5};
 
 static_assert(cover_gpu::kInstanceBytes == kInstanceBytes, "a clump is placed as a model is");
 
@@ -201,11 +207,46 @@ struct SceneRenderer::State {
         return made;
     }
 
+    /// Whether the sky it turns into is not mixed in yet, which nobody is kept
+    /// waiting for: its pipeline takes the longest, and that a sky turns a little
+    /// later is not seen.
+    bool skyWaits = false;
+    /// Whether a frame was drawn that lacked nothing else, or what it lacks has
+    /// stopped coming; and the fewest things left so far, since when.
+    bool whole = false;
+    std::uint32_t leastLeft = UINT32_MAX;
+    std::chrono::steady_clock::time_point leastSince;
+
+    /// The meshes and textures this frame asked for and was not given.
+    [[nodiscard]] std::uint32_t missing() const {
+        const auto kOpen = [](const Given& each) {
+            return each.none;
+        };
+        return static_cast<std::uint32_t>(std::ranges::count_if(givenMeshes, kOpen) +
+                                          std::ranges::count_if(givenTextures, kOpen));
+    }
+
+    /// Those, and the pipelines being made.
+    [[nodiscard]] std::uint32_t left() const {
+        return missing() + device->pipelinesOpen();
+    }
+
+    /// Of a frame drawn.
+    void judgeWhole() {
+        const std::uint32_t kLeft = left();
+        const auto kNow = std::chrono::steady_clock::now();
+        if (kLeft < leastLeft) {
+            leastLeft = kLeft;
+            leastSince = kNow;
+        }
+        whole = whole || (!unfinished && missing() == 0) || kNow - leastSince >= kLongestForNothing;
+    }
+
     [[nodiscard]] bool settled() const {
         const auto kSame = [](const Given& each, const std::shared_ptr<const void>& now) {
             return each.none == (now == nullptr) && !each.what.owner_before(now) && !now.owner_before(each.what);
         };
-        return !unfinished && std::ranges::all_of(givenMeshes, [&](const Given& each) {
+        return !unfinished && !skyWaits && std::ranges::all_of(givenMeshes, [&](const Given& each) {
             return kSame(each, meshes ? meshes(each.id) : nullptr);
         }) && std::ranges::all_of(givenTextures, [&](const Given& each) {
             return kSame(each, sampled ? sampled(each.id) : nullptr);
@@ -566,10 +607,13 @@ struct SceneRenderer::State {
         // taken from it; and with both, what lies between them.
         const SkyPicture* kNext = frame->lights.nextShare > 0 ? skyHeld(frame->lights.nextEnvironment) : nullptr;
         const SkyPicture* kFirst = skyHeld(frame->lights.environment);
+        const bool kLacked = unfinished;
         RAWFRAME_TRY_ASSIGN(
             const bool kMixing,
             made(kFirst != nullptr && kNext != nullptr && kFirst != kNext && frame->lights.nextShare < 1,
                  Effect::Skies));
+        skyWaits = unfinished && !kLacked;
+        unfinished = kLacked;
         const SkyPicture* kSky =
             kFirst == nullptr || (kNext != nullptr && frame->lights.nextShare >= 1) ? kNext : kFirst;
         // In 256ths: a finer step than the eye tells, so an evening's sky is
@@ -1156,6 +1200,7 @@ struct SceneRenderer::State {
         statistics.textureBytes += textures->statistics().uploadBytes - kBytes;
         if (submitted) {
             ++statistics.frames;
+            judgeWhole();
             statistics.framesSmoothed += picture->smoothed() ? 1 : 0;
             statistics.framesOverlaid += overlay->enabled() ? 1 : 0;
             statistics.overlayPieces += overlay->drawn();
@@ -1365,6 +1410,10 @@ render::FrameRecorder& SceneRenderer::composed() noexcept {
 
 bool SceneRenderer::settled() const {
     return state_->settled();
+}
+
+std::uint32_t SceneRenderer::left() const {
+    return state_->whole ? 0 : 1 + state_->left();
 }
 
 const RendererStatistics& SceneRenderer::statistics() const noexcept {

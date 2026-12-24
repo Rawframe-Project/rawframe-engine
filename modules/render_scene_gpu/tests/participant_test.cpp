@@ -80,8 +80,11 @@ public:
     void unchanged(render::FrameRecorder& /*recorder*/) noexcept override {
         ++stood;
     }
-    void waiting() noexcept override {
+    void waiting(std::uint32_t /*left*/) noexcept override {
         ++waited;
+    }
+    std::uint32_t left() const noexcept override {
+        return 0;
     }
     render::FramePace pace() const noexcept override {
         return {};

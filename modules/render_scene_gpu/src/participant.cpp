@@ -129,6 +129,9 @@ public:
                 preview_->passesTimed(std::move(timed));
             }
         }
+        if (const std::uint32_t kLeft = left(); kLeft != 0) {
+            frames_->waiting(kLeft);
+        }
         // Joined once the device is ready and there is something to draw,
         // drawing from the next frame planned.
         if (renderer_ == nullptr) {
@@ -188,9 +191,6 @@ public:
         if (!kPlanned.has_value()) {
             dropViews();
             return;
-        }
-        if (!scene_->seen() || !drawn()) {
-            frames_->waiting();
         }
         // What any of the scene's views wanted, the players' of a split too.
         sayRefusedPrograms();
@@ -319,14 +319,25 @@ public:
         frames_->ready(renderer_->composed());
     }
 
-    /// Whether the scene has been drawn, its pipelines made, or there is
-    /// none to draw.
-    [[nodiscard]] bool drawn() const noexcept {
-        const auto kDrew = [](const auto& view) {
-            return view->statistics().frames != 0;
-        };
-        return scene_->queued() == nullptr || kDrew(renderer_) || std::ranges::any_of(regions_, kDrew) ||
-               std::ranges::any_of(eyes_, kDrew);
+    /// How many things are left until the scene is seen whole, in whichever
+    /// of its views is shown; nought where there is none to draw.
+    [[nodiscard]] std::uint32_t left() const {
+        if (!scene_->seen()) {
+            return 1;
+        }
+        if (scene_->queued() == nullptr) {
+            return 0;
+        }
+        if (renderer_ == nullptr) {
+            return 1;
+        }
+        std::uint32_t least = renderer_->left();
+        for (const auto* const kViews : {&regions_, &eyes_}) {
+            for (const auto& view : *kViews) {
+                least = std::min(least, view->left());
+            }
+        }
+        return least;
     }
 
     /// A headset's eyes: each eye's view drawn apart, at its own

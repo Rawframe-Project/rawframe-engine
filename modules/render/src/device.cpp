@@ -922,6 +922,10 @@ std::optional<result::Status> Device::answer(std::uint64_t request) {
     return result::Status{};
 }
 
+std::uint32_t Device::pipelinesOpen() const noexcept {
+    return static_cast<std::uint32_t>(state_->compiling.size());
+}
+
 bool Device::compiling() const noexcept {
     return !state_->compiling.empty();
 }

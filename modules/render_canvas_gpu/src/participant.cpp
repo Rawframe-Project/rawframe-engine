@@ -1,6 +1,7 @@
 #include "rawframe/composition/composition.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_canvas/frames.h"
+#include "rawframe/render_canvas_gpu/loading.h"
 #include "rawframe/render_canvas_gpu/registrar.h"
 #include "rawframe/render_canvas_gpu/renderer.h"
 #include "rawframe/render_canvas_gpu/ui.h"
@@ -64,7 +65,7 @@ public:
         // Said before it joins too: the UI may be drawn alone until then.
         if (!canvas_->seen() ||
             (canvas_->queued() != nullptr && (renderer_ == nullptr || renderer_->statistics().frames == 0))) {
-            frames_->waiting();
+            frames_->waiting(1);
         }
         // Joined once the device is ready and there is something to draw,
         // drawing from the next frame planned.
@@ -191,6 +192,11 @@ public:
         if (context.has(view::kPreviewCamera.name)) {
             RAWFRAME_TRY_ASSIGN(preview_, context.capability(view::kPreviewCamera));
         }
+        // A run that keeps its pictures keeps the game's alone.
+        RAWFRAME_TRY_ASSIGN(const bool kLoads, context.configuration().truth("render.loading_screen", true));
+        if (kLoads && ui_->ofAGame() && !context.configuration().path("render.capture").has_value()) {
+            loading_.emplace();
+        }
         return {};
     }
 
@@ -199,15 +205,15 @@ public:
         return {};
     }
 
-    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& frame) noexcept override {
         if (frames_ == nullptr || failed_) {
             return;
         }
-        // Joined once the device is ready and a game has a UI, drawing from
-        // the next frame planned.
+        // Joined once the device is ready and a game has a UI or is loading,
+        // drawing from the next frame planned.
         if (renderer_ == nullptr) {
             render::Device* device = frames_->device();
-            if (device == nullptr || ui_->drawn() == nullptr) {
+            if (device == nullptr || (ui_->drawn() == nullptr && !loading_.has_value())) {
                 return;
             }
             auto made = UiRenderer::create(*device);
@@ -234,6 +240,10 @@ public:
         const bool kLeftOut = preview_ != nullptr && preview_->looking().has_value() &&
                               (preview_->overlays() & static_cast<std::uint8_t>(view::Overlay::Ui)) == 0;
         const ui::DrawList* drawn = kLeftOut ? nullptr : ui_->drawn();
+        // Not on a headset's panel, nor over what an editor looks at.
+        if (loading_.has_value() && !kPanel.has_value() && !kLeftOut) {
+            drawn = underLoading(drawn, frame.now, static_cast<float>(kSize.first), static_cast<float>(kSize.second));
+        }
         const auto kImages = [ui = ui_](std::uint64_t id) {
             return ui->image(id);
         };
@@ -296,6 +306,28 @@ private:
         std::unique_ptr<UiRenderer> renderer;
         Seen seen;
     };
+
+    /// `drawn` with how far the loading is over it, until the first whole
+    /// picture is seen.
+    const ui::DrawList*
+    underLoading(const ui::DrawList* drawn, execution::MonotonicInstant now, float width, float height) {
+        const float kScale = drawn != nullptr ? drawn->scale : std::max(height / 1080, 1.0F);
+        const ui::DrawList* over = loading_->at(now, frames_->left(), width / kScale, height / kScale, kScale);
+        if (over == nullptr) {
+            loading_.reset();
+            return drawn;
+        }
+        if (drawn == nullptr) {
+            return over;
+        }
+        loaded_ = *drawn;
+        for (const ui::Box& kEach : over->boxes) {
+            loaded_.commands.push_back(
+                {.kind = ui::DrawCommand::Kind::Box, .index = static_cast<std::uint32_t>(loaded_.boxes.size())});
+            loaded_.boxes.push_back(kEach);
+        }
+        return &loaded_;
+    }
 
     /// Each window beside the shown one, where an editor shows a panel
     /// apart: laid out to its size and drawn by its own renderer,
@@ -369,6 +401,9 @@ private:
     render::Frames* frames_ = nullptr;
     ui::UiFrames* ui_ = nullptr;
     view::PreviewCamera* preview_ = nullptr;
+    /// What is seen until the first whole picture, and the UI with it over it.
+    std::optional<LoadingScreen> loading_;
+    ui::DrawList loaded_;
     std::unique_ptr<UiRenderer> renderer_;
     Seen seen_;
     std::map<std::uint64_t, Aside> asides_;
