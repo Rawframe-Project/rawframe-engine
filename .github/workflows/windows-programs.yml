@@ -29,6 +29,8 @@ jobs:
     timeout-minutes: 60
     env:
       SCCACHE_CACHE_SIZE: 600M
+      # The compiler runs by itself where sccache's server fails.
+      SCCACHE_IGNORE_SERVER_IO_ERROR: 1
     permissions:
       contents: read
     steps:
@@ -62,7 +64,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Local/Mozilla/sccache
-          key: sccache-windows-development-${{ github.sha }}
+          key: sccache-windows-development-${{ github.run_id }}
           restore-keys: sccache-windows-development-
       - name: Restore MsQuic and OpenSSL
         id: quic
@@ -103,7 +105,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Local/Mozilla/sccache
-          key: sccache-windows-development-${{ github.sha }}
+          key: sccache-windows-development-${{ github.run_id }}
         continue-on-error: true
       - name: Gather the programs
         run: |
