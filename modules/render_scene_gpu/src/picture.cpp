@@ -49,6 +49,7 @@ result::Status PicturePass::declare(const render_scene::SceneFrame& frame,
                                     mrhiResourceId table,
                                     bool tabled,
                                     bool gradedFirst,
+                                    bool local,
                                     std::vector<mrhiAccess>& writes) {
     block_ = pictureOf(frame);
     table_ = table;
@@ -60,14 +61,16 @@ result::Status PicturePass::declare(const render_scene::SceneFrame& frame,
         block_.bloom = {
             frame.bloom.intensity, 1.0F / static_cast<float>(bloomLevels), frame.bloom.threshold > 0 ? 1.0F : 0.0F, 0};
     }
+    block_.local[0] = local ? 1.0F : 0.0F;
     graded_ = {};
     if (gradedFirst_) {
-        // The grade's pass does the bloom, the grade, and the table, and
+        // The grade's pass does the local exposure, the bloom, the grade, and the table, and
         // the tonemapper's none of them.
         gradeBlock_ = block_;
         gradeBlock_.display[2] = 1;
         block_.power[3] = 0;
         block_.bloom = {};
+        block_.local = {};
         block_.display[1] = 0;
         mrhiTextureDef def = mrhiDefaultTextureDef();
         def.format = kSceneFormat;
@@ -116,17 +119,21 @@ mrhiPassDef drawingInto(mrhiResourceId into, bool clears, const std::vector<mrhi
 
 } // namespace
 
-result::Result<mrhiResourceId> PicturePass::addGrade(mrhiResourceId shown, mrhiResourceId spread) {
+result::Result<mrhiResourceId>
+PicturePass::addGrade(mrhiResourceId shown, mrhiResourceId spread, mrhiResourceId lifts) {
     shown_ = shown;
     gradeSpread_ = spread;
+    gradeLifts_ = lifts;
     if (!gradedFirst_) {
         return shown;
     }
     std::vector<mrhiAccess> reads = {wholeOf(shown, mrhi_accessSampled),
                                      wholeOf(gradeResource_, mrhi_accessUniform),
                                      wholeOf(table_, mrhi_accessSampled)};
-    if (spread.index1 != 0) {
-        reads.push_back(wholeOf(spread, mrhi_accessSampled));
+    for (const mrhiResourceId kAsked : {spread, lifts}) {
+        if (kAsked.index1 != 0) {
+            reads.push_back(wholeOf(kAsked, mrhi_accessSampled));
+        }
     }
     mrhiPassDef def = drawingInto(graded_, false, reads);
     def.colorTargets[0].load = mrhi_loadDiscard;
@@ -140,14 +147,18 @@ result::Result<mrhiResourceId> PicturePass::addGrade(mrhiResourceId shown, mrhiR
     return graded_;
 }
 
-result::Status PicturePass::addTonemap(mrhiResourceId light, mrhiResourceId spread, mrhiResourceId into, bool clears) {
+result::Status PicturePass::addTonemap(
+    mrhiResourceId light, mrhiResourceId spread, mrhiResourceId lifts, mrhiResourceId into, bool clears) {
     light_ = light;
     spread_ = gradedFirst_ ? mrhiResourceId{} : spread;
+    lifts_ = gradedFirst_ ? mrhiResourceId{} : lifts;
     std::vector<mrhiAccess> reads = {wholeOf(light_, mrhi_accessSampled),
                                      wholeOf(blockResource_, mrhi_accessUniform),
                                      wholeOf(table_, mrhi_accessSampled)};
-    if (spread_.index1 != 0) {
-        reads.push_back(wholeOf(spread_, mrhi_accessSampled));
+    for (const mrhiResourceId kAsked : {spread_, lifts_}) {
+        if (kAsked.index1 != 0) {
+            reads.push_back(wholeOf(kAsked, mrhi_accessSampled));
+        }
     }
     mrhiPassDef tonemapDef = drawingInto(into, clears, reads);
     if (timer_ != nullptr) {
@@ -188,19 +199,20 @@ namespace {
 
 /// The picture's shader drawn in `pass` with `pipeline`: the light
 /// `light`, the grade `block`, the bloom's `spread` (the light where there
-/// is none, which the shader does not read then), and the grading
-/// table, a volume.
+/// is none, which the shader does not read then), the grading
+/// table, a volume, and the local exposure's lifts, as the spread.
 result::Status drawPicture(mrhiDevice* native,
                            mrhiPassId pass,
                            mrhiGraphicsPipelineId pipeline,
                            const Pipelines& pipelines,
-                           std::array<mrhiResourceId, 4> bound) {
-    const auto& [kLight, kBlock, kSpread, kTable] = bound;
-    std::array<mrhiBinding, 5> binding = {textureAt(0, kLight),
+                           std::array<mrhiResourceId, 5> bound) {
+    const auto& [kLight, kBlock, kSpread, kTable, kLifts] = bound;
+    std::array<mrhiBinding, 6> binding = {textureAt(0, kLight),
                                           bufferAt(1, kBlock, sizeof(PictureBlock)),
                                           textureAt(2, kSpread.index1 != 0 ? kSpread : kLight),
                                           samplerAt(3, pipelines.filteredSampler),
-                                          textureAt(4, kTable)};
+                                          textureAt(4, kTable),
+                                          textureAt(5, kLifts.index1 != 0 ? kLifts : kLight)};
     binding[4].viewKind = mrhi_texture3d;
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native, pass)) != mrhi_success ||
@@ -219,13 +231,19 @@ result::Status PicturePass::recordGrade(const Pipelines& pipelines) {
     if (!gradedFirst_) {
         return {};
     }
-    return drawPicture(
-        native_, gradePass_, pipelines.grade.pipeline, pipelines, {shown_, gradeResource_, gradeSpread_, table_});
+    return drawPicture(native_,
+                       gradePass_,
+                       pipelines.grade.pipeline,
+                       pipelines,
+                       {shown_, gradeResource_, gradeSpread_, table_, gradeLifts_});
 }
 
 result::Status PicturePass::recordTonemap(const Pipelines& pipelines) {
-    return drawPicture(
-        native_, tonemapPass_, pipelines.tonemap.pipeline, pipelines, {light_, blockResource_, spread_, table_});
+    return drawPicture(native_,
+                       tonemapPass_,
+                       pipelines.tonemap.pipeline,
+                       pipelines,
+                       {light_, blockResource_, spread_, table_, lifts_});
 }
 
 result::Status PicturePass::recordFxaa(const Pipelines& pipelines) {

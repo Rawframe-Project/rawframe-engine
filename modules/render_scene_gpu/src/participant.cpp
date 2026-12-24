@@ -40,6 +40,7 @@ constexpr diagnostics::EventIdentity kProgramsOfAnotherScene{"scene", "scene_pro
 constexpr diagnostics::EventIdentity kMeshesPast{"scene", "scene_meshes_past"};
 constexpr diagnostics::EventIdentity kHeldSummary{"scene", "scene_held_summary"};
 constexpr diagnostics::EventIdentity kCoversSummary{"scene", "scene_covers_summary"};
+constexpr diagnostics::EventIdentity kLocalSummary{"scene", "scene_local_exposure_summary"};
 constexpr diagnostics::EventIdentity kStandsSummary{"scene", "scene_stands_summary"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
 constexpr diagnostics::EventIdentity kOverlaySummary{"scene", "scene_overlay_summary"};
@@ -569,6 +570,12 @@ public:
                          "what the device drew of the plants of one client's stands",
                          {diagnostics::field("plantDraws", statistics.plantDraws),
                           diagnostics::field("plantsLeftOut", statistics.plantsLeftOut)});
+        }
+        if (statistics.framesLocallyExposed > 0) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kLocalSummary,
+                         "one client's frames in which each place was exposed by its own light",
+                         {diagnostics::field("framesLocallyExposed", statistics.framesLocallyExposed)});
         }
         if (statistics.framesOverlaid > 0) {
             emitter_.log(diagnostics::Severity::Info,

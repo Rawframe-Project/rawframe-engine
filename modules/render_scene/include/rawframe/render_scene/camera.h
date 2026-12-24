@@ -45,6 +45,8 @@ struct SceneCamera {
     std::optional<AmbientOcclusion> occlusion;
     /// The camera's bloom, if it asks.
     std::optional<Bloom> bloom;
+    /// The camera's local exposure, if it asks.
+    std::optional<LocalExposure> localExposure;
     /// The camera's screen-space reflections, if it asks.
     std::optional<ScreenSpaceReflections> reflections;
     /// The camera's motion blur, if it asks.

@@ -30,6 +30,7 @@ private:
     std::optional<schema::ComponentTypeId> grading_;
     std::optional<schema::ComponentTypeId> occlusion_;
     std::optional<schema::ComponentTypeId> bloom_;
+    std::optional<schema::ComponentTypeId> localExposure_;
     std::optional<schema::ComponentTypeId> reflections_;
     std::optional<schema::ComponentTypeId> motionBlur_;
     std::optional<schema::ComponentTypeId> depthOfField_;

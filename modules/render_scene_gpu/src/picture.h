@@ -39,7 +39,8 @@ public:
     /// Joins the open frame, at `width` by `height`, with the bloom's
     /// `bloomLevels` (nought for none) and the grading `table` its colors
     /// are looked up in where `tabled` (the plain one otherwise),
-    /// graded first where `gradedFirst`: its grade declared, and what the
+    /// graded first where `gradedFirst`, and lifted by the local exposure
+    /// where `local`: its grade declared, and what the
     /// upload pass writes added to `writes`.
     result::Status declare(const render_scene::SceneFrame& frame,
                            bool made,
@@ -49,18 +50,20 @@ public:
                            mrhiResourceId table,
                            bool tabled,
                            bool gradedFirst,
+                           bool local,
                            std::vector<mrhiAccess>& writes);
 
     /// Whether the open frame is antialiased by FXAA.
     [[nodiscard]] bool smoothed() const noexcept;
 
     /// Graded first, the grade's pass, reading the light `shown` and the
-    /// bloom's `spread` (none for none), into a light of its own, which it
-    /// gives; `shown` otherwise, and no pass.
-    result::Result<mrhiResourceId> addGrade(mrhiResourceId shown, mrhiResourceId spread);
-    /// The tonemapper's pass, reading `light` (and the bloom's `spread`
+    /// bloom's `spread` and the local exposure's `lifts` (none for none), into
+    /// a light of its own, which it gives; `shown` otherwise, and no pass.
+    result::Result<mrhiResourceId> addGrade(mrhiResourceId shown, mrhiResourceId spread, mrhiResourceId lifts);
+    /// The tonemapper's pass, reading `light` (and what the grade's would
     /// unless graded first), into `into`, cleared first when `clears`.
-    result::Status addTonemap(mrhiResourceId light, mrhiResourceId spread, mrhiResourceId into, bool clears);
+    result::Status
+    addTonemap(mrhiResourceId light, mrhiResourceId spread, mrhiResourceId lifts, mrhiResourceId into, bool clears);
     /// FXAA's pass, reading the tonemapped `display` into `into`.
     result::Status addFxaa(mrhiResourceId display, mrhiResourceId into, bool clears);
 
@@ -94,6 +97,8 @@ private:
     mrhiResourceId light_{};
     mrhiResourceId spread_{};
     mrhiResourceId gradeSpread_{};
+    mrhiResourceId lifts_{};
+    mrhiResourceId gradeLifts_{};
     mrhiResourceId display_{};
     mrhiResourceId table_{};
     mrhiPassId gradePass_{};

@@ -119,6 +119,12 @@ struct Bloom {
     float threshold = 0;
 };
 
+/// `rawframe.model.LocalExposure` as C++ reads it.
+struct LocalExposure {
+    float shadows = 0;
+    float highlights = 0;
+};
+
 /// `rawframe.model.ScreenSpaceReflections` as C++ reads it.
 struct ScreenSpaceReflections {
     float distance = 0;

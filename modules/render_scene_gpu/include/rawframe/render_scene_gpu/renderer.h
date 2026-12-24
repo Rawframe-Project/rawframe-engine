@@ -143,11 +143,12 @@ struct RendererStatistics {
     std::uint64_t framesOverlaid = 0;
     std::uint64_t overlayPieces = 0;
     std::uint64_t framesGrounded = 0;
-    /// Frames with ambient occlusion, with bloom, with
+    /// Frames with ambient occlusion, with bloom, with local exposure, with
     /// screen-space reflections, with motion blur, with depth
     /// of field, and with contact shadows.
     std::uint64_t framesOccluded = 0;
     std::uint64_t framesBloomed = 0;
+    std::uint64_t framesLocallyExposed = 0;
     std::uint64_t framesReflected = 0;
     /// Frames with a mirror.
     std::uint64_t framesMirrored = 0;

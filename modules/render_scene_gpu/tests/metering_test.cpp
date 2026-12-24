@@ -11,6 +11,7 @@
 #include "rawframe/test/test.h"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 
 using namespace rawframe;
@@ -101,4 +102,93 @@ RAWFRAME_TEST(CenteredMeteringCountsTheMiddleMore) {
     const int kCentered = kCorner(1);
     std::printf("the sky's corner: every pixel alike %d, the middle counting more %d\n", kEvenly, kCentered);
     RAWFRAME_EXPECT(kEvenly > 60 && kCentered + 20 < kEvenly);
+}
+
+RAWFRAME_TEST(ADimRoomAndItsWindowShowTogether) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // A wall that fills the picture and a window before it, each so many
+    // stops over middle grey, as the picture's linear light.
+    const auto kShown = [&](float wall, float window, bool local, bool glow = false) {
+        SceneFrame frame = looking();
+        frame.shadows.count = 0;
+        frame.lights.sun = frame.lights.sky = frame.lights.ground = {0, 0, 0};
+        frame.tonemapper = render_scene::Tonemapper::Linear;
+        frame.localExposure = {.enabled = local, .shadows = 0.6F, .highlights = 0.7F};
+        frame.bloom = {.enabled = glow, .intensity = 0.5F, .threshold = 0.5F};
+        for (const float kStops : {wall, window}) {
+            render_scene::MaterialBlob lit = render_scene::noMaterial();
+            lit[0] = lit[1] = lit[2] = 0;
+            lit[8] = lit[9] = lit[10] = 0.18F * std::exp2(kStops) * 1.2F * std::exp2(15.0F);
+            frame.materials.push_back(lit);
+        }
+        frame.draws = {box(40, 30, {1, 1, 1, 1}), box(4, 0.6F, {1, 1, 1, 1})};
+        frame.draws[0].material = static_cast<std::uint32_t>(frame.materials.size()) - 2;
+        frame.draws[1].material = static_cast<std::uint32_t>(frame.materials.size()) - 1;
+        // Once each effect it asks is there.
+        auto pixels = drawn(**framer, **made, frame, kMeshes);
+        if (glow) {
+            pixels = drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::framesBloomed);
+        }
+        if (local) {
+            pixels = drawnWith(
+                **framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::framesLocallyExposed);
+        }
+        RAWFRAME_EXPECT(pixels.has_value());
+        std::array<float, 3> light{};
+        // The window, the wall a few texels beside it, and the wall's corner.
+        for (std::size_t each = 0; pixels.has_value() && each < light.size(); ++each) {
+            light.at(each) =
+                lightAt(*pixels, kSide / 2 + std::array<std::uint32_t, 3>{0, 9, 29}.at(each), kSide / 2)[1];
+        }
+        std::printf("a wall at %.1f and a window at %.1f stops%s%s: %.4f, %.4f beside it, %.4f far off\n",
+                    static_cast<double>(wall),
+                    static_cast<double>(window),
+                    local ? ", each place exposed" : "",
+                    glow ? ", with its glow" : "",
+                    static_cast<double>(light[0]),
+                    static_cast<double>(light[1]),
+                    static_cast<double>(light[2]));
+        return light;
+    };
+    const std::array<float, 3> kPlain = kShown(-5, 2.7F, false);
+    const std::array<float, 3> kLocal = kShown(-5, 2.7F, true);
+    // The window is 0.89 on an RTX 5080.
+    RAWFRAME_EXPECT(kPlain[0] > 0.99F && kLocal[0] < 0.92F && kLocal[2] > 4 * kPlain[2]);
+    // No dark rim round the window, and no light one.
+    RAWFRAME_EXPECT(std::abs(kLocal[1] - kLocal[2]) < 0.25F * kLocal[2]);
+    // The window's glow on the wall is no stronger for the lifted wall.
+    const float kGlow = kShown(-5, 2.7F, false, true)[1] - kPlain[1];
+    const float kLiftedGlow = kShown(-5, 2.7F, true, true)[1] - kLocal[1];
+    RAWFRAME_EXPECT(kGlow > 0.005F && std::abs(kLiftedGlow - kGlow) < 0.2F * kGlow);
+    // A small difference keeps its contrast at every brightness, that of the
+    // pictures the filter takes and those between two: a wall's grain does not
+    // come and go in rings as a lamp's light falls off.
+    for (const float kWall : {1.25F, 1.85F, 2.45F, 3.05F}) {
+        const std::array<float, 3> kGrain = kShown(kWall, kWall + 0.3F, true);
+        const float kKept = std::log2(kGrain[0] / kGrain[2]) / 0.3F;
+        std::printf("a wall at %.2f stops keeps %.2f of a small contrast\n",
+                    static_cast<double>(kWall),
+                    static_cast<double>(kKept));
+        RAWFRAME_EXPECT(kKept > 0.87F && kKept < 1.1F);
+    }
+    // And none of it is there once it is off again.
+    RAWFRAME_EXPECT(kShown(-5, 2.7F, false) == kPlain);
+    // An evenly lit picture stays as it is.
+    const std::array<float, 3> kEven = kShown(0, 0.4F, false);
+    const std::array<float, 3> kAsIs = kShown(0, 0.4F, true);
+    for (std::size_t each = 0; each < kEven.size(); ++each) {
+        RAWFRAME_EXPECT(std::abs(kEven.at(each) - kAsIs.at(each)) < 0.05F * kEven.at(each));
+    }
 }

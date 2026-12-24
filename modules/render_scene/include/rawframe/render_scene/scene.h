@@ -23,6 +23,7 @@
 #include "rawframe/render_scene/camera.h"
 #include "rawframe/render_scene/components.h"
 #include "rawframe/render_scene/draw.h"
+#include "rawframe/render_scene/lens.h"
 #include "rawframe/render_scene/wind.h"
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
@@ -598,22 +599,6 @@ struct SceneOcclusion {
 /// above nought.
 [[nodiscard]] SceneOcclusion occlusionOf(const std::optional<AmbientOcclusion>& asked) noexcept;
 
-/// The bloom: whether the view has it, how much of the
-/// spread light is mixed with the light as it is (up to one), and how
-/// bright light must be to spread, as the exposure scales it: nought for
-/// all, and above that what spreads is added.
-struct SceneBloom {
-    bool enabled = false;
-    float intensity = 0;
-    float threshold = 0;
-
-    friend bool operator==(const SceneBloom&, const SceneBloom&) = default;
-};
-
-/// The bloom a camera's `Bloom` asks for, made sound: none for an
-/// intensity not finite or not above nought, or a threshold not finite.
-[[nodiscard]] SceneBloom bloomOf(const std::optional<Bloom>& asked) noexcept;
-
 /// The screen-space reflections: whether the view has them,
 /// and how far a reflection is followed, in meters (a tenth to a hundred).
 struct SceneScreenReflections {
@@ -829,6 +814,7 @@ struct SceneFrame {
     SceneGrading grading;
     SceneOcclusion occlusion;
     SceneBloom bloom;
+    SceneLocalExposure localExposure;
     SceneScreenReflections reflections;
     SceneMotionBlur motionBlur;
     SceneDepthOfField depthOfField;
@@ -1321,6 +1307,7 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> grading;
     std::optional<schema::ComponentTypeId> occlusion;
     std::optional<schema::ComponentTypeId> bloom;
+    std::optional<schema::ComponentTypeId> localExposure;
     std::optional<schema::ComponentTypeId> reflections;
     std::optional<schema::ComponentTypeId> motionBlur;
     std::optional<schema::ComponentTypeId> depthOfField;
@@ -1366,7 +1353,7 @@ struct GameScene {
 /// in `program` must be what this module reads, and its meshes. Refuses
 /// (`NoModels`) a game with no model component, and (`BadComponents`) one
 /// with two cameras, auto-exposures, gradings, ambient occlusions, blooms,
-/// screen-space reflections, motion blurs, depths of field, contact
+/// local exposures, screen-space reflections, motion blurs, depths of field, contact
 /// shadows, suns, or skies.
 [[nodiscard]] result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const kest::Program& program);
 
