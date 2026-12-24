@@ -1194,8 +1194,13 @@ Beyond beyond(float3 placed, float3 bent, float3 up, float reach, float2 size)
     float3 way = normalize(lerp(straight, bent, steep));
     float along = followedInto(placed, way, up, reach, size, tilt);
     const float2 on = drawnOn(from + mul(frame.viewProjection, float4(way, 0.0)) * along, size, tilt).xy;
-    const float2 inside = min(on, 1.0 - on);
-    const float held = smoothstep(0.0, 0.1, min(inside.x, inside.y));
+    // Toward the edge it goes over within four times as far as it is moved: any
+    // sooner, and it would come back as fast as the picture goes on, and draw
+    // one line of what is beneath out into stripes.
+    const float2 moved = on - start.xy;
+    const float2 room = lerp(start.xy, 1.0 - start.xy, step(0.0, moved)) / max(abs(moved), 1e-6);
+    const float past = 1.0 - saturate(min(room.x, room.y) * 0.25);
+    const float held = 1.0 - past * past;
     if (held < 1.0)
     {
         way = normalize(lerp(straight, bent, steep * held));
