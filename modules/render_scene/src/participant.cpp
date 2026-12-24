@@ -195,6 +195,8 @@ public:
                                   .skyChange = game->skyChange,
                                   .sunDisc = game->sunDisc,
                                   .sunShadows = game->sunShadows,
+                                  .stars = game->stars,
+                                  .clouds = game->clouds,
                                   .fog = game->fog,
                                   .wind = game->wind,
                                   .mirror = game->mirror,

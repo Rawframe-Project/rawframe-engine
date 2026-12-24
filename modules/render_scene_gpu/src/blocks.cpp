@@ -203,7 +203,50 @@ SkyBlock skyOf(const render_scene::SceneFrame& frame, const FrameBlock& block, c
                     .halo = {kLights.halo[0],
                              kLights.halo[1],
                              kLights.halo[2],
-                             kLights.haloSpread > 0 ? 1.0F / kLights.haloSpread : 0.0F}};
+                             kLights.haloSpread > 0 ? 1.0F / kLights.haloSpread : 0.0F},
+                    .stars = {frame.stars.luminance,
+                              static_cast<float>(std::max<std::uint32_t>(frame.stars.side, 1)),
+                              frame.stars.twinkle,
+                              static_cast<float>(std::fmod(frame.time[0], 1024.0))},
+                    .clouds = cloudsOf(frame, block)};
+}
+
+namespace {
+
+/// Where in its noise a cloud begins that takes `share` of the sky: the
+/// noise lies about a half as chance does, `spread` its deviation, and is a
+/// whole cloud `edge` further on; one, which it never reaches, for none.
+/// Measured over 400,000 places, the share is right to three hundredths.
+float beginsAt(float share, float spread, float edge) noexcept {
+    if (share <= 0) {
+        return 1;
+    }
+    const float kShare = std::clamp(share, 0.001F, 0.999F);
+    // The normal distribution's quantile, by the logistic's.
+    return 0.5F - (spread * 0.6F * std::log(kShare / (1 - kShare))) - (edge / 2);
+}
+
+} // namespace
+
+CloudBlock cloudsOf(const render_scene::SceneFrame& frame, const FrameBlock& block) noexcept {
+    const render_scene::SceneClouds& kClouds = frame.clouds;
+    CloudBlock made;
+    if (!kClouds.enabled) {
+        return made;
+    }
+    // The spreads of `clouds.slang`'s noises, and its edges.
+    made.cover = {beginsAt(kClouds.cover, 0.0928F, 0.16F), beginsAt(kClouds.streaks, 0.0651F, 0.12F), kClouds.above, 1};
+    made.place = {kClouds.place[0], kClouds.place[1], kClouds.wind[0], kClouds.wind[1]};
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        // The sun's light spread evenly, and the sky's from all around: with
+        // a picture its mean, the first of its irradiance's terms.
+        constexpr float kFirstTerm = 0.282095F;
+        const bool kPictured = block.environment[3] > 0.5F;
+        made.sun[channel] = kClouds.albedo[channel] * kClouds.sunlight * block.sun[channel] / std::numbers::pi_v<float>;
+        made.around[channel] = kClouds.albedo[channel] * block.sky[channel] *
+                               (kPictured ? block.irradiance[0][channel] * kFirstTerm : 1.0F);
+    }
+    return made;
 }
 
 render::AirBlock skyAirOf(render::AirBlock air, bool pictured) noexcept {

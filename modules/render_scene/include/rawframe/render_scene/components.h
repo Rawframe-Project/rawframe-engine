@@ -213,6 +213,25 @@ struct SunDisc {
     float spread = 0;
 };
 
+/// `rawframe.model.Stars` as C++ reads it.
+struct Stars {
+    float luminance = 0;
+    float twinkle = 0;
+    std::uint32_t count = 0;
+};
+
+/// `rawframe.model.Clouds` as C++ reads it.
+struct Clouds {
+    float cover = 0;
+    float streaks = 0;
+    float size = 0;
+    float height = 0;
+    float windX = 0;
+    float windZ = 0;
+    float sunlight = 0;
+    std::uint32_t color = 0xFFFFFFFF;
+};
+
 /// `rawframe.model.Fog` as C++ reads it.
 struct Fog {
     float visibility = 0;

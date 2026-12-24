@@ -8,7 +8,10 @@
 // that was behind the eye, as the models have it (scene.slang).
 
 import air;
+import clouds;
 import light;
+import lighting;
+import stars;
 
 struct Sky
 {
@@ -30,7 +33,11 @@ struct Sky
     float4 toSun;
     float4 disc;
     float4 halo;
-    // The air the sky is seen through.
+    // The stars: the brightest's light, nought for none; the cells along a
+    // cube's edge; how much they flicker; and the time.
+    float4 stars;
+    // The clouds over it, and the air the sky is seen through.
+    Clouds clouds;
     Air air;
 }
 
@@ -113,9 +120,20 @@ Written fs(Corner corner)
         const float3 picture = environmentTexture.SampleLevel(environmentSampler, toward, 0.0).rgb;
         written.color = float4(picture * sky.light.rgb * exposure[0].value.y, 1.0);
     }
+    if (sky.stars.x > 0.0)
+    {
+        written.color.rgb +=
+            starlight(sky.stars.x, sky.stars.y, sky.stars.z, sky.stars.w, toward) * exposure[0].value.y;
+    }
     if (sky.disc.w > 0.5)
     {
         written.color.rgb = min(written.color.rgb + sunAlong(toward) * exposure[0].value.y, float3(kMostLight));
+    }
+    if (sky.clouds.cover.w > 0.5)
+    {
+        const float3 behind = bounded(written.color.rgb) / max(exposure[0].value.y, 1e-12);
+        written.color.rgb =
+            bounded(throughClouds(sky.clouds, toward, sky.toSun.xyz, behind) * exposure[0].value.y);
     }
     if (sky.air.around.w > 0.5)
     {

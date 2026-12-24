@@ -122,6 +122,10 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
         } else if (world_kest::ofEngineType(component, "rawframe.model.SunShadows")) {
             RAWFRAME_TRY(
                 kOne(loaded.sunShadows, component.id, "a game says at most once how far the sun's shadows reach"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Stars")) {
+            RAWFRAME_TRY(kOne(loaded.stars, component.id, "a game has at most one of stars"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Clouds")) {
+            RAWFRAME_TRY(kOne(loaded.clouds, component.id, "a game has at most one of clouds"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Fog")) {
             RAWFRAME_TRY(kOne(loaded.fog, component.id, "a game has at most one fog"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Wind")) {
@@ -327,6 +331,23 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                           "rawframe.model.SunShadows",
                           sizeof(SunShadows),
                           {{"distance", offsetof(SunShadows, distance)}, {"first", offsetof(SunShadows, first)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.stars.has_value(),
+                          "rawframe.model.Stars",
+                          sizeof(Stars),
+                          {{"luminance", offsetof(Stars, luminance)},
+                           {"twinkle", offsetof(Stars, twinkle)},
+                           {"count", offsetof(Stars, count)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.clouds.has_value(),
+                          "rawframe.model.Clouds",
+                          sizeof(Clouds),
+                          {{"cover", offsetof(Clouds, cover)},
+                           {"streaks", offsetof(Clouds, streaks)},
+                           {"size", offsetof(Clouds, size)},
+                           {"height", offsetof(Clouds, height)},
+                           {"windX", offsetof(Clouds, windX)},
+                           {"windZ", offsetof(Clouds, windZ)},
+                           {"sunlight", offsetof(Clouds, sunlight)},
+                           {"color", offsetof(Clouds, color)}}));
     RAWFRAME_TRY(kLaidOut(loaded.fog.has_value(),
                           "rawframe.model.Fog",
                           sizeof(Fog),

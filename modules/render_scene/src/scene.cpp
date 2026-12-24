@@ -182,6 +182,20 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     latest.seconds = running;
     frame.wind = {blowing, before.wind.value_or(blowing)};
     latest.wind = blowing;
+    if (cloudsNow.has_value()) {
+        // From how far the wind would have taken them since the World began,
+        // the same for all it is shown to; then by the wind of each frame,
+        // so another wind turns them where they are.
+        const double kPast = seconds - cloudsAt.value_or(0);
+        const std::array<float, 2> kWind{cloudsNow->windX, cloudsNow->windZ};
+        for (std::size_t axis = 0; axis < kWind.size(); ++axis) {
+            const double kWent = static_cast<double>(kWind[axis]) * kPast;
+            cloudsDrift[axis] += std::isfinite(kWent) ? kWent : 0;
+        }
+        cloudsAt = seconds;
+    }
+    frame.stars = starsOf(starsNow);
+    frame.clouds = cloudsOf(cloudsNow, camera.eye, cloudsDrift);
     frame.draws.clear();
     frame.named.clear();
     frame.palette.clear();
@@ -926,6 +940,12 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     }
     if (settings.sunShadows.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->sunShadows, kQueryOf(*settings.sunShadows, sizeof(SunShadows)));
+    }
+    if (settings.stars.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->stars, kQueryOf(*settings.stars, sizeof(Stars)));
+    }
+    if (settings.clouds.has_value()) {
+        RAWFRAME_TRY_ASSIGN(state->clouds, kQueryOf(*settings.clouds, sizeof(Clouds)));
     }
     if (settings.fog.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->fog, kQueryOf(*settings.fog, sizeof(Fog)));

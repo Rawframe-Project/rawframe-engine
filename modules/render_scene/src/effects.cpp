@@ -2,7 +2,10 @@
 #include "space.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <numbers>
 
 namespace rawframe::render_scene {
 
@@ -32,6 +35,55 @@ SceneAir airOf(const std::optional<Fog>& asked, double eyeHeight) noexcept {
         .glow = std::clamp(kFinite(asked->glow), 0.0F, 0.95F)};
     made.enabled = (made.extinction[0] > 0 || made.extinction[1] > 0) && std::isfinite(made.above);
     return made.enabled ? made : SceneAir{};
+}
+
+SceneStars starsOf(const std::optional<Stars>& asked) noexcept {
+    if (!asked.has_value() || !std::isfinite(asked->luminance) || asked->luminance <= 0 || asked->count == 0) {
+        return {};
+    }
+    // Of a face's cells about half hold a star, so that they stand as thick
+    // everywhere: π times the side's square over the six. More than a
+    // million would be smaller than their cells' pixels.
+    const double kCount = std::min(asked->count, 1'000'000U);
+    return SceneStars{.luminance = asked->luminance,
+                      .side =
+                          std::max(static_cast<std::uint32_t>(std::lround(std::sqrt(kCount / std::numbers::pi))), 1U),
+                      .twinkle = std::isfinite(asked->twinkle) ? std::clamp(asked->twinkle, 0.0F, 1.0F) : 0.0F};
+}
+
+SceneClouds cloudsOf(const std::optional<Clouds>& asked,
+                     const std::array<double, 3>& eye,
+                     const std::array<double, 2>& drift) noexcept {
+    const auto kFinite = [](float value) {
+        return std::isfinite(value) ? value : 0.0F;
+    };
+    if (!asked.has_value() || !std::isfinite(asked->size) || asked->size <= 0) {
+        return {};
+    }
+    const double kSize = std::max(asked->size, 1.0F);
+    const float kWindX = kFinite(asked->windX);
+    const float kWindZ = kFinite(asked->windZ);
+    // Where the eye is among the heaps, wound back over a stretch far longer
+    // than any session drifts, where a float still holds a pixel.
+    constexpr double kStretch = 65536;
+    const auto kPlaced = [&](double along, double went) {
+        const double kAt = std::fmod((along - went) / kSize, kStretch);
+        return std::isfinite(kAt) ? static_cast<float>(kAt) : 0.0F;
+    };
+    const float kSpeed = std::hypot(kWindX, kWindZ);
+    SceneClouds made{.cover = std::clamp(kFinite(asked->cover), 0.0F, 1.0F),
+                     .streaks = std::clamp(kFinite(asked->streaks), 0.0F, 1.0F),
+                     // Never less than a twentieth of a heap over the eye.
+                     .above = static_cast<float>(std::clamp((kFinite(asked->height) - eye[1]) / kSize, 0.05, 1000.0)),
+                     .place = {kPlaced(eye[0], drift[0]), kPlaced(eye[2], drift[1])},
+                     // From the ground's dusk to a noon up there, at most.
+                     .sunlight = std::clamp(kFinite(asked->sunlight), 0.0F, 1e6F),
+                     .albedo = colorOf(asked->color)};
+    if (kSpeed > 0 && std::isfinite(kSpeed)) {
+        made.wind = {kWindX / kSpeed, kWindZ / kSpeed};
+    }
+    made.enabled = made.cover > 0 || made.streaks > 0;
+    return made.enabled ? made : SceneClouds{};
 }
 
 SceneOcclusion occlusionOf(const std::optional<AmbientOcclusion>& asked) noexcept {

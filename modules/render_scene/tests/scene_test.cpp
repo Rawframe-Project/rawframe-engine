@@ -398,6 +398,50 @@ RAWFRAME_TEST(WhatTheSkyGivesAndTheSunsDiscAreTheGames) {
                     kBroken.disc == kNone && kBroken.halo == kNone && kBroken.nextShare == 1);
 }
 
+RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
+    const float kNan = std::numeric_limits<float>::quiet_NaN();
+    const std::array<double, 3> kEye{300, 200, -900};
+    const Clouds kAsked{.cover = 0.5F,
+                        .streaks = 7,
+                        .size = 1000,
+                        .height = 1200,
+                        .windX = 3,
+                        .windZ = 4,
+                        .sunlight = 5,
+                        .color = 0xFFFFFFFF};
+    const SceneClouds kMade = cloudsOf(kAsked, kEye, {100, 0});
+    RAWFRAME_EXPECT(kMade.enabled && kMade.cover == 0.5F && kMade.streaks == 1 && near(kMade.above, 1) &&
+                    near(kMade.place[0], 0.2F) && near(kMade.place[1], -0.9F) && near(kMade.wind[0], 0.6F) &&
+                    near(kMade.wind[1], 0.8F) && kMade.sunlight == 5);
+    RAWFRAME_EXPECT(cloudsOf(Clouds{.cover = 1, .size = kNan}, kEye, {}) == SceneClouds{} &&
+                    cloudsOf(Clouds{.cover = kNan, .size = 10}, kEye, {}) == SceneClouds{});
+    // What is not finite is nought, and an eye over them stays under.
+    const SceneClouds kOdd = cloudsOf(
+        Clouds{.cover = 1, .size = 10, .height = kNan, .windX = kNan, .sunlight = kNan}, {0, 5, 1e300}, {kNan, 0});
+    RAWFRAME_EXPECT(kOdd.enabled && kOdd.above == 0.05F && kOdd.wind == (std::array<float, 2>{1, 0}) &&
+                    kOdd.place[0] == 0 && kOdd.sunlight == 0 && std::isfinite(kOdd.place[1]));
+    const SceneStars kStars = starsOf(Stars{.luminance = 1, .twinkle = kNan, .count = 0xFFFFFFFF});
+    RAWFRAME_EXPECT(kStars.twinkle == 0 && kStars.side == 564 &&
+                    starsOf(Stars{.luminance = kNan, .count = 9}) == SceneStars{});
+
+    // They go with the presented time: where the wind took them since the
+    // World began for one who joins late, and on from there in a new wind.
+    Rig early;
+    Rig late;
+    Clouds blown{.cover = 0.5F, .size = 100, .height = 1000, .windX = -10};
+    const auto kAt = [&](Rig& rig, double seconds) {
+        const world::EntityHandle kSky = *rig.world.create();
+        RAWFRAME_EXPECT(rig.world.insertErased(kSky, *rig.schema->find(kCloudsId), &blown).has_value());
+        rig.scene->shownAt(seconds);
+        const float kPlace = rig.frame({}).clouds.place[0];
+        RAWFRAME_EXPECT(rig.world.destroy(kSky).has_value());
+        return kPlace;
+    };
+    RAWFRAME_EXPECT(near(kAt(early, 10), 1) && near(kAt(early, 25), 2.5F) && near(kAt(late, 25), 2.5F));
+    blown.windX = 20;
+    RAWFRAME_EXPECT(near(kAt(early, 26), 2.3F));
+}
+
 RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
     const auto kLoad = [](std::string_view kest, std::string_view gameLines, std::string_view meadow = {}) {
         std::vector<std::pair<std::string, std::string>> held;
@@ -430,7 +474,8 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "        processes: [model.PostProcess], fountains: [model.ParticleEmitter], trails: [model.Trail],\n"
         "        beams: [model.Beam], fogs: [model.Fog],\n"
         "        gifts: [model.SkyLight], discs: [model.SunDisc], turns: [model.SkyChange],\n"
-        "        reaches: [model.SunShadows], nexts: [model.Coming]) {\n}\n";
+        "        reaches: [model.SunShadows], nexts: [model.Coming],\n"
+        "        heaps: [model.Clouds], stars: [model.Stars]) {\n}\n";
     const std::string kModel = "component 3c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.look rawframe.model.Model\n";
     const std::string kLights = "component 5c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sun rawframe.model.Sun\n"
                                 "component 6c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sky rawframe.model.Sky\n"
@@ -438,7 +483,9 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
                                 "component 8c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.gift rawframe.model.SkyLight\n"
                                 "component ae8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.disc rawframe.model.SunDisc\n"
                                 "component ce8e1f52-7d04-4a2b-9e61-0f5a2c7d3b19 shown.reach rawframe.model.SunShadows\n"
-                                "component be8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.turn rawframe.model.SkyChange\n";
+                                "component be8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.turn rawframe.model.SkyChange\n"
+                                "component ce8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.heaps rawframe.model.Clouds\n"
+                                "component de8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.stars rawframe.model.Stars\n";
     const std::string kLamps = "component 9c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.lamp rawframe.model.PointLight\n"
                                "component ac8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.torch rawframe.model.SpotLight\n"
                                "component dc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.probe "
@@ -468,7 +515,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         kLoaded.has_value() && kLoaded->models == (std::vector<schema::ComponentTypeId>{kModelId}) &&
         kLoaded->sun == kSunId && kLoaded->sky == kSkyId && kLoaded->fog.has_value() &&
         kLoaded->skyLight == kSkyLightId && kLoaded->sunDisc == kSunDiscId && kLoaded->sunShadows == kSunShadowsId &&
-        kLoaded->skyChange == kSkyChangeId &&
+        kLoaded->skyChange == kSkyChangeId && kLoaded->clouds == kCloudsId && kLoaded->stars == kStarsId &&
         kLoaded->cameras == (std::vector<schema::ComponentTypeId>{
                                 schema::ComponentTypeId::fromText("7c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18"),
                                 schema::ComponentTypeId::fromText("7f8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18")}) &&

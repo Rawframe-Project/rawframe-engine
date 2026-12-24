@@ -177,6 +177,22 @@ static_assert(sizeof(PictureBlock) == 144, "the picture's shader reads its block
 /// The frame's grade and tonemapper as the picture's pass reads them.
 PictureBlock pictureOf(const render_scene::SceneFrame& frame) noexcept;
 
+/// The clouds as the sky's pass reads them (std140, `clouds.slang`): what
+/// their heaps and streaks begin at in their noises, how far they are above
+/// the eye in heaps, and one where there are any; where the eye is among
+/// them and the way the wind goes; and what they give back of the sun's
+/// light and of the sky's.
+struct CloudBlock {
+    std::array<float, 4> cover{};
+    std::array<float, 4> place{};
+    std::array<float, 4> sun{};
+    std::array<float, 4> around{};
+};
+static_assert(sizeof(CloudBlock) == 64, "the shaders read the clouds as 64 bytes");
+
+/// The clouds of the frame its models are drawn with `block`.
+CloudBlock cloudsOf(const render_scene::SceneFrame& frame, const FrameBlock& block) noexcept;
+
 /// What the sky's pass reads: its light in candela per square meter.
 struct SkyBlock {
     std::array<float, 4> light{};
@@ -195,10 +211,14 @@ struct SkyBlock {
     std::array<float, 4> toSun{};
     std::array<float, 4> disc{};
     std::array<float, 4> halo{};
-    /// The air it is seen through.
+    /// The stars: the brightest's light, the cells along a cube's edge, one
+    /// a star, how much they flicker, and the time, wound back.
+    std::array<float, 4> stars{0, 1, 0, 0};
+    /// The clouds over it, and the air it is seen through.
+    CloudBlock clouds{};
     render::AirBlock air{};
 };
-static_assert(sizeof(SkyBlock) == 2928, "the sky's shaders read it as 2928 bytes");
+static_assert(sizeof(SkyBlock) == 3008, "the sky's shaders read it as 3008 bytes");
 
 /// The sky as the frame looks at it, given the block its models are drawn
 /// with; all but the air.
