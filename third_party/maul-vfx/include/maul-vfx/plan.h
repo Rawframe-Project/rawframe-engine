@@ -140,7 +140,8 @@ extern "C"
         float sigma;
         // A turbulence's noise for the plan: its octaves, its seed (an
         // octave's is seed + octave * 0x9E3779B9), each octave's weight
-        // over the last's, its scroll a second in its own space; for each
+        // over the last's, what a place's coordinate moves a second in its
+        // own space (the noise's scroll, turned round); for each
         // octave, its frequency and the lattice coordinate of the
         // particles' space's origin at the plan's start, a 32-bit cell
         // (wrapping) and the binary32 fraction past it. A place's

@@ -252,7 +252,8 @@ extern "C"
         // Each octave's weight over the last's, from 0 to 1.
         float gain;
         // How the field moves a second, in the force's space, each value
-        // finite and at most MVFX_MAX_EXTENT in size.
+        // finite and at most MVFX_MAX_EXTENT in size: the wind's velocity
+        // lets eddies drift with the wind.
         float scroll[3];
         uint32_t seed;
         // Whether each instance's seed is mixed in, so instances differ.

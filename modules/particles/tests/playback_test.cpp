@@ -197,6 +197,44 @@ RAWFRAME_TEST(ARateBeatsAlongTheWayWhateverTheFrames) {
     RAWFRAME_EXPECT(kHalf >= 31 && kHalf <= 33 && rig.frame.records.size() == kHalf);
 }
 
+RAWFRAME_TEST(EddiesGoTheWayTheirDocumentSays) {
+    // Going east through eddies that stand, or standing in eddies that go
+    // west: the same to what goes along with the effect.
+    constexpr float kSpeed = 4;
+    // The mean of where the particles are, from the effect.
+    const auto kPlayed = [](float eddies, float effect) {
+        vfx::Emitter carried = steam();
+        carried.attached = true;
+        carried.forces = {{.kind = vfx::ForceKind::Turbulence,
+                           .world = true,
+                           .strength = 4,
+                           .vector = {eddies, 0, 0},
+                           .frequency = 0.2F}};
+        Rig rig{effectOf({carried})};
+        static_cast<void>(rig.place(-5));
+        for (int tick = 0; tick < 60; ++tick) {
+            rig.effects[0].position[0] = double{effect} * tick / 60;
+            static_cast<void>(rig.update(1.0F / 60));
+        }
+        Vector mean{static_cast<float>(-rig.effects[0].position[0]), 0, 0};
+        for (const ParticleRecord& kRecord : rig.frame.records) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                mean.at(axis) += kRecord.place.at(axis) / static_cast<float>(rig.frame.records.size());
+            }
+        }
+        return mean;
+    };
+    const Vector kGoing = kPlayed(0, kSpeed);
+    const auto kOff = [&kGoing](const Vector& mean) {
+        return std::hypot(mean[0] - kGoing[0], mean[1] - kGoing[1], mean[2] - kGoing[2]);
+    };
+    const float kWest = kOff(kPlayed(-kSpeed, 0));
+    const float kEast = kOff(kPlayed(kSpeed, 0));
+    std::printf("eddies going west %.4f m off, going east %.4f\n", kWest, kEast);
+    // A tick lies between the two, for the effect moves within one.
+    RAWFRAME_EXPECT(kWest < 0.1F && kEast > 0.5F);
+}
+
 RAWFRAME_TEST(AWarmEffectIsInFullFlowAtOnce) {
     vfx::Vfx warm = effectOf({steam()}, {{.name = "girth", .value = 1}});
     warm.warmup = 2;
