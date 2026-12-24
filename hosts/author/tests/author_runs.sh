@@ -91,9 +91,10 @@ field() {
     python3 -c 'import json, sys; print(json.load(sys.stdin)["answer"][sys.argv[1]])' "$1"
 }
 
-# The bot admitted: the traffic counts its connection.
+# The bot admitted and sent its first state, some ticks later: the traffic
+# counts its connection and both.
 for _ in $(seq 200); do
-    [ "$(ask '{"kind":"tooling.traffic","id":1}' | field connections)" -ge 1 ] && break
+    [ "$(ask '{"kind":"tooling.traffic","id":1}' | field recordsSent)" -ge 1 ] && break
     sleep 0.1
 done
 ask '{"kind":"tooling.traffic","id":1}' >"$work/traffic"
