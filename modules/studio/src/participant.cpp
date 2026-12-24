@@ -508,6 +508,9 @@ void ShellParticipant::listDocuments() {
 
 result::Status ShellParticipant::start(composition::ParticipantContext& context) noexcept {
     emitter_ = context.emitter();
+    // The editor asks the device in other phases too, and its played game
+    // iterates within one of its own.
+    context.keepInRow(true);
     // As the panels kept apart open, said.
     reopenAsides();
     // The window where assistive technology reads it, when its program

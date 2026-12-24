@@ -27,7 +27,7 @@ A composition is built for one **role**: `DedicatedServer`, `Client`, `Tool` or 
 
 `platform_poll`, `ingress`, `advance_clocks`, `run_worlds`, `presentation_extract`, `present`, `egress`, `maintenance`, `frame_end`.
 
-A dedicated server has no presentation phases at all. Worlds tick inside `run_worlds` at their own fixed rate, independent of how often the Host iterates.
+`present` may run beside the next iteration, up to its `presentation_extract` ([runtime.md](runtime.md)). A dedicated server has no presentation phases at all. Worlds tick inside `run_worlds` at their own fixed rate, independent of how often the Host iterates.
 
 A Host reads one configuration file (`--config`), whose `key = value` lines are the run's immutable configuration; nothing reads the environment. Its diagnostics go to standard output as NDJSON, and it ends with an exit code that names the reason's category ([../operations/debugging.md](../operations/debugging.md)).
 
