@@ -15,6 +15,7 @@
 #include "meshes.h"
 #include "metering.h"
 #include "mirror.h"
+#include "missing_effects.h"
 #include "models.h"
 #include "motion.h"
 #include "occlusion.h"
@@ -252,8 +253,6 @@ struct SceneRenderer::State {
                 });
             }
         }
-        // A radius over its distance, in pixels: a small screen's camera may
-        // stand close to what it shows.
         const float kPixels = std::abs(frame->projection[5]) * static_cast<float>(height) / 2;
         const auto kSized = [kPixels](const std::vector<std::uint64_t>& ids, const std::map<std::uint64_t, float>& of) {
             std::vector<render::Wanted> wanted;
@@ -265,7 +264,6 @@ struct SceneRenderer::State {
             return wanted;
         };
         held->plan(kSized(wantedMeshes, sizes), meshes);
-        // The sky and the grading table color the whole picture.
         std::vector<render::Wanted> sampledAll = kSized(sampledIds, textureSizes);
         for (const std::uint64_t kId : {frame->grading.table,
                                         frame->lights.environment,
@@ -320,6 +318,7 @@ struct SceneRenderer::State {
             }
         }
         unfinished = unfinished || statistics.uploadsDeferred != kDeferred;
+        noteMissing(statistics.uploadsDeferred == kDeferred, statistics.framesWaiting, statistics.frames, 97);
         if (!held->past().empty() && !saidPast) {
             saidPast = true;
             past = MeshesPast{.mesh = *held->past().begin(), .count = held->past().size(), .drawn = held->chosen()};
@@ -339,8 +338,6 @@ struct SceneRenderer::State {
             return;
         }
         static_cast<void>(textures->choose(id, kGiven));
-        // What the device draws it from, which another image may still be on
-        // its way to replace: the light goes with the picture seen.
         const std::shared_ptr<const texture::Texture> kPicture = textures->image(id);
         if (kPicture == nullptr || !texture::isEnvironment(*kPicture)) {
             return;
@@ -392,21 +389,16 @@ struct SceneRenderer::State {
         const std::uint64_t kDeferred = textures->statistics().uploadsDeferred;
         textures->settle(share);
         textures->begin(share);
-        // A few bytes each, which every frame samples.
         static_cast<void>(textures->chooseAlways(0, together->white));
         static_cast<void>(textures->chooseAlways(kNoEnvironment, together->dark));
         static_cast<void>(textures->chooseAlways(kNoTable, together->plain));
-        // The grading table, if the grade has one.
         if (const std::uint64_t kTable = scene.grading.table; kTable != 0 && sampled) {
             static_cast<void>(textures->choose(kTable, textureGiven(kTable)));
         }
-        // The sky's picture, if it is one, and the one it changes to.
         skyPictureOf(scene.lights.environment, scene.lights.nextEnvironment);
         if (scene.lights.nextShare > 0) {
             skyPictureOf(scene.lights.nextEnvironment, scene.lights.environment);
         }
-        // The light of each reflection probe's picture, if it is one, and the
-        // pictures the atlas is to draw and does not hold already.
         const auto kLearn = [this](const std::vector<render_scene::SceneProbe>& probes) {
             for (const render_scene::SceneProbe& kProbe : probes) {
                 if (kProbe.environment == 0 || probeAtlas->knows(kProbe.environment)) {
@@ -425,11 +417,9 @@ struct SceneRenderer::State {
         for (const std::uint64_t kId : probeAtlas->lacks(scene)) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
-        // The terrains' heights and holes, until the land's shadow has its own.
         for (const std::uint64_t kId : land->needs(scene)) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
-        // What the frame's emitters, ribbons, post processes, decals, and
         // draws sample.
         for (const std::uint64_t kId : sampledIds) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
@@ -439,6 +429,8 @@ struct SceneRenderer::State {
             return textureGiven(id);
         });
         unfinished = unfinished || textures->statistics().uploadsDeferred != kDeferred;
+        noteMissing(
+            textures->statistics().uploadsDeferred == kDeferred, statistics.framesWaiting, statistics.frames, 96);
         statistics.uploadsDeferred += textures->statistics().uploadsDeferred - kDeferred;
     }
 
@@ -494,6 +486,7 @@ struct SceneRenderer::State {
         pipelines->frameWants(effect);
         RAWFRAME_TRY_ASSIGN(const bool kMade, pipelines->wanted(effect));
         unfinished = unfinished || !kMade;
+        noteMissing(kMade, statistics.framesWaiting, statistics.frames, static_cast<int>(effect));
         return kMade;
     }
 
@@ -743,6 +736,7 @@ struct SceneRenderer::State {
         const bool kSurfaced = models->surfaced();
         pipelines->wantPrograms(frame->programs, frame->materialIds, kDecaled, kSampling);
         unfinished = unfinished || pipelines->programsWaiting();
+        noteMissing(!pipelines->programsWaiting(), statistics.framesWaiting, statistics.frames, 99);
         pipelines->forgetPrograms();
         pipelines->tellRefused(statistics);
         for (const Runs* kRuns :
