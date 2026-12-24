@@ -324,6 +324,8 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
         return TEXT(mrhi_diagnosticPresentTargetHorizon, "A target time more than a second past the host's clock.");
     case mrhi_diagnosticPipelineBuild:
         return TEXT(mrhi_diagnosticPipelineBuild, "A pipeline def's build is none the library knows, or a device was destroyed while a pipeline of it was being built.");
+    case mrhi_diagnosticBindingScope:
+        return TEXT(mrhi_diagnosticBindingScope, "Storage bindings that may not stand together. A dispatch, or a pass with targets as a whole, binds a buffer or a part of a texture both to be written and to be only read; or one draw or dispatch binds two parts that meet, one of which it may write.");
     default:
         return "An unknown diagnostic code.";
     }

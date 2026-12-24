@@ -58,6 +58,9 @@ typedef struct mrhiMetalEncoder
     id<MTLComputePipelineState> clamp;
     id<MTLBuffer> clamped;
     uint64_t clampedAt;
+    // Whether the open compute encoder has dispatched, so that a later
+    // dispatch may have to wait for what that one wrote.
+    bool dispatched;
     // The kernel guarding indirect dispatches' counts into the clamped
     // buffer, and the device's workgroupsPerDimension.
     id<MTLComputePipelineState> guard;

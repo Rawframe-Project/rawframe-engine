@@ -52,8 +52,6 @@ static void SetTable(mrhiD3d12Recorder* recorder, UINT parameter, D3D12_GPU_DESC
     if (recorder->pipeline->compute)
     {
         MRHI_ASSERT(parameter < MRHI_D3D12_ROOT_PARAMETERS);
-        recorder->computeTables[parameter] = table;
-        recorder->computeTablesSet |= 1u << parameter;
         ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(recorder->list, parameter, table);
     }
     else
@@ -150,31 +148,11 @@ void mrhiD3d12SetPipeline(mrhiD3d12Recorder* recorder, uint64_t handle)
         // D3D12 drops the root arguments set before.
         memset(recorder->boundCounts[PointOf(pipeline)], 0,
                sizeof(recorder->boundCounts[PointOf(pipeline)]));
-        recorder->computeTablesSet = pipeline->compute ? 0 : recorder->computeTablesSet;
     }
     SetArguments(recorder);
     if (!kept)
     {
         SetKept(recorder);
-    }
-}
-
-void mrhiD3d12RestoreCompute(mrhiD3d12Recorder* recorder)
-{
-    const mrhiD3d12Pipeline* pipeline = recorder->pipeline;
-    MRHI_ASSERT(pipeline != nullptr && pipeline->compute);
-    ID3D12GraphicsCommandList* list = recorder->list;
-    ID3D12GraphicsCommandList_SetPipelineState(list, pipeline->state);
-    ID3D12GraphicsCommandList_SetComputeRootSignature(list, pipeline->root);
-    recorder->computeRoot = pipeline->root;
-    SetArguments(recorder);
-    for (uint32_t i = 0; i < MRHI_D3D12_ROOT_PARAMETERS; ++i)
-    {
-        if ((recorder->computeTablesSet & (1u << i)) != 0)
-        {
-            ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(list, i,
-                                                                    recorder->computeTables[i]);
-        }
     }
 }
 

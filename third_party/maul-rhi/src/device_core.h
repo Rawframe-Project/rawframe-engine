@@ -358,6 +358,20 @@ typedef struct mrhiUsePlace
     uint32_t use;
 } mrhiUsePlace;
 
+// What a group of a pass's dispatches does to a resource, kept at the
+// resource's first place in the pass: the group, by its number in the
+// pass, and the words of four bytes it reads and writes, from the first to
+// one past the last (overlap.c). It says nothing of any other group. A pass
+// with targets keeps one by the place of each use it declares, whose first
+// words say that a table bound the use to be only read, or to be written,
+// and whose second ones the same of a table being set (scope.c).
+typedef struct mrhiUseSpan
+{
+    uint32_t group;
+    uint32_t read[2];
+    uint32_t written[2];
+} mrhiUseSpan;
+
 // The binding tables a container has.
 #define MRHI_TABLES 4
 
@@ -429,7 +443,24 @@ typedef struct mrhiFramePass
     uint32_t pipeline;
     uint32_t pipelineGeneration;
     uint8_t tablesSet;
+    // Whether the tables' bindings were found to agree for the pipeline
+    // since either was last set (scope.c).
+    bool tablesAgree;
     uint8_t tableDigests[MRHI_TABLES][MRHI_DIGEST_BYTES];
+    // The tables' commands, whose payloads are their bindings. Then of the
+    // group its last dispatch is in (overlap.c): its number, 0 before the
+    // first dispatch; whether that dispatch uses storage through a heap;
+    // the tables' commands at the group's first dispatch; and where that
+    // dispatch and the last are, a chunk's index plus one and a record's. In
+    // a pass with targets the number is 1 once it has set a table (scope.c).
+    const mrhiCommand* tables[MRHI_TABLES];
+    uint32_t group;
+    bool groupHidden;
+    const mrhiCommand* groupTables[MRHI_TABLES];
+    uint32_t groupChunk;
+    uint32_t groupAt;
+    uint32_t dispatchChunk;
+    uint32_t dispatchAt;
     mrhiIndexFormat indexFormat;
     uint64_t indexBytes;
     uint32_t vertexSlots;
@@ -623,6 +654,11 @@ struct mrhiDevice
     // Each pass's uses again, in its own range, ordered by resource by the
     // compile, for what recording looks up.
     mrhiUsePlace* frameUsePlaces;
+    // What each pass's dispatches do to those (overlap.c), from the pass's
+    // first dispatch on, or what the tables of a pass with targets do
+    // (scope.c), from its first table on; in the bytes of
+    // frameBarrierScratch, which only the compile uses.
+    mrhiUseSpan* frameUseSpans;
     // The compile's plan: the barriers in the order they run, and room to
     // sort them and to map one resource's states.
     mrhiBarrier* frameBarriers;

@@ -210,13 +210,8 @@ typedef struct mrhiD3d12Recorder
     uint8_t root[MRHI_MAX_CONTAINER_ROOT_BLOCK_BYTES];
     ID3D12RootSignature* graphicsRoot;
     ID3D12RootSignature* computeRoot;
-    // The descriptor tables set on the compute root signature, by
-    // parameter, with a bit for each set, which a kernel of the library
-    // run between a compute pipeline's dispatches sets again after it.
-    D3D12_GPU_DESCRIPTOR_HANDLE computeTables[MRHI_D3D12_ROOT_PARAMETERS];
-    uint32_t computeTablesSet;
-    // Whether the pass has dispatched, so that its next dispatch waits for
-    // what that one wrote.
+    // Whether the pass has dispatched, so that a later dispatch may have to
+    // wait for what that one wrote.
     bool dispatched;
     // The buffers each table bound for graphics (0) and compute (1) uses.
     mrhiD3d12Bound bound[2][MRHI_D3D12_TABLES][MRHI_MAX_TABLE_BINDINGS];
@@ -248,12 +243,12 @@ typedef struct mrhiD3d12Recorder
     // The slot's buffer that the arguments of indirect draws setting the
     // vertex information and of guarded dispatches are written to, made at
     // its first use, its state, and where in it the arguments of the
-    // pass's next such draw lie.
+    // pass's next such draw or dispatch lie.
     ID3D12Resource** scratch;
     uint64_t scratchBytes;
     uint64_t scratchUsed;
     D3D12_RESOURCE_STATES scratchState;
-    uint64_t expandedAt;
+    uint64_t argumentsAt;
     // Where the frame's single draws of that kind have their records: in
     // the staging buffer from a byte on, past the core's part of it.
     uint32_t* places;
@@ -263,7 +258,7 @@ typedef struct mrhiD3d12Recorder
     // The kernel expanding counted draws' records.
     ID3D12RootSignature* expandRoot;
     ID3D12PipelineState* expand;
-    // The kernel guarding an indirect dispatch's counts in the scratch
+    // The kernel guarding indirect dispatches' counts in the scratch
     // buffer, and the device's workgroupsPerDimension.
     ID3D12RootSignature* guardRoot;
     ID3D12PipelineState* guard;

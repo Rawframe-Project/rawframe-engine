@@ -156,8 +156,9 @@ MRHI_NODISCARD static bool IndicesFit(const mrhiFramePass* pass, const mrhiPipel
 }
 
 // The pass's pipeline, of a kind, with every table its reflection reads
-// set under a container of the same digest: or NULL with the refusal.
-static const mrhiPipelineSlot* ReadyToRun(const mrhiDevice* device, const mrhiFramePass* pass,
+// set under a container of the same digest, and bindings that may stand
+// together: or NULL with the refusal.
+static const mrhiPipelineSlot* ReadyToRun(mrhiDevice* device, mrhiFramePass* pass,
                                           mrhiResult* statusOut)
 {
     if (pass->pipeline == 0)
@@ -181,6 +182,11 @@ static const mrhiPipelineSlot* ReadyToRun(const mrhiDevice* device, const mrhiFr
             *statusOut = mrhi_errorState;
             return nullptr;
         }
+    }
+    if (!pass->tablesAgree && !mrhiBindingsAgree(pass, reflection))
+    {
+        *statusOut = mrhiDeviceMisuse(device, mrhi_diagnosticBindingScope);
+        return nullptr;
     }
     return slot;
 }
@@ -409,14 +415,21 @@ mrhiResult mrhiPass_Dispatch(mrhiDevice* device, mrhiPassId id, uint32_t x, uint
     {
         return mrhi_errorCapacity;
     }
-    *record = (mrhiCommand){.type = mrhiCommandDispatch, .a = x, .b = y, .c = z};
+    *record = (mrhiCommand){.type = mrhiCommandDispatch,
+                            .a = x,
+                            .b = y,
+                            .c = z,
+                            .d = mrhiMayOverlap(device, pass, slot) ? 1 : 0};
     return mrhi_success;
 }
 
 // Checks the indirect arguments of bytes a command reads, then records
-// the command: success or the refusal.
+// the command, a dispatch with the pipeline it runs and a draw with NULL:
+// success or the refusal. No pass writes a buffer it reads arguments from,
+// so a dispatch waits for none because of its own.
 static mrhiResult RecordIndirect(mrhiDevice* device, mrhiFramePass* pass, mrhiCommandType type,
-                                 mrhiResourceId resource, uint64_t offset, uint64_t bytes)
+                                 mrhiResourceId resource, uint64_t offset, uint64_t bytes,
+                                 const mrhiPipelineSlot* dispatched)
 {
     mrhiResult status = mrhi_success;
     if (offset % 4 != 0)
@@ -434,7 +447,8 @@ static mrhiResult RecordIndirect(mrhiDevice* device, mrhiFramePass* pass, mrhiCo
     {
         return mrhi_errorCapacity;
     }
-    *record = (mrhiCommand){.type = type, .a = object, .c = offset};
+    bool overlaps = dispatched != nullptr && mrhiMayOverlap(device, pass, dispatched);
+    *record = (mrhiCommand){.type = type, .a = object, .c = offset, .d = overlaps ? 1 : 0};
     return mrhi_success;
 }
 
@@ -469,9 +483,9 @@ mrhiResult mrhiPass_DrawIndirect(mrhiDevice* device, mrhiPassId id, mrhiResource
     }
     mrhiResult status = mrhi_success;
     mrhiFramePass* pass = IndirectPass(device, id, false, &status);
-    return pass == nullptr
-               ? status
-               : RecordIndirect(device, pass, mrhiCommandDrawIndirect, resource, offset, 16);
+    return pass == nullptr ? status
+                           : RecordIndirect(device, pass, mrhiCommandDrawIndirect, resource, offset,
+                                            16, nullptr);
 }
 
 mrhiResult mrhiPass_DrawIndexedIndirect(mrhiDevice* device, mrhiPassId id, mrhiResourceId resource,
@@ -483,9 +497,9 @@ mrhiResult mrhiPass_DrawIndexedIndirect(mrhiDevice* device, mrhiPassId id, mrhiR
     }
     mrhiResult status = mrhi_success;
     mrhiFramePass* pass = IndirectPass(device, id, true, &status);
-    return pass == nullptr
-               ? status
-               : RecordIndirect(device, pass, mrhiCommandDrawIndexedIndirect, resource, offset, 20);
+    return pass == nullptr ? status
+                           : RecordIndirect(device, pass, mrhiCommandDrawIndexedIndirect, resource,
+                                            offset, 20, nullptr);
 }
 
 // Records a counted multi-draw: maxCount packed records and a 32-bit
@@ -597,9 +611,10 @@ mrhiResult mrhiPass_DispatchIndirect(mrhiDevice* device, mrhiPassId id, mrhiReso
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticComputeOutsideComputePass);
     }
-    if (ReadyToRun(device, pass, &status) == nullptr)
+    const mrhiPipelineSlot* slot = ReadyToRun(device, pass, &status);
+    if (slot == nullptr)
     {
         return status;
     }
-    return RecordIndirect(device, pass, mrhiCommandDispatchIndirect, resource, offset, 12);
+    return RecordIndirect(device, pass, mrhiCommandDispatchIndirect, resource, offset, 12, slot);
 }

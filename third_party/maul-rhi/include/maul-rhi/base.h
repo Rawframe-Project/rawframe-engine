@@ -749,6 +749,11 @@ extern "C"
         // A pipeline def's build is none the library knows, or a device was
         // destroyed while a pipeline of it was being built.
         mrhi_diagnosticPipelineBuild = 170,
+        // Storage bindings that may not stand together. A dispatch, or a pass
+        // with targets as a whole, binds a buffer or a part of a texture both
+        // to be written and to be only read; or one draw or dispatch binds two
+        // parts that meet, one of which it may write.
+        mrhi_diagnosticBindingScope = 171,
     };
 
     // A record from an instance's or a device's diagnostic queue.

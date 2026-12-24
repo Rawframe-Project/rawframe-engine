@@ -40,12 +40,9 @@ static mrhiFramePass* Find(mrhiDevice* device, mrhiPassId id, mrhiResult* status
     return pass;
 }
 
-bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass, uint32_t object,
-                      uint32_t kinds, const mrhiFrameUse* part)
+uint32_t mrhiFirstUsePlace(const mrhiDevice* device, const mrhiFramePass* pass, uint32_t object)
 {
-    // The pass's uses by resource, as the compile ordered them: the first
-    // of the object's, then those after it.
-    const mrhiFrameUse* uses = &device->frameUses[pass->firstUse];
+    // The compile ordered the pass's uses by resource.
     const mrhiUsePlace* places = &device->frameUsePlaces[pass->firstUse];
     uint32_t first = 0;
     for (uint32_t end = pass->useCount; first < end;)
@@ -55,11 +52,19 @@ bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass, uint3
         first = before ? middle + 1 : first;
         end = before ? end : middle;
     }
-    for (uint32_t i = first; i < pass->useCount; ++i)
+    return first;
+}
+
+uint32_t mrhiDeclaredUse(const mrhiDevice* device, const mrhiFramePass* pass, uint32_t object,
+                         uint32_t kinds, const mrhiFrameUse* part)
+{
+    const mrhiFrameUse* uses = &device->frameUses[pass->firstUse];
+    const mrhiUsePlace* places = &device->frameUsePlaces[pass->firstUse];
+    for (uint32_t i = mrhiFirstUsePlace(device, pass, object); i < pass->useCount; ++i)
     {
         if (places[i].resource != object)
         {
-            return false;
+            return 0;
         }
         const mrhiFrameUse* use = &uses[places[i].use];
         if ((kinds & MRHI_KIND(use->use)) == 0)
@@ -73,10 +78,16 @@ bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass, uint3
              (uint64_t)part->baseLayer + part->layerCount <=
                  (uint64_t)use->baseLayer + use->layerCount))
         {
-            return true;
+            return places[i].use + 1;
         }
     }
-    return false;
+    return 0;
+}
+
+bool mrhiPassDeclares(const mrhiDevice* device, const mrhiFramePass* pass, uint32_t object,
+                      uint32_t kinds, const mrhiFrameUse* part)
+{
+    return mrhiDeclaredUse(device, pass, object, kinds, part) != 0;
 }
 
 uint64_t mrhiBufferBytesOf(const mrhiFrameResource* resource)
@@ -339,6 +350,7 @@ mrhiResult mrhiPass_SetGraphicsPipeline(mrhiDevice* device, mrhiPassId id,
     }
     pass->pipeline = pipeline.index1;
     pass->pipelineGeneration = pipeline.generation;
+    pass->tablesAgree = false;
     mrhiCommand command = {.type = mrhiCommandGraphicsPipeline, .b = slot->handle};
     return Record(device, pass, command, nullptr, 0);
 }
@@ -373,6 +385,7 @@ mrhiResult mrhiPass_SetComputePipeline(mrhiDevice* device, mrhiPassId id,
     }
     pass->pipeline = pipeline.index1;
     pass->pipelineGeneration = pipeline.generation;
+    pass->tablesAgree = false;
     mrhiCommand command = {.type = mrhiCommandComputePipeline, .b = slot->handle};
     return Record(device, pass, command, nullptr, 0);
 }

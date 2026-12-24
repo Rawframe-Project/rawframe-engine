@@ -47,11 +47,8 @@ MRHI_NODISCARD static bool IsSlot(const mrhiShaderBinding* binding, uint32_t tab
     return binding->table == table && binding->slot == slot;
 }
 
-// The index of a table's slot in a reflection: or its bindingCount for a
-// slot the table lacks. The one expected is tried first, since a program
-// most often gives a table's bindings in their order.
-static uint32_t FindSlot(const mrhiReflection* reflection, uint32_t table, uint32_t slot,
-                         uint32_t expected)
+uint32_t mrhiFindSlot(const mrhiReflection* reflection, uint32_t table, uint32_t slot,
+                      uint32_t expected)
 {
     uint32_t count = reflection->bindingCount;
     if (expected < count && IsSlot(&reflection->bindings[expected], table, slot))
@@ -231,9 +228,10 @@ static mrhiResult CheckSampler(const mrhiDevice* device, const mrhiShaderBinding
 // success, or the refusal.
 static mrhiResult CheckBinding(mrhiDevice* device, const mrhiFramePass* pass,
                                const mrhiShaderBinding* slot, const mrhiBinding* binding,
-                               mrhiCommandBinding* recordedOut)
+                               mrhiCommandBinding* recordedOut, mrhiPassBinding* usedOut)
 {
     *recordedOut = (mrhiCommandBinding){.slot = binding->slot, .kind = slot->kind};
+    *usedOut = (mrhiPassBinding){.writes = mrhiSlotWrites(slot)};
     if (slot->kind == mrhi_bindingSampler)
     {
         return CheckSampler(device, slot, binding, recordedOut);
@@ -272,12 +270,52 @@ static mrhiResult CheckBinding(mrhiDevice* device, const mrhiFramePass* pass,
         .baseLayer = (uint32_t)recordedOut->offset,
         .layerCount = (uint32_t)recordedOut->size,
     };
-    if (status == mrhi_success &&
-        !mrhiPassDeclares(device, pass, object, KindsOf(slot), buffer ? nullptr : &part))
+    if (status != mrhi_success)
     {
-        status = mrhi_errorInvalid;
+        return status;
     }
-    return status;
+    uint32_t use = mrhiDeclaredUse(device, pass, object, KindsOf(slot), buffer ? nullptr : &part);
+    // Only an access declared for both covers bindings that write and ones
+    // that do not.
+    bool both =
+        use != 0 && device->frameUses[pass->firstUse + use - 1].use == mrhi_accessStorageReadWrite;
+    usedOut->use = both ? use : 0;
+    return use != 0 ? mrhi_success : mrhi_errorInvalid;
+}
+
+// Checks the bindings of a table, as many as it has slots, and makes what
+// is recorded of each: success or the refusal.
+static mrhiResult CheckTable(mrhiDevice* device, mrhiFramePass* pass,
+                             const mrhiReflection* reflection, uint32_t table,
+                             const mrhiBinding* bindings, uint32_t count,
+                             mrhiCommandBinding recorded[MRHI_MAX_TABLE_BINDINGS])
+{
+    mrhiPassBinding used[MRHI_MAX_TABLE_BINDINGS];
+    uint64_t seen[(MRHI_TABLES * MRHI_MAX_TABLE_BINDINGS + 63) / 64] = {0};
+    uint32_t at = 0;
+    bool both = false;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        at = mrhiFindSlot(reflection, table, bindings[i].slot, at);
+        if (at == reflection->bindingCount || (seen[at / 64] >> (at % 64) & 1) != 0)
+        {
+            return mrhiDeviceMisuse(device, mrhi_diagnosticBindingsSlot);
+        }
+        seen[at / 64] |= UINT64_C(1) << (at % 64);
+        mrhiResult status = CheckBinding(device, pass, &reflection->bindings[at], &bindings[i],
+                                         &recorded[i], &used[i]);
+        ++at;
+        both = both || used[i].use != 0;
+        if (status != mrhi_success)
+        {
+            return status == mrhi_errorInvalid
+                       ? mrhiDeviceMisuse(device, mrhi_diagnosticBindingResource)
+                       : status;
+        }
+    }
+    return !both || mrhiPassTakes(device, pass, used, count)
+               ? mrhi_success
+               : mrhiDeviceMisuse(device, mrhi_diagnosticBindingScope);
 }
 
 mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t table,
@@ -317,24 +355,10 @@ mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t tabl
     }
     // Checked first, so that a refused table takes no room.
     mrhiCommandBinding recorded[MRHI_MAX_TABLE_BINDINGS];
-    uint64_t seen[(MRHI_TABLES * MRHI_MAX_TABLE_BINDINGS + 63) / 64] = {0};
-    uint32_t at = 0;
-    for (uint32_t i = 0; i < count; ++i)
+    status = CheckTable(device, pass, reflection, table, bindings, count, recorded);
+    if (status != mrhi_success)
     {
-        at = FindSlot(reflection, table, bindings[i].slot, at);
-        if (at == reflection->bindingCount || (seen[at / 64] >> (at % 64) & 1) != 0)
-        {
-            return mrhiDeviceMisuse(device, mrhi_diagnosticBindingsSlot);
-        }
-        seen[at / 64] |= UINT64_C(1) << (at % 64);
-        status = CheckBinding(device, pass, &reflection->bindings[at], &bindings[i], &recorded[i]);
-        ++at;
-        if (status != mrhi_success)
-        {
-            return status == mrhi_errorInvalid
-                       ? mrhiDeviceMisuse(device, mrhi_diagnosticBindingResource)
-                       : status;
-        }
+        return status;
     }
     // A table the shader lacks counts as set, for the limit it shares with
     // the vertex buffers, but no driver hears of it: its pipeline may have
@@ -352,6 +376,8 @@ mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t tabl
         {
             mrhiPutBinding(&records[1 + i], &recorded[i]);
         }
+        pass->tables[table] = records;
+        pass->tablesAgree = false;
     }
     pass->tablesSet |= (uint8_t)(1u << table);
     memcpy(pass->tableDigests[table], reflection->digest, MRHI_DIGEST_BYTES);

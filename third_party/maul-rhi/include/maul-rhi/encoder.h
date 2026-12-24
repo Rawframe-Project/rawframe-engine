@@ -229,15 +229,17 @@ extern "C"
     /// bindings with a count, a pass that copies, bindings that are not exactly
     /// the table's slots in the shader, a binding its slot's kind does not take
     /// (a range out of bounds, a view invalid for its texture or of another
-    /// kind, format or sample type, a sampler of another kind), or a resource
-    /// the pass declares no covering access of the needed kind for;
-    /// `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or
-    /// a resource or sampler that is not live; `mrhi_errorState` for a pass
-    /// that is not recording or has no pipeline set; `mrhi_errorUnsupported`
-    /// for a table past the adapter's bindingTables, or a range off the
-    /// adapter's offset alignment or past its binding size;
-    /// `mrhi_errorCapacity` for a table or a range past the device's limits
-    /// within the adapter's, or when the frame's commands are full.
+    /// kind, format or sample type, a sampler of another kind), a resource the
+    /// pass declares no covering access of the needed kind for, or, in a pass
+    /// with targets, a storage access it declares bound to be written where
+    /// another binding of the pass only reads it; `mrhi_errorStale` for a pass
+    /// of another frame, a destroyed pipeline, or a resource or sampler that is
+    /// not live; `mrhi_errorState` for a pass that is not recording or has no
+    /// pipeline set; `mrhi_errorUnsupported` for a table past the adapter's
+    /// bindingTables, or a range off the adapter's offset alignment or past its
+    /// binding size; `mrhi_errorCapacity` for a table or a range past the
+    /// device's limits within the adapter's, or when the frame's commands are
+    /// full.
     /// @par Thread safety
     /// Safe from any thread; the pass is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId pass,
@@ -305,11 +307,12 @@ extern "C"
     /// @param instanceCount  The instances.
     /// @param firstVertex    The first vertex.
     /// @param firstInstance  The first instance.
-    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass
-    /// without targets, or vertex buffers too small for the vertices or
-    /// instances; `mrhi_errorStale` for a pass of another frame or a destroyed
-    /// pipeline; `mrhi_errorState` for a pass that is not recording, has no
-    /// pipeline set, or lacks a table or vertex buffer the pipeline reads;
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables
+    /// whose storage bindings may not stand together, a pass without targets,
+    /// or vertex buffers too small for the vertices or instances;
+    /// `mrhi_errorStale` for a pass of another frame or a destroyed pipeline;
+    /// `mrhi_errorState` for a pass that is not recording, has no pipeline set,
+    /// or lacks a table or vertex buffer the pipeline reads;
     /// `mrhi_errorUnsupported` for the tables and vertex buffers set, counted
     /// to the highest of each, past the adapter's tablesPlusVertexBuffers;
     /// `mrhi_errorCapacity` for the tables and vertex buffers set, counted to
@@ -331,14 +334,15 @@ extern "C"
     /// @param firstIndex     The first index.
     /// @param baseVertex     Added to each index.
     /// @param firstInstance  The first instance.
-    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass
-    /// without targets, an index buffer too small for the indices or instance-
-    /// step vertex buffers too small for the instances; `mrhi_errorStale` for a
-    /// pass of another frame or a destroyed pipeline; `mrhi_errorState` for a
-    /// pass that is not recording, has no pipeline set, lacks a table or vertex
-    /// buffer the pipeline reads, or lacks an index buffer of the pipeline's
-    /// strip index format; `mrhi_errorUnsupported` for the tables and vertex
-    /// buffers set, counted to the highest of each, past the adapter's
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables
+    /// whose storage bindings may not stand together, a pass without targets,
+    /// an index buffer too small for the indices or instance-step vertex
+    /// buffers too small for the instances; `mrhi_errorStale` for a pass of
+    /// another frame or a destroyed pipeline; `mrhi_errorState` for a pass that
+    /// is not recording, has no pipeline set, lacks a table or vertex buffer
+    /// the pipeline reads, or lacks an index buffer of the pipeline's strip
+    /// index format; `mrhi_errorUnsupported` for the tables and vertex buffers
+    /// set, counted to the highest of each, past the adapter's
     /// tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex
     /// buffers set, counted to the highest of each, past the device's
     /// tablesPlusVertexBuffers within the adapter's, or when the frame's
@@ -358,10 +362,11 @@ extern "C"
     /// @param x       Workgroups in x.
     /// @param y       Workgroups in y.
     /// @param z       Workgroups in z.
-    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, or a pass
-    /// that renders or copies; `mrhi_errorStale` for a pass of another frame or
-    /// a destroyed pipeline; `mrhi_errorState` for a pass that is not
-    /// recording, has no pipeline set, or lacks a table the pipeline reads;
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables
+    /// whose storage bindings may not stand together, or a pass that renders or
+    /// copies; `mrhi_errorStale` for a pass of another frame or a destroyed
+    /// pipeline; `mrhi_errorState` for a pass that is not recording, has no
+    /// pipeline set, or lacks a table the pipeline reads;
     /// `mrhi_errorUnsupported` for a count past the adapter's
     /// workgroupsPerDimension; `mrhi_errorCapacity` for a count past the
     /// device's workgroupsPerDimension within the adapter's, or when the
@@ -382,18 +387,19 @@ extern "C"
     ///                  indirect access, holding the arguments.
     /// @param offset    The arguments' first byte, a multiple of 4, with 16
     ///                  bytes after it in the buffer.
-    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass
-    /// without targets, or a resource that is not a buffer the pass declares
-    /// with the indirect access, or an offset not a multiple of 4 or without
-    /// the arguments' bytes after it; `mrhi_errorStale` for a pass of another
-    /// frame, a destroyed pipeline, or a resource that is not live;
-    /// `mrhi_errorState` for a pass that is not recording, has no pipeline set,
-    /// or lacks a table or vertex buffer the pipeline reads;
-    /// `mrhi_errorUnsupported` for the tables and vertex buffers set, counted
-    /// to the highest of each, past the adapter's tablesPlusVertexBuffers;
-    /// `mrhi_errorCapacity` for the tables and vertex buffers set, counted to
-    /// the highest of each, past the device's tablesPlusVertexBuffers within
-    /// the adapter's, or when the frame's commands are full.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables
+    /// whose storage bindings may not stand together, a pass without targets,
+    /// or a resource that is not a buffer the pass declares with the indirect
+    /// access, or an offset not a multiple of 4 or without the arguments' bytes
+    /// after it; `mrhi_errorStale` for a pass of another frame, a destroyed
+    /// pipeline, or a resource that is not live; `mrhi_errorState` for a pass
+    /// that is not recording, has no pipeline set, or lacks a table or vertex
+    /// buffer the pipeline reads; `mrhi_errorUnsupported` for the tables and
+    /// vertex buffers set, counted to the highest of each, past the adapter's
+    /// tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex
+    /// buffers set, counted to the highest of each, past the device's
+    /// tablesPlusVertexBuffers within the adapter's, or when the frame's
+    /// commands are full.
     /// @par Thread safety
     /// Safe from any thread; the pass is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiPass_DrawIndirect(mrhiDevice* device, mrhiPassId pass,
@@ -413,19 +419,20 @@ extern "C"
     ///                  indirect access, holding the arguments.
     /// @param offset    The arguments' first byte, a multiple of 4, with 20
     ///                  bytes after it in the buffer.
-    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass
-    /// without targets, or a resource that is not a buffer the pass declares
-    /// with the indirect access, or an offset not a multiple of 4 or without
-    /// the arguments' bytes after it; `mrhi_errorStale` for a pass of another
-    /// frame, a destroyed pipeline, or a resource that is not live;
-    /// `mrhi_errorState` for a pass that is not recording, has no pipeline set,
-    /// lacks a table or vertex buffer the pipeline reads, or has no index
-    /// buffer of the pipeline's strip index format; `mrhi_errorUnsupported` for
-    /// the tables and vertex buffers set, counted to the highest of each, past
-    /// the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the
-    /// tables and vertex buffers set, counted to the highest of each, past the
-    /// device's tablesPlusVertexBuffers within the adapter's, or when the
-    /// frame's commands are full.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables
+    /// whose storage bindings may not stand together, a pass without targets,
+    /// or a resource that is not a buffer the pass declares with the indirect
+    /// access, or an offset not a multiple of 4 or without the arguments' bytes
+    /// after it; `mrhi_errorStale` for a pass of another frame, a destroyed
+    /// pipeline, or a resource that is not live; `mrhi_errorState` for a pass
+    /// that is not recording, has no pipeline set, lacks a table or vertex
+    /// buffer the pipeline reads, or has no index buffer of the pipeline's
+    /// strip index format; `mrhi_errorUnsupported` for the tables and vertex
+    /// buffers set, counted to the highest of each, past the adapter's
+    /// tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex
+    /// buffers set, counted to the highest of each, past the device's
+    /// tablesPlusVertexBuffers within the adapter's, or when the frame's
+    /// commands are full.
     /// @par Thread safety
     /// Safe from any thread; the pass is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiPass_DrawIndexedIndirect(mrhiDevice* device,
@@ -464,10 +471,11 @@ extern "C"
     /// a device without the multi_draw_indirect_count feature, or the tables
     /// and vertex buffers set, counted to the highest of each, past the
     /// adapter's tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL
-    /// device, a maxCount of 0, a pass without targets, or an arguments
-    /// resource, or a count resource other than null, that is not a buffer the
-    /// pass declares with the indirect access, or an offset not a multiple of 4
-    /// or without maxCount records, or a count resource's 4 bytes, after it;
+    /// device, tables whose storage bindings may not stand together, a maxCount
+    /// of 0, a pass without targets, or an arguments resource, or a count
+    /// resource other than null, that is not a buffer the pass declares with
+    /// the indirect access, or an offset not a multiple of 4 or without
+    /// maxCount records, or a count resource's 4 bytes, after it;
     /// `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS;
     /// `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or
     /// a resource that is not live; `mrhi_errorState` for a pass that is not
@@ -511,10 +519,11 @@ extern "C"
     /// a device without the multi_draw_indirect_count feature, or the tables
     /// and vertex buffers set, counted to the highest of each, past the
     /// adapter's tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL
-    /// device, a maxCount of 0, a pass without targets, or an arguments
-    /// resource, or a count resource other than null, that is not a buffer the
-    /// pass declares with the indirect access, or an offset not a multiple of 4
-    /// or without maxCount records, or a count resource's 4 bytes, after it;
+    /// device, tables whose storage bindings may not stand together, a maxCount
+    /// of 0, a pass without targets, or an arguments resource, or a count
+    /// resource other than null, that is not a buffer the pass declares with
+    /// the indirect access, or an offset not a multiple of 4 or without
+    /// maxCount records, or a count resource's 4 bytes, after it;
     /// `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS;
     /// `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or
     /// a resource that is not live; `mrhi_errorState` for a pass that is not
@@ -541,11 +550,12 @@ extern "C"
     ///                  indirect access, holding the counts.
     /// @param offset    The arguments' first byte, a multiple of 4, with 12
     ///                  bytes after it in the buffer.
-    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass
-    /// that renders or copies, or a resource that is not a buffer the pass
-    /// declares with the indirect access, or an offset not a multiple of 4 or
-    /// without the arguments' bytes after it; `mrhi_errorStale` for a pass of
-    /// another frame, a destroyed pipeline, or a resource that is not live;
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables
+    /// whose storage bindings may not stand together, a pass that renders or
+    /// copies, or a resource that is not a buffer the pass declares with the
+    /// indirect access, or an offset not a multiple of 4 or without the
+    /// arguments' bytes after it; `mrhi_errorStale` for a pass of another
+    /// frame, a destroyed pipeline, or a resource that is not live;
     /// `mrhi_errorState` for a pass that is not recording, has no pipeline set,
     /// or lacks a table the pipeline reads; `mrhi_errorCapacity` when the
     /// frame's commands are full.

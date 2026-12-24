@@ -162,6 +162,9 @@ static void StartBlit(mrhiMetalEncoder* encoder)
     Opened(encoder, encoder->blit);
 }
 
+// A compute encoder whose dispatches may overlap: Metal's plain one runs
+// each after the one before it, which OrderDispatch asks for where it is
+// needed.
 static void StartCompute(mrhiMetalEncoder* encoder)
 {
     NSUInteger begin = 0;
@@ -169,11 +172,13 @@ static void StartCompute(mrhiMetalEncoder* encoder)
     NextSamples(encoder, &begin, &end);
     if (!encoder->carriesBegin && !encoder->carriesEnd)
     {
-        encoder->compute = [encoder->commands computeCommandEncoder];
+        encoder->compute =
+            [encoder->commands computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
     }
     else
     {
         MTLComputePassDescriptor* descriptor = [MTLComputePassDescriptor computePassDescriptor];
+        descriptor.dispatchType = MTLDispatchTypeConcurrent;
         MTLComputePassSampleBufferAttachmentDescriptor* samples =
             descriptor.sampleBufferAttachments[0];
         samples.sampleBuffer = encoder->stamps;
@@ -182,6 +187,7 @@ static void StartCompute(mrhiMetalEncoder* encoder)
         encoder->compute = [encoder->commands computeCommandEncoderWithDescriptor:descriptor];
     }
     Opened(encoder, encoder->compute);
+    encoder->dispatched = false;
     mrhiMetalUseDeclared(encoder);
     if (encoder->pipeline != nullptr)
     {
@@ -449,6 +455,17 @@ static void DrawIndexed(const mrhiMetalEncoder* encoder, const mrhiCommand* comm
                               baseInstance:(NSUInteger)command->d];
 }
 
+// Orders a dispatch after those before it in its encoder, unless the core
+// found that it may overlap them. One encoder follows another by itself.
+static void OrderDispatch(mrhiMetalEncoder* encoder, const mrhiCommand* command)
+{
+    if (encoder->dispatched && command->d == 0)
+    {
+        [encoder->compute memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
+    }
+    encoder->dispatched = true;
+}
+
 static void Indirect(mrhiMetalEncoder* encoder, const mrhiCommand* command)
 {
     id<MTLBuffer> arguments = encoder->objects[command->a - 1];
@@ -472,6 +489,7 @@ static void Indirect(mrhiMetalEncoder* encoder, const mrhiCommand* command)
     default:
         // The counts mrhiMetalGuardPass copied, or zeros past the limit.
         MRHI_ASSERT(command->type == mrhiCommandDispatchIndirect);
+        OrderDispatch(encoder, command);
         [encoder->compute dispatchThreadgroupsWithIndirectBuffer:encoder->clamped
                                             indirectBufferOffset:(NSUInteger)encoder->clampedAt
                                            threadsPerThreadgroup:encoder->pipeline->workgroup];
@@ -545,6 +563,7 @@ static void Draw(mrhiMetalEncoder* encoder, const mrhiCommand* command)
         break;
     case mrhiCommandDispatch:
         mrhiMetalFlush(encoder);
+        OrderDispatch(encoder, command);
         [encoder->compute dispatchThreadgroups:MTLSizeMake(command->a, (NSUInteger)command->b,
                                                            (NSUInteger)command->c)
                          threadsPerThreadgroup:encoder->pipeline->workgroup];

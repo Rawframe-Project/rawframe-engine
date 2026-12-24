@@ -48,10 +48,15 @@ typedef enum mrhiCommandType
     // a: the indices; b: the instances; c: the first index, and the base
     // vertex in the upper half; d: the first instance.
     mrhiCommandDrawIndexed,
-    // a, b, c: the workgroups in x, y and z.
+    // A dispatch. a, b, c: the workgroups in x, y and z; d: 0 for one that
+    // begins after all of the pass's dispatches before it have ended, with
+    // what they wrote seen by it and by every one after it, as a pass's
+    // first has, or 1 for one that may overlap those since the last with 0:
+    // nothing one of them may write is read or written by another. A
+    // driver may take every one for 0.
     mrhiCommandDispatch,
     // a: the frame resource's slot plus one; c: the offset of the
-    // arguments, read on the GPU.
+    // arguments, read on the GPU; d: for a dispatch, as mrhiCommandDispatch.
     mrhiCommandDrawIndirect,
     mrhiCommandDrawIndexedIndirect,
     mrhiCommandDispatchIndirect,

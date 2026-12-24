@@ -1103,6 +1103,11 @@
               "name": "diagnostic_pipeline_build",
               "value": 170,
               "doc": "A pipeline def's build is none the library knows, or a device was destroyed while a pipeline of it was being built."
+            },
+            {
+              "name": "diagnostic_binding_scope",
+              "value": 171,
+              "doc": "Storage bindings that may not stand together. A dispatch, or a pass with targets as a whole, binds a buffer or a part of a texture both to be written and to be only read; or one draw or dispatch binds two parts that meet, one of which it may write."
             }
           ],
           "library": "names the library's own checks"
@@ -20496,7 +20501,7 @@
           "doc": "Sets every slot of one binding table for later draws or dispatches, checked against the pass's pipeline and its declared accesses. The table stays set for the pass's pipelines of the same container until the pass sets it again, also while it sets pipelines of other containers.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device or bindings with a count, a pass that copies, bindings that are not exactly the table's slots in the shader, a binding its slot's kind does not take (a range out of bounds, a view invalid for its texture or of another kind, format or sample type, a sampler of another kind), or a resource the pass declares no covering access of the needed kind for; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource or sampler that is not live; `mrhi_errorState` for a pass that is not recording or has no pipeline set; `mrhi_errorUnsupported` for a table past the adapter's bindingTables, or a range off the adapter's offset alignment or past its binding size; `mrhi_errorCapacity` for a table or a range past the device's limits within the adapter's, or when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device or bindings with a count, a pass that copies, bindings that are not exactly the table's slots in the shader, a binding its slot's kind does not take (a range out of bounds, a view invalid for its texture or of another kind, format or sample type, a sampler of another kind), a resource the pass declares no covering access of the needed kind for, or, in a pass with targets, a storage access it declares bound to be written where another binding of the pass only reads it; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource or sampler that is not live; `mrhi_errorState` for a pass that is not recording or has no pipeline set; `mrhi_errorUnsupported` for a table past the adapter's bindingTables, or a range off the adapter's offset alignment or past its binding size; `mrhi_errorCapacity` for a table or a range past the device's limits within the adapter's, or when the frame's commands are full."
           },
           "args": [
             {
@@ -20687,7 +20692,7 @@
           "doc": "Draws vertices with the pass's pipeline, tables and vertex buffers.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, or vertex buffers too small for the vertices or instances; `mrhi_errorStale` for a pass of another frame or a destroyed pipeline; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables whose storage bindings may not stand together, a pass without targets, or vertex buffers too small for the vertices or instances; `mrhi_errorStale` for a pass of another frame or a destroyed pipeline; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
           },
           "args": [
             {
@@ -20752,7 +20757,7 @@
           "doc": "Draws indexed vertices with the pass's pipeline, tables, vertex buffers and index buffer.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, an index buffer too small for the indices or instance-step vertex buffers too small for the instances; `mrhi_errorStale` for a pass of another frame or a destroyed pipeline; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or lacks an index buffer of the pipeline's strip index format; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables whose storage bindings may not stand together, a pass without targets, an index buffer too small for the indices or instance-step vertex buffers too small for the instances; `mrhi_errorStale` for a pass of another frame or a destroyed pipeline; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or lacks an index buffer of the pipeline's strip index format; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
           },
           "args": [
             {
@@ -20822,7 +20827,7 @@
           "doc": "Dispatches workgroups with the pass's compute pipeline and tables.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, or a pass that renders or copies; `mrhi_errorStale` for a pass of another frame or a destroyed pipeline; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table the pipeline reads; `mrhi_errorUnsupported` for a count past the adapter's workgroupsPerDimension; `mrhi_errorCapacity` for a count past the device's workgroupsPerDimension within the adapter's, or when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables whose storage bindings may not stand together, or a pass that renders or copies; `mrhi_errorStale` for a pass of another frame or a destroyed pipeline; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table the pipeline reads; `mrhi_errorUnsupported` for a count past the adapter's workgroupsPerDimension; `mrhi_errorCapacity` for a count past the device's workgroupsPerDimension within the adapter's, or when the frame's commands are full."
           },
           "args": [
             {
@@ -20882,7 +20887,7 @@
           "doc": "Draws with the pass's pipeline, tables and vertex buffers, the arguments read on the GPU: the vertices, the instances, the first vertex and the first instance, 32-bit each. A first instance other than zero without the indirect_first_instance feature makes the draw do nothing.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, or a resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without the arguments' bytes after it; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables whose storage bindings may not stand together, a pass without targets, or a resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without the arguments' bytes after it; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
           },
           "args": [
             {
@@ -20938,7 +20943,7 @@
           "doc": "Draws indexed vertices with the pass's pipeline, tables, vertex and index buffers, the arguments read on the GPU: the indices, the instances, the first index, the base vertex (signed) and the first instance, 32-bit each. A first instance other than zero without the indirect_first_instance feature makes the draw do nothing.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass without targets, or a resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without the arguments' bytes after it; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or has no index buffer of the pipeline's strip index format; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables whose storage bindings may not stand together, a pass without targets, or a resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without the arguments' bytes after it; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or has no index buffer of the pipeline's strip index format; `mrhi_errorUnsupported` for the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full."
           },
           "args": [
             {
@@ -21000,7 +21005,7 @@
           "doc": "Draws up to maxCount non-indexed draws with the pass's pipeline, tables and buffers, each from its own record of the single indirect draw's layout (16 bytes, packed one after another): the number drawn read on the GPU from a 32-bit count and clamped to maxCount, or, without a count resource, exactly maxCount. Each record follows the single draw's rules. A count resource needs the multi_draw_indirect_count feature; without one, the call draws on every device.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorUnsupported` for a count resource on a device without the multi_draw_indirect_count feature, or the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL device, a maxCount of 0, a pass without targets, or an arguments resource, or a count resource other than null, that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without maxCount records, or a count resource's 4 bytes, after it; `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full, or its counted draws would pass the device's frameIndirectDraws."
+            "doc": "`mrhi_success`; `mrhi_errorUnsupported` for a count resource on a device without the multi_draw_indirect_count feature, or the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL device, tables whose storage bindings may not stand together, a maxCount of 0, a pass without targets, or an arguments resource, or a count resource other than null, that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without maxCount records, or a count resource's 4 bytes, after it; `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table or vertex buffer the pipeline reads; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full, or its counted draws would pass the device's frameIndirectDraws."
           },
           "args": [
             {
@@ -21072,7 +21077,7 @@
           "doc": "Draws up to maxCount indexed draws with the pass's pipeline, tables and buffers, each from its own record of the single indirect draw's layout (20 bytes, packed one after another): the number drawn read on the GPU from a 32-bit count and clamped to maxCount, or, without a count resource, exactly maxCount. Each record follows the single draw's rules. A count resource needs the multi_draw_indirect_count feature; without one, the call draws on every device.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorUnsupported` for a count resource on a device without the multi_draw_indirect_count feature, or the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL device, a maxCount of 0, a pass without targets, or an arguments resource, or a count resource other than null, that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without maxCount records, or a count resource's 4 bytes, after it; `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or has no index buffer of the pipeline's strip index format; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full, or its counted draws would pass the device's frameIndirectDraws."
+            "doc": "`mrhi_success`; `mrhi_errorUnsupported` for a count resource on a device without the multi_draw_indirect_count feature, or the tables and vertex buffers set, counted to the highest of each, past the adapter's tablesPlusVertexBuffers; `mrhi_errorInvalid` for a NULL device, tables whose storage bindings may not stand together, a maxCount of 0, a pass without targets, or an arguments resource, or a count resource other than null, that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without maxCount records, or a count resource's 4 bytes, after it; `mrhi_errorLimit` for a maxCount past MRHI_MAX_INDIRECT_DRAWS; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, lacks a table or vertex buffer the pipeline reads, or has no index buffer of the pipeline's strip index format; `mrhi_errorCapacity` for the tables and vertex buffers set, counted to the highest of each, past the device's tablesPlusVertexBuffers within the adapter's, or when the frame's commands are full, or its counted draws would pass the device's frameIndirectDraws."
           },
           "args": [
             {
@@ -21144,7 +21149,7 @@
           "doc": "Dispatches workgroups with the pass's compute pipeline and tables, the counts in x, y and z read on the GPU, 32-bit each. A count past the device's workgroupsPerDimension makes the dispatch do nothing.",
           "returns": {
             "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, a pass that renders or copies, or a resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without the arguments' bytes after it; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table the pipeline reads; `mrhi_errorCapacity` when the frame's commands are full."
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL device, tables whose storage bindings may not stand together, a pass that renders or copies, or a resource that is not a buffer the pass declares with the indirect access, or an offset not a multiple of 4 or without the arguments' bytes after it; `mrhi_errorStale` for a pass of another frame, a destroyed pipeline, or a resource that is not live; `mrhi_errorState` for a pass that is not recording, has no pipeline set, or lacks a table the pipeline reads; `mrhi_errorCapacity` when the frame's commands are full."
           },
           "args": [
             {
@@ -23724,5 +23729,5 @@
       ]
     }
   ],
-  "contract_version": 57
+  "contract_version": 58
 }

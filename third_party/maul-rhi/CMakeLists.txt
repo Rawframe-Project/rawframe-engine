@@ -125,6 +125,8 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/readback.c
     src/submit.c
     src/draw.c
+    src/overlap.c
+    src/scope.c
     src/encoder.c
     src/frame.c
     src/format_caps.c
@@ -191,9 +193,9 @@ if(MAUL_RHI_VULKAN_DRIVER)
                                    src/vulkan_device.c src/vulkan_facts.c src/vulkan_frame.c src/vulkan_graphics.c
                                    src/vulkan_heap.c src/vulkan_label.c src/vulkan_lanes.c src/vulkan_layout.c
                                    src/vulkan_memory.c src/vulkan_object.c src/vulkan_pass.c src/vulkan_pipeline.c
-                                   src/vulkan_query.c src/vulkan_recipe.c src/vulkan_record.c
-                                   src/vulkan_resource.c src/vulkan_shared.c
-                                   src/vulkan_surface.c src/vulkan_swapchain.c src/vulkan_timing.c
+                                   src/vulkan_guard.c src/vulkan_query.c src/vulkan_recipe.c src/vulkan_record.c
+                                   src/vulkan_resource.c src/vulkan_shared.c src/vulkan_surface.c
+                                   src/vulkan_swapchain.c src/vulkan_timing.c
                                    src/vulkan_transient.c src/vulkan_view.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_DRIVER)
     if(MAUL_RHI_VULKAN_SPLIT_LANES)
@@ -418,6 +420,8 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(encoder WHITEBOX)
         maul_add_test(binding WHITEBOX)
         maul_add_test(draw WHITEBOX)
+        maul_add_test(overlap WHITEBOX)
+        maul_add_test(scope WHITEBOX)
         maul_add_test(cts WHITEBOX)
         maul_add_test(copy WHITEBOX)
         maul_add_test(upload WHITEBOX)
