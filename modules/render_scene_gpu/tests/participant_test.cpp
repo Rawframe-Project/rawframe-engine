@@ -152,7 +152,10 @@ public:
     }
 
     const render_scene::SceneFrame* queued() const noexcept override {
-        return &still_;
+        return queues ? &still_ : nullptr;
+    }
+    bool idle() const noexcept override {
+        return hasNoModels;
     }
     bool seen() const noexcept override {
         return hasPlayer;
@@ -236,6 +239,8 @@ public:
 
     std::vector<particles::EmitterInstance> emitters;
     bool hasPlayer = true;
+    bool queues = true;
+    bool hasNoModels = false;
     /// Whether this iteration's frames were taken.
     bool took = false;
 
@@ -371,6 +376,16 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
         }
         return std::pair{scene.held(), took};
     };
+    // An iteration that queues no frame is waited for as well, for want of a
+    // device or while it is busy; a game that never queues one is not.
+    planned.plans = scene.queues = false;
+    static_cast<void>(kRun(1));
+    RAWFRAME_EXPECT(planned.waited == 1);
+    scene.hasNoModels = true;
+    static_cast<void>(kRun(1));
+    RAWFRAME_EXPECT(planned.waited == 1);
+    scene.hasNoModels = false;
+    planned.plans = scene.queues = true;
     // Drawn until its pipelines are made, the view's picture stands: taken
     // all the same.
     for (int frame = 0; frame < 1000 && planned.stood == 0; ++frame) {
