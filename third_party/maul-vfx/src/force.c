@@ -690,8 +690,8 @@ static void PlanNoise(const mvfxResolvedForce* force, double time, mvfxPlannedFo
     double moved[3];
     for (int32_t k = 0; k < 3; ++k)
     {
-        moved[k] = place[k] + (double)noise->scroll[k] * time;
-        out->scroll[k] = noise->scroll[k];
+        moved[k] = place[k] - (double)noise->scroll[k] * time;
+        out->scroll[k] = -noise->scroll[k];
     }
     out->octaves = noise->octaves;
     out->seed = force->seed;
