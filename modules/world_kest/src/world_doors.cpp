@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace rawframe::world_kest {
 
@@ -114,6 +115,11 @@ void jumpedDoor(kest::DoorCall& call, void* context) noexcept {
                   "`interpolate` line beside the pose");
         return;
     }
+    if (!doorway.jumpsHeard) {
+        call.fail("a client predicts this jump and not its count, which would come after it: name "
+                  "`rawframe.world.jumps` on the game's `player` and `predict` lines");
+        return;
+    }
     if (!doorway.records(call)) {
         return;
     }
@@ -129,7 +135,7 @@ void jumpedDoor(kest::DoorCall& call, void* context) noexcept {
     // Changed at barriers alone, so every system of a phase reads the same
     // count, and two that tell of one jump tell of one.
     world::Jumps jumps;
-    if (const void* const kHeld = doorway.context->world.getErased(*kLive, doorway.jumpsRuntime)) {
+    if (const void* const kHeld = std::as_const(doorway.context->world).getErased(*kLive, doorway.jumpsRuntime)) {
         std::memcpy(&jumps, kHeld, sizeof jumps);
     }
     ++jumps.count;

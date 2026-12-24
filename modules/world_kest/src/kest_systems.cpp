@@ -596,6 +596,7 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
     doorway->timing = settings.timing;
     doorway->journalLimit = settings.journalBytesPerTick;
     doorway->operationLimit = settings.journalOperationsPerTick;
+    doorway->jumpsHeard = settings.jumpsHeard;
     doorway->staging.assign(settings.staging.begin(), settings.staging.end());
     doorway->components.reserve(settings.components.size() + 1);
     for (const KestComponent& component : settings.components) {

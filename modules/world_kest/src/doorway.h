@@ -95,6 +95,7 @@ struct KestSystems::Doorway {
     /// `rawframe.world.jumps`.
     const schema::ComponentDescriptor* jumps = nullptr;
     schema::ComponentRuntimeId jumpsRuntime;
+    bool jumpsHeard = true;
     // Reused by every spawn, sized when the systems are declared, so a
     // spawn allocates nothing.
     std::vector<std::byte> prefabScratch;

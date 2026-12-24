@@ -10,6 +10,7 @@
 #include "physics_facts.h"
 #include "player_doors.h"
 #include "queue_doors.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world/world.h"
 #include "rawframe/world_kest/cursor_doors.h"
@@ -165,11 +166,13 @@ public:
         // Nor sequences: a predicted reader finds no event.
         RAWFRAME_TRY(addSequenceDoors(doors, nullptr));
         RAWFRAME_TRY_ASSIGN(systems_,
-                            KestSystems::create(KestSystemsSettings{.program = settings.program,
-                                                                    .doors = std::move(doors),
-                                                                    .components = components_,
-                                                                    .limits = settings.limits,
-                                                                    .systems = declarations}));
+                            KestSystems::create(KestSystemsSettings{
+                                .program = settings.program,
+                                .doors = std::move(doors),
+                                .components = components_,
+                                .limits = settings.limits,
+                                .systems = declarations,
+                                .jumpsHeard = std::ranges::contains(game.predicted, world::Jumps::kComponentName)}));
         std::vector<world::SystemDeclaration> scheduled;
         RAWFRAME_TRY(systems_->declareSystems(*registry_, scheduled));
         if (settings.timers.has_value()) {
