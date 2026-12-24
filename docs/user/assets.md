@@ -295,7 +295,7 @@ Smoke that ends by `colorOverLife` alone thins evenly and keeps its texture's ha
 - **For smoke that is thin from the start,** write a smaller `thickness` and leave the opacity at 1.
 - **A fade that looks even** falls fast first and slowly then, the more so the thicker the puff is ([below](#an-even-fade)). Better still, let `wear` eat it.
 - **Puffs before each other add up.** The numbers below are for all of the smoke the eye looks through. Where it goes through four puffs, each has a quarter.
-- **With `wear`** a thick young puff has a firm rim, and grows soft as the air eats it.
+- **With `wear`** a thick puff keeps a firm rim while the air eats it smaller, and grows thin only toward its end.
 
 Of drops of water, the thickness is 1.5 times the grams of water in a cubic meter, times the width of the smoke in meters, over the drops' radius in micrometers. The numbers here are reckoned from the amounts beside them, which are assumed and not measured:
 
