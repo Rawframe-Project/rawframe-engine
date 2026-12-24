@@ -3,6 +3,7 @@
 #include "generated/billows_container.h"
 #include "generated/particle_container.h"
 #include "rawframe/particles_gpu/errors.h"
+#include "rawframe/render/pipelines.h"
 #include "rawframe/render/timing.h"
 #include "rawframe/render/uploads.h"
 
@@ -282,7 +283,7 @@ struct Programs {
         def.entry = kEntry.data();
         def.entryLength = kEntry.size();
         mrhiRequestId request{};
-        if (const mrhiResult kMade = mrhiCreateComputePipeline(native, &def, &billowsPipeline, &request);
+        if (const mrhiResult kMade = render::createPipeline(*device, def, billowsPipeline, request);
             kMade != mrhi_success) {
             return failed("the billows' pipeline could not be asked for", kMade);
         }
@@ -345,7 +346,7 @@ struct Programs {
         Asked& asked = ribbon ? ribbonsAsked.at(kAt) : particlesAsked.at(kAt);
         mrhiRequestId request{};
         if (const mrhiResult kMade =
-                mrhiCreateGraphicsPipeline(native, &def, ribbon ? &ribbons.at(kAt) : &particles.at(kAt), &request);
+                render::createPipeline(*device, def, ribbon ? ribbons.at(kAt) : particles.at(kAt), request);
             kMade != mrhi_success) {
             return failed("a particles' pipeline could not be asked for", kMade);
         }
@@ -374,8 +375,7 @@ struct Programs {
             .srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOne, .operation = mrhi_blendAdd};
         def.colorTargets[0].alpha = def.colorTargets[0].color;
         mrhiRequestId request{};
-        if (const mrhiResult kMade = mrhiCreateGraphicsPipeline(native, &def, &thickness, &request);
-            kMade != mrhi_success) {
+        if (const mrhiResult kMade = render::createPipeline(*device, def, thickness, request); kMade != mrhi_success) {
             return failed("the particles' thickness pipeline could not be asked for", kMade);
         }
         thicknessAsked = Asked{.request = render::requestKey(request.index1, request.generation), .asked = true};

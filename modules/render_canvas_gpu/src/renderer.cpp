@@ -2,6 +2,7 @@
 
 #include "generated/sprite_container.h"
 #include "rawframe/particles_gpu/particles.h"
+#include "rawframe/render/pipelines.h"
 #include "rawframe/render/textures.h"
 #include "rawframe/render/timing.h"
 #include "rawframe/render_canvas_gpu/errors.h"
@@ -261,7 +262,7 @@ struct CanvasRenderer::State {
             def.colorTargets[0].color = kBlends.at(blend)[0];
             def.colorTargets[0].alpha = kBlends.at(blend)[1];
             mrhiRequestId request{};
-            if (const mrhiResult kMade = mrhiCreateGraphicsPipeline(native, &def, &pipelines.at(blend), &request);
+            if (const mrhiResult kMade = render::createPipeline(*device, def, pipelines.at(blend), request);
                 kMade != mrhi_success) {
                 return failed("a sprite pipeline could not be asked for", kMade);
             }

@@ -161,7 +161,7 @@ private:
 ///   host.iteration_rate        iterations per second (120)
 ///   host.maximum_iterations    stop after this many; 0 runs until stopped (0)
 ///   host.cpu_workers           explicit CPU worker count (derived)
-///   host.io_workers            blocking-I/O workers (2)
+///   host.io_workers            blocking-I/O workers (4)
 ///   host.shutdown_budget_ms    the composition's stop budget (5000)
 ///   host.drain_ms              longest a drain waits for connections (2000)
 ///   host.stall_ms              an executor stall that is unhealthy (10000)

@@ -46,11 +46,16 @@ struct Quota {
     std::size_t maximumPendingTasks = 0;
     /// `critical` is for trusted owners only; scripts and packages never get it.
     bool mayUseCritical = false;
+    /// Its tasks take as long as something outside the engine does that nothing
+    /// here can hurry or stop, as a graphics driver's compiler: they are no
+    /// stall (`ExecutorProgress`). The owner leaves workers for the others.
+    bool mayOutlast = false;
 };
 
 /// Service progress, for a watchdog: work that waits or runs, and how many
 /// tasks have finished. Work present while the count stands still is a
-/// stall.
+/// stall. Without that of the owners whose tasks may outlast any measure
+/// (`Quota::mayOutlast`).
 struct ExecutorProgress {
     std::size_t waiting = 0;
     std::size_t running = 0;
@@ -133,6 +138,7 @@ private:
         Task task;
         std::uint32_t owner = 0; // index into owners_
         std::uint32_t next = kNone;
+        bool outlasts = false; // its owner's quota says so
     };
 
     struct Queue {
@@ -171,6 +177,7 @@ private:
     std::array<Queue, kPriorityCount> queues_{};
     std::size_t pending_ = 0;
     std::size_t running_ = 0;
+    std::size_t outlasting_ = 0; // of those running
     std::uint64_t completed_ = 0;
     std::optional<MonotonicInstant> backgroundWaitingSince_;
     std::array<OwnerEntry, kMaximumQuotaOwners> owners_{};

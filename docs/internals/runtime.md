@@ -43,6 +43,8 @@ The NDJSON sink serializes, truncates and redacts on the emitting thread into a 
 - **Cancellation** is a tree that follows ownership: a scope is created from its parent, cancelled when it is, and destroyed before it. Cancellation is cooperative and flows parent to child only.
 - **Time** is monotonic, in nanoseconds, and never converted from wall time. The Host owns the clock; tests own a `ManualClock` that moves only when told to. A loop that waits between iterations waits on an `execution::Sleeper`, which on Windows is a high-resolution timer: a plain sleep there ends on the system's 15.6 ms tick, which would hold a 120 Hz loop to 64 iterations a second.
 
+The Host watches its executors: work that waits or runs while no task finishes is a stall, and a stall of `host.stall_ms` ends the run. A task whose length something outside the engine decides, such as a graphics driver's compiler, is left out of that where its owner's quota says so (`Quota::mayOutlast`), and that owner leaves workers for the others.
+
 On the web, which has no threads, executors are drained by the Host, locks are empty, and every wait runs the work it waits on; a wait still unsatisfied after that is a deadlock and takes the fatal path.
 
 Every capacity and limit of this layer lives in `rawframe/execution/bounds.h`, and no other source spells one as a literal; the check enforces it.

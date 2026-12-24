@@ -1,6 +1,7 @@
 #include "compute.h"
 
 #include "rawframe/cover_gpu/errors.h"
+#include "rawframe/render/pipelines.h"
 #include "rawframe/render/timing.h"
 
 #include <string>
@@ -99,7 +100,7 @@ result::Status Pipelines::ask() {
         def.entryLength = kEntry.size();
         Asked made;
         mrhiRequestId request{};
-        if (const mrhiResult kMade = mrhiCreateComputePipeline(kNative, &def, &made.pipeline, &request);
+        if (const mrhiResult kMade = render::createPipeline(*device_, def, made.pipeline, request);
             kMade != mrhi_success) {
             return failed("a pipeline that places plants could not be asked for", kMade);
         }

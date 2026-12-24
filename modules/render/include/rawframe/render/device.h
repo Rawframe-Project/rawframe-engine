@@ -13,6 +13,7 @@
 // acquired into a frame.
 
 #include "rawframe/composition/participant.h"
+#include "rawframe/execution/executor.h"
 #include "rawframe/render/output.h"
 #include "rawframe/result/result.h"
 #include "rawframe/window/handles.h"
@@ -123,7 +124,18 @@ struct DeviceSettings {
     /// (`uiImageUploadBytes`): an editor showing a large picture each frame,
     /// and the client streaming it, ask for more.
     std::uint32_t frameTransferBytes = kFrameUploadBytes;
+    /// Whose workers compile the pipelines, beside the frames, and as whom;
+    /// outlives the device. Without one, or where it has fewer than two
+    /// workers, each is compiled as it is asked for: a compile would hold up
+    /// all else that the one worker has to do.
+    execution::Executor* builders = nullptr;
+    execution::OwnerId builder;
 };
+
+/// The most pipelines compiled at a time. Most of the wait is one shader that
+/// takes longer than all the others together: beside it a second worker does
+/// the rest, and with four or eight nothing was ready sooner.
+inline constexpr std::size_t kMostBuildsAtOnce = 2;
 
 /// The largest pipeline cache a device is handed: a driver's cache of a
 /// game's few hundred pipelines takes some megabytes.
@@ -255,6 +267,7 @@ struct PreparedSurface {
 }
 
 class Device;
+class Builds;
 
 /// The UI's share of `device`'s frame uploads for its images:
 /// `kUiImageUploadBytes`, and all the device was given past the default.
@@ -284,6 +297,9 @@ public:
 
     /// The device, once ready; for the rendering cluster only.
     [[nodiscard]] mrhiDevice* native() const noexcept;
+    /// What compiles its pipelines beside the frames, once ready; none where
+    /// each is compiled as it is asked for. For `createPipeline` only.
+    [[nodiscard]] Builds* builds() const noexcept;
     /// Its Vulkan objects, once ready on a Vulkan adapter; none otherwise.
     [[nodiscard]] std::optional<VulkanObjects> vulkan() const noexcept;
 
@@ -350,6 +366,12 @@ public:
     /// The answer to `request`, taken: success, or the error that ended it;
     /// none while it is owed.
     [[nodiscard]] std::optional<result::Status> answer(std::uint64_t request);
+    /// Whether a pipeline asked for by `createPipeline` is still compiled, as
+    /// far as the last `pump` knows: a frame made meanwhile may lack what is
+    /// drawn with it, so it does not stand for the ones after it.
+    [[nodiscard]] bool compiling() const noexcept;
+    /// Notes a pipeline's request, for `createPipeline` only.
+    void compiles(std::uint64_t request);
     /// Whether the device was lost: the terminal failure of
     /// presentation in generation 1.
     [[nodiscard]] bool lost() const noexcept;
