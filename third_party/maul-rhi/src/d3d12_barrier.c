@@ -104,9 +104,9 @@ static void QueueUav(mrhiD3d12Recorder* recorder, ID3D12Resource* resource)
     Queue(recorder, &barrier);
 }
 
-void mrhiD3d12OrderDispatch(mrhiD3d12Recorder* recorder)
+void mrhiD3d12OrderDispatch(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
 {
-    if (recorder->dispatched)
+    if (recorder->dispatched && command->d == 0)
     {
         QueueUav(recorder, nullptr);
     }

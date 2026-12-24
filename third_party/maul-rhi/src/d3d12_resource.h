@@ -62,6 +62,15 @@ typedef struct mrhiD3d12QuerySet
     uint64_t written[MRHI_D3D12_SET_WORDS];
 } mrhiD3d12QuerySet;
 
+// A sampler: its settings, and their number, which samplers of the same
+// settings share and no others have, in all the device's life. A free slot
+// keeps those it had, which stay true.
+typedef struct mrhiD3d12Sampler
+{
+    uint64_t number;
+    D3D12_SAMPLER_DESC desc;
+} mrhiD3d12Sampler;
+
 // What a handle names, for its release.
 typedef enum mrhiD3d12Kind
 {
@@ -79,7 +88,7 @@ typedef enum mrhiD3d12Kind
 // A device's objects: tables of each kind in the device's block, and
 // the descriptor heaps of views and samplers, two descriptors a view
 // slot (its shader resource view, then its unordered access view) and
-// one a sampler slot. A sampler is only its descriptor.
+// one a sampler slot.
 typedef struct mrhiD3d12Objects
 {
     ID3D12Device* device;
@@ -92,6 +101,7 @@ typedef struct mrhiD3d12Objects
     mrhiD3d12Buffer* buffers;
     mrhiD3d12Texture* textures;
     mrhiD3d12View* views;
+    mrhiD3d12Sampler* samplers;
     mrhiD3d12QuerySet* querySets;
     mrhiD3d12Slots bufferSlots;
     mrhiD3d12Slots textureSlots;
@@ -101,7 +111,7 @@ typedef struct mrhiD3d12Objects
     mrhiD3d12Slots heapSlots;
     // The views tables name, kept for the tables after.
     mrhiD3d12KeptViews kept;
-    // The numbers given to resources.
+    // The numbers given to resources and to samplers' settings.
     uint64_t numbers;
 } mrhiD3d12Objects;
 
@@ -111,6 +121,7 @@ typedef struct mrhiD3d12ObjectRoom
     size_t buffers;
     size_t textures;
     size_t views;
+    size_t samplers;
     size_t querySets;
     size_t slots;
     size_t kept;

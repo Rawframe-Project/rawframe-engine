@@ -13,6 +13,8 @@
 #include "d3d12_resource.h"
 #include "invariant.h"
 
+#include <string.h>
+
 static D3D12_CPU_DESCRIPTOR_HANDLE At(D3D12_CPU_DESCRIPTOR_HANDLE start, UINT step, uint32_t index)
 {
     return (D3D12_CPU_DESCRIPTOR_HANDLE){.ptr = start.ptr + (SIZE_T)step * index};
@@ -157,6 +159,21 @@ mrhiResult mrhiD3d12CreateView(mrhiD3d12Objects* objects, uint64_t texture, cons
     return mrhi_success;
 }
 
+// The number of a sampler's settings: that of a sampler made with the same,
+// or a new one.
+static uint64_t NumberOf(mrhiD3d12Objects* objects, const D3D12_SAMPLER_DESC* desc)
+{
+    for (uint32_t i = 0; i < objects->samplerSlots.capacity; ++i)
+    {
+        const mrhiD3d12Sampler* sampler = &objects->samplers[i];
+        if (sampler->number != 0 && memcmp(&sampler->desc, desc, sizeof(*desc)) == 0)
+        {
+            return sampler->number;
+        }
+    }
+    return ++objects->numbers;
+}
+
 mrhiResult mrhiD3d12CreateSampler(mrhiD3d12Objects* objects, const mrhiSamplerDef* def,
                                   uint64_t* handleOut)
 {
@@ -178,6 +195,8 @@ mrhiResult mrhiD3d12CreateSampler(mrhiD3d12Objects* objects, const mrhiSamplerDe
         .MaxLOD = def->lodMax,
     };
     ID3D12Device_CreateSampler(objects->device, &desc, mrhiD3d12SamplerDescriptor(objects, handle));
+    objects->samplers[handle - 1] =
+        (mrhiD3d12Sampler){.number = NumberOf(objects, &desc), .desc = desc};
     *handleOut = handle;
     return mrhi_success;
 }

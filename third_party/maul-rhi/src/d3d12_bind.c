@@ -7,17 +7,20 @@
 // layout gives, and sets them as its descriptor tables. A uniform buffer
 // is a constant buffer view, 256 bytes a unit as buffers are made; a
 // storage buffer a raw unordered access view, read-only a raw shader
-// resource view; a texture a view of the binding's shape; a sampler a
-// copy of its descriptor. The views of textures and storage buffers are
-// copied from those the device keeps (d3d12_kept.h); a uniform buffer's is
+// resource view; a texture a view of the binding's shape; a sampler a copy
+// of its descriptor. The views of textures and storage buffers are copied
+// from those the device keeps (d3d12_kept.h); a uniform buffer's is
 // written in place, as its offset often differs at each draw. A table the
 // same as the last of its place takes that one's descriptors again, and
-// one of the samplers the last one wrote takes those again. Pipelines of one container share a root
-// signature, so their tables and root blocks stay set between them; one of another container, or of
-// another shader made from the same, has the tables the pass set for its container set again. A
-// pipeline reading heaps points its heap tables at the pass's heap's regions, its shader resource
-// and unordered access tables at the same descriptors. Each bind point keeps the buffers its tables
-// use, moved at each draw or dispatch to the states they need.
+// one of the samplers of any before it in the frame takes those again
+// (d3d12_samplers.h). Pipelines of one container share a root signature,
+// so their tables and root blocks stay set between them; one of another
+// container, or of another shader made from the same, has the tables the
+// pass set for its container set again. A pipeline reading heaps points
+// its heap tables at the pass's heap's regions, its shader resource and
+// unordered access tables at the same descriptors. Each bind point keeps
+// the buffers its tables use, moved at each draw or dispatch to the states
+// they need.
 
 #include "d3d12_bind.h"
 
@@ -52,8 +55,6 @@ static void SetTable(mrhiD3d12Recorder* recorder, UINT parameter, D3D12_GPU_DESC
     if (recorder->pipeline->compute)
     {
         MRHI_ASSERT(parameter < MRHI_D3D12_ROOT_PARAMETERS);
-        recorder->computeTables[parameter] = table;
-        recorder->computeTablesSet |= 1u << parameter;
         ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(recorder->list, parameter, table);
     }
     else
@@ -150,31 +151,11 @@ void mrhiD3d12SetPipeline(mrhiD3d12Recorder* recorder, uint64_t handle)
         // D3D12 drops the root arguments set before.
         memset(recorder->boundCounts[PointOf(pipeline)], 0,
                sizeof(recorder->boundCounts[PointOf(pipeline)]));
-        recorder->computeTablesSet = pipeline->compute ? 0 : recorder->computeTablesSet;
     }
     SetArguments(recorder);
     if (!kept)
     {
         SetKept(recorder);
-    }
-}
-
-void mrhiD3d12RestoreCompute(mrhiD3d12Recorder* recorder)
-{
-    const mrhiD3d12Pipeline* pipeline = recorder->pipeline;
-    MRHI_ASSERT(pipeline != nullptr && pipeline->compute);
-    ID3D12GraphicsCommandList* list = recorder->list;
-    ID3D12GraphicsCommandList_SetPipelineState(list, pipeline->state);
-    ID3D12GraphicsCommandList_SetComputeRootSignature(list, pipeline->root);
-    recorder->computeRoot = pipeline->root;
-    SetArguments(recorder);
-    for (uint32_t i = 0; i < MRHI_D3D12_ROOT_PARAMETERS; ++i)
-    {
-        if ((recorder->computeTablesSet & (1u << i)) != 0)
-        {
-            ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(list, i,
-                                                                    recorder->computeTables[i]);
-        }
     }
 }
 
@@ -324,32 +305,33 @@ static void WriteTexture(const mrhiD3d12Recorder* recorder, const mrhiCommandBin
     }
 }
 
-// Puts a table's samplers, by their handles in the order of its sampler
-// descriptors, in samplerRun: the last sampler table's descriptors when
-// they are the same, else new ones. False when the ring has too few.
+// Gives a table its samplers, by their handles in the order of its sampler
+// descriptors: those of a table of the frame with samplers of the same
+// settings, or new ones. False when the ring has too few.
 MRHI_NODISCARD static bool TakeSamplers(mrhiD3d12Recorder* recorder, const uint64_t* handles,
-                                        uint32_t count)
+                                        uint32_t count, D3D12_GPU_DESCRIPTOR_HANDLE* atOut)
 {
-    if (count == recorder->samplerCount &&
-        memcmp(handles, recorder->samplerHandles, count * sizeof(uint64_t)) == 0)
+    uint64_t numbers[MRHI_MAX_TABLE_BINDINGS];
+    for (uint32_t i = 0; i < count; ++i)
     {
-        return true;
+        MRHI_ASSERT(handles[i] != 0);
+        numbers[i] = recorder->objects->samplers[handles[i] - 1].number;
     }
     uint32_t first = 0;
-    if (!Take(recorder, &recorder->samplers, count, &first))
+    mrhiD3d12Samplers taken = mrhiD3d12TakeSamplers(recorder->samplerRuns, numbers, count, &first);
+    if (taken == mrhiD3d12SamplersFull)
     {
+        mrhiD3d12RunOut(recorder, mrhi_diagnosticSubmitDescriptors);
         return false;
     }
-    for (uint32_t i = 0; i < count; ++i)
+    for (uint32_t i = 0; i < count && taken == mrhiD3d12SamplersNew; ++i)
     {
         ID3D12Device_CopyDescriptorsSimple(
             recorder->device, 1, CpuAt(&recorder->samplers, first + i),
             mrhiD3d12SamplerDescriptor(recorder->objects, handles[i]),
             D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
     }
-    memcpy(recorder->samplerHandles, handles, count * sizeof(uint64_t));
-    recorder->samplerCount = count;
-    recorder->samplerRun = GpuAt(&recorder->samplers, first);
+    *atOut = GpuAt(&recorder->samplers, first);
     return true;
 }
 
@@ -450,8 +432,9 @@ void mrhiD3d12BindTable(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
                                      copies.count, copies.from, nullptr,
                                      D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     }
+    D3D12_GPU_DESCRIPTOR_HANDLE samplerTable = {0};
     if (layout->samplerParameters[table] != MRHI_D3D12_NO_PARAMETER &&
-        !TakeSamplers(recorder, samplers, layout->samplerCounts[table]))
+        !TakeSamplers(recorder, samplers, layout->samplerCounts[table], &samplerTable))
     {
         return;
     }
@@ -460,7 +443,7 @@ void mrhiD3d12BindTable(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         .command = command,
         .pipeline = pipeline,
         .views = GpuAt(&recorder->views, first),
-        .samplers = recorder->samplerRun,
+        .samplers = samplerTable,
         .boundCount = boundCount,
     };
     recorder->tablesSet[point] |= 1u << table;

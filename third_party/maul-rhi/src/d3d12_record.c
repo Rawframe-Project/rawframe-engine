@@ -315,7 +315,6 @@ static void Forget(mrhiD3d12Recorder* recorder)
     memset(recorder->root, 0, sizeof(recorder->root));
     memset(recorder->boundCounts, 0, sizeof(recorder->boundCounts));
     memset(recorder->tablesSet, 0, sizeof(recorder->tablesSet));
-    recorder->computeTablesSet = 0;
     recorder->dispatched = false;
     memset(recorder->vertices, 0, sizeof(recorder->vertices));
     recorder->verticesChanged = false;
@@ -336,6 +335,7 @@ void mrhiD3d12RecordPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass
     }
     mrhiD3d12PassTimestamp(recorder, false);
     mrhiD3d12ExpandPass(recorder, pass);
+    mrhiD3d12GuardPass(recorder, pass);
     bool targets = pass->colorTargetCount > 0 || pass->depthTarget.resource.index1 != 0;
     if (pass->passClass != mrhi_passTransfer && targets)
     {

@@ -171,7 +171,6 @@ mrhiResult mrhiVulkanMakeLayout(mrhiVulkanPipelines* pipelines, const mrhiReflec
     {
         uint32_t table = reflection->bindings[i].table + 1u;
         tables = table > tables ? table : tables;
-        pipelineOut->tablesRead |= 1u << (table - 1u);
     }
     VkResult result = VK_SUCCESS;
     for (uint32_t t = 0; t < tables && result == VK_SUCCESS; ++t)
@@ -473,20 +472,39 @@ bool mrhiVulkanImportCache(mrhiVulkanPipelines* pipelines, const void* bytes, si
 
 size_t mrhiVulkanExportCache(mrhiVulkanPipelines* pipelines, void* bytes, size_t capacity)
 {
-    size_t written = capacity;
-    VkResult result = bytes == nullptr ? VK_INCOMPLETE
-                                       : pipelines->api->vkGetPipelineCacheData(
-                                             pipelines->device, pipelines->cache, &written, bytes);
-    if (result != VK_INCOMPLETE)
+    const mrhiVulkanDevice* api = pipelines->api;
+    size_t last = 0;
+    for (;;)
     {
-        return result == VK_SUCCESS ? written : 0;
+        size_t size = 0;
+        if (api->vkGetPipelineCacheData(pipelines->device, pipelines->cache, &size, nullptr) !=
+            VK_SUCCESS)
+        {
+            return 0;
+        }
+        if (bytes == nullptr || size > capacity)
+        {
+            return size;
+        }
+        // Asked again only while the cache grows, so this ends.
+        if (size <= last)
+        {
+            return 0;
+        }
+        last = size;
+        // The exact room first: Android's emulator takes no other, and Mesa's
+        // software driver tells the room as what it wrote. All of it when a
+        // build on another thread has grown the cache since.
+        VkResult result =
+            api->vkGetPipelineCacheData(pipelines->device, pipelines->cache, &size, bytes);
+        if (result == VK_INCOMPLETE)
+        {
+            size = capacity;
+            result = api->vkGetPipelineCacheData(pipelines->device, pipelines->cache, &size, bytes);
+        }
+        if (result != VK_INCOMPLETE)
+        {
+            return result == VK_SUCCESS ? size : 0;
+        }
     }
-    // Too large for the room, by a build on another thread perhaps.
-    size_t size = 0;
-    if (pipelines->api->vkGetPipelineCacheData(pipelines->device, pipelines->cache, &size,
-                                               nullptr) != VK_SUCCESS)
-    {
-        return 0;
-    }
-    return bytes != nullptr && size <= capacity ? capacity + 1 : size;
 }

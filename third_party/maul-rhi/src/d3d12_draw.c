@@ -6,9 +6,9 @@
 // vertex entry reads them gets them as root constants: set before a
 // direct draw, and for an indirect one by the pipeline's command
 // signature, from the records the pass wrote again before its first draw
-// (d3d12_expand.h). Other indirect draws read their arguments in place; an indirect dispatch reads
-// a copy of its counts in the scratch buffer, which the library's guard kernel zeroed when one
-// passes the workgroup limit. A resolve copies the queries the frame wrote, occlusion as D3D12's
+// (d3d12_expand.h). Other indirect draws read their arguments in place;
+// an indirect dispatch reads a copy of its counts, checked before the
+// pass's first dispatch. A resolve copies the queries the frame wrote, occlusion as D3D12's
 // binary occlusion (0 or 1) and timestamps in the queue's ticks, and zeros for the others, which
 // D3D12 would leave undefined.
 
@@ -100,43 +100,6 @@ static void Indirect(mrhiD3d12Recorder* recorder, const mrhiCommand* command,
                                               nullptr, 0);
 }
 
-// An indirect dispatch, as WebGPU's: its counts first copied into the
-// scratch buffer by the library's kernel, or zeros there when one passes
-// workgroupsPerDimension, since D3D12 leaves such a dispatch undefined,
-// or when they pass 2^32 - 1 workgroups, or invocations, for a pipeline
-// reading a flattened index. The kernel replaces the compute root
-// signature and pipeline, which are set again before the dispatch.
-static void GuardedDispatch(mrhiD3d12Recorder* recorder, uint32_t object, uint64_t offset)
-{
-    ID3D12GraphicsCommandList* list = recorder->list;
-    uint64_t at = 0;
-    if (!mrhiD3d12TakeScratch(recorder, 3 * sizeof(uint32_t), &at))
-    {
-        return;
-    }
-    mrhiD3d12OrderDispatch(recorder);
-    mrhiD3d12Use(recorder, object, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    mrhiD3d12MoveScratch(recorder, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    mrhiD3d12FlushBarriers(recorder);
-    ID3D12GraphicsCommandList_SetComputeRootSignature(list, recorder->guardRoot);
-    recorder->computeRoot = recorder->guardRoot;
-    ID3D12GraphicsCommandList_SetPipelineState(list, recorder->guard);
-    const uint32_t shape[3] = {recorder->workgroupsPerDimension, recorder->pipeline->flatIndices,
-                               recorder->pipeline->invocations};
-    ID3D12GraphicsCommandList_SetComputeRoot32BitConstants(list, 0, 3, shape, 0);
-    ID3D12GraphicsCommandList_SetComputeRootShaderResourceView(
-        list, 1,
-        ID3D12Resource_GetGPUVirtualAddress(recorder->table[object - 1].resource) + offset);
-    ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(
-        list, 2, ID3D12Resource_GetGPUVirtualAddress(*recorder->scratch) + at);
-    ID3D12GraphicsCommandList_Dispatch(list, 1, 1, 1);
-    mrhiD3d12RestoreCompute(recorder);
-    mrhiD3d12MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-    mrhiD3d12Ready(recorder);
-    ID3D12GraphicsCommandList_ExecuteIndirect(list, recorder->signatures[mrhiD3d12IndirectDispatch],
-                                              1, *recorder->scratch, at, nullptr, 0);
-}
-
 // A counted multi-draw, its records found as Indirect finds them. Without
 // a count, ExecuteIndirect has no count buffer and draws the most.
 static void Counted(mrhiD3d12Recorder* recorder, const mrhiCommand* command, bool indexed,
@@ -193,7 +156,7 @@ void mrhiD3d12Draw(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         break;
     }
     case mrhiCommandDispatch:
-        mrhiD3d12OrderDispatch(recorder);
+        mrhiD3d12OrderDispatch(recorder, command);
         mrhiD3d12Ready(recorder);
         ID3D12GraphicsCommandList_Dispatch(list, command->a, (UINT)command->b, (UINT)command->c);
         break;
@@ -210,7 +173,12 @@ void mrhiD3d12Draw(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         break;
     default:
         MRHI_ASSERT(command->type == mrhiCommandDispatchIndirect);
-        GuardedDispatch(recorder, command->a, command->c);
+        mrhiD3d12OrderDispatch(recorder, command);
+        mrhiD3d12Ready(recorder);
+        // Its counts as the guard left them before the pass.
+        ID3D12GraphicsCommandList_ExecuteIndirect(
+            list, recorder->signatures[mrhiD3d12IndirectDispatch], 1, *recorder->scratch,
+            mrhiD3d12TakeGuarded(recorder), nullptr, 0);
         break;
     }
 }

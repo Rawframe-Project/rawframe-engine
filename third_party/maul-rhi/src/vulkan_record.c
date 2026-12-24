@@ -12,6 +12,7 @@
 #include "invariant.h"
 #include "vulkan_adapter.h"
 #include "vulkan_clear.h"
+#include "vulkan_guard.h"
 #include "vulkan_heap.h"
 #include "vulkan_label.h"
 #include "vulkan_lanes.h"
@@ -427,38 +428,13 @@ static void CopyTextures(const mrhiVulkanRecording* recording, const mrhiCommand
                                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 }
 
-// Makes the dependency of one range of a buffer.
-static void Depend(mrhiVulkanRecording* recording, VkBuffer buffer, VkDeviceSize offset,
-                   VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
-                   VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess)
+// Orders a pass's dispatch after those before it, unless the core found
+// that it may overlap them: a memory dependency from the compute shader's
+// writes to its reads and writes, since Vulkan lets dispatches of one
+// command buffer overlap.
+static void OrderDispatch(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
-    const VkBufferMemoryBarrier2 barrier = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-        .srcStageMask = srcStage,
-        .srcAccessMask = srcAccess,
-        .dstStageMask = dstStage,
-        .dstAccessMask = dstAccess,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .buffer = buffer,
-        .offset = offset,
-        .size = 3 * sizeof(uint32_t),
-    };
-    const VkDependencyInfo dependency = {
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .bufferMemoryBarrierCount = 1,
-        .pBufferMemoryBarriers = &barrier,
-    };
-    recording->frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
-}
-
-// Orders a pass's dispatch after the one before it, as WebGPU's each
-// dispatch is a usage scope of its own: a memory dependency from the
-// compute shader's writes to its reads and writes, since Vulkan lets
-// dispatches of one command buffer overlap.
-static void OrderDispatch(mrhiVulkanRecording* recording)
-{
-    if (recording->dispatched)
+    if (recording->dispatched && command->d == 0)
     {
         const VkMemoryBarrier2 barrier = {
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
@@ -475,69 +451,6 @@ static void OrderDispatch(mrhiVulkanRecording* recording)
         recording->frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
     }
     recording->dispatched = true;
-}
-
-// An indirect dispatch, as WebGPU's: its counts copied into the slot's
-// guard buffer, where the library's kernel zeroes them when one passes
-// workgroupsPerDimension, since Vulkan leaves such a dispatch undefined,
-// or when they pass 2^32 - 1 workgroups, or invocations, for a pipeline
-// reading a flattened index;
-// the dispatch reads the copy. The kernel's pipeline and push constants
-// replace the pass's, which are set again, with the sets of the tables
-// the pipeline reads, before the dispatch: the core has the pass set
-// each of those for the pipeline's container first.
-static void GuardedDispatch(mrhiVulkanRecording* recording, const mrhiCommand* command)
-{
-    OrderDispatch(recording);
-    mrhiVulkanFrames* frames = recording->frames;
-    mrhiVulkanSlot* slot = recording->slot;
-    const mrhiVulkanDevice* api = frames->api;
-    VkCommandBuffer commands = slot->commands;
-    VkDeviceSize bytes = 3 * sizeof(uint32_t);
-    if (frames->guardBytes - slot->guardUsed < bytes)
-    {
-        recording->status = mrhi_errorCapacity;
-        recording->budget = mrhi_diagnosticSubmitScratch;
-        return;
-    }
-    VkDeviceSize at = slot->guardUsed;
-    slot->guardUsed += bytes;
-    VkBuffer arguments = mrhiVulkanFrameBuffer(recording, (uint32_t)command->a);
-    // The frame's barriers made the counts visible to indirect reads; the
-    // copy reads them after those.
-    Depend(recording, arguments, command->c, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, 0,
-           VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-    const VkBufferCopy copy = {.srcOffset = command->c, .dstOffset = at, .size = bytes};
-    api->vkCmdCopyBuffer(commands, arguments, slot->guards, 1, &copy);
-    Depend(recording, slot->guards, at, VK_PIPELINE_STAGE_2_COPY_BIT,
-           VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-           VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-    api->vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, frames->guard);
-    uint8_t shape[sizeof(VkDeviceAddress) + 3 * sizeof(uint32_t)];
-    VkDeviceAddress address = slot->guardAddress + at;
-    const mrhiVulkanPipeline* running = recording->pipeline;
-    const uint32_t words[3] = {frames->workgroupsPerDimension, running->flatIndices,
-                               running->invocations};
-    memcpy(shape, &address, sizeof(address));
-    memcpy(shape + sizeof(address), words, sizeof(words));
-    api->vkCmdPushConstants(commands, frames->guardLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                            sizeof(shape), shape);
-    api->vkCmdDispatch(commands, 1, 1, 1);
-    Depend(recording, slot->guards, at, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-           VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
-           VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-    mrhiVulkanBindPipeline(recording);
-    const mrhiVulkanPipeline* pipeline = recording->pipeline;
-    for (uint32_t t = 0; t < MRHI_VULKAN_TABLES; ++t)
-    {
-        if ((pipeline->tablesRead & (1u << t)) != 0)
-        {
-            MRHI_ASSERT((recording->tablesBound & (1u << t)) != 0 && t < pipeline->setCount);
-            api->vkCmdBindDescriptorSets(commands, pipeline->bindPoint, pipeline->layout, t, 1,
-                                         &recording->tables[t], 0, nullptr);
-        }
-    }
-    api->vkCmdDispatchIndirect(commands, slot->guards, at);
 }
 
 // Sets dynamic state from a command and the payload that follows it.
@@ -653,7 +566,7 @@ static void Draw(mrhiVulkanRecording* recording, const mrhiCommand* command)
                               (int32_t)(uint32_t)(command->c >> 32), (uint32_t)command->d);
         break;
     case mrhiCommandDispatch:
-        OrderDispatch(recording);
+        OrderDispatch(recording, command);
         api->vkCmdDispatch(commands, command->a, (uint32_t)command->b, (uint32_t)command->c);
         break;
     case mrhiCommandDrawIndirect:
@@ -670,7 +583,10 @@ static void Draw(mrhiVulkanRecording* recording, const mrhiCommand* command)
         break;
     default:
         MRHI_ASSERT(command->type == mrhiCommandDispatchIndirect);
-        GuardedDispatch(recording, command);
+        OrderDispatch(recording, command);
+        // Its counts as the guard left them before the pass.
+        api->vkCmdDispatchIndirect(commands, recording->slot->guards,
+                                   mrhiVulkanTakeGuarded(recording));
         break;
     }
 }
@@ -810,6 +726,7 @@ static void RecordPass(mrhiVulkanRecording* recording, size_t* barrier)
     }
     Barriers(recording, barrier, recording->pass->id);
     mrhiVulkanPassTimestamp(recording, false);
+    mrhiVulkanGuardPass(recording);
     mrhiVulkanBeginPass(recording);
     for (uint32_t chunk = recording->pass->firstChunk; chunk != 0;
          chunk = frame->chunks[chunk - 1].next)

@@ -44,10 +44,8 @@ typedef struct mrhiVulkanRecording
     const mrhiVulkanPipeline* pipeline;
     uint8_t root[MRHI_MAX_CONTAINER_ROOT_BLOCK_BYTES];
     // The descriptor set each table bound in the pass, with a bit for each
-    // bound, which the kernel guarding an indirect dispatch disturbs and
-    // the dispatch binds again, for the tables its pipeline reads. A set
-    // bound for an earlier pipeline stays here, and may not fit the
-    // empty layout the current one has for a table it lacks.
+    // bound. A set bound for an earlier pipeline stays here, and may not
+    // fit the empty layout the current one has for a table it lacks.
     // Each is kept with the pipeline it was bound for.
     VkDescriptorSet tables[MRHI_VULKAN_TABLES];
     const mrhiVulkanPipeline* tableOwners[MRHI_VULKAN_TABLES];
@@ -57,9 +55,12 @@ typedef struct mrhiVulkanRecording
     // other: a texture sampled beside such a target is in another layout.
     mrhiVulkanTable lastTables[MRHI_VULKAN_TABLES];
     uint32_t depthRead;
-    // Whether the pass has dispatched, so that its next dispatch waits for
-    // what that one wrote.
+    // Whether the pass has dispatched, so that a later dispatch may have to
+    // wait for what that one wrote.
     bool dispatched;
+    // Where in the slot's guard buffer the counts of the pass's next
+    // indirect dispatch lie (vulkan_guard.c).
+    VkDeviceSize guardedAt;
     // Whether the frame uses more than one lane, the lane recording, and
     // by class the last pass entered.
     bool several;

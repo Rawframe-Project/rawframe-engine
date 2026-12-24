@@ -359,7 +359,12 @@ static FrameParts AddFrameParts(mrhiLayout* layout, const mrhiDeviceDef* def)
     parts.usePlaces = mrhiLayoutAdd(layout, limits->frameAccesses + clears, sizeof(mrhiUsePlace),
                                     alignof(mrhiUsePlace));
     parts.barriers = mrhiLayoutAdd(layout, barriers, sizeof(mrhiBarrier), alignof(mrhiBarrier));
-    parts.scratch = mrhiLayoutAdd(layout, barriers, sizeof(mrhiBarrier), alignof(mrhiBarrier));
+    // The compile sorts barriers here, and is done with them before a pass
+    // records, which keeps the spans of its uses in the same bytes.
+    size_t sorted = mrhiLayoutTimes(layout, barriers, sizeof(mrhiBarrier));
+    size_t spans = mrhiLayoutTimes(layout, limits->frameAccesses + clears, sizeof(mrhiUseSpan));
+    static_assert(alignof(mrhiUseSpan) <= alignof(mrhiBarrier), "a span lies where a barrier does");
+    parts.scratch = mrhiLayoutAdd(layout, sorted > spans ? sorted : spans, 1, alignof(mrhiBarrier));
     parts.counts = mrhiLayoutAdd(layout, passes + 2, sizeof(uint32_t), alignof(uint32_t));
     parts.boxes = mrhiLayoutAdd(layout, parts.boxLimit, sizeof(mrhiBox), alignof(mrhiBox));
     parts.order =
@@ -387,6 +392,7 @@ static void PlaceFrameParts(mrhiDevice* device, unsigned char* block, const Fram
     device->framePasses = (mrhiFramePass*)(block + parts->passes);
     device->frameUses = (mrhiFrameUse*)(block + parts->uses);
     device->frameUsePlaces = (mrhiUsePlace*)(block + parts->usePlaces);
+    device->frameUseSpans = (mrhiUseSpan*)(block + parts->scratch);
     device->frameBarriers = (mrhiBarrier*)(block + parts->barriers);
     device->frameBarrierScratch = (mrhiBarrier*)(block + parts->scratch);
     device->frameBarrierLimit = (uint32_t)parts->barrierLimit;

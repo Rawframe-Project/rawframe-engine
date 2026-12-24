@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The arguments the D3D12 driver writes for indirect draws
-// (d3d12_expand.h). A pipeline reading the vertex information has a
-// command signature that sets it from two words ahead of each record, so
-// the library's kernel writes its records again with those words. All of
+// The arguments the D3D12 driver writes for indirect draws and
+// dispatches (d3d12_expand.h). A pipeline reading the vertex information
+// has a command signature that sets it from two words ahead of each
+// record, so the library's kernel writes its records again with those
+// words. All of
 // a pass's are written before its first draw, between one move of the
 // scratch buffer and the next, since a barrier between two draws would
 // make the GPU finish the first before the second starts. A dispatch
 // takes a multi-draw's records or those of many single draws, as a copy
-// for each would cost the GPU about as much as the draw.
+// for each would cost the GPU about as much as the draw. The counts of a
+// pass's indirect dispatches are checked the same way, in a dispatch of
+// another kernel for each.
 
 #include "d3d12_expand.h"
 
@@ -19,6 +22,9 @@
 
 // The words ahead of each record: the base vertex and the first instance.
 #define INFO_WORDS 2
+
+// The bytes of an indirect dispatch's counts.
+#define COUNT_BYTES (3 * sizeof(uint32_t))
 
 // The single draws one dispatch takes at most: 64 a workgroup.
 #define MOST_BATCHED (64 * D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)
@@ -94,6 +100,42 @@ static const mrhiCommand* Next(Walk* walk)
         walk->at = 0;
     }
     return nullptr;
+}
+
+// Takes bytes of the slot's scratch buffer, making it at its first use:
+// false, failing the frame, when it cannot.
+MRHI_NODISCARD static bool TakeScratch(mrhiD3d12Recorder* recorder, uint64_t bytes,
+                                       uint64_t* offsetOut)
+{
+    if (*recorder->scratch == nullptr)
+    {
+        // The kernels guarding dispatches and expanding draws write
+        // it as a UAV.
+        const mrhiBufferDef def = {
+            .size = recorder->scratchBytes,
+            .usage = mrhi_bufferStorage,
+        };
+        *recorder->scratch = mrhiD3d12CommitBuffer(recorder->objects, &def);
+    }
+    if (*recorder->scratch == nullptr || recorder->scratchBytes - recorder->scratchUsed < bytes)
+    {
+        mrhiD3d12RunOut(recorder, mrhi_diagnosticSubmitScratch);
+        return false;
+    }
+    *offsetOut = recorder->scratchUsed;
+    recorder->scratchUsed += bytes;
+    return true;
+}
+
+// Queues the scratch buffer's transition to a state it is not in.
+static void MoveScratch(mrhiD3d12Recorder* recorder, D3D12_RESOURCE_STATES state)
+{
+    if (recorder->scratchState != state)
+    {
+        mrhiD3d12Transition(recorder, *recorder->scratch, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                            recorder->scratchState, state);
+        recorder->scratchState = state;
+    }
 }
 
 // The kernel's root constants: the records a dispatch writes, the words
@@ -220,12 +262,12 @@ void mrhiD3d12ExpandPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass
         mrhiD3d12Use(recorder, command->a, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     }
     uint64_t at = 0;
-    if (bytes == 0 || !mrhiD3d12TakeScratch(recorder, bytes, &at))
+    if (bytes == 0 || !TakeScratch(recorder, bytes, &at))
     {
         return;
     }
-    recorder->expandedAt = at;
-    mrhiD3d12MoveScratch(recorder, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    recorder->argumentsAt = at;
+    MoveScratch(recorder, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     mrhiD3d12FlushBarriers(recorder);
     // The next compute pipeline sets its own root signature again, and the
     // pass's first pipeline its state.
@@ -233,45 +275,90 @@ void mrhiD3d12ExpandPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass
     recorder->computeRoot = recorder->expandRoot;
     ID3D12GraphicsCommandList_SetPipelineState(recorder->list, recorder->expand);
     Write(recorder, first, at);
-    mrhiD3d12MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
 }
 
 uint64_t mrhiD3d12TakeExpanded(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
 {
     MRHI_ASSERT(recorder->scratchState == D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-    uint64_t at = recorder->expandedAt;
-    recorder->expandedAt += BytesOf(command);
+    uint64_t at = recorder->argumentsAt;
+    recorder->argumentsAt += BytesOf(command);
     return at;
 }
 
-bool mrhiD3d12TakeScratch(mrhiD3d12Recorder* recorder, uint64_t bytes, uint64_t* offsetOut)
+// A pass's next indirect dispatch: NULL after the last.
+static const mrhiCommand* NextDispatch(Walk* walk)
 {
-    if (*recorder->scratch == nullptr)
+    const mrhiD3d12Recorder* recorder = walk->recorder;
+    while (walk->chunk != 0)
     {
-        // The kernels guarding dispatches and expanding multi-draws write
-        // it as a UAV.
-        const mrhiBufferDef def = {
-            .size = recorder->scratchBytes,
-            .usage = mrhi_bufferStorage,
-        };
-        *recorder->scratch = mrhiD3d12CommitBuffer(recorder->objects, &def);
+        const mrhiCommandChunk* chunk = &recorder->frame->chunks[walk->chunk - 1];
+        while (walk->at < chunk->count)
+        {
+            const mrhiCommand* command = &chunk->commands[walk->at];
+            walk->at += 1u + command->payload;
+            if (command->type == mrhiCommandComputePipeline)
+            {
+                walk->pipeline = &recorder->pipelines->pipelines[command->b - 1];
+            }
+            // The core refuses a dispatch before its pass sets a pipeline.
+            MRHI_ASSERT(command->type != mrhiCommandDispatchIndirect || walk->pipeline != nullptr);
+            if (command->type == mrhiCommandDispatchIndirect && walk->pipeline != nullptr)
+            {
+                return command;
+            }
+        }
+        walk->chunk = chunk->next;
+        walk->at = 0;
     }
-    if (*recorder->scratch == nullptr || recorder->scratchBytes - recorder->scratchUsed < bytes)
-    {
-        mrhiD3d12RunOut(recorder, mrhi_diagnosticSubmitScratch);
-        return false;
-    }
-    *offsetOut = recorder->scratchUsed;
-    recorder->scratchUsed += bytes;
-    return true;
+    return nullptr;
 }
 
-void mrhiD3d12MoveScratch(mrhiD3d12Recorder* recorder, D3D12_RESOURCE_STATES state)
+void mrhiD3d12GuardPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
 {
-    if (recorder->scratchState != state)
+    const Walk first = {.recorder = recorder, .chunk = pass->firstChunk};
+    uint64_t bytes = 0;
+    Walk walk = first;
+    for (const mrhiCommand* command = NextDispatch(&walk); command != nullptr;
+         command = NextDispatch(&walk))
     {
-        mrhiD3d12Transition(recorder, *recorder->scratch, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
-                            recorder->scratchState, state);
-        recorder->scratchState = state;
+        bytes += COUNT_BYTES;
+        mrhiD3d12Use(recorder, command->a, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     }
+    uint64_t at = 0;
+    if (bytes == 0 || !TakeScratch(recorder, bytes, &at))
+    {
+        return;
+    }
+    recorder->argumentsAt = at;
+    MoveScratch(recorder, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    mrhiD3d12FlushBarriers(recorder);
+    ID3D12GraphicsCommandList* list = recorder->list;
+    // The pass's first pipeline sets its own root signature and state.
+    ID3D12GraphicsCommandList_SetComputeRootSignature(list, recorder->guardRoot);
+    recorder->computeRoot = recorder->guardRoot;
+    ID3D12GraphicsCommandList_SetPipelineState(list, recorder->guard);
+    walk = first;
+    for (const mrhiCommand* command = NextDispatch(&walk);
+         command != nullptr && View(recorder, &recorder->table[command->a - 1]);
+         command = NextDispatch(&walk))
+    {
+        MRHI_ASSERT(command->c <= UINT32_MAX);
+        const uint32_t shape[4] = {recorder->workgroupsPerDimension, walk.pipeline->flatIndices,
+                                   walk.pipeline->invocations, (uint32_t)command->c};
+        ID3D12GraphicsCommandList_SetComputeRoot32BitConstants(list, 0, 4, shape, 0);
+        ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(
+            list, 2, ID3D12Resource_GetGPUVirtualAddress(*recorder->scratch) + at);
+        ID3D12GraphicsCommandList_Dispatch(list, 1, 1, 1);
+        at += COUNT_BYTES;
+    }
+    MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+}
+
+uint64_t mrhiD3d12TakeGuarded(mrhiD3d12Recorder* recorder)
+{
+    MRHI_ASSERT(recorder->scratchState == D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    uint64_t at = recorder->argumentsAt;
+    recorder->argumentsAt += COUNT_BYTES;
+    return at;
 }

@@ -112,11 +112,12 @@ extern "C"
     /// `mrhi_errorUnsupported` when compiling finds a declared texture its
     /// format cannot take, the frame staying open; `mrhi_errorCapacity` when
     /// the device's queue has no room for the answer, or a pass's commands did
-    /// not fit the frame's, the frame staying open to be dropped;
-    /// `mrhi_errorPlatform` when the driver fails, the frame closing, or when
-    /// compiling meets a memory alignment of zero or not a power of two from
-    /// the driver, the frame staying open; `mrhi_errorBusy` for a call from
-    /// inside the device's allocator.
+    /// not fit the frame's, the frame staying open to be dropped, or when the
+    /// driver runs out of what it submits the frame with, which a diagnostic
+    /// names, the frame closing; `mrhi_errorPlatform` when the driver fails,
+    /// the frame closing, or when compiling meets a memory alignment of zero or
+    /// not a power of two from the driver, the frame staying open;
+    /// `mrhi_errorBusy` for a call from inside the device's allocator.
     /// @par Thread safety
     /// Safe from any thread; the device is used by one thread at a time.
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_SubmitFrame(mrhiDevice* device,
