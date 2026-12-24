@@ -10,6 +10,7 @@
 #include "rawframe/test/device.h"
 #include "rawframe/test/test.h"
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -291,6 +292,41 @@ RAWFRAME_TEST(WhatOneDrawerHoldsIsThereForAnother) {
         RAWFRAME_EXPECT(kFrame(8, 8, true));
     }
     RAWFRAME_EXPECT(one.statistics().texturesReplaced == kReplaced + 1);
+}
+
+// What gets none of a frame's uploads is not made in it, and keeps its place
+// among those drawn from: a small one past the most is not drawn for a large
+// one that waits.
+RAWFRAME_TEST(ATextureIsMadeInTheFrameThatBeginsToUploadIt) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto textures = render::DeviceTextures::create(*kDevice, {.maximumTextures = 2, .beside = 1});
+    RAWFRAME_EXPECT(textures.has_value());
+    if (!textures.has_value()) {
+        return;
+    }
+    const std::array kImages = {picture(256, std::byte{1}), picture(256, std::byte{2}), picture(1, std::byte{3})};
+    const render::TextureGiven kGiven = [&](std::uint64_t id) {
+        return kImages[id - 1];
+    };
+    // The small one, which finds no place, lies beside them with its four bytes.
+    constexpr std::uint64_t kLarge = 256 * 256 * 4;
+    // Room for the first, and past it for the small one but no row of the second.
+    const std::uint64_t kOnce = render::textureUploadBytes(1024, 256) + render::textureUploadBytes(4, 1);
+    const auto kFrame = [&] {
+        render::UploadShare share{kOnce};
+        (*textures)->plan({{.id = 1, .size = 3}, {.id = 2, .size = 2}, {.id = 3, .size = 1}}, {}, kGiven);
+        (*textures)->settle(share);
+        (*textures)->begin(share);
+        const std::array kDrawn = {
+            (*textures)->choose(3, kImages[2]), (*textures)->choose(1, kImages[0]), (*textures)->choose(2, kImages[1])};
+        (*textures)->ended(true);
+        return kDrawn;
+    };
+    RAWFRAME_EXPECT((kFrame() == std::array{false, true, false}) && (*textures)->bytes() == kLarge + 4);
+    RAWFRAME_EXPECT((kFrame() == std::array{false, true, true}) && (*textures)->bytes() == (2 * kLarge) + 4);
 }
 
 // A texture of each block-compressed format is drawn where the device

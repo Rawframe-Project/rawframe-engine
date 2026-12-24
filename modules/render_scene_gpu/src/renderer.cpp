@@ -80,6 +80,63 @@ static_assert(cover_gpu::kInstanceBytes == kInstanceBytes, "a clump is placed as
 
 } // namespace
 
+namespace {
+
+/// The effects a frame's own settings ask for, whatever else it draws.
+constexpr std::array kAskedByTheFrame = {Effect::Skinning,
+                                         Effect::Occlusion,
+                                         Effect::MotionBlur,
+                                         Effect::DepthOfField,
+                                         Effect::Bloom,
+                                         Effect::LocalExposure,
+                                         Effect::Fxaa,
+                                         Effect::Overlay,
+                                         Effect::Land,
+                                         Effect::ContactShadows,
+                                         Effect::Decals,
+                                         Effect::Probes,
+                                         Effect::Places,
+                                         Effect::PostProcess};
+
+bool asksFor(const render_scene::SceneFrame& frame, Effect effect) {
+    switch (effect) {
+    case Effect::Skinning:
+        return !frame.palette.empty();
+    case Effect::Occlusion:
+        return frame.occlusion.enabled;
+    case Effect::MotionBlur:
+        return frame.motionBlur.enabled;
+    case Effect::DepthOfField:
+        return frame.depthOfField.enabled;
+    case Effect::Bloom:
+        return frame.bloom.enabled;
+    case Effect::LocalExposure:
+        return frame.localExposure.enabled;
+    case Effect::Fxaa:
+        return frame.fxaa;
+    case Effect::Overlay:
+        return !frame.overlay.empty() || frame.ground;
+    case Effect::Land:
+        return LandShadow::wanted(frame);
+    case Effect::ContactShadows:
+        return ContactPass::asked(frame) || LandShadow::wanted(frame);
+    case Effect::Decals:
+        return !frame.decals.empty();
+    case Effect::Probes:
+        return !frame.probes.empty();
+    case Effect::Places:
+        return std::ranges::any_of(frame.probes, [](const render_scene::SceneProbe& probe) {
+            return probe.places != nullptr;
+        });
+    case Effect::PostProcess:
+        return !frame.postProcesses.empty();
+    default:
+        return false;
+    }
+}
+
+} // namespace
+
 struct SceneRenderer::State {
     render::Device* device = nullptr;
     mrhiDevice* native = nullptr;
@@ -497,6 +554,11 @@ struct SceneRenderer::State {
         return kMade;
     }
 
+    /// The same for one that the frame's own settings ask for.
+    result::Result<bool> made(Effect effect) {
+        return made(asksFor(*frame, effect), effect);
+    }
+
     result::Status declare(render::Frame& open) {
         // The frame's passes timed while it is declared, none after.
         timer.declaring(&open);
@@ -516,8 +578,13 @@ struct SceneRenderer::State {
 
     /// A frame that cannot draw yet, its pipelines still being compiled, takes
     /// up what the first that can will draw with: its share of the meshes and
-    /// the textures, and one material's program.
+    /// the textures, and one material's program. The effects' pipelines are asked
+    /// for before the programs': there are few, and one that comes late is seen
+    /// to come.
     result::Status takeUp(render::Frame& open) {
+        for (const Effect kEffect : kAskedByTheFrame) {
+            RAWFRAME_TRY(made(kEffect));
+        }
         pipelines->wantPrograms(frame->programs, frame->materialIds, false, false, 1);
         render::UploadShare& share = shareOf(open);
         static_cast<void>(meshesOf(meshes, share));
@@ -674,7 +741,7 @@ struct SceneRenderer::State {
         std::vector<mrhiAccess> writes;
         RAWFRAME_TRY(now.declare(native, writes));
         // Posed models' vertices, skinned before anything draws them.
-        RAWFRAME_TRY_ASSIGN(const bool kSkinning, made(!frame->palette.empty(), Effect::Skinning));
+        RAWFRAME_TRY_ASSIGN(const bool kSkinning, made(Effect::Skinning));
         RAWFRAME_TRY(skinning->declare(*frame, kUsable, kSkinning, writes));
         statistics.modelsSkinned += skinning->skinned();
         RAWFRAME_TRY(shadows->declare(*frame, now.block, writes));
@@ -690,7 +757,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kSampling,
                             made(frame->samples > 1 && frame->samples == pipelines->samples, Effect::Multisampled));
         // Each effect the view wants, once its pipelines are made.
-        RAWFRAME_TRY_ASSIGN(const bool kOccluding, made(frame->occlusion.enabled, Effect::Occlusion));
+        RAWFRAME_TRY_ASSIGN(const bool kOccluding, made(Effect::Occlusion));
         // The reflections read the picture before, which only a view
         // antialiased over time keeps; a mirror is of the frame itself.
         const bool kReflects = frame->mirror.has_value() || (frame->reflections.enabled && frame->temporal.enabled);
@@ -705,31 +772,25 @@ struct SceneRenderer::State {
             const bool kPlain,
             made((frame->occlusion.enabled || ContactPass::tells(*frame)) && !kReflecting, Effect::Surfaces));
         const bool kSurfaces = kPlain || kReflecting;
-        RAWFRAME_TRY_ASSIGN(const bool kBlurring, made(frame->motionBlur.enabled, Effect::MotionBlur));
-        RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(frame->depthOfField.enabled, Effect::DepthOfField));
-        RAWFRAME_TRY_ASSIGN(const bool kBlooming, made(frame->bloom.enabled, Effect::Bloom));
-        RAWFRAME_TRY_ASSIGN(const bool kExposing, made(frame->localExposure.enabled, Effect::LocalExposure));
-        RAWFRAME_TRY_ASSIGN(const bool kSmoothing, made(frame->fxaa, Effect::Fxaa));
-        RAWFRAME_TRY_ASSIGN(const bool kOverlaying, made(!frame->overlay.empty() || frame->ground, Effect::Overlay));
-        RAWFRAME_TRY_ASSIGN(const bool kLanded, made(LandShadow::wanted(*frame), Effect::Land));
+        RAWFRAME_TRY_ASSIGN(const bool kBlurring, made(Effect::MotionBlur));
+        RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(Effect::DepthOfField));
+        RAWFRAME_TRY_ASSIGN(const bool kBlooming, made(Effect::Bloom));
+        RAWFRAME_TRY_ASSIGN(const bool kExposing, made(Effect::LocalExposure));
+        RAWFRAME_TRY_ASSIGN(const bool kSmoothing, made(Effect::Fxaa));
+        RAWFRAME_TRY_ASSIGN(const bool kOverlaying, made(Effect::Overlay));
+        RAWFRAME_TRY_ASSIGN(const bool kLanded, made(Effect::Land));
         RAWFRAME_TRY(land->declare(*frame, kLanded, *textures, writes));
-        RAWFRAME_TRY_ASSIGN(const bool kContacting,
-                            made(ContactPass::asked(*frame) || LandShadow::wanted(*frame), Effect::ContactShadows));
-        RAWFRAME_TRY_ASSIGN(const bool kDecaling, made(!frame->decals.empty(), Effect::Decals));
+        RAWFRAME_TRY_ASSIGN(const bool kContacting, made(Effect::ContactShadows));
+        RAWFRAME_TRY_ASSIGN(const bool kDecaling, made(Effect::Decals));
         RAWFRAME_TRY(decalAtlas->declare(*frame, kDecaling, *textures, writes));
         now.block.decals = {decalAtlas->drawn() > 0 ? 1.0F : 0.0F, 0, 0, 0};
         now.block.mode = {static_cast<float>(frame->mode), 0, 0, 0};
-        RAWFRAME_TRY_ASSIGN(const bool kProbing, made(!frame->probes.empty(), Effect::Probes));
+        RAWFRAME_TRY_ASSIGN(const bool kProbing, made(Effect::Probes));
         RAWFRAME_TRY(probeAtlas->declare(*frame, kProbing, *textures));
         unfinished = unfinished || probeAtlas->waits();
         // The rooms lit by place, told in the probes' blocks before anything
         // reads those.
-        RAWFRAME_TRY_ASSIGN(const bool kPlacing,
-                            made(std::ranges::any_of(frame->probes,
-                                                     [](const render_scene::SceneProbe& probe) {
-                                                         return probe.places != nullptr;
-                                                     }),
-                                 Effect::Places));
+        RAWFRAME_TRY_ASSIGN(const bool kPlacing, made(Effect::Places));
         RAWFRAME_TRY(
             places->declare(*frame, kPlacing, now.block, probeAtlas->rooms(), probeAtlas->blockBytes(), writes));
         probeAtlas->shareRooms(*frame);
@@ -837,7 +898,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(motionBlur->declare(*frame, kBlurring, open.width, open.height, writes));
         RAWFRAME_TRY(focus->declare(*frame, kFocusing, open.width, open.height, writes));
         RAWFRAME_TRY(bloom->declare(*frame, kBlooming, open.width, open.height, writes));
-        RAWFRAME_TRY_ASSIGN(const bool kPosting, made(!frame->postProcesses.empty(), Effect::PostProcess));
+        RAWFRAME_TRY_ASSIGN(const bool kPosting, made(Effect::PostProcess));
         RAWFRAME_TRY(post->declare(*frame, kPosting, *textures, writes));
         const std::uint64_t kTable = frame->grading.table;
         const bool kTabled = kTable != 0 && textures->volume(kTable) && textures->resource(kTable) != 0;
