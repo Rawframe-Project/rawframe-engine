@@ -33,6 +33,7 @@ bool same(SceneFrame& last, const SceneFrame& frame, bool held) {
         }
     } else {
         last.wind = frame.wind;
+        last.moved = frame.moved;
     }
     // An edited World's emitters and skinned poses are time's too: they
     // play on the client while the documents stand.

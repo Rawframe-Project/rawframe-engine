@@ -132,6 +132,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             RAWFRAME_TRY(kOne(loaded.fog, component.id, "a game has at most one fog"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Wind")) {
             RAWFRAME_TRY(kOne(loaded.wind, component.id, "a game has at most one wind"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.WindSource")) {
+            loaded.windSources.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Placed")) {
             loaded.placements.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Casting")) {
@@ -378,6 +380,19 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"velocityZ", offsetof(Wind, velocityZ)},
                            {"gust", offsetof(Wind, gust)},
                            {"gustSize", offsetof(Wind, gustSize)}}));
+    RAWFRAME_TRY(kLaidOut(!loaded.windSources.empty(),
+                          "rawframe.model.WindSource",
+                          sizeof(WindSource),
+                          {{"radius", offsetof(WindSource, radius)},
+                           {"length", offsetof(WindSource, length)},
+                           {"reach", offsetof(WindSource, reach)},
+                           {"along", offsetof(WindSource, along)},
+                           {"outward", offsetof(WindSource, outward)},
+                           {"around", offsetof(WindSource, around)},
+                           {"carry", offsetof(WindSource, carry)},
+                           {"settle", offsetof(WindSource, settle)},
+                           {"spread", offsetof(WindSource, spread)},
+                           {"rough", offsetof(WindSource, rough)}}));
     RAWFRAME_TRY(kLaidOut(!loaded.points.empty(),
                           "rawframe.model.PointLight",
                           sizeof(PointLight),

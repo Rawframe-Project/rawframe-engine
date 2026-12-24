@@ -180,7 +180,7 @@ ShadowPasses::declare(const render_scene::SceneFrame& frame, const FrameBlock& b
                                             .eye = block.eye,
                                             .time = block.time,
                                             .wind = block.wind,
-                                            .drift = block.drift,
+                                            .drift = {block.drift[0], block.drift[1], block.occlusion[2], 0},
                                             .view = block.view,
                                             .clip = block.unjittered};
     }
@@ -234,7 +234,7 @@ ShadowPasses::declare(const render_scene::SceneFrame& frame, const FrameBlock& b
                                .eye = block.eye,
                                .time = block.time,
                                .wind = block.wind,
-                               .drift = block.drift,
+                               .drift = {block.drift[0], block.drift[1], block.occlusion[2], 0},
                                .view = block.view,
                                .clip = block.unjittered});
         slotViewports_.push_back({.x = static_cast<float>(slot.x),

@@ -29,6 +29,8 @@ struct ViewBuffers {
     std::vector<std::uint32_t> ranges;
     std::vector<std::uint32_t> indices;
     std::vector<render_scene::MaterialBlob> materials;
+    /// The air the wind's sources move, behind the materials in their buffer.
+    std::vector<render_scene::AirRow> moved;
     mrhiResourceId instances{};
     mrhiResourceId blockResource{};
     mrhiResourceId skyResource{};
@@ -54,6 +56,10 @@ struct ViewBuffers {
     /// what the lit passes read besides.
     void drawnBy(std::vector<mrhiAccess>& reads) const;
     void litBy(std::vector<mrhiAccess>& reads) const;
+
+    [[nodiscard]] std::size_t materialsBytes() const noexcept {
+        return (materials.size() * sizeof(render_scene::MaterialBlob)) + (moved.size() * sizeof(render_scene::AirRow));
+    }
 
     /// Their slots of the scene's table.
     void bind(std::array<mrhiBinding, kTableSlots>& table) const noexcept;

@@ -387,7 +387,8 @@ public:
             if (kPosition.has_value()) {
                 RAWFRAME_TRY_ASSIGN(place, operandText(*kPosition));
             }
-            expression = "windAt(" + at_ + ".wind, " + at_ + ".drift, (" + place + ").xz)";
+            expression = "windAt(" + at_ + ".wind, " + at_ + ".drift, (" + place + ").xz) + airAt(" + at_ + ".air, " +
+                         place + ").xz";
             carried = Carried::Vec2;
         } else if (kType == kTransformType) {
             RAWFRAME_TRY_ASSIGN(const surface_graph::Transform kTransform,

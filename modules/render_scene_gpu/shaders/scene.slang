@@ -75,7 +75,8 @@ struct Frame
     float4 irradiance[9];
     // Whether the view's ambient occlusion is on, and how far this frame moves
     // the noise that shares the pixels out between two levels of a plant, a
-    // share of its whole range; whether its screen-space
+    // share of its whole range, and where the moved air begins among the
+    // materials' rows, now and the frame before; whether its screen-space
     // reflections, its contact shadows and what they mark by (`surfaceOf`),
     // and whether it has decals; and how
     // many probes lie before its own: a mirror's follow the view's.
@@ -312,6 +313,7 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
     here.time = frame.time.xy;
     here.wind = frame.wind;
     here.drift = frame.drift.xy;
+    here.air = uint(frame.occlusion.z);
     here.view = normalize(-still);
     here.material = uint(abs(vertex.material));
     here.spaces = spacesOf(vertex.model0, vertex.model1, vertex.model2);
@@ -328,6 +330,7 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
     there.time = frame.time.zw;
     there.wind = frame.windBefore;
     there.drift = frame.drift.zw;
+    there.air = uint(frame.occlusion.w);
     there.view = normalize(-stillThen);
     // The model's rows the frame before's; the view the frame's own.
     there.spaces.model0 = vertex.previous0;
@@ -433,6 +436,7 @@ Point pointOf(Corner corner, bool front)
     point.time = frame.time.xy;
     point.wind = frame.wind;
     point.drift = frame.drift.xy;
+    point.air = uint(frame.occlusion.z);
     point.view = normalize(-corner.placed);
     point.front = frontOf(corner, front);
     point.spaces = spacesOf(corner.model0, corner.model1, corner.model2);
@@ -1267,6 +1271,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     point.time = frame.time.xy;
     point.wind = frame.wind;
     point.drift = frame.drift.xy;
+    point.air = uint(frame.occlusion.z);
     point.view = toEye;
     point.front = frontOf(corner, front);
     point.spaces = spacesOf(corner.model0, corner.model1, corner.model2);

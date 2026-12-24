@@ -453,7 +453,7 @@ struct SceneRenderer::State {
                        .textures = textures.get(),
                        .instances = now.instances,
                        .materials = now.materialsResource,
-                       .materialsBytes = now.materials.size() * sizeof(render_scene::MaterialBlob)};
+                       .materialsBytes = now.materialsBytes()};
     }
 
     /// What the open frame declared, until it is recorded and ends.
