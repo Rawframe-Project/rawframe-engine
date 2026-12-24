@@ -1,5 +1,10 @@
 #include "rawframe/composition/host_lifecycle.h"
 
+#include "rawframe/composition/participant.h"
+
+#include <array>
+#include <cstddef>
+
 namespace rawframe::composition {
 
 std::string_view describe(HostState state) noexcept {
@@ -64,6 +69,20 @@ bool HostLifecycle::enter(HostState next) noexcept {
     }
     state_.store(next, std::memory_order_release);
     return true;
+}
+
+std::string_view describe(HostPhase phase) noexcept {
+    constexpr std::array<std::string_view, kHostPhaseCount> kNames = {"platform_poll",
+                                                                      "ingress",
+                                                                      "advance_clocks",
+                                                                      "run_worlds",
+                                                                      "presentation_extract",
+                                                                      "present",
+                                                                      "egress",
+                                                                      "maintenance",
+                                                                      "frame_end"};
+    const auto kAt = static_cast<std::size_t>(phase);
+    return kAt < kNames.size() ? kNames[kAt] : "unknown";
 }
 
 } // namespace rawframe::composition

@@ -277,13 +277,16 @@ RAWFRAME_TEST(FramesSayWhileThePlatformSuspendsTheProgram) {
     RAWFRAME_EXPECT(counts.suspendedFrames.empty());
 }
 
-RAWFRAME_TEST(TheHostAttributesMemoryToItsParticipants) {
+RAWFRAME_TEST(TheHostAttributesMemoryAndTimeToItsParticipants) {
     // The memory attribution: sampled once a second, logged
-    // at stop, what each participant said it holds and what is left over.
+    // at stop, what each participant said it holds and what is left over; and
+    // how long it took in the phases it takes part in.
     reset();
     std::string log;
     const auto kExit = run("host.maximum_iterations = 1000\nhost.iteration_rate = 1000\nhost.cpu_workers = 1", log);
     RAWFRAME_EXPECT(kExit == host::HostExit::Stopped);
+    RAWFRAME_EXPECT(mentions(log, "\"code\":\"iteration_summary\"") && mentions(log, "\"iterations\":1000,\"p50\":"));
+    RAWFRAME_EXPECT(mentions(log, "\"phase\":\"run_worlds\",\"participant\":\"test.counting\",\"p50\":"));
 #if defined(__linux__) || defined(__APPLE__)
     RAWFRAME_EXPECT(mentions(log, "\"code\":\"memory_attribution\""));
     RAWFRAME_EXPECT(mentions(log, "\"participant\":\"test.counting\",\"steadyBytes\":4096,\"peakBytes\":4096"));
