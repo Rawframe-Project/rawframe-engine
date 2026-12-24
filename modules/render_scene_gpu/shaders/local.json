@@ -7,12 +7,14 @@
      "variables": [{"location": 0, "type": "float32", "components": 2}],
      "outputs": [{"location": 0, "type": "float32", "components": 4},
                  {"location": 1, "type": "float32", "components": 4},
-                 {"location": 2, "type": "float32", "components": 4}]},
+                 {"location": 2, "type": "float32", "components": 4},
+                 {"location": 3, "type": "float32", "components": 4}]},
     {"name": "down", "stage": "fragment",
      "variables": [{"location": 0, "type": "float32", "components": 2}],
      "outputs": [{"location": 0, "type": "float32", "components": 4},
                  {"location": 1, "type": "float32", "components": 4},
-                 {"location": 2, "type": "float32", "components": 4}]},
+                 {"location": 2, "type": "float32", "components": 4},
+                 {"location": 3, "type": "float32", "components": 4}]},
     {"name": "last", "stage": "fragment",
      "variables": [{"location": 0, "type": "float32", "components": 2}],
      "outputs": [{"location": 0, "type": "float32", "components": 4}]},
@@ -36,8 +38,12 @@
      "sample_type": "float", "view_dimension": "2d", "multisampled": false},
     {"table": 0, "slot": 5, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "float", "view_dimension": "2d", "multisampled": false},
-    {"table": 0, "slot": 6, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"},
-    {"table": 0, "slot": 7, "kind": "uniform_buffer", "stages": ["fragment"], "min_size": 16}
+    {"table": 0, "slot": 6, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 7, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 8, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"},
+    {"table": 0, "slot": 9, "kind": "uniform_buffer", "stages": ["fragment"], "min_size": 16}
   ],
   "constants": []
 }

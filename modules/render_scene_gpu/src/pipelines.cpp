@@ -656,7 +656,7 @@ result::Status Pipelines::askFor(Effect effect) {
     }
     case Effect::LocalExposure: {
         RAWFRAME_TRY(makeShader(kLocalContainer, localShader));
-        // The pyramid's levels are the light in stops and its eight pictures.
+        // The pyramid's levels are the light in stops and its twelve pictures.
         for (const auto& [kEntry, kLabel, kFormat, kAsked] :
              {std::tuple{
                   std::string_view{"first"}, std::string_view{"rawframe.scene.local.first"}, kStopsFormat, &localFirst},
@@ -680,9 +680,8 @@ result::Status Pipelines::askFor(Effect effect) {
             def.colorTargetCount = 1;
             def.colorTargets[0].format = kFormat;
             if (kAsked == &localFirst || kAsked == &localDown) {
-                def.colorTargetCount = 3;
-                def.colorTargets[1].format = kSceneFormat;
-                def.colorTargets[2].format = kSceneFormat;
+                def.colorTargetCount = 4;
+                def.colorTargets[1].format = def.colorTargets[2].format = def.colorTargets[3].format = kSceneFormat;
             }
             RAWFRAME_TRY(ask(def, *kAsked));
         }

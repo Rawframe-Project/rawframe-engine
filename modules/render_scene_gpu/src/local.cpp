@@ -56,8 +56,9 @@ result::Status LocalExposurePass::declare(const render_scene::SceneFrame& frame,
         Level level;
         RAWFRAME_TRY(kTexture(kStopsFormat, across, down, level.stops));
         RAWFRAME_TRY(kTexture(kStopsFormat, across, down, level.built));
-        RAWFRAME_TRY(kTexture(kSceneFormat, across, down, level.darker));
-        RAWFRAME_TRY(kTexture(kSceneFormat, across, down, level.brighter));
+        for (mrhiResourceId& pictures : level.pictures) {
+            RAWFRAME_TRY(kTexture(kSceneFormat, across, down, pictures));
+        }
         levels_.push_back(level);
         if (levels_.size() == kMostLevels || std::min(across, down) < 4) {
             break;
@@ -127,7 +128,7 @@ result::Status LocalExposurePass::addPasses(mrhiResourceId scene) {
         return {};
     }
     const auto kAll = [](const Level& level) {
-        return std::vector<mrhiResourceId>{level.stops, level.darker, level.brighter};
+        return std::vector<mrhiResourceId>{level.stops, level.pictures[0], level.pictures[1], level.pictures[2]};
     };
     RAWFRAME_TRY(add(&Pipelines::localFirst, {scene}, kAll(levels_.front())));
     for (std::size_t at = 1; at < levels_.size(); ++at) {
@@ -137,25 +138,26 @@ result::Status LocalExposurePass::addPasses(mrhiResourceId scene) {
     for (std::size_t at = levels_.size() - 1; at-- > 0;) {
         const Level& kOwn = levels_[at];
         const Level& kNext = levels_[at + 1];
-        RAWFRAME_TRY(add(&Pipelines::localUp,
-                         {kOwn.stops, kOwn.darker, kOwn.brighter, kNext.darker, kNext.brighter, kNext.built},
-                         {kOwn.built}));
+        std::vector<mrhiResourceId> reads = kAll(kOwn);
+        reads.insert(reads.end(), kNext.pictures.begin(), kNext.pictures.end());
+        reads.push_back(kNext.built);
+        RAWFRAME_TRY(add(&Pipelines::localUp, reads, {kOwn.built}));
     }
     // The texels' own brightness, and in the last slot what was built of it.
     const Level& kFirst = levels_.front();
-    return add(&Pipelines::localEdges,
-               {kFirst.stops, kFirst.darker, kFirst.brighter, kFirst.darker, kFirst.brighter, kFirst.built},
-               {lifts_});
+    std::vector<mrhiResourceId> reads(7, kFirst.stops);
+    reads.push_back(kFirst.built);
+    return add(&Pipelines::localEdges, reads, {lifts_});
 }
 
 result::Status LocalExposurePass::record(const Pipelines& pipelines) {
     for (const Step& kStep : steps_) {
-        std::array<mrhiBinding, 8> bindings{};
+        std::array<mrhiBinding, 10> bindings{};
         for (std::uint32_t slot = 0; slot < kStep.reads.size(); ++slot) {
             bindings.at(slot) = textureAt(slot, kStep.reads.at(slot));
         }
-        bindings[6] = samplerAt(6, pipelines.filteredSampler);
-        bindings[7] = bufferAt(7, blockResource_, sizeof(LocalBlock));
+        bindings[8] = samplerAt(8, pipelines.filteredSampler);
+        bindings[9] = bufferAt(9, blockResource_, sizeof(LocalBlock));
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, kStep.pass)) != mrhi_success ||
             (outcome = mrhiPass_SetGraphicsPipeline(native_, kStep.pass, (pipelines.*kStep.pipeline).pipeline)) !=

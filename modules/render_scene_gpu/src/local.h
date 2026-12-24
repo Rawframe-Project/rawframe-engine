@@ -23,7 +23,7 @@ static_assert(sizeof(LocalBlock) == 16, "the local exposure's shader reads its b
 /// The local exposure, when the view asks: how many stops each place of the
 /// picture is lifted or lowered, at a quarter of its sides, which the picture's
 /// pass asks before it adds the bloom (`local.slang`). A pyramid of the light in stops
-/// and of eight pressed pictures of it, a level built up from the next, then
+/// and of twelve pressed pictures of it, a level built up from the next, then
 /// the stops told along the light's own edges. Its levels are the frame's own.
 class LocalExposurePass {
 public:
@@ -52,19 +52,18 @@ public:
     }
 
 private:
-    /// A level: its light in stops, its darker and its brighter four pictures,
-    /// and what is built up of it.
+    /// A level: its light in stops, its pictures, the darkest four, the middle
+    /// and the brightest, and what is built up of it.
     struct Level {
         mrhiResourceId stops{};
-        mrhiResourceId darker{};
-        mrhiResourceId brighter{};
+        std::array<mrhiResourceId, 3> pictures{};
         mrhiResourceId built{};
     };
     /// A step: what it draws with, and the pictures it reads by their slots.
     struct Step {
         const Asked Pipelines::* pipeline = nullptr;
         mrhiPassId pass{};
-        std::array<mrhiResourceId, 6> reads{};
+        std::array<mrhiResourceId, 8> reads{};
     };
     result::Status add(const Asked Pipelines::* pipeline,
                        const std::vector<mrhiResourceId>& reads,

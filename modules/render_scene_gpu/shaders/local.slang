@@ -1,9 +1,9 @@
 // The camera's local exposure, in Slang: how many stops each place of the
 // picture is lifted or lowered, so that a dim room and the day outside its
 // window both show. A quarter of the picture's light, in stops over middle
-// grey, is laid out in a pyramid beside eight pictures of itself, each pressed
-// toward middle grey but for what is finer than a stop about its own
-// brightness ("first", "down"). The pressed picture is built up again from the
+// grey, is laid out in a pyramid beside twelve pictures of itself, each pressed
+// toward middle grey but for what lies about its own brightness, as near as the
+// next picture's ("first", "down"). The pressed picture is built up again from the
 // smallest level, each level's detail taken from the pictures nearest to its
 // brightness there ("last", "up"): Paris, Hasinoff and Kautz's local Laplacian
 // filter, by Aubry's few pictures. An edge between light and dark is so
@@ -22,20 +22,25 @@ struct Local
     float4 pressed;
 }
 
-// What a step reads: the light, or a level's brightness; the level's pictures; the next level's; and what was built up of it.
+// What a step reads: the light, or a level's brightness; the level's pictures,
+// four a texture; the next level's; and what was built up of it.
 [[vk::binding(0, 0)]] Texture2D level;
 [[vk::binding(1, 0)]] Texture2D darker;
-[[vk::binding(2, 0)]] Texture2D brighter;
-[[vk::binding(3, 0)]] Texture2D nextDarker;
-[[vk::binding(4, 0)]] Texture2D nextBrighter;
-[[vk::binding(5, 0)]] Texture2D built;
-[[vk::binding(6, 0)]] SamplerState blended;
-[[vk::binding(7, 0)]] ConstantBuffer<Local> local;
+[[vk::binding(2, 0)]] Texture2D middle;
+[[vk::binding(3, 0)]] Texture2D brighter;
+[[vk::binding(4, 0)]] Texture2D nextDarker;
+[[vk::binding(5, 0)]] Texture2D nextMiddle;
+[[vk::binding(6, 0)]] Texture2D nextBrighter;
+[[vk::binding(7, 0)]] Texture2D built;
+[[vk::binding(8, 0)]] SamplerState blended;
+[[vk::binding(9, 0)]] ConstantBuffer<Local> local;
 
-// The brightness the first of the eight pictures is about, and the stops from
-// one to the next.
+// The brightness the first of the twelve pictures is about, and the stops from
+// one to the next. Each keeps what is as near to its brightness as that: were
+// it less, what lies between two would be in neither, and a wall's grain would
+// come and go in rings about a lamp as its light falls off.
 static const float kDarkest = -10.0;
-static const float kApart = 16.0 / 7.0;
+static const float kApart = 16.0 / 11.0;
 
 // Stops over middle grey, pressed: about it hardly, far from it by all of the
 // share.
@@ -46,11 +51,11 @@ float pressed(float stops)
     return stops - sign(stops) * share * far * far / (far + 1.0);
 }
 
-// The picture about the brightness `about`: what is within a stop of it as it
-// is, and past that pressed.
+// The picture about the brightness `about`: what is near it as it is, and past
+// that pressed.
 float pictured(float stops, float about)
 {
-    const float near = clamp(stops - about, -1.0, 1.0);
+    const float near = clamp(stops - about, -kApart, kApart);
     return pressed(about) + near + pressed(stops) - pressed(about + near);
 }
 
@@ -58,7 +63,8 @@ struct Pyramid
 {
     float4 level : SV_Target0;
     float4 darker : SV_Target1;
-    float4 brighter : SV_Target2;
+    float4 middle : SV_Target2;
+    float4 brighter : SV_Target3;
 }
 
 [shader("vertex")]
@@ -87,7 +93,8 @@ Pyramid first(Screen screen)
     for (int each = 0; each < 4; ++each)
     {
         made.darker[each] = pictured(stops, kDarkest + kApart * float(each));
-        made.brighter[each] = pictured(stops, kDarkest + kApart * float(each + 4));
+        made.middle[each] = pictured(stops, kDarkest + kApart * float(each + 4));
+        made.brighter[each] = pictured(stops, kDarkest + kApart * float(each + 8));
     }
     return made;
 }
@@ -104,12 +111,14 @@ Pyramid down(Screen screen)
     Pyramid made;
     made.level = float4(0.0);
     made.darker = float4(0.0);
+    made.middle = float4(0.0);
     made.brighter = float4(0.0);
     for (int tap = 0; tap < 4; ++tap)
     {
         const float2 at = screen.uv + aside * float2(tap % 2 == 0 ? -1.0 : 1.0, tap < 2 ? -1.0 : 1.0);
         made.level += 0.25 * level.SampleLevel(blended, at, 0.0);
         made.darker += 0.25 * darker.SampleLevel(blended, at, 0.0);
+        made.middle += 0.25 * middle.SampleLevel(blended, at, 0.0);
         made.brighter += 0.25 * brighter.SampleLevel(blended, at, 0.0);
     }
     return made;
@@ -128,12 +137,15 @@ float4 last(Screen screen) : SV_Target0
 float4 up(Screen screen) : SV_Target0
 {
     const float4 darkFine = darker.SampleLevel(blended, screen.uv, 0.0) - nextDarker.SampleLevel(blended, screen.uv, 0.0);
+    const float4 middleFine =
+        middle.SampleLevel(blended, screen.uv, 0.0) - nextMiddle.SampleLevel(blended, screen.uv, 0.0);
     const float4 brightFine =
         brighter.SampleLevel(blended, screen.uv, 0.0) - nextBrighter.SampleLevel(blended, screen.uv, 0.0);
-    const float place = clamp((level.SampleLevel(blended, screen.uv, 0.0).r - kDarkest) / kApart, 0.0, 7.0);
-    const float4 darkShares = clamp(1.0 - abs(place - float4(0.0, 1.0, 2.0, 3.0)), 0.0, 1.0);
-    const float4 brightShares = clamp(1.0 - abs(place - float4(4.0, 5.0, 6.0, 7.0)), 0.0, 1.0);
-    const float fine = dot(darkShares, darkFine) + dot(brightShares, brightFine);
+    const float place = clamp((level.SampleLevel(blended, screen.uv, 0.0).r - kDarkest) / kApart, 0.0, 11.0);
+    const float4 first = place - float4(0.0, 1.0, 2.0, 3.0);
+    const float fine = dot(clamp(1.0 - abs(first), 0.0, 1.0), darkFine) +
+                       dot(clamp(1.0 - abs(first - 4.0), 0.0, 1.0), middleFine) +
+                       dot(clamp(1.0 - abs(first - 8.0), 0.0, 1.0), brightFine);
     return float4(built.SampleLevel(blended, screen.uv, 0.0).r + fine, 0.0, 0.0, 1.0);
 }
 

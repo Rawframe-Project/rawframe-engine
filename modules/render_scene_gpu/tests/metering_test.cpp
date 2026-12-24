@@ -134,6 +134,19 @@ RAWFRAME_TEST(ADimRoomAndItsWindowShowTogether) {
     const float kGlow = kShown(-5, 2.7F, false, true)[1] - kPlain[1];
     const float kLiftedGlow = kShown(-5, 2.7F, true, true)[1] - kLocal[1];
     RAWFRAME_EXPECT(kGlow > 0.005F && std::abs(kLiftedGlow - kGlow) < 0.2F * kGlow);
+    // A small difference keeps its contrast at every brightness, that of the
+    // pictures the filter takes and those between two: a wall's grain does not
+    // come and go in rings as a lamp's light falls off.
+    for (const float kWall : {1.25F, 1.85F, 2.45F, 3.05F}) {
+        const std::array<float, 3> kGrain = kShown(kWall, kWall + 0.3F, true);
+        const float kKept = std::log2(kGrain[0] / kGrain[2]) / 0.3F;
+        std::printf("a wall at %.2f stops keeps %.2f of a small contrast\n",
+                    static_cast<double>(kWall),
+                    static_cast<double>(kKept));
+        RAWFRAME_EXPECT(kKept > 0.87F && kKept < 1.1F);
+    }
+    // And none of it is there once it is off again.
+    RAWFRAME_EXPECT(kShown(-5, 2.7F, false) == kPlain);
     // An evenly lit picture stays as it is.
     const std::array<float, 3> kEven = kShown(0, 0.4F, false);
     const std::array<float, 3> kAsIs = kShown(0, 0.4F, true);
