@@ -104,6 +104,9 @@ public:
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
         context_ = &context;
+        // It lists what the scene extracted and asks for the next capture as it
+        // draws.
+        context.keepInRow(scene_ != nullptr);
         return {};
     }
 

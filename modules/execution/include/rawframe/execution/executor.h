@@ -75,8 +75,9 @@ struct ExecutorSettings {
 };
 
 /// A fixed pool of workers over one bounded queue. Submission never blocks and
-/// never allocates; a full queue refuses. Workers are the only threads this
-/// module starts, and nothing else in the engine starts threads.
+/// never allocates; a full queue refuses. Its workers and a `Companion` are the
+/// only threads this module starts, and nothing else in the engine starts
+/// threads.
 ///
 /// Without threads (RAWFRAME_THREADS 0, the web's main thread) it has no
 /// workers: its host runs queued work with `runOne`, every helping wait runs

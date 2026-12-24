@@ -48,9 +48,20 @@ public struct Surface
     public float3 beyond;
 }
 
-// What a coat reflects head on: a dielectric's of index 1.6, OpenPBR's
-// coat's.
+// A coat's index of refraction, OpenPBR's, and what it reflects head on.
+static const float kCoatIndex = 1.6;
 public static const float kCoatHeadOn = 0.0532544;
+
+// What a surface that reflects `headOn` in air does where it lies in a coat:
+// by the ratio of its index of refraction, which `headOn` tells, to the coat's
+// (OpenPBR, and Filament's "Base layer modification").
+public float3 inCoat(float3 headOn)
+{
+    const float3 root = sqrt(saturate(headOn));
+    const float3 left = (1.0 + root) - kCoatIndex * (1.0 - root);
+    const float3 whole = left / ((1.0 + root) + kCoatIndex * (1.0 - root));
+    return whole * whole;
+}
 
 // GGX's distribution about `normal` at `roughness` times Smith's
 // height-correlated visibility, times the cosine the light arrives at: a

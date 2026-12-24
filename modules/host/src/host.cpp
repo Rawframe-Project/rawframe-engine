@@ -8,7 +8,9 @@
 #include "rawframe/diagnostics/router.h"
 #include "rawframe/execution/bounds.h"
 #include "rawframe/execution/cancellation.h"
+#include "rawframe/execution/companion.h"
 #include "rawframe/execution/executor.h"
+#include "rawframe/execution/parallelism.h"
 #include "rawframe/execution/time.h"
 
 #include <algorithm>
@@ -121,7 +123,28 @@ struct Settings {
     /// holds a client, so a test plays one whose frames are long inside
     /// them; nought for none.
     execution::MonotonicDuration drawing{};
+    /// Whether `present` runs on a thread of its own beside the next iteration.
+    bool drawingBeside = false;
 };
+
+/// The longest an iteration waits for the picture before it, three ticks of 60
+/// a second, which a World makes up in one iteration: past it the World goes on
+/// and takes over no new picture, rather than stand while one takes long to
+/// draw, as the first in a new place may.
+constexpr execution::MonotonicDuration kLongestWaitForPicture = execution::MonotonicDuration::fromMilliseconds(50);
+
+/// Threads worth drawing beside the Host: its own, the one that draws, and one
+/// for the work both hand out.
+bool drawsBesideByDefault() noexcept {
+    return execution::effectiveParallelism() >= 3;
+}
+
+/// A phone takes a window's surface away in a call of its own, within which
+/// nothing may be drawing to it.
+bool mayDrawBeside(composition::Platform platform) noexcept {
+    return RAWFRAME_THREADS != 0 && platform != composition::Platform::Android &&
+           platform != composition::Platform::Ios;
+}
 
 /// The longest a normal stop can take: the drain and the composition's stop.
 execution::MonotonicDuration normalShutdownBound(const Settings& settings) noexcept {
@@ -136,8 +159,10 @@ execution::MonotonicDuration shutdownBound(const Settings& settings) noexcept {
 }
 
 /// Reads the host keys. Returns the key at fault on failure.
-std::optional<std::string_view>
-readSettings(const composition::Configuration& configuration, Settings& settings, std::uint32_t shutdownBudgetMs) {
+std::optional<std::string_view> readSettings(const composition::Configuration& configuration,
+                                             Settings& settings,
+                                             std::uint32_t shutdownBudgetMs,
+                                             composition::Platform platform) {
     const auto kRate = configuration.unsignedInteger("host.iteration_rate", settings.iterationRate);
     if (!kRate.has_value() || *kRate == 0 || *kRate > 10'000) {
         return "host.iteration_rate";
@@ -180,6 +205,11 @@ readSettings(const composition::Configuration& configuration, Settings& settings
         return "host.drawing_ms";
     }
     settings.drawing = execution::MonotonicDuration::fromMilliseconds(static_cast<std::int64_t>(*kDrawing));
+    const auto kBeside = configuration.truth("host.drawing_beside", drawsBesideByDefault());
+    if (!kBeside.has_value()) {
+        return "host.drawing_beside";
+    }
+    settings.drawingBeside = *kBeside && mayDrawBeside(platform);
     if (configuration.text("host.supervisor_grace_ms")) {
         const auto kGrace = configuration.unsignedInteger("host.supervisor_grace_ms", 0);
         if (!kGrace.has_value() || *kGrace > 3'600'000) {
@@ -255,7 +285,7 @@ struct Host::State {
                // a sink leaving the machine would declare a lower clearance.
                diagnostics::Sensitivity::Personal,
                kLogBufferBytes),
-          badKey(readSettings(configuration, settings, given.defaultShutdownBudgetMs)), sinks{&sink},
+          badKey(readSettings(configuration, settings, given.defaultShutdownBudgetMs, given.platform)), sinks{&sink},
           router(diagnostics::RouterSettings{.minimumSeverity = settings.minimumSeverity,
                                              .monotonic = &diagnostics::steadyClockNanoseconds,
                                              .wall = &wallNanoseconds},
@@ -441,6 +471,15 @@ struct Host::State {
                      diagnostics::field("residentBytes", base::residentBytes().value_or(0)),
                      diagnostics::field("readyMs", (clock.now() - born).nanoseconds / 1'000'000),
                      diagnostics::field("cpuMs", base::cpuNanoseconds().value_or(0) / 1'000'000)});
+        const bool kPresents = std::ranges::any_of(plan->participants(), [](const auto& participant) {
+            return (participant.hostPhases & composition::hostPhaseBit(composition::HostPhase::Present)) != 0;
+        });
+        if (settings.drawingBeside && kPresents) {
+            drawer.emplace([this] {
+                composition->runHostPhase(composition::HostPhase::Present, drawnFrame);
+                drawnAt = clock.now();
+            });
+        }
         enter(composition::HostState::Ready, "started");
         // Immediate activation, the only policy until a supervised one is
         // accepted: admission opens as soon as the Host is ready.
@@ -477,22 +516,47 @@ struct Host::State {
                                             .now = clock.now(),
                                             .suspended = request.suspended != nullptr &&
                                                          request.suspended->load(std::memory_order_acquire)};
-        execution::MonotonicInstant presented = kFrame.now;
-        for (std::size_t phase = 0; phase < composition::kHostPhaseCount; ++phase) {
+        execution::MonotonicDuration waited;
+        std::optional<execution::MonotonicDuration> presentedAfter;
+        bool extracts = true;
+        for (std::size_t at = 0; at < composition::kHostPhaseCount; ++at) {
+            const auto kPhase = static_cast<composition::HostPhase>(at);
+            if (kPhase == composition::HostPhase::PresentationExtract) {
 #if RAWFRAME_THREADS
-            if (static_cast<composition::HostPhase>(phase) == composition::HostPhase::PresentationExtract &&
-                settings.drawing.nanoseconds > 0) {
-                std::this_thread::sleep_for(std::chrono::nanoseconds{settings.drawing.nanoseconds});
-            }
+                if (settings.drawing.nanoseconds > 0) {
+                    std::this_thread::sleep_for(std::chrono::nanoseconds{settings.drawing.nanoseconds});
+                }
 #endif
-            composition->runHostPhase(static_cast<composition::HostPhase>(phase), kFrame);
-            if (static_cast<composition::HostPhase>(phase) == composition::HostPhase::Present) {
-                presented = clock.now();
-            } else if (static_cast<composition::HostPhase>(phase) == composition::HostPhase::Maintenance) {
+                // The one place where the two threads meet: the picture before
+                // is made, and what the next is made of may be written.
+                const execution::MonotonicInstant kMeeting = clock.now();
+                extracts = meet(kLongestWaitForPicture, presentedAfter);
+                waited = clock.now() - kMeeting;
+                iterationsWithoutPicture += extracts ? 0 : 1;
+            }
+            if (!extracts &&
+                (kPhase == composition::HostPhase::PresentationExtract || kPhase == composition::HostPhase::Present)) {
+                continue;
+            }
+            if (kPhase == composition::HostPhase::Present && drawer.has_value() && !composition->keepsInRow()) {
+                drawnFrame = kFrame;
+                composition->beginBeside();
+                drawing = true;
+                drawer->begin();
+                continue;
+            }
+            composition->runHostPhase(kPhase, kFrame);
+            if (kPhase == composition::HostPhase::Present) {
+                presentedAfter = clock.now() - kFrame.now;
+            } else if (kPhase == composition::HostPhase::Maintenance) {
                 drainLog();
             }
         }
-        phaseTimes.add(*composition, clock.now() - kFrame.now, presented - kFrame.now);
+        phaseTimes.add(*composition,
+                       {.whole = clock.now() - kFrame.now,
+                        .waited = waited,
+                        .extracted = extracts,
+                        .presentedAfter = presentedAfter});
 #if !RAWFRAME_THREADS
         // Without workers the Host runs what was queued, between iterations
         // as a worker would have beside them.
@@ -513,6 +577,31 @@ struct Host::State {
             next = kNow;
         }
         return true;
+    }
+
+    /// Waits for the picture being made beside, no longer than `atMost`; whether
+    /// there is none any more. What it came to counts from here: how it failed,
+    /// if it did, and how long after its iteration began it was handed over.
+    bool meet(execution::MonotonicDuration atMost,
+              std::optional<execution::MonotonicDuration>& presentedAfter) noexcept {
+        if (!drawing) {
+            return true;
+        }
+        if (!drawer->finishWithin(atMost)) {
+            return false;
+        }
+        settle();
+        presentedAfter = drawnAt - drawnFrame.now;
+        return true;
+    }
+
+    /// Waits for the picture being made beside, however long it takes.
+    void settle() noexcept {
+        if (!std::exchange(drawing, false)) {
+            return;
+        }
+        drawer->finish();
+        composition->endBeside();
     }
 
     /// The memory attribution, once a second while running:
@@ -617,12 +706,13 @@ struct Host::State {
     /// reached, or the Host's owner stopping it (a window closed), which a
     /// record once called the bound too.
     HostExit finish(std::string_view reason) noexcept {
+        settle();
         if (lifecycle.state() == composition::HostState::Active) {
             drainFrom(reason);
         }
         const std::size_t kConnections = composition->connections();
         logMemory();
-        phaseTimes.log(emitter);
+        phaseTimes.log(emitter, iterationsWithoutPicture);
         enter(composition::HostState::Stopping, kConnections == 0 ? "drained" : "drain_ended");
         emitter.log(Severity::Info,
                     kStopping,
@@ -703,6 +793,16 @@ struct Host::State {
     };
     std::vector<Attributed> attribution;
     PhaseTimes phaseTimes;
+    /// The thread that presents beside; none where all runs in one row.
+    std::optional<execution::Companion> drawer;
+    /// The frame `drawer` presents, and when it was done: its thread's from
+    /// `begin` until it is finished, and the Host's otherwise.
+    composition::HostFrame drawnFrame;
+    execution::MonotonicInstant drawnAt;
+    /// Whether it was asked to present and not yet met.
+    bool drawing = false;
+    /// Iterations that took over no picture, as the one before took too long.
+    std::uint64_t iterationsWithoutPicture = 0;
     std::vector<composition::Composition::MemoryReport> reports;
     /// Resident bytes at the last sample while running, and of them those
     /// backed by files.

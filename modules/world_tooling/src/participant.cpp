@@ -79,6 +79,7 @@ public:
         if (context.has(kPreviewer.name)) {
             RAWFRAME_TRY_ASSIGN(settings_.previewer, context.capability(kPreviewer));
         }
+        previews_ = settings_.previewer != nullptr;
         ToolingSettings settings = std::move(settings_);
         if (!endpoint_.empty()) {
             if (!context.has(network::kTransport.name)) {
@@ -155,6 +156,9 @@ public:
         if (server_ == nullptr) {
             return {};
         }
+        // A tool is answered in another phase what the frames drew, and moves
+        // the preview they are drawn through.
+        context.keepInRow(previews_);
         if (direct_ != nullptr) {
             direct_->reach(this);
         }
@@ -212,6 +216,7 @@ private:
     DirectTooling* direct_ = nullptr;
     world_runtime::Simulation* simulation_ = nullptr;
     ToolingSettings settings_;
+    bool previews_ = false;
     std::unique_ptr<network::Provider> provider_;
     std::unique_ptr<ToolingServer> server_;
     world_runtime::Debugging* debugging_ = nullptr;

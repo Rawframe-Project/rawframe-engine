@@ -711,6 +711,10 @@ struct SceneRenderer::State {
                                 open.height,
                                 writes));
         now.block.reflections = {reflecting->enabled() ? 1.0F : 0.0F, 0, 0, 0};
+        if (const MirrorSeen* const kSeen = mirroring->seen(); kSeen != nullptr) {
+            now.block.mirroring = kSeen->surface;
+            now.block.reflections[3] = kSeen->waves;
+        }
         RAWFRAME_TRY(contact->declare(*frame, kContacting, *land, now.block, open.width, open.height, writes));
         const std::uint32_t kSamples = kSampling ? frame->samples : 1;
         const bool kTelling = kSurfaces && contact->enabled() && ContactPass::tells(*frame);

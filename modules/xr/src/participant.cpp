@@ -127,6 +127,9 @@ public:
 
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
+        // A headset's frame is waited for, begun and ended in an order of its
+        // own, by phases on both sides of `present`.
+        context.keepInRow(runtime_ != nullptr);
         if (!ignored_.empty()) {
             emitter_.log(diagnostics::Severity::Warning,
                          kIgnored,

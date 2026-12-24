@@ -94,6 +94,38 @@ RAWFRAME_TEST(ACoatShinesOverARoughBase) {
     const int kShining = kBrightest(*kCoated);
     std::printf("highlight rough %d, coated %d\n", kRough, kShining);
     RAWFRAME_EXPECT(kShining > kRough + 30);
+    // Beside the coat's highlight nothing shines but the black base. It lies in
+    // the coat, whose index is near its own, and gives back a fortieth of what
+    // it does in air.
+    frame.lights.sky = frame.lights.ground = {0, 0, 0};
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    frame.dither = false;
+    frame.exposure = 10;
+    const auto kBeside = [&] {
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        std::array<int, 3> most{};
+        for (std::uint32_t y = 0; kPixels.has_value() && y < kSide; ++y) {
+            for (std::uint32_t x = 0; x < kSide; ++x) {
+                if (at(*kPixels, x, y)[0] > most[0]) {
+                    most = {at(*kPixels, x, y)[0], static_cast<int>(x), static_cast<int>(y)};
+                }
+            }
+        }
+        // Six pixels toward the ball's middle: some 30 degrees on.
+        constexpr int kMiddle = static_cast<int>(kSide) / 2;
+        const auto kOn = [](int from) {
+            return static_cast<std::uint32_t>(from + (6 * (from < kMiddle ? 1 : -1)));
+        };
+        return kPixels.has_value() ? lightAt(*kPixels, kOn(most[1]), kOn(most[2]))[0] : -1.0F;
+    };
+    const float kWithin = kBeside();
+    frame.programs.clear();
+    const float kInAir = kBeside();
+    std::printf("a black base beside the highlight: in air %.4f, in a coat %.4f\n",
+                static_cast<double>(kInAir),
+                static_cast<double>(kWithin));
+    RAWFRAME_EXPECT(kInAir > 0.05F && kWithin >= 0 && kWithin < 0.1F * kInAir);
 }
 
 RAWFRAME_TEST(AnAnisotropyStretchesTheHighlightAlongItsTurn) {

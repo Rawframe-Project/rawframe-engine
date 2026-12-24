@@ -99,7 +99,7 @@ struct Cooked {
     }
 
     /// The manifest, and a receipt of `failures` naming it.
-    void prove(std::int64_t failures, std::string_view named = {}) const {
+    void prove(std::int64_t failures, std::string_view named = {}, std::string_view determinism = "double_cook") const {
         const std::string kManifest = content::writeManifest(entries);
         writeText(cooked / "content.manifest", kManifest);
         document::Value artifacts = document::Value::array();
@@ -116,6 +116,7 @@ struct Cooked {
         document::Value receipt = document::Value::object();
         receipt.add("kind", document::Value::string("cook.receipt"));
         receipt.add("formatVersion", document::Value::integer(1));
+        receipt.add("determinism", document::Value::string(std::string{determinism}));
         receipt.add("manifest",
                     document::Value::string(named.empty() ? content::ContentDigest::of(bytesOf(kManifest)).text()
                                                           : std::string{named}));

@@ -238,6 +238,7 @@ public:
 
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
+        context_ = &context;
         for (const auto& [kPath, kReason] : unreadMaterials_) {
             emitter_.log(diagnostics::Severity::Warning,
                          kMaterialUnread,
@@ -253,6 +254,8 @@ public:
             return;
         }
         if (phase == composition::HostPhase::PresentationExtract) {
+            // Who looks through a preview moves it in other phases.
+            context_->keepInRow(preview_ != nullptr && preview_->looking().has_value());
             if (!taken_ || (lost_ && lost_())) {
                 textureViews_.undrawn();
                 notTaken_ += queued_ != nullptr ? 1 : 0;
@@ -273,39 +276,19 @@ public:
             } else {
                 extract();
             }
+            if (extracted_) {
+                layOut();
+                tellViews();
+            }
         } else if (phase == composition::HostPhase::Present && extracted_) {
             extracted_ = false;
             if (resting_ && resting_(frame)) {
                 return;
             }
-            camera_.aspect = static_cast<float>(width_) / static_cast<float>(height_);
-            camera_.lines = static_cast<float>(height_);
             if (splits_ > 0) {
                 presentSplits(frame.now);
-            } else if (regions_.empty() && preview_ != nullptr && preview_->placed().has_value()) {
-                // Placed among an editor's panels: its one view there.
-                if (regionFrames_.empty()) {
-                    regionFrames_.resize(1);
-                }
-                for (std::size_t at = 1; at < regionFrames_.size(); ++at) {
-                    regionFrames_[at] = RegionFrame{};
-                }
-                regionFrames_[0] = within(view::Region{});
-                camera_.aspect =
-                    static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
-                camera_.lines = static_cast<float>(regionFrames_[0].height);
-            } else {
-                // A split ended: its regions show nothing, as a game's own
-                // regions are placed again.
-                for (std::size_t at = regions_.size(); at < regionFrames_.size(); ++at) {
-                    regionFrames_[at] = RegionFrame{};
-                }
-                if (regions_.empty() && !regionFrames_.empty()) {
-                    regionFrames_[0] = RegionFrame{};
-                }
-                if (!regions_.empty()) {
-                    presentPlayers(frame.now);
-                }
+            } else if (!regions_.empty()) {
+                presentPlayers(frame.now);
             }
             // The seconds since the frame before, on the Host's timeline:
             // nought for the first.
@@ -325,7 +308,6 @@ public:
                 regionFrames_[0].frame = &kFrame;
             }
             presentEyes();
-            tellViews();
             ++frames_;
             drawn_ += kFrame.drawn;
             placed_ += kFrame.placed;
@@ -901,9 +883,41 @@ private:
                            .height = std::max(1U, kPixels(region.height * kArea.height * kHeight))};
     }
 
-    /// The preview's look in the first of the split's regions and the
-    /// others' frames in theirs.
-    void presentSplits(execution::MonotonicInstant now) {
+    /// Where in the window each view is drawn, and each camera's shape by it.
+    /// Done as the World is taken over, not as the frame is presented: a game's
+    /// input reads its player's view, and `present` may run beside it.
+    void layOut() {
+        camera_.aspect = static_cast<float>(width_) / static_cast<float>(height_);
+        camera_.lines = static_cast<float>(height_);
+        if (splits_ > 0) {
+            layOutSplits();
+        } else if (regions_.empty() && preview_ != nullptr && preview_->placed().has_value()) {
+            // Placed among an editor's panels: its one view there.
+            if (regionFrames_.empty()) {
+                regionFrames_.resize(1);
+            }
+            for (std::size_t at = 1; at < regionFrames_.size(); ++at) {
+                regionFrames_[at] = RegionFrame{};
+            }
+            regionFrames_[0] = within(view::Region{});
+            camera_.aspect = static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
+            camera_.lines = static_cast<float>(regionFrames_[0].height);
+        } else {
+            // A split ended: its regions show nothing, as a game's own
+            // regions are placed again.
+            for (std::size_t at = regions_.size(); at < regionFrames_.size(); ++at) {
+                regionFrames_[at] = RegionFrame{};
+            }
+            if (regions_.empty() && !regionFrames_.empty()) {
+                regionFrames_[0] = RegionFrame{};
+            }
+            if (!regions_.empty()) {
+                layOutPlayers();
+            }
+        }
+    }
+
+    void layOutSplits() {
         const std::size_t kCount = splits_ + 1;
         if (regionFrames_.size() < kCount) {
             regionFrames_.resize(kCount);
@@ -918,10 +932,17 @@ private:
         camera_.aspect = static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
         camera_.lines = static_cast<float>(regionFrames_[0].height);
         for (std::size_t at = 0; at < splits_; ++at) {
+            const RegionFrame& kRegion = regionFrames_[at + 1];
+            splitCameras_[at].aspect = static_cast<float>(kRegion.width) / static_cast<float>(kRegion.height);
+            splitCameras_[at].lines = static_cast<float>(kRegion.height);
+        }
+    }
+
+    /// The frames of a split preview's other views.
+    void presentSplits(execution::MonotonicInstant now) {
+        for (std::size_t at = 0; at < splits_; ++at) {
             RegionFrame& region = regionFrames_[at + 1];
             SceneCamera& camera = splitCameras_[at];
-            camera.aspect = static_cast<float>(region.width) / static_cast<float>(region.height);
-            camera.lines = static_cast<float>(region.height);
             camera.elapsed = presented_.has_value() ? static_cast<float>((now - *presented_).nanoseconds) / 1e9F : 0.0F;
             const SceneFrame& kFrame = splitScenes_[at]->queue(camera);
             pictures_.askAll(kFrame);
@@ -930,9 +951,9 @@ private:
         }
     }
 
-    /// Each local player's region placed in the window as it is now, the
-    /// first's camera given its aspect, the others' frames queued.
-    void presentPlayers(execution::MonotonicInstant now) {
+    /// Each local player's region placed in the window as it is now, and its
+    /// camera given its aspect.
+    void layOutPlayers() {
         for (std::size_t at = 0; at < regions_.size(); ++at) {
             const world_kest::GameRegion& kRegion = regions_[at];
             const RegionFrame kArea = within(view::Region{});
@@ -947,14 +968,30 @@ private:
             camera_.lines = static_cast<float>(regionFrames_[0].height);
         }
         for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
+            const RegionFrame& kRegion = regionFrames_[at + 1];
+            if (shown(at)) {
+                localPlayers_[at].camera.aspect =
+                    static_cast<float>(kRegion.width) / static_cast<float>(kRegion.height);
+                localPlayers_[at].camera.lines = static_cast<float>(kRegion.height);
+            }
+        }
+    }
+
+    /// Whether the local player at `at` after the first is drawn this frame.
+    [[nodiscard]] bool shown(std::size_t at) const noexcept {
+        const RegionFrame& kRegion = regionFrames_[at + 1];
+        return localPlayers_[at].extracted && kRegion.width != 0 && kRegion.height != 0;
+    }
+
+    /// The other local players' frames.
+    void presentPlayers(execution::MonotonicInstant now) {
+        for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
             LocalPlayer& each = localPlayers_[at];
             RegionFrame& region = regionFrames_[at + 1];
-            if (!each.extracted || region.width == 0 || region.height == 0) {
+            if (!shown(at)) {
                 each.presented.reset();
                 continue;
             }
-            each.camera.aspect = static_cast<float>(region.width) / static_cast<float>(region.height);
-            each.camera.lines = static_cast<float>(region.height);
             each.camera.elapsed =
                 each.presented.has_value() ? static_cast<float>((now - *each.presented).nanoseconds) / 1e9F : 0.0F;
             each.presented = now;
@@ -986,7 +1023,7 @@ private:
         };
         views_->tell(0, kRegionOf(0), perspectiveOf(camera_));
         for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
-            if (localPlayers_[at].presented.has_value()) {
+            if (shown(at)) {
                 views_->tell(at + 1, kRegionOf(at + 1), perspectiveOf(localPlayers_[at].camera));
             } else {
                 views_->forgetPerspective(at + 1);
@@ -1140,6 +1177,7 @@ private:
     std::uint32_t height_ = 720;
     /// The local players' views, told each frame.
     view::PlayerViews* views_ = nullptr;
+    composition::ParticipantContext* context_ = nullptr;
     view::PreviewCamera* preview_ = nullptr;
     /// The last frame's description for the preview, kept to reuse.
     std::vector<view::FrameFigure> figures_;

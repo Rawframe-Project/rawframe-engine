@@ -2,6 +2,9 @@
 
 #include "rawframe/base/assert.h"
 
+#include <algorithm>
+#include <utility>
+
 namespace rawframe::composition {
 
 namespace {
@@ -81,20 +84,42 @@ bool ParticipantContext::admitting() const noexcept {
 }
 
 void ParticipantContext::reportConnections(std::size_t connections) noexcept {
-    composition_->slots_[index_].connections = connections;
+    Composition::Slot& slot = composition_->slots_[index_];
+    if (composition_->reportsBeside(slot)) {
+        slot.besideConnections = connections;
+        return;
+    }
+    slot.connections = connections;
 }
 
 void ParticipantContext::reportMemory(std::uint64_t bytes) noexcept {
-    composition_->slots_[index_].memory = bytes;
+    Composition::Slot& slot = composition_->slots_[index_];
+    if (composition_->reportsBeside(slot)) {
+        slot.besideMemory = bytes;
+        return;
+    }
+    slot.memory = bytes;
+}
+
+void ParticipantContext::keepInRow(bool keeps) noexcept {
+    composition_->slots_[index_].inRow = keeps;
 }
 
 void ParticipantContext::reportHealth(Health health, std::string_view reason) noexcept {
     Composition::Slot& slot = composition_->slots_[index_];
+    if (composition_->reportsBeside(slot)) {
+        slot.besideHealth = std::pair{health, reason};
+        return;
+    }
     slot.health = health;
     slot.healthReason = health == Health::Healthy ? std::string_view{} : reason;
 }
 
 void ParticipantContext::reportUndone(std::string_view reason) noexcept {
+    if (Composition::Slot& slot = composition_->slots_[index_]; composition_->reportsBeside(slot)) {
+        slot.besideUndone = slot.besideUndone.empty() ? reason : slot.besideUndone;
+        return;
+    }
     if (!composition_->undone_.has_value()) {
         composition_->undone_ = Undone{.reason = reason, .participant = composition_->slots_[index_].planned->identity};
     }
@@ -297,10 +322,49 @@ void Composition::runHostPhase(HostPhase phase, const HostFrame& frame) noexcept
         if ((slot.planned->hostPhases & kBit) != 0) {
             slot.object->runHostPhase(phase, frame);
             const execution::MonotonicInstant kEnded = services_.clock->now();
-            slot.took[static_cast<std::size_t>(phase)] = kEnded - begun;
+            (reportsBeside(slot) && phase == HostPhase::Present ? slot.besideTook
+                                                                : slot.took[static_cast<std::size_t>(phase)]) =
+                kEnded - begun;
             begun = kEnded;
         }
     }
+}
+
+void Composition::beginBeside() noexcept {
+    beside_ = true;
+}
+
+void Composition::endBeside() noexcept {
+    beside_ = false;
+    constexpr std::uint16_t kPresent = hostPhaseBit(HostPhase::Present);
+    for (std::size_t index = 0; index < slots_.size(); ++index) {
+        Slot& slot = slots_[index];
+        if (slot.planned == nullptr || (slot.planned->hostPhases & kPresent) == 0) {
+            continue;
+        }
+        slot.took[static_cast<std::size_t>(HostPhase::Present)] = slot.besideTook;
+        ParticipantContext& context = *slot.context;
+        if (const auto kConnections = std::exchange(slot.besideConnections, std::nullopt)) {
+            context.reportConnections(*kConnections);
+        }
+        if (const auto kMemory = std::exchange(slot.besideMemory, std::nullopt)) {
+            context.reportMemory(*kMemory);
+        }
+        if (const auto kHealth = std::exchange(slot.besideHealth, std::nullopt)) {
+            context.reportHealth(kHealth->first, kHealth->second);
+        }
+        if (const std::string_view kUndone = std::exchange(slot.besideUndone, {}); !kUndone.empty()) {
+            context.reportUndone(kUndone);
+        }
+    }
+}
+
+bool Composition::reportsBeside(const Slot& slot) const noexcept {
+    return beside_ && slot.planned != nullptr && (slot.planned->hostPhases & hostPhaseBit(HostPhase::Present)) != 0;
+}
+
+bool Composition::keepsInRow() const noexcept {
+    return std::ranges::any_of(slots_, &Slot::inRow);
 }
 
 void Composition::phaseTimes(std::vector<PhaseTime>& into) const {

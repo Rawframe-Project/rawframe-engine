@@ -986,8 +986,10 @@ struct SceneLimits {
     /// The decals a view draws, and a cluster holds.
     std::size_t maximumDecals = 64;
     std::size_t maximumDecalsPerCluster = 16;
-    /// The maximum shadow-casting punctual lights per view.
-    std::size_t maximumShadowedLights = 8;
+    /// The maximum shadow-casting punctual lights per view: more than its
+    /// usual atlas holds of points, 42 of six faces, so that it is the atlas
+    /// that says how many cast.
+    std::size_t maximumShadowedLights = 64;
     /// The reflection probes a view resolves at once, and a cluster holds:
     /// all of them, since the first it left out would be the largest, the
     /// room the others stand in.

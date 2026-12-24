@@ -109,6 +109,10 @@ struct Frame
     // down.
     float4 above;
     float4 below;
+    // The plane of the surface that is the view's own mirror: its normal and how
+    // far before the eye it is, nought for none. How high its waves go is in
+    // `reflections`, last.
+    float4 mirroring;
     // The air between the eye and everything it sees.
     Air air;
 }
@@ -471,6 +475,8 @@ bool cutAway(Corner corner, Evaluated evaluated)
 // to, folded onto an octahedron. The ambient occlusion takes the mesh's: by
 // the bent one a flat wall would hide itself where its normal map leans, a
 // sixth of the light on a bed of gravel. The reflections take the bent one.
+// Under a coat it is the coat's roughness and normal, as far as it covers: the
+// one way the reflections go is the way of what shines most.
 struct Left
 {
     float4 surface : SV_Target0;
@@ -486,6 +492,58 @@ float2 folded(float3 direction)
     return select(on.y >= 0.0, on.xz, (1.0 - abs(on.zx)) * sides);
 }
 
+// Whether the reflections' pass shows a point the view's mirror's picture and
+// not what the screen has (reflect.slang's shownAt); `normal` is the mesh's.
+bool inMirror(float3 placed, float3 normal)
+{
+    const float waves = frame.reflections.w;
+    const float within = 0.05 + 0.0005 * length(placed) + waves;
+    return frame.mirroring.w > 0.0 && abs(dot(frame.mirroring.xyz, placed) + frame.mirroring.w) <= within &&
+           dot(frame.mirroring.xyz, normal) >= (waves > 0.0 ? 0.5 : 0.99);
+}
+
+// How much of what that pass finds it gives a surface of `roughness`.
+float givesTo(float roughness, bool mirror)
+{
+    return 1.0 - (mirror ? smoothstep(0.4, 0.7, roughness) : smoothstep(0.2, 0.4, roughness));
+}
+
+// What a surface reflects head on, of what a coat of weight `coat` lies on.
+// Beneath the coat it lies in that and not in air. A metal is no brighter there.
+float3 headOnOf(float3 color, float metalness, float3 specular, float reflectance, float coat)
+{
+    const float3 bare = lerp(reflectance * reflectance * specular, color, metalness);
+    if (coat <= 0.0)
+    {
+        return bare;
+    }
+    const float3 beneath =
+        lerp(inCoat(float3(reflectance * reflectance)) * specular, min(inCoat(color), color), metalness);
+    return lerp(bare, beneath, coat);
+}
+
+// The roughness by which the one look-up for a coat and its base goes. The
+// screen's reflections are as sharp for every roughness and only fewer, so they
+// go by the smoother of the two and each takes its own share again. A mirror's
+// picture is blurred by the roughness, and there is one of it: it goes by both,
+// each as much as it gives of the light.
+float lookedUpBy(float roughness, float3 headOn, float coat, float coatRoughness, float nv, bool mirror)
+{
+    if (coat <= 0.0)
+    {
+        return roughness;
+    }
+    if (!mirror)
+    {
+        return min(roughness, coatRoughness);
+    }
+    const float rise = fifth(nv);
+    const float coats = coat * (kCoatHeadOn + (1.0 - kCoatHeadOn) * rise);
+    const float ahead = dot(headOn, float3(0.2126, 0.7152, 0.0722));
+    const float bases = (ahead + (1.0 - ahead) * rise * (1.0 - coat)) * (1.0 - coats);
+    return lerp(roughness, coatRoughness, coats / max(coats + bases, 1e-6));
+}
+
 Left surfaceOf(Corner corner, Evaluated evaluated)
 {
     const float3 normal = normalize(corner.normal);
@@ -497,10 +555,20 @@ Left surfaceOf(Corner corner, Evaluated evaluated)
     // past its range, as of a texture that is not held to one, would pass for a
     // mark or hide it.
     const float mark = (corner.material & kCastsNothing) != 0u ? frame.contact.y : 0.0;
-    left.surface = float4(normal * side, saturate(evaluated.roughness) + mark);
+    const float coat = saturate(evaluated.coat);
+    const float reflectance = (evaluated.ior - 1.0) / (evaluated.ior + 1.0);
+    const float nv = saturate(abs(dot(normalize(corner.placed), normal)));
+    const float roughness = lookedUpBy(saturate(evaluated.roughness),
+                                       headOnOf(evaluated.color, evaluated.metalness, evaluated.specular, reflectance, coat),
+                                       coat,
+                                       saturate(evaluated.coatRoughness),
+                                       nv,
+                                       inMirror(corner.placed, normal * side));
+    left.surface = float4(normal * side, roughness + mark);
     // A graph's normal is what is connected: of any length, or none.
-    const float square = dot(evaluated.normal, evaluated.normal);
-    const float3 bent = square > 1e-12 && square < 1e12 ? evaluated.normal / sqrt(square) : normal;
+    const float3 given = coat > 0.0 ? lerp(evaluated.normal, evaluated.coatNormal, coat) : evaluated.normal;
+    const float square = dot(given, given);
+    const float3 bent = square > 1e-12 && square < 1e12 ? given / sqrt(square) : normal;
     left.bent = folded(bent * side);
     return left;
 }
@@ -1427,12 +1495,19 @@ Lit shaded(Corner corner, bool decaled, bool front)
     }
     Surface surface;
     surface.diffuse = color * (1.0 - metalness) * (1.0 - transmission) + sentBack * transmission;
-    surface.headOn = lerp(reflectance * reflectance * evaluated.specular, color, metalness);
+    surface.headOn = headOnOf(color, metalness, evaluated.specular, reflectance, evaluated.coat);
     // At a grazing angle a metal reflects all. Of a dielectric's reflection
     // its specular color and weight are a scale there as they are head on,
     // as OpenPBR has the color; glTF would have the weight alone.
     surface.grazing = lerp(min(evaluated.specular, float3(1.0)), float3(1.0), metalness);
     surface.roughness = roughness;
+    // The way in a coat leans 39 degrees at most, however flat one looks at it,
+    // where what an index past 1.3 gives back has hardly risen.
+    if (evaluated.coat > 0.0)
+    {
+        surface.grazing =
+            lerp(surface.grazing, headOnOf(color, metalness, evaluated.specular, reflectance, 1.0), evaluated.coat);
+    }
     surface.coat = evaluated.coat;
     surface.coatRoughness = evaluated.coatRoughness;
     surface.coatNormal = normalize(evaluated.coatNormal);
@@ -1535,12 +1610,15 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // for an opaque model the prepass saw, and for one whose thickness reaches
     // behind it, whose share the pass writes below nought: beneath it, what
     // the pass found is not the opaque one's.
+    float found = 0.0;
+    float foundInCoat = 0.0;
+    float3 shown = float3(0.0);
     if (frame.reflections.x > 0.5 && (prepassed || RAWFRAME_BEHIND != 0))
     {
-        float4 met = reflectionTexture.Load(int3(texel, 0));
-        met.a = max(RAWFRAME_BEHIND != 0 ? -met.a : met.a, 0.0);
+        const float4 met = reflectionTexture.Load(int3(texel, 0));
+        found = max(RAWFRAME_BEHIND != 0 ? -met.a : met.a, 0.0);
         const float3 weight = left < 1.0 || frame.environment.w > 0.5 ? split : sheen;
-        float3 shown = met.rgb / max(exposure[0].value.y, 1e-12);
+        shown = met.rgb / max(exposure[0].value.y, 1e-12);
         // What it met has the air of its own way to the eye, as long as the
         // way over this point, and what is before the point comes over it
         // again.
@@ -1548,7 +1626,24 @@ Lit shaded(Corner corner, bool decaled, bool front)
         {
             shown = airOff(frame.air, corner.placed, shown);
         }
-        alongReflection = lerp(alongReflection, weight * shown, met.a);
+        // Found once for a coat and its base, by one roughness (surfaceOf): each
+        // takes of it what it would by its own.
+        if (surface.coat > 0.0)
+        {
+            const float3 flat = normalize(corner.normal);
+            const float3 facing = dot(flat, corner.placed) > 0.0 ? -flat : flat;
+            const bool mirror = inMirror(corner.placed, facing);
+            const float by = lookedUpBy(saturate(surface.roughness),
+                                        surface.headOn,
+                                        saturate(surface.coat),
+                                        saturate(surface.coatRoughness),
+                                        saturate(dot(toEye, facing)),
+                                        mirror);
+            const float whole = max(givesTo(by, mirror), 1e-4);
+            foundInCoat = found * min(givesTo(surface.coatRoughness, mirror) / whole, 1.0);
+            found *= min(givesTo(surface.roughness, mirror) / whole, 1.0);
+        }
+        alongReflection = lerp(alongReflection, weight * shown, found);
     }
     // What of it reaches the point: for an opaque model, what the
     // ambient occlusion found; a translucent one the prepass never saw
@@ -1567,8 +1662,8 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // the eye, and what it reflects along its own normal's reflection at
     // its roughness, by the split sum: the probes that hold the point,
     // and what they leave of the sky's picture, or of the sky
-    // above and the ground below. The screen-space reflection marches the
-    // base's reflection alone.
+    // above and the ground below; and over them what the mirror or the
+    // screen-space reflection found.
     if (surface.coat > 0.0)
     {
         const float coatNv = max(dot(surface.coatNormal, toEye), 0.0);
@@ -1586,6 +1681,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
         float coatLeft;
         coatSky = probedAlong(range, corner.placed, surface.coatNormal, coatMirrored, surface.coatRoughness, coatLeft) +
                   coatLeft * coatSky;
+        coatSky = lerp(coatSky, shown, foundInCoat);
         sky = sky * (1.0 - surface.coat * coatFresnel) +
               occlusion * reaches * surface.coat * (kCoatHeadOn * coatBias.x + coatBias.y) * coatSky;
     }

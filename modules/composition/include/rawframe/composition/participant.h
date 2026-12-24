@@ -121,7 +121,12 @@ public:
     virtual void stop() noexcept;
 
     /// Work for one Host phase this participant declared in `hostPhases`.
-    /// Called on the Host's thread, in plan order, once per iteration.
+    /// Called in plan order, once per iteration at the most, and never twice at
+    /// once. On the Host's thread, but for `present`: that may run on another,
+    /// beside this iteration's `maintenance` and the next one's phases up to
+    /// `presentation_extract`, unless a participant keeps the row
+    /// (`ParticipantContext::keepInRow`). An iteration whose picture before is
+    /// still being made runs neither `presentation_extract` nor `present`.
     virtual void runHostPhase(HostPhase phase, const HostFrame& frame) noexcept;
 
     /// The object behind one of the capabilities this participant declared it

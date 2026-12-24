@@ -16,6 +16,7 @@
 #include "voxel.h"
 
 #include "body_state.h"
+#include "broad_phase.h"
 #include "character.h"
 #include "fpenv.h"
 #include "hull.h"
@@ -347,51 +348,7 @@ static void VoxelWakeRegion(m3World* world, int32_t shape, const int32_t lo[3], 
         m3CharacterRefreshGrounding(world, c);
     }
 
-    // A parked car hovers on wheel RAYS: its chassis bounds may sit
-    // well above the carved region and the tree wake would leave
-    // the sleeper floating on vanished floor. Any wheel ray
-    // overlapping the region wakes the chassis; the next
-    // suspension pass reads the new surface the same step.
-    for (int32_t v = 0; v < world->vehicles.vehPool.maxIndex; ++v)
-    {
-        if (world->vehicles.vehPool.alive[v] == 0)
-        {
-            continue;
-        }
-        int32_t chassis = world->vehicles.vehChassis[v];
-        if (chassis < 0 || world->bodies.bodyPool.alive[chassis] == 0 ||
-            world->bodies.bodyPool.generations[chassis] != world->vehicles.vehChassisGen[v] ||
-            world->bodies.awake[chassis] != 0)
-        {
-            continue;
-        }
-        const m3Transform* cxf = &world->bodies.transforms[chassis];
-        for (int32_t w = 0; w < world->vehicles.vehWheelCount[v]; ++w)
-        {
-            int32_t k = v * M3_MAX_VEHICLE_WHEELS + w;
-            m3Vec3 anchorR = m3RotateVec3(cxf->q, world->vehicles.vehWheelAnchor[k]);
-            double ax = cxf->p.x + (double)anchorR.x;
-            double ay = cxf->p.y + (double)anchorR.y;
-            double az = cxf->p.z + (double)anchorR.z;
-            m3Vec3 dir = m3RotateVec3(cxf->q, world->vehicles.vehWheelDir[k]);
-            float reach = world->vehicles.vehWheelRest[k] + world->vehicles.vehWheelRadius[k];
-            double ex = ax + (double)(dir.x * reach);
-            double ey = ay + (double)(dir.y * reach);
-            double ez = az + (double)(dir.z * reach);
-            double m = (double)M3_AABB_MARGIN;
-            double slo[3] = {(ax < ex ? ax : ex) - m, (ay < ey ? ay : ey) - m,
-                             (az < ez ? az : ez) - m};
-            double shi[3] = {(ax > ex ? ax : ex) + m, (ay > ey ? ay : ey) + m,
-                             (az > ez ? az : ez) + m};
-            if (slo[0] <= whi[0] && shi[0] >= wlo[0] && slo[1] <= whi[1] && shi[1] >= wlo[1] &&
-                slo[2] <= whi[2] && shi[2] >= wlo[2])
-            {
-                world->bodies.awake[chassis] = 1;
-                world->bodies.sleepTimes[chassis] = 0.0f;
-                break;
-            }
-        }
-    }
+    m3WakeCarsOver(world, wlo, whi);
 }
 
 bool m3VoxelCoordsValid(int32_t x, int32_t y, int32_t z)
@@ -403,7 +360,8 @@ bool m3VoxelCoordsValid(int32_t x, int32_t y, int32_t z)
 // surface would pass the box limit is refused before anything changes,
 // counted in the counter the caller names and journaled by no one.
 // Otherwise the copy lands, and the surface, the fracture sweep and the
-// seam coverage follow it.
+// seam coverage follow it. The cells lo to hi are those of the edit and grow
+// by what came loose; without them nothing can, and there is no sweep.
 static m3VoxelChunkData* StageChunk(m3World* world, int32_t slot)
 {
     m3VoxelChunkData* stage = world->voxels.voxelStage;
@@ -411,8 +369,8 @@ static m3VoxelChunkData* StageChunk(m3World* world, int32_t slot)
     return stage;
 }
 
-M3_NODISCARD static bool LandStaged(m3World* world, int32_t shape, int32_t slot, bool fracture,
-                                    uint64_t* refusals)
+M3_NODISCARD static bool LandStaged(m3World* world, int32_t shape, int32_t slot, int32_t lo[3],
+                                    int32_t hi[3], uint64_t* refusals)
 {
     if (!m3VoxelSurfaceFits(world, world->voxels.voxelStage))
     {
@@ -421,9 +379,9 @@ M3_NODISCARD static bool LandStaged(m3World* world, int32_t shape, int32_t slot,
     }
     world->voxels.voxelData[slot] = *world->voxels.voxelStage;
     m3VoxelSurfaceBuild(world, slot);
-    if (fracture)
+    if (lo != NULL)
     {
-        m3VoxelFractureSweep(world, shape);
+        m3VoxelFractureSweep(world, shape, lo, hi);
     }
     m3VoxelCoverageRefreshAround(world, slot);
     return true;
@@ -458,7 +416,7 @@ bool m3VoxelSetInternal(m3World* world, int32_t shape, int32_t x, int32_t y, int
         chunk->fill[v] = 255;
         chunk->filledCount += 1;
         // No fracture sweep: adding a voxel can only CONNECT islands.
-        if (!LandStaged(world, shape, slot, false, &world->voxels.voxelEditsRefused))
+        if (!LandStaged(world, shape, slot, NULL, NULL, &world->voxels.voxelEditsRefused))
         {
             return false;
         }
@@ -472,18 +430,19 @@ bool m3VoxelClearInternal(m3World* world, int32_t shape, int32_t x, int32_t y, i
 {
     M3_ASSERT(m3VoxelCoordsValid(x, y, z));
     int32_t slot = world->shapes.shapeVoxelIndex[shape];
+    int32_t lo[3] = {x, y, z};
+    int32_t hi[3] = {x, y, z};
     if (m3VoxelGet(&world->voxels.voxelData[slot], x, y, z))
     {
         m3VoxelChunkData* chunk = StageChunk(world, slot);
         ClearCell(chunk, x, y, z);
         chunk->filledCount -= 1;
-        if (!LandStaged(world, shape, slot, true, &world->voxels.voxelEditsRefused))
+        if (!LandStaged(world, shape, slot, lo, hi, &world->voxels.voxelEditsRefused))
         {
             return false;
         }
     }
-    int32_t lo[3] = {x, y, z};
-    VoxelWakeRegion(world, shape, lo, lo);
+    VoxelWakeRegion(world, shape, lo, hi);
     return true;
 }
 
@@ -507,15 +466,17 @@ int32_t m3VoxelClearBoxInternal(m3World* world, int32_t shape, const int32_t lo[
             }
         }
     }
+    int32_t wakeLo[3] = {lo[0], lo[1], lo[2]};
+    int32_t wakeHi[3] = {hi[0], hi[1], hi[2]};
     if (cleared > 0)
     {
         chunk->filledCount -= cleared;
-        if (!LandStaged(world, shape, slot, true, &world->voxels.voxelEditsRefused))
+        if (!LandStaged(world, shape, slot, wakeLo, wakeHi, &world->voxels.voxelEditsRefused))
         {
             return -1;
         }
     }
-    VoxelWakeRegion(world, shape, lo, hi);
+    VoxelWakeRegion(world, shape, wakeLo, wakeHi);
     return cleared;
 }
 
@@ -585,7 +546,7 @@ int32_t m3VoxelCarveSphereInternal(m3World* world, int32_t shape, m3Vec3 center,
     if (cleared > 0)
     {
         chunk->filledCount -= cleared;
-        if (!LandStaged(world, shape, slot, true, &world->voxels.voxelCarvesDropped))
+        if (!LandStaged(world, shape, slot, lo, hi, &world->voxels.voxelCarvesDropped))
         {
             return -1;
         }

@@ -34,6 +34,9 @@ struct ShaderTools {
     /// once a program is built: one built of others is refused, never kept
     /// under a digest that is not its own. None asks nothing.
     std::function<bool()> unchanged;
+    /// Build a program once and not twice (`CookRequest::once`): it is kept as
+    /// such, and a cook that asks for two builds it once more and compares.
+    bool once = false;
 };
 
 /// Without the toolchain, a graph the blob cannot fold is refused

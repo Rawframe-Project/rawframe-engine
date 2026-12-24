@@ -263,6 +263,12 @@ struct Held {
     std::array<bool, kOutputModes> offered{};
     std::optional<window::DisplayFacts> facts;
     OutputRecord output;
+
+    /// Whether it is configured as `window` and `policy` ask.
+    [[nodiscard]] bool fits(const window::SurfaceState& window, PresentPolicy policy) const noexcept {
+        return configured && !outOfDate && asked == policy && size.width == window.pixelSize.width &&
+               size.height == window.pixelSize.height;
+    }
 };
 
 /// The output modes a surface's colors offer.
@@ -1028,6 +1034,15 @@ void Device::release(std::uint64_t surface) noexcept {
     state.surfaces.erase(kFound);
 }
 
+bool Device::fits(std::uint64_t surface, const window::SurfaceState& window, PresentPolicy policy) const noexcept {
+    const auto kFound = state_->surfaces.find(surface);
+    if (kFound == state_->surfaces.end() || window.generation == 0 || window.occluded || state_->lost) {
+        return true;
+    }
+    const Held& held = kFound->second;
+    return held.fits(window, policy) && held.facts == window.display;
+}
+
 result::Result<PreparedSurface>
 Device::prepare(std::uint64_t surface, const window::SurfaceState& window, PresentPolicy policy, OutputMode output) {
     State& state = *state_;
@@ -1040,8 +1055,7 @@ Device::prepare(std::uint64_t surface, const window::SurfaceState& window, Prese
     if (window.generation == 0 || window.occluded || state.lost) {
         return prepared;
     }
-    const bool kFits = held.configured && !held.outOfDate && held.asked == policy &&
-                       held.size.width == window.pixelSize.width && held.size.height == window.pixelSize.height;
+    const bool kFits = held.fits(window, policy);
     // What the surface offers, read again when it is configured and when
     // its display's facts change.
     mrhiSurfaceCaps caps{};

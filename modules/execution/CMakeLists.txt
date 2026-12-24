@@ -4,6 +4,7 @@ rawframe_module(NAME execution
     SOURCES
         src/budget.cpp
         src/cancellation.cpp
+        src/companion.cpp
         src/executor.cpp
         src/job_scope.cpp
         src/operation.cpp
@@ -25,7 +26,7 @@ else()
     )
 endif()
 
-# The executors are the only place the engine starts threads, where the
+# The executors and the companion are the only places the engine starts threads, where the
 # target has them; the web build has none (rawframe/base/threads.h).
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
     find_package(Threads REQUIRED)

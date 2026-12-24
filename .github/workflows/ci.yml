@@ -151,7 +151,7 @@ jobs:
           esac
           parts='"rules","clang-development","clang-sanitize","gcc-debug","wasm-development","integration"'
           [ "$tier" = pr ] || parts+=',"clang-thread"'
-          [ "$tier" != nightly ] || parts+=',"web-budget"'
+          [ "$tier" != nightly ] || parts+=',"web-budget","drawn-thread"'
           echo "tier=$tier" >>"$GITHUB_OUTPUT"
           echo "parts=[$parts]" >>"$GITHUB_OUTPUT"
       - id: metal
@@ -209,8 +209,9 @@ jobs:
       # The compiler comes from apt on every run, so it is known by its
       # content rather than by its file's time.
       CCACHE_COMPILERCHECK: content
-      # The integration part builds the tree of clang-development.
-      TREE: ${{ matrix.part == 'integration' && 'clang-development' || matrix.part }}
+      # The integration part builds the tree of clang-development, and the
+      # games that draw under ThreadSanitizer that of clang-thread.
+      TREE: ${{ matrix.part == 'integration' && 'clang-development' || matrix.part == 'drawn-thread' && 'clang-thread' || matrix.part }}
     steps:
       # The whole history lets tools/affected.py find what a change reaches
       # against main.
@@ -321,7 +322,7 @@ jobs:
       - name: Save the compiler cache
         if: >-
           !cancelled() && steps.install.outcome == 'success' && github.event_name != 'pull_request' &&
-          matrix.part != 'rules' && matrix.part != 'integration' && steps.build.outputs.saves != 'true'
+          matrix.part != 'rules' && matrix.part != 'integration' && matrix.part != 'drawn-thread' && steps.build.outputs.saves != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/ccache

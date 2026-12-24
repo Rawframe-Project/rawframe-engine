@@ -117,6 +117,12 @@ result::Result<std::map<std::string, Proven>> readReceipt(const std::filesystem:
         failures->integer() != 0) {
         return refuse(BuildError::NoProof, "the receipt is not a cook receipt of no failures", "cook.receipt");
     }
+    if (kText("determinism") == "single_cook") {
+        return refuse(BuildError::NoProof,
+                      "a Build is packed only from artifacts cooked twice and compared: cook the folder again with "
+                      "rawframe-cook, without --once",
+                      "cook.receipt");
+    }
     if (kText("manifest") != content::ContentDigest::of(manifest).text()) {
         return refuse(BuildError::NoProof, "the receipt proves another manifest than the one beside it", "manifest");
     }
