@@ -821,6 +821,51 @@ RAWFRAME_TEST(AMaskedParticleIsASurfaceAndNoHaze) {
     RAWFRAME_EXPECT(lit == kWanted);
 }
 
+RAWFRAME_TEST(AHeadsetsEyesDrawTheSameParticles) {
+    // Two emitters side by side: each eye sees one of them, being turned
+    // from the other's.
+    Rig rig;
+    for (const double kSide : {-6.0, 6.0}) {
+        particles::ParticleEmitter emitter{.rate = 40, .lifetime = 1, .speed = 1, .sizeStart = 0.1F, .variation = 1};
+        const world::EntityHandle kEntity = *rig.world.create();
+        RAWFRAME_EXPECT(rig.world.insertErased(kEntity, *rig.schema->find(kEmitterId), &emitter).has_value());
+        const physics3d::Pose3D kPose{.x = kSide, .z = -10, .qw = 1};
+        RAWFRAME_EXPECT(rig.world.insert(kEntity, *rig.schema->key<physics3d::Pose3D>(), kPose).has_value());
+    }
+    std::array<std::unique_ptr<Scene>, 2> scenes;
+    std::array<SceneCamera, 2> cameras;
+    for (std::size_t eye = 0; eye < 2; ++eye) {
+        scenes.at(eye) = *Scene::create(*rig.schema, {.emitters = {kEmitterId}});
+        const float kSide = eye == 0 ? -1.0F : 1.0F;
+        cameras.at(eye) = {.eye = {0.0325 * kSide, 1, 0},
+                           .head = std::array<double, 3>{0, 1, 0},
+                           .yaw = -0.5F * kSide,
+                           .fovY = 0.7F,
+                           .aspect = 1,
+                           .elapsed = 0.1F};
+    }
+    std::array<const SceneFrame*, 2> frames{};
+    for (int at = 0; at < 5; ++at) {
+        for (std::size_t eye = 0; eye < 2; ++eye) {
+            scenes.at(eye)->extract(rig.world);
+            frames.at(eye) = &scenes.at(eye)->queueEye(
+                cameras.at(eye), {.cameras = cameras, .first = eye > 0 ? scenes[0].get() : nullptr});
+        }
+    }
+    const particles::Frame& kLeft = frames[0]->particles;
+    const particles::Frame& kRight = frames[1]->particles;
+    // Either sees both, and the same particles in the same order, each from
+    // its own place.
+    RAWFRAME_EXPECT(kLeft.emitters.size() == 2 && kLeft.emitters == kRight.emitters);
+    RAWFRAME_EXPECT(kLeft.records.size() > 20 && kLeft.records.size() == kRight.records.size());
+    for (std::size_t at = 0; at < std::min(kLeft.records.size(), kRight.records.size()); ++at) {
+        particles::ParticleRecord moved = kRight.records[at];
+        RAWFRAME_EXPECT(near(kLeft.records[at].place[0] - moved.place[0], 0.065F, 1e-5F));
+        moved.place[0] = kLeft.records[at].place[0];
+        RAWFRAME_EXPECT(moved == kLeft.records[at]);
+    }
+}
+
 RAWFRAME_TEST(AnEmitterEmitsTheWayItsPoseTurnsIt) {
     // Far from the origin, so its particles are placed relative to the eye.
     constexpr double kX = 100000;

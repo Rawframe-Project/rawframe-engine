@@ -16,6 +16,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -866,6 +867,58 @@ RAWFRAME_TEST(ViewsOfAnEffectHaveItsNoiseAtOnePlace) {
     const WearDraw kBoth = both.frame.emitters.at(0).wear.value_or(WearDraw{});
     // Four meters a second on the mean, not the slow one's two.
     RAWFRAME_EXPECT(kOne == kBoth && kOne.eye[1] != 0);
+}
+
+RAWFRAME_TEST(AFrameMovedToAnotherEyeIsWhatThatEyeWouldPlay) {
+    // Worn smoke in the sun, so that it has a noise and casts a shadow, a
+    // trail beside it, and an eye apart along every axis; the noise's cube is
+    // crossed on the way.
+    vfx::Emitter worn = steam();
+    worn.material = 1;
+    worn.size = {.minimum = 0.5F, .maximum = 0.5F, .parameter = std::nullopt};
+    worn.wear = vfx::Wear{.scale = 0.01F};
+    const std::array<double, 3> kApart = {0.0325, -0.01, 0.005};
+    std::array<Frame, 2> seen;
+    for (const bool kThere : {false, true}) {
+        Rig rig{effectOf({worn})};
+        static_cast<void>(rig.place(-5));
+        rig.materials = {{1, 1}};
+        rig.viewer.sun = Vector{0, 1, 0};
+        rig.viewer.lit = [](std::uint32_t material) {
+            return material == 1 ? Falls::Haze : Falls::Nothing;
+        };
+        rig.viewer.eye = kThere ? kApart : std::array<double, 3>{};
+        const std::array<BeamInstance, 1> kBeams = {
+            BeamInstance{.entity = {.slot = 9, .generation = 1},
+                         .ribbon = {.toX = 1, .segments = 2, .widthStart = 0.1F, .widthEnd = 0.1F},
+                         .position = {0, 0, -4}}};
+        for (int at = 0; at < 6; ++at) {
+            rig.particles.update(
+                rig.frame, rig.emitters, {}, kBeams, rig.effects, rig.viewer, rig.materials, rig.limits, 0.125F);
+        }
+        seen.at(kThere ? 1 : 0) = rig.frame;
+    }
+    auto& [moved, kPlayed] = seen;
+    RAWFRAME_EXPECT(moved.records.size() > 32 && moved.shadows.size() == 1 && moved.ribbonPoints.size() == 3);
+    moveEye(moved, kApart);
+    const auto kAlike = [](const auto& one, const auto& other) {
+        return near(one[0], other[0], 1e-5F) && near(one[1], other[1], 1e-5F) && near(one[2], other[2], 1e-5F);
+    };
+    RAWFRAME_EXPECT(
+        std::ranges::equal(moved.records, kPlayed.records, kAlike, &ParticleRecord::place, &ParticleRecord::place));
+    RAWFRAME_EXPECT(
+        std::ranges::equal(moved.shadows, kPlayed.shadows, kAlike, &BodyShadow::corner, &BodyShadow::corner));
+    RAWFRAME_EXPECT(
+        std::ranges::equal(moved.ribbonPoints, kPlayed.ribbonPoints, kAlike, &RibbonPoint::place, &RibbonPoint::place));
+    const std::optional<WearDraw>& kNoise = moved.emitters.at(0).wear;
+    const std::optional<WearDraw>& kWanted = kPlayed.emitters.at(0).wear;
+    RAWFRAME_EXPECT(kNoise.has_value() && kWanted.has_value());
+    for (std::size_t axis = 0; kNoise && kWanted && axis < 3; ++axis) {
+        // The same place in the noise, which comes again every two cubes.
+        const double kOff = (double{kNoise->eye.at(axis)} - kWanted->eye.at(axis)) / 2;
+        RAWFRAME_EXPECT(kNoise->eye.at(axis) >= 0 && kNoise->eye.at(axis) <= 2 &&
+                        std::abs(kOff - std::round(kOff)) < 1e-4);
+    }
 }
 
 RAWFRAME_TEST(WhatIsBornOfWornSmokeHasTheColorItWasGiven) {

@@ -1260,6 +1260,16 @@ struct SceneLine {
 /// editor's overlays to outline a level's bodies.
 inline constexpr std::size_t kMostSceneLines = 1024;
 
+class Scene;
+
+/// The eyes of one headset as their scenes are queued for a frame, one after
+/// another: every eye's camera, for the first of them, and the first's scene,
+/// for each after it.
+struct HeadsEyes {
+    std::span<const SceneCamera> cameras;
+    const Scene* first = nullptr;
+};
+
 class Scene {
 public:
     [[nodiscard]] static result::Result<std::unique_ptr<Scene>> create(const schema::SchemaRegistry& registry,
@@ -1316,6 +1326,13 @@ public:
     /// through `camera` and culled to its view, those in view in the order
     /// of their meshes, then of their entities, then of their components.
     const SceneFrame& queue(const SceneCamera& camera);
+    /// As `queue`, for one eye of a headset. What an effect does and how its
+    /// particles hide the light does not depend on the eye: the scene of the
+    /// first plays them for all, from the cameras' `head`, whatever any eye
+    /// sees, and each takes the same ones, in the same order, from its own
+    /// place. The scenes are made of the same settings and show the same
+    /// World.
+    const SceneFrame& queueEye(const SceneCamera& camera, const HeadsEyes& eyes);
     /// The frame queued last was never drawn, as when the device was busy: the
     /// next one's motion, and what else it has of the frame before, is from the
     /// one drawn before it, whose picture is still the one kept.
