@@ -14,6 +14,7 @@
 #include "rawframe/world_replication/perception.h"
 #include "rawframe/world_replication/server.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <optional>
@@ -129,6 +130,8 @@ struct Shots {
     int gatedAsRewound = 0;
     int gatedAsNow = 0;
     int rewoundNotNow = 0;
+    /// The most ticks a state was taken before the moment seen.
+    std::uint64_t furthest = 0;
 };
 
 /// The server's shooter: every player that aims casts back to the moment
@@ -151,6 +154,7 @@ public:
             ++counted.shots;
             const SentGate kGate{*interest_, seen};
             const world_replication::StatesSeen kStates = interest_->statesSeen(seen);
+            counted.furthest = std::max(counted.furthest, seen.baseTick - kStates.from);
             const physics::Moment kGated{
                 .base = kStates.from, .fraction = kStates.fraction, .ticks = kStates.ticks, .gate = &kGate};
             const physics::Moment kEvery{.base = kStates.from, .fraction = kStates.fraction, .ticks = kStates.ticks};
@@ -226,6 +230,8 @@ Played play(const Play& about) {
     RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<physics2d::Velocity2D>(), {.x = 4}).has_value());
     RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<physics2d::Impulse2D>(), {}).has_value());
     RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<physics2d::Contact2D>(), {}).has_value());
+    world::Jumps jumps;
+    RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<world::Jumps>(), jumps).has_value());
     auto serverTransport = *network.provider(kTransport);
     auto serverSessions = *network::Sessions::server(
         *serverTransport, clock, {.profile = kSessions, .expected = compatibility(), .seed = 1});
@@ -278,7 +284,6 @@ Played play(const Play& about) {
             .has_value());
     auto shown = *world::Query<world::Read<Pose2D>>::resolve(*kSchema);
 
-    world::Jumps jumps;
     // Half a tick for the server, half a tick later the client aims: what it
     // shows then lies between two states.
     for (int step = 0; step < 180; ++step) {
@@ -287,7 +292,7 @@ Played play(const Play& about) {
         if (about.jumping && step % 7 == 3) {
             jumps.count += 1;
             server.get(kTarget, *kSchema->key<Pose2D>())->x += jumps.count % 2 == 0 ? -5 : 5;
-            RAWFRAME_EXPECT(server.insert(kTarget, *kSchema->key<world::Jumps>(), jumps).has_value());
+            *server.get(kTarget, *kSchema->key<world::Jumps>()) = jumps;
         }
         RAWFRAME_EXPECT(schedule.runTick(server, tick, *world::TickRate::of(60)).has_value());
         client->pump();
@@ -324,14 +329,17 @@ RAWFRAME_TEST(AShotCastBackToWhatThePlayerSawHits) {
     // moments are never clamped.
     RAWFRAME_EXPECT(kShots.gatedAsRewound >= kShots.shots - 2 && kShots.rewoundNotNow > kShots.shots * 9 / 10);
     RAWFRAME_EXPECT(kPlayed.replication.perceptionsClamped == 0);
+    // The step reads the target's count of jumps and leaves it at rest: with
+    // its pose alone, little more than a value a tick.
+    RAWFRAME_EXPECT(kPlayed.replication.valuesEncoded < 220);
 }
 
 RAWFRAME_TEST(AShotHitsWhatJumpedWhereThePlayerSawIt) {
     // Held to what the client's interpolation really showed: the target goes
     // on and jumps, and every shot finds it to the centimeter where it was
     // shown, on its way or before a jump, also with a state every third tick
-    // and with a tenth of all datagrams lost.
-    for (const std::uint32_t kLoss : {0U, 100'000U}) {
+    // and with one datagram in twenty lost.
+    for (const std::uint32_t kLoss : {0U, 50'000U}) {
         const Played kPlayed = play({.jumping = true, .statePeriod = 3, .lossPerMillion = kLoss});
         std::printf("%u lost of a million: %d shots, %d to the centimeter, %d of them now\n",
                     kLoss,
@@ -341,6 +349,13 @@ RAWFRAME_TEST(AShotHitsWhatJumpedWhereThePlayerSawIt) {
         RAWFRAME_EXPECT(kPlayed.shots.shots > 120 && kPlayed.shots.exact == kPlayed.shots.shots);
         RAWFRAME_EXPECT(kPlayed.physics.rewindsClamped == 0);
     }
+    // One that answers for few states, or says so, is not taken back over the
+    // gaps between them: no more than two lost in a row are passed over.
+    const Played kSilent = play({.jumping = true, .statePeriod = 3, .lossPerMillion = 500'000});
+    std::printf("few answered for: %d shots, at most %llu ticks before the moment seen\n",
+                kSilent.shots.shots,
+                static_cast<unsigned long long>(kSilent.shots.furthest));
+    RAWFRAME_EXPECT(kSilent.shots.shots > 20 && kSilent.shots.furthest < 9);
 }
 
 RAWFRAME_TEST(WhatAClientWasNeverSentIsNotTakenBack) {

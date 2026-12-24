@@ -741,7 +741,8 @@ struct Physics3D::State {
                 entry.history[tick.value % settings.historyTicks] = entry.pose;
                 entry.since = entry.since.value_or(tick.value);
                 const auto* const kJumps =
-                    jumps ? static_cast<const world::Jumps*>(world.getErased(row.entity, *jumps)) : nullptr;
+                    jumps ? static_cast<const world::Jumps*>(std::as_const(world).getErased(row.entity, *jumps))
+                          : nullptr;
                 entry.jumps.tell(tick.value, kJumps != nullptr ? kJumps->count : 0, settings.historyTicks);
             }
         }

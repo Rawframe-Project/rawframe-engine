@@ -55,8 +55,9 @@ public:
     /// first as it is.
     [[nodiscard]] virtual std::optional<std::uint64_t>
     sentSince(std::uint32_t viewer, world::EntityHandle entity, std::uint64_t tick) const noexcept = 0;
-    /// The states `seen` lies between, of those its connection answered for;
-    /// without that connection, the ticks around it.
+    /// The states `seen` lies between, of those its connection answered for,
+    /// at most two lost in a row passed over; without that connection, the
+    /// ticks around it.
     [[nodiscard]] virtual StatesSeen statesSeen(const Perception& seen) const noexcept = 0;
 };
 

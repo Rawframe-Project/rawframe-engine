@@ -54,6 +54,10 @@ inline constexpr std::uint64_t kOwnedPriority = std::uint64_t{1} << 40U;
 /// Ticks of retired mappings the victim gate remembers: the most a physics
 /// history keeps.
 inline constexpr std::uint64_t kInterestKept = 1024;
+/// The states lost one after another that a moment seen is still taken over,
+/// from the one before them to the one after. At a tenth of all states lost, a
+/// client shows four moments of a thousand in a longer gap.
+inline constexpr std::uint64_t kLostInARow = 2;
 /// The tombstones per connection: retired mappings remembered at
 /// most, the oldest forgotten past them.
 inline constexpr std::size_t kMaximumTombstones = 16'384;

@@ -817,14 +817,17 @@ StatesSeen ReplicationServer::statesSeen(const Perception& seen) const noexcept 
         return {.from = seen.baseTick, .ticks = 1, .fraction = seen.fraction};
     }
     const Peer& peer = kFound->second;
-    // Between two states it answered for, any lost between them passed over.
+    // Between two states it answered for, those lost between them passed over.
     // What it has not answered for yet counts as come, at the ticks
-    // `publishTo` publishes at.
+    // `publishTo` publishes at; and so does all of a longer gap, since what a
+    // client answers for is its own word, and leaving states out would take
+    // every body back as far as it likes.
     const std::uint64_t kPeriod = state_->settings.statePeriod;
     std::uint64_t from = seen.baseTick - std::min((seen.baseTick + peer.connection.value) % kPeriod, seen.baseTick);
     std::uint64_t until = from + kPeriod;
     if (const auto kLater = std::ranges::upper_bound(peer.heard, seen.baseTick);
-        kLater != peer.heard.begin() && kLater != peer.heard.end()) {
+        kLater != peer.heard.begin() && kLater != peer.heard.end() &&
+        *kLater - *std::prev(kLater) <= (kLostInARow + 1) * kPeriod) {
         from = *std::prev(kLater);
         until = *kLater;
     }
