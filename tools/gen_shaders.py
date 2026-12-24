@@ -58,6 +58,9 @@
 # (third_party/maul-rhi/tools/shader_tools.py). Studio's package bundles
 # those tools only (tools/package_studio.sh). A cook of the engine's own
 # containers asks the same first and stops where one is not its pin.
+# `--program-scene` writes in the directory given the digest of the scene
+# every material's program is linked with, as `--material` writes it beside
+# one, and builds nothing: the cook asks it which programs it may keep.
 # `--fetch-sdk` installs the Vulkan SDK's of these on Linux and macOS in the
 # directory given, by Maul RHI's fetcher. `--fetch-slang` installs the
 # pinned Slang compiler for this host in the directory given, for one user,
@@ -66,6 +69,7 @@
 #
 # usage: tools/gen_shaders.py
 #        tools/gen_shaders.py --material <material.slang> <directory>
+#        tools/gen_shaders.py --program-scene <directory>
 #        tools/gen_shaders.py --check [root]
 #        tools/gen_shaders.py --tools
 #        tools/gen_shaders.py --fetch-slang <directory>
@@ -87,6 +91,8 @@ import tarfile
 import tempfile
 import urllib.request
 import zipfile
+
+from shader_containers import CONTAINERS, TEST_MATERIALS
 
 # Maul RHI's tools are imported here: no bytecode goes into the vendored tree.
 sys.dont_write_bytecode = True
@@ -137,56 +143,6 @@ VALUES_AT = (11, 12)
 # it, whose inputs D3D12 asks be exactly its outputs: a material may leave
 # an input unread, which Slang drops from the entry.
 DRAWN_WITH = {"scene": ("vs", ("fs", "fsDecaled", "cut", "normal", "cutNormal")), "shadow": ("vsCut", ("cut",))}
-# Materials written for a module's tests: its module and its name,
-# built from tests/materials/NAME.slang with each linked container, as
-# `--material` builds a game's, into tests/generated/NAME.CONTAINER.
-TEST_MATERIALS = (("render_scene_gpu", "checker"), ("render_scene_gpu", "faded"), ("render_scene_gpu", "faded_graph"),
-                  ("render_scene_gpu", "rising_graph"), ("render_scene_gpu", "facing_graph"),
-                  ("render_scene_gpu", "windy_graph"), ("render_scene_gpu", "satin"),
-                  ("render_scene_gpu", "heights_graph"),
-                  ("render_scene_gpu", "tinted_graph"), ("render_scene_gpu", "spaced_graph"),
-                  ("render_scene_gpu", "coated_graph"), ("render_scene_gpu", "brushed_graph"),
-                  ("render_scene_gpu", "glass_graph"), ("render_scene_gpu", "frosted_graph"),
-                  ("render_scene_gpu", "leaf_graph"), ("render_scene_gpu", "valued_graph"),
-                  ("render_scene_gpu", "water_graph"))
-# Each container: its module and its name.
-CONTAINERS = (
-    ("render", "display"),
-    ("render_canvas_gpu", "sprite"),
-    ("render_canvas_gpu", "ui"),
-    ("render_scene_gpu", "scene"),
-    ("render_scene_gpu", "occlusion"),
-    ("render_scene_gpu", "reflect"),
-    ("render_scene_gpu", "motion"),
-    ("render_scene_gpu", "focus"),
-    ("render_scene_gpu", "contact"),
-    ("render_scene_gpu", "decal"),
-    ("render_scene_gpu", "probe"),
-    ("render_scene_gpu", "places"),
-    ("render_scene_gpu", "skies"),
-    ("render_scene_gpu", "land"),
-    ("render_scene_gpu", "resolve"),
-    ("render_scene_gpu", "reexpose"),
-    ("render_scene_gpu", "fxaa"),
-    ("render_scene_gpu", "overlay"),
-    ("render_scene_gpu", "overlaid"),
-    ("render_scene_gpu", "bloom"),
-    ("render_scene_gpu", "gather"),
-    ("render_scene_gpu", "local"),
-    ("render_scene_gpu", "meter"),
-    ("render_scene_gpu", "skin"),
-    ("render_scene_gpu", "shadow"),
-    ("render_scene_gpu", "sky"),
-    ("render_scene_gpu", "temporal"),
-    ("render_scene_gpu", "tonemap"),
-    ("render_scene_gpu", "post"),
-    ("cover_gpu", "choose"),
-    ("cover_gpu", "grow"),
-    ("particles_gpu", "billows"),
-    ("particles_gpu", "particle"),
-)
-
-
 # The stamp beside each directory of containers, and the containers a
 # source gives: SPIR-V and WGSL, with Metal, with DXIL.
 STAMP = "containers.stamp"
@@ -860,6 +816,9 @@ def main():
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--fetch-sdk":
         sys.exit(fetchSdk(os.path.abspath(sys.argv[2])))
+    if len(sys.argv) == 3 and sys.argv[1] == "--program-scene":
+        writeProgramScene(sys.argv[2])
+        return
     flags = strictFlags()
     checkSlang()
     # `--material <source> <directory>`: each linked container built with
