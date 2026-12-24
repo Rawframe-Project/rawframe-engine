@@ -1,5 +1,6 @@
 #include "loading.h"
 
+#include "rawframe/base/rf_start.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/content/errors.h"
 #include "rawframe/content/reads_ahead.h"
@@ -284,6 +285,7 @@ void readMaterials(content::ContentStore& store,
                    std::vector<SceneMaterial>& materials,
                    std::vector<ScenePostProcessMaterial>& postProcesses,
                    std::vector<std::pair<std::string, std::string>>& unread) {
+    const base::RfStart kTimed1346{"scene: materials"};
     std::vector<content::ResourceRef> references;
     for (const world_kest::GameMaterialResource& each : files.materials()) {
         references.push_back(cookedAs(each.material, material::kMaterialType));

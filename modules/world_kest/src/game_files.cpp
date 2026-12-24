@@ -4,6 +4,7 @@
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/base/rf_start.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/content/reads_ahead.h"
 #include "rawframe/content/sidecar.h"
@@ -418,6 +419,7 @@ std::unexpected<result::Error> modRefused(std::string_view why, std::string_view
 } // namespace
 
 result::Status GameFiles::readMods(game_content::GameContent* content) {
+    const base::RfStart kTimed52108{"files: mods"};
     std::vector<std::string> held;
     for (const Named& scene : scenes_) {
         componentsOf(scene.text, held);
@@ -521,6 +523,7 @@ GameFiles::compileMod(const GameModProgram& program, const kest::CompileSettings
 }
 
 result::Status GameFiles::readMeshes(game_content::GameContent* content, const std::vector<base::Bits128>& resources) {
+    const base::RfStart kTimed86791{"files: meshes"};
     if (description_.meshes.empty()) {
         return {};
     }
@@ -571,6 +574,7 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content, const s
 }
 
 result::Status GameFiles::readTilemaps(game_content::GameContent* content) {
+    const base::RfStart kTimed62662{"files: tilemaps"};
     if (tilemaps_.empty()) {
         return {};
     }
@@ -599,6 +603,7 @@ result::Status GameFiles::readTilemaps(game_content::GameContent* content) {
 
 result::Status GameFiles::readAnimations(
     const std::function<result::Result<std::string>(base::Bits128, animation::DocumentKind)>& read) {
+    const base::RfStart kTimed61914{"files: animations"};
     std::vector<std::pair<base::Bits128, std::string>> found;
     // Reads `id` as a document of `kind` unless it has been, and says
     // whether it was new.
@@ -687,6 +692,7 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
                                                 const Reader& reader,
                                                 game_content::GameContent* content,
                                                 MeshReading reading) {
+    const base::RfStart kTimed74437{"files: from reader"};
     GameFiles game;
     game.named_ = true;
     RAWFRAME_TRY_ASSIGN(game.text_, reader.read(description));
@@ -1001,6 +1007,7 @@ result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
 }
 
 result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& content, content::ResourceId description) {
+    const base::RfStart kTimed47587{"files: from content"};
     const content::ResourceTypeId kGameType{kCookedGameType};
     const content::ResourceTypeId kSourcesType{kest_library::kGameSourcesType};
     const content::ResourceTypeId kSceneType{scene::kSceneType};
@@ -1355,6 +1362,7 @@ result::Result<std::string_view> GameFiles::animationDocument(base::Bits128 id) 
 
 result::Result<std::shared_ptr<const kest::Program>>
 GameFiles::compile(std::string_view name, const kest::CompileSettings& settings, std::string* report) const {
+    const base::RfStart kTimed92275{"kest: compile " + std::string{name}};
     const auto kProgram = std::ranges::find(programs_, name, &Program::name);
     if (kProgram == programs_.end()) {
         return unreadable("the description names no such program", name);

@@ -1,6 +1,7 @@
 #include "rawframe/composition/composition.h"
 
 #include "rawframe/base/assert.h"
+#include "rawframe/base/rf_start.h"
 
 #include <algorithm>
 #include <utility>
@@ -213,7 +214,10 @@ result::Status Composition::start() {
             unwind(0);
             return admitted;
         }
-        auto constructed = slot.planned->factory(*slot.context);
+        auto constructed = [&] {
+            const base::RfStart kTimed{"construct " + std::string{slot.planned->identity}};
+            return slot.planned->factory(*slot.context);
+        }();
         if (!constructed.has_value()) {
             unwind(0);
             return std::unexpected<result::Error>{std::move(constructed).error()};
@@ -227,7 +231,12 @@ result::Status Composition::start() {
     for (std::size_t index = 0; index < slots_.size(); ++index) {
         Slot& slot = slots_[index];
         slot.state = ParticipantState::Starting;
-        if (auto started = slot.object->start(*slot.context); !started.has_value()) {
+        if (auto started =
+                [&] {
+                    const base::RfStart kTimed{"start " + std::string{slot.planned->identity}};
+                    return slot.object->start(*slot.context);
+                }();
+            !started.has_value()) {
             unwind(index + 1);
             return started;
         }

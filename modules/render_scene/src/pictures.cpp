@@ -1,5 +1,6 @@
 #include "pictures.h"
 
+#include "rawframe/base/rf_start.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/graph/graph.h"
@@ -32,6 +33,7 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
                                    std::uint64_t budgetBytes,
                                    std::vector<SceneMaterial>& materials,
                                    std::vector<ScenePostProcessMaterial>& postProcesses) {
+    const base::RfStart kTimed26660{"scene: pictures"};
     std::set<std::uint64_t> sampled;
     std::vector<std::pair<std::uint64_t, SceneTexture*>> named;
     for (SceneMaterial& each : materials) {
