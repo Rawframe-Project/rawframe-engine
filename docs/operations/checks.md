@@ -66,7 +66,7 @@ Each tree's compiler cache is saved by the runs on `main`, a native tree's befor
 
 `pr-title.yml` checks that the title is a conventional commit with a scope from `AGENTS.md`. `codeql.yml` runs CodeQL on every pull request and on `main`, reading the sources without a build on a hosted runner. `scorecard.yml` grades the repository's security practices weekly. Dependabot proposes updates of the pinned actions once a week.
 
-`extended.yml` is the extended nightly run, which is not a required check: macOS, Linux on arm64, Android in its emulator, Windows with Direct3D 12 (with the sample games exported, played and read through UI Automation, and Studio packaged), and every fuzz target for five minutes. `ios.yml` builds for the iOS simulator and plays there, on request only. A red night opens an issue, `The nightly run is red`, which names the jobs and is kept to the last night's; a green night closes it.
+`extended.yml` is the extended nightly run, which is not a required check: macOS, Linux on arm64, Android in its emulator, Windows with Direct3D 12 (with the sample games exported, played and read through UI Automation, and Studio packaged), and every fuzz target for five minutes. `ios.yml` builds for the iOS simulator and plays there, on request only. `windows-programs.yml` builds a branch's Windows programs for `tools/remote_build.sh`, on request only ([Windows](platforms.md#windows)). A red night opens an issue, `The nightly run is red`, which names the jobs and is kept to the last night's; a green night closes it.
 
 ## Tests
 
