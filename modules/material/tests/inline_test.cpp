@@ -75,7 +75,7 @@ RAWFRAME_TEST(AnInlineNodeIsWrittenAsItsFunctionAndCalledOnce) {
     RAWFRAME_EXPECT(
         kSource.contains("        float v0_rough;\n        float3 v0_shade;\n"
                          "        rawframeInline2f000000000000b2(4, point.position, v0_rough, v0_shade);\n"));
-    RAWFRAME_EXPECT(kSource.contains("made.roughness = v0_rough;") && kSource.contains("(v0_shade)"));
+    RAWFRAME_EXPECT(kSource.contains("made.roughness = saturate(v0_rough);") && kSource.contains("(v0_shade)"));
     std::size_t calls = 0;
     for (std::size_t at = kSource.find("rawframeInline2f000000000000b2("); at != std::string::npos;
          at = kSource.find("rawframeInline2f000000000000b2(", at + 1)) {

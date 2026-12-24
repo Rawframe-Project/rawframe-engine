@@ -191,6 +191,23 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
         }
         RAWFRAME_EXPECT(mirrored.has_value() && red(at(*mirrored, kSide / 2, foot + 4)) &&
                         !red(at(*mirrored, 2, kSide - 3)));
+        // Casting nothing, which marks its roughness for the contact shadows,
+        // it mirrors as before, along the block's edge too.
+        SceneFrame marked = once;
+        marked.contactShadows = {.enabled = true, .length = 0.001F};
+        marked.draws[0].castsNothing = true;
+        std::optional<std::vector<std::byte>> same;
+        for (int index = 0; index < 8; ++index) {
+            same = drawn(**framer, **made, marked, kMeshes);
+        }
+        int changed = 0;
+        for (std::uint32_t y = 0; same.has_value() && mirrored.has_value() && y < kSide; ++y) {
+            for (std::uint32_t x = 0; x < kSide; ++x) {
+                changed += std::abs(at(*same, x, y)[1] - at(*mirrored, x, y)[1]) > 3 ? 1 : 0;
+            }
+        }
+        std::printf("%u samples: %d pixels of the mirror's picture changed by the mark\n", kSamples, changed);
+        RAWFRAME_EXPECT(same.has_value() && changed == 0);
     }
     RAWFRAME_EXPECT((*made)->statistics().framesMirrored > 8 && (*made)->statistics().framesMultisampled > 0);
     // Moved off the mirror's plane by its material, as waves are, the floor

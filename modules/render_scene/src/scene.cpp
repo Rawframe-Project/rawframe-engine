@@ -363,7 +363,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
             return at;
         };
-        SceneDraw draw{.mesh = kModel.mesh, .entity = instance->entity};
+        SceneDraw draw{
+            .mesh = kModel.mesh, .castsNothing = instance->casts == Casts::Nothing, .entity = instance->entity};
         for (std::size_t column = 0; column < 3; ++column) {
             for (std::size_t row = 0; row < 3; ++row) {
                 draw.model[(column * 4) + row] = kTurn[column][row] * kScale[column];
