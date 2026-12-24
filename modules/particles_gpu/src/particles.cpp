@@ -124,7 +124,7 @@ EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
         .lit = {emitter.lit ? 1.0F : 0.0F,
                 kWear.wear.after,
                 static_cast<float>(emitter.channel),
-                emitter.surface ? 1.0F : 0.0F},
+                emitter.surface ? 1.0F + emitter.subsurfaceWeight : 0.0F},
         .wear = {kWear.wear.from,
                  kWear.wear.to - kWear.wear.from,
                  1 / kWear.across,

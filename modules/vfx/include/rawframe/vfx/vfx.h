@@ -296,6 +296,9 @@ struct Emitter {
     float streak = 0;
     /// What the air eats of its particles as they age.
     std::optional<Wear> wear;
+    /// The share of the light on a leaf's one side that comes out of its
+    /// other; for a surface alone.
+    float subsurfaceWeight = 0;
 
     friend bool operator==(const Emitter&, const Emitter&) = default;
 };
