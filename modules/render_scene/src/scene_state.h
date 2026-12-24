@@ -215,6 +215,8 @@ struct Scene::State {
     std::optional<world::EntityHandle> mirrorBefore;
     /// Whether the sun's shadows were drawn for it alone in that frame.
     bool shadowedAlone = false;
+    /// Where the frame's mirror is seen from, if it reads the view's cascades.
+    std::optional<SceneCamera> shadowedAlike;
 
     /// The frame's mirror, chosen and queued: of the flat surfaces in view
     /// that have one, that which fills most of the picture (mirror.cpp).
@@ -264,11 +266,12 @@ struct Scene::State {
     /// view needs next, it stands about the eye in numbers.
     void namePlants();
 
-    /// Each cascade's casters: the models whose bounding spheres
-    /// reach its box, which runs from the shadows' distance toward the sun
-    /// to past its slice, in draw order, one after another; a model in two
-    /// cascades is in both. Past the models' limit, the rest are left out.
-    void castIntoCascades();
+    /// Each cascade's casters: the models that reach its box, which runs from
+    /// the shadows' distance toward the sun to past its slice, and whose shadow
+    /// may fall where `camera`, whose view this is, or a mirror that reads the
+    /// same cascades sees it; in draw order, one after another, a model in two
+    /// cascades in both. Past the models' limit, the rest are left out.
+    void castIntoCascades(const SceneCamera& camera);
 
     /// The temporal inputs: the jitter, and the frame before's view
     /// taking this frame's places, unless this is the first or the eye cut.

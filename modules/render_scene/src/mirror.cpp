@@ -269,6 +269,7 @@ bool Scene::State::seenThrough(const ModelInstance& instance, const Bounded& mes
 
 void Scene::State::reflect(const SceneCamera& camera) {
     frame.mirror.reset();
+    shadowedAlike.reset();
     frame.mirrorsLeftOut = 0;
     frame.mirrorsBent = 0;
     if (mirrors.empty()) {
@@ -381,6 +382,10 @@ void Scene::State::reflect(const SceneCamera& camera) {
                           .withoutLayer = chosen->mirror.withoutLayer};
     kLend();
     static_cast<void>(shown.queue(shownFrom));
+    shown.castIntoCascades(shownFrom);
+    if (!shadowedAlone) {
+        shadowedAlike = shownFrom;
+    }
     kLend();
     // The sky as it is seen, whatever share of it lights the World, but for
     // the sun's disc and glow, whose reflection is the surface's own

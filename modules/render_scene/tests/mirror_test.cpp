@@ -292,7 +292,15 @@ RAWFRAME_TEST(AnUprightMirrorHasTheSunsShadowsOfWhatIsBehindTheEye) {
     // A lake shows what lies ahead, however steep one looks into it: the
     // view's own shadows hold that.
     RAWFRAME_EXPECT(rig.world.destroy(kGlass).has_value());
-    static_cast<void>(rig.lay({.y = -2}, 40));
+    const world::EntityHandle kLake = rig.lay({.y = -2}, 40);
     const SceneFrame& kSteep = rig.frame({.pitch = -1.4F, .fovY = 1, .near = 0.1F, .aspect = 1.5F});
     RAWFRAME_EXPECT(kSteep.mirror.has_value() && kSteep.shadows.count > 0 && kSteep.mirror->frame->shadows.count == 0);
+    // So a rock high above, by a sun on the horizon, casts for the lake alone.
+    const world::EntityHandle kAbove = rig.spawn({.mesh = kRock}, physics3d::Pose3D{.x = 5, .y = 10, .z = -2});
+    Sun level{.directionX = 1, .illuminance = 1000};
+    RAWFRAME_EXPECT(rig.world.insertErased(kSun, *rig.schema->find(kSunId), &level).has_value());
+    const SceneCamera kDown{.pitch = -1.4F, .fovY = 1, .near = 0.1F, .aspect = 1.5F};
+    RAWFRAME_EXPECT(kCasts(rig.frame(kDown), kAbove));
+    RAWFRAME_EXPECT(rig.world.destroy(kLake).has_value());
+    RAWFRAME_EXPECT(!kCasts(rig.frame(kDown), kAbove));
 }
