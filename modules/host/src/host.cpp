@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <vector>
@@ -492,7 +494,20 @@ struct Host::State {
                 drainLog();
             }
         }
+        const auto kAdding = std::chrono::steady_clock::now();
         phaseTimes.add(*composition, clock.now() - kFrame.now, presented - kFrame.now);
+        if (const char* into = std::getenv("RF_TURNS"); into != nullptr) {
+            static std::FILE* const kInto = std::fopen(into, "w");
+            const auto kNow = std::chrono::steady_clock::now();
+            static const execution::MonotonicInstant kFirst = kFrame.now;
+            std::fprintf(kInto,
+                         "%d %.2f %.2f %.5f\n",
+                         static_cast<int>(iteration),
+                         static_cast<double>((kFrame.now - kFirst).nanoseconds) / 1e6,
+                         static_cast<double>((clock.now() - kFrame.now).nanoseconds) / 1e6,
+                         std::chrono::duration<double, std::milli>(kNow - kAdding).count());
+            std::fflush(kInto);
+        }
 #if !RAWFRAME_THREADS
         // Without workers the Host runs what was queued, between iterations
         // as a worker would have beside them.

@@ -16,6 +16,7 @@
 #include "meshes.h"
 #include "metering.h"
 #include "mirror.h"
+#include "missing_effects.h"
 #include "models.h"
 #include "motion.h"
 #include "occlusion.h"
@@ -495,10 +496,10 @@ struct SceneRenderer::State {
         pipelines->frameWants(effect);
         const bool kMade = pipelines->has(effect);
         unfinished = unfinished || (!kMade && !pipelines->refuses(effect));
+        noteMissing(kMade, statistics.framesWaiting, statistics.frames, static_cast<int>(effect));
         return kMade;
     }
 
-    /// The same for one that the frame's own settings ask for.
     bool made(Effect effect) {
         return made(asksFor(*frame, effect), effect);
     }
