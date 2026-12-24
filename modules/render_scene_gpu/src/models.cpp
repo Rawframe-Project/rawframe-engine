@@ -1,3 +1,4 @@
+#include "rawframe/render/rf_steps.h"
 #include "models.h"
 
 #include "tables.h"
@@ -310,6 +311,7 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
     // the one before.
     std::optional<BufferFrom> placed;
     BoundMesh boundMesh;
+    bool rfTable = true;
     // The table set again where a run samples another texture than the one
     // before, white for none and for one not held this frame, or
     // where another pipeline is set.
@@ -330,12 +332,14 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
             }
             set = wanted;
             bound.reset();
+            rfTable = true;
         }
         // The mesh's color and values, or that it has none.
         if (with.held->bindPaint(*run.mesh, table[kPaintSlot])) {
             bound.reset();
         }
         if (bound != run.texture) {
+            rfTable = rfTable || !(shaded.has_value() && shaded->shade == Shade::Depth);
             bindTexture(*with.textures, *with.pipelines, table[10], table[11], run.texture.base);
             bindTexture(*with.textures, *with.pipelines, table[12], table[13], run.texture.packed);
             bindTexture(*with.textures, *with.pipelines, table[14], table[15], run.texture.emission);
@@ -353,8 +357,16 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
             }
             bound = run.texture;
         }
+        const bool kNewTable = rfTable;
+        rfTable = false;
+        const BoundMesh kBefore = boundMesh;
         RAWFRAME_TRY(with.held->bindMoving(
             pass, *run.mesh, posedOf(with.skinning, run), posedBeforeOf(with.skinning, run), boundMesh));
+        {
+            const auto kIs = [](mrhiResourceId one, mrhiResourceId other) { return one.index1 == other.index1 && one.generation == other.generation; };
+            const bool kSame = !kNewTable && kBefore.vertices.has_value() && kIs(kBefore.vertices->buffer, boundMesh.vertices->buffer) && kBefore.vertices->positions == boundMesh.vertices->positions && kIs(*kBefore.indices, *boundMesh.indices);
+            render::rfSteps.draw(shaded.has_value() && shaded->shade == Shade::Depth ? 1 : 0, kSame, boundMesh.firstVertex != 0 || run.mesh->firstVertex() == 0);
+        }
         RAWFRAME_TRY(drawRun(native_, pass, run, boundMesh, with.instances, placed));
     }
     return {};

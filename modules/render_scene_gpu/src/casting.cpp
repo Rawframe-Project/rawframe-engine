@@ -1,3 +1,4 @@
+#include "rawframe/render/rf_steps.h"
 #include "casting.h"
 
 #include "tables.h"
@@ -17,11 +18,20 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
     }
     std::optional<BufferFrom> placed;
     BoundMesh boundMesh;
-    const auto kDraw = [&with, &placed, &boundMesh, native, pass](const Run& run) -> result::Status {
+    bool rfTable = true;
+    int rfKind = 2;
+    const auto kDraw = [&with, &placed, &boundMesh, &rfTable, &rfKind, native, pass](const Run& run) -> result::Status {
+        const BoundMesh kBefore = boundMesh;
         RAWFRAME_TRY(with.held->bind(pass, *run.mesh, posedOf(with.skinning, run), boundMesh));
+        const auto kIs = [](mrhiResourceId one, mrhiResourceId other) { return one.index1 == other.index1 && one.generation == other.generation; };
+        const bool kSame = !rfTable && kBefore.vertices.has_value() && kIs(kBefore.vertices->buffer, boundMesh.vertices->buffer) && kBefore.vertices->positions == boundMesh.vertices->positions && kIs(*kBefore.indices, *boundMesh.indices);
+        render::rfSteps.draw(rfKind, kSame, boundMesh.firstVertex != 0 || run.mesh->firstVertex() == 0);
+        rfTable = false;
         return drawRun(native, pass, run, boundMesh, with.instances, placed);
     };
     for (const Square& kSquare : squares) {
+        rfTable = true;
+        rfKind = 2;
         if (kSquare.casters->empty()) {
             continue;
         }
@@ -77,9 +87,11 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                         return failed("a material's program could not be set", outcome);
                     }
                     set = wanted;
+                    rfTable = true;
                     bound = nullptr;
                 }
                 if (kOwned && (bound == nullptr || *bound != run.texture)) {
+                    rfTable = true;
                     if (const mrhiResult kOutcome =
                             bindOwnTable(native, pass, *with.textures, pipelines, *run.program, run.texture);
                         kOutcome != mrhi_success) {
@@ -93,6 +105,8 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
         if (kSquare.casters->masked.empty()) {
             continue;
         }
+        rfTable = true;
+        rfKind = 3;
         mrhiGraphicsPipelineId set = pipelines.cutCasting.pipeline;
         if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native, pass, set); kOutcome != mrhi_success) {
             return failed("the masked casters could not be set up", kOutcome);
@@ -115,11 +129,13 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                 }
                 set = wanted;
                 bound.reset();
+                rfTable = true;
             }
             if (with.held->bindPaint(*run.mesh, paint)) {
                 bound.reset();
             }
             if (bound != run.texture) {
+                rfTable = true;
                 bindTexture(*with.textures, pipelines, binding[2], binding[3], run.texture.base);
                 bindTexture(*with.textures, pipelines, binding[4], binding[5], run.texture.packed);
                 bindTexture(*with.textures, pipelines, binding[6], binding[7], run.texture.emission);

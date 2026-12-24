@@ -1,3 +1,4 @@
+#include "rawframe/render/rf_steps.h"
 #include "rawframe/render/textures.h"
 
 #include "rawframe/render/errors.h"
@@ -14,6 +15,16 @@
 #include <utility>
 
 namespace rawframe::render {
+
+namespace {
+mrhiResult rfTexture(mrhiDevice* device, const mrhiTextureDef* def, mrhiTextureId* out) {
+    const auto kBegan = std::chrono::steady_clock::now();
+    const mrhiResult kMade = mrhiCreateTexture(device, def, out);
+    render::rfSteps.textures += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - kBegan).count();
+    ++render::rfSteps.texturesMade;
+    return kMade;
+}
+} // namespace
 
 namespace {
 
@@ -267,7 +278,7 @@ struct DeviceTextures::Store {
         }
         def.usage = mrhi_textureSampled | mrhi_textureCopyDestination;
         mrhiTextureId texture{};
-        if (mrhiCreateTexture(native, &def, &texture) != mrhi_success) {
+        if (rfTexture(native, &def, &texture) != mrhi_success) {
             return std::nullopt;
         }
         bytes += bytesOf(*image);
