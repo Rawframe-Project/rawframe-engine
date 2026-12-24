@@ -211,7 +211,7 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
     const auto [kAtOnce, kOne] = kDrawn(render::kFrameUploadBytes / 4 * 3);
     // Some thousand bytes past what the frame itself writes: its clusters
     // most of all, and eighteen thousand of its blocks.
-    const auto [kInParts, kMany] = kDrawn((frame.clusters.ranges.size() * sizeof(std::uint32_t)) + 24000);
+    const auto [kInParts, kMany] = kDrawn((frame.clusters.ranges.size() * sizeof(std::uint32_t)) + 25000);
     std::printf("whole in %d frame, in parts in %d\n", kOne, kMany);
     RAWFRAME_EXPECT(!kAtOnce.empty() && kOne == 1 && kMany > 10);
     RAWFRAME_EXPECT(kInParts == kAtOnce);
@@ -220,7 +220,7 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
     frame.draws[0].mesh = kLeveled;
     frame.draws[0].firstIndex = static_cast<std::uint32_t>(leveled->indices.size());
     frame.draws[0].indexCount = static_cast<std::uint32_t>(leveled->levels[0].indices.size());
-    RAWFRAME_EXPECT(kDrawn((frame.clusters.ranges.size() * sizeof(std::uint32_t)) + 24000).first == kAtOnce);
+    RAWFRAME_EXPECT(kDrawn((frame.clusters.ranges.size() * sizeof(std::uint32_t)) + 25000).first == kAtOnce);
 }
 
 RAWFRAME_TEST(AFrameHasNotSettledWhereSomethingItDrawsArrives) {

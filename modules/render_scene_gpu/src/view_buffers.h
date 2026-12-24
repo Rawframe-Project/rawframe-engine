@@ -31,7 +31,7 @@ struct ViewBuffers {
     std::vector<render_scene::MaterialBlob> materials;
     /// The air the wind's sources move, behind the materials in their buffer.
     std::vector<render_scene::AirRow> moved;
-    mrhiResourceId instances{};
+    Shared shared{};
     mrhiResourceId blockResource{};
     mrhiResourceId skyResource{};
     mrhiResourceId lightsResource{};

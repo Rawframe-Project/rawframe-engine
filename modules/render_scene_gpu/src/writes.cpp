@@ -52,7 +52,9 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
     for (const render_scene::ShadowSlot& kSlot : frame.lightShadows.slots) {
         instances += kSlot.casterCount;
     }
-    std::uint64_t bytes = written(instances, kInstanceBytes);
+    // And the arguments of a draw for each at the most.
+    std::uint64_t bytes =
+        written(instances, kInstanceBytes) + written(instances, kArgumentWords * sizeof(std::uint32_t));
     // The view's own blocks and tables.
     bytes += written(1, sizeof(FrameBlock)) + written(1, sizeof(SkyBlock));
     bytes += written(frame.lights3d.size(), sizeof(LightBlock));

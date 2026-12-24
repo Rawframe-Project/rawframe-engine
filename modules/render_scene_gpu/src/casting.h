@@ -34,7 +34,7 @@ struct Casting {
     const DeviceMeshes* held = nullptr;
     const DeviceSkinning* skinning = nullptr;
     const render::DeviceTextures* textures = nullptr;
-    mrhiResourceId instances{};
+    Shared shared{};
     mrhiResourceId materials{};
     std::uint64_t materialsBytes = 0;
 };

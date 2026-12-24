@@ -110,6 +110,32 @@ std::uint64_t append(Placing& placing,
     return leftOut;
 }
 
+/// Notes the arguments of every run's draw, in the order they are drawn.
+void argue(Placed& placed) {
+    const auto kNote = [&placed](Runs& runs) {
+        for (Run& run : runs) {
+            run.record = static_cast<std::uint32_t>(placed.arguments.size() / kArgumentWords);
+            placed.arguments.insert(placed.arguments.end(),
+                                    {run.indexCount,
+                                     run.count,
+                                     run.mesh->firstIndex() + run.firstIndex,
+                                     run.mesh->firstVertex(),
+                                     run.first});
+        }
+    };
+    for (Runs* runs : {&placed.runs, &placed.maskedRuns, &placed.translucentRuns, &placed.waterRuns}) {
+        kNote(*runs);
+    }
+    for (Casters& casters : placed.cascadeRuns) {
+        kNote(casters.solid);
+        kNote(casters.masked);
+    }
+    for (Casters& casters : placed.slotRuns) {
+        kNote(casters.solid);
+        kNote(casters.masked);
+    }
+}
+
 /// The placements of a shadow's casters, and their runs.
 void appendCasters(Placing& placing, std::span<const render_scene::SceneDraw> draws, Casters& casters) {
     static_cast<void>(append(placing, draws, Part::Solid, casters.solid, true));
@@ -118,13 +144,39 @@ void appendCasters(Placing& placing, std::span<const render_scene::SceneDraw> dr
 
 } // namespace
 
-result::Status drawRun(mrhiDevice* native,
-                       mrhiPassId pass,
-                       const Run& run,
-                       const BoundMesh& bound,
-                       mrhiResourceId shared,
-                       std::optional<BufferFrom>& placed) {
-    const BufferFrom kFrom = run.instances.value_or(BufferFrom{.buffer = shared});
+std::size_t togetherIn(std::span<const Run> runs, const Shared& shared, bool textured) noexcept {
+    const Run& kFirst = runs.front();
+    if (shared.arguments.index1 == 0 || kFirst.arguments.has_value() || kFirst.joints != 0) {
+        return 1;
+    }
+    const auto kPlace = [](const Run& run, Kept kept) {
+        return run.mesh->places[static_cast<std::size_t>(kept)].block;
+    };
+    std::size_t together = 1;
+    for (; together < runs.size() && together < MRHI_MAX_INDIRECT_DRAWS; ++together) {
+        const Run& kNext = runs[together];
+        // One with color or values is bound where it lies.
+        const bool kBoundAlike =
+            kNext.mesh == kFirst.mesh || (!kFirst.mesh->has(Stream::Paint) && !kNext.mesh->has(Stream::Paint) &&
+                                          kPlace(kNext, Kept::Vertices) == kPlace(kFirst, Kept::Vertices) &&
+                                          kPlace(kNext, Kept::Indices) == kPlace(kFirst, Kept::Indices));
+        if (!kBoundAlike || kNext.record != kFirst.record + together || kNext.arguments.has_value() ||
+            kNext.joints != 0 || kNext.program != kFirst.program || (textured && kNext.texture != kFirst.texture)) {
+            break;
+        }
+    }
+    return together;
+}
+
+result::Status drawRuns(mrhiDevice* native,
+                        mrhiPassId pass,
+                        std::span<const Run> runs,
+                        std::size_t together,
+                        const BoundMesh& bound,
+                        const Shared& shared,
+                        std::optional<BufferFrom>& placed) {
+    const Run& run = runs.front();
+    const BufferFrom kFrom = run.instances.value_or(BufferFrom{.buffer = shared.instances});
     if (!placed.has_value() || placed->offset != kFrom.offset || placed->buffer.index1 != kFrom.buffer.index1 ||
         placed->buffer.generation != kFrom.buffer.generation) {
         if (const mrhiResult kOutcome =
@@ -137,13 +189,20 @@ result::Status drawRun(mrhiDevice* native,
     if (const mrhiResult kOutcome =
             run.arguments.has_value()
                 ? mrhiPass_DrawIndexedIndirect(native, pass, run.arguments->buffer, run.arguments->offset)
-                : mrhiPass_DrawIndexed(native,
-                                       pass,
-                                       run.indexCount,
-                                       run.count,
-                                       run.mesh->firstIndex() + run.firstIndex,
-                                       static_cast<std::int32_t>(bound.firstVertex),
-                                       run.first);
+            : together > 1 ? mrhiPass_DrawIndexedIndirectCount(native,
+                                                               pass,
+                                                               shared.arguments,
+                                                               std::uint64_t{run.record} * kArgumentWords * 4,
+                                                               {},
+                                                               0,
+                                                               static_cast<std::uint32_t>(together))
+                           : mrhiPass_DrawIndexed(native,
+                                                  pass,
+                                                  run.indexCount,
+                                                  run.count,
+                                                  run.mesh->firstIndex() + run.firstIndex,
+                                                  static_cast<std::int32_t>(bound.firstVertex),
+                                                  run.first);
         kOutcome != mrhi_success) {
         return failed("a model could not be drawn", kOutcome);
     }
@@ -181,6 +240,7 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
     for (const render_scene::ShadowSlot& slot : scene.lightShadows.slots) {
         appendCasters(placing, kCasters.subspan(slot.firstCaster, slot.casterCount), placed.slotRuns.emplace_back());
     }
+    argue(placed);
     return placed;
 }
 

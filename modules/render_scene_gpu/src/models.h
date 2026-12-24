@@ -32,7 +32,7 @@ struct Drawing {
     /// The posed models' vertices, which their runs read.
     const DeviceSkinning* skinning = nullptr;
     const render::DeviceTextures* textures = nullptr;
-    mrhiResourceId instances{};
+    Shared shared{};
     const Placed* placed = nullptr;
     std::array<mrhiBinding, kTableSlots> table{};
 };

@@ -16,6 +16,7 @@
 #include <maul-rhi/frame.h>
 #include <maul-rhi/resources.h>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace rawframe::render_scene_gpu {
@@ -44,6 +45,8 @@ struct Run {
     std::uint32_t joints = 0;
     /// Its first joint matrix the frame before.
     std::uint32_t previousPalette = 0;
+    /// Its place among the frame's arguments (`Placed::arguments`).
+    std::uint32_t record = 0;
     /// Where its instances are, the first at the offset, if not among the
     /// frame's placements; and the arguments of its draw where the device
     /// counts them, `first` and `count` nought.
@@ -52,15 +55,34 @@ struct Run {
 };
 using Runs = std::vector<Run>;
 
-/// Draws `run`, its mesh bound before as `bound` says: from its own instances,
-/// or from the frame's placements, `shared`; bound again where `placed`, those
-/// bound last in the pass, are others.
-result::Status drawRun(mrhiDevice* native,
-                       mrhiPassId pass,
-                       const Run& run,
-                       const BoundMesh& bound,
-                       mrhiResourceId shared,
-                       std::optional<BufferFrom>& placed);
+/// The words of an indexed draw's arguments: its indices, instances, first
+/// index, the vertex added to each, and its first instance.
+inline constexpr std::size_t kArgumentWords = 5;
+
+/// What the runs of a frame are drawn from: its placements, and the arguments
+/// of the draws made of them, none where the device takes no first instance from
+/// such.
+struct Shared {
+    mrhiResourceId instances{};
+    mrhiResourceId arguments{};
+};
+
+/// How many of `runs`, from the first on, one call draws: as many as read the
+/// same buffers with one program, and the same textures where they are
+/// `textured`, if `shared` has arguments.
+[[nodiscard]] std::size_t togetherIn(std::span<const Run> runs, const Shared& shared, bool textured) noexcept;
+
+/// Draws the first `together` of `runs`, as `togetherIn` counts them, the first
+/// one's mesh bound before as `bound` says: from its own instances, or from
+/// `shared`; bound again where `placed`, those bound last in the pass, are
+/// others.
+result::Status drawRuns(mrhiDevice* native,
+                        mrhiPassId pass,
+                        std::span<const Run> runs,
+                        std::size_t together,
+                        const BoundMesh& bound,
+                        const Shared& shared,
+                        std::optional<BufferFrom>& placed);
 
 /// A shadow square's casters: the solid by mesh, the masked by mesh and
 /// texture, cut.
@@ -82,6 +104,9 @@ struct MirroredPlants {
 
 struct Placed {
     std::vector<float> instances;
+    /// The words of an indexed draw's arguments for each run, one run after
+    /// another as they are drawn.
+    std::vector<std::uint32_t> arguments;
     /// The opaque draws', the translucent draws', then each of the
     /// sun's cascades' casters', then each square of the punctual
     /// shadows' atlas's.

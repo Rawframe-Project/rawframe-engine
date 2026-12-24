@@ -536,6 +536,7 @@ struct Device::State {
         def.features.textureCompressionEtc2 = features.textureCompressionEtc2;
         def.features.sharedTextures = features.sharedTextures;
         def.features.timestampQuery = features.timestampQuery;
+        def.features.indirectFirstInstance = features.indirectFirstInstance;
         def.budgets.frameUploadBytes =
             std::clamp(settings.frameTransferBytes, kFrameUploadBytes, kMostFrameTransferBytes);
         def.budgets.readbackBytes = std::clamp(settings.frameTransferBytes, kReadbackBytes, kMostFrameTransferBytes);

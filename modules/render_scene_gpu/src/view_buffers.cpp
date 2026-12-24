@@ -48,8 +48,17 @@ void ViewBuffers::take(const render_scene::SceneFrame& frame,
 }
 
 result::Status ViewBuffers::declare(mrhiDevice* native, std::vector<mrhiAccess>& writes) {
-    instances = {};
-    for (const auto& [kBytes, kMade] : {std::pair{placed.instances.size() * sizeof(float), &instances},
+    shared = {};
+    // Drawn together only where such a draw may have a first instance.
+    mrhiFeatures features{};
+    if (const mrhiResult kRead = mrhiDevice_GetFeatures(native, &features); kRead != mrhi_success) {
+        return failed("a device could not be asked what it draws", kRead);
+    }
+    if (!features.indirectFirstInstance) {
+        placed.arguments.clear();
+    }
+    for (const auto& [kBytes, kMade] : {std::pair{placed.instances.size() * sizeof(float), &shared.instances},
+                                        std::pair{placed.arguments.size() * sizeof(std::uint32_t), &shared.arguments},
                                         std::pair{sizeof(FrameBlock), &blockResource},
                                         std::pair{sizeof(SkyBlock), &skyResource},
                                         std::pair{lights.size() * sizeof(LightBlock), &lightsResource},
@@ -71,8 +80,12 @@ result::Status ViewBuffers::declare(mrhiDevice* native, std::vector<mrhiAccess>&
 
 result::Status ViewBuffers::write(mrhiDevice* native, mrhiPassId upload) const {
     for (const auto& [kInto, kFrom, kBytes] :
-         {std::tuple{
-              instances, static_cast<const void*>(placed.instances.data()), placed.instances.size() * sizeof(float)},
+         {std::tuple{shared.instances,
+                     static_cast<const void*>(placed.instances.data()),
+                     placed.instances.size() * sizeof(float)},
+          std::tuple{shared.arguments,
+                     static_cast<const void*>(placed.arguments.data()),
+                     placed.arguments.size() * sizeof(std::uint32_t)},
           std::tuple{blockResource, static_cast<const void*>(&block), sizeof(FrameBlock)},
           std::tuple{skyResource, static_cast<const void*>(&sky), sizeof(SkyBlock)},
           std::tuple{lightsResource, static_cast<const void*>(lights.data()), lights.size() * sizeof(LightBlock)},
@@ -104,8 +117,11 @@ result::Status ViewBuffers::write(mrhiDevice* native, mrhiPassId upload) const {
 }
 
 void ViewBuffers::drawnBy(std::vector<mrhiAccess>& reads) const {
-    if (instances.index1 != 0) {
-        reads.push_back(wholeOf(instances, mrhi_accessVertex));
+    if (shared.instances.index1 != 0) {
+        reads.push_back(wholeOf(shared.instances, mrhi_accessVertex));
+    }
+    if (shared.arguments.index1 != 0) {
+        reads.push_back(wholeOf(shared.arguments, mrhi_accessIndirect));
     }
     reads.push_back(wholeOf(materialsResource, mrhi_accessStorageRead));
 }

@@ -1228,7 +1228,7 @@ RAWFRAME_TEST(ACutFindsThereWhatTheWorldsModelsDraw) {
         auto made = render_scene_gpu::SceneRenderer::create(
             *kDevice,
             {.maximumMeshes = 1,
-             .uploadBytesPerFrame = (before.clusters.ranges.size() * sizeof(std::uint32_t)) + 24000,
+             .uploadBytesPerFrame = (before.clusters.ranges.size() * sizeof(std::uint32_t)) + 25000,
              .uploadBytesAhead = ahead,
              .meshesAhead = 1});
         RAWFRAME_EXPECT(made.has_value());

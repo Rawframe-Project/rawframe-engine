@@ -451,7 +451,7 @@ struct SceneRenderer::State {
                        .held = &*held,
                        .skinning = &*skinning,
                        .textures = textures.get(),
-                       .instances = now.instances,
+                       .shared = now.shared,
                        .materials = now.materialsResource,
                        .materialsBytes = now.materialsBytes()};
     }
@@ -1107,7 +1107,7 @@ struct SceneRenderer::State {
                                .held = &*held,
                                .skinning = &*skinning,
                                .textures = textures.get(),
-                               .instances = now.instances,
+                               .shared = now.shared,
                                .placed = &now.placed,
                                .table = table};
         // The mirror first, with white wherever only the view has something.

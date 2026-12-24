@@ -314,7 +314,12 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
     // before, white for none and for one not held this frame, or
     // where another pipeline is set.
     std::optional<render_scene::SceneTextures> bound;
-    for (const Run& run : runs) {
+    std::size_t together = 0;
+    for (std::span<const Run> left{runs}; !left.empty(); left = left.subspan(together)) {
+        const Run& run = left.front();
+        // The engine's own depth reads no texture of a solid model.
+        together = togetherIn(
+            left, with.shared, run.program != nullptr || !shaded.has_value() || shaded->shade != Shade::Depth);
         mrhiGraphicsPipelineId wanted = kEngine;
         if (const Asked* kOwn = shaded.has_value() && run.program != nullptr
                                     ? with.pipelines->programPipeline(
@@ -355,7 +360,7 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
         }
         RAWFRAME_TRY(with.held->bindMoving(
             pass, *run.mesh, posedOf(with.skinning, run), posedBeforeOf(with.skinning, run), boundMesh));
-        RAWFRAME_TRY(drawRun(native_, pass, run, boundMesh, with.instances, placed));
+        RAWFRAME_TRY(render_scene_gpu::drawRuns(native_, pass, left, together, boundMesh, with.shared, placed));
     }
     return {};
 }

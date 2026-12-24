@@ -17,9 +17,11 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
     }
     std::optional<BufferFrom> placed;
     BoundMesh boundMesh;
-    const auto kDraw = [&with, &placed, &boundMesh, native, pass](const Run& run) -> result::Status {
+    const auto kDraw = [&with, &placed, &boundMesh, native, pass](std::span<const Run> runs,
+                                                                  std::size_t together) -> result::Status {
+        const Run& run = runs.front();
         RAWFRAME_TRY(with.held->bind(pass, *run.mesh, posedOf(with.skinning, run), boundMesh));
-        return drawRun(native, pass, run, boundMesh, with.instances, placed);
+        return drawRuns(native, pass, runs, together, boundMesh, with.shared, placed);
     };
     for (const Square& kSquare : squares) {
         if (kSquare.casters->empty()) {
@@ -57,7 +59,10 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
             // stays, since only the material's own holds what a vertex
             // reads.
             const render_scene::SceneTextures* bound = nullptr;
-            for (const Run& run : kSquare.casters->solid) {
+            std::size_t together = 0;
+            for (std::span<const Run> left{kSquare.casters->solid}; !left.empty(); left = left.subspan(together)) {
+                const Run& run = left.front();
+                together = togetherIn(left, with.shared, true);
                 mrhiGraphicsPipelineId wanted = pipelines.casting.pipeline;
                 if (const Asked* kOwn = run.program != nullptr
                                             ? pipelines.programPipeline(run.program, Shade::Casting, false, false)
@@ -87,7 +92,7 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                     }
                     bound = &run.texture;
                 }
-                RAWFRAME_TRY(kDraw(run));
+                RAWFRAME_TRY(kDraw(left, together));
             }
         }
         if (kSquare.casters->masked.empty()) {
@@ -100,7 +105,10 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
         // A caster whose material has its own program is cut by it, once
         // its pipeline is made; the table set again after a switch.
         std::optional<render_scene::SceneTextures> bound;
-        for (const Run& run : kSquare.casters->masked) {
+        std::size_t together = 0;
+        for (std::span<const Run> left{kSquare.casters->masked}; !left.empty(); left = left.subspan(together)) {
+            const Run& run = left.front();
+            together = togetherIn(left, with.shared, true);
             mrhiGraphicsPipelineId wanted = pipelines.cutCasting.pipeline;
             if (const Asked* kOwn = run.program != nullptr
                                         ? pipelines.programPipeline(run.program, Shade::CutCasting, false, false)
@@ -138,7 +146,7 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                 }
                 bound = run.texture;
             }
-            RAWFRAME_TRY(kDraw(run));
+            RAWFRAME_TRY(kDraw(left, together));
         }
     }
     if (const mrhiResult kOutcome = mrhiPass_End(native, pass); kOutcome != mrhi_success) {

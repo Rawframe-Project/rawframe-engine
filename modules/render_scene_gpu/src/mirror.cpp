@@ -216,7 +216,7 @@ result::Status MirrorPass::record(const Drawing& view, std::array<mrhiBinding, 4
     RAWFRAME_TRY(skinning_.record(*view.pipelines, *view.held));
     Drawing own = view;
     own.skinning = &skinning_;
-    own.instances = buffers_.instances;
+    own.shared = buffers_.shared;
     own.placed = &buffers_.placed;
     buffers_.bind(own.table);
     sky[0] = bufferAt(0, buffers_.skyResource, sizeof(SkyBlock));
@@ -227,7 +227,7 @@ result::Status MirrorPass::record(const Drawing& view, std::array<mrhiBinding, 4
                                .held = view.held,
                                .skinning = &skinning_,
                                .textures = view.textures,
-                               .instances = buffers_.instances,
+                               .shared = buffers_.shared,
                                .materials = buffers_.materialsResource,
                                .materialsBytes = buffers_.materialsBytes()};
         RAWFRAME_TRY(shadows_.record(kCasting, buffers_.placed));
