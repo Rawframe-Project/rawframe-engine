@@ -275,6 +275,35 @@ RAWFRAME_TEST(PunctualShadowsShareOneAtlasByCover) {
     const SceneFrame& kBudget = budget.frame(kCamera);
     RAWFRAME_EXPECT(kBudget.lightShadows.slots.size() == 1 && kBudget.lightShadows.evicted == 1 &&
                     kBudget.lights3d[0].shadowSlots == 1 && kBudget.lights3d[1].shadowSlots == 0);
+    // A coach of eighteen lamps: all of them cast, the nearest in the largest
+    // squares.
+    Rig coach;
+    for (int lamp = 0; lamp < 18; ++lamp) {
+        kPlace(coach,
+               PointLight{.lumens = 800, .range = 3.5F, .color = 0xFFFFFFFF, .shadows = true},
+               kPointId,
+               {.x = 100, .y = 2, .z = -1.0 - lamp, .qw = 1});
+    }
+    const SceneFrame& kCoach = coach.frame(kCamera);
+    RAWFRAME_EXPECT(kCoach.lightShadows.slots.size() == std::size_t{18} * 6 && kCoach.lightShadows.evicted == 0 &&
+                    kCoach.lightShadows.slots[0].side == 512 && kCoach.lightShadows.slots[107].side == 128);
+    // A lamp whose cover falls a little under what earned its squares keeps
+    // them, and one that comes there has smaller ones.
+    const auto kSideAt = [&kPlace, &kCamera](std::initializer_list<double> eyes) {
+        Rig alone;
+        kPlace(alone,
+               PointLight{.lumens = 800, .range = 3.5F, .color = 0xFFFFFFFF, .shadows = true},
+               kPointId,
+               {.x = 100, .y = 2, .z = -6.5, .qw = 1});
+        std::uint32_t side = 0;
+        for (const double kZ : eyes) {
+            SceneCamera camera = kCamera;
+            camera.eye[2] = kZ;
+            side = alone.frame(camera).lightShadows.slots[0].side;
+        }
+        return side;
+    };
+    RAWFRAME_EXPECT(kSideAt({0}) == 512 && kSideAt({1}) == 256 && kSideAt({0, 1}) == 512 && kSideAt({0, 3}) == 256);
     auto none = *Scene::create(*rig.schema,
                                {.models = {kModelId},
                                 .points = {kPointId},
