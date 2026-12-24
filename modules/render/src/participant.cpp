@@ -302,10 +302,24 @@ private:
     /// The program's windows copied, and the handles of each new surface taken:
     /// what draws has no part in the program's own.
     void takeWindows() noexcept {
-        if (windows_ == nullptr || !settings_.has_value()) {
+        if (!settings_.has_value()) {
+            return;
+        }
+        // What opens the device may say in a box of the system's own why none
+        // could be had, which only the main thread shows.
+        if (windows_ == nullptr) {
+            context_->keepInRow(!opened_);
             return;
         }
         const std::span<const window::SurfaceState> kStates = windows_->states();
+        // A window's surface is made and changed on the thread its messages come
+        // to: some systems ask that thread before they answer.
+        const bool kChanged = !std::ranges::equal(states_, kStates, [](const auto& before, const auto& now) {
+            return before.window == now.window && before.generation == now.generation &&
+                   before.pixelSize.width == now.pixelSize.width && before.pixelSize.height == now.pixelSize.height &&
+                   before.occluded == now.occluded && before.display == now.display;
+        });
+        context_->keepInRow(kChanged || !opened_);
         states_.assign(kStates.begin(), kStates.end());
         for (const window::SurfaceState& state : states_) {
             if (auto bundle = windows_->take(state.window)) {

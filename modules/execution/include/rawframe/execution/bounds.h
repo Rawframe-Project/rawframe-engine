@@ -22,7 +22,8 @@ inline constexpr std::size_t kMaximumBlockingIoWorkers = 8;
 // for up to a second.
 inline constexpr std::size_t kDefaultBlockingIoWorkers = 4;
 
-// The foundation admits zero dedicated service loops; this caps later gates.
+// Threads of their own beside the executors (`Companion`). There is one, which
+// draws beside the Host's; this caps later ones.
 inline constexpr std::size_t kMaximumAdmittedDedicatedLoops = 4;
 
 // Capacities.

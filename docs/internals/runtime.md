@@ -70,4 +70,13 @@ A stop request (SIGINT, SIGTERM, or the console's control events on Windows) sta
 
 Each iteration runs the phases in order. A World that falls behind catches up at most `world.maximum_ticks_per_iteration` ticks an iteration; behind by `world.degraded_ms` it is degraded and closes admission, and behind by `world.debt_limit_ms`, or degraded for `world.overload_ms`, it is overloaded. A World paused, or held at a debugger's breakpoint, owes no ticks for the time it stood still.
 
+**A picture is made beside the World.** With `host.drawing_beside`, `present` runs on a thread of the Host's own (`execution::Companion`) while the Host goes on with the rest of this iteration and the next one's input and ticks. The two meet in one place, before `presentation_extract`:
+
+- What `present` reads was written before it began and is written again only after it ended, so nothing is kept twice. A participant that gives something to its own `present` writes it in `presentation_extract` alone; what another phase needs of it (a player's view, which a game's input reads) is worked out there too, never in `present`.
+- What `present` reports (its health, its memory, an undone piece of work) and how long it took count from the meeting on, in the plan's order.
+- The Host waits 50 ms there at the most, three ticks of 60 a second. Past that the iteration goes on without a new picture, so a picture that takes long to make holds no tick back; the World then runs its ticks as they come due.
+- A stop waits for the picture under way before anything is quiesced.
+
+A participant asks for the one row with `ParticipantContext::keepInRow`, for as long as it needs it: where a window or its surface changed (it is made on the thread its messages come to), until the device is open, for a headset, for a light bake, and while an editor or a tool looks. A phone always runs in one row, since it takes a window's surface away within a call; so does the web, which has no threads.
+
 `host::hostMain` is every program's entry: it reads `--config`, whose relative paths are under the file's own directory, bridges the stop signals, writes diagnostics to standard output, and returns the Host's exit code.

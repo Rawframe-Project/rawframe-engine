@@ -156,8 +156,81 @@ void registerCounting(composition::ParticipantRegistrar& registrar) noexcept {
     });
 }
 
-const std::array<composition::RegistrarEntry, 1> kRegistrars = {composition::RegistrarEntry{
-    "host_test", &registerCounting, composition::scopeBit(composition::LifetimeScope::Runtime)}};
+#if RAWFRAME_THREADS
+/// What `Drawing` was told to do and saw.
+struct Drawn {
+    /// Whether there is one, and whether it asks to stay on the Host's thread.
+    bool draws = false;
+    bool inRow = false;
+    /// The picture that takes three iterations, and the one that fails.
+    int longAt = -1;
+    int failsAt = -1;
+    std::atomic<bool> drawing{false};
+    /// Pictures, those that the World went on beside, and extracts that found
+    /// one still being made.
+    std::atomic<int> pictures{0};
+    std::atomic<int> beside{0};
+    std::atomic<int> torn{0};
+};
+
+Drawn drawn;
+
+/// Presents, and for each picture waits for the World to go on, which it only
+/// does where the picture is made beside it.
+class Drawing final : public composition::Participant {
+public:
+    result::Status start(composition::ParticipantContext& context) noexcept override {
+        context_ = &context;
+        context.keepInRow(drawn.inRow);
+        return {};
+    }
+    void runHostPhase(HostPhase phase, const composition::HostFrame& /*frame*/) noexcept override {
+        if (phase == HostPhase::PresentationExtract) {
+            drawn.torn += drawn.drawing ? 1 : 0;
+            return;
+        }
+        drawn.drawing = true;
+        const int kPicture = ++drawn.pictures;
+        const int kUntil = counts.runWorlds + (kPicture == drawn.longAt ? 3 : 1);
+        for (int waited = 0; !drawn.inRow && waited < 5000 && counts.runWorlds < kUntil; ++waited) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        drawn.beside += counts.runWorlds >= kUntil ? 1 : 0;
+        if (kPicture == drawn.failsAt) {
+            context_->reportHealth(composition::Health::Unhealthy, "drawing_failed");
+        }
+        drawn.drawing = false;
+    }
+
+private:
+    composition::ParticipantContext* context_ = nullptr;
+};
+#endif
+
+void registerDrawing(composition::ParticipantRegistrar& registrar) noexcept {
+#if RAWFRAME_THREADS
+    if (drawn.draws) {
+        registrar.submit(composition::ParticipantDeclaration{
+            .identity = "test.drawing",
+            .factory = [](composition::ParticipantContext&) noexcept -> result::Result<composition::ParticipantOwner> {
+                return composition::ParticipantOwner{new Drawing};
+            },
+            .scope = composition::LifetimeScope::Runtime,
+            .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+            .hostPhases = static_cast<std::uint16_t>(composition::hostPhaseBit(HostPhase::PresentationExtract) |
+                                                     composition::hostPhaseBit(HostPhase::Present)),
+        });
+    }
+#else
+    static_cast<void>(registrar);
+#endif
+}
+
+const std::array<composition::RegistrarEntry, 2> kRegistrars = {
+    composition::RegistrarEntry{
+        "host_test", &registerCounting, composition::scopeBit(composition::LifetimeScope::Runtime)},
+    composition::RegistrarEntry{
+        "host_drawing_test", &registerDrawing, composition::scopeBit(composition::LifetimeScope::Runtime)}};
 
 bool collect(void* context, std::span<const char> bytes) noexcept {
     static_cast<std::string*>(context)->append(bytes.data(), bytes.size());
@@ -275,6 +348,33 @@ RAWFRAME_TEST(FramesSayWhileThePlatformSuspendsTheProgram) {
     RAWFRAME_EXPECT(run("host.maximum_iterations = 3\nhost.iteration_rate = 1000\nhost.cpu_workers = 1", log) ==
                     host::HostExit::Stopped);
     RAWFRAME_EXPECT(counts.suspendedFrames.empty());
+}
+
+RAWFRAME_TEST(APictureIsMadeBesideTheNextIteration) {
+    constexpr std::string_view kSettings = "host.drawing_beside = true\nhost.maximum_iterations = 40\n"
+                                           "host.iteration_rate = 1000\nhost.cpu_workers = 1";
+    reset();
+    drawn.draws = true;
+    drawn.longAt = 5;
+    drawn.failsAt = 20;
+    std::string log;
+    const auto kExit = run(kSettings, log);
+    // The World goes on beside each, and beside a long one more than once; none
+    // is taken over while one is made; and what fails in one ends the run.
+    RAWFRAME_EXPECT(drawn.pictures >= 20 && drawn.beside >= drawn.pictures - 1 && drawn.torn == 0);
+    RAWFRAME_EXPECT(kExit == host::HostExit::RuntimeFailure && mentions(log, "\"reason\":\"drawing_failed\""));
+    RAWFRAME_EXPECT(mentions(log, "\"withoutPicture\":") && !mentions(log, "\"withoutPicture\":0"));
+    // Asked to, it stays on the Host's thread.
+    reset();
+    drawn.pictures = 0;
+    drawn.beside = 0;
+    drawn.longAt = -1;
+    drawn.failsAt = -1;
+    drawn.inRow = true;
+    RAWFRAME_EXPECT(run(kSettings, log) == host::HostExit::Stopped);
+    RAWFRAME_EXPECT(drawn.pictures == 40 && drawn.beside == 0);
+    drawn.inRow = false;
+    drawn.draws = false;
 }
 
 RAWFRAME_TEST(TheHostAttributesMemoryAndTimeToItsParticipants) {

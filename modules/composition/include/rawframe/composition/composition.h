@@ -19,6 +19,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rawframe::composition {
@@ -115,7 +116,13 @@ public:
 
     /// Whether gameplay admission is open: the Host is active.
     [[nodiscard]] bool admitting() const noexcept;
-    /// Evidence for the Host, reported from the Host thread, each replacing
+    /// Asks for this participant's `present` to run on the Host's thread, in one
+    /// row with the other phases, from the next on: for what only that thread may
+    /// do, or what another phase of its uses too. Said on the Host's thread,
+    /// `presentation_extract` at the latest for the same iteration.
+    void keepInRow(bool keeps) noexcept;
+    /// Evidence for the Host, reported from the Host thread, or in `present` from
+    /// the one that runs it, each replacing
     /// this participant's last: the admitted connections it still serves (a
     /// drain ends early once no participant serves any), and its health,
     /// with `reason` a fixed category that outlives the participant.
@@ -177,6 +184,16 @@ public:
     /// Runs one Host phase: every running participant that declared it, in
     /// plan order. Does nothing unless running.
     void runHostPhase(HostPhase phase, const HostFrame& frame) noexcept;
+    /// `runHostPhase` for `present` on another thread, while the Host goes on
+    /// with every phase but the two that present: between `beginBeside`, before
+    /// it, and `endBeside`, after it, both on the Host's thread. What its
+    /// participants report meanwhile, and how long they took, counts from
+    /// `endBeside` on.
+    void beginBeside() noexcept;
+    void endBeside() noexcept;
+    /// Whether a participant asked for its next `present` to run on the Host's
+    /// thread (`ParticipantContext::keepInRow`).
+    [[nodiscard]] bool keepsInRow() const noexcept;
     /// How long each participant took the last time each of its phases ran,
     /// phase by phase and in plan order within one; the identities outlive the
     /// composition.
@@ -234,7 +251,17 @@ private:
         std::array<execution::MonotonicDuration, kHostPhaseCount> took{};
         Health health = Health::Healthy;
         std::string_view healthReason;
+        bool inRow = false;
+        /// What it reported while it ran beside the Host.
+        std::optional<std::size_t> besideConnections;
+        std::optional<std::uint64_t> besideMemory;
+        std::optional<std::pair<Health, std::string_view>> besideHealth;
+        std::string_view besideUndone;
+        execution::MonotonicDuration besideTook;
     };
+
+    /// Whether what `slot` reports now comes from the thread beside.
+    [[nodiscard]] bool reportsBeside(const Slot& slot) const noexcept;
 
     /// Undoes a partial or complete start: quiesce and stop the first
     /// `started` slots in reverse, then destroy every constructed one.
@@ -245,6 +272,9 @@ private:
     HostServices services_;
     std::vector<Slot> slots_;
     bool running_ = false;
+    /// Written by the Host's thread before the one beside begins and after it
+    /// ended, so both read it as it stands.
+    bool beside_ = false;
     bool overran_ = false;
     std::optional<Undone> undone_;
 };
