@@ -24,6 +24,7 @@
 #include "rawframe/texture/texture.h"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -123,6 +124,12 @@ struct RendererStatistics {
     /// The bytes of the meshes and the textures that lie on the device now, for
     /// all views that share them.
     std::uint64_t meshBytesHeld = 0;
+    /// The bytes of the blocks that the meshes lie in; the blocks made for a mesh
+    /// that found no room, past those `expect` made; and the longest that the
+    /// device took to make one of these.
+    std::uint64_t meshBlockBytes = 0;
+    std::uint64_t meshBlocksLate = 0;
+    std::chrono::nanoseconds slowestMeshBlock{};
     std::uint64_t textureBytesHeld = 0;
     /// The materials' textures uploaded, and their bytes, apart
     /// from the meshes'.
@@ -238,6 +245,11 @@ public:
 
     ~SceneRenderer() override;
 
+    /// Makes room on the device for all of `meshes` together, for every view that
+    /// shares this one's: said before the first picture, a mesh that comes into
+    /// view later finds its place there. What finds none has room made for it as
+    /// it comes (`RendererStatistics::meshBlocksLate`).
+    void expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes);
     /// What the next frame draws: `frame`'s draws, the meshes they name
     /// and the textures their materials sample uploaded if they must be;
     /// nothing for none; and `views`' pictures, which recorders before it

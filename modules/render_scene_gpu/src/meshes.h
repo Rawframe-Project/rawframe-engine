@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mesh_blocks.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/render/textures.h"
 #include "rawframe/render/uploads.h"
@@ -34,10 +35,9 @@ enum class Stream : std::uint8_t {
 };
 inline constexpr std::size_t kStreams = 5;
 
-/// The buffers they lie in: the first three in one, since a frame declares
-/// each buffer in every pass that reads it.
-inline constexpr std::array<std::size_t, kStreams> kBufferOf = {0, 0, 0, 1, 2};
-inline constexpr std::size_t kMeshBuffers = 3;
+/// What each lies among (`MeshBlocks`).
+inline constexpr std::array<Kept, kStreams> kKeptAs = {
+    Kept::Vertices, Kept::Vertices, Kept::Words, Kept::Indices, Kept::Words};
 
 /// A stream's buffer in the open frame, and where in it the stream begins.
 struct StreamAt {
@@ -50,9 +50,9 @@ struct StreamAt {
 /// the open frame is submitted; drawn once all are.
 struct HeldMesh {
     std::shared_ptr<const mesh::Mesh> source;
-    /// None for what the mesh has not.
-    std::array<mrhiBufferId, kMeshBuffers> buffers{};
-    /// Where each stream begins in its buffer, and its bytes.
+    /// Its places in the blocks of each kind, none for what the mesh has not.
+    std::array<MeshPlace, kKept> places{};
+    /// Where each stream begins in its block, and its bytes.
     std::array<std::uint64_t, kStreams> offsets{};
     std::array<std::uint64_t, kStreams> sizes{};
     /// The indices of one with levels, its own and then each level's; and its
@@ -64,16 +64,28 @@ struct HeldMesh {
     /// How many of them the frame `granted` in has the uploads for.
     std::uint64_t until = 0;
     /// The last frame that wanted it, or loaded it ahead; the last in which a
-    /// view that rests had drawn it before; the last its buffers joined; the
-    /// last that had uploads for it, and the last that uploaded some of it.
+    /// view that rests had drawn it before; the last that had uploads for it,
+    /// and the last that uploaded some of it.
     std::uint64_t used = 0;
     std::uint64_t kept = 0;
-    std::uint64_t joined = 0;
     std::uint64_t granted = 0;
     std::uint64_t uploaded = 0;
 
     [[nodiscard]] bool has(Stream stream) const noexcept {
         return sizes.at(static_cast<std::size_t>(stream)) != 0;
+    }
+    /// The first of its indices in their block.
+    [[nodiscard]] std::uint32_t firstIndex() const noexcept {
+        return static_cast<std::uint32_t>(places[static_cast<std::size_t>(Kept::Indices)].first * kUnitElements);
+    }
+    /// What a draw adds to them, its vertices bound from their block's start:
+    /// nought for one with color or values, which is bound where it lies, since
+    /// its shader finds these by the vertex's number in the mesh, and what a draw
+    /// adds is counted in that number.
+    [[nodiscard]] std::uint32_t firstVertex() const noexcept {
+        return has(Stream::Paint)
+                   ? 0
+                   : static_cast<std::uint32_t>(places[static_cast<std::size_t>(Kept::Vertices)].first * kUnitElements);
     }
 };
 
@@ -82,17 +94,6 @@ struct MeshUpload {
     HeldMesh* mesh = nullptr;
     std::uint64_t from = 0;
     std::uint64_t to = 0;
-};
-
-/// A chosen mesh's buffers in the open frame.
-struct FrameMesh {
-    std::array<mrhiResourceId, kMeshBuffers> buffers{};
-    std::array<std::uint64_t, kStreams> offsets{};
-
-    [[nodiscard]] StreamAt at(Stream stream) const noexcept {
-        const auto kAt = static_cast<std::size_t>(stream);
-        return {.buffer = buffers.at(kBufferOf.at(kAt)), .offset = offsets.at(kAt)};
-    }
 };
 
 /// Where the scene's table and the shadow's hold a mesh's color and values.
@@ -104,6 +105,15 @@ struct VerticesAt {
     mrhiResourceId buffer{};
     std::uint64_t positions = 0;
     std::uint64_t shading = 0;
+};
+
+/// What a pass's draws read last, which is not bound again for the next; and
+/// what that one adds to each index.
+struct BoundMesh {
+    std::optional<VerticesAt> vertices;
+    std::optional<StreamAt> before;
+    std::optional<mrhiResourceId> indices;
+    std::uint32_t firstVertex = 0;
 };
 
 /// The meshes held on the device, for all its views together: each made once
@@ -118,10 +128,9 @@ struct VerticesAt {
 /// views decides only which of them records an upload.
 class MeshStore {
 public:
-    /// Holds `most` at the most, and has a frame read `mostJoined` of their
-    /// buffers.
-    MeshStore(mrhiDevice* native, std::size_t most, std::size_t mostJoined) noexcept
-        : native_(native), most_(most), mostJoined_(mostJoined) {
+    /// Holds `most` at the most, in `mostBlocks` blocks.
+    MeshStore(mrhiDevice* native, std::size_t most, std::size_t mostBlocks) noexcept
+        : native_(native), most_(most), blocks_(native, mostBlocks) {
     }
     MeshStore(const MeshStore&) = delete;
     MeshStore& operator=(const MeshStore&) = delete;
@@ -141,6 +150,12 @@ public:
     [[nodiscard]] std::uint64_t bytes() const noexcept {
         return bytes_;
     }
+    /// Makes room for all of `meshes` together, before the first of them is
+    /// drawn (`MeshBlocks::expect`).
+    void expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes);
+    [[nodiscard]] const MeshBlocks& blocks() const noexcept {
+        return blocks_;
+    }
 
 private:
     friend class DeviceMeshes;
@@ -149,21 +164,20 @@ private:
     /// frame wants, of what `may` go.
     template <typename May, typename Enough>
     void letGoUntil(May&& may, Enough&& enough, RendererStatistics& statistics);
-    /// `source` held, nothing of it written; none where the device has no
-    /// buffers for it.
+    /// `source` held, nothing of it written; none where the device has no room
+    /// for it.
     HeldMesh* made(std::uint64_t id, std::shared_ptr<const mesh::Mesh> source);
-    /// Whether the open frame has room for `mesh`'s buffers, which it then has.
-    bool joins(HeldMesh& mesh) noexcept;
     /// Whether all of `mesh` is on the device for what the open frame records
     /// from now on.
     [[nodiscard]] bool there(const HeldMesh& mesh) const noexcept;
-    /// Notes that a mesh found no buffers on the device. Whether that has gone
+    void letGo(const HeldMesh& mesh);
+    /// Notes that a mesh found no room on the device. Whether that has gone
     /// on for as long as what is let go takes to be free.
-    bool lacksBuffers() noexcept;
+    bool lacksRoom() noexcept;
 
     mrhiDevice* native_ = nullptr;
     std::size_t most_ = 0;
-    std::size_t mostJoined_ = 0;
+    MeshBlocks blocks_;
     render::StoreFrame frame_;
     /// What the views of a frame want, which frame that is, and what gives what
     /// they lack; the last frame settled, and those it had no room for.
@@ -174,10 +188,7 @@ private:
     std::set<std::uint64_t> past_;
     std::map<std::uint64_t, HeldMesh> held_;
     std::uint64_t bytes_ = 0;
-    /// The buffers in the open frame, and which frame that is.
-    std::size_t joined_ = 0;
-    std::uint64_t joinedIn_ = 0;
-    /// Since which frame one after another lacked a buffer on the device, and
+    /// Since which frame one after another lacked room on the device, and
     /// the last that did.
     std::uint64_t lackingSince_ = 0;
     std::uint64_t lackedLast_ = 0;
@@ -223,7 +234,7 @@ public:
     const HeldMesh* choose(std::uint64_t id, const MeshSource& given, RendererStatistics& statistics);
     /// Uploads what the share has room for of a mesh that no view of the frame
     /// draws, so it is there when one does, and takes only a place that is free.
-    /// How many buffers join the frame for it.
+    /// How many blocks may join the frame for it.
     std::size_t prepare(std::uint64_t id, const MeshSource& given);
     /// Makes `places` free for `prepare`, if it can, of those that were not
     /// used for more than `rest` frames, that no resting view drew and that are
@@ -256,15 +267,20 @@ public:
     result::Status write(mrhiPassId upload) const;
     /// How many writes that is, and what they take of the frame's uploads.
     [[nodiscard]] render::UploadTakes takes() const noexcept;
-    /// A chosen mesh's buffers in the open frame, once imported.
-    [[nodiscard]] const FrameMesh& frameMeshOf(const HeldMesh& mesh) const;
-    /// Sets a chosen mesh's vertices and indices to draw from in `pass`;
-    /// `posed`'s vertices in place of its own, where it is skinned.
-    result::Status bind(mrhiPassId pass, const HeldMesh& mesh, std::optional<VerticesAt> posed = std::nullopt) const;
-    /// Sets where a pass's draws of `mesh` read their vertices as they were
-    /// the frame before, which the scene's models are drawn with:
-    /// `before` where its model was posed then, its own otherwise.
-    result::Status bindBefore(mrhiPassId pass, const HeldMesh& mesh, std::optional<VerticesAt> before) const;
+    /// Where a stream of a chosen mesh lies in the open frame, once imported.
+    [[nodiscard]] StreamAt streamOf(const HeldMesh& mesh, Stream stream) const;
+    /// Sets a chosen mesh's vertices and indices to draw from in `pass`, where
+    /// `bound` are others; `posed`'s vertices in place of its own, where it is
+    /// skinned.
+    result::Status bind(mrhiPassId pass, const HeldMesh& mesh, std::optional<VerticesAt> posed, BoundMesh& bound) const;
+    /// As `bind`, and its vertices as they were the frame before, which the
+    /// scene's models are drawn with: `before` where its model was posed then,
+    /// its own otherwise.
+    result::Status bindMoving(mrhiPassId pass,
+                              const HeldMesh& mesh,
+                              std::optional<VerticesAt> posed,
+                              std::optional<VerticesAt> before,
+                              BoundMesh& bound) const;
 
     /// Puts what the vertex stage reads `mesh`'s color and values from into
     /// `binding`, one buffer that says there are none for every mesh with
@@ -279,8 +295,16 @@ private:
     void join() noexcept;
     /// Has the frame upload `mesh` up to where it has the uploads for.
     void upload(HeldMesh& mesh);
-    /// Brings `mesh`'s buffers into the open frame.
-    result::Result<FrameMesh> imported(const HeldMesh& mesh) const;
+    /// Brings the blocks `mesh` lies in into the open frame, those that were not
+    /// there, and notes each once in `accesses` as what `kinds` says.
+    result::Status join(const HeldMesh& mesh,
+                        const std::array<mrhiAccessKind, kKept>& kinds,
+                        std::set<std::uint32_t>& noted,
+                        std::vector<mrhiAccess>& accesses);
+    /// A mesh's own vertices, unposed: where they lie, or from their block's
+    /// start.
+    [[nodiscard]] VerticesAt verticesOf(const HeldMesh& mesh, bool fromStart) const;
+    result::Status bindAt(mrhiPassId pass, const HeldMesh& mesh, const VerticesAt& vertices, BoundMesh& bound) const;
 
     mrhiDevice* native_ = nullptr;
     std::shared_ptr<MeshStore> store_;
@@ -294,7 +318,8 @@ private:
     std::set<std::uint64_t> pastMost_;
     std::map<std::uint64_t, HeldMesh*> chosen_;
     std::vector<MeshUpload> uploads_;
-    std::map<const HeldMesh*, FrameMesh> imported_;
+    /// The blocks in the open frame, by their number; none for the others.
+    std::vector<mrhiResourceId> joined_;
     mrhiResourceId bareResource_{};
     bool writesBare_ = false;
     render::UploadShare* share_ = nullptr;

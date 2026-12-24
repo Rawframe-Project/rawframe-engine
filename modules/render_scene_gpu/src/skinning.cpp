@@ -4,6 +4,8 @@
 #include "tables.h"
 
 #include <maul-rhi/encoder.h>
+#include <set>
+#include <utility>
 
 namespace rawframe::render_scene_gpu {
 
@@ -135,9 +137,15 @@ result::Status DeviceSkinning::addPass(const DeviceMeshes& meshes, std::vector<m
                                         wholeOf(blocksResource_, mrhi_accessUniform),
                                         wholeOf(tableResource_, mrhi_accessStorageRead),
                                         wholeOf(posedResource_, mrhi_accessStorageWrite)};
+    // The blocks they lie in, each once.
+    std::set<std::pair<std::uint32_t, std::uint32_t>> noted;
     for (const Meshed& kMeshed : meshed_) {
-        const FrameMesh& kMade = meshes.frameMeshOf(*kMeshed.mesh);
-        accesses.push_back(wholeOf(kMade.at(Stream::Positions).buffer, mrhi_accessStorageRead));
+        for (const Stream kStream : {Stream::Positions, Stream::Influences}) {
+            const mrhiResourceId kBlock = meshes.streamOf(*kMeshed.mesh, kStream).buffer;
+            if (noted.emplace(kBlock.index1, kBlock.generation).second) {
+                accesses.push_back(wholeOf(kBlock, mrhi_accessStorageRead));
+            }
+        }
     }
     mrhiPassDef def = mrhiDefaultPassDef();
     def.accesses = accesses.data();
@@ -177,12 +185,11 @@ result::Status DeviceSkinning::record(const Pipelines& pipelines, const DeviceMe
     // A mesh bound once and dispatched once, a row of workgroups a palette.
     for (std::size_t at = 0; at < meshed_.size(); ++at) {
         const Meshed& kMeshed = meshed_[at];
-        const FrameMesh& kMade = meshes.frameMeshOf(*kMeshed.mesh);
         const std::uint64_t kVertices = kMeshed.mesh->source->positions.size();
         mrhiBinding block = bufferAt(4, blocksResource_, kBlockBytes);
         block.offset = std::uint64_t{at} * kBlockBytes;
         const auto kStreamAt = [&](std::uint32_t slot, Stream stream, std::uint64_t each) {
-            const StreamAt kFrom = kMade.at(stream);
+            const StreamAt kFrom = meshes.streamOf(*kMeshed.mesh, stream);
             mrhiBinding made = bufferAt(slot, kFrom.buffer, kVertices * each);
             made.offset = kFrom.offset;
             return made;

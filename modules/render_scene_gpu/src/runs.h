@@ -52,11 +52,15 @@ struct Run {
 };
 using Runs = std::vector<Run>;
 
-/// Draws `run`, its mesh bound before: from its own instances, or from the
-/// frame's placements, `shared`; bound again where `placed`, those bound
-/// last in the pass, are others.
-result::Status
-drawRun(mrhiDevice* native, mrhiPassId pass, const Run& run, mrhiResourceId shared, std::optional<BufferFrom>& placed);
+/// Draws `run`, its mesh bound before as `bound` says: from its own instances,
+/// or from the frame's placements, `shared`; bound again where `placed`, those
+/// bound last in the pass, are others.
+result::Status drawRun(mrhiDevice* native,
+                       mrhiPassId pass,
+                       const Run& run,
+                       const BoundMesh& bound,
+                       mrhiResourceId shared,
+                       std::optional<BufferFrom>& placed);
 
 /// A shadow square's casters: the solid by mesh, the masked by mesh and
 /// texture, cut.

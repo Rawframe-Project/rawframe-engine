@@ -16,10 +16,10 @@ namespace rawframe::render_scene_gpu {
 
 class Ahead;
 
-/// The buffers of meshes that a frame reads at the most, whichever views do. A
-/// frame takes 8,192 resources (`render::Device`), and one past them ends the
-/// Host: these and 4,096 textures leave 512 for all that the views draw into.
-inline constexpr std::size_t kMostBuffersJoined = 3584;
+/// The blocks that hold meshes at the most, since a frame may read all of them.
+/// It takes 8,192 resources (`render::Device`), and one past them ends the Host:
+/// these and 4,096 textures leave 3,072 for all that the views draw into.
+inline constexpr std::size_t kMostMeshBlocks = 1024;
 
 struct Together {
     std::shared_ptr<MeshStore> meshes;

@@ -1251,7 +1251,7 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
         state->together->dark = darkCube();
         state->together->plain = plainTable();
         state->together->meshes =
-            std::make_shared<MeshStore>(device.native(), limits.maximumMeshes + limits.meshesAhead, kMostBuffersJoined);
+            std::make_shared<MeshStore>(device.native(), limits.maximumMeshes + limits.meshesAhead, kMostMeshBlocks);
         RAWFRAME_TRY_ASSIGN(
             state->textures,
             render::DeviceTextures::create(
@@ -1339,6 +1339,10 @@ void SceneRenderer::prepare(const render_scene::SceneFrame* frame,
     state_->views.assign(views.begin(), views.end());
 }
 
+void SceneRenderer::expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes) {
+    state_->together->meshes->expect(meshes);
+}
+
 render::FrameRecorder& SceneRenderer::ahead() noexcept {
     return *state_->together->ahead;
 }
@@ -1369,7 +1373,11 @@ bool SceneRenderer::settled() const {
 
 const RendererStatistics& SceneRenderer::statistics() const noexcept {
     // Another view may have brought or let go of something since this one drew.
-    state_->statistics.meshBytesHeld = state_->together->meshes->bytes();
+    const MeshStore& kMeshes = *state_->together->meshes;
+    state_->statistics.meshBytesHeld = kMeshes.bytes();
+    state_->statistics.meshBlockBytes = kMeshes.blocks().bytes();
+    state_->statistics.meshBlocksLate = kMeshes.blocks().late();
+    state_->statistics.slowestMeshBlock = kMeshes.blocks().slowestLate();
     state_->statistics.textureBytesHeld = state_->textures->bytes();
     return state_->statistics;
 }

@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace rawframe::render_scene {
 
@@ -141,6 +142,8 @@ public:
     /// The mesh a draw names, the game's or the engine's; none for another,
     /// and while the scene is idle.
     [[nodiscard]] virtual std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const = 0;
+    /// Every mesh a draw may name; none while the scene is idle.
+    [[nodiscard]] virtual std::vector<std::shared_ptr<const mesh::Mesh>> meshes() const = 0;
     /// The texture a material samples, decoded and held; none while
     /// it is not ready, for one the game does not declare, and while the
     /// scene is idle.

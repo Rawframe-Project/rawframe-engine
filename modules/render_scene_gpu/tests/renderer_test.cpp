@@ -1411,9 +1411,22 @@ RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
     }
     render_scene_gpu::SceneRenderer& renderer = **made;
     const auto kBoxMesh = render_scene::engineMesh(render_scene::kBox);
-    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t) {
-        return kBoxMesh;
+    // The box with so many vertices more.
+    const auto kLarger = [&kBoxMesh](std::size_t vertices) {
+        auto larger = std::make_shared<mesh::Mesh>(*kBoxMesh);
+        larger->positions.resize(vertices, larger->positions.back());
+        larger->shading.resize(vertices, larger->shading.back());
+        return std::shared_ptr<const mesh::Mesh>{std::move(larger)};
     };
+    constexpr std::uint64_t kHalf = 100;
+    constexpr std::uint64_t kWhole = 102;
+    const auto kHalfMesh = kLarger(16000);
+    const auto kWholeMesh = kLarger(32000);
+    const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t id) {
+        return id == kWhole ? kWholeMesh : id >= kHalf ? kHalfMesh : kBoxMesh;
+    };
+    const std::array kExpected = {kWholeMesh};
+    renderer.expect(kExpected);
     const auto kDraws = [&](std::initializer_list<std::uint64_t> meshes) {
         SceneFrame frame = looking();
         for (const std::uint64_t kMesh : meshes) {
@@ -1445,4 +1458,10 @@ RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
     // the one longer not drawn.
     RAWFRAME_EXPECT(kDraws({5}) == 0 && kDraws({3, 4}) == 0);
     RAWFRAME_EXPECT(renderer.statistics().meshesUploaded == kUploaded + 1);
+    // All of them lie in what was made for the largest, which finds its room in
+    // that of two let go beside each other, however often.
+    for (int round = 0; round < 3; ++round) {
+        RAWFRAME_EXPECT(kDraws({kHalf, kHalf + 1}) == 0 && kDraws({1, 2}) == 0 && kDraws({kWhole, 1}) == 0);
+    }
+    RAWFRAME_EXPECT(renderer.statistics().meshBlocksLate == 0);
 }

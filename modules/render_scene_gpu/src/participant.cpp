@@ -153,6 +153,9 @@ public:
                 return;
             }
             renderer_ = std::move(*made);
+            // Room for all the game may show, while nothing is drawn yet: asking
+            // the system for it at a mesh that comes into view holds a picture up.
+            renderer_->expect(scene_->meshes());
             prewarm();
             // The render textures' views first, so the scene samples what
             // they drew in the same frame.
@@ -461,6 +464,9 @@ public:
             given.uploadsAhead += each.uploadsAhead;
             given.framesNoRoomAhead += each.framesNoRoomAhead;
             given.meshBytesHeld = std::max(given.meshBytesHeld, each.meshBytesHeld);
+            given.meshBlockBytes = std::max(given.meshBlockBytes, each.meshBlockBytes);
+            given.meshBlocksLate = std::max(given.meshBlocksLate, each.meshBlocksLate);
+            given.slowestMeshBlock = std::max(given.slowestMeshBlock, each.slowestMeshBlock);
             given.textureBytesHeld = std::max(given.textureBytesHeld, each.textureBytesHeld);
         };
         std::uint64_t regionFrames = 0;
@@ -553,6 +559,10 @@ public:
                      "what of one client's scene lay on the device at the end, for all its views together, what was "
                      "given before a view drew it, and what was let go",
                      {diagnostics::field("meshBytesHeld", given.meshBytesHeld),
+                      diagnostics::field("meshBlockBytes", given.meshBlockBytes),
+                      diagnostics::field("meshBlocksLate", given.meshBlocksLate),
+                      diagnostics::field("slowestMeshBlock",
+                                         std::chrono::duration<double, std::micro>(given.slowestMeshBlock).count()),
                       diagnostics::field("textureBytesHeld", given.textureBytesHeld),
                       diagnostics::field("uploadsAhead", given.uploadsAhead),
                       diagnostics::field("framesNoRoomAhead", given.framesNoRoomAhead),

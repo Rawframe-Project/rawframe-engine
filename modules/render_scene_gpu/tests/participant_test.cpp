@@ -205,6 +205,9 @@ public:
     std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const override {
         return id == kLarge ? large_ : render_scene::engineMesh(id);
     }
+    std::vector<std::shared_ptr<const mesh::Mesh>> meshes() const override {
+        return {};
+    }
     std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const override {
         return id == kNeverTheSame ? cubeOf({}) : nullptr;
     }

@@ -1295,6 +1295,8 @@ public:
     /// The mesh a Model names by `id`: the game's or the engine's; none for
     /// another.
     [[nodiscard]] std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const;
+    /// All of them.
+    [[nodiscard]] std::vector<std::shared_ptr<const mesh::Mesh>> meshes() const;
     /// A texture a SceneGround names by `id`; none for another.
     [[nodiscard]] std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const;
 
