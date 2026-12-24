@@ -72,11 +72,14 @@ private:
         std::uint64_t tick = 0;
         /// The tick of the entity's state before this one; nought if unknown.
         std::uint64_t before = 0;
+        /// Of `world::Jumps`: whether the entity jumped since the state before.
+        bool rose = false;
         std::vector<std::byte> value;
     };
 
-    /// The ticks of an entity's last two states.
+    /// The ticks of an entity's first state and of its last two.
     struct Ticks {
+        std::uint64_t first = 0;
         std::uint64_t earlier = 0;
         std::uint64_t later = 0;
     };
@@ -86,6 +89,8 @@ private:
     InterpolationSettings settings_;
     std::vector<ComponentCodec> table_;
     std::vector<bool> interpolated_;
+    /// Where `world::Jumps` is in the table, if it is interpolated.
+    std::optional<std::size_t> jumps_;
     double ticksPerNanosecond_ = 0;
     /// Server tick less the local time in ticks, per state datagram, the
     /// greatest first: its front is the least delayed of the window.
@@ -148,7 +153,7 @@ public:
 
     void count(InterpolationStatistics& statistics) const noexcept {
         statistics.tickBlended = shownBlended_;
-        statistics.tickJumps = jumps_;
+        statistics.tickJumps = shownAtOnce_;
     }
 
 private:
@@ -162,9 +167,12 @@ private:
     };
     /// From which tick to which an entity is shown, and when the later came.
     struct Moment {
+        std::uint64_t firstTick = 0;
         std::uint64_t earlierTick = 0;
         std::uint64_t laterTick = 0;
         std::int64_t at = 0;
+        /// Whether the entity jumped on the way to the later.
+        bool jumped = false;
     };
     struct Moments {
         std::optional<Moment> heard;
@@ -174,12 +182,14 @@ private:
     TickBlendSettings settings_;
     std::vector<ComponentCodec> table_;
     std::vector<bool> blended_;
+    /// Where `world::Jumps` is in the table, if it is blended.
+    std::optional<std::size_t> jumps_;
     double nanosecondsPerTick_ = 0;
     std::map<std::pair<std::uint32_t, std::size_t>, Held> held_;
     std::map<std::uint32_t, Moments> moments_;
     std::vector<std::byte> shown_;
     std::uint64_t shownBlended_ = 0;
-    std::uint64_t jumps_ = 0;
+    std::uint64_t shownAtOnce_ = 0;
 };
 
 } // namespace rawframe::world_replication

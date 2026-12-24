@@ -10,8 +10,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <optional>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -325,6 +327,126 @@ RAWFRAME_TEST(AnEntityIsShownAsOfOneMoment) {
                             0);
         }
     }
+}
+
+/// The least and the most a value was while the count was at one number.
+struct Range {
+    float least = std::numeric_limits<float>::max();
+    float most = std::numeric_limits<float>::lowest();
+    void take(float value) {
+        least = std::min(least, value);
+        most = std::max(most, value);
+    }
+    [[nodiscard]] bool holds(float value) const {
+        return value >= least - 0.01F && value <= most + 0.01F;
+    }
+};
+
+RAWFRAME_TEST(AJumpIsNotSlidThrough) {
+    // A reckoning over many seeds: a mover goes on, rests, looks elsewhere and
+    // jumps as chance has it, its first jump without a count before it, over a
+    // link that loses, doubles and reorders, and with room for all of it or for
+    // little more than the mover. In every frame its place and its direction
+    // are among those it had while its count was the one shown: never on the
+    // way between two places, and the count neither ahead of them nor behind.
+    std::uint64_t frames = 0;
+    std::uint64_t jumps = 0;
+    std::uint64_t wrong = 0;
+    for (std::uint64_t seed = 0; seed < 60; ++seed) {
+        std::mt19937_64 chance{seed};
+        const auto kOneIn = [&chance](std::uint64_t many) {
+            return chance() % many == 0;
+        };
+        const bool kInterpolating = kOneIn(2);
+        const bool kNarrow = kOneIn(3);
+        Scenario scenario{
+            {.latency = MonotonicDuration::fromMilliseconds(static_cast<std::int64_t>(chance() % 40)),
+             .jitter = MonotonicDuration::fromMilliseconds(static_cast<std::int64_t>(chance() % 30)),
+             .datagramLossPerMillion = static_cast<std::uint32_t>(chance() % 400'000),
+             .datagramDuplicatePerMillion = static_cast<std::uint32_t>(chance() % 100'000),
+             .seed = seed},
+            {.stateBytesPerPublish = kNarrow ? std::size_t{66} : std::size_t{1092},
+             .interpolating = kInterpolating,
+             .blending = true,
+             .shownBetween = {Position::kComponentTypeId, Steer::kComponentTypeId, world::Jumps::kComponentTypeId},
+             .jumping = true,
+             .stepLength = MonotonicDuration{16'666'667}}};
+        const auto kPosition = *scenario.schema->key<Position>();
+        const auto kSteer = *scenario.schema->key<Steer>();
+        const auto kAim = *scenario.schema->key<Aim>();
+        const auto kJumps = *scenario.schema->key<world::Jumps>();
+        const world::EntityHandle kMover = *scenario.serverWorld.create();
+        // Both are set anew each tick, so the World's own system, which adds
+        // the direction to the place, moves its other coordinate alone.
+        Position place;
+        Steer direction;
+        std::uint32_t count = 0;
+        RAWFRAME_EXPECT(scenario.serverWorld.insert(kMover, kPosition, place).has_value());
+        RAWFRAME_EXPECT(scenario.serverWorld.insert(kMover, kSteer, direction).has_value());
+        RAWFRAME_EXPECT(scenario.serverWorld.insert(kMover, kAim, Aim{}).has_value());
+        if (kOneIn(2)) {
+            RAWFRAME_EXPECT(scenario.serverWorld.insert(kMover, kJumps, world::Jumps{}).has_value());
+        }
+        std::vector<std::pair<Range, Range>> truth(1);
+        std::uint64_t moving = 1;
+        for (int ran = 0; ran < 180; ++ran) {
+            moving = kOneIn(12) ? 1 - moving : moving;
+            place.x += static_cast<float>(moving);
+            if (kOneIn(9)) {
+                direction.dy += 1;
+            }
+            // Jumps follow one another at times, and half of them turn it too.
+            if (ran > 20 && kOneIn(15)) {
+                ++count;
+                ++jumps;
+                truth.emplace_back();
+                place.x += 1000;
+                direction.dy += kOneIn(2) ? 1000.0F : 0.0F;
+                RAWFRAME_EXPECT(scenario.serverWorld.insert(kMover, kJumps, world::Jumps{count}).has_value());
+            }
+            *scenario.serverWorld.get(kMover, kPosition) = place;
+            *scenario.serverWorld.get(kMover, kSteer) = Steer{0, direction.dy};
+            if (kOneIn(2)) {
+                scenario.serverWorld.get(kMover, kAim)->range += 1;
+            }
+            truth.back().first.take(place.x);
+            truth.back().second.take(direction.dy);
+            // Three frames a tick, whose times add up to its length.
+            scenario.clock.advance(MonotonicDuration{scenario.stepLength.nanoseconds - 8'000'000});
+            scenario.server->pump(scenario.serverWorld, scenario.tick);
+            RAWFRAME_EXPECT(
+                scenario.schedule->runTick(scenario.serverWorld, scenario.tick, *world::TickRate::of(60)).has_value());
+            for (int frame = 0; frame < 3; ++frame) {
+                scenario.betweenTicks(MonotonicDuration{frame == 0 ? 0 : 4'000'000});
+                auto query = world::Query<world::Read<Position>, world::Read<Steer>>::resolve(*scenario.schema);
+                query->forEach(scenario.clientWorld,
+                               [&](world::EntityHandle entity, const Position& shown, const Steer& looking) {
+                                   if (entity == scenario.client->owned()) {
+                                       return;
+                                   }
+                                   const world::Jumps* const kCount = scenario.clientWorld.get(entity, kJumps);
+                                   const std::uint32_t kAt = kCount != nullptr ? kCount->count : 0;
+                                   const bool kRight = kAt < truth.size() && truth[kAt].first.holds(shown.x) &&
+                                                       truth[kAt].second.holds(looking.dy);
+                                   if (!kRight && wrong++ < 5) {
+                                       std::printf("seed %llu, tick %d: %.1f and %.1f at a count of %u, which is %u\n",
+                                                   static_cast<unsigned long long>(seed),
+                                                   ran,
+                                                   shown.x,
+                                                   looking.dy,
+                                                   kAt,
+                                                   count);
+                                   }
+                                   ++frames;
+                               });
+            }
+        }
+    }
+    std::printf("%llu jumps, %llu frames, %llu of them wrong\n",
+                static_cast<unsigned long long>(jumps),
+                static_cast<unsigned long long>(frames),
+                static_cast<unsigned long long>(wrong));
+    RAWFRAME_EXPECT(wrong == 0 && jumps > 400 && frames > 20'000);
 }
 
 RAWFRAME_TEST(AClientKnowsTheTickItIsShown) {
