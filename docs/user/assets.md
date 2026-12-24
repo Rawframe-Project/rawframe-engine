@@ -291,9 +291,9 @@ White steam gives back all the light that meets it. Soot takes a little at every
 | 0.98 | `f1f0ee` | |
 | 0.95 | `e3e1dc` | Steam and smoke of a coal fire worked hard |
 | 0.9 | `cfcbc4` | |
-| 0.8 | `ada7a7` | Thick black smoke |
+| 0.8 | `ada79c` | Thick black smoke |
 
-The colors are worked out from light followed through a plume with grains of 0.99, 0.97, 0.9 and 0.8; what a fire's smoke scatters is an estimate. `brightnessParameter` darkens all three channels alike, so a smoke that clears with it keeps the tint of its `color`.
+The colors are worked out from light followed through a plume with grains of 0.99, 0.97, 0.9, 0.8 and 0.76; what a fire's smoke scatters is an estimate. `brightnessParameter` darkens all three channels alike, so a smoke that clears with it keeps the tint of its `color`.
 
 ## Naming assets in a game
 
