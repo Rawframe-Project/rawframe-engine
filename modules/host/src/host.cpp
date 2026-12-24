@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <vector>
@@ -530,7 +531,9 @@ struct Host::State {
                 // The one place where the two threads meet: the picture before
                 // is made, and what the next is made of may be written.
                 const execution::MonotonicInstant kMeeting = clock.now();
-                extracts = meet(kLongestWaitForPicture, presentedAfter);
+                extracts = meet(std::getenv("RF_WAIT") != nullptr ? execution::MonotonicDuration::fromSeconds(60)
+                                                                  : kLongestWaitForPicture,
+                                presentedAfter);
                 waited = clock.now() - kMeeting;
                 iterationsWithoutPicture += extracts ? 0 : 1;
             }
