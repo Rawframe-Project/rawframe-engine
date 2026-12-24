@@ -1,0 +1,50 @@
+#pragma once
+
+#include "rawframe/base/threads.h"
+#include "rawframe/execution/time.h"
+
+#include <functional>
+
+#if RAWFRAME_THREADS
+#include <thread>
+#endif
+
+namespace rawframe::execution {
+
+/// One thread of its own beside the Host's, that does one piece of work each
+/// time it is asked: for work that comes every frame and may not wait behind
+/// what an executor has queued. One of the dedicated loops that
+/// `kMaximumAdmittedDedicatedLoops` caps.
+///
+/// Without threads (RAWFRAME_THREADS 0) `begin` does the work at once, on the
+/// calling thread.
+class Companion {
+public:
+    explicit Companion(std::function<void()> work);
+    Companion(const Companion&) = delete;
+    Companion& operator=(const Companion&) = delete;
+    /// Waits for the work under way.
+    ~Companion();
+
+    /// Has the work done once. Only after `finish`, or `finishWithin` that said
+    /// so: one piece at a time.
+    void begin() noexcept;
+    /// Waits until the work begun is done; at once if none is.
+    void finish() noexcept;
+    /// The same for no longer than `atMost`; whether it is done.
+    [[nodiscard]] bool finishWithin(MonotonicDuration atMost) noexcept;
+
+private:
+    std::function<void()> work_;
+#if RAWFRAME_THREADS
+    void loop() noexcept;
+
+    base::Mutex mutex_;
+    base::Condition changed_;
+    bool asked_ = false;
+    bool ending_ = false;
+    std::thread thread_;
+#endif
+};
+
+} // namespace rawframe::execution

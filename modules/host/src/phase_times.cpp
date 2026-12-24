@@ -64,9 +64,7 @@ double DurationCounts::total() const noexcept {
     return microseconds(static_cast<double>(total_));
 }
 
-void PhaseTimes::add(const composition::Composition& composition,
-                     execution::MonotonicDuration whole,
-                     execution::MonotonicDuration untilPresented) {
+void PhaseTimes::add(const composition::Composition& composition, const Iteration& iteration) {
     composition.phaseTimes(last_);
     // The plan's participants never change while it runs.
     if (parts_.size() != last_.size()) {
@@ -76,13 +74,22 @@ void PhaseTimes::add(const composition::Composition& composition,
         }
     }
     for (std::size_t at = 0; at < last_.size(); ++at) {
-        parts_[at].counts.add(last_[at].took);
+        // What did not run in it says what it took before.
+        const bool kRan = last_[at].phase == composition::HostPhase::Present ? iteration.presentedAfter.has_value()
+                          : last_[at].phase == composition::HostPhase::PresentationExtract ? iteration.extracted
+                                                                                           : true;
+        if (kRan) {
+            parts_[at].counts.add(last_[at].took);
+        }
     }
-    whole_.add(whole);
-    untilPresented_.add(untilPresented);
+    whole_.add(iteration.whole);
+    waited_.add(iteration.waited);
+    if (iteration.presentedAfter.has_value()) {
+        untilPresented_.add(*iteration.presentedAfter);
+    }
 }
 
-void PhaseTimes::log(const diagnostics::Emitter& emitter) const noexcept {
+void PhaseTimes::log(const diagnostics::Emitter& emitter, std::uint64_t withoutPicture) const noexcept {
     if (whole_.count() == 0) {
         return;
     }
@@ -94,6 +101,9 @@ void PhaseTimes::log(const diagnostics::Emitter& emitter) const noexcept {
                  diagnostics::field("p95", rounded(whole_.at(0.95))),
                  diagnostics::field("p99", rounded(whole_.at(0.99))),
                  diagnostics::field("max", rounded(whole_.longest())),
+                 diagnostics::field("waitedP50", rounded(waited_.at(0.50))),
+                 diagnostics::field("waitedP95", rounded(waited_.at(0.95))),
+                 diagnostics::field("withoutPicture", withoutPicture),
                  diagnostics::field("untilPresentedP50", rounded(untilPresented_.at(0.50))),
                  diagnostics::field("untilPresentedP95", rounded(untilPresented_.at(0.95)))});
     for (const Part& kPart : parts_) {

@@ -398,6 +398,10 @@ public:
     /// Ends a surface: its configuration, then it. Its images are retired
     /// after the frames that used them.
     void release(std::uint64_t surface) noexcept;
+    /// Whether `prepare` would find the surface as `state` and `policy` ask,
+    /// with nothing to read or configure; one that is not shown has nothing.
+    [[nodiscard]] bool
+    fits(std::uint64_t surface, const window::SurfaceState& state, PresentPolicy policy) const noexcept;
     /// The `prepare` for one surface, once a frame before a frame
     /// draws to it: configured again when its window's size, the policy,
     /// or an image out of date says so, at most once a frame.

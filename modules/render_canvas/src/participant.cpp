@@ -245,6 +245,7 @@ public:
 
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
+        context_ = &context;
         if (unread_.has_value()) {
             emitter_.log(diagnostics::Severity::Warning,
                          kUnread,
@@ -265,6 +266,8 @@ public:
             return;
         }
         if (phase == composition::HostPhase::PresentationExtract) {
+            // Who looks through a preview moves it in other phases.
+            context_->keepInRow(preview_ != nullptr && preview_->looking().has_value());
             ++tick_;
             notTaken_ += !taken_ && queued_ != nullptr ? 1 : 0;
             taken_ = false;
@@ -304,6 +307,10 @@ public:
                 }
             }
             extract();
+            if (extracted_) {
+                layOutPlayers();
+                tellViews();
+            }
         } else if (phase == composition::HostPhase::Present && extracted_) {
             extracted_ = false;
             // The seconds since the frame before, by which the particles go
@@ -323,7 +330,6 @@ public:
             if (!regionFrames_.empty() && regionFrames_[0].width != 0) {
                 regionFrames_[0].frame = &kFrame;
             }
-            tellViews();
             // What a device would draw this frame: the draws whose texture
             // and whose material's texture are decoded and held.
             const auto kWaits = [this](std::uint64_t id) {
@@ -580,9 +586,14 @@ private:
         }
     }
 
-    /// Each local player's region placed in the window as it is now, the
-    /// first's camera given its aspect, the others' frames queued.
-    void presentPlayers(execution::MonotonicInstant now) {
+    /// Each local player's region placed in the window as it is now, and its
+    /// camera given its aspect. Done as the World is taken over, not as the
+    /// frame is presented: a game's input reads its player's view, and `present`
+    /// may run beside it.
+    void layOutPlayers() {
+        if (regions_.empty()) {
+            return;
+        }
         for (std::size_t at = 0; at < regions_.size(); ++at) {
             const world_kest::RegionPixels kWhole = world_kest::pixelsOf(regions_[at], width_, height_);
             const world_kest::RegionPixels kPixels =
@@ -594,13 +605,29 @@ private:
             camera_.aspect = static_cast<float>(regionFrames_[0].width) / static_cast<float>(regionFrames_[0].height);
         }
         for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
+            const CanvasRegion& kRegion = regionFrames_[at + 1];
+            if (shown(at)) {
+                localPlayers_[at].camera.aspect =
+                    static_cast<float>(kRegion.width) / static_cast<float>(kRegion.height);
+            }
+        }
+    }
+
+    /// Whether the local player at `at` after the first is drawn this frame.
+    [[nodiscard]] bool shown(std::size_t at) const noexcept {
+        const CanvasRegion& kRegion = regionFrames_[at + 1];
+        return localPlayers_[at].extracted && kRegion.width != 0 && kRegion.height != 0;
+    }
+
+    /// The other local players' frames.
+    void presentPlayers(execution::MonotonicInstant now) {
+        for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
             LocalPlayer& each = localPlayers_[at];
             CanvasRegion& region = regionFrames_[at + 1];
-            if (!each.extracted || region.width == 0 || region.height == 0) {
+            if (!shown(at)) {
                 each.presented.reset();
                 continue;
             }
-            each.camera.aspect = static_cast<float>(region.width) / static_cast<float>(region.height);
             each.camera.elapsed = static_cast<float>(base::secondsOn(
                 each.flownTo,
                 each.running,
@@ -632,7 +659,7 @@ private:
         };
         views_->tell(0, kRegionOf(0), orthographicOf(camera_));
         for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
-            if (localPlayers_[at].presented.has_value()) {
+            if (shown(at)) {
                 views_->tell(at + 1, kRegionOf(at + 1), orthographicOf(localPlayers_[at].camera));
             } else {
                 views_->forgetOrthographic(at + 1);
@@ -644,6 +671,7 @@ private:
     std::optional<std::size_t> client_;
     /// The local players' views, told each frame.
     view::PlayerViews* views_ = nullptr;
+    composition::ParticipantContext* context_ = nullptr;
     view::PreviewCamera* preview_ = nullptr;
     CanvasSettings settings_;
     CanvasCamera camera_;
