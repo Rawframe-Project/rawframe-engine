@@ -121,6 +121,11 @@ public:
     /// the models' motion then is measured from this frame. None while the
     /// scene is idle.
     [[nodiscard]] virtual const SceneFrame* queueFrom(const SceneCamera& camera) noexcept = 0;
+    /// Every frame shows the World last extracted, as it was at that moment,
+    /// until told otherwise: for a tool taking several pictures that belong
+    /// together. The World itself runs on, and what a frame samples is still
+    /// read.
+    virtual void hold(bool holds) noexcept = 0;
     /// A texture the scene asked for that is still being read, if one is: a
     /// frame that samples it is drawn without. One that could not be read is
     /// none of them.

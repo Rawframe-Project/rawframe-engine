@@ -15,7 +15,8 @@ namespace rawframe::scene_bake {
 /// `bake.width` texels across (512 unless set), as the Radiance file its
 /// environment texture names, under the directory. It does so
 /// `bake.bounces` times (4 unless set, 1 to 16), each time lit by what the
-/// probes saw the time before, and writes the last. It logs each probe baked
+/// probes saw the time before, and writes the last. All of it shows the
+/// World at one moment, while that runs on. It logs each probe baked
 /// and a summary when the World stops; where it saw no probe, left one out
 /// or did not finish, the run ends as failed.
 void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept;

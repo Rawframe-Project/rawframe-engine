@@ -267,7 +267,11 @@ public:
             ++tick_;
             pictures_.update(tick_);
             followMaterials();
-            extract();
+            if (standing_ && scene_ != nullptr) {
+                extracted_ = true;
+            } else {
+                extract();
+            }
         } else if (phase == composition::HostPhase::Present && extracted_) {
             extracted_ = false;
             if (resting_ && resting_(frame)) {
@@ -552,6 +556,10 @@ public:
         // What only this camera sees is asked for too.
         pictures_.askAll(*queued_);
         return queued_;
+    }
+
+    void hold(bool holds) noexcept override {
+        standing_ = holds;
     }
 
     std::optional<std::uint64_t> reading() const noexcept override {
@@ -1106,6 +1114,8 @@ private:
     std::uint64_t debugLines_ = 0;
     std::uint64_t debugLeftOut_ = 0;
     bool extracted_ = false;
+    /// Whether a tool holds the World last extracted.
+    bool standing_ = false;
     const SceneFrame* queued_ = nullptr;
     /// Whether a device took this iteration's frames, and how many
     /// iterations' it did not.
