@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace rawframe::world_replication {
 
@@ -18,6 +19,12 @@ std::optional<std::size_t> jumpsIn(std::span<const ComponentCodec> table, const 
     const auto kFound = std::ranges::find(table, world::Jumps::kComponentTypeId, &ComponentCodec::component);
     const auto kAt = static_cast<std::size_t>(kFound - table.begin());
     return kFound != table.end() && shown[kAt] ? std::optional{kAt} : std::nullopt;
+}
+
+/// Takes all of one entity's components out of a map by ID and table index.
+/// Not up to the next ID: a server may name the last there is.
+template <typename Values> void eraseEntity(Values& values, std::uint32_t net) {
+    values.erase(values.lower_bound({net, 0}), values.upper_bound({net, std::numeric_limits<std::size_t>::max()}));
 }
 
 } // namespace
@@ -110,7 +117,7 @@ std::span<const std::byte> Interpolation::newest(std::uint32_t net, std::size_t 
 }
 
 void Interpolation::retire(std::uint32_t net) {
-    states_.erase(states_.lower_bound({net, 0}), states_.lower_bound({net + 1, 0}));
+    eraseEntity(states_, net);
     heard_.erase(net);
 }
 
@@ -262,7 +269,7 @@ std::span<const std::byte> TickBlend::newest(std::uint32_t net, std::size_t comp
 }
 
 void TickBlend::retire(std::uint32_t net) {
-    held_.erase(held_.lower_bound({net, 0}), held_.lower_bound({net + 1, 0}));
+    eraseEntity(held_, net);
     moments_.erase(net);
 }
 
