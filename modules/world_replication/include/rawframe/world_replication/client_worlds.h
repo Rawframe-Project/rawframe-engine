@@ -41,6 +41,9 @@ struct ClientView {
     /// back while the client stays admitted. None before admission, and
     /// nought from then until the first state is heard.
     std::optional<std::uint64_t> tick;
+    /// Whether nothing more is to be awaited of its server: refused for good, or
+    /// lost once it was admitted. It may ask again all the same.
+    bool gone = false;
 };
 
 class ClientWorlds {

@@ -327,10 +327,11 @@ struct CanvasRenderer::State {
         render::UploadShare share = uploads.share(this, limits.uploadBytesPerFrame);
         held->begin(share);
         static_cast<void>(held->chooseAlways(0, white));
+        missing = 0;
         for (const render_canvas::CanvasDraw& draw : canvas.draws) {
             for (const std::uint64_t kId : {draw.texture, materialOf(canvas, draw).sampled.id}) {
                 if (kId != 0) {
-                    static_cast<void>(held->choose(kId, source ? source(kId) : nullptr));
+                    missing += held->choose(kId, source ? source(kId) : nullptr) ? 0 : 1;
                 }
             }
         }
@@ -345,7 +346,7 @@ struct CanvasRenderer::State {
         for (const std::uint32_t kMaterial : shown) {
             const std::uint64_t kId = kMaterial < canvas.materials.size() ? canvas.materials[kMaterial].sampled.id : 0;
             if (kId != 0) {
-                static_cast<void>(held->choose(kId, source ? source(kId) : nullptr));
+                missing += held->choose(kId, source ? source(kId) : nullptr) ? 0 : 1;
             }
         }
     }
@@ -715,6 +716,7 @@ struct CanvasRenderer::State {
         statistics.uploadsDeferred = kHeld.uploadsDeferred;
         statistics.texturesReplaced = kHeld.texturesReplaced;
         statistics.texturesRewritten = kHeld.texturesRewritten;
+        whole = submitted && missing == 0;
         if (!submitted) {
             return;
         }
@@ -728,6 +730,10 @@ struct CanvasRenderer::State {
     }
 
     std::uint64_t leftOutNow = 0;
+    /// The last frame's uses of a texture that was not there, and whether it was
+    /// drawn and lacked none.
+    std::uint32_t missing = 0;
+    bool whole = false;
 };
 
 CanvasRenderer::CanvasRenderer(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
@@ -778,6 +784,11 @@ result::Status CanvasRenderer::record(render::Frame& /*frame*/) {
 
 void CanvasRenderer::ended(bool submitted) noexcept {
     state_->ended(submitted);
+}
+
+render::Lacking CanvasRenderer::lacking() const noexcept {
+    return {.things = state_->whole ? 0 : 1 + state_->missing + state_->device->pipelinesOpen(),
+            .come = state_->device->pipelinesCome() + state_->statistics.uploadBytes};
 }
 
 const RendererStatistics& CanvasRenderer::statistics() const noexcept {

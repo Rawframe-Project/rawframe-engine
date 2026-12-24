@@ -221,7 +221,11 @@ public:
         made_ = false;
         ready_.clear();
         unchanged_.clear();
-        leftBefore_ = std::exchange(left_, 0);
+        // Of the iteration before: who draws says it after this.
+        if (judges_) {
+            loading_.judge(frame.now);
+        }
+        judges_ = true;
         now_ = frame.now;
         if (devices_ == nullptr || failed_ || joined_.recorders().empty()) {
             return;
@@ -484,12 +488,12 @@ public:
         ready(recorder);
     }
 
-    void waiting(std::uint32_t left) noexcept override {
-        left_ += left;
+    void lacks(const Lacking& lacking) noexcept override {
+        loading_.lacks(lacking);
     }
 
-    std::uint32_t left() const noexcept override {
-        return leftBefore_;
+    const Loading& loading() const noexcept override {
+        return loading_;
     }
 
     void ready(FrameRecorder& recorder) noexcept override {
@@ -614,7 +618,7 @@ private:
     /// Counts a frame made with all it was to show, or left as the last one
     /// is, and says once that as many as asked for were.
     void tellFrames() noexcept {
-        if (left_ != 0 || tellFrames_ == 0 || --tellFrames_ != 0) {
+        if (!loading_.over() || tellFrames_ == 0 || --tellFrames_ != 0) {
             return;
         }
         emitter_.log(diagnostics::Severity::Info,
@@ -845,10 +849,10 @@ private:
     std::uint64_t readEvery_ = 60;
     /// Of `render.tell_frames`, those still to be made; nought once said.
     std::uint64_t tellFrames_ = 0;
-    /// How many things of what this iteration's frame is to show are on their
-    /// way, and were in the one before.
-    std::uint32_t left_ = 1;
-    std::uint32_t leftBefore_ = 1;
+    /// Whether what the frames show is whole, judged from the second iteration
+    /// on, as nobody has said anything before.
+    Loading loading_;
+    bool judges_ = false;
     std::optional<std::string> capture_;
     /// Where each picture read back is streamed, how many were, and how
     /// many could not be.

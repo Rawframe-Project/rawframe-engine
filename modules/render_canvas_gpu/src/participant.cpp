@@ -6,6 +6,7 @@
 #include "rawframe/render_canvas_gpu/renderer.h"
 #include "rawframe/render_canvas_gpu/ui.h"
 #include "rawframe/ui/frames.h"
+#include "rawframe/view/covering.h"
 #include "rawframe/view/preview.h"
 
 #include <algorithm>
@@ -28,7 +29,7 @@ constexpr diagnostics::EventIdentity kFailed{"canvas", "drawing_failed"};
 constexpr diagnostics::EventIdentity kUiDrawingSummary{"ui", "ui_drawing_summary"};
 constexpr diagnostics::EventIdentity kUiFailed{"ui", "ui_drawing_failed"};
 constexpr std::string_view kMaybe[] = {render::kFrames.name, render_canvas::kCanvasFrames.name};
-constexpr std::string_view kMaybeUi[] = {render::kFrames.name, ui::kUiFrames.name, view::kPreviewCamera.name};
+constexpr std::string_view kMaybeUi[] = {render::kFrames.name, ui::kUiFrames.name, view::kPreviewCamera.name, view::kCovering.name};
 constexpr std::uint32_t kServer = composition::only(composition::TargetRole::DedicatedServer);
 /// The canvas's place in a frame: after the scene; the UI's,
 /// over everything, the scene's post processes over the composed picture
@@ -62,11 +63,7 @@ public:
         if (frames_ == nullptr || failed_) {
             return;
         }
-        // Said before it joins too: the UI may be drawn alone until then.
-        if (!canvas_->seen() ||
-            (canvas_->queued() != nullptr && (renderer_ == nullptr || renderer_->statistics().frames == 0))) {
-            frames_->waiting(1);
-        }
+        sayLacking();
         // Joined once the device is ready and there is something to draw,
         // drawing from the next frame planned.
         if (renderer_ == nullptr) {
@@ -165,6 +162,30 @@ public:
     }
 
 private:
+    /// Says what each player's canvas still lacks, before it joins too: the UI
+    /// may be drawn alone until then.
+    void sayLacking() {
+        if (canvas_->idle()) {
+            return;
+        }
+        if (!canvas_->seen() || renderer_ == nullptr) {
+            frames_->lacks({.things = 1});
+            return;
+        }
+        const std::span<const render_canvas::CanvasRegion> kRegions = canvas_->regionFrames();
+        const auto kShown = [&](std::size_t at) {
+            return at >= kRegions.size() || (kRegions[at].width != 0 && kRegions[at].height != 0);
+        };
+        if (kShown(0)) {
+            frames_->lacks(renderer_->lacking());
+        }
+        for (std::size_t at = 0; at < others_.size(); ++at) {
+            if (kShown(at + 1)) {
+                frames_->lacks(others_[at]->lacking());
+            }
+        }
+    }
+
     render::Frames* frames_ = nullptr;
     render_canvas::CanvasFrames* canvas_ = nullptr;
     TextureSource textures_;
@@ -196,6 +217,10 @@ public:
         RAWFRAME_TRY_ASSIGN(const bool kLoads, context.configuration().truth("render.loading_screen", true));
         if (kLoads && ui_->ofAGame() && !context.configuration().path("render.capture").has_value()) {
             loading_.emplace();
+            if (context.has(view::kCovering.name)) {
+                RAWFRAME_TRY_ASSIGN(covering_, context.capability(view::kCovering));
+                covering_->tell(true);
+            }
         }
         return {};
     }
@@ -206,7 +231,20 @@ public:
     }
 
     void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& frame) noexcept override {
-        if (frames_ == nullptr || failed_) {
+        if (frames_ == nullptr) {
+            return;
+        }
+        // Not on a headset's panel, nor over what an editor looks at: the game
+        // is there already when it is played after that.
+        if (failed_ || frames_->plannedPanel().has_value() ||
+            (preview_ != nullptr && preview_->looking().has_value())) {
+            loading_.reset();
+        }
+        // From where the screen fades the player sees what a press lands on.
+        if (covering_ != nullptr) {
+            covering_->tell(loading_.has_value() && !frames_->loading().over());
+        }
+        if (failed_) {
             return;
         }
         // Joined once the device is ready and a game has a UI or is loading,
@@ -240,8 +278,7 @@ public:
         const bool kLeftOut = preview_ != nullptr && preview_->looking().has_value() &&
                               (preview_->overlays() & static_cast<std::uint8_t>(view::Overlay::Ui)) == 0;
         const ui::DrawList* drawn = kLeftOut ? nullptr : ui_->drawn();
-        // Not on a headset's panel, nor over what an editor looks at.
-        if (loading_.has_value() && !kPanel.has_value() && !kLeftOut) {
+        if (loading_.has_value()) {
             drawn = underLoading(drawn, frame.now, static_cast<float>(kSize.first), static_cast<float>(kSize.second));
         }
         const auto kImages = [ui = ui_](std::uint64_t id) {
@@ -312,7 +349,7 @@ private:
     const ui::DrawList*
     underLoading(const ui::DrawList* drawn, execution::MonotonicInstant now, float width, float height) {
         const float kScale = drawn != nullptr ? drawn->scale : std::max(height / 1080, 1.0F);
-        const ui::DrawList* over = loading_->at(now, frames_->left(), width / kScale, height / kScale, kScale);
+        const ui::DrawList* over = loading_->at(now, frames_->loading().left(), width / kScale, height / kScale, kScale);
         if (over == nullptr) {
             loading_.reset();
             return drawn;
@@ -403,6 +440,7 @@ private:
     view::PreviewCamera* preview_ = nullptr;
     /// What is seen until the first whole picture, and the UI with it over it.
     std::optional<LoadingScreen> loading_;
+    view::Covering* covering_ = nullptr;
     ui::DrawList loaded_;
     std::unique_ptr<UiRenderer> renderer_;
     Seen seen_;

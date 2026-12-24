@@ -129,9 +129,7 @@ public:
                 preview_->passesTimed(std::move(timed));
             }
         }
-        if (const std::uint32_t kLeft = left(); kLeft != 0) {
-            frames_->waiting(kLeft);
-        }
+        sayLacking();
         // Joined once the device is ready and there is something to draw,
         // drawing from the next frame planned.
         if (renderer_ == nullptr) {
@@ -322,23 +320,32 @@ public:
         frames_->ready(renderer_->composed());
     }
 
-    /// How many things are left until the scene is seen whole, in whichever
-    /// of its views is shown; nought where there never is one. An iteration
-    /// that queued no frame, as while the device is busy, says nothing of it.
-    [[nodiscard]] std::uint32_t left() const {
-        if (scene_->idle() || failed_) {
-            return 0;
+    /// Says what each of the scene's views still lacks, whichever of them are
+    /// shown: a headset's eyes, the players' of a split, or the one of the
+    /// window. A render texture's is none of them, it fills in as it is seen.
+    void sayLacking() {
+        if (scene_->idle()) {
+            return;
         }
         if (!scene_->seen() || renderer_ == nullptr) {
-            return 1;
+            const render::Device* const kDevice = frames_->device();
+            frames_->lacks({.things = 1, .come = kDevice != nullptr ? kDevice->pipelinesCome() : 0});
+            return;
         }
-        std::uint32_t least = renderer_->left();
-        for (const auto* const kViews : {&regions_, &eyes_}) {
-            for (const auto& view : *kViews) {
-                least = std::min(least, view->left());
+        bool apart = !eyes_.empty();
+        for (const std::unique_ptr<TextureView>& eye : eyes_) {
+            frames_->lacks(eye->lacking());
+        }
+        const std::span<const render_scene::RegionFrame> kRegions = scene_->regionFrames();
+        for (std::size_t at = 0; at < kRegions.size() && eyes_.empty(); ++at) {
+            if (kRegions[at].width != 0 && kRegions[at].height != 0) {
+                apart = true;
+                frames_->lacks(at < regions_.size() ? regions_[at]->lacking() : render::Lacking{.things = 1});
             }
         }
-        return least;
+        if (!apart) {
+            frames_->lacks(renderer_->lacking());
+        }
     }
 
     /// A headset's eyes: each eye's view drawn apart, at its own

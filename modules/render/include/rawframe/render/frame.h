@@ -13,6 +13,7 @@
 
 #include "rawframe/composition/participant.h"
 #include "rawframe/render/device.h"
+#include "rawframe/render/loading.h"
 #include "rawframe/render/uploads.h"
 #include "rawframe/result/result.h"
 
@@ -376,14 +377,13 @@ public:
     /// least every `kLongestUnchanged`, so what a window lost while covered
     /// is drawn.
     virtual void unchanged(FrameRecorder& recorder) noexcept = 0;
-    /// Said before a recorder is ready: what it is there to show is still
-    /// on its way (a World whose player is not there yet, a scene still being
-    /// taken up), so this frame is not one `render.tell_frames` counts. `left`
-    /// things are, at least one; said in every iteration, planned or not.
-    virtual void waiting(std::uint32_t left) noexcept = 0;
-    /// What all said to be left in the iteration before; one at the start,
-    /// before anybody could say.
-    [[nodiscard]] virtual std::uint32_t left() const noexcept = 0;
+    /// Said in every iteration, planned or not, by each participant that draws a
+    /// game, for each view it shows: what that lacks for a whole picture, a World
+    /// whose player is not there yet, or meshes still being taken up.
+    virtual void lacks(const Lacking& lacking) noexcept = 0;
+    /// How far that is, as of the iteration before. `render.tell_frames` counts
+    /// from where it is over.
+    [[nodiscard]] virtual const Loading& loading() const noexcept = 0;
     /// How the last frame done kept up with the device.
     [[nodiscard]] virtual FramePace pace() const noexcept = 0;
     /// Whether the last frame planned came to nothing, so what was prepared for

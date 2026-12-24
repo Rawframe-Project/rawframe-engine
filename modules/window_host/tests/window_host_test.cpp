@@ -291,6 +291,90 @@ void registerShowing(composition::ParticipantRegistrar& registrar) noexcept {
 const std::array<composition::RegistrarEntry, 1> kShowing = {composition::RegistrarEntry{
     "window_host_test", &registerShowing, composition::scopeBit(composition::LifetimeScope::Runtime)}};
 
+/// Where the pointer was first seen, and then each press.
+std::vector<std::array<float, 2>> pressedAt;
+
+/// A game covered for its first iterations.
+class Covering final : public composition::Participant {
+public:
+    result::Status start(composition::ParticipantContext& context) noexcept override {
+        RAWFRAME_TRY_ASSIGN(covering_, context.capability(view::kCovering));
+        RAWFRAME_TRY_ASSIGN(pointing_, context.capability(view::kUiPointing));
+        covering_->tell(true);
+        pointing_->onPress([](float x, float y) {
+            pressedAt.push_back({x, y});
+        });
+        return {};
+    }
+    void stop() noexcept override {
+        pointing_->onPress({});
+    }
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+        covering_->tell(++iterations_ < 6);
+        if (const auto kAt = pointing_->pointer(); kAt.has_value() && pressedAt.empty()) {
+            pressedAt.push_back(*kAt);
+        }
+    }
+
+private:
+    view::Covering* covering_ = nullptr;
+    view::UiPointing* pointing_ = nullptr;
+    int iterations_ = 0;
+};
+
+result::Result<composition::ParticipantOwner> makeCovering(composition::ParticipantContext&) noexcept {
+    return composition::ParticipantOwner{new Covering};
+}
+
+constexpr std::array<std::string_view, 2> kCovers = {view::kCovering.name, view::kUiPointing.name};
+
+void registerCovering(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.covering",
+        .factory = &makeCovering,
+        .scope = composition::LifetimeScope::Runtime,
+        .requiredCapabilities = kCovers,
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+        .hostPhases = composition::hostPhaseBit(composition::HostPhase::RunWorlds),
+    });
+}
+
+const std::array<composition::RegistrarEntry, 1> kCovering = {composition::RegistrarEntry{
+    "window_host_test", &registerCovering, composition::scopeBit(composition::LifetimeScope::Runtime)}};
+
+/// The window host, its platform reporting a press and the pointer moved while
+/// the game is covered, and another press long after.
+struct Covered final : window::Program {
+    window_host::WindowHost& host;
+    int frames = 0;
+
+    explicit Covered(window_host::WindowHost& player) : host(player) {
+    }
+
+    result::Status start(window::Windows& windows) override {
+        return host.start(windows);
+    }
+    window::FrameOutcome frame(window::Windows& windows) override {
+        ++frames;
+        window::Event event{.window = host.window()};
+        event.kind = frames == 3 || frames == 12 ? window::EventKind::ButtonDown
+                     : frames == 4               ? window::EventKind::CursorMoved
+                                                 : window::EventKind::None;
+        event.pointer = {.position = frames == 12  ? window::Position{.x = 60, .y = 70}
+                                     : frames == 4 ? window::Position{.x = 30, .y = 40}
+                                                   : window::Position{.x = 10, .y = 10},
+                         .buttons = 1,
+                         .button = window::MouseButton::Left};
+        if (event.kind != window::EventKind::None && host.window().valid()) {
+            RAWFRAME_EXPECT(window::testing::post(windows, event).has_value());
+        }
+        return host.frame(windows);
+    }
+    void stop(window::Windows& windows, const result::Status& status) override {
+        host.stop(windows, status);
+    }
+};
+
 /// The window host, its platform reporting a press over the viewport,
 /// then the window's focus lost, then the pointer moved, a frame or two
 /// apart, as a platform does when another window takes the pointer
@@ -465,6 +549,21 @@ RAWFRAME_TEST(a_press_handed_to_a_viewport_is_called_off_when_the_window_loses_f
     // moved outside it after is no longer its, as no press is held.
     using Kind = world_tooling::WindowInput::Kind;
     RAWFRAME_EXPECT((handed == std::vector<Kind>{Kind::Press, Kind::Leave}));
+}
+
+RAWFRAME_TEST(a_press_while_the_game_is_covered_reaches_nobody) {
+    auto configuration = composition::Configuration::parse("host.maximum_iterations = 16\n");
+    RAWFRAME_EXPECT(configuration.has_value());
+    if (!configuration.has_value()) {
+        return;
+    }
+    pressedAt.clear();
+    window_host::WindowHost player{host::HostRequest{
+        .role = composition::TargetRole::Client, .registrars = kCovering, .configuration = &*configuration}};
+    Covered covered{player};
+    RAWFRAME_EXPECT(window::testing::run(covered, window::RunSettings{}).has_value());
+    // The pointer is where it went meanwhile, once the cover is off.
+    RAWFRAME_EXPECT((pressedAt == std::vector<std::array<float, 2>>{{30, 40}, {60, 70}}));
 }
 
 RAWFRAME_TEST(a_press_outlives_the_pointer_leaving_a_previews_window_but_not_its_focus) {

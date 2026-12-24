@@ -683,6 +683,8 @@ RAWFRAME_TEST(ALoadingNeverGoesBackAndGivesWayToThePicture) {
         before = screen.share();
         ++step;
     }
+    // One that nothing is left of as it is first asked for never shows.
+    RAWFRAME_EXPECT(render_canvas_gpu::LoadingScreen{}.at({}, 0, 1280, 720, 1) == nullptr);
     // Whole: it fades over the picture and is gone, whatever loads later.
     RAWFRAME_EXPECT(kAt(1'300, 0) == 4 && screen.share() == 1);
     RAWFRAME_EXPECT(!kAt(1'600, 0).has_value() && !kAt(1'700, 9).has_value());

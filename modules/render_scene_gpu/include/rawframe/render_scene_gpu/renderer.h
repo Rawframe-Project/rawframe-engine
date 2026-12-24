@@ -270,11 +270,10 @@ public:
     /// come since, nor another texture under one's name. A picture that only
     /// looks finished is not.
     [[nodiscard]] bool settled() const;
-    /// How many things its first whole picture still waits for: pipelines being
-    /// made, meshes and textures not given yet, and the picture itself. Nought
-    /// for good once one was drawn that lacked nothing, but that a sky did not
-    /// turn into the next yet, or once nothing more has come for some seconds.
-    [[nodiscard]] std::uint32_t left() const;
+    /// What its last frame lacked: meshes and textures not given, pipelines
+    /// being made, and the picture itself. Nothing once one was drawn whole, but
+    /// that a sky did not turn into the next yet.
+    [[nodiscard]] render::Lacking lacking() const;
 
     [[nodiscard]] const RendererStatistics& statistics() const noexcept;
     /// The scene's textures refused since this was last asked for a format
@@ -387,8 +386,8 @@ public:
     /// Whether its last frame drew the whole of what it was given
     /// (`SceneRenderer::settled`).
     [[nodiscard]] bool settled() const;
-    /// What its first whole picture waits for (`SceneRenderer::left`).
-    [[nodiscard]] std::uint32_t left() const;
+    /// What it lacked (`SceneRenderer::lacking`).
+    [[nodiscard]] render::Lacking lacking() const;
     /// As the scene's (`SceneRenderer::meshesPast`, `refusedTextures`).
     [[nodiscard]] std::optional<MeshesPast> meshesPast() noexcept;
     [[nodiscard]] std::vector<render::RefusedTexture> refusedTextures();

@@ -43,7 +43,6 @@
 #include "writes.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -76,11 +75,6 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
 /// The textures the renderer itself has every frame sample: white, dark, and
 /// a plain grading table.
 constexpr std::size_t kOwnTextures = 3;
-
-/// How long a picture that lacks something is waited for while no more of it
-/// comes: a thing missing for good, as a mesh that cannot be read, holds it up
-/// no longer.
-constexpr std::chrono::seconds kLongestForNothing{5};
 
 static_assert(cover_gpu::kInstanceBytes == kInstanceBytes, "a clump is placed as a model is");
 
@@ -211,35 +205,15 @@ struct SceneRenderer::State {
     /// waiting for: its pipeline takes the longest, and that a sky turns a little
     /// later is not seen.
     bool skyWaits = false;
-    /// Whether a frame was drawn that lacked nothing else, or what it lacks has
-    /// stopped coming; and the fewest things left so far, since when.
-    bool whole = false;
-    std::uint32_t leastLeft = UINT32_MAX;
-    std::chrono::steady_clock::time_point leastSince;
 
-    /// The meshes and textures this frame asked for and was not given.
+    /// The meshes and textures this frame asked for and was not given, but for
+    /// the render textures, which the views before it draw.
     [[nodiscard]] std::uint32_t missing() const {
-        const auto kOpen = [](const Given& each) {
-            return each.none;
+        const auto kOpen = [this](const Given& each) {
+            return each.none && !std::ranges::contains(views, each.id, &TextureView::id);
         };
         return static_cast<std::uint32_t>(std::ranges::count_if(givenMeshes, kOpen) +
                                           std::ranges::count_if(givenTextures, kOpen));
-    }
-
-    /// Those, and the pipelines being made.
-    [[nodiscard]] std::uint32_t left() const {
-        return missing() + device->pipelinesOpen();
-    }
-
-    /// Of a frame drawn.
-    void judgeWhole() {
-        const std::uint32_t kLeft = left();
-        const auto kNow = std::chrono::steady_clock::now();
-        if (kLeft < leastLeft) {
-            leastLeft = kLeft;
-            leastSince = kNow;
-        }
-        whole = whole || (!unfinished && missing() == 0) || kNow - leastSince >= kLongestForNothing;
     }
 
     [[nodiscard]] bool settled() const {
@@ -1200,7 +1174,6 @@ struct SceneRenderer::State {
         statistics.textureBytes += textures->statistics().uploadBytes - kBytes;
         if (submitted) {
             ++statistics.frames;
-            judgeWhole();
             statistics.framesSmoothed += picture->smoothed() ? 1 : 0;
             statistics.framesOverlaid += overlay->enabled() ? 1 : 0;
             statistics.overlayPieces += overlay->drawn();
@@ -1416,8 +1389,13 @@ bool SceneRenderer::settled() const {
     return state_->settled();
 }
 
-std::uint32_t SceneRenderer::left() const {
-    return state_->whole ? 0 : 1 + state_->left();
+render::Lacking SceneRenderer::lacking() const {
+    const std::uint32_t kMissing = state_->missing();
+    const bool kWhole = !state_->unfinished && kMissing == 0;
+    // Its pipelines alone hold nothing up: some are of what is not in view.
+    return {.things = kWhole ? 0 : 1 + kMissing + state_->device->pipelinesOpen(),
+            .come = state_->device->pipelinesCome() + state_->statistics.uploadBytes +
+                    state_->statistics.textureBytes};
 }
 
 const RendererStatistics& SceneRenderer::statistics() const noexcept {

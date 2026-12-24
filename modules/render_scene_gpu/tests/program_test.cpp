@@ -1053,12 +1053,12 @@ RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     frame.draws = {box(4, 1.5F, {1, 1, 1, 1})};
     // The scene's own pipelines first, however long this machine compiles them:
     // something is left until a picture is drawn that lacks nothing.
-    RAWFRAME_EXPECT((**made).left() > 0);
-    for (int wait = 0; wait < 60'000 && (**made).left() > 0; ++wait) {
+    RAWFRAME_EXPECT((**made).lacking().things > 0);
+    for (int wait = 0; wait < 60'000 && (**made).lacking().things > 0; ++wait) {
         RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
         std::this_thread::sleep_for(std::chrono::milliseconds{1});
     }
-    RAWFRAME_EXPECT((**made).statistics().frames > 0 && (**made).left() == 0);
+    RAWFRAME_EXPECT((**made).statistics().frames > 0 && (**made).lacking().things == 0);
     for (int worker = 0; worker < 2; ++worker) {
         RAWFRAME_EXPECT(workers
                             .submit(kOwner,

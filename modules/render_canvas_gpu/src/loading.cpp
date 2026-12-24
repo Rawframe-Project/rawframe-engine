@@ -37,6 +37,11 @@ LoadingScreen::at(execution::MonotonicInstant now, std::uint32_t left, float wid
     if (gone_) {
         return nullptr;
     }
+    // Whole before it was ever seen: a flash of its ground would be all.
+    if (!began_.has_value() && left == 0) {
+        gone_ = true;
+        return nullptr;
+    }
     began_ = began_.value_or(now);
     const float kPassed = secondsOf(now - last_.value_or(now));
     last_ = now;

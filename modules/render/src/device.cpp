@@ -323,6 +323,7 @@ struct Device::State {
     std::map<std::uint64_t, mrhiResult> answers;
     /// The pipelines' requests the device owes an answer for.
     std::set<std::uint64_t> compiling;
+    std::uint64_t pipelinesCome = 0;
     bool lost = false;
     /// The settings handed a cache past `kMostPipelineCacheBytes`.
     bool cacheTooLarge = false;
@@ -902,7 +903,7 @@ void Device::pump() {
         }
         const std::uint64_t kRequest = requestKey(record.request.index1, record.request.generation);
         state_->answers[kRequest] = record.outcome;
-        state_->compiling.erase(kRequest);
+        state_->pipelinesCome += state_->compiling.erase(kRequest);
     }
     if (state_->builds != nullptr) {
         state_->builds->pump();
@@ -924,6 +925,10 @@ std::optional<result::Status> Device::answer(std::uint64_t request) {
 
 std::uint32_t Device::pipelinesOpen() const noexcept {
     return static_cast<std::uint32_t>(state_->compiling.size());
+}
+
+std::uint64_t Device::pipelinesCome() const noexcept {
+    return state_->pipelinesCome;
 }
 
 bool Device::compiling() const noexcept {

@@ -448,6 +448,30 @@ bool WindowHost::forwarded(const window::Event& event) {
     }
 }
 
+bool WindowHost::coveredFrom(const window::Event& event) {
+    switch (event.kind) {
+    case window::EventKind::CursorMoved:
+        pointedCovered_ = event;
+        return true;
+    case window::EventKind::CursorLeft:
+        pointedCovered_.reset();
+        return false;
+    case window::EventKind::KeyDown:
+    case window::EventKind::TextInput:
+    case window::EventKind::ImePreedit:
+    case window::EventKind::ButtonDown:
+    case window::EventKind::Wheel:
+    case window::EventKind::RawPointerDelta:
+    case window::EventKind::TouchDown:
+    case window::EventKind::TouchMoved:
+    case window::EventKind::GamepadButtonDown:
+    case window::EventKind::GamepadAxisMoved:
+        return true;
+    default:
+        return false;
+    }
+}
+
 WindowHost::WindowHost(const host::HostRequest& request, WindowHostSettings settings)
     : request_(request), settings_(std::move(settings)) {
     lent_.push_back(composition::LentCapability{input_kest::kFeed.name, composition::provideAs(feed_)});
@@ -459,6 +483,7 @@ WindowHost::WindowHost(const host::HostRequest& request, WindowHostSettings sett
     lent_.push_back(composition::LentCapability{view::kUiNavigation.name, composition::provideAs(navigation_)});
     lent_.push_back(composition::LentCapability{ui::kAccessSeat.name, composition::provideAs(access_)});
     lent_.push_back(composition::LentCapability{view::kHeadsetAway.name, composition::provideAs(away_)});
+    lent_.push_back(composition::LentCapability{view::kCovering.name, composition::provideAs(covering_)});
     lent_.push_back(composition::LentCapability{view::kFilesDropped.name, composition::provideAs(dropped_)});
     lent_.push_back(composition::LentCapability{view::kFileDialogs.name, composition::provideAs(dialogs_)});
     lent_.push_back(composition::LentCapability{view::kClipboard.name, composition::provideAs(clipboard_)});
@@ -629,6 +654,10 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
             }
         }
     }
+    // Where the pointer went while the game was covered, once it is not.
+    if (pointedCovered_.has_value() && !covering_.covers()) {
+        injected_.push_front(*std::exchange(pointedCovered_, std::nullopt));
+    }
     while (!awaitingRead_) {
         std::optional<window::Event> event;
         if (!injected_.empty()) {
@@ -690,6 +719,9 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
                               view::ViewSize{.width = views_.window().width, .height = views_.window().height})) {
                 continue;
             }
+        }
+        if (covering_.covers() && coveredFrom(*event)) {
+            continue;
         }
         bridge_->take(*event);
         takeCursor(windows, *event);
