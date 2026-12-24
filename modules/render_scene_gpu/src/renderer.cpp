@@ -78,6 +78,8 @@ static_assert(cover_gpu::kInstanceBytes == kInstanceBytes, "a clump is placed as
 
 } // namespace
 
+#include "missing_effects.h"
+
 struct SceneRenderer::State {
     render::Device* device = nullptr;
     mrhiDevice* native = nullptr;
@@ -485,6 +487,7 @@ struct SceneRenderer::State {
         pipelines->frameWants(effect);
         RAWFRAME_TRY_ASSIGN(const bool kMade, pipelines->wanted(effect));
         unfinished = unfinished || !kMade;
+        noteMissing(kMade, statistics.framesWaiting, statistics.frames, static_cast<int>(effect));
         return kMade;
     }
 
