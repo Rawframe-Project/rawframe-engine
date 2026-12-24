@@ -69,10 +69,30 @@ RAWFRAME_TEST(ProgressCountsWaitingRunningAndFinishedWork) {
     // it stays so, which is what a stall looks like.
     const ExecutorProgress kHeld = executor.progress();
     RAWFRAME_EXPECT(kHeld.running == 1 && kHeld.waiting == 1 && kHeld.completed == 0);
+    // One of an owner whose tasks may outlast any measure is none of it.
+    constexpr OwnerId kOutlasting{8};
+    RAWFRAME_EXPECT(executor.admitOwner(kOutlasting, Quota{.maximumPendingTasks = 1, .mayOutlast = true}).has_value());
+    RAWFRAME_EXPECT(executor.submit(kOutlasting, Priority::Normal, []() noexcept {}).has_value());
+    RAWFRAME_EXPECT(executor.pendingTasks() == 2 && executor.progress().waiting == 1);
     gate.open.store(true);
     executor.stop();
     const ExecutorProgress kDone = executor.progress();
     RAWFRAME_EXPECT(kDone.running == 0 && kDone.waiting == 0 && kDone.completed == 2);
+    Executor held{oneWorker()};
+    Gate compiling;
+    RAWFRAME_EXPECT(held.admitOwner(kOutlasting, Quota{.maximumPendingTasks = 1, .mayOutlast = true}).has_value());
+    RAWFRAME_EXPECT(held.submit(kOutlasting,
+                                Priority::Normal,
+                                [&compiling]() noexcept {
+                                    compiling.wait();
+                                })
+                        .has_value());
+    while (!compiling.entered.load()) {
+        std::this_thread::yield();
+    }
+    RAWFRAME_EXPECT(held.progress().running == 0);
+    compiling.open.store(true);
+    held.stop(); // before the gate its worker reads goes
 }
 
 RAWFRAME_TEST(OwnersNeedAnAcceptedQuota) {

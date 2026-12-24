@@ -213,12 +213,16 @@ std::optional<Executor::Slot> Executor::popLocked() noexcept {
         backgroundWaitingSince_ = queue.size != 0 ? std::optional{clock_->now()} : std::nullopt;
     }
 
-    Slot taken{.task = std::move(slot.task), .owner = slot.owner, .next = kNone};
+    Slot taken{.task = std::move(slot.task),
+               .owner = slot.owner,
+               .next = kNone,
+               .outlasts = owners_[slot.owner].quota.mayOutlast};
     slot.next = freeHead_;
     freeHead_ = kIndex;
     --owners_[taken.owner].pending;
     --pending_;
     ++running_;
+    outlasting_ += taken.outlasts ? 1 : 0;
     return taken;
 }
 
@@ -229,7 +233,8 @@ void Executor::runSlot(Slot& slot) noexcept {
     {
         const std::lock_guard kLock{mutex_};
         --running_;
-        ++completed_;
+        outlasting_ -= slot.outlasts ? 1 : 0;
+        completed_ += slot.outlasts ? 0 : 1;
         nowIdle = running_ == 0 && pending_ == 0;
     }
     if (nowIdle) {
@@ -345,7 +350,11 @@ std::size_t Executor::pendingTasks() const noexcept {
 
 ExecutorProgress Executor::progress() const noexcept {
     const std::lock_guard kLock{mutex_};
-    return ExecutorProgress{.waiting = pending_, .running = running_, .completed = completed_};
+    std::size_t waiting = pending_;
+    for (std::size_t index = 0; index < ownerCount_; ++index) {
+        waiting -= owners_[index].quota.mayOutlast ? owners_[index].pending : 0;
+    }
+    return ExecutorProgress{.waiting = waiting, .running = running_ - outlasting_, .completed = completed_};
 }
 
 const Executor* Executor::current() noexcept {
