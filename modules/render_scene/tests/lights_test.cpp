@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <memory>
 #include <numbers>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -287,23 +288,46 @@ RAWFRAME_TEST(PunctualShadowsShareOneAtlasByCover) {
     const SceneFrame& kCoach = coach.frame(kCamera);
     RAWFRAME_EXPECT(kCoach.lightShadows.slots.size() == std::size_t{18} * 6 && kCoach.lightShadows.evicted == 0 &&
                     kCoach.lightShadows.slots[0].side == 512 && kCoach.lightShadows.slots[107].side == 128);
-    // A lamp whose cover falls a little under what earned its squares keeps
-    // them, and one that comes there has smaller ones.
-    const auto kSideAt = [&kPlace, &kCamera](std::initializer_list<double> eyes) {
-        Rig alone;
-        kPlace(alone,
-               PointLight{.lumens = 800, .range = 3.5F, .color = 0xFFFFFFFF, .shadows = true},
-               kPointId,
-               {.x = 100, .y = 2, .z = -6.5, .qw = 1});
-        std::uint32_t side = 0;
-        for (const double kZ : eyes) {
-            SceneCamera camera = kCamera;
-            camera.eye[2] = kZ;
-            side = alone.frame(camera).lightShadows.slots[0].side;
+    // All that the atlas holds at the least side cast, 42, and no more.
+    const auto kLamps = [&kPlace](Rig& into, int count) {
+        for (int lamp = 0; lamp < count; ++lamp) {
+            kPlace(into,
+                   PointLight{.lumens = 800, .range = 3.5F, .color = 0xFFFFFFFF, .shadows = true},
+                   kPointId,
+                   {.x = 100 + (lamp % 2 == 0 ? -1.4 : 1.4), .y = 2, .z = -1.0 - (lamp / 2), .qw = 1});
         }
-        return side;
     };
-    RAWFRAME_EXPECT(kSideAt({0}) == 512 && kSideAt({1}) == 256 && kSideAt({0, 1}) == 512 && kSideAt({0, 3}) == 256);
+    Rig full;
+    kLamps(full, 43);
+    const SceneFrame& kFull = full.frame(kCamera);
+    RAWFRAME_EXPECT(kFull.lightShadows.slots.size() == std::size_t{42} * 6 && kFull.lightShadows.evicted == 1);
+    // Two rows of lamps, as in a coach: the squares' sides by lamp, from each of
+    // these eyes in turn, and how much farther off the lamp of the largest is
+    // than the nearest.
+    Rig rows;
+    kLamps(rows, 18);
+    std::vector<std::uint32_t> before;
+    for (const auto& [kX, kZ, kSways] : {std::tuple{-0.01, 0.0, false},
+                                         {0.01, 0.0, true},
+                                         {-0.01, 0.01, true},
+                                         {0.0, -4.0, false},
+                                         {0.0, 0.0, false}}) {
+        SceneCamera camera = kCamera;
+        camera.eye[0] += kX;
+        camera.eye[2] = kZ;
+        const SceneFrame& kSeen = rows.frame(camera);
+        std::vector<std::uint32_t> sides;
+        std::array<float, 2> off{1000, 1000};
+        for (const SceneLight& light : kSeen.lights3d) {
+            sides.push_back(light.shadowSlots > 0 ? kSeen.lightShadows.slots[light.shadowSlot].side : 0);
+            const float kOff = std::hypot(light.position[0], light.position[1], light.position[2]);
+            off[0] = std::min(off[0], kOff);
+            off[1] = sides.back() == 512 ? kOff : off[1];
+        }
+        RAWFRAME_EXPECT(!kSways || sides == before);
+        RAWFRAME_EXPECT(std::ranges::min(sides) == 128 && off[1] <= off[0] * 1.26F);
+        before = std::move(sides);
+    }
     auto none = *Scene::create(*rig.schema,
                                {.models = {kModelId},
                                 .points = {kPointId},

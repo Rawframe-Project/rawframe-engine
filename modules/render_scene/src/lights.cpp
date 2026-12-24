@@ -4,6 +4,8 @@
 #include <cmath>
 #include <functional>
 #include <numbers>
+#include <ranges>
+#include <span>
 #include <tuple>
 #include <utility>
 
@@ -177,6 +179,68 @@ void clusterLights(SceneFrame& frame,
     }
 }
 
+namespace {
+
+/// A lamp that casts: how much it counts, its light, its faces, and the side of
+/// its squares, now and as its cover earns.
+struct Sharer {
+    float counts = 0;
+    std::uint32_t at = 0;
+    std::uint32_t faces = 0;
+    std::uint32_t side = 0;
+    std::uint32_t earned = 0;
+};
+
+/// `sharers`, those that count most first, their squares' sides shared out of
+/// `cells` of the `smallest` side, which hold every one at that side. Each
+/// keeps what it had. Where those that came leave too little, the last give up
+/// half of theirs. Then what is free goes to the first that earn more, but for
+/// an eighth of the atlas, so that one that comes takes nothing from another.
+/// Past that a lamp takes from one that has more and counts a quarter less.
+void shareOut(std::span<Sharer> sharers, std::uint64_t cells, std::uint32_t smallest) {
+    const auto kTakes = [smallest](const Sharer& sharer, std::uint32_t side) {
+        return sharer.faces * std::uint64_t{side / smallest} * (side / smallest);
+    };
+    std::uint64_t used = 0;
+    for (const Sharer& sharer : sharers) {
+        used += kTakes(sharer, sharer.side);
+    }
+    const auto kHalve = [&used, &kTakes](Sharer& sharer) {
+        used -= kTakes(sharer, sharer.side) - kTakes(sharer, sharer.side / 2);
+        sharer.side /= 2;
+    };
+    for (Sharer& last : std::views::reverse(sharers)) {
+        while (used > cells && last.side > smallest) {
+            kHalve(last);
+        }
+    }
+    const std::uint64_t kShared = cells - (cells / 8);
+    for (Sharer& sharer : sharers) {
+        while (sharer.side < sharer.earned) {
+            const std::uint64_t kMore = kTakes(sharer, sharer.side * 2) - kTakes(sharer, sharer.side);
+            const auto kGives = [&sharer](const Sharer& last) {
+                return last.side > sharer.side && last.counts * kSquareKept < sharer.counts;
+            };
+            std::uint64_t given = 0;
+            for (const Sharer& last : sharers) {
+                given += kGives(last) ? kTakes(last, last.side) - kTakes(last, sharer.side) : 0;
+            }
+            if (used + kMore > kShared + given) {
+                break;
+            }
+            for (Sharer& last : std::views::reverse(sharers)) {
+                while (used + kMore > kShared && kGives(last)) {
+                    kHalve(last);
+                }
+            }
+            used += kMore;
+            sharer.side *= 2;
+        }
+    }
+}
+
+} // namespace
+
 void shadowLights(SceneFrame& frame,
                   std::vector<ShadowAsker>& shadowed,
                   std::span<const ShadowCandidate> candidates,
@@ -188,80 +252,67 @@ void shadowLights(SceneFrame& frame,
     out.casters.clear();
     out.evicted = 0;
     out.overLimit = 0;
-    const LightShadowSettings& kAtlas = atlas;
-    std::vector<std::pair<float, std::uint32_t>> asking;
+    const std::uint64_t kAcross = atlas.smallest > 0 ? atlas.side / atlas.smallest : 0;
+    const std::uint64_t kCells = kAcross * kAcross;
+    const auto kEarned = [&atlas](float cover) {
+        std::uint32_t side = atlas.largest;
+        for (float earned = 0.5F; side > atlas.smallest && cover < earned; earned /= 2) {
+            side /= 2;
+        }
+        return side;
+    };
+    std::vector<Sharer> asking;
     for (std::uint32_t at = 0; at < frame.lights3d.size(); ++at) {
+        const std::uint32_t kHad = std::exchange(shadowed[at].side, 0);
         if (!shadowed[at].asks) {
-            shadowed[at].side = 0;
             continue;
         }
         const SceneLight& kLight = frame.lights3d[at];
         const float kAway =
             std::sqrt((kLight.position[0] * kLight.position[0]) + (kLight.position[1] * kLight.position[1]) +
                       (kLight.position[2] * kLight.position[2]));
-        const float kCover = kLight.range / std::max(kAway, kLight.range);
-        asking.emplace_back(shadowed[at].side > 0 ? kCover * kSquareKept : kCover, at);
+        const float kCover = kLight.range / std::max(kAway, 0.01F);
+        // One that had squares keeps their side until it earns another by a
+        // quarter more than it takes, or less.
+        const std::uint32_t kSide =
+            kHad > 0 ? std::clamp(kHad, kEarned(kCover / kSquareKept), kEarned(kCover * kSquareKept)) : kEarned(kCover);
+        asking.push_back({.counts = kHad > 0 ? kCover * kSquareKept : kCover,
+                          .at = at,
+                          .faces = kLight.spot ? 1U : 6U,
+                          .side = std::min(std::max(kHad, atlas.smallest), kSide),
+                          .earned = kSide});
     }
-    std::ranges::stable_sort(asking, std::greater{}, &std::pair<float, std::uint32_t>::first);
-    const std::uint64_t kCells = kAtlas.smallest > 0 ? kAtlas.side / kAtlas.smallest : 0;
-    std::uint64_t used = 0;
-    // What those that still wait take at the least: kept free for them, up to
-    // half of the atlas, so that the first do not take all of it.
-    std::uint64_t waiting = 0;
-    for (std::size_t at = 0; at < std::min(asking.size(), limits.maximumShadowedLights); ++at) {
-        waiting += frame.lights3d[asking[at].second].spot ? 1 : 6;
-    }
-    // Light, side: in the order granted.
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> granted;
-    const auto kEarned = [&kAtlas](float cover) {
-        std::uint32_t side = kAtlas.largest;
-        for (float earned = 0.5F; side > kAtlas.smallest && cover < earned; earned /= 2) {
-            side /= 2;
-        }
-        return side;
-    };
-    for (const auto& [kCounts, kAt] : asking) {
-        const std::uint32_t kHad = std::exchange(shadowed[kAt].side, 0);
-        if (granted.size() == limits.maximumShadowedLights || kCells == 0) {
+    std::ranges::stable_sort(asking, std::greater{}, &Sharer::counts);
+    // Those the atlas holds at the least side, by how much they count.
+    std::uint64_t taken = 0;
+    std::vector<Sharer> granted;
+    for (const Sharer& sharer : asking) {
+        if (granted.size() == limits.maximumShadowedLights || taken + sharer.faces > kCells) {
             ++out.evicted;
             continue;
         }
-        // What it counts is a quarter over its cover where it had squares.
-        std::uint32_t side = kHad > 0
-                                 ? std::clamp(kHad, kEarned(kCounts / (kSquareKept * kSquareKept)), kEarned(kCounts))
-                                 : kEarned(kCounts);
-        const std::uint64_t kFaces = frame.lights3d[kAt].spot ? 1 : 6;
-        waiting -= std::min(waiting, kFaces);
-        const std::uint64_t kKept = std::min(waiting, kCells * kCells / 2);
-        while (side > kAtlas.smallest &&
-               used + kKept + (kFaces * (side / kAtlas.smallest) * (side / kAtlas.smallest)) > kCells * kCells) {
-            side /= 2;
-        }
-        if (used + kFaces > kCells * kCells) {
-            ++out.evicted;
-            continue;
-        }
-        used += kFaces * (side / kAtlas.smallest) * (side / kAtlas.smallest);
-        granted.emplace_back(kAt, side);
-        shadowed[kAt].side = side;
+        taken += sharer.faces;
+        granted.push_back(sharer);
     }
     if (granted.empty()) {
         return;
     }
-    out.side = kAtlas.side;
-    std::ranges::stable_sort(granted, std::greater{}, &std::pair<std::uint32_t, std::uint32_t>::second);
+    shareOut(granted, kCells, atlas.smallest);
+    out.side = atlas.side;
+    std::ranges::stable_sort(granted, std::greater{}, &Sharer::side);
     std::uint64_t cursor = 0;
-    for (const auto& [kAt, kSide] : granted) {
-        SceneLight& light = frame.lights3d[kAt];
+    for (const Sharer& sharer : granted) {
+        shadowed[sharer.at].side = sharer.side;
+        SceneLight& light = frame.lights3d[sharer.at];
         light.shadowSlot = static_cast<std::uint32_t>(out.slots.size());
         light.shadowSlots = light.spot ? 1 : 6;
         for (std::uint32_t face = 0; face < light.shadowSlots; ++face) {
             const auto [kX, kY] = mortonOf(cursor);
-            cursor += std::uint64_t{kSide / kAtlas.smallest} * (kSide / kAtlas.smallest);
+            cursor += std::uint64_t{sharer.side / atlas.smallest} * (sharer.side / atlas.smallest);
             ShadowSlot slot = shadowSlotOf(light, face);
-            slot.x = kX * kAtlas.smallest;
-            slot.y = kY * kAtlas.smallest;
-            slot.side = kSide;
+            slot.x = kX * atlas.smallest;
+            slot.y = kY * atlas.smallest;
+            slot.side = sharer.side;
             cast(out, slot, light.range, candidates, limits);
             out.slots.push_back(slot);
         }
