@@ -6,6 +6,7 @@ rawframe_module(NAME cook
             src/text.cpp src/texture.cpp src/tilemap.cpp
     DEPS blockout terrain tilemap scatter sequence vfx cover stand light_volume process localization animation material graph mesh_import mesh texture_import texture font_import ui scene world_kest input kest_library kest audio_import audio content document execution result base
 )
+rawframe_importer_digests(TARGET rawframe_cook)
 
 rawframe_module_tests(NAME cook SOURCES tests/blockout_test.cpp tests/cook_test.cpp tests/cover_test.cpp tests/light_volume_test.cpp tests/font_test.cpp tests/material_test.cpp tests/scatter_test.cpp tests/sequence_test.cpp tests/vfx_test.cpp tests/terrain_test.cpp tests/texture_test.cpp tests/tilemap_test.cpp)
 if(TARGET rawframe_cook_tests)

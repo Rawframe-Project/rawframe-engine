@@ -18,6 +18,7 @@
 #include "rawframe/cook/errors.h"
 #include "rawframe/cook/font.h"
 #include "rawframe/cook/game.h"
+#include "rawframe/cook/importers.h"
 #include "rawframe/cook/kest.h"
 #include "rawframe/cook/material.h"
 #include "rawframe/cook/mesh.h"
@@ -87,8 +88,28 @@ RAWFRAME_TEST(SourcesCookIntoVerifiedArtifacts) {
     const CookReport kAgain = kProject.cook();
     RAWFRAME_EXPECT(kAgain.cooked == 0 && kAgain.reused == 2 && kAgain.failures.empty());
     RAWFRAME_EXPECT(readText(kProject.output / "content.manifest") == kManifestText);
-    // Another tool reuses nothing another made.
+    // Another tool reuses nothing another made, unless the importer says what
+    // it is made of: then that alone counts. Each of the engine's does.
     RAWFRAME_EXPECT(kProject.cook(2).cooked == 2);
+    std::vector<Importer> importers = engineImporters();
+    RAWFRAME_EXPECT(std::ranges::none_of(importers, [](const Importer& each) {
+        return each.madeOf.size() != 64;
+    }));
+    const auto kCookedBy = [&](std::uint8_t tool) {
+        base::Sha256Digest toolchain{};
+        toolchain[0] = std::byte{tool};
+        const auto kReport = cookSources({.sources = kProject.sources,
+                                          .output = kProject.output,
+                                          .cache = kProject.cache,
+                                          .importers = importers,
+                                          .toolchain = toolchain});
+        return kReport.has_value() ? kReport->cooked : 99;
+    };
+    RAWFRAME_EXPECT(kCookedBy(1) == 2 && kCookedBy(2) == 0);
+    for (Importer& each : importers) {
+        each.madeOf = "another";
+    }
+    RAWFRAME_EXPECT(kCookedBy(2) == 2);
 }
 
 RAWFRAME_TEST(ACookToldEachSourceStopsWhereItIsToldToPublishingNothing) {
