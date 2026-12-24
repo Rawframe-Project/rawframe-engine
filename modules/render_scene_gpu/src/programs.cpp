@@ -14,6 +14,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <span>
 #include <string>
 #include <string_view>
@@ -122,6 +124,17 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
                     shading.refusal = refusalOf(kMade.error(), kBytes == &kProgram->containers ? "scene" : "shadow");
                 }
             }
+        }
+        if (const char* into = std::getenv("RF_PROGRAMS"); made && into != nullptr) {
+            static std::FILE* const kInto = std::fopen(into, "w");
+            std::fprintf(kInto,
+                         "%u %u %016llx %zu %zu\n",
+                         shading.shader.index1,
+                         shading.shadowShader.index1,
+                         static_cast<unsigned long long>(shading.material),
+                         kProgram->containers.at(kContainer).size(),
+                         kProgram->shadows.at(kContainer).size());
+            std::fflush(kInto);
         }
         // The prepass's surfaces are wanted once a view wants them.
         const bool kSurfaced = asked_.at(static_cast<std::size_t>(Effect::Surfaces));
