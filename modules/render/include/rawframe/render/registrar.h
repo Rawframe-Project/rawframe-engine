@@ -8,7 +8,7 @@ namespace rawframe::render {
 
 /// Contributes the Runtime-scoped participant `rawframe.render.device`,
 /// which asks for the process's one device when it starts, moves
-/// its opening on in `platform_poll` until it is ready, and lends it as
+/// its opening on in `present` until it is ready, and lends it as
 /// `rawframe.render.device` (`DeviceHolder`). Never in a dedicated server.
 /// Without `render.device` it asks for none, and lends none. Where a
 /// headset that answered is lent (`rawframe.render.headset`), its
