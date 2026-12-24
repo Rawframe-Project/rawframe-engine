@@ -243,6 +243,8 @@ public:
             ++framesWithoutDevice_;
             return;
         }
+        // Nothing else wants the processor as much until a picture is whole.
+        device->compileWide(!loading_.over());
         if (framer_ == nullptr) {
             auto made = Framer::create(*device, framesRunning_);
             if (!made.has_value()) {
