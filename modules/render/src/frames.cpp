@@ -10,18 +10,18 @@
 #include "rawframe/render/registrar.h"
 #include "shared_ring.h"
 
-#include <chrono>
-#include <cstdio>
-#include <cstdlib>
-#include <thread>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -658,19 +658,25 @@ private:
             readWidth_ = picture->width;
             readHeight_ = picture->height;
             ++readBacks_;
-            // MEASURING, never pushed: every picture to the program RF_FILM names; with when it came, unless RF_FILM_RAW.
+            // MEASURING, never pushed: every picture to the program RF_FILM names; with when it came, unless
+            // RF_FILM_RAW.
 #if defined(_WIN32)
-            static std::FILE* const kFilm = std::getenv("RF_FILM") != nullptr ? ::_popen(std::getenv("RF_FILM"), "wb") : nullptr;
+            static std::FILE* const kFilm =
+                std::getenv("RF_FILM") != nullptr ? ::_popen(std::getenv("RF_FILM"), "wb") : nullptr;
 #else
-            static std::FILE* const kFilm = std::getenv("RF_FILM") != nullptr ? ::popen(std::getenv("RF_FILM"), "w") : nullptr;
+            static std::FILE* const kFilm =
+                std::getenv("RF_FILM") != nullptr ? ::popen(std::getenv("RF_FILM"), "w") : nullptr;
 #endif
-            static const std::uint64_t kFilmFrom = std::getenv("RF_FILM_FROM") != nullptr ? std::strtoull(std::getenv("RF_FILM_FROM"), nullptr, 10) : 0;
+            static const std::uint64_t kFilmFrom =
+                std::getenv("RF_FILM_FROM") != nullptr ? std::strtoull(std::getenv("RF_FILM_FROM"), nullptr, 10) : 0;
             static const bool kFilmRaw = std::getenv("RF_FILM_RAW") != nullptr;
             static const bool kFilmSteps = std::getenv("RF_STEP") != nullptr;
             if (kFilm != nullptr && readBacks_ > kFilmFrom) {
                 if (!kFilmRaw) {
                     const double kAt = kFilmSteps ? static_cast<double>(readBacks_) * 1000.0 / 60.0
-                                                  : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                                                  : std::chrono::duration<double, std::milli>(
+                                                        std::chrono::steady_clock::now().time_since_epoch())
+                                                        .count();
                     const std::array<std::uint32_t, 2> kSides = {readWidth_, readHeight_};
                     static_cast<void>(std::fwrite(&kAt, sizeof kAt, 1, kFilm));
                     static_cast<void>(std::fwrite(kSides.data(), sizeof kSides, 1, kFilm));
