@@ -76,8 +76,8 @@ Screen vs(uint vertex : SV_VulkanVertexID)
     return screenOf(vertex);
 }
 
-// The light's own quarter, without the bloom, which the picture's pass adds
-// after the lift: a lamp's glow on a dark window is not lifted with the window.
+// The light's own quarter, without the bloom: the picture's pass lowers that
+// with the place it falls on, and never lifts it (tonemap.slang).
 [shader("fragment")]
 Pyramid first(Screen screen)
 {

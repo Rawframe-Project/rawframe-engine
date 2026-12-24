@@ -190,14 +190,20 @@ float4 fs(Screen screen) : SV_Target0
     const int2 size = int2(int(width), int(height));
     const int2 texel = min(int2(screen.uv * float2(size)), size - 1);
     float3 seen = bounded(scene.Load(int3(texel, 0)).rgb);
+    // The glow on a place is lowered with it, or it would stand in a sky that is
+    // held back as a disc with an edge. It is not lifted with one: a lamp's glow
+    // on a dark window stays as faint as it is.
+    float glowing = 1.0;
     if (grade.local.x > 0.5)
     {
         const float2 lift = lifts.SampleLevel(blended, screen.uv, 0.0).rg;
-        seen = bounded(seen * exp2(clamp(lift.x * stopsOf(seen) + lift.y, -16.0, 16.0)));
+        const float by = exp2(clamp(lift.x * stopsOf(seen) + lift.y, -16.0, 16.0));
+        seen = bounded(seen * by);
+        glowing = min(by, 1.0);
     }
     if (grade.bloom.x > 0.0)
     {
-        const float3 spread = bounded(bloom.SampleLevel(blended, screen.uv, 0.0).rgb) * grade.bloom.y;
+        const float3 spread = bounded(bloom.SampleLevel(blended, screen.uv, 0.0).rgb) * grade.bloom.y * glowing;
         seen = grade.bloom.z > 0.5 ? seen + spread * grade.bloom.x : lerp(seen, spread, grade.bloom.x);
     }
     float3 light = graded(seen);

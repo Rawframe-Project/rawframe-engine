@@ -172,6 +172,14 @@ RAWFRAME_TEST(ADimRoomAndItsWindowShowTogether) {
     const float kGlow = kShown(-5, 2.7F, false, true)[1] - kPlain[1];
     const float kLiftedGlow = kShown(-5, 2.7F, true, true)[1] - kLocal[1];
     RAWFRAME_EXPECT(kGlow > 0.005F && std::abs(kLiftedGlow - kGlow) < 0.2F * kGlow);
+    // On a sky that is held back it is lowered with the sky: as far over it as
+    // in a picture that holds back nothing.
+    const std::array<float, 3> kSky = kShown(1.5F, 4, false);
+    const std::array<float, 3> kGlowing = kShown(1.5F, 4, false, true);
+    const std::array<float, 3> kHeld = kShown(1.5F, 4, true);
+    const std::array<float, 3> kHeldGlowing = kShown(1.5F, 4, true, true);
+    RAWFRAME_EXPECT(kHeld[1] < 0.9F * kSky[1] && kGlowing[1] > 1.05F * kSky[1] && kGlowing[1] < 0.99F);
+    RAWFRAME_EXPECT(std::abs((kHeldGlowing[1] / kHeld[1]) - (kGlowing[1] / kSky[1])) < 0.02F);
     // A small difference keeps its contrast at every brightness, that of the
     // pictures the filter takes and those between two: a wall's grain does not
     // come and go in rings as a lamp's light falls off.
