@@ -407,6 +407,8 @@ struct Done {
     bool reused = false;
     /// Its artifact was never compared with another cook's.
     bool once = false;
+    /// The cache had it from a cook asked for one, and otherwise.
+    bool differed = false;
     std::optional<Artifact> artifact;
     std::vector<Reads::Read> reads;
     std::vector<result::Error> failures;
@@ -439,22 +441,18 @@ Done cookOne(const CookRequest& request,
         done.said = reads.said();
         return done;
     }
-    // What an earlier cook made of the same is the other of the two.
+    // What an earlier cook made of the same is the other of the two. Where it
+    // is not the same, a tool outside the key may have changed since (Python,
+    // the library dxc loads): then two cooks of now decide.
     const auto kImporter = static_cast<std::size_t>(planned.importer - request.importers.data());
-    bool same = true;
-    if (cached.has_value()) {
-        same = cached->artifact == *first;
-    } else if (!request.once || !checked[kImporter].exchange(true)) {
+    done.differed = cached.has_value() && cached->artifact != *first;
+    if (done.differed || (!cached.has_value() && (!request.once || !checked[kImporter].exchange(true)))) {
         const auto kSecond = planned.importer->cook(planned.bytes, planned.settings, reads);
-        same = kSecond.has_value() && *kSecond == *first;
-    }
-    if (!same) {
-        done.failures.push_back(
-            failure(CookError::Nondeterministic,
-                    cached.has_value() ? "a cook of the source differs from the one the cache has, which was made once"
-                                       : "two cooks of one source differ",
-                    planned.source));
-        return done;
+        if (!kSecond.has_value() || *kSecond != *first) {
+            done.failures.push_back(
+                failure(CookError::Nondeterministic, "two cooks of one source differ", planned.source));
+            return done;
+        }
     }
     // Each subasset once, in key order, under a resource its sidecar
     // maps it to.
@@ -866,6 +864,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
             return;
         }
         (kReused ? report.reused : report.cooked) += 1;
+        report.differed += done.differed ? 1 : 0;
         once = once || done.once;
         Value input = Value::object();
         input.add("resourceId", Value::string(hexOf(planned.id.value)));

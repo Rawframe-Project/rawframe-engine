@@ -430,6 +430,11 @@ int main(int argc, char** argv) {
         return 3;
     }
     std::printf("cooked %zu, reused %zu, failed %zu\n", kReport->cooked, kReport->reused, kReport->failures.size());
+    if (kReport->differed > 0) {
+        std::printf("%zu differed from what a cook with --once had left in the cache, and took its place: a tool "
+                    "was changed since, or an importer does not always write the same\n",
+                    kReport->differed);
+    }
     if (kReport->left > 0) {
         std::printf("%zu textures, meshes, materials, light volumes and sounds left until the others cook "
                     "(--all cooks them now)\n",

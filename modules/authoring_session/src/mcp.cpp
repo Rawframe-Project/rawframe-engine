@@ -527,7 +527,8 @@ void McpBridge::State::addSessionTools() {
         properties.add("cache",
                        property("string", true, "An absolute directory whose earlier cook is reused, or null."));
         tools.push_back(toolOf("game_cook",
-                               "Cooks the game's directory into content a server and a client load. Long-running: "
+                               "Cooks the game's directory into content a server and a client load, to play and not to "
+                               "pack (rawframe-export packs a game). Long-running: "
                                "the call answers when the cook ends, with progress if the caller asks for it.",
                                schemaOf(std::move(properties), {"output"}),
                                annotationsOf(false, false)));

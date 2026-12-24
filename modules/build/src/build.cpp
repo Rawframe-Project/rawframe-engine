@@ -119,7 +119,8 @@ result::Result<std::map<std::string, Proven>> readReceipt(const std::filesystem:
     }
     if (kText("determinism") == "single_cook") {
         return refuse(BuildError::NoProof,
-                      "a Build is packed only from artifacts cooked twice and compared: cook again without --once",
+                      "a Build is packed only from artifacts cooked twice and compared: cook the folder again with "
+                      "rawframe-cook, without --once",
                       "cook.receipt");
     }
     if (kText("manifest") != content::ContentDigest::of(manifest).text()) {

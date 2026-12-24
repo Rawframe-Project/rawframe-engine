@@ -239,7 +239,8 @@ void keep(const std::filesystem::path& path, const Built& built) {
 /// The program's containers. One to be kept is built twice at once and kept
 /// only where both are the same, so what the cook's second time finds here
 /// was compared as everything else it cooks is. Asked for one, it is kept
-/// under another name, and is one of the two for a cook that asks for both.
+/// under another name, and is one of the two for a cook that asks for both,
+/// unless they differ: that cook builds a second of its own.
 result::Result<Built> buildProgram(const material::GeneratedSlang& generated, const ShaderTools& tools) {
     Building first;
     if (tools.programs.empty()) {
@@ -263,7 +264,11 @@ result::Result<Built> buildProgram(const material::GeneratedSlang& generated, co
         RAWFRAME_TRY(second.start(generated, tools));
     }
     RAWFRAME_TRY_ASSIGN(Built made, first.finish());
-    if (kTwo) {
+    const bool kDiffers = before.has_value() && made != *before;
+    if (kDiffers) {
+        RAWFRAME_TRY(second.start(generated, tools));
+    }
+    if (kTwo || kDiffers) {
         RAWFRAME_TRY_ASSIGN(before, second.finish());
     }
     if (tools.unchanged && !tools.unchanged()) {

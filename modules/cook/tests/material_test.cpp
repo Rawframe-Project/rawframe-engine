@@ -388,6 +388,17 @@ RAWFRAME_TEST(AnInstanceSwitchingItsBaseCooksItsOwnProgram) {
             .sources = kProject.sources, .output = kProject.output, .importers = kTooled, .atOnce = 4, .once = kOnce});
         RAWFRAME_EXPECT(kReport.has_value() && kReport->failures.empty());
         RAWFRAME_EXPECT(kKeptAs(true) == 2 && kKeptAs(false) == (kOnce ? 0 : 2));
+        // Kept once and otherwise than built now, each in the other's place:
+        // the two built now are taken.
+        std::vector<fs::path> kept;
+        for (const fs::directory_entry& each : fs::directory_iterator{keeping.programs}) {
+            kept.push_back(each.path());
+        }
+        if (kOnce && kept.size() == 2) {
+            fs::rename(kept[0], kProject.base / "other");
+            fs::rename(kept[1], kept[0]);
+            fs::rename(kProject.base / "other", kept[1]);
+        }
     }
     // Another build of the cook tool takes the programs kept, and starts no
     // compiler.

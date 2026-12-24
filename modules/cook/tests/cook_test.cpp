@@ -1252,10 +1252,13 @@ RAWFRAME_TEST(ACookAskedForOneIsComparedByTheNextThatAsksForTwo) {
     // Two sources, the importer's first twice; then all from the cache.
     RAWFRAME_EXPECT(kCook(true).cooked == 2 && calls == 3 && kSays("single_cook"));
     RAWFRAME_EXPECT(kCook(true).reused == 2 && calls == 0 && kSays("single_cook"));
-    // One that writes otherwise than the cache has is caught.
+    // What the cache has is otherwise, by a tool since changed: the strict
+    // cook's own two take its place.
     writes = 2;
-    RAWFRAME_EXPECT(failedWith(kCook(false), CookError::Nondeterministic));
-    writes = 1;
+    const CookReport kOtherwise = kCook(false);
+    RAWFRAME_EXPECT(kOtherwise.failures.empty() && kOtherwise.differed == 2 && calls == 4 && kSays("double_cook"));
+    fs::remove_all(kProject.cache);
+    static_cast<void>(kCook(true));
     // Each once more, and compared: from then on it serves both.
     RAWFRAME_EXPECT(kCook(false).cooked == 2 && calls == 2 && kSays("double_cook"));
     RAWFRAME_EXPECT(kCook(true).reused == 2 && calls == 0 && kSays("double_cook"));
