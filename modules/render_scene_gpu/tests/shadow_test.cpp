@@ -287,6 +287,26 @@ RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {
     RAWFRAME_EXPECT(kLow[kAt(-180)] == 0 && kLow[kAt(-100)] == 0 && kLow[kAt(-25)] < kOpen * 0.1F);
     // The tower stands in the shadow and its top is out of it.
     RAWFRAME_EXPECT(kTower > kOpen * 0.9F);
+    // What drifts over the land is dark low over its shaded part and bright
+    // over the shadow and in the open.
+    const auto kDrifting = [&](float x, float up) {
+        SceneFrame blown = frame;
+        blown.particles.records = {particles::ParticleRecord{.place = {x, up - 300, -112}, .size = 40}};
+        blown.particles.emitters = {particles::EmitterDraw{.first = 0, .count = 1, .lifetime = 2, .lit = true}};
+        const auto kPixels = drawnWith(
+            **framer, **made, blown, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn, kTextures);
+        const auto kPlaceOf = [up](float along) {
+            return static_cast<std::uint32_t>((along / (300 - up) * 32) + 32);
+        };
+        return kPixels.has_value() ? lightAt(*kPixels, kPlaceOf(x), kPlaceOf(-112))[1] : -1;
+    };
+    const std::array<float, 3> kDrift = {kDrifting(-100, 2), kDrifting(-100, 60), kDrifting(150, 2)};
+    std::printf("a lit particle in the hill's shadow %.3f, over it %.3f, in the open %.3f\n",
+                static_cast<double>(kDrift[0]),
+                static_cast<double>(kDrift[1]),
+                static_cast<double>(kDrift[2]));
+    RAWFRAME_EXPECT(kDrift[2] > 0.02F && std::abs(kDrift[1] - kDrift[2]) < 0.1F * kDrift[2] &&
+                    kDrift[0] < 0.1F * kDrift[2]);
     // The map is kept while the sun stands, and made again when it moves:
     // twice as high, its shadow is half as long.
     const std::uint64_t kMade = (*made)->statistics().landShadowsMade;
