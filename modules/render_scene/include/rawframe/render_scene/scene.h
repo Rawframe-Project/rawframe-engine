@@ -506,17 +506,17 @@ struct SceneDecal {
     friend bool operator==(const SceneDecal&, const SceneDecal&) = default;
 };
 
-/// A reflection probe as a device reads it: its box's middle
-/// relative to the eye, how the box and what it holds are turned (a
-/// quaternion's x, y, z, w), its half sides, what it holds, and its light's
-/// scale; and what the places of its box see, none for a box that is lit
-/// alike all through.
+/// A reflection probe as a device reads it: its box's middle relative to the
+/// eye, how the box and what it holds are turned (a quaternion's x, y, z, w), its
+/// half sides, what it holds, its light's scale, its priority, and what the
+/// places of its box see, none for a box that is lit alike all through.
 struct SceneProbe {
     std::array<float, 3> position{};
     std::array<float, 4> turn{0, 0, 0, 1};
     std::array<float, 3> half{};
     std::uint64_t environment = 0;
     float intensity = 0;
+    std::uint32_t priority = 0;
     std::shared_ptr<const light_volume::Volume> places;
 
     friend bool operator==(const SceneProbe&, const SceneProbe&) = default;

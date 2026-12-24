@@ -224,11 +224,15 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
         const ProbeBlock& kBlock = blocks[room];
         return light_volume::Box{.middle = {kBlock.place[0], kBlock.place[1], kBlock.place[2]},
                                  .half = {kBlock.extent[0], kBlock.extent[1], kBlock.extent[2]},
-                                 .axes = axes[room]};
+                                 .axes = axes[room],
+                                 .priority = frame.probes[room].priority};
     };
     // The later rooms the thing reaches. One without a picture and without
-    // places says nothing of its light.
-    const light_volume::Box kThing = kBoxOf(at);
+    // places says nothing of its light. The thing is as large as its places
+    // stand, which its picture's box may not be.
+    light_volume::Box thing = kBoxOf(at);
+    thing.half = frame.probes[at].places->half;
+    const light_volume::Box& kThing = thing;
     std::vector<std::size_t> rooms;
     std::vector<light_volume::Box> boxes;
     for (std::size_t room = at + 1; room < kAll; ++room) {

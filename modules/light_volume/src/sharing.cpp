@@ -61,6 +61,9 @@ float shareIn(const Box& thing, const Box& room) noexcept {
 }
 
 float standsIn(const Box& inner, const Box& outer) noexcept {
+    if (inner.priority > outer.priority) {
+        return 1;
+    }
     const Vector3 kAt = along(outer.axes, between(outer.middle, inner.middle));
     const Vector3 kReach = reachOf(sidesOf(inner, outer), inner.half);
     // How much of each side of the outer room the inner one takes up.
@@ -72,8 +75,9 @@ float standsIn(const Box& inner, const Box& outer) noexcept {
     }
     std::ranges::sort(takes);
     // Beside it: as wide and as high, and each only a little way into the
-    // other. A long train goes all the way through a short room.
-    const float kAsWide = risen(takes[1], 0.5F, 0.7F);
+    // other. A long train goes all the way through a short room, and one that
+    // fills its tunnel still does not reach the walls.
+    const float kAsWide = risen(takes[1], 0.85F, 0.95F);
     const float kWithin = risen(std::max(shareAt(kAt, kReach, outer.half), takes[0]), 0.3F, 0.5F);
     return 1 - (kAsWide * (1 - kWithin));
 }
@@ -83,9 +87,9 @@ Sharing::Sharing(const Box& thing, std::span<const Box> rooms, std::size_t point
       reached_(points * (rooms.size() + 1), 0) {
     const std::size_t kSky = rooms_;
     // What stands in one room of a tunnel stands in its next as well.
-    stands_.assign((rooms_ + 1) * rooms_, 0);
+    std::vector<float> stands((rooms_ + 1) * rooms_, 0);
     const auto kStands = [&](std::size_t from, std::size_t room) -> float& {
-        return stands_[(from * rooms_) + room];
+        return stands[(from * rooms_) + room];
     };
     const auto kBox = [&](std::size_t from) -> const Box& {
         return from == 0 ? thing : rooms[from - 1];
@@ -111,7 +115,7 @@ Sharing::Sharing(const Box& thing, std::span<const Box> rooms, std::size_t point
         }
     }
     // A room of a tunnel among its neighbors stands in none.
-    if (std::none_of(stands_.begin(), stands_.begin() + static_cast<std::ptrdiff_t>(rooms_), [](float share) {
+    if (std::none_of(stands.begin(), stands.begin() + static_cast<std::ptrdiff_t>(rooms_), [](float share) {
             return share > 0;
         })) {
         for (std::size_t point = 0; point < points; ++point) {
@@ -202,10 +206,6 @@ float& Sharing::flow(std::size_t point, std::size_t from, std::size_t to) noexce
 
 float Sharing::flow(std::size_t point, std::size_t from, std::size_t to) const noexcept {
     return flows_[(((point * (rooms_ + 1)) + from) * (rooms_ + 1)) + to];
-}
-
-float Sharing::stands(std::size_t from, std::size_t room) const noexcept {
-    return stands_[(from * rooms_) + room];
 }
 
 float Sharing::reaches(std::size_t point, std::size_t room) const noexcept {

@@ -10,16 +10,19 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <vector>
 
 namespace rawframe::light_volume {
 
-/// A box: where its middle is, half its sides, and its axes, of unit length.
+/// A box: where its middle is, half its sides, and its axes, of unit length;
+/// and the priority of the room it is.
 struct Box {
     Vector3 middle{};
     Vector3 half{};
     std::array<Vector3, 3> axes{};
+    std::uint32_t priority = 0;
 };
 
 /// How much of `thing` lies in `room`, by what each takes along the room's
@@ -27,8 +30,9 @@ struct Box {
 [[nodiscard]] float shareIn(const Box& thing, const Box& room) noexcept;
 
 /// How much `inner` stands in `outer`, from nought to one, rather than beside
-/// it: a room as wide and as high as its neighbor that laps over its end stands
-/// beside it, as a tunnel's do, and gives the light on to nobody there.
+/// it. Of a higher priority it does. Among equals the sizes tell: a room as wide
+/// and as high as its neighbor that laps over its end stands beside it, as a
+/// tunnel's do, which share their walls, and gives the light on to nobody there.
 [[nodiscard]] float standsIn(const Box& inner, const Box& outer) noexcept;
 
 /// How a thing's even stretches are shared out, each about one of the points
@@ -37,13 +41,10 @@ struct Box {
 class Sharing {
 public:
     /// Among `rooms`, in the order a place takes them: the first that holds it
-    /// has it. At least two `points`.
+    /// has it, and those it stands in the light from beyond it, by `standsIn`,
+    /// or as in the room of a tunnel beside. At least two `points`.
     Sharing(const Box& thing, std::span<const Box> rooms, std::size_t points);
 
-    /// How much a room stands in a later one, or the thing itself, which is
-    /// `from` nought, where the first room is one: as `standsIn` says it, or in
-    /// the next room of a tunnel as in the one before.
-    [[nodiscard]] float stands(std::size_t from, std::size_t room) const noexcept;
     /// How much of the stretch about `point` is in `room` at all, or passes
     /// through it from one within.
     [[nodiscard]] float reaches(std::size_t point, std::size_t room) const noexcept;
@@ -65,7 +66,6 @@ private:
     std::size_t rooms_ = 0;
     std::vector<float> flows_;
     std::vector<float> reached_;
-    std::vector<float> stands_;
 };
 
 } // namespace rawframe::light_volume

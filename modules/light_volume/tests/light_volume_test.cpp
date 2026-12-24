@@ -363,9 +363,11 @@ Box boxAt(const Vector3& middle, const Vector3& half, float turned) {
 
 /// What the sharing out of `thing` says less what many places of it say: each
 /// is in the rooms that hold it, takes the first, and that one's light the next
-/// it stands in. The most and the mean over what each room has of a stretch,
+/// it stands in, which `inside` says by how the rooms were laid, the thing
+/// itself nought. The most and the mean over what each room has of a stretch,
 /// and the most that a level's shares miss one by.
-std::array<float, 3> missedBy(const Box& thing, std::span<const Box> rooms, std::size_t points) {
+template <typename Inside>
+std::array<float, 3> missedBy(const Box& thing, std::span<const Box> rooms, std::size_t points, const Inside& inside) {
     const Sharing kSharing{thing, rooms, points};
     std::array<float, 3> missed{};
     const std::size_t kLong = static_cast<std::size_t>(std::ranges::max_element(thing.half) - thing.half.begin());
@@ -393,8 +395,7 @@ std::array<float, 3> missedBy(const Box& thing, std::span<const Box> rooms, std:
                 float left = 1;
                 for (std::size_t room = from; room < rooms.size(); ++room) {
                     const Box kPoint{.middle = at, .half = {1e-4F, 1e-4F, 1e-4F}, .axes = thing.axes};
-                    const float kShare =
-                        shareIn(kPoint, rooms[room]) > 0.5F ? std::min(kSharing.stands(from, room), left) : 0;
+                    const float kShare = shareIn(kPoint, rooms[room]) > 0.5F && inside(from, room) ? left : 0;
                     left -= kShare;
                     weights[room + 1] += weights[from] * kShare;
                 }
@@ -453,32 +454,62 @@ RAWFRAME_TEST(EachStretchOfAThingIsInTheRoomsItsPlacesAreIn) {
     RAWFRAME_EXPECT(kTable.first(2, 0) > 0.99F && kTable.openBeyond(2, 0) < 0.01F &&
                     std::abs(kHalf.open(1) - 0.5F) < 0.02F && kTrain.open(6) < 0.01F);
 
+    // An underground's train, three quarters as wide as its tunnel, six of its
+    // twenty meters in: no neighbor of it. One wider yet says so itself.
+    const std::vector<Box> kDeep = {boxAt({0, 0, 13}, {2, 2, 13}, 0)};
+    const Sharing kNose{boxAt({0, 0, -4}, {1.5F, 1.5F, 10}, 0), kDeep, 11};
+    Box wider = boxAt({0, 0, -4}, {1.95F, 1.95F, 10}, 0);
+    wider.priority = 1;
+    const Sharing kWider{wider, kDeep, 11};
+    std::printf("the nose of a train that fills its tunnel has %.3f of the sky, a wider one's %.3f, its tail %.3f\n",
+                static_cast<double>(kNose.open(10)),
+                static_cast<double>(kWider.open(10)),
+                static_cast<double>(kNose.open(0)));
+    RAWFRAME_EXPECT(kNose.open(10) < 0.01F && kWider.open(10) < 0.01F && kNose.open(0) > 0.99F);
+
     // Any arrangement beside a count of many places.
     Numbers numbers;
     std::array<float, 3> most{};
     for (int each = 0; each < 200; ++each) {
         const float kTurned = numbers.between(-0.6F, 0.6F);
-        rooms = tunnel(3, {numbers.between(3, 8), numbers.between(3, 8), numbers.between(9, 16)}, kTurned);
+        // A tunnel's rooms stand in none of each other, a thing in them all.
+        const Vector3 kBore = {numbers.between(3, 8), numbers.between(3, 8), numbers.between(9, 16)};
+        rooms = tunnel(3, kBore, kTurned);
+        std::size_t moving = 1;
         Box thing = boxAt({numbers.between(-3, 3), numbers.between(-1, 1), numbers.between(-40, 40)},
                           {1.4F, 1.3F, numbers.between(4, 10)},
                           kTurned + numbers.between(-0.1F, 0.1F));
+        if (each % 2 == 1) {
+            // One that fills it, on the tunnel's own line.
+            thing = boxAt({0, 0, 0}, {0.8F * kBore[0], 0.8F * kBore[1], thing.half[2]}, kTurned);
+            const float kAlong = numbers.between(-40, 40);
+            thing.middle = {std::sin(kTurned) * kAlong, 0, std::cos(kTurned) * kAlong};
+        }
         if (each % 3 == 1) {
             rooms.insert(rooms.begin(), thing);
+            moving = 2;
             const float kAlong = numbers.between(-0.8F, 0.8F) * thing.half[2];
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 thing.middle.at(axis) += thing.axes[2].at(axis) * kAlong;
             }
-            thing.half = {1.3F, 1.2F, thing.half[2] * 0.15F};
+            thing.half = {0.9F * thing.half[0], 0.9F * thing.half[1], thing.half[2] * 0.15F};
         } else if (each % 3 == 2) {
+            // Boxes anyhow, each said to stand in those after it.
             rooms.clear();
+            thing.priority = 5;
+            moving = 5;
             for (float larger = 1; larger < 5; ++larger) {
                 rooms.push_back(
                     boxAt({numbers.between(-8, 8), numbers.between(-3, 3), numbers.between(-8, 8)},
                           {numbers.between(1, 2 * larger), numbers.between(1, 6), numbers.between(1, 2 * larger)},
                           numbers.between(-1.5F, 1.5F)));
+                rooms.back().priority = 5 - static_cast<std::uint32_t>(larger);
             }
         }
-        const std::array<float, 3> kMissed = missedBy(thing, rooms, 9);
+        const std::array<float, 3> kMissed =
+            missedBy(thing, rooms, 9, [moving](std::size_t from, std::size_t /*room*/) {
+                return from < moving;
+            });
         for (std::size_t which = 0; which < most.size(); ++which) {
             most.at(which) = std::max(most.at(which), kMissed.at(which));
         }
