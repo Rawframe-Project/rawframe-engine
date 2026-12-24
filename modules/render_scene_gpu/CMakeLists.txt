@@ -42,6 +42,12 @@ if(TARGET rawframe_render_scene_gpu_tests)
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/faded.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
                            HEADER "faded_shadow_container.h" SYMBOL "kFadedShadow")
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/satin.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "satin_scene_container.h" SYMBOL "kSatinScene")
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
+                           FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/satin.shadow${RAWFRAME_SHADER_SUFFIX}.mrsc"
+                           HEADER "satin_shadow_container.h" SYMBOL "kSatinShadow")
+    rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests
                            FILE "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated/faded_graph.scene${RAWFRAME_SHADER_SUFFIX}.mrsc"
                            HEADER "faded_graph_scene_container.h" SYMBOL "kFadedGraphScene")
     rawframe_embedded_file(TARGET rawframe_render_scene_gpu_tests

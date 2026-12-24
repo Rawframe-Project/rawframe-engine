@@ -471,6 +471,8 @@ bool cutAway(Corner corner, Evaluated evaluated)
 // to, folded onto an octahedron. The ambient occlusion takes the mesh's: by
 // the bent one a flat wall would hide itself where its normal map leans, a
 // sixth of the light on a bed of gravel. The reflections take the bent one.
+// Under a coat it is the coat's roughness and normal, as far as it covers: the
+// one way the reflections go is the way of what shines most.
 struct Left
 {
     float4 surface : SV_Target0;
@@ -497,10 +499,13 @@ Left surfaceOf(Corner corner, Evaluated evaluated)
     // past its range, as of a texture that is not held to one, would pass for a
     // mark or hide it.
     const float mark = (corner.material & kCastsNothing) != 0u ? frame.contact.y : 0.0;
-    left.surface = float4(normal * side, saturate(evaluated.roughness) + mark);
+    const float coat = saturate(evaluated.coat);
+    const float roughness = lerp(saturate(evaluated.roughness), saturate(evaluated.coatRoughness), coat);
+    left.surface = float4(normal * side, roughness + mark);
     // A graph's normal is what is connected: of any length, or none.
-    const float square = dot(evaluated.normal, evaluated.normal);
-    const float3 bent = square > 1e-12 && square < 1e12 ? evaluated.normal / sqrt(square) : normal;
+    const float3 given = coat > 0.0 ? lerp(evaluated.normal, evaluated.coatNormal, coat) : evaluated.normal;
+    const float square = dot(given, given);
+    const float3 bent = square > 1e-12 && square < 1e12 ? given / sqrt(square) : normal;
     left.bent = folded(bent * side);
     return left;
 }
@@ -1433,6 +1438,16 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // as OpenPBR has the color; glTF would have the weight alone.
     surface.grazing = lerp(min(evaluated.specular, float3(1.0)), float3(1.0), metalness);
     surface.roughness = roughness;
+    // Beneath a coat it lies in that and not in air. A metal is no brighter
+    // there. And the way in the coat leans 39 degrees at most, however flat one
+    // looks at it, where what an index past 1.3 gives back has hardly risen.
+    if (evaluated.coat > 0.0)
+    {
+        const float3 beneathCoat = lerp(
+            inCoat(float3(reflectance * reflectance)) * evaluated.specular, min(inCoat(color), color), metalness);
+        surface.headOn = lerp(surface.headOn, beneathCoat, evaluated.coat);
+        surface.grazing = lerp(surface.grazing, beneathCoat, evaluated.coat);
+    }
     surface.coat = evaluated.coat;
     surface.coatRoughness = evaluated.coatRoughness;
     surface.coatNormal = normalize(evaluated.coatNormal);
@@ -1535,12 +1550,14 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // for an opaque model the prepass saw, and for one whose thickness reaches
     // behind it, whose share the pass writes below nought: beneath it, what
     // the pass found is not the opaque one's.
+    float found = 0.0;
+    float3 shown = float3(0.0);
     if (frame.reflections.x > 0.5 && (prepassed || RAWFRAME_BEHIND != 0))
     {
-        float4 met = reflectionTexture.Load(int3(texel, 0));
-        met.a = max(RAWFRAME_BEHIND != 0 ? -met.a : met.a, 0.0);
+        const float4 met = reflectionTexture.Load(int3(texel, 0));
+        found = max(RAWFRAME_BEHIND != 0 ? -met.a : met.a, 0.0);
         const float3 weight = left < 1.0 || frame.environment.w > 0.5 ? split : sheen;
-        float3 shown = met.rgb / max(exposure[0].value.y, 1e-12);
+        shown = met.rgb / max(exposure[0].value.y, 1e-12);
         // What it met has the air of its own way to the eye, as long as the
         // way over this point, and what is before the point comes over it
         // again.
@@ -1548,7 +1565,11 @@ Lit shaded(Corner corner, bool decaled, bool front)
         {
             shown = airOff(frame.air, corner.placed, shown);
         }
-        alongReflection = lerp(alongReflection, weight * shown, met.a);
+        // Under a coat it was found the coat's way, as sharp as the coat is,
+        // a mirror's picture too: a base takes it as far as it is that smooth,
+        // by the roughness at which the screen's reflections end without one.
+        const float taken = lerp(1.0, 1.0 - smoothstep(0.2, 0.4, surface.roughness), saturate(surface.coat));
+        alongReflection = lerp(alongReflection, weight * shown, found * taken);
     }
     // What of it reaches the point: for an opaque model, what the
     // ambient occlusion found; a translucent one the prepass never saw
@@ -1567,8 +1588,8 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // the eye, and what it reflects along its own normal's reflection at
     // its roughness, by the split sum: the probes that hold the point,
     // and what they leave of the sky's picture, or of the sky
-    // above and the ground below. The screen-space reflection marches the
-    // base's reflection alone.
+    // above and the ground below; and over them what the mirror or the
+    // screen-space reflection found.
     if (surface.coat > 0.0)
     {
         const float coatNv = max(dot(surface.coatNormal, toEye), 0.0);
@@ -1586,6 +1607,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
         float coatLeft;
         coatSky = probedAlong(range, corner.placed, surface.coatNormal, coatMirrored, surface.coatRoughness, coatLeft) +
                   coatLeft * coatSky;
+        coatSky = lerp(coatSky, shown, found);
         sky = sky * (1.0 - surface.coat * coatFresnel) +
               occlusion * reaches * surface.coat * (kCoatHeadOn * coatBias.x + coatBias.y) * coatSky;
     }
