@@ -10,6 +10,10 @@
 // to have run; the estimate follows the least delayed state datagrams of the
 // last two seconds, so jitter moves it little.
 //
+// What jumped (`world::Jumps`, where it is among the components shown so) is
+// never shown on its way: interpolation holds it where it was until the moment
+// it is there, and tick blending shows it there at once.
+//
 // Tick blending: the client's own player, which interpolation leaves out,
 // changes tick by tick as predicted or heard; it is shown a tick late,
 // between its last two states by the time since the newer one arrived, and

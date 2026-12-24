@@ -184,6 +184,10 @@ struct ReplicationServer::State {
     std::vector<std::uint8_t> naming;
     /// Whether each table component goes to its holder's connection alone.
     std::vector<std::uint8_t> ownOnly;
+    /// Which go beside `world::Jumps`, itself among them, and where that is;
+    /// none where the game does not count jumps.
+    std::vector<std::uint8_t> withJumps;
+    std::optional<std::size_t> jumps;
     /// Every positioned entity, when interest is spatial, and where each is
     /// in it by slot.
     struct Located {
@@ -240,8 +244,13 @@ struct ReplicationServer::State {
         /// What its record takes.
         std::size_t bytes = 0;
         Mapping* mapping = nullptr;
+        /// How many from this one on go in one datagram or not at all, for the
+        /// first of them.
+        std::size_t together = 1;
     };
     std::vector<Candidate> candidates;
+    /// One entity's values that wait for their answer and may go again.
+    std::vector<Candidate> resting;
     /// An entity's waiting values, next to one another among the candidates:
     /// sent together, so a client shows the entity from one tick.
     struct EntityWaiting {
@@ -362,6 +371,12 @@ struct ReplicationServer::State {
     void keepChecksum(Peer& peer, world::TickIndex tick);
 
     void publishTo(Peer& peer, world::TickIndex tick);
+    /// Where the count of jumps waits among one entity's values, puts beside
+    /// it what a client shows between two states, to go in one datagram or not
+    /// at all: a count without its pose tells of the jump too early, and a pose
+    /// without its count is slid to. Not where they take more than `room`,
+    /// which no publish would ever send.
+    void tieJumps(std::span<Candidate> values, std::size_t room) const;
 };
 
 } // namespace rawframe::world_replication

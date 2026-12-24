@@ -145,6 +145,7 @@ public:
                 *sessions_,
                 ServerReplicationSettings{
                     .table = plan->table(),
+                    .interpolated = {plan->interpolatedComponents().begin(), plan->interpolatedComponents().end()},
                     .playerComponents = {plan->playerComponents().begin(), plan->playerComponents().end()},
                     .input = plan->input(),
                     .perception = plan->perceivedInput(),

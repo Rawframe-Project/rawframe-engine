@@ -563,6 +563,28 @@ std::size_t ReplicationServer::State::retireLeaving(Peer& peer, world::TickIndex
     return sent;
 }
 
+void ReplicationServer::State::tieJumps(std::span<Candidate> values, std::size_t room) const {
+    const auto kComponentOf = [this](const Candidate& candidate) {
+        return present[candidate.present].component;
+    };
+    if (!jumps.has_value() || !std::ranges::contains(values, *jumps, kComponentOf)) {
+        return;
+    }
+    const auto kTied = [&](const Candidate& candidate) {
+        return withJumps[kComponentOf(candidate)] != 0;
+    };
+    // From the place of the one that waited longest.
+    const auto kFirst = std::ranges::find_if(values, kTied);
+    const auto kEnd = std::stable_partition(kFirst, values.end(), kTied);
+    std::size_t bytes = 0;
+    for (auto each = kFirst; each != kEnd; ++each) {
+        bytes += each->bytes;
+    }
+    if (bytes <= room) {
+        kFirst->together = static_cast<std::size_t>(kEnd - kFirst);
+    }
+}
+
 void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     keepChecksum(peer, tick);
     std::erase_if(peer.retired, [&](const Sent& gone) {
@@ -838,6 +860,18 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         playerMapped = playerMapped || kPlayer;
         held.replicas.resize(settings.table.components.size());
         EntityWaiting group{.first = candidates.size()};
+        // Until the client is known to hold the count of jumps, whatever goes of
+        // the values shown between two states takes along all of them it is not
+        // known to hold, though they were sent just now: each datagram it hears
+        // then leaves it with the entity as it was at one tick. Else the count
+        // of a jump that was lost would come without its place, or the place
+        // without its count, and the jump be slid through.
+        bool jumpOwed = false;
+        resting.clear();
+        const auto kAdd = [&](const Candidate& candidate) {
+            group.bytes += candidate.bytes;
+            candidates.push_back(candidate);
+        };
         for (std::size_t kIndex = valuesAt[entity.slot]; kIndex != valuesAt[entity.slot + 1]; ++kIndex) {
             const PresentValue& value = present[kIndex];
             // Another's own values are never this connection's.
@@ -861,18 +895,29 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             }
             playerPending += kPlayer ? 1 : 0;
             settled = false;
+            jumpOwed = jumpOwed || jumps == value.component;
             // The player's own do not wait for a far client's answer: until
             // they arrive, nothing confirms what it predicts.
+            const Candidate kCandidate{.priority = replica.priority + (kPlayer ? kOwnedPriority : 1),
+                                       .present = kIndex,
+                                       .named = kNamedAt,
+                                       .bytes = recordBytes(held.id, value.component, value.length),
+                                       .mapping = &held};
             if (replica.sent && !replica.lost &&
                 tick.value - replica.sentAt < (kPlayer ? settings.resendAfter : kWait) &&
                 sameBytes(replica.lastSent.bytes(), kValue)) {
+                if (withJumps[value.component] != 0) {
+                    resting.push_back(kCandidate);
+                }
                 continue;
             }
-            replica.priority += value.entity == peer.player ? kOwnedPriority : 1;
-            const std::size_t kBytes = recordBytes(held.id, value.component, value.length);
-            group.bytes += kBytes;
-            candidates.push_back(Candidate{
-                .priority = replica.priority, .present = kIndex, .named = kNamedAt, .bytes = kBytes, .mapping = &held});
+            replica.priority = kCandidate.priority;
+            kAdd(kCandidate);
+        }
+        if (jumpOwed && std::ranges::any_of(std::span{candidates}.subspan(group.first), [this](const Candidate& each) {
+                return withJumps[present[each.present].component] != 0;
+            })) {
+            std::ranges::for_each(resting, kAdd);
         }
         group.count = candidates.size() - group.first;
         if (group.count > 0) {
@@ -886,6 +931,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             if (!std::ranges::is_sorted(kIts, kFirst)) {
                 std::ranges::sort(kIts, kFirst);
             }
+            tieJumps(kIts, std::min(kRoom - kStateHeaderRoom, settings.stateBytesPerPublish - kStateHeaderRoom));
             entitiesWaiting.push_back(group);
         }
         if (!settled) {
@@ -932,18 +978,43 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         into = with;
         return true;
     };
-    const auto kFits = [&](Filled into, const Candidate& candidate) {
-        return kPut(into, candidate.bytes);
+    // The values from the first of `rest` on that go together, and their bytes.
+    const auto kPieceOf = [](std::span<Candidate> rest) {
+        return rest.first(rest.front().together);
+    };
+    const auto kBytesOf = [](std::span<const Candidate> piece) {
+        std::size_t bytes = 0;
+        for (const Candidate& kEach : piece) {
+            bytes += kEach.bytes;
+        }
+        return bytes;
+    };
+    const auto kFits = [&](Filled into, std::span<const Candidate> piece) {
+        return kPut(into, kBytesOf(piece));
     };
     const auto kValuesOf = [this](const EntityWaiting& entity) {
         return std::span{candidates}.subspan(entity.first, entity.count);
     };
-    const auto kLayValue = [&](const Candidate& candidate) {
-        if (!kPut(filled, candidate.bytes)) {
+    const auto kLayPiece = [&](std::span<const Candidate> piece) {
+        const std::size_t kBytes = kBytesOf(piece);
+        if (!kPut(filled, kBytes)) {
             return false;
         }
-        laid.push_back({.candidate = &candidate, .begins = filled.used == candidate.bytes});
+        for (const Candidate& kEach : piece) {
+            laid.push_back({.candidate = &kEach, .begins = &kEach == &piece.front() && filled.used == kBytes});
+        }
         return true;
+    };
+    // All the pieces of an entity up to the first that finds no room, or with
+    // `each` every one that does. Whether all did.
+    const auto kLayPieces = [&](std::span<Candidate> rest, bool each) {
+        bool all = true;
+        while (!rest.empty() && (all || each)) {
+            const std::span<Candidate> kPiece = kPieceOf(rest);
+            all = kLayPiece(kPiece) && all;
+            rest = rest.subspan(kPiece.size());
+        }
+        return all;
     };
     // An entity whole where the publish holds it. Else, where it may go in
     // parts, what fits of it, what waited longest first.
@@ -955,15 +1026,13 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         if (filled.used + entity.bytes + kStateHeaderRoom > kRoom && entity.bytes + kStateHeaderRoom <= kRoom) {
             kNext(filled);
         }
-        if (std::ranges::all_of(kValuesOf(entity), kLayValue)) {
+        if (kLayPieces(kValuesOf(entity), false)) {
             return;
         }
         filled = kBefore;
         laid.resize(kLaid);
         if (inParts) {
-            for (const Candidate& kEach : kValuesOf(entity)) {
-                static_cast<void>(kLayValue(kEach));
-            }
+            static_cast<void>(kLayPieces(kValuesOf(entity), true));
         }
     };
     // The rule: in every publish, the value that waited longest among those
@@ -992,8 +1061,9 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         if (&each == own) {
             continue;
         }
-        for (Candidate& value : kValuesOf(each)) {
-            if (kFits(filled, value)) {
+        for (std::span<Candidate> rest = kValuesOf(each); !rest.empty(); rest = rest.subspan(kPieceOf(rest).size())) {
+            Candidate& value = rest.front();
+            if (kFits(filled, kPieceOf(rest))) {
                 each.priority = value.priority;
                 if (kLonger(value, longest)) {
                     longest = &value;
@@ -1003,7 +1073,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
                 // before this one.
                 break;
             }
-            if (kLonger(value, longestTooLarge) && kFits({}, value)) {
+            if (kLonger(value, longestTooLarge) && kFits({}, kPieceOf(rest))) {
                 longestTooLarge = &value;
                 tooLarge = &each;
             }
@@ -1018,7 +1088,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         // Before the rest of its entity, which could leave it no room again.
         const std::span<Candidate> kValues = kValuesOf(*tooLarge);
         const auto kIts = kValues.begin() + (longestTooLarge - kValues.data());
-        std::rotate(kValues.begin(), kIts, kIts + 1);
+        std::rotate(kValues.begin(), kIts, kIts + static_cast<std::ptrdiff_t>(longestTooLarge->together));
         filled = {};
         laid.clear();
         kLay(*tooLarge, true);
