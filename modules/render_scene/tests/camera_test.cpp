@@ -171,6 +171,16 @@ RAWFRAME_TEST(ACamerasBloomIsMadeSound) {
     RAWFRAME_EXPECT(rig.frame({.bloom = Bloom{.intensity = 0.2F}}).bloom.enabled && !rig.frame({}).bloom.enabled);
 }
 
+RAWFRAME_TEST(ACamerasLocalExposureIsMadeSound) {
+    RAWFRAME_EXPECT(!localExposureOf(std::nullopt).enabled && !localExposureOf(LocalExposure{}).enabled &&
+                    !localExposureOf(LocalExposure{.shadows = std::nanf(""), .highlights = 0.5F}).enabled);
+    RAWFRAME_EXPECT(localExposureOf(LocalExposure{.shadows = 3, .highlights = -1}) ==
+                    (SceneLocalExposure{.enabled = true, .shadows = kMostLocalExposure, .highlights = 0}));
+    Rig rig;
+    RAWFRAME_EXPECT(rig.frame({.localExposure = LocalExposure{.highlights = 0.5F}}).localExposure.enabled &&
+                    !rig.frame({}).localExposure.enabled);
+}
+
 RAWFRAME_TEST(ACamerasAmbientOcclusionIsMadeSound) {
     RAWFRAME_EXPECT(!occlusionOf(std::nullopt).enabled);
     const SceneOcclusion kAsked = occlusionOf(AmbientOcclusion{.radius = 0.5F, .intensity = 1.5F});

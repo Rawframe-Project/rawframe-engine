@@ -172,8 +172,10 @@ struct PictureBlock {
     /// One where the picture is dithered; one where its colors are
     /// looked up in the grading table.
     std::array<float, 4> display{};
+    /// One where each place is lifted or lowered by the local exposure.
+    std::array<float, 4> local{};
 };
-static_assert(sizeof(PictureBlock) == 144, "the picture's shader reads its block as 144 bytes");
+static_assert(sizeof(PictureBlock) == 160, "the picture's shader reads its block as 160 bytes");
 
 /// The frame's grade and tonemapper as the picture's pass reads them.
 PictureBlock pictureOf(const render_scene::SceneFrame& frame) noexcept;

@@ -171,6 +171,7 @@ CONTAINERS = (
     ("render_scene_gpu", "overlaid"),
     ("render_scene_gpu", "bloom"),
     ("render_scene_gpu", "gather"),
+    ("render_scene_gpu", "local"),
     ("render_scene_gpu", "meter"),
     ("render_scene_gpu", "skin"),
     ("render_scene_gpu", "shadow"),

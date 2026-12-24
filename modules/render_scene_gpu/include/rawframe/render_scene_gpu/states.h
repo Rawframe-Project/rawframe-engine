@@ -13,7 +13,8 @@
 // The effects in the renderer's order, each once, after one space each
 // (`effects` alone for none): surfaces, occlusion, reflections,
 // motion_blur, depth_of_field, bloom, fxaa, contact_shadows, decals,
-// probes, multisampled, post_process, skinning. The samples are 0, 2, 4
+// probes, multisampled, post_process, skinning, overlay, skies, places,
+// multisampled_mirror, local_exposure. The samples are 0, 2, 4
 // or 8, and multisampled is named exactly when they are not 0. Read from a
 // file, so refused unless whole and at most `kMostPipelineStatesBytes`.
 

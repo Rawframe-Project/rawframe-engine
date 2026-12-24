@@ -1,6 +1,7 @@
 // The scene's picture, in Slang: the pre-exposed
-// scene-linear light of the texel under it, mixed with the bloom's spread
-// light as the camera asks, graded as the camera asks
+// scene-linear light of the texel under it, lifted or lowered by the local
+// exposure of its place, mixed with the bloom's spread light as the camera
+// asks, graded as the camera asks
 // (white balance, ASC CDL, saturation, contrast about middle
 // grey, then its grading table), then mapped for display by the
 // camera's tonemapper (the closed set: AgX, the default;
@@ -13,6 +14,7 @@
 
 import light;
 import screen;
+import stops;
 
 // The grade: the white balance's rows; the slope, with the saturation;
 // the offset, with the contrast; the power, with whether to grade at all.
@@ -31,6 +33,8 @@ struct Grade
     // looked up in the grading table; one where it is graded only,
     // its light written for the post processes before the tonemapper.
     float4 display;
+    // One where each place is lifted or lowered by the local exposure.
+    float4 local;
 }
 
 [[vk::binding(0, 0)]] Texture2D scene;
@@ -42,6 +46,9 @@ struct Grade
 // The grading table: a volume of colors, red along x, green along
 // y, blue along its slices, each axis the ACEScct curve's encoding.
 [[vk::binding(4, 0)]] Texture3D table;
+// The stops the local exposure lifts each place by, as a line over how bright
+// it is (local.slang), at a quarter of the target's sides.
+[[vk::binding(5, 0)]] Texture2D lifts;
 
 float3 contrast(float3 x)
 {
@@ -183,6 +190,11 @@ float4 fs(Screen screen) : SV_Target0
     const int2 size = int2(int(width), int(height));
     const int2 texel = min(int2(screen.uv * float2(size)), size - 1);
     float3 seen = bounded(scene.Load(int3(texel, 0)).rgb);
+    if (grade.local.x > 0.5)
+    {
+        const float2 lift = lifts.SampleLevel(blended, screen.uv, 0.0).rg;
+        seen = bounded(seen * exp2(clamp(lift.x * stopsOf(seen) + lift.y, -16.0, 16.0)));
+    }
     if (grade.bloom.x > 0.0)
     {
         const float3 spread = bounded(bloom.SampleLevel(blended, screen.uv, 0.0).rgb) * grade.bloom.y;

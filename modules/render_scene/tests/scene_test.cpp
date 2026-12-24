@@ -441,7 +441,8 @@ RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
     RAWFRAME_EXPECT(kAt(-10, 10) == -100 && kAt(-10, 25) == -250 && kAt(20, 26) == -230 && kAt(20, 5) == 100 &&
                     carried.at(std::nullopt, 6, false)[0] == 0);
 
-    // Every scene given one way shows one sky, and a baked probe's none.
+    // Every scene given one way shows one sky, and a baked probe's none, nor
+    // a place exposed by itself: its light is what it is.
     Rig rig;
     const world::EntityHandle kSky = *rig.world.create();
     Clouds shown{.cover = 0.5F, .size = 100, .height = 1000};
@@ -452,8 +453,9 @@ RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
     SceneFrame seen = rig.frame({});
     RAWFRAME_EXPECT(rig.scene->extractedClouds().has_value() && seen.clouds.place[0] == 2.5 &&
                     seen.stars.luminance == 1);
+    seen.localExposure = {.enabled = true, .shadows = 0.5F};
     asReflected(seen);
-    RAWFRAME_EXPECT(seen.clouds == SceneClouds{} && seen.stars == SceneStars{});
+    RAWFRAME_EXPECT(seen.clouds == SceneClouds{} && seen.stars == SceneStars{} && !seen.localExposure.enabled);
 }
 
 RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
@@ -489,7 +491,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "        beams: [model.Beam], fogs: [model.Fog],\n"
         "        gifts: [model.SkyLight], discs: [model.SunDisc], turns: [model.SkyChange],\n"
         "        reaches: [model.SunShadows], nexts: [model.Coming], kinds: [model.Casting],\n"
-        "        heaps: [model.Clouds], stars: [model.Stars]) {\n}\n";
+        "        heaps: [model.Clouds], stars: [model.Stars], rooms: [model.LocalExposure]) {\n}\n";
     const std::string kModel = "component 3c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.look rawframe.model.Model\n";
     const std::string kLights = "component 5c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sun rawframe.model.Sun\n"
                                 "component 6c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sky rawframe.model.Sky\n"
@@ -514,6 +516,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "component ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.hidden "
         "rawframe.model.AmbientOcclusion\n"
         "component fc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.bloom rawframe.model.Bloom\n"
+        "component fe8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.rooms rawframe.model.LocalExposure\n"
         "component 0d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.mirror "
         "rawframe.model.ScreenSpaceReflections\n"
         "component 1d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.blur rawframe.model.MotionBlur\n"
@@ -543,6 +546,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         kLoaded->grading == schema::ComponentTypeId::fromText("cc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->occlusion == schema::ComponentTypeId::fromText("ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->bloom == schema::ComponentTypeId::fromText("fc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
+        kLoaded->localExposure == schema::ComponentTypeId::fromText("fe8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->reflections == schema::ComponentTypeId::fromText("0d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->motionBlur == schema::ComponentTypeId::fromText("1d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->depthOfField == schema::ComponentTypeId::fromText("2d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&

@@ -1,0 +1,43 @@
+{
+  "root_block_bytes": 0,
+  "entries": [
+    {"name": "vs", "stage": "vertex",
+     "variables": [{"location": 0, "type": "float32", "components": 2}]},
+    {"name": "first", "stage": "fragment",
+     "variables": [{"location": 0, "type": "float32", "components": 2}],
+     "outputs": [{"location": 0, "type": "float32", "components": 4},
+                 {"location": 1, "type": "float32", "components": 4},
+                 {"location": 2, "type": "float32", "components": 4}]},
+    {"name": "down", "stage": "fragment",
+     "variables": [{"location": 0, "type": "float32", "components": 2}],
+     "outputs": [{"location": 0, "type": "float32", "components": 4},
+                 {"location": 1, "type": "float32", "components": 4},
+                 {"location": 2, "type": "float32", "components": 4}]},
+    {"name": "last", "stage": "fragment",
+     "variables": [{"location": 0, "type": "float32", "components": 2}],
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]},
+    {"name": "up", "stage": "fragment",
+     "variables": [{"location": 0, "type": "float32", "components": 2}],
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]},
+    {"name": "edges", "stage": "fragment",
+     "variables": [{"location": 0, "type": "float32", "components": 2}],
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]}
+  ],
+  "bindings": [
+    {"table": 0, "slot": 0, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 1, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 2, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 3, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 4, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 5, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 6, "kind": "sampler", "stages": ["fragment"], "sampler": "filtering"},
+    {"table": 0, "slot": 7, "kind": "uniform_buffer", "stages": ["fragment"], "min_size": 16}
+  ],
+  "constants": []
+}

@@ -119,6 +119,16 @@ SceneBloom bloomOf(const std::optional<Bloom>& asked) noexcept {
         .enabled = true, .intensity = std::min(asked->intensity, 1.0F), .threshold = std::max(asked->threshold, 0.0F)};
 }
 
+SceneLocalExposure localExposureOf(const std::optional<LocalExposure>& asked) noexcept {
+    if (!asked.has_value() || !std::isfinite(asked->shadows) || !std::isfinite(asked->highlights) ||
+        (asked->shadows <= 0 && asked->highlights <= 0)) {
+        return {};
+    }
+    return SceneLocalExposure{.enabled = true,
+                              .shadows = std::clamp(asked->shadows, 0.0F, kMostLocalExposure),
+                              .highlights = std::clamp(asked->highlights, 0.0F, kMostLocalExposure)};
+}
+
 SceneScreenReflections reflectionsOf(const std::optional<ScreenSpaceReflections>& asked) noexcept {
     if (!asked.has_value() || !std::isfinite(asked->distance) || asked->distance <= 0) {
         return {};

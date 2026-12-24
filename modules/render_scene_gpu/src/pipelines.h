@@ -27,6 +27,10 @@ constexpr mrhiFormat kSceneFormat = mrhi_formatRgba16Float;
 /// Where each texel's point moved since the frame before.
 constexpr mrhiFormat kMotionFormat = mrhi_formatRg16Float;
 constexpr mrhiFormat kDepthFormat = mrhi_formatDepth32Float;
+/// How bright a place is in stops, and how many the local exposure lifts it
+/// by, as a line over that.
+constexpr mrhiFormat kStopsFormat = mrhi_formatR16Float;
+constexpr mrhiFormat kLiftFormat = mrhi_formatRg16Float;
 /// Each point's normal and roughness, the prepass's auxiliary target when
 /// a screen-space effect asks for it.
 constexpr mrhiFormat kSurfaceFormat = mrhi_formatRgba16Float;
@@ -167,9 +171,10 @@ enum class Effect : std::uint8_t {
     Overlay,
     Skies,
     Places,
-    MultisampledMirror
+    MultisampledMirror,
+    LocalExposure
 };
-inline constexpr std::size_t kEffects = 17;
+inline constexpr std::size_t kEffects = 18;
 
 /// The scene's shaders, samplers, and pipelines: what every
 /// frame draws with asked of the device at once, each effect's when a view
@@ -189,6 +194,7 @@ struct Pipelines {
     mrhiShaderId occlusionShader{};
     mrhiShaderId bloomShader{};
     mrhiShaderId gatherShader{};
+    mrhiShaderId localShader{};
     mrhiShaderId reflectShader{};
     mrhiShaderId motionShader{};
     mrhiShaderId focusShader{};
@@ -284,6 +290,13 @@ struct Pipelines {
     Asked bloomDown;
     Asked mirrorDown;
     Asked bloomUp;
+    /// The local exposure's pyramid laid out and built up again, and the
+    /// stops told along the light's edges.
+    Asked localFirst;
+    Asked localDown;
+    Asked localLast;
+    Asked localUp;
+    Asked localEdges;
     /// The overlay's pieces into its target, and its target over the
     /// picture; and the samples a pixel of its target takes, set before
     /// they are first asked for.

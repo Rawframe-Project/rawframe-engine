@@ -107,6 +107,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             RAWFRAME_TRY(kOne(loaded.motionBlur, component.id, "a game has at most one motion blur: one view"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Bloom")) {
             RAWFRAME_TRY(kOne(loaded.bloom, component.id, "a game has at most one bloom: one view"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.LocalExposure")) {
+            RAWFRAME_TRY(kOne(loaded.localExposure, component.id, "a game has at most one local exposure: one view"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.AmbientOcclusion")) {
             RAWFRAME_TRY(kOne(loaded.occlusion, component.id, "a game has at most one ambient occlusion: one view"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Sun")) {
@@ -246,6 +248,11 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"low", offsetof(AutoExposure, low)},
                            {"high", offsetof(AutoExposure, high)},
                            {"centered", offsetof(AutoExposure, centered)}}));
+    RAWFRAME_TRY(
+        kLaidOut(loaded.localExposure.has_value(),
+                 "rawframe.model.LocalExposure",
+                 sizeof(LocalExposure),
+                 {{"shadows", offsetof(LocalExposure, shadows)}, {"highlights", offsetof(LocalExposure, highlights)}}));
     RAWFRAME_TRY(kLaidOut(loaded.bloom.has_value(),
                           "rawframe.model.Bloom",
                           sizeof(Bloom),

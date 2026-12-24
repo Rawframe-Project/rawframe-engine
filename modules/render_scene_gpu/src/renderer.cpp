@@ -10,6 +10,7 @@
 #include "decals.h"
 #include "environment.h"
 #include "focus.h"
+#include "local.h"
 #include "meshes.h"
 #include "metering.h"
 #include "mirror.h"
@@ -120,6 +121,8 @@ struct SceneRenderer::State {
     std::optional<DepthOfFieldPass> focus;
     /// Its bloom, when a view asks.
     std::optional<BloomPass> bloom;
+    /// Its local exposure, when a view asks.
+    std::optional<LocalExposurePass> local;
     /// What times the scene's passes.
     PassTimer timer;
     /// Its picture, graded and tonemapped, and antialiased by FXAA when a
@@ -648,6 +651,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kBlurring, made(frame->motionBlur.enabled, Effect::MotionBlur));
         RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(frame->depthOfField.enabled, Effect::DepthOfField));
         RAWFRAME_TRY_ASSIGN(const bool kBlooming, made(frame->bloom.enabled, Effect::Bloom));
+        RAWFRAME_TRY_ASSIGN(const bool kExposing, made(frame->localExposure.enabled, Effect::LocalExposure));
         RAWFRAME_TRY_ASSIGN(const bool kSmoothing, made(frame->fxaa, Effect::Fxaa));
         RAWFRAME_TRY_ASSIGN(const bool kOverlaying, made(!frame->overlay.empty() || frame->ground, Effect::Overlay));
         RAWFRAME_TRY_ASSIGN(const bool kContacting, made(ContactPass::asked(*frame), Effect::ContactShadows));
@@ -785,7 +789,9 @@ struct SceneRenderer::State {
                                       resourceOf(textures->resource(kTabled ? kTable : kNoTable)),
                                       kTabled,
                                       post->at(material::Insertion::BeforeTonemap) > 0,
+                                      kExposing,
                                       writes));
+        RAWFRAME_TRY(local->declare(*frame, kExposing, open.width, open.height, writes));
         RAWFRAME_TRY(overlay->declare(*frame, kOverlaying, now.block.unjittered, open.width, open.height, writes));
         RAWFRAME_TRY(metering->declare(*frame, writes));
         writes.insert(writes.end(), meshWrites.begin(), meshWrites.end());
@@ -887,7 +893,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(temporal->addPass(models->scene(), models->motion(), models->depth()));
         // The post chain in the order: the temporal slot, the post
         // processes after it, the motion blur, the depth of field, the
-        // bloom, then the picture.
+        // bloom, the local exposure, then the picture.
         RAWFRAME_TRY_ASSIGN(const mrhiResourceId kSteady,
                             post->addStage(material::Insertion::AfterTemporal,
                                            temporal->shown(models->scene()),
@@ -899,6 +905,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(focus->addPasses(motionBlur->shown(kSteady), models->depth()));
         now.shown = focus->shown(motionBlur->shown(kSteady));
         RAWFRAME_TRY(bloom->addPasses(now.shown));
+        RAWFRAME_TRY(local->addPasses(now.shown));
         RAWFRAME_TRY(addPicture(open, now.shown));
         RAWFRAME_TRY(overlay->addPasses(models->depth(), resourceOf(open.picture)));
         declared = std::move(now);
@@ -914,7 +921,7 @@ struct SceneRenderer::State {
     /// steps but the last, which writes the frame's.
     result::Status addPicture(render::Frame& open, mrhiResourceId shown) {
         const mrhiResourceId kSpread = bloom->enabled() ? bloom->spread() : mrhiResourceId{};
-        RAWFRAME_TRY_ASSIGN(const mrhiResourceId kGraded, picture->addGrade(shown, kSpread));
+        RAWFRAME_TRY_ASSIGN(const mrhiResourceId kGraded, picture->addGrade(shown, kSpread, local->lifts()));
         RAWFRAME_TRY_ASSIGN(
             const mrhiResourceId kLight,
             post->addStage(material::Insertion::BeforeTonemap, kGraded, open.width, open.height, {}, false));
@@ -940,7 +947,7 @@ struct SceneRenderer::State {
             return made;
         };
         RAWFRAME_TRY_ASSIGN(const mrhiResourceId kToned, kInto(kAfter == 0 && !kSmoothed && kOutput == 0));
-        RAWFRAME_TRY(picture->addTonemap(kLight, kSpread, kToned, kClears));
+        RAWFRAME_TRY(picture->addTonemap(kLight, kSpread, local->lifts(), kToned, kClears));
         RAWFRAME_TRY_ASSIGN(mrhiResourceId done,
                             post->addStage(material::Insertion::AfterTonemap,
                                            kToned,
@@ -1004,6 +1011,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(places->write(now.upload));
         RAWFRAME_TRY(motionBlur->write(now.upload));
         RAWFRAME_TRY(bloom->write(now.upload));
+        RAWFRAME_TRY(local->write(now.upload));
         RAWFRAME_TRY(focus->write(now.upload));
         RAWFRAME_TRY(post->write(now.upload));
         RAWFRAME_TRY(shadows->write(now.upload));
@@ -1107,6 +1115,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(motionBlur->record(*pipelines));
         RAWFRAME_TRY(focus->record(*pipelines));
         RAWFRAME_TRY(bloom->record(*pipelines, now.shown));
+        RAWFRAME_TRY(local->record(*pipelines));
         RAWFRAME_TRY(picture->recordGrade(*pipelines));
         RAWFRAME_TRY(post->record(*pipelines, material::Insertion::BeforeTonemap));
         RAWFRAME_TRY(picture->recordTonemap(*pipelines));
@@ -1138,6 +1147,7 @@ struct SceneRenderer::State {
             statistics.framesGrounded += overlay->grounded() ? 1 : 0;
             statistics.framesOccluded += occlusion->enabled() ? 1 : 0;
             statistics.framesBloomed += bloom->enabled() ? 1 : 0;
+            statistics.framesLocallyExposed += local->enabled() ? 1 : 0;
             statistics.framesReflected += reflecting->enabled() ? 1 : 0;
             statistics.framesMirrored += mirroring->seen() != nullptr ? 1 : 0;
             statistics.framesMotionBlurred += motionBlur->enabled() ? 1 : 0;
@@ -1270,6 +1280,8 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     state->focus.emplace(device.native());
     state->bloom.emplace(device.native());
     state->bloom->timeBy(state->timer);
+    state->local.emplace(device.native());
+    state->local->timeBy(state->timer);
     state->picture.emplace(device.native());
     state->picture->timeBy(state->timer);
     state->post.emplace(device.native());

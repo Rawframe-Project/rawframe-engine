@@ -94,6 +94,8 @@ const auto kEngineHints = std::to_array<EngineHint>({
     {.type = "rawframe.model.Wind", .field = "gustSize", .unit = "m", .least = 1.0, .most = 4096.0},
     {.type = "rawframe.model.Bloom", .field = "intensity", .least = 0.0, .most = 1.0},
     {.type = "rawframe.model.Bloom", .field = "threshold", .least = 0.0},
+    {.type = "rawframe.model.LocalExposure", .field = "shadows", .least = 0.0, .most = 0.9},
+    {.type = "rawframe.model.LocalExposure", .field = "highlights", .least = 0.0, .most = 0.9},
     {.type = "rawframe.model.Mirror", .field = "resolution", .least = 0.0, .most = 1.0},
     {.type = "rawframe.model.Mirror", .field = "reach", .unit = "m", .least = 0.0},
     {.type = "rawframe.model.Mirror", .field = "smallest", .least = -1.0, .most = 1.0},
