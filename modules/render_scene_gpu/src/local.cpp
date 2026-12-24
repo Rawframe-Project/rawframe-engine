@@ -3,6 +3,7 @@
 #include "tables.h"
 
 #include <algorithm>
+#include <iterator>
 #include <maul-rhi/encoder.h>
 #include <utility>
 
@@ -54,7 +55,7 @@ result::Status LocalExposurePass::declare(const render_scene::SceneFrame& frame,
     RAWFRAME_TRY(kTexture(kLiftFormat, across, down, lifts_));
     while (true) {
         Level level;
-        RAWFRAME_TRY(kTexture(kStopsFormat, across, down, level.stops));
+        RAWFRAME_TRY(kTexture(kSceneFormat, across, down, level.stops));
         RAWFRAME_TRY(kTexture(kStopsFormat, across, down, level.built));
         for (mrhiResourceId& pictures : level.pictures) {
             RAWFRAME_TRY(kTexture(kSceneFormat, across, down, pictures));
@@ -139,25 +140,25 @@ result::Status LocalExposurePass::addPasses(mrhiResourceId scene) {
         const Level& kOwn = levels_[at];
         const Level& kNext = levels_[at + 1];
         std::vector<mrhiResourceId> reads = kAll(kOwn);
-        reads.insert(reads.end(), kNext.pictures.begin(), kNext.pictures.end());
+        std::ranges::copy(kAll(kNext), std::back_inserter(reads));
         reads.push_back(kNext.built);
         RAWFRAME_TRY(add(&Pipelines::localUp, reads, {kOwn.built}));
     }
     // The texels' own brightness, and in the last slot what was built of it.
     const Level& kFirst = levels_.front();
-    std::vector<mrhiResourceId> reads(7, kFirst.stops);
+    std::vector<mrhiResourceId> reads(8, kFirst.stops);
     reads.push_back(kFirst.built);
     return add(&Pipelines::localEdges, reads, {lifts_});
 }
 
 result::Status LocalExposurePass::record(const Pipelines& pipelines) {
     for (const Step& kStep : steps_) {
-        std::array<mrhiBinding, 10> bindings{};
+        std::array<mrhiBinding, 11> bindings{};
         for (std::uint32_t slot = 0; slot < kStep.reads.size(); ++slot) {
             bindings.at(slot) = textureAt(slot, kStep.reads.at(slot));
         }
-        bindings[8] = samplerAt(8, pipelines.filteredSampler);
-        bindings[9] = bufferAt(9, blockResource_, sizeof(LocalBlock));
+        bindings[9] = samplerAt(9, pipelines.filteredSampler);
+        bindings[10] = bufferAt(10, blockResource_, sizeof(LocalBlock));
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, kStep.pass)) != mrhi_success ||
             (outcome = mrhiPass_SetGraphicsPipeline(native_, kStep.pass, (pipelines.*kStep.pipeline).pipeline)) !=

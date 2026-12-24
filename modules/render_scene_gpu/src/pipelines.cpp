@@ -656,12 +656,12 @@ result::Status Pipelines::askFor(Effect effect) {
     }
     case Effect::LocalExposure: {
         RAWFRAME_TRY(makeShader(kLocalContainer, localShader));
-        // The pyramid's levels are the light in stops and its twelve pictures.
+        // The pyramid's levels are the light in stops and its fifteen pictures.
         for (const auto& [kEntry, kLabel, kFormat, kAsked] :
              {std::tuple{
-                  std::string_view{"first"}, std::string_view{"rawframe.scene.local.first"}, kStopsFormat, &localFirst},
+                  std::string_view{"first"}, std::string_view{"rawframe.scene.local.first"}, kSceneFormat, &localFirst},
               std::tuple{
-                  std::string_view{"down"}, std::string_view{"rawframe.scene.local.down"}, kStopsFormat, &localDown},
+                  std::string_view{"down"}, std::string_view{"rawframe.scene.local.down"}, kSceneFormat, &localDown},
               std::tuple{
                   std::string_view{"last"}, std::string_view{"rawframe.scene.local.last"}, kStopsFormat, &localLast},
               std::tuple{std::string_view{"up"}, std::string_view{"rawframe.scene.local.up"}, kStopsFormat, &localUp},
@@ -681,7 +681,9 @@ result::Status Pipelines::askFor(Effect effect) {
             def.colorTargets[0].format = kFormat;
             if (kAsked == &localFirst || kAsked == &localDown) {
                 def.colorTargetCount = 4;
-                def.colorTargets[1].format = def.colorTargets[2].format = def.colorTargets[3].format = kSceneFormat;
+                for (std::uint32_t at = 0; at < def.colorTargetCount; ++at) {
+                    def.colorTargets[at].format = kSceneFormat;
+                }
             }
             RAWFRAME_TRY(ask(def, *kAsked));
         }
