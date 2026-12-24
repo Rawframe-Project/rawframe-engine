@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -1020,7 +1021,12 @@ RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     };
     SceneFrame frame = looking();
     frame.draws = {box(4, 1.5F, {1, 1, 1, 1})};
-    RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
+    // The scene's own pipelines first, however long this machine compiles them.
+    for (int wait = 0; wait < 60'000 && (**made).statistics().frames == 0; ++wait) {
+        RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    RAWFRAME_EXPECT((**made).statistics().frames > 0);
     for (int worker = 0; worker < 2; ++worker) {
         RAWFRAME_EXPECT(workers
                             .submit(kOwner,
