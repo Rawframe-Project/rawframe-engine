@@ -144,7 +144,8 @@ result::Result<Artifact> cookLightVolume(std::span<const std::byte> source, std:
 } // namespace
 
 Importer lightVolumeImporter() noexcept {
-    return Importer{.identity = "rawframe.light_volume", .normalize = &normalize, .cook = &cookLightVolume};
+    return Importer{
+        .identity = "rawframe.light_volume", .normalize = &normalize, .cook = &cookLightVolume, .slow = true};
 }
 
 } // namespace rawframe::cook

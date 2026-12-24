@@ -174,7 +174,8 @@ struct Importer {
     /// The digest of the tools the importer runs besides this one, in its
     /// key (tool identity is always in the key); nought for none.
     base::Sha256Digest tools{};
-    /// Takes a source seconds: a picture to compress, a program to compile.
+    /// Takes a source seconds: a picture to compress, a program to compile, the
+    /// walls of a room to work out.
     /// Such a source is cooked after every other.
     bool slow = false;
     /// Cooked on the thread that asked for the cook, never beside others: for
