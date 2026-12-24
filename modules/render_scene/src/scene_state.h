@@ -180,7 +180,7 @@ struct Scene::State {
     /// sphere relative to the eye, in draw order; and whether each light
     /// kept for the view asks for shadows.
     std::vector<ShadowCandidate> candidates;
-    std::vector<bool> shadowed;
+    std::vector<ShadowAsker> shadowed;
     /// Where each material was last named for the uploads.
     std::vector<std::size_t> namedAt;
     /// What the clusters name this frame.
