@@ -146,19 +146,26 @@ RAWFRAME_TEST(AFrameListsTheGroundsItShowsWithTheirTextures) {
                                             .ground = kGround}}});
     const world::EntityHandle kShown = rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = 1000, .y = 3, .z = -96});
     rig.spawn(Model{.mesh = kLand, .scaleY = 2}, physics3d::Pose3D{});
-    Casting unseen{.kind = 2};
-    RAWFRAME_EXPECT(
-        rig.world
-            .insertErased(rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{}), *rig.schema->find(kCastingId), &unseen)
-            .has_value());
-    // Listed where it is, in view or behind the eye; one scaled is not, nor
-    // one that is only there to cast.
+    const auto kOfKind = [&](std::uint32_t kind) {
+        Casting casting{.kind = kind};
+        const world::EntityHandle kMade = rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{});
+        RAWFRAME_EXPECT(rig.world.insertErased(kMade, *rig.schema->find(kCastingId), &casting).has_value());
+        return kMade;
+    };
+    const world::EntityHandle kBare = kOfKind(1);
+    const world::EntityHandle kUnseen = kOfKind(2);
+    // Listed where it is, in view or behind the eye; one scaled is not.
     const SceneFrame& kFrame = rig.frame({.eye = {0, 2, 0}, .fovY = 1, .aspect = 1});
-    RAWFRAME_EXPECT(kFrame.grounds.size() == 1 && kFrame.groundsAskew == 1);
-    if (kFrame.grounds.size() != 1) {
-        return;
-    }
-    const SceneGround& kListed = kFrame.grounds.front();
+    RAWFRAME_EXPECT(kFrame.grounds.size() == 3 && kFrame.groundsAskew == 1);
+    const auto kOf = [&](world::EntityHandle entity) {
+        const auto kAt = std::ranges::find(kFrame.grounds, entity, &SceneGround::entity);
+        return kAt == kFrame.grounds.end() ? SceneGround{} : *kAt;
+    };
+    // One that casts nothing is planted and shades nothing; one there only to
+    // cast shades, and nothing grows on it.
+    const SceneGround kListed = kOf(kShown);
+    RAWFRAME_EXPECT(kListed.casts && !kOf(kBare).casts && kOf(kBare).weights == kListed.weights);
+    RAWFRAME_EXPECT(kOf(kUnseen).casts && kOf(kUnseen).height == kListed.height && kOf(kUnseen).weights[0] == 0);
     RAWFRAME_EXPECT(kListed.entity == kShown && kListed.position == (std::array<double, 3>{1000, 3, -96}));
     RAWFRAME_EXPECT(kListed.columns == 193 && kListed.rows == 193 && kListed.cell == 2 && kListed.ground == kGround);
     // A texture of heights, and one for each four of its five layers.

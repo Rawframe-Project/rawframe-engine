@@ -34,6 +34,9 @@ LandMap landMapOf(const std::vector<render_scene::SceneGround>& grounds) {
     LandMap made;
     std::vector<const render_scene::SceneGround*> kept;
     for (const render_scene::SceneGround& each : grounds) {
+        if (!each.casts) {
+            continue;
+        }
         const bool kSound = each.height != 0 && each.columns > 1 && each.rows > 1 && std::isfinite(each.cell) &&
                             each.cell > 0 && std::ranges::all_of(each.position, [](double axis) {
                                 return std::isfinite(axis);

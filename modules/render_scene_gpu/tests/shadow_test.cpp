@@ -299,6 +299,10 @@ RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {
     frame.grounds[1].height = kComing;
     RAWFRAME_EXPECT(kLook(0.4F).first == kHigh && (*made)->statistics().landShadowsMade == kMade + 1);
     frame.grounds[1].height = kFlat;
+    // A ridge that casts nothing shades nothing.
+    frame.grounds[0].casts = false;
+    RAWFRAME_EXPECT(std::abs(kLook(0.2F).first[kAt(-180)] - kOpen) < 0.02F);
+    frame.grounds[0].casts = true;
 
     // A slab high over the ridge that leans back from the sun, whose disc goes
     // under the horizon: it has half of its light, then none.
