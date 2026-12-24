@@ -5,11 +5,13 @@
 
 #include "rawframe/composition/composition.h"
 #include "rawframe/host/host.h"
+#include "rawframe/host/main.h"
 #include "rawframe/test/test.h"
 
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <string>
@@ -17,6 +19,12 @@
 
 #if RAWFRAME_THREADS
 #include <thread>
+#endif
+
+#if defined(__linux__) || defined(__APPLE__)
+#include <csignal>
+#include <pthread.h>
+#include <unistd.h>
 #endif
 
 using namespace rawframe;
@@ -555,3 +563,31 @@ RAWFRAME_TEST(EachExitReasonHasItsPortableCategory) {
                     host::startupExit(ErrorClass::Internal) == host::HostExit::StartupFailure);
     RAWFRAME_EXPECT(host::describe(host::HostExit::ResourceUnavailable) == "required_resource_unavailable");
 }
+
+#if defined(__linux__) || defined(__APPLE__)
+
+RAWFRAME_TEST(AStopSignalEndsNoCallUnderWay) {
+    // A thread waits on a pipe, as a library does on its service, when the
+    // stop comes: it goes on waiting and gets what is written after.
+    host::installStopBridge();
+    std::array<int, 2> ends{};
+    RAWFRAME_EXPECT(::pipe(ends.data()) == 0);
+    std::atomic<long> got{0};
+    std::thread waits{[&] {
+        std::byte one{};
+        got = ::read(ends[0], &one, 1);
+    }};
+    std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    RAWFRAME_EXPECT(::pthread_kill(waits.native_handle(), SIGTERM) == 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    const std::byte kOne{1};
+    RAWFRAME_EXPECT(::write(ends[1], &kOne, 1) == 1);
+    waits.join();
+    RAWFRAME_EXPECT(got == 1 && host::stopRequested());
+    std::signal(SIGINT, SIG_DFL);
+    std::signal(SIGTERM, SIG_DFL);
+    ::close(ends[0]);
+    ::close(ends[1]);
+}
+
+#endif
