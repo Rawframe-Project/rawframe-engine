@@ -1232,4 +1232,13 @@ std::shared_ptr<const mesh::Mesh> Scene::mesh(std::uint64_t id) const {
     return kFound != state_->meshes.end() ? kFound->second.mesh : nullptr;
 }
 
+std::vector<std::shared_ptr<const mesh::Mesh>> Scene::meshes() const {
+    std::vector<std::shared_ptr<const mesh::Mesh>> made;
+    made.reserve(state_->meshes.size());
+    for (const auto& [id, held] : state_->meshes) {
+        made.push_back(held.mesh);
+    }
+    return made;
+}
+
 } // namespace rawframe::render_scene

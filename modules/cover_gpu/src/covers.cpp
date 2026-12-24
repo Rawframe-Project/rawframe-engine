@@ -105,6 +105,7 @@ struct Covers::State {
         for (std::size_t at = 0; at < std::min(plan.ranges.size(), indices.size()); ++at) {
             arguments[at * kArguments] = indices[at].count;
             arguments[(at * kArguments) + 2] = indices[at].first;
+            arguments[(at * kArguments) + 3] = indices[at].vertex;
         }
         // Each batch's block, then the limit's.
         blocks.assign((batches.size() + 1) * kBlockStride, 0);

@@ -159,9 +159,11 @@ result::Status Clumps::declare(const render_scene::SceneFrame& frame,
     std::vector<cover_gpu::Indices> indices;
     for (const cover_gpu::Range& kRange : plan_.ranges) {
         const auto kMesh = usable.find(kRange.mesh);
-        indices.push_back(
-            {.count = kMesh == usable.end() ? 0 : static_cast<std::uint32_t>(kMesh->second->source->indices.size()),
-             .first = 0});
+        indices.push_back(kMesh == usable.end() ? cover_gpu::Indices{}
+                                                : cover_gpu::Indices{.count = static_cast<std::uint32_t>(
+                                                                         kMesh->second->source->indices.size()),
+                                                                     .first = kMesh->second->firstIndex(),
+                                                                     .vertex = kMesh->second->firstVertex()});
     }
     RAWFRAME_TRY(covers_->declare(plan_, indices, usable_));
     if (!covers_->enabled()) {

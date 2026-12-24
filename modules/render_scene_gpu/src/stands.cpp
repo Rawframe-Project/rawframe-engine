@@ -86,9 +86,11 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
     std::vector<cover_gpu::Indices> indices;
     for (const cover_gpu::StandRange& kRange : plan_.ranges) {
         const auto kMesh = usable.find(kRange.mesh);
-        indices.push_back(
-            {.count = kMesh == usable.end() ? 0 : static_cast<std::uint32_t>(kMesh->second->source->indices.size()),
-             .first = 0});
+        indices.push_back(kMesh == usable.end() ? cover_gpu::Indices{}
+                                                : cover_gpu::Indices{.count = static_cast<std::uint32_t>(
+                                                                         kMesh->second->source->indices.size()),
+                                                                     .first = kMesh->second->firstIndex(),
+                                                                     .vertex = kMesh->second->firstVertex()});
     }
     RAWFRAME_TRY(stands_->declare(plan_, indices));
     if (!stands_->enabled()) {

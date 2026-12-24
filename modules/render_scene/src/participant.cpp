@@ -562,6 +562,9 @@ public:
     std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const override {
         return scene_ != nullptr ? scene_->mesh(id) : nullptr;
     }
+    std::vector<std::shared_ptr<const mesh::Mesh>> meshes() const override {
+        return scene_ != nullptr ? scene_->meshes() : std::vector<std::shared_ptr<const mesh::Mesh>>{};
+    }
 
     std::shared_ptr<const texture::Texture> texture(std::uint64_t id) const override {
         auto picture = pictures_.texture(id, tick_);

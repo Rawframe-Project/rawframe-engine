@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <limits>
 #include <maul-rhi/encoder.h>
 #include <numeric>
@@ -25,9 +26,6 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
 
 /// The bytes that say a mesh has no color and no values.
 constexpr std::array<std::uint32_t, 4> kBare{};
-
-/// Where a storage binding may begin on every device.
-constexpr std::uint64_t kStreamAlignment = 256;
 
 /// Each stream's bytes, in their order; its paint's and a mesh with levels'
 /// indices once they are packed.
@@ -69,51 +67,62 @@ std::uint64_t wholeSizeOf(const HeldMesh& mesh) noexcept {
     return std::accumulate(mesh.sizes.begin(), mesh.sizes.end(), std::uint64_t{0});
 }
 
-/// What each buffer is read as where the mesh is drawn.
-constexpr std::array<mrhiBufferUsage, kMeshBuffers> kUsages = {mrhi_bufferVertex, mrhi_bufferIndex, mrhi_bufferStorage};
-constexpr std::array<mrhiAccessKind, kMeshBuffers> kReads = {
-    mrhi_accessVertex, mrhi_accessIndex, mrhi_accessStorageRead};
+/// What a block of each kind is read as where a mesh is drawn.
+constexpr std::array<mrhiAccessKind, kKept> kReads = {mrhi_accessVertex, mrhi_accessIndex, mrhi_accessStorageRead};
+constexpr std::array<mrhiAccessKind, kKept> kWrites = {
+    mrhi_accessCopyDestination, mrhi_accessCopyDestination, mrhi_accessCopyDestination};
 
-/// A mesh's own vertices, as it is drawn unposed.
-VerticesAt verticesOf(const FrameMesh& mesh) noexcept {
-    return {.buffer = mesh.at(Stream::Positions).buffer,
-            .positions = mesh.at(Stream::Positions).offset,
-            .shading = mesh.at(Stream::Shading).offset};
-}
-
-void destroy(mrhiDevice* native, const HeldMesh& mesh) noexcept {
-    // Maul RHI retires what a frame still uses once the frame is done.
-    for (const mrhiBufferId kBuffer : mesh.buffers) {
-        if (kBuffer.index1 != 0) {
-            static_cast<void>(mrhiDestroyBuffer(native, kBuffer));
+/// The units of each kind that hold `mesh`: the vertices' streams side by side,
+/// the words' one after another, each from a unit's start.
+std::array<std::uint64_t, kKept> unitsOf(const mesh::Mesh& mesh) noexcept {
+    const std::array<std::uint64_t, kStreams> kSizes = sizesOf(mesh);
+    std::array<std::uint64_t, kKept> units{};
+    units[static_cast<std::size_t>(Kept::Vertices)] = (mesh.positions.size() + kUnitElements - 1) / kUnitElements;
+    for (std::size_t at = 0; at < kStreams; ++at) {
+        const auto kAt = static_cast<std::size_t>(kKeptAs.at(at));
+        if (kKeptAs.at(at) != Kept::Vertices) {
+            units.at(kAt) += (kSizes.at(at) + kUnitBytes.at(kAt) - 1) / kUnitBytes.at(kAt);
         }
     }
+    return units;
 }
 
 std::size_t countOf(const HeldMesh& mesh) noexcept {
-    return static_cast<std::size_t>(std::ranges::count_if(mesh.buffers, [](const mrhiBufferId& buffer) {
-        return buffer.index1 != 0;
+    return static_cast<std::size_t>(std::ranges::count_if(mesh.places, [](const MeshPlace& place) {
+        return place.units != 0;
     }));
+}
+
+bool same(mrhiResourceId one, mrhiResourceId other) noexcept {
+    return one.index1 == other.index1 && one.generation == other.generation;
 }
 
 [[nodiscard]] bool sound(const std::shared_ptr<const mesh::Mesh>& source) noexcept {
     return source != nullptr && !source->positions.empty() && !source->indices.empty();
 }
 
-/// How many buffers `source` is held in.
-std::size_t buffersOf(const mesh::Mesh& source) noexcept {
-    return paintBytesOf(source) > 0 ? kMeshBuffers : kMeshBuffers - 1;
-}
-
 } // namespace
 
 MeshStore::~MeshStore() {
-    for (const auto& [id, made] : held_) {
-        destroy(native_, made);
-    }
     if (bare_.index1 != 0) {
         static_cast<void>(mrhiDestroyBuffer(native_, bare_));
     }
+}
+
+void MeshStore::letGo(const HeldMesh& mesh) {
+    for (const MeshPlace& kPlace : mesh.places) {
+        blocks_.give(kPlace);
+    }
+}
+
+void MeshStore::expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes) {
+    std::array<std::uint64_t, kKept> units{};
+    for (const std::shared_ptr<const mesh::Mesh>& kMesh : meshes) {
+        if (sound(kMesh)) {
+            std::ranges::transform(units, unitsOf(*kMesh), units.begin(), std::plus{});
+        }
+    }
+    blocks_.expect(units);
 }
 
 template <typename May, typename Enough>
@@ -127,59 +136,39 @@ void MeshStore::letGoUntil(May&& may, Enough&& enough, RendererStatistics& stati
         enough,
         [&](std::map<std::uint64_t, HeldMesh>::iterator oldest) {
             bytes_ -= wholeSizeOf(oldest->second);
-            destroy(native_, oldest->second);
+            letGo(oldest->second);
             held_.erase(oldest);
             ++statistics.meshesLetGo;
         });
 }
 
 HeldMesh* MeshStore::made(std::uint64_t id, std::shared_ptr<const mesh::Mesh> source) {
-    const std::array<std::uint64_t, kStreams> kSizes = sizesOf(*source);
-    // A skinned mesh's vertices are read by skinning too.
-    const bool kSkinned = !source->joints.empty();
-    HeldMesh made{.source = std::move(source), .sizes = kSizes};
-    std::array<std::uint64_t, kMeshBuffers> bytes{};
-    for (std::size_t at = 0; at < kStreams; ++at) {
-        std::uint64_t& end = bytes.at(kBufferOf.at(at));
-        if (kSizes.at(at) != 0) {
-            made.offsets.at(at) = (end + kStreamAlignment - 1) / kStreamAlignment * kStreamAlignment;
-            end = made.offsets.at(at) + kSizes.at(at);
-        }
-    }
-    for (std::size_t at = 0; at < kMeshBuffers; ++at) {
-        if (bytes.at(at) == 0) {
+    const std::array<std::uint64_t, kKept> kUnits = unitsOf(*source);
+    HeldMesh made{.source = source, .sizes = sizesOf(*source)};
+    for (std::size_t at = 0; at < kKept; ++at) {
+        if (kUnits.at(at) == 0) {
             continue;
         }
-        mrhiBufferDef def = mrhiDefaultBufferDef();
-        def.size = bytes.at(at);
-        def.usage = kUsages.at(at) | mrhi_bufferCopyDestination;
-        if (kSkinned && kUsages.at(at) == mrhi_bufferVertex) {
-            def.usage |= mrhi_bufferStorage;
-        }
-        if (mrhiCreateBuffer(native_, &def, &made.buffers.at(at)) != mrhi_success) {
-            made.buffers.at(at) = {};
-            destroy(native_, made);
+        const std::optional<MeshPlace> kPlace = blocks_.take(static_cast<Kept>(at), kUnits.at(at));
+        if (!kPlace.has_value()) {
+            letGo(made);
             return nullptr;
         }
+        made.places.at(at) = *kPlace;
     }
+    const MeshPlace& kVertices = made.places[static_cast<std::size_t>(Kept::Vertices)];
+    const MeshPlace& kIndices = made.places[static_cast<std::size_t>(Kept::Indices)];
+    const std::uint64_t kUnit = kUnitBytes[static_cast<std::size_t>(Kept::Words)];
+    const std::uint64_t kWords = made.places[static_cast<std::size_t>(Kept::Words)].first * kUnit;
+    const std::uint64_t kInfluences = made.sizes[static_cast<std::size_t>(Stream::Influences)];
+    // Each where a storage binding of it may begin.
+    made.offsets = {kVertices.first * kUnitElements * kPositionBytes,
+                    blocks_.shadingAt(kVertices),
+                    kWords,
+                    kIndices.first * kUnitElements * sizeof(std::uint32_t),
+                    kWords + ((kInfluences + kUnit - 1) / kUnit * kUnit)};
     bytes_ += wholeSizeOf(made);
     return &held_.emplace(id, std::move(made)).first->second;
-}
-
-bool MeshStore::joins(HeldMesh& mesh) noexcept {
-    if (joinedIn_ != frame_.now()) {
-        joinedIn_ = frame_.now();
-        joined_ = 0;
-    }
-    if (mesh.joined == frame_.now()) {
-        return true;
-    }
-    if (joined_ + countOf(mesh) > mostJoined_) {
-        return false;
-    }
-    joined_ += countOf(mesh);
-    mesh.joined = frame_.now();
-    return true;
 }
 
 bool MeshStore::there(const HeldMesh& mesh) const noexcept {
@@ -224,17 +213,10 @@ void MeshStore::settle(render::UploadShare& share, RendererStatistics& statistic
     // Who joins, and what of that is new; then room for all of it at once.
     std::vector<HeldMesh*> parts;
     std::vector<std::pair<std::uint64_t, std::shared_ptr<const mesh::Mesh>>> lacking;
-    std::size_t buffers = 0;
     std::vector<std::pair<bool, std::size_t>> order;
     for (const render::Wanted& kEach : kRanked) {
         if (const auto kFound = held_.find(kEach.id); kFound != held_.end()) {
             HeldMesh& mesh = kFound->second;
-            if (buffers + countOf(mesh) > mostJoined_) {
-                past_.insert(kEach.id);
-                continue;
-            }
-            buffers += countOf(mesh);
-            static_cast<void>(joins(mesh));
             if (!there(mesh)) {
                 order.emplace_back(true, parts.size());
                 parts.push_back(&mesh);
@@ -248,9 +230,7 @@ void MeshStore::settle(render::UploadShare& share, RendererStatistics& statistic
         if (!sound(source)) {
             continue;
         }
-        if (const std::size_t kBuffers = buffersOf(*source);
-            buffers + kBuffers <= mostJoined_ && lacking.size() < most_) {
-            buffers += kBuffers;
+        if (lacking.size() < most_) {
             order.emplace_back(false, lacking.size());
             lacking.emplace_back(kEach.id, std::move(source));
         } else {
@@ -272,12 +252,11 @@ void MeshStore::settle(render::UploadShare& share, RendererStatistics& statistic
         if (mesh == nullptr && places() > 0) {
             mesh = made(lacking[kAt].first, lacking[kAt].second);
             // The places of what went for it are free some frames later.
-            if (mesh == nullptr && lacksBuffers()) {
+            if (mesh == nullptr && lacksRoom()) {
                 past_.insert(lacking[kAt].first);
             }
             if (mesh != nullptr) {
                 mesh->used = frame_.now();
-                static_cast<void>(joins(*mesh));
             }
         } else if (mesh == nullptr) {
             past_.insert(lacking[kAt].first);
@@ -291,7 +270,7 @@ void MeshStore::settle(render::UploadShare& share, RendererStatistics& statistic
     }
 }
 
-bool MeshStore::lacksBuffers() noexcept {
+bool MeshStore::lacksRoom() noexcept {
     if (lackedLast_ + 1 < frame_.now()) {
         lackingSince_ = frame_.now();
     }
@@ -352,7 +331,7 @@ void DeviceMeshes::begin(render::UploadShare* share) noexcept {
     join();
     chosen_.clear();
     uploads_.clear();
-    imported_.clear();
+    joined_.clear();
     past_.clear();
     writesBare_ = false;
     share_ = share;
@@ -402,7 +381,7 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
     if (mesh != nullptr && mesh->granted == frame_ && mesh->uploaded != frame_) {
         upload(*mesh);
     }
-    if (mesh == nullptr || mesh->joined != frame_ || !store_->there(*mesh)) {
+    if (mesh == nullptr || !store_->there(*mesh)) {
         ++statistics.uploadsDeferred;
         return nullptr;
     }
@@ -420,7 +399,7 @@ std::size_t DeviceMeshes::prepare(std::uint64_t id, const MeshSource& given) {
         }
     }
     // One the frame uploads already has all it can of it.
-    if (store_->there(*mesh) || mesh->granted == frame_ || !store_->joins(*mesh)) {
+    if (store_->there(*mesh) || mesh->granted == frame_) {
         return 0;
     }
     mesh->used = frame_;
@@ -440,18 +419,26 @@ bool DeviceMeshes::holds(std::uint64_t id) const noexcept {
     return kFound != store_->held_.end() && store_->there(kFound->second);
 }
 
-result::Result<FrameMesh> DeviceMeshes::imported(const HeldMesh& mesh) const {
-    FrameMesh made{.offsets = mesh.offsets};
-    for (std::size_t at = 0; at < kMeshBuffers; ++at) {
-        if (mesh.buffers.at(at).index1 == 0) {
+result::Status DeviceMeshes::join(const HeldMesh& mesh,
+                                  const std::array<mrhiAccessKind, kKept>& kinds,
+                                  std::set<std::uint32_t>& noted,
+                                  std::vector<mrhiAccess>& accesses) {
+    joined_.resize(store_->blocks_.size());
+    for (std::size_t at = 0; at < kKept; ++at) {
+        const MeshPlace& kPlace = mesh.places.at(at);
+        if (kPlace.units == 0 || !noted.insert(kPlace.block).second) {
             continue;
         }
-        if (const mrhiResult kImported = mrhiImportBuffer(native_, mesh.buffers.at(at), &made.buffers.at(at));
-            kImported != mrhi_success) {
-            return failed("a mesh could not join the frame", kImported);
+        mrhiResourceId& block = joined_[kPlace.block];
+        if (block.index1 == 0) {
+            if (const mrhiResult kImported = mrhiImportBuffer(native_, store_->blocks_.buffer(kPlace.block), &block);
+                kImported != mrhi_success) {
+                return failed("a mesh could not join the frame", kImported);
+            }
         }
+        accesses.push_back(wholeOf(block, kinds.at(at)));
     }
-    return made;
+    return {};
 }
 
 result::Status DeviceMeshes::import(std::vector<mrhiAccess>& writes, std::vector<mrhiAccess>& reads) {
@@ -477,27 +464,14 @@ result::Status DeviceMeshes::import(std::vector<mrhiAccess>& writes, std::vector
         }
         reads.push_back(wholeOf(bareResource_, mrhi_accessStorageRead));
     }
+    std::set<std::uint32_t> read;
     for (const auto& [id, mesh] : chosen_) {
-        RAWFRAME_TRY_ASSIGN(const FrameMesh kMade, imported(*mesh));
-        imported_.emplace(mesh, kMade);
-        for (std::size_t at = 0; at < kMeshBuffers; ++at) {
-            if (kMade.buffers.at(at).index1 != 0) {
-                reads.push_back(wholeOf(kMade.buffers.at(at), kReads.at(at)));
-            }
-        }
+        RAWFRAME_TRY(join(*mesh, kReads, read, reads));
     }
+    // One uploaded in part is written and not drawn.
+    std::set<std::uint32_t> written;
     for (const MeshUpload& kUpload : uploads_) {
-        // One uploaded in part is written and not drawn.
-        if (!imported_.contains(kUpload.mesh)) {
-            RAWFRAME_TRY_ASSIGN(const FrameMesh kMade, imported(*kUpload.mesh));
-            imported_.emplace(kUpload.mesh, kMade);
-        }
-        const FrameMesh& kMade = imported_.at(kUpload.mesh);
-        for (const mrhiResourceId kBuffer : kMade.buffers) {
-            if (kBuffer.index1 != 0) {
-                writes.push_back(wholeOf(kBuffer, mrhi_accessCopyDestination));
-            }
-        }
+        RAWFRAME_TRY(join(*kUpload.mesh, kWrites, written, writes));
     }
     return {};
 }
@@ -511,7 +485,6 @@ result::Status DeviceMeshes::write(mrhiPassId upload) const {
         }
     }
     for (const MeshUpload& kUpload : uploads_) {
-        const FrameMesh& kMade = imported_.at(kUpload.mesh);
         // The mesh's bytes one stream after another, each written what of
         // it lies between the upload's ends.
         const std::array<std::span<const std::byte>, kStreams> kStreamed = bytesOf(*kUpload.mesh);
@@ -522,7 +495,7 @@ result::Status DeviceMeshes::write(mrhiPassId upload) const {
             const std::uint64_t kTo = std::min(kUpload.to, start + kBytes.size());
             if (kFrom < kTo) {
                 const std::span<const std::byte> kPart = kBytes.subspan(kFrom - start, kTo - kFrom);
-                const StreamAt kInto = kMade.at(static_cast<Stream>(at));
+                const StreamAt kInto = streamOf(*kUpload.mesh, static_cast<Stream>(at));
                 if (const mrhiResult kOutcome = mrhiPass_WriteBuffer(
                         native_, upload, kInto.buffer, kInto.offset + (kFrom - start), kPart.data(), kPart.size());
                     kOutcome != mrhi_success) {
@@ -544,46 +517,86 @@ render::UploadTakes DeviceMeshes::takes() const noexcept {
     return takes;
 }
 
-const FrameMesh& DeviceMeshes::frameMeshOf(const HeldMesh& mesh) const {
-    return imported_.at(&mesh);
+StreamAt DeviceMeshes::streamOf(const HeldMesh& mesh, Stream stream) const {
+    const auto kAt = static_cast<std::size_t>(stream);
+    return {.buffer = joined_[mesh.places.at(static_cast<std::size_t>(kKeptAs.at(kAt))).block],
+            .offset = mesh.offsets.at(kAt)};
 }
 
-result::Status DeviceMeshes::bind(mrhiPassId pass, const HeldMesh& mesh, std::optional<VerticesAt> posed) const {
-    // Posed vertices are bound from their offset to the buffer's end: the
-    // draw reads only its own, and lavapipe leaks a vertex buffer bound at
-    // an offset with a size.
-    const FrameMesh& kMade = imported_.at(&mesh);
-    const VerticesAt kFrom = posed.value_or(verticesOf(kMade));
-    if (mrhiResult outcome = mrhi_success;
-        (outcome = mrhiPass_SetVertexBuffer(native_, pass, 0, kFrom.buffer, kFrom.positions, MRHI_WHOLE_SIZE)) !=
-            mrhi_success ||
-        (outcome = mrhiPass_SetVertexBuffer(native_, pass, 2, kFrom.buffer, kFrom.shading, MRHI_WHOLE_SIZE)) !=
-            mrhi_success ||
-        (outcome = mrhiPass_SetIndexBuffer(
-             native_, pass, kMade.at(Stream::Indices).buffer, mrhi_indexUint32, 0, MRHI_WHOLE_SIZE)) != mrhi_success) {
-        return failed("a mesh could not be set to draw from", outcome);
+VerticesAt DeviceMeshes::verticesOf(const HeldMesh& mesh, bool fromStart) const {
+    const StreamAt kPositions = streamOf(mesh, Stream::Positions);
+    const std::uint64_t kFirst =
+        fromStart ? mesh.places[static_cast<std::size_t>(Kept::Vertices)].first * kUnitElements : 0;
+    return {.buffer = kPositions.buffer,
+            .positions = kPositions.offset - (kFirst * kPositionBytes),
+            .shading = streamOf(mesh, Stream::Shading).offset - (kFirst * kShadingBytes)};
+}
+
+result::Status
+DeviceMeshes::bindAt(mrhiPassId pass, const HeldMesh& mesh, const VerticesAt& vertices, BoundMesh& bound) const {
+    // Bound to the buffer's end: the draw reads only its own, and lavapipe
+    // leaks a vertex buffer bound at an offset with a size.
+    if (!bound.vertices.has_value() || !same(bound.vertices->buffer, vertices.buffer) ||
+        bound.vertices->positions != vertices.positions || bound.vertices->shading != vertices.shading) {
+        if (mrhiResult outcome = mrhi_success;
+            (outcome = mrhiPass_SetVertexBuffer(
+                 native_, pass, 0, vertices.buffer, vertices.positions, MRHI_WHOLE_SIZE)) != mrhi_success ||
+            (outcome = mrhiPass_SetVertexBuffer(
+                 native_, pass, 2, vertices.buffer, vertices.shading, MRHI_WHOLE_SIZE)) != mrhi_success) {
+            return failed("a mesh could not be set to draw from", outcome);
+        }
+        bound.vertices = vertices;
+    }
+    if (const mrhiResourceId kIndices = streamOf(mesh, Stream::Indices).buffer;
+        !bound.indices.has_value() || !same(*bound.indices, kIndices)) {
+        if (const mrhiResult kOutcome =
+                mrhiPass_SetIndexBuffer(native_, pass, kIndices, mrhi_indexUint32, 0, MRHI_WHOLE_SIZE);
+            kOutcome != mrhi_success) {
+            return failed("a mesh could not be set to draw from", kOutcome);
+        }
+        bound.indices = kIndices;
     }
     return {};
 }
 
-result::Status DeviceMeshes::bindBefore(mrhiPassId pass, const HeldMesh& mesh, std::optional<VerticesAt> before) const {
-    const VerticesAt kFrom = before.value_or(verticesOf(imported_.at(&mesh)));
+result::Status
+DeviceMeshes::bind(mrhiPassId pass, const HeldMesh& mesh, std::optional<VerticesAt> posed, BoundMesh& bound) const {
+    bound.firstVertex = posed.has_value() ? 0 : mesh.firstVertex();
+    return bindAt(pass, mesh, posed.value_or(verticesOf(mesh, bound.firstVertex != 0)), bound);
+}
+
+result::Status DeviceMeshes::bindMoving(mrhiPassId pass,
+                                        const HeldMesh& mesh,
+                                        std::optional<VerticesAt> posed,
+                                        std::optional<VerticesAt> before,
+                                        BoundMesh& bound) const {
+    // One number is added for both, so a posed one's are bound where they lie.
+    bound.firstVertex = posed.has_value() || before.has_value() ? 0 : mesh.firstVertex();
+    const VerticesAt kOwn = verticesOf(mesh, bound.firstVertex != 0);
+    RAWFRAME_TRY(bindAt(pass, mesh, posed.value_or(kOwn), bound));
+    const VerticesAt kThen = before.value_or(kOwn);
+    if (bound.before.has_value() && same(bound.before->buffer, kThen.buffer) &&
+        bound.before->offset == kThen.positions) {
+        return {};
+    }
     if (const mrhiResult kOutcome =
-            mrhiPass_SetVertexBuffer(native_, pass, 3, kFrom.buffer, kFrom.positions, MRHI_WHOLE_SIZE);
+            mrhiPass_SetVertexBuffer(native_, pass, 3, kThen.buffer, kThen.positions, MRHI_WHOLE_SIZE);
         kOutcome != mrhi_success) {
         return failed("a mesh could not be set to draw from", kOutcome);
     }
+    bound.before = StreamAt{.buffer = kThen.buffer, .offset = kThen.positions};
     return {};
 }
 
 bool DeviceMeshes::bindPaint(const HeldMesh& mesh, mrhiBinding& binding) const {
     const bool kPainted = mesh.has(Stream::Paint);
-    const mrhiResourceId kPaint = kPainted ? imported_.at(&mesh).at(Stream::Paint).buffer : bareResource_;
-    if (kPaint.index1 == binding.resource.index1 && kPaint.generation == binding.resource.generation) {
+    const StreamAt kPaint = kPainted ? streamOf(mesh, Stream::Paint) : StreamAt{.buffer = bareResource_};
+    if (same(kPaint.buffer, binding.resource) && kPaint.offset == binding.offset) {
         return false;
     }
-    binding =
-        bufferAt(kPaintSlot, kPaint, kPainted ? mesh.sizes.at(static_cast<std::size_t>(Stream::Paint)) : sizeof(kBare));
+    binding = bufferAt(
+        kPaintSlot, kPaint.buffer, kPainted ? mesh.sizes.at(static_cast<std::size_t>(Stream::Paint)) : sizeof(kBare));
+    binding.offset = kPaint.offset;
     return true;
 }
 

@@ -16,9 +16,10 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
         return failed("a shadow pass could not begin", kOutcome);
     }
     std::optional<BufferFrom> placed;
-    const auto kDraw = [&with, &placed, native, pass](const Run& run) -> result::Status {
-        RAWFRAME_TRY(with.held->bind(pass, *run.mesh, posedOf(with.skinning, run)));
-        return drawRun(native, pass, run, with.instances, placed);
+    BoundMesh boundMesh;
+    const auto kDraw = [&with, &placed, &boundMesh, native, pass](const Run& run) -> result::Status {
+        RAWFRAME_TRY(with.held->bind(pass, *run.mesh, posedOf(with.skinning, run), boundMesh));
+        return drawRun(native, pass, run, boundMesh, with.instances, placed);
     };
     for (const Square& kSquare : squares) {
         if (kSquare.casters->empty()) {

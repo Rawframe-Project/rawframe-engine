@@ -150,7 +150,7 @@ result::Status Ahead::declare(render::Frame& open) {
     std::uint64_t joins = kLeft.pass ? std::min(kLeft.resources, kLeft.accesses) : 0;
     std::uint64_t writes = writesLeft_;
     for (const Lacking& kEach : kLacking) {
-        if (joins <= kMeshBuffers || writes <= kStreams) {
+        if (joins <= kKept || writes <= kStreams) {
             noRoom_ = true;
             break;
         }

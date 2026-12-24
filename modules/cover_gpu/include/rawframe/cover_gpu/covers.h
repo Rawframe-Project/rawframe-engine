@@ -37,10 +37,12 @@ struct GroundTextures {
     std::array<std::uint64_t, 4> weights{};
 };
 
-/// The part of its mesh's indices a range draws; none leaves it out.
+/// The part of its buffer's indices a range draws, and the vertex added to each;
+/// none leaves it out.
 struct Indices {
     std::uint32_t count = 0;
     std::uint32_t first = 0;
+    std::uint32_t vertex = 0;
 };
 
 /// The bytes a frame uploads to grow `plan`.

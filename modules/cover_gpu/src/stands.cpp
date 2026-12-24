@@ -145,6 +145,7 @@ struct Stands::State {
         for (std::size_t at = 0; at < std::min(plan.ranges.size(), indices.size()); ++at) {
             arguments[at * kArguments] = indices[at].count;
             arguments[(at * kArguments) + 2] = indices[at].first;
+            arguments[(at * kArguments) + 3] = indices[at].vertex;
         }
         blocks.assign(batches.size() * kBlockStride, 0);
         for (std::size_t at = 0; at < batches.size(); ++at) {

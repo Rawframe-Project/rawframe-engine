@@ -309,6 +309,7 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
     // The instances bound again where a run's are elsewhere than those of
     // the one before.
     std::optional<BufferFrom> placed;
+    BoundMesh boundMesh;
     // The table set again where a run samples another texture than the one
     // before, white for none and for one not held this frame, or
     // where another pipeline is set.
@@ -352,9 +353,9 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
             }
             bound = run.texture;
         }
-        RAWFRAME_TRY(with.held->bind(pass, *run.mesh, posedOf(with.skinning, run)));
-        RAWFRAME_TRY(with.held->bindBefore(pass, *run.mesh, posedBeforeOf(with.skinning, run)));
-        RAWFRAME_TRY(drawRun(native_, pass, run, with.instances, placed));
+        RAWFRAME_TRY(with.held->bindMoving(
+            pass, *run.mesh, posedOf(with.skinning, run), posedBeforeOf(with.skinning, run), boundMesh));
+        RAWFRAME_TRY(drawRun(native_, pass, run, boundMesh, with.instances, placed));
     }
     return {};
 }
