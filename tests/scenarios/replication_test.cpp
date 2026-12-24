@@ -3,6 +3,7 @@
 // input, and sees exactly the server's committed values, late but never wrong,
 // through loss and reordering, and only what is in its interest.
 
+#include "rawframe/world/column_query.h"
 #include "rawframe/world_replication/input_clock.h"
 #include "replication_scenario.h"
 
@@ -1237,17 +1238,23 @@ RAWFRAME_TEST(AnAttemptEndedUnansweredIsAskedAgainFromNothing) {
 }
 
 RAWFRAME_TEST(WhatNothingWroteIsNeitherEncodedNorComparedAgain) {
-    // A hundred props nothing moves, beside a player that moves every tick:
-    // once sent, the props' chunk sleeps, its values taken whole from the
-    // publish before; a write to one of them wakes it, and the client
-    // hears the new value.
+    // A hundred props nothing moves, each aiming at the first, beside a player
+    // that moves every tick: once sent, the props sleep, their values taken
+    // whole from the publish before; a write to one of them wakes the rows
+    // counted with it, and the client hears the new value.
     Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)}};
     const auto kPosition = *scenario.schema->key<Position>();
+    const auto kAim = *scenario.schema->key<Aim>();
     std::vector<world::EntityHandle> props;
-    for (int index = 0; index < 100; ++index) {
+    const auto kProp = [&] {
+        const auto kIndex = static_cast<float>(props.size());
         props.push_back(*scenario.serverWorld.create());
         RAWFRAME_EXPECT(
-            scenario.serverWorld.insert(props.back(), kPosition, Position{static_cast<float>(index), 0}).has_value());
+            scenario.serverWorld.insert(props.back(), kPosition, Position{kIndex, 0}).has_value() &&
+            scenario.serverWorld.insert(props.back(), kAim, Aim{.target = props[0], .range = kIndex}).has_value());
+    };
+    while (props.size() < 100) {
+        kProp();
     }
     for (int step = 0; step < 40; ++step) {
         scenario.step(Steer{1, 0});
@@ -1258,9 +1265,9 @@ RAWFRAME_TEST(WhatNothingWroteIsNeitherEncodedNorComparedAgain) {
         scenario.step(Steer{1, 0});
     }
     const auto kAfter = scenario.server->statistics();
-    // Twenty publishes: the props' hundred values dormant in each, the
+    // Twenty publishes: the props' two hundred values dormant in each, the
     // player's two encoded in each.
-    RAWFRAME_EXPECT(kAfter.valuesDormant - kBefore.valuesDormant == 20 * 100);
+    RAWFRAME_EXPECT(kAfter.valuesDormant - kBefore.valuesDormant == 20 * 200);
     RAWFRAME_EXPECT(kAfter.valuesEncoded - kBefore.valuesEncoded == 20 * 2);
     // Written, it wakes, and the client sees it.
     *scenario.serverWorld.get(props[7], kPosition) = Position{500, 0};
@@ -1269,4 +1276,23 @@ RAWFRAME_TEST(WhatNothingWroteIsNeitherEncodedNorComparedAgain) {
     }
     RAWFRAME_EXPECT(std::ranges::contains(scenario.othersAt(), 500.0F) &&
                     !std::ranges::contains(scenario.othersAt(), 7.0F));
+    RAWFRAME_EXPECT(scenario.server->statistics().valuesEncoded - kAfter.valuesEncoded ==
+                    (10 * 2) + world::ColumnChunk::kBlockRows);
+    // As more come, the World moves them all in memory. Those that sleep are
+    // encoded for each client still, since they name an entity: from where
+    // they lie now.
+    while (props.size() < 140) {
+        kProp();
+    }
+    for (int step = 0; step < 20; ++step) {
+        scenario.step(Steer{1, 0});
+    }
+    float ranges = 0;
+    std::size_t aiming = 0;
+    world::Query<world::Read<Aim>>::resolve(*scenario.schema)
+        ->forEach(scenario.clientWorld, [&](world::EntityHandle, const Aim& aim) {
+            ranges += aim.range;
+            aiming += aim.target.isNull() ? 0 : 1;
+        });
+    RAWFRAME_EXPECT(aiming == 140 && ranges == 139 * 70);
 }

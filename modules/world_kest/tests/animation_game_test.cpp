@@ -430,7 +430,7 @@ RAWFRAME_TEST(AGamesSequenceStartsItsAnimatorsAndFiresItsEvents) {
                 ->forEachChunk(world, [&](const world::ColumnChunk& chunk) {
                     const auto* const kOf =
                         static_cast<const SequenceCastSeen*>(world.getErased(chunk.entities[0], *kCast));
-                    version = kOf != nullptr && kOf->track == 1 ? chunk.version : version;
+                    version = kOf != nullptr && kOf->track == 1 ? chunk.version(0) : version;
                 });
         }));
         return version;

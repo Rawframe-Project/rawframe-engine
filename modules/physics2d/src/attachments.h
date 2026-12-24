@@ -18,8 +18,8 @@ class Attachments {
 public:
     [[nodiscard]] static result::Result<Attachments> resolve(const schema::SchemaRegistry& registry);
 
-    /// What the step must declare it reads; it writes Pose2D, as the step
-    /// does already.
+    /// What the step must declare it reads; it writes Pose2D too, where that
+    /// changes, as the step does already.
     [[nodiscard]] std::vector<schema::ComponentRuntimeId> reads() const {
         return query_->reads();
     }
@@ -33,11 +33,11 @@ private:
     struct Row {
         world::EntityHandle entity;
         const Attach2D* attach = nullptr;
-        Pose2D* pose = nullptr;
+        world::Cell<Pose2D> pose;
         std::size_t depth = 0;
     };
 
-    std::optional<world::Query<world::Read<Attach2D>, world::Write<Pose2D>>> query_;
+    std::optional<world::Query<world::Read<Attach2D>, world::Change<Pose2D>>> query_;
     schema::ComponentRuntimeId pose_{};
     schema::ComponentRuntimeId body_{};
     std::vector<Row> rows_;

@@ -79,7 +79,10 @@ void Archetype::grow() {
             freeColumn(column.data, column.alignment);
         }
         column.data = data;
+        // Kept, and never made smaller, so no count goes back.
+        column.writtenIn.resize((kCapacity + kBlockRows - 1) / kBlockRows);
     }
+    reshapedIn_.resize((kCapacity + kBlockRows - 1) / kBlockRows);
     entities_.reserve(kCapacity);
     capacity_ = kCapacity;
 }
@@ -97,13 +100,15 @@ std::size_t Archetype::appendRow(EntityHandle entity) {
         grow();
     }
     entities_.push_back(entity);
-    ++reshaped_;
+    ++reshapedIn_[(entities_.size() - 1) / kBlockRows];
     return entities_.size() - 1;
 }
 
 EntityHandle Archetype::removeRow(std::size_t row) noexcept {
-    ++reshaped_;
     const std::size_t kLast = entities_.size() - 1;
+    // The last row fills the hole: its block and the hole's are other rows.
+    ++reshapedIn_[row / kBlockRows];
+    ++reshapedIn_[kLast / kBlockRows];
     for (Column& column : columns_) {
         column.destroy(column.at(row));
         if (row != kLast) {

@@ -12,6 +12,10 @@
 
 namespace rawframe::world::detail {
 
+/// The rows whose writes are counted together: what one row's write wakes for
+/// a reader that keeps what it saw, and not the whole column.
+inline constexpr std::size_t kBlockRows = 64;
+
 /// One component's values for every row of an archetype, in one aligned
 /// allocation. Tags have no column.
 struct Column {
@@ -20,12 +24,21 @@ struct Column {
     std::size_t alignment = 1;
     schema::ComponentOperations operations;
     std::byte* data = nullptr;
-    /// How many times its values were handed out to be written: one that
-    /// has not moved since a reader last looked says nothing wrote them.
+    /// How many times all its values were handed out to be written, and how
+    /// many times one of each block's rows was. Neither ever goes back, so two
+    /// counts that have not moved since a reader last looked say nothing wrote
+    /// the block.
     std::uint64_t written = 0;
+    std::vector<std::uint64_t> writtenIn;
 
     [[nodiscard]] void* at(std::size_t row) const noexcept {
         return data + (row * size);
+    }
+
+    /// The row's value, handed out to be written.
+    [[nodiscard]] void* write(std::size_t row) noexcept {
+        ++writtenIn[row / kBlockRows];
+        return at(row);
     }
 
     /// Moves a value in. Plain data described only by its layout, such as a
@@ -65,6 +78,9 @@ public:
     [[nodiscard]] Column& column(int index) noexcept {
         return columns_[static_cast<std::size_t>(index)];
     }
+    [[nodiscard]] const Column& column(int index) const noexcept {
+        return columns_[static_cast<std::size_t>(index)];
+    }
 
     [[nodiscard]] std::size_t size() const noexcept {
         return entities_.size();
@@ -80,10 +96,10 @@ public:
     /// that row is uninitialized until the caller constructs it.
     std::size_t appendRow(EntityHandle entity);
 
-    /// How many times a row came or went: one that has not moved since a
-    /// reader last looked says every row is where it was.
-    [[nodiscard]] std::uint64_t reshaped() const noexcept {
-        return reshaped_;
+    /// How many times a row of the block came or went: one that has not moved
+    /// since a reader last looked says each of them is where it was.
+    [[nodiscard]] std::uint64_t reshaped(std::size_t block) const noexcept {
+        return reshapedIn_[block];
     }
 
     /// Bytes its columns and rows hold, at their capacity.
@@ -109,7 +125,7 @@ private:
     std::vector<Column> columns_;                        // sorted by component
     std::vector<EntityHandle> entities_;
     std::size_t capacity_ = 0;
-    std::uint64_t reshaped_ = 0;
+    std::vector<std::uint64_t> reshapedIn_;
 };
 
 } // namespace rawframe::world::detail

@@ -9,6 +9,8 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -16,8 +18,39 @@
 
 namespace rawframe::world {
 
-// Query terms. Read and Write hand the component to the function; With and
-// Without only filter. A tag has no value, so it is only ever filtered on.
+// Query terms. Read, Write and Change hand the component to the function; With
+// and Without only filter. A tag has no value, so it is only ever filtered on.
+
+/// A value to read, and to write where one asks to: what a Change term hands
+/// out. Good until a row comes or goes.
+template <schema::Component T> class Cell {
+public:
+    Cell() = default;
+    Cell(T& value, std::uint64_t& writes) noexcept : value_(&value), writes_(&writes) {
+    }
+
+    [[nodiscard]] const T& operator*() const noexcept {
+        return *value_;
+    }
+    [[nodiscard]] const T* operator->() const noexcept {
+        return value_;
+    }
+
+    /// Makes it `value` where that is another, bit for bit; else it is not
+    /// written, and what sleeps goes on sleeping.
+    void set(const T& value) const noexcept
+        requires std::is_trivially_copyable_v<T>
+    {
+        if (std::memcmp(value_, &value, sizeof(T)) != 0) {
+            ++*writes_;
+            *value_ = value;
+        }
+    }
+
+private:
+    T* value_ = nullptr;
+    std::uint64_t* writes_ = nullptr;
+};
 
 template <schema::Component T> struct Read {
     static_assert(!std::is_empty_v<T>, "a tag has no value to read; use With");
@@ -34,6 +67,19 @@ template <schema::Component T> struct Write {
     static constexpr bool kWrites = true;
     static constexpr bool kRequired = true;
 };
+
+/// As Write to a schedule, but handing out Cells: for a system that looks at
+/// many and changes few. A Write term wakes a whole column by itself.
+template <schema::Component T> struct Change {
+    static_assert(!std::is_empty_v<T>, "a tag has no value to change; use With");
+    using Component = T;
+    static constexpr bool kData = true;
+    static constexpr bool kWrites = true;
+    static constexpr bool kRequired = true;
+};
+
+template <typename Term> inline constexpr bool kHandsOutCells = false;
+template <schema::Component T> inline constexpr bool kHandsOutCells<Change<T>> = true;
 
 template <schema::Component T> struct With {
     using Component = T;
@@ -83,7 +129,8 @@ public:
     }
 
     /// Calls `function(EntityHandle, value...)` for each match, with `const T&`
-    /// for each Read and `T&` for each Write, in term order.
+    /// for each Read, `T&` for each Write and a `Cell<T>` for each Change, in
+    /// term order.
     template <typename Function> void forEach(World& world, Function&& function) {
         refresh(world);
         const auto kArchetypes = world.archetypes();
@@ -157,8 +204,8 @@ private:
     /// Each Write term's column is handed out to be written.
     template <std::size_t... Index>
     static void markWrites(detail::Archetype& archetype, const Match& match, std::index_sequence<Index...>) {
-        ((Terms::kData && Terms::kWrites ? static_cast<void>(++archetype.column(match.columns[Index]).written)
-                                         : static_cast<void>(0)),
+        ((Terms::kWrites && !kHandsOutCells<Terms> ? static_cast<void>(++archetype.column(match.columns[Index]).written)
+                                                   : static_cast<void>(0)),
          ...);
     }
 
@@ -174,8 +221,11 @@ private:
             return std::tuple<>{};
         } else {
             using Value = typename Term::Component;
-            auto* value = static_cast<Value*>(archetype.column(match.columns[Index]).at(row));
-            if constexpr (Term::kWrites) {
+            detail::Column& column = archetype.column(match.columns[Index]);
+            auto* value = static_cast<Value*>(column.at(row));
+            if constexpr (kHandsOutCells<Term>) {
+                return std::tuple<Cell<Value>>{Cell<Value>{*value, column.writtenIn[row / detail::kBlockRows]}};
+            } else if constexpr (Term::kWrites) {
                 return std::tuple<Value&>{*value};
             } else {
                 return std::tuple<const Value&>{*value};

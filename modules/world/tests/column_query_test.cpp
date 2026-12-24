@@ -108,7 +108,7 @@ RAWFRAME_TEST(AChunksVersionMovesOnlyWhenItCouldHaveChanged) {
     const auto kVersion = [&world](ColumnQuery& query) {
         std::uint64_t version = 0;
         query.forEachChunk(world, [&version](const ColumnChunk& chunk) {
-            version = chunk.version;
+            version = chunk.version(0);
         });
         return version;
     };
@@ -138,4 +138,28 @@ RAWFRAME_TEST(AChunksVersionMovesOnlyWhenItCouldHaveChanged) {
     RAWFRAME_EXPECT(world.destroy(kSecond).has_value() && kVersion(reader) > kAdded);
     // The other archetype's chunk saw none of it.
     RAWFRAME_EXPECT(kVersion(others) == kOtherStart);
+    // Of three blocks a value written wakes its own; and one that goes wakes
+    // its block and the last, whose row takes its place.
+    std::vector<EntityHandle> rows;
+    const auto kBlocks = [&] {
+        std::array<std::uint64_t, 3> versions{};
+        reader.forEachChunk(world, [&](const ColumnChunk& chunk) {
+            rows.assign(chunk.entities.begin(), chunk.entities.end());
+            for (std::size_t block = 0; block < 3 && block * ColumnChunk::kBlockRows < rows.size(); ++block) {
+                versions.at(block) = chunk.version(block);
+            }
+        });
+        return versions;
+    };
+    while (kBlocks()[2] == 0) {
+        RAWFRAME_EXPECT(world.insert(*world.create(), kKeys.position, Position{}).has_value());
+    }
+    const auto kAsleep = kBlocks();
+    *world.get(rows[ColumnChunk::kBlockRows], kKeys.position) = Position{1, 1};
+    const auto kOneWritten = kBlocks();
+    RAWFRAME_EXPECT(kOneWritten[0] == kAsleep[0] && kOneWritten[1] > kAsleep[1] && kOneWritten[2] == kAsleep[2]);
+    RAWFRAME_EXPECT(world.insert(*world.create(), kKeys.position, Position{}).has_value() &&
+                    world.destroy(rows[0]).has_value());
+    const auto kOneGone = kBlocks();
+    RAWFRAME_EXPECT(kOneGone[0] > kOneWritten[0] && kOneGone[1] == kOneWritten[1] && kOneGone[2] > kOneWritten[2]);
 }

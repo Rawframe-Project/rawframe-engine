@@ -8,6 +8,7 @@
 #include "rawframe/physics/rewind.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/world/entity.h"
+#include "rawframe/world/query.h"
 
 #include <algorithm>
 #include <bit>
@@ -218,8 +219,8 @@ struct Mapped {
 struct Row {
     world::EntityHandle entity;
     const Body3D* body = nullptr;
-    Pose3D* pose = nullptr;
-    Velocity3D* velocity = nullptr;
+    world::Cell<Pose3D> pose;
+    world::Cell<Velocity3D> velocity;
     Character3D* character = nullptr;
     const Mesh3D* mesh = nullptr;
 };
