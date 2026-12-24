@@ -12,9 +12,11 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -34,6 +36,8 @@ namespace {
 constexpr diagnostics::EventIdentity kFrameSummary{"render", "frame_summary"};
 constexpr diagnostics::EventIdentity kFramesMade{"render", "frames_made"};
 constexpr diagnostics::EventIdentity kFailed{"render", "frame_failed"};
+constexpr diagnostics::EventIdentity kLeftOut{"render", "frame_left_out"};
+constexpr diagnostics::EventIdentity kLeftOutSummary{"render", "frames_left_out"};
 #if RAWFRAME_FILE_SYSTEM
 constexpr diagnostics::EventIdentity kFrameShare{"render", "frame_share"};
 #endif
@@ -321,6 +325,8 @@ public:
             return;
         }
         planned_ = std::pair{target_.width, target_.height};
+        // Until it is made, or found to be the picture that stands.
+        lost_ = true;
     }
 
     void stop() noexcept override {
@@ -398,9 +404,20 @@ public:
                       diagnostics::field("fullestShare", kFullestShare),
                       diagnostics::field("streamed", streamed_),
                       diagnostics::field("streamFailures", streamFailures_)});
+        // Apart from the summary, which holds as many fields as a record may.
+        if (refused_ != 0) {
+            std::string limits;
+            for (const std::string& kLimit : refusedFor_) {
+                limits += (limits.empty() ? "" : ", ") + kLimit;
+            }
+            emitter_.log(diagnostics::Severity::Warning,
+                         kLeftOutSummary,
+                         "the device had no room for some frames, which were never seen",
+                         {diagnostics::field("refused", refused_),
+                          diagnostics::field("made", statistics.frames),
+                          diagnostics::field("limits", limits)});
+        }
 #if RAWFRAME_FILE_SYSTEM
-        // Apart from the summary, which holds as many fields as a record
-        // may.
         if (ring_.has_value()) {
             emitter_.log(diagnostics::Severity::Info,
                          kFrameShare,
@@ -501,6 +518,7 @@ public:
             std::ranges::all_of(joined_.recorders(), [&](FrameRecorder* joined) {
                 return unchanged_.contains(joined);
             })) {
+            lost_ = false;
             ++framesUnchanged_;
             tellFrames();
             return;
@@ -522,10 +540,14 @@ public:
         });
         endHeadset(kMade.has_value() && *kMade);
         if (!kMade.has_value()) {
-            fail(kMade.error());
+            if (!leftOut(kMade.error())) {
+                fail(kMade.error());
+            }
             return;
         }
         if (*kMade) {
+            lost_ = false;
+            refusedInRow_ = 0;
             ++submitted_;
             tellFrames();
             lastShared_ = sharing_ && framer_->statistics().imagesPlaced > kPlacedBefore;
@@ -560,6 +582,10 @@ private:
 
     FramePace pace() const noexcept override {
         return pace_.pace();
+    }
+
+    bool lost() const noexcept override {
+        return lost_;
     }
 
     void timePasses(bool timed) noexcept override {
@@ -717,6 +743,33 @@ private:
         return true;
     }
 
+    /// Whether the frame `error` ended is only left out: one of the device's
+    /// limits refused it, and not yet too many in a row. Said the first time
+    /// for each limit, then each time there are twice as many, so that a game
+    /// that is refused again and again does not hide it.
+    bool leftOut(const result::Error& error) {
+        const auto kLimit = std::ranges::find(error.context(), "limit", [](const auto& each) {
+            return std::string_view{each.key};
+        });
+        if (kLimit == error.context().end() || ++refusedInRow_ > kMostRefusedFrames) {
+            return false;
+        }
+        // Its recorders may take what they gave it for shown: the next is made
+        // though nothing changes.
+        madeAt_.reset();
+        ++refused_;
+        if (refusedFor_.insert(std::string{kLimit->value}).second || std::has_single_bit(refused_)) {
+            emitter_.log(diagnostics::Severity::Warning,
+                         kLeftOut,
+                         "the device had no room for a frame, which is left out",
+                         {diagnostics::field("reason", std::string{error.description()}),
+                          diagnostics::field("limit", std::string{kLimit->value}),
+                          diagnostics::field("refused", refused_),
+                          diagnostics::field("made", submitted_)});
+        }
+        return true;
+    }
+
     /// Reported once; no more frames are made.
     void fail(const result::Error& error) noexcept {
         failed_ = true;
@@ -776,6 +829,13 @@ private:
     bool timed_ = false;
     bool made_ = false;
     bool failed_ = false;
+    /// Whether the last frame planned came to nothing.
+    bool lost_ = false;
+    /// The frames the device had no room for, those of them in a row now, and
+    /// the limits said.
+    std::uint64_t refused_ = 0;
+    int refusedInRow_ = 0;
+    std::set<std::string> refusedFor_;
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;
     std::uint64_t readEvery_ = 60;

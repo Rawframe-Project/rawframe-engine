@@ -53,6 +53,8 @@ public:
     }
 
     bool refuse = false;
+    /// Records more than a frame's commands hold, and does not mind.
+    bool floods = false;
 
     void plan(render::UploadBudget& /*uploads*/, std::uint32_t /*height*/) override {
     }
@@ -94,6 +96,15 @@ public:
 
     result::Status record(render::Frame& frame) override {
         log_.push_back(name_ + " records");
+        if (floods) {
+            mrhiDevice* const kNative = frame.device->native();
+            const mrhiScissorRect kRect{.width = kSide, .height = kSide};
+            static_cast<void>(mrhiPass_Begin(kNative, pass_));
+            for (int at = 0; at < 1'000'000 && mrhiPass_SetScissor(kNative, pass_, &kRect) == mrhi_success; ++at) {
+            }
+            static_cast<void>(mrhiPass_End(kNative, pass_));
+            return {};
+        }
         if (mrhiPass_Begin(frame.device->native(), pass_) != mrhi_success ||
             mrhiPass_End(frame.device->native(), pass_) != mrhi_success) {
             return std::unexpected<result::Error>{result::fail(result::ErrorClass::Unavailable,
@@ -369,8 +380,17 @@ RAWFRAME_TEST(AFrameSaysWhatItTookOfItsLimitsAndWhichOneRefusedIt) {
         RAWFRAME_EXPECT(kRefused.error().description() == "no pass" && limit == "framePasses");
     }
     RAWFRAME_EXPECT((*framer)->statistics().mostUsed.passes == 4);
-    // The next frame within the limit is whole, and names nothing.
+    // The next frame within the limit is whole, and names nothing. So is the
+    // one after a frame refused as late as at its submission.
     RAWFRAME_EXPECT((*framer)->make(std::span{recorders}.first(3), kTarget).value_or(false));
+    RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+    fillings[0]->floods = true;
+    log.clear();
+    const auto kLate = (*framer)->make(std::span{recorders}.first(1), {.width = kSide, .height = kSide});
+    RAWFRAME_EXPECT(!kLate.has_value() && kLate.error().description() == "the frame could not be submitted" &&
+                    log.back() == "blue dropped");
+    fillings[0]->floods = false;
+    RAWFRAME_EXPECT((*framer)->make(std::span{recorders}.first(1), kTarget).value_or(false));
 }
 
 RAWFRAME_TEST(AFrameTimesItsPassesWhereAsked) {
