@@ -36,10 +36,11 @@ if(RAWFRAME_BUILD_TESTS)
     add_test(NAME lighting_baked
              COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/hosts/arena/tests/drawn.py
                      $<TARGET_FILE:rawframe_host_bake> ${CMAKE_CURRENT_BINARY_DIR}/lighting_baked.conf
+                     "\"code\":\"probe_baked\""
              WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(lighting_baked PROPERTIES
                          FIXTURES_REQUIRED lighting_content
                          SKIP_REGULAR_EXPRESSION "skip: no device"
                          PASS_REGULAR_EXPRESSION
-                         "\"code\":\"probe_baked\"[^\n]*\"texture\":\"eea5f06e0bd7a9af\",\"path\":\"[^\"]*lighting_baked/hall.hdr\",\"width\":256.*\"code\":\"bake_summary\"[^\n]*\"probes\":1,\"baked\":1,\"notBaked\":0")
+                         "\"code\":\"probe_baked\"[^\n]*\"texture\":\"eea5f06e0bd7a9af\",\"path\":\"[^\"]*lighting_baked/hall.hdr\",\"width\":256.*\"code\":\"bake_summary\"[^\n]*\"probes\":1,\"baked\":1,\"notBaked\":0,\"unfinished\":0,\"bounces\":2")
 endif()
