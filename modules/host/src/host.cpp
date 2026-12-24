@@ -1,5 +1,6 @@
 #include "rawframe/host/host.h"
 
+#include "phase_times.h"
 #include "rawframe/base/usage.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/plan.h"
@@ -476,6 +477,7 @@ struct Host::State {
                                             .now = clock.now(),
                                             .suspended = request.suspended != nullptr &&
                                                          request.suspended->load(std::memory_order_acquire)};
+        execution::MonotonicInstant presented = kFrame.now;
         for (std::size_t phase = 0; phase < composition::kHostPhaseCount; ++phase) {
 #if RAWFRAME_THREADS
             if (static_cast<composition::HostPhase>(phase) == composition::HostPhase::PresentationExtract &&
@@ -484,10 +486,13 @@ struct Host::State {
             }
 #endif
             composition->runHostPhase(static_cast<composition::HostPhase>(phase), kFrame);
-            if (static_cast<composition::HostPhase>(phase) == composition::HostPhase::Maintenance) {
+            if (static_cast<composition::HostPhase>(phase) == composition::HostPhase::Present) {
+                presented = clock.now();
+            } else if (static_cast<composition::HostPhase>(phase) == composition::HostPhase::Maintenance) {
                 drainLog();
             }
         }
+        phaseTimes.add(*composition, clock.now() - kFrame.now, presented - kFrame.now);
 #if !RAWFRAME_THREADS
         // Without workers the Host runs what was queued, between iterations
         // as a worker would have beside them.
@@ -617,6 +622,7 @@ struct Host::State {
         }
         const std::size_t kConnections = composition->connections();
         logMemory();
+        phaseTimes.log(emitter);
         enter(composition::HostState::Stopping, kConnections == 0 ? "drained" : "drain_ended");
         emitter.log(Severity::Info,
                     kStopping,
@@ -696,6 +702,7 @@ struct Host::State {
         std::uint64_t peak = 0;
     };
     std::vector<Attributed> attribution;
+    PhaseTimes phaseTimes;
     std::vector<composition::Composition::MemoryReport> reports;
     /// Resident bytes at the last sample while running, and of them those
     /// backed by files.

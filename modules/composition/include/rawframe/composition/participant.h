@@ -33,6 +33,9 @@ inline constexpr std::size_t kHostPhaseCount = 9;
     return static_cast<std::uint16_t>(1U << static_cast<unsigned>(phase));
 }
 
+/// Its name in a log, as `run_worlds`.
+[[nodiscard]] std::string_view describe(HostPhase phase) noexcept;
+
 /// One Host iteration, as each phase sees it.
 struct HostFrame {
     std::uint64_t iteration = 0;
