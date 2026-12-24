@@ -38,9 +38,11 @@ struct Local
 // The brightness the first of the twelve pictures is about, and the stops from
 // one to the next. Each keeps what is as near to its brightness as that: were
 // it less, what lies between two would be in neither, and a wall's grain would
-// come and go in rings about a lamp as its light falls off.
-static const float kDarkest = -10.0;
-static const float kApart = 16.0 / 11.0;
+// come and go in rings about a lamp as its light falls off. The last is about
+// four stops over middle grey: the farther apart they are, the less of a bright
+// window the pressing reaches.
+static const float kDarkest = -9.0;
+static const float kApart = 13.0 / 11.0;
 
 // Stops over middle grey, pressed: about it hardly, far from it by all of the
 // share.
