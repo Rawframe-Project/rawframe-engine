@@ -233,13 +233,13 @@ void ReplicationServer::State::file(std::size_t slot) {
     std::size_t bucket = kNowhere;
     if (kFiling) {
         const double kWidth = cellWidth(settings.interest->radius);
-        const bool kCelled = kEntity.located && finite(kEntity.at) &&
-                             kEntity.reach <= settings.interest->radius * kCelledReach;
-        bucket = kCelled ? bucketFor({cellOf(kEntity.at[0], kWidth),
-                                      cellOf(kEntity.at[1], kWidth),
-                                      cellOf(kEntity.at[2], kWidth)},
-                                     buckets.size() - 2)
-                         : buckets.size() - 1;
+        const bool kCelled =
+            kEntity.located && finite(kEntity.at) && kEntity.reach <= settings.interest->radius * kCelledReach;
+        bucket =
+            kCelled ? bucketFor(
+                          {cellOf(kEntity.at[0], kWidth), cellOf(kEntity.at[1], kWidth), cellOf(kEntity.at[2], kWidth)},
+                          buckets.size() - 2)
+                    : buckets.size() - 1;
     }
     Filed& entry = filed[slot];
     if (entry.bucket == bucket) {
@@ -428,8 +428,7 @@ void ReplicationServer::State::keepChecksum(Peer& peer, world::TickIndex tick) {
         for (std::size_t at = kFirst; at != kEnd; ++at) {
             const auto kPlace = std::ranges::find(predicted, kept[at].component);
             if (kPlace != predicted.end()) {
-                scopeValues[static_cast<std::size_t>(kPlace - predicted.begin())] =
-                    kept.bytesOf(kept[at]);
+                scopeValues[static_cast<std::size_t>(kPlace - predicted.begin())] = kept.bytesOf(kept[at]);
             }
         }
     }
@@ -604,7 +603,8 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     // so only they are put in order.
     entering.clear();
     const auto kConsider = [&](std::size_t index) {
-        if (!entities[index].entity.isNull() && heldMark[index] != markNow && relevant(peer, kViewer, entities[index], false)) {
+        if (!entities[index].entity.isNull() && heldMark[index] != markNow &&
+            relevant(peer, kViewer, entities[index], false)) {
             entering.push_back(index);
         }
     };
@@ -626,7 +626,8 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             kConsider(kIndex);
         }
     } else {
-        for (std::size_t slot = buckets.empty() ? kNowhere : buckets.back(); slot != kNowhere; slot = filed[slot].next) {
+        for (std::size_t slot = buckets.empty() ? kNowhere : buckets.back(); slot != kNowhere;
+             slot = filed[slot].next) {
             kConsider(slot);
         }
     }

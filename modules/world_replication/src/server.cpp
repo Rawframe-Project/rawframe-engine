@@ -815,14 +815,13 @@ constexpr std::size_t kNodeOverhead = 32;
 
 std::size_t ReplicationServer::heldBytes() const noexcept {
     const State& state = *state_;
-    std::size_t bytes =
-        state.kept.heldBytes() + capacityBytes(state.named) + capacityBytes(state.places) +
-        capacityBytes(state.placeChunks) + capacityBytes(state.placesLeft) + state.moved.heldBytes() +
-        capacityBytes(state.entities) + capacityBytes(state.filed) + capacityBytes(state.buckets) +
-        capacityBytes(state.unitAt) + capacityBytes(state.reachable) + capacityBytes(state.entering) +
-        capacityBytes(state.heldMark) + capacityBytes(state.candidates) + capacityBytes(state.records) +
-        capacityBytes(state.datagram) + capacityBytes(state.frame) + capacityBytes(state.inDatagram) +
-        capacityBytes(state.looking) + capacityBytes(state.unsettling) + capacityBytes(state.comings);
+    std::size_t bytes = state.kept.heldBytes() + capacityBytes(state.named) + capacityBytes(state.places) +
+                        capacityBytes(state.placeChunks) + capacityBytes(state.placesLeft) + state.moved.heldBytes() +
+                        capacityBytes(state.entities) + capacityBytes(state.filed) + capacityBytes(state.buckets) +
+                        capacityBytes(state.unitAt) + capacityBytes(state.reachable) + capacityBytes(state.entering) +
+                        capacityBytes(state.heldMark) + capacityBytes(state.candidates) + capacityBytes(state.records) +
+                        capacityBytes(state.datagram) + capacityBytes(state.frame) + capacityBytes(state.inDatagram) +
+                        capacityBytes(state.looking) + capacityBytes(state.unsettling) + capacityBytes(state.comings);
     for (const State::PlaceChunk& kChunk : state.placeChunks) {
         bytes += capacityBytes(kChunk.rows);
     }
