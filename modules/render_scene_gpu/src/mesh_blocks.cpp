@@ -1,9 +1,20 @@
+#include "rawframe/render/rf_steps.h"
 #include "mesh_blocks.h"
 
 #include <algorithm>
 #include <iterator>
 
 namespace rawframe::render_scene_gpu {
+
+namespace {
+mrhiResult rfBuffer(mrhiDevice* device, const mrhiBufferDef* def, mrhiBufferId* out) {
+    const auto kBegan = std::chrono::steady_clock::now();
+    const mrhiResult kMade = mrhiCreateBuffer(device, def, out);
+    render::rfSteps.buffers += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - kBegan).count();
+    ++render::rfSteps.buffersMade;
+    return kMade;
+}
+} // namespace
 
 namespace {
 
@@ -88,7 +99,7 @@ std::optional<std::uint32_t> MeshBlocks::make(Kept kept, std::uint64_t units, bo
         def.usage |= mrhi_bufferVertex;
     }
     Block made{.kept = kept, .units = units, .runs = FreeRuns{units}, .alone = alone};
-    if (mrhiCreateBuffer(native_, &def, &made.buffer) != mrhi_success) {
+    if (rfBuffer(native_, &def, &made.buffer) != mrhi_success) {
         return std::nullopt;
     }
     bytes_ += def.size;
