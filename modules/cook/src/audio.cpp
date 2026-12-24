@@ -73,7 +73,8 @@ constexpr std::array<SettingField, 2> kFields = {
     SettingField{.name = "bitrate", .kind = SettingField::Kind::Integer, .fallback = "0"}};
 
 Importer audioImporter() noexcept {
-    return Importer{.identity = "rawframe.audio", .fields = kFields, .normalize = &normalize, .cook = &cookSound};
+    return Importer{
+        .identity = "rawframe.audio", .fields = kFields, .normalize = &normalize, .cook = &cookSound, .slow = true};
 }
 
 } // namespace rawframe::cook
