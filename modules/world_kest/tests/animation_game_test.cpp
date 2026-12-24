@@ -107,6 +107,12 @@ struct Gait {
     std::uint32_t strays = 0;
 };
 
+// rawframe.sequence.Cast's bytes, as Kest lays them out.
+struct SequenceCastSeen {
+    world::EntityHandle player;
+    std::uint32_t track = 0;
+};
+
 /// rawframe.sequence.Player as the program lays it out.
 struct SequencePlayerSeen {
     std::uint64_t sequence = 0;
@@ -330,8 +336,8 @@ RAWFRAME_TEST(AGamesClipsAnimateItsComponentsFields) {
 RAWFRAME_TEST(AGamesSequenceStartsItsAnimatorsAndFiresItsEvents) {
     // A sequence two seconds long: an opening event at a quarter second
     // and at one, and at a half its track's pendulum starts swinging. The
-    // program casts the pendulum, still, on its first tick, and counts the
-    // events it reads.
+    // program casts the pendulum, still, on its first tick, and a bystander on
+    // a track no key is of, and counts the events it reads.
     const std::filesystem::path kGame = writeGame("sequenced", "speed: f32");
     std::string program = readText(kGame / "swing.kest");
     program.replace(program.find("import rawframe.world\n"), 22, "import rawframe.sequence\nimport rawframe.world\n");
@@ -351,6 +357,10 @@ RAWFRAME_TEST(AGamesSequenceStartsItsAnimatorsAndFiresItsEvents) {
                   "            Animator.insert(pendulum, animation.Animator(u64(0), animation.SIMULATION, "
                   "u32(0), u64(0)))\n"
                   "            Cast.insert(pendulum, sequence.Cast(entities[i], u32(0)))\n"
+                  "            let bystander = world.create()\n"
+                  "            Animator.insert(bystander, animation.Animator(u64(0), animation.SIMULATION, "
+                  "u32(0), u64(0)))\n"
+                  "            Cast.insert(bystander, sequence.Cast(entities[i], u32(1)))\n"
                   "            stages[i].cast = true\n"
                   "        }\n"
                   "        let at = u32(0)\n"
@@ -407,6 +417,25 @@ RAWFRAME_TEST(AGamesSequenceStartsItsAnimatorsAndFiresItsEvents) {
     if (kPlayed.has_value() && kPlayed->size() == 4) {
         RAWFRAME_EXPECT((*kPlayed)[3].events == 2 && (*kPlayed)[3].gait.ticks == 2);
     }
+    // The pendulum's key, at the thirtieth tick, leaves the bystander's
+    // animator unwritten, so replication lets it sleep.
+    const auto kVersionAfter = [&kGame](int ticks) {
+        std::uint64_t version = 0;
+        static_cast<void>(play(kGame, composition::TargetRole::DedicatedServer, ticks, [&](world::World& world) {
+            const auto kCast =
+                world.registry().find(schema::ComponentTypeId::fromText("1c0ffee0-0000-4000-8000-00000000a004"));
+            const auto kAnimator = world.registry().find(world_animation::Animator::kComponentTypeId);
+            const std::array<world::ColumnTerm, 1> kAnimators = {world::ColumnTerm{*kAnimator, world::Access::Read}};
+            world::ColumnQuery::resolve(kAnimators, world.registry())
+                ->forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+                    const auto* const kOf =
+                        static_cast<const SequenceCastSeen*>(world.getErased(chunk.entities[0], *kCast));
+                    version = kOf != nullptr && kOf->track == 1 ? chunk.version : version;
+                });
+        }));
+        return version;
+    };
+    RAWFRAME_EXPECT(kVersionAfter(20) != 0 && kVersionAfter(20) == kVersionAfter(60));
     // A sequence without its sidecar, and the game does not start.
     std::filesystem::remove(kGame / "opening.sequence.rfmeta");
     RAWFRAME_EXPECT(!play(kGame, composition::TargetRole::DedicatedServer, 1).has_value());

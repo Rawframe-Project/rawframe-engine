@@ -145,9 +145,14 @@ void GameSequences::play(world::World& world, double seconds) {
                             continue;
                         }
                         for (const auto& [kTrack, kEntity] : kCast->second) {
+                            // Asking to write wakes the column, so of its own
+                            // track alone.
+                            if (kTrack != key.track) {
+                                continue;
+                            }
                             auto* const animator =
                                 static_cast<world_animation::Animator*>(world.writeErased(kEntity, *animator_));
-                            if (kTrack == key.track && animator != nullptr) {
+                            if (animator != nullptr) {
                                 animator->graph = key.animator;
                             }
                         }
