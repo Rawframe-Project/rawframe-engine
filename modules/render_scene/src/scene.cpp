@@ -162,7 +162,7 @@ void Scene::State::lights() {
     }
 }
 
-const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
+const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes& eyes) {
     frame.eye = camera.eye;
     frame.air = airOf(fogNow, camera.eye[1]);
     // The frame queued last is the one before this, unless it was not drawn:
@@ -620,43 +620,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                   named);
     packClusters(frame, named, settings.limits);
     shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits);
-    // The particles, on a clock the Host's timeline moves.
-    const std::array<Vector, 3> kAxes = {kRight, kUp, kForward};
-    const ViewShape kView{.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear};
-    particles.update(frame.particles,
-                     emitters,
-                     trails,
-                     beams,
-                     effects,
-                     {.eye = camera.eye,
-                      .head = camera.head,
-                      .sees =
-                          [&kAxes, &kView](const Vector& center, float radius) {
-                              return !outsideView(kAxes, kView, center, radius);
-                          },
-                      .forward = kForward,
-                      .wind =
-                          [this](const std::array<double, 3>& place) {
-                              const std::array<float, 2> kWind = windAt(blowing, place[0], place[2]);
-                              return Vector{kWind[0], 0, kWind[1]};
-                          },
-                      .sun = frame.lights.toSun,
-                      // Light falls on what a game's material does not say
-                      // is unlit; one with no material is its color. A masked
-                      // one is there or it is not, as a leaf and a stone are.
-                      .lit =
-                          [this](std::uint32_t material) {
-                              if (material == 0 || material >= frame.materials.size() ||
-                                  (static_cast<std::uint32_t>(frame.materials[material][kFlagsAt]) & kUnlitFlag) != 0) {
-                                  return particles::Falls::Nothing;
-                              }
-                              return frame.materials[material][kCutoffAt] > 0 ? particles::Falls::Surface
-                                                                              : particles::Falls::Haze;
-                          }},
-                     materials,
-                     settings.limits.particles,
-                     static_cast<float>(base::secondsOn(flownTo, running, camera.elapsed)));
-    flownTo = running;
+    playParticles(camera, eyes);
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
     // The gizmo over the picture, at its size on the screen.
@@ -666,6 +630,87 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     }
     frame.ground = ground && kSees;
     return frame;
+}
+
+void Scene::State::playParticles(const SceneCamera& camera, const HeadsEyes& eyes) {
+    const auto kFrom = [this, &camera](const State& by) {
+        frame.particles = by.played;
+        std::array<double, 3> offset{};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            offset.at(axis) = camera.eye.at(axis) - by.playedFrom.at(axis);
+        }
+        particles::moveEye(frame.particles, offset);
+    };
+    if (eyes.first != nullptr) {
+        kFrom(*eyes.first->state_);
+        return;
+    }
+    // Each eye that looks: from where it is played, its axes and its shape.
+    struct Eye {
+        Vector at{};
+        std::array<Vector, 3> axes{};
+        ViewShape shape;
+    };
+    const std::array<double, 3> kHead = eyes.cameras.empty() ? camera.eye : camera.head.value_or(camera.eye);
+    std::vector<Eye> seeing;
+    Vector forward{};
+    for (const SceneCamera& kEye : eyes.cameras.empty() ? std::span{&camera, 1} : eyes.cameras) {
+        const bool kSees = seesOf(kEye);
+        Eye& made = seeing.emplace_back(Eye{.axes = kSees ? axesOf(kEye) : axesOf(0, 0),
+                                            .shape = {.sees = kSees,
+                                                      .half = kSees ? kEye.fovY / 2 : 0.5F,
+                                                      .aspect = kSees ? kEye.aspect : 1.0F,
+                                                      .near = kSees ? kEye.near : 0.1F}});
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            made.at.at(axis) = static_cast<float>(kEye.eye.at(axis) - kHead.at(axis));
+            forward.at(axis) += made.axes[2].at(axis);
+        }
+    }
+    const float kLong = std::hypot(forward[0], forward[1], forward[2]);
+    for (float& each : forward) {
+        each /= kLong > 0 ? kLong : 1;
+    }
+    // On a clock the Host's timeline moves.
+    particles.update(
+        eyes.cameras.empty() ? frame.particles : played,
+        emitters,
+        trails,
+        beams,
+        effects,
+        {.eye = kHead,
+         .sees =
+             [&seeing](const Vector& center, float radius) {
+                 return std::ranges::any_of(seeing, [&](const Eye& eye) {
+                     const Vector kFromIt = {center[0] - eye.at[0], center[1] - eye.at[1], center[2] - eye.at[2]};
+                     return !outsideView(eye.axes, eye.shape, kFromIt, radius);
+                 });
+             },
+         .forward = eyes.cameras.empty() ? seeing.front().axes[2] : forward,
+         .wind =
+             [this](const std::array<double, 3>& place) {
+                 const std::array<float, 2> kWind = windAt(blowing, place[0], place[2]);
+                 return Vector{kWind[0], 0, kWind[1]};
+             },
+         .sun = frame.lights.toSun,
+         // Light falls on what a game's material does not say
+         // is unlit; one with no material is its color. A masked
+         // one is there or it is not, as a leaf and a stone are.
+         .lit =
+             [this](std::uint32_t material) {
+                 if (material == 0 || material >= frame.materials.size() ||
+                     (static_cast<std::uint32_t>(frame.materials[material][kFlagsAt]) & kUnlitFlag) != 0) {
+                     return particles::Falls::Nothing;
+                 }
+                 return frame.materials[material][kCutoffAt] > 0 ? particles::Falls::Surface : particles::Falls::Haze;
+             }},
+        materials,
+        settings.limits.particles,
+        static_cast<float>(base::secondsOn(flownTo, running, camera.elapsed)));
+    flownTo = running;
+    playedFrom = kHead;
+    if (!eyes.cameras.empty()) {
+        kFrom(*this);
+    }
 }
 
 std::pair<NamedFor, float> Scene::State::wantedAt(const Vector& center,
@@ -1077,6 +1122,12 @@ void Scene::undrawn() noexcept {
 
 const SceneFrame& Scene::queue(const SceneCamera& camera) {
     const SceneFrame& kFrame = state_->queue(camera);
+    state_->reflect(camera);
+    return kFrame;
+}
+
+const SceneFrame& Scene::queueEye(const SceneCamera& camera, const HeadsEyes& eyes) {
+    const SceneFrame& kFrame = state_->queue(camera, eyes);
     state_->reflect(camera);
     return kFrame;
 }

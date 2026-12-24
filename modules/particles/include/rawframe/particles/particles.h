@@ -328,6 +328,11 @@ struct Frame {
     friend bool operator==(const Frame&, const Frame&) = default;
 };
 
+/// `frame`, written for one eye, as an eye `offset` meters from that one draws
+/// it: every place from there. Which particles there are, their order and
+/// their light stay, so it is for a headset's eyes, some centimeters apart.
+void moveEye(Frame& frame, const std::array<double, 3>& offset) noexcept;
+
 /// What a view's frames drew and left out of the triad, summed for its
 /// host's summary: emitters and ribbons drawn, and what `Frame`
 /// counts left out and held.
@@ -370,9 +375,6 @@ enum class Falls : std::uint8_t {
 /// where no particle is behind another.
 struct Viewer {
     std::array<double, 3> eye{};
-    /// Where it is measured from how far the effects are, where that is not
-    /// the eye: between a headset's two, so both are given alike.
-    std::optional<std::array<double, 3>> head;
     std::function<bool(const Vector& center, float radius)> sees;
     std::optional<Vector> forward;
     /// The wind at a place in the World, meters a second along its axes, for

@@ -742,10 +742,7 @@ private:
         eyesSeen_ = eyes_ != nullptr ? eyes_->eyes().size() : 0;
         for (std::size_t at = 0; at < eyesSeen_; ++at) {
             if (at == eyeScenes_.size()) {
-                // The eyes share what one view spends on its effects' shade.
-                SceneSettings settings = settings_;
-                settings.limits.particles.maximumCoverCells /= eyesSeen_;
-                auto made = Scene::create(world.registry(), settings);
+                auto made = Scene::create(world.registry(), settings_);
                 if (!made.has_value()) {
                     eyesSeen_ = at;
                     return;
@@ -775,20 +772,25 @@ private:
                 head.at(axis) += kPlace.at(axis) / static_cast<double>(eyesSeen_);
             }
         }
+        std::vector<SceneCamera> cameras;
         for (const view::HeadsetEye& kEye : eyes_->eyes()) {
-            std::optional<EyeView> view = eyeViewOf(camera_, kEye);
-            if (!view.has_value()) {
+            const std::optional<EyeView> kView = eyeViewOf(camera_, kEye);
+            if (!kView.has_value()) {
                 eyeFrames_.clear();
                 return;
             }
-            view->camera.head = head;
-            const SceneFrame& kFrame = eyeScenes_[eyeFrames_.size()]->queue(view->camera);
+            cameras.push_back(kView->camera);
+            cameras.back().head = head;
+            eyeFrames_.push_back(EyeFrame{.width = kView->width, .height = kView->height, .viewport = kView->viewport});
+        }
+        for (std::size_t at = 0; at < cameras.size(); ++at) {
+            const SceneFrame& kFrame = eyeScenes_[at]->queueEye(
+                cameras[at], {.cameras = cameras, .first = at > 0 ? eyeScenes_.front().get() : nullptr});
             pictures_.askAll(kFrame);
-            eyeFrames_.push_back(
-                EyeFrame{.width = view->width, .height = view->height, .viewport = view->viewport, .frame = &kFrame});
+            eyeFrames_[at].frame = &kFrame;
             ++eyeFramesQueued_;
-            eyeWidth_ = view->width;
-            eyeHeight_ = view->height;
+            eyeWidth_ = eyeFrames_[at].width;
+            eyeHeight_ = eyeFrames_[at].height;
         }
     }
 

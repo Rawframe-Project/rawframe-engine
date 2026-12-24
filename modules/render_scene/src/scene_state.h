@@ -85,6 +85,10 @@ struct Scene::State {
     std::vector<particles::BeamInstance> beams;
     std::vector<particles::VfxInstance> effects;
     particles::Particles particles;
+    /// What the first of a headset's eyes played for them all, from between
+    /// them, and where that is.
+    particles::Frame played;
+    std::array<double, 3> playedFrom{};
     /// The lines shown, and the gizmo with its part lit.
     std::vector<SceneLine> lines;
     std::optional<view::GizmoMark> gizmo;
@@ -218,7 +222,9 @@ struct Scene::State {
     /// of the World, not the eye, so it does not shimmer as the eye moves.
     /// Its depth reaches the shadows' distance toward the sun, for casters
     /// between the sun and the view.
-    const SceneFrame& queue(const SceneCamera& camera);
+    const SceneFrame& queue(const SceneCamera& camera, const HeadsEyes& eyes = {});
+    /// The frame's particles, as `Scene::queueEye` has them.
+    void playParticles(const SceneCamera& camera, const HeadsEyes& eyes);
 
     /// Names `mesh` drawn with `material` for the frame, `size` large.
     void name(std::uint64_t mesh, std::uint32_t material, float size, NamedFor why);
