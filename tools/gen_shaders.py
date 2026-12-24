@@ -57,7 +57,9 @@
 # spirv-cross and DXC of the Vulkan SDK Maul RHI pins
 # (third_party/maul-rhi/tools/shader_tools.py). Studio's package bundles
 # those tools only (tools/package_studio.sh). A cook of the engine's own
-# containers asks the same first and stops where one is not its pin. `--fetch-slang` installs the
+# containers asks the same first and stops where one is not its pin.
+# `--fetch-sdk` installs the Vulkan SDK's of these on Linux and macOS in the
+# directory given, by Maul RHI's fetcher. `--fetch-slang` installs the
 # pinned Slang compiler for this host in the directory given, for one user,
 # from its release archive checked against the SHA-256 kept here, and
 # prints the RAWFRAME_SLANGC that names it.
@@ -67,6 +69,7 @@
 #        tools/gen_shaders.py --check [root]
 #        tools/gen_shaders.py --tools
 #        tools/gen_shaders.py --fetch-slang <directory>
+#        tools/gen_shaders.py --fetch-sdk <directory>
 
 import ast
 import glob
@@ -672,6 +675,17 @@ def tools():
     return told, pinned and all(identity == pin for _, identity, pin in own)
 
 
+def fetchSdk(folder):
+    """Installs the pinned Vulkan SDK's tools in the folder by Maul RHI's
+    fetcher, with the SPIR-V tools this runs beside its own: on Linux it
+    unpacks no more than it is told."""
+    sys.path.insert(0, os.path.dirname(WRITER))
+    import fetch_shader_tools
+
+    fetch_shader_tools.LINUX_TOOLS = tuple(dict.fromkeys(fetch_shader_tools.LINUX_TOOLS + SPIRV_TOOLS))
+    return fetch_shader_tools.main([folder])
+
+
 def fetchSlang(folder):
     """Installs the pinned Slang compiler for this host in the folder and
     nothing outside it, its archive checked before anything in it is
@@ -842,6 +856,8 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--fetch-slang":
         fetchSlang(os.path.abspath(sys.argv[2]))
         return
+    if len(sys.argv) == 3 and sys.argv[1] == "--fetch-sdk":
+        sys.exit(fetchSdk(os.path.abspath(sys.argv[2])))
     flags = strictFlags()
     checkSlang()
     # `--material <source> <directory>`: each linked container built with
