@@ -3,6 +3,21 @@
 #include <algorithm>
 #include <cstring>
 
+// The processor's own rounds, where it may have them: asked once as the program
+// runs on x86-64 and on Arm's Linux and Android, and always there on Apple's.
+#if defined(__x86_64__) || defined(_M_X64)
+#define RAWFRAME_SHA256_X86 1
+#include <cpuid.h>
+#include <immintrin.h>
+#elif defined(__aarch64__) && defined(__clang__) && (defined(__ARM_FEATURE_SHA2) || defined(__linux__))
+#define RAWFRAME_SHA256_ARM 1
+#include <arm_neon.h>
+#if !defined(__ARM_FEATURE_SHA2)
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+#endif
+#endif
+
 namespace rawframe::base {
 
 namespace {
@@ -21,10 +36,129 @@ constexpr std::uint32_t rotate(std::uint32_t value, unsigned by) noexcept {
     return (value >> by) | (value << (32U - by));
 }
 
+using State = std::array<std::uint32_t, 8>;
+
+#if RAWFRAME_SHA256_X86
+
+bool hasRounds() noexcept {
+    unsigned a = 0;
+    unsigned b = 0;
+    unsigned c = 0;
+    unsigned d = 0;
+    if (__get_cpuid(1, &a, &b, &c, &d) == 0 || (c & bit_SSSE3) == 0 || (c & bit_SSE4_1) == 0) {
+        return false;
+    }
+    constexpr unsigned kSha = 1U << 29U;
+    return __get_cpuid_count(7, 0, &a, &b, &c, &d) != 0 && (b & kSha) != 0;
+}
+
+__attribute__((target("sha,sse4.1,ssse3"))) void
+roundsOf(State& state, const std::byte* data, std::size_t blocks) noexcept {
+    const auto kLoad = [](const void* from) __attribute__((target("sha,sse4.1,ssse3"))) {
+        return _mm_loadu_si128(static_cast<const __m128i*>(from));
+    };
+    const __m128i kBigEndian = _mm_set_epi64x(0x0c0d0e0f08090a0b, 0x0405060700010203);
+    // The rounds take the eight words as two of every pair: A B E F and C D G H.
+    const __m128i kLow = _mm_shuffle_epi32(kLoad(state.data()), 0xB1);
+    const __m128i kHigh = _mm_shuffle_epi32(kLoad(state.data() + 4), 0x1B);
+    __m128i first = _mm_alignr_epi8(kLow, kHigh, 8);
+    __m128i second = _mm_blend_epi16(kHigh, kLow, 0xF0);
+    for (; blocks > 0; --blocks, data += 64) {
+        const __m128i kFirst = first;
+        const __m128i kSecond = second;
+        __m128i words[4];
+        for (std::size_t at = 0; at < 4; ++at) {
+            words[at] = _mm_shuffle_epi8(kLoad(data + (at * 16)), kBigEndian);
+        }
+        for (std::size_t four = 0; four < 16; ++four) {
+            __m128i& now = words[four % 4];
+            if (four >= 4) {
+                const __m128i& kLast = words[(four + 3) % 4];
+                now = _mm_sha256msg1_epu32(now, words[(four + 1) % 4]);
+                now = _mm_add_epi32(now, _mm_alignr_epi8(kLast, words[(four + 2) % 4], 4));
+                now = _mm_sha256msg2_epu32(now, kLast);
+            }
+            const __m128i kKeyed = _mm_add_epi32(now, kLoad(&kRounds[four * 4]));
+            second = _mm_sha256rnds2_epu32(second, first, kKeyed);
+            first = _mm_sha256rnds2_epu32(first, second, _mm_shuffle_epi32(kKeyed, 0x0E));
+        }
+        first = _mm_add_epi32(first, kFirst);
+        second = _mm_add_epi32(second, kSecond);
+    }
+    first = _mm_shuffle_epi32(first, 0x1B);
+    second = _mm_shuffle_epi32(second, 0xB1);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(state.data()), _mm_blend_epi16(first, second, 0xF0));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(state.data() + 4), _mm_alignr_epi8(second, first, 8));
+}
+
+#elif RAWFRAME_SHA256_ARM
+
+bool hasRounds() noexcept {
+#if defined(__ARM_FEATURE_SHA2)
+    return true;
+#else
+    return (getauxval(AT_HWCAP) & HWCAP_SHA2) != 0;
+#endif
+}
+
+#if !defined(__ARM_FEATURE_SHA2)
+__attribute__((target("sha2")))
+#endif
+void roundsOf(State& state, const std::byte* data, std::size_t blocks) noexcept {
+    uint32x4_t first = vld1q_u32(state.data());
+    uint32x4_t second = vld1q_u32(state.data() + 4);
+    for (; blocks > 0; --blocks, data += 64) {
+        const uint32x4_t kFirst = first;
+        const uint32x4_t kSecond = second;
+        uint32x4_t words[4];
+        for (std::size_t at = 0; at < 4; ++at) {
+            words[at] =
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(reinterpret_cast<const std::uint8_t*>(data + (at * 16)))));
+        }
+        for (std::size_t four = 0; four < 16; ++four) {
+            uint32x4_t& now = words[four % 4];
+            if (four >= 4) {
+                now = vsha256su1q_u32(
+                    vsha256su0q_u32(now, words[(four + 1) % 4]), words[(four + 2) % 4], words[(four + 3) % 4]);
+            }
+            const uint32x4_t kKeyed = vaddq_u32(now, vld1q_u32(&kRounds[four * 4]));
+            const uint32x4_t kBefore = first;
+            first = vsha256hq_u32(first, second, kKeyed);
+            second = vsha256h2q_u32(second, kBefore, kKeyed);
+        }
+        first = vaddq_u32(first, kFirst);
+        second = vaddq_u32(second, kSecond);
+    }
+    vst1q_u32(state.data(), first);
+    vst1q_u32(state.data() + 4, second);
+}
+
+#else
+
+constexpr bool hasRounds() noexcept {
+    return false;
+}
+
+void roundsOf(State& /*state*/, const std::byte* /*data*/, std::size_t /*blocks*/) noexcept {
+}
+
+#endif
+
 } // namespace
 
 Sha256::Sha256() noexcept
     : state_{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19} {
+}
+
+void Sha256::blocks(const std::byte* data, std::size_t count) noexcept {
+    static const bool kHasRounds = hasRounds();
+    if (kHasRounds) {
+        roundsOf(state_, data, count);
+        return;
+    }
+    for (; count > 0; --count, data += 64) {
+        block(data);
+    }
 }
 
 void Sha256::block(const std::byte* data) noexcept {
@@ -80,11 +214,12 @@ void Sha256::update(std::span<const std::byte> bytes) noexcept {
         if (buffered_ < buffer_.size()) {
             return;
         }
-        block(buffer_.data());
+        blocks(buffer_.data(), 1);
         buffered_ = 0;
     }
-    for (; at + 64 <= bytes.size(); at += 64) {
-        block(bytes.data() + at);
+    if (const std::size_t kWhole = (bytes.size() - at) / 64; kWhole > 0) {
+        blocks(bytes.data() + at, kWhole);
+        at += kWhole * 64;
     }
     if (at < bytes.size()) {
         std::memcpy(buffer_.data(), bytes.data() + at, bytes.size() - at);

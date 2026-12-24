@@ -26,6 +26,9 @@ public:
     [[nodiscard]] Sha256Digest finish() noexcept;
 
 private:
+    /// So many blocks of 64 bytes, by the processor's own rounds where it has
+    /// them, and one of them without.
+    void blocks(const std::byte* data, std::size_t count) noexcept;
     void block(const std::byte* data) noexcept;
 
     std::array<std::uint32_t, 8> state_{};
