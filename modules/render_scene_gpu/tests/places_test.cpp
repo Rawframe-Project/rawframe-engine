@@ -263,6 +263,41 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
         }
     }
 
+    // A coach that is all window rides out of the room by its open side, five
+    // centimeters a picture: a panel in it is lit as the room alone lights one
+    // there, dark within and light at the mouth, and no more in steps.
+    frame.lights.environment = 0;
+    frame.lights.sky = {15000, 15000, 15000};
+    frame.lights.ground = {5000, 5000, 5000};
+    frame.lights.above = frame.lights.below = {0, 0, 0};
+    frame.draws = {box(1, 0.2F, {1, 1, 1, 1})};
+    float farthest = 0;
+    std::array<float, 2> steps{};
+    std::array<float, 2> before{};
+    for (int at = 0; at <= 80; ++at) {
+        const float kAlong = -1.8F + (static_cast<float>(at) * 0.05F);
+        const render_scene::SceneProbe kRound{
+            .position = {-kAlong, -0.2F, kPanel[2] - 0.1F}, .half = {2, 2, 2}, .places = kRoom};
+        const render_scene::SceneProbe kCoach{.position = kPanel, .half = {0.6F, 0.3F, 0.3F}, .places = open};
+        const std::array<float, 2> kLit = {kSeen({kCoach, kRound}, true)[1] / kOpen, kSeen({kRound}, true)[1] / kOpen};
+        if (at % 10 == 0) {
+            std::printf("a coach at %.2f takes %.0f, the room alone gives %.0f\n",
+                        static_cast<double>(kAlong),
+                        static_cast<double>(kLit[0]),
+                        static_cast<double>(kLit[1]));
+        }
+        farthest = std::max(farthest, std::abs(kLit[0] - kLit[1]));
+        for (std::size_t each = 0; each < 2 && at > 0; ++each) {
+            steps.at(each) = std::max(steps.at(each), std::abs(kLit.at(each) - before.at(each)));
+        }
+        before = kLit;
+    }
+    std::printf("a coach's light lies %.0f off at most, steps by %.0f at most, the room's by %.0f\n",
+                static_cast<double>(farthest),
+                static_cast<double>(steps[0]),
+                static_cast<double>(steps[1]));
+    RAWFRAME_EXPECT(farthest < 300 && steps[0] < steps[1] * 1.2F);
+
     // As its probe's picture is taken, the closed room is dark: its old
     // picture is not in it, nor does the sky come through its walls.
     static_cast<void>(kSeen({green}, true));

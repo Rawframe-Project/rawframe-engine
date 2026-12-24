@@ -60,6 +60,15 @@ struct Volume {
 /// from beyond everything each way.
 [[nodiscard]] Terms litBy(const Seen& seen, const std::function<Vector3(const Vector3&)>& outside);
 
+/// The eight places round a point along the box's axes, by their places in
+/// the list, and how much each counts there: less the farther off it is, and
+/// next to nothing where something stands between. The shares sum to one.
+struct Round {
+    std::array<std::size_t, 8> at{};
+    std::array<float, 8> share{};
+};
+[[nodiscard]] Round roundOf(const Volume& volume, const Vector3& point) noexcept;
+
 /// The light at `point`, along the box's axes, on a surface facing `normal`:
 /// from the eight places round it, `terms` each place's, without those that
 /// something stands before.

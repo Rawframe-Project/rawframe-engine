@@ -1,11 +1,14 @@
 #include "places.h"
 
+#include "rawframe/base/half.h"
 #include "tables.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <maul-rhi/encoder.h>
+#include <numbers>
+#include <optional>
 #include <utility>
 
 namespace rawframe::render_scene_gpu {
@@ -17,13 +20,12 @@ using light_volume::Vector3;
 
 /// The stride between uniform blocks: no device asks offsets aligned past
 /// 256 bytes.
-constexpr std::uint64_t kStride = 768;
+constexpr std::uint64_t kStride = 512;
 static_assert(kStride >= sizeof(PlacingBlock) && kStride % 256 == 0);
 /// The words a place's sight takes on the device, and the places one
 /// workgroup lights, as the shader's entry says.
 constexpr std::size_t kSeenWords = 56;
 constexpr std::uint32_t kGroup = 64;
-constexpr float kAllAround = 12.5663706F;
 
 mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
     return mrhiAccess{
@@ -57,47 +59,6 @@ light_volume::Terms termsOf(const std::array<std::array<float, 4>, 9>& given) no
     return terms;
 }
 
-std::array<float, 9> harmonics(const Vector3& way) noexcept {
-    return {0.282095F,
-            0.488603F * way[1],
-            0.488603F * way[2],
-            0.488603F * way[0],
-            1.092548F * way[0] * way[1],
-            1.092548F * way[1] * way[2],
-            0.315392F * ((3 * way[2] * way[2]) - 1),
-            1.092548F * way[0] * way[2],
-            0.546274F * ((way[0] * way[0]) - (way[1] * way[1]))};
-}
-
-/// Twenty-six ways and their weights, which sum nine harmonics' products
-/// exactly (Lebedev's rule of the seventh degree).
-struct Even {
-    Vector3 way{};
-    float weight = 0;
-};
-std::array<Even, 26> evenly() noexcept {
-    std::array<Even, 26> ways{};
-    std::size_t at = 0;
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            for (int z = -1; z <= 1; ++z) {
-                const int kSides = std::abs(x) + std::abs(y) + std::abs(z);
-                if (kSides == 0) {
-                    continue;
-                }
-                const float kLength = std::sqrt(static_cast<float>(kSides));
-                ways[at++] = {.way = {static_cast<float>(x) / kLength,
-                                      static_cast<float>(y) / kLength,
-                                      static_cast<float>(z) / kLength},
-                              .weight = kSides == 1   ? 1.0F / 21
-                                        : kSides == 2 ? 4.0F / 105
-                                                      : 9.0F / 280};
-            }
-        }
-    }
-    return ways;
-}
-
 /// How much of `point`, relative to the eye, a probe's box holds, as the lit
 /// pass has it.
 float holds(const ProbeBlock& probe, const std::array<Vector3, 3>& axes, const Vector3& point) noexcept {
@@ -107,6 +68,66 @@ float holds(const ProbeBlock& probe, const std::array<Vector3, 3>& axes, const V
         held = std::min(held, 1 - ((std::abs(kFrom[axis]) - probe.extent[axis]) / (0.1F * probe.extent[axis])));
     }
     return std::clamp(held, 0.0F, 1.0F);
+}
+
+/// The axis the box of `half` sides is longest along.
+std::size_t longestOf(const Vector3& half) noexcept {
+    return static_cast<std::size_t>(std::ranges::max_element(half) - half.begin());
+}
+
+float sizeOf(const render_scene::SceneProbe& probe) noexcept {
+    return probe.half[0] * probe.half[1] * probe.half[2];
+}
+
+/// How many points along a room's box ask the rooms it may stand in: no farther
+/// apart than those rooms' places or its own, whichever are fewer, since more
+/// would tell nothing new. So a cart has two and a long ship many.
+std::size_t pointsOf(std::span<const render_scene::SceneProbe> probes, std::size_t at) noexcept {
+    constexpr float kMostPoints = 32;
+    const light_volume::Volume& kOwn = *probes[at].places;
+    const std::size_t kLong = longestOf(kOwn.half);
+    const float kLength = 2 * kOwn.half[kLong];
+    float apart = kLength;
+    for (std::size_t outer = at + 1; outer < probes.size(); ++outer) {
+        if (probes[outer].places != nullptr) {
+            // The farthest of a volume lies two cells' diagonals off.
+            apart =
+                std::min(apart, light_volume::farthestOf(*probes[outer].places) / (2 * std::numbers::sqrt3_v<float>));
+        }
+    }
+    apart = std::max(apart, kLength / static_cast<float>(kOwn.count[kLong] - 1));
+    return static_cast<std::size_t>(std::clamp(std::ceil(kLength / apart), 1.0F, kMostPoints - 1)) + 1;
+}
+
+/// How much each way of the box `from` has of each of the box `to`, in rows by
+/// `to`'s ways that sum to one: by the ways within some thirty degrees, the
+/// nearer the more, so nothing steps as one box turns in the other.
+std::array<std::array<float, kWays>, kWays> turnedWays(const std::array<Vector3, 3>& to,
+                                                       const std::array<Vector3, 3>& from) noexcept {
+    constexpr float kEnds = 0.866F;
+    std::array<std::array<float, kWays>, kWays> shares{};
+    for (std::size_t way = 0; way < kWays; ++way) {
+        const Vector3 kToward = into(from, outOf(to, light_volume::ways()[way].toward));
+        float whole = 0;
+        for (std::size_t each = 0; each < kWays; ++each) {
+            const light_volume::Way& kEach = light_volume::ways()[each];
+            const float kNear = std::max((kToward[0] * kEach.toward[0]) + (kToward[1] * kEach.toward[1]) +
+                                             (kToward[2] * kEach.toward[2]) - kEnds,
+                                         0.0F);
+            shares[way][each] = kNear * kNear * kEach.share;
+            whole += shares[way][each];
+        }
+        for (float& share : shares[way]) {
+            share /= whole;
+        }
+    }
+    return shares;
+}
+
+/// Two numbers as halves in one word, the first low, as unpackHalf2x16 reads
+/// them.
+std::uint32_t halves(float low, float high) noexcept {
+    return base::halfOf(low) | (std::uint32_t{base::halfOf(high)} << 16U);
 }
 
 std::vector<std::uint32_t> wordsOf(const light_volume::Volume& volume) {
@@ -196,6 +217,94 @@ result::Status DevicePlaces::hold(const render_scene::SceneFrame& frame, render:
     return {};
 }
 
+std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::SceneFrame& frame,
+                                                         std::span<const ProbeBlock> blocks,
+                                                         std::span<const std::array<Vector3, 3>> axes,
+                                                         std::size_t at) const {
+    Around all;
+    all.fill({0, 0, 0, 1});
+    std::vector<Around> around(pointsOf(frame.probes, at), all);
+    const Vector3& kHalf = frame.probes[at].places->half;
+    const std::size_t kLong = longestOf(kHalf);
+    const Vector3 kMiddle = {blocks[at].place[0], blocks[at].place[1], blocks[at].place[2]};
+    // Rooms of about one size lie beside each other, as a tunnel's do, and
+    // share a point as they share a surface's. One twice as large holds those,
+    // so what comes through them is what it lets through.
+    float size = 0;
+    std::vector<float> covered;
+    std::vector<Around> beyond;
+    for (std::size_t outer = at + 1; outer < blocks.size(); ++outer) {
+        const ProbeBlock& kOuter = blocks[outer];
+        const auto kHeld = held_.find(frame.probes[outer].places.get());
+        if (kOuter.extent[3] < 0.5F && kHeld == held_.end()) {
+            continue;
+        }
+        const float kSize = sizeOf(frame.probes[outer]);
+        // One of its own size it stands in only by its middle: the ends of a
+        // tunnel's room reach into the next.
+        const bool kLarger = kSize >= 2 * sizeOf(frame.probes[at]);
+        const float kMost = kLarger ? 1 : holds(kOuter, axes[outer], kMiddle);
+        std::optional<std::array<std::array<float, kWays>, kWays>> turns;
+        std::array<Vector3, kWays> shows{};
+        for (std::size_t point = 0; point < around.size() && kMost > 0; ++point) {
+            Vector3 along{};
+            along[kLong] = kHalf[kLong] * ((2 * static_cast<float>(point) / static_cast<float>(around.size() - 1)) - 1);
+            const Vector3 kOut = outOf(axes[at], along);
+            const Vector3 kStands = {kMiddle[0] + kOut[0], kMiddle[1] + kOut[1], kMiddle[2] + kOut[2]};
+            const float kHolds = std::min(kMost, holds(kOuter, axes[outer], kStands));
+            if (kHolds <= 0) {
+                continue;
+            }
+            if (kSize >= 2 * size) {
+                size = kSize;
+                covered.assign(around.size(), 0);
+                beyond = around;
+            }
+            const float kShare = kHolds * (1 - covered[point]);
+            covered[point] += kShare;
+            // How much of the outside the places round it see, by the outer
+            // box's ways.
+            std::array<float, kWays> open{};
+            if (kHeld != held_.end()) {
+                const light_volume::Volume& kVolume = *kHeld->second.source;
+                const light_volume::Round kRound = light_volume::roundOf(
+                    kVolume,
+                    into(axes[outer],
+                         {kStands[0] - kOuter.place[0], kStands[1] - kOuter.place[1], kStands[2] - kOuter.place[2]}));
+                for (std::size_t corner = 0; corner < kRound.at.size(); ++corner) {
+                    const light_volume::Seen& kSeen = kVolume.seen[kRound.at[corner]];
+                    for (std::size_t way = 0; way < kWays; ++way) {
+                        open[way] += kRound.share[corner] * static_cast<float>(kSeen.outside[way]) / 255;
+                    }
+                }
+            }
+            if (!turns.has_value()) {
+                turns = turnedWays(axes[at], axes[outer]);
+                const light_volume::Terms kTerms = light_volume::comingOf(termsOf(kOuter.irradiance));
+                for (std::size_t way = 0; way < kWays && frame.probes[outer].environment != 0; ++way) {
+                    shows[way] = light_volume::along(
+                        kTerms, into(axes[outer], outOf(axes[at], light_volume::ways()[way].toward)));
+                }
+            }
+            for (std::size_t way = 0; way < kWays; ++way) {
+                float through = 0;
+                for (std::size_t each = 0; each < kWays; ++each) {
+                    through += (*turns)[way][each] * open[each];
+                }
+                // Below nought beside one far brighter side, as nine terms tell a
+                // picture: cut off here, the sum of all ways would be too bright.
+                std::array<float, 4>& comes = around[point][way];
+                const float kWalls = beyond[point][way][3] * kShare * (1 - through);
+                for (std::size_t channel = 0; channel < 3; ++channel) {
+                    comes[channel] += kWalls * kOuter.light[channel] * shows[way][channel];
+                }
+                comes[3] = std::max(comes[3] - kWalls, 0.0F);
+            }
+        }
+    }
+    return around;
+}
+
 result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
                                      bool made,
                                      const FrameBlock& view,
@@ -204,6 +313,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
                                      std::vector<mrhiAccess>& writes) {
     rooms_.clear();
     placings_.clear();
+    around_.clear();
     lit_ = 0;
     std::vector<std::size_t> asked;
     for (std::size_t at = 0; at < std::min(frame.probes.size(), blocks.size()); ++at) {
@@ -224,7 +334,6 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
             unit = std::max(unit, blocks[at].light[channel] * blocks[at].irradiance[0][channel] * 0.282095F);
         }
     }
-    static const std::array<Even, 26> kEvenly = evenly();
     std::vector<std::array<Vector3, 3>> axes;
     for (const render_scene::SceneProbe& kProbe : frame.probes) {
         axes.push_back(render_scene::axesOf(kProbe));
@@ -250,39 +359,16 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
         for (std::size_t way = 0; way < kWays; ++way) {
             placing.shares[way / 4][way % 4] = light_volume::ways()[way].share;
         }
-        // The rooms this one stands in: a coach's in a tunnel's. Each gives
-        // what its picture shows, and lets through what its own places see of
-        // the outside on the mean.
-        const Vector3 kMiddle = {room.place[0], room.place[1], room.place[2]};
-        float leaves = 1;
-        for (std::size_t outer = kAt + 1; outer < blocks.size(); ++outer) {
-            const ProbeBlock& kOuter = blocks[outer];
-            const auto kAround = held_.find(frame.probes[outer].places.get());
-            const float kHolds = leaves * holds(kOuter, axes[outer], kMiddle);
-            if (kHolds <= 0 || (kOuter.extent[3] < 0.5F && kAround == held_.end())) {
-                continue;
-            }
-            float open = 0;
-            for (std::size_t way = 0; kAround != held_.end() && way < kWays; ++way) {
-                open += kAround->second.open[way] * light_volume::ways()[way].share;
-            }
-            leaves -= kHolds * (1 - open);
-            if (frame.probes[outer].environment == 0) {
-                continue;
-            }
-            const light_volume::Terms kTerms = light_volume::comingOf(termsOf(kOuter.irradiance));
-            for (const Even& kEven : kEvenly) {
-                const Vector3 kLight = light_volume::along(kTerms, into(axes[outer], kEven.way));
-                const std::array<float, 9> kBy = harmonics(kEven.way);
-                for (std::size_t term = 0; term < 9; ++term) {
-                    for (std::size_t channel = 0; channel < 3; ++channel) {
-                        placing.rooms[term][channel] += kHolds * (1 - open) * kOuter.light[channel] * kLight[channel] *
-                                                        kBy[term] * kEven.weight * kAllAround;
-                    }
-                }
+        const std::vector<Around> kAround = aroundOf(frame, blocks, axes, kAt);
+        placing.round = {static_cast<std::uint32_t>(around_.size() / 2),
+                         static_cast<std::uint32_t>(kAround.size()),
+                         static_cast<std::uint32_t>(longestOf(kVolume.half)),
+                         0};
+        for (const Around& kPoint : kAround) {
+            for (const std::array<float, 4>& kComes : kPoint) {
+                around_.push_back({halves(kComes[0] / unit, kComes[1] / unit), halves(kComes[2] / unit, kComes[3])});
             }
         }
-        placing.rooms[0][3] = std::max(leaves, 0.0F);
         if (kProbe.environment == 0) {
             // What such a room gives the air and what drifts in it: its light
             // on the mean. A surface asks the places, mirrored light too.
@@ -292,18 +378,24 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
                 mean.from[way] = 0x88;
             }
             const light_volume::Terms kSky = light_volume::comingOf(termsOf(view.irradiance));
-            const light_volume::Terms kRooms = termsOf(placing.rooms);
             const light_volume::Terms kMean = light_volume::litBy(mean, [&](const Vector3& way) {
                 const Vector3 kWay = outOf(axes[kAt], way);
                 const float kUp = kWay[1] > 0 ? 1.0F : 0.0F;
                 const Vector3 kPicture = light_volume::along(kSky, kWay);
-                Vector3 light = light_volume::along(kRooms, kWay);
+                const std::size_t kIn = light_volume::wayOf(way);
+                Vector3 light{};
+                float leaves = 0;
+                for (const Around& kPoint : kAround) {
+                    for (std::size_t channel = 0; channel < 3; ++channel) {
+                        light[channel] += kPoint[kIn][channel] / static_cast<float>(kAround.size());
+                    }
+                    leaves += kPoint[kIn][3] / static_cast<float>(kAround.size());
+                }
                 for (std::size_t channel = 0; channel < 3; ++channel) {
                     const float kLooks = view.environment[3] > 0.5F
                                              ? view.sky[channel] * kPicture[channel]
                                              : std::lerp(view.ground[channel], view.sky[channel], kUp);
-                    light[channel] +=
-                        placing.rooms[0][3] * (kLooks + std::lerp(view.below[channel], view.above[channel], kUp));
+                    light[channel] += leaves * (kLooks + std::lerp(view.below[channel], view.above[channel], kUp));
                 }
                 return light;
             });
@@ -343,6 +435,11 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
         return failed("the light volumes could not be declared", kOutcome);
     }
     writes.push_back(wholeOf(placingsResource_, mrhi_accessCopyDestination));
+    def.size = around_.size() * sizeof(around_[0]);
+    if (const mrhiResult kOutcome = mrhiDeclareBuffer(native_, &def, &aroundResource_); kOutcome != mrhi_success) {
+        return failed("what comes from the rooms round one could not be declared", kOutcome);
+    }
+    writes.push_back(wholeOf(aroundResource_, mrhi_accessCopyDestination));
     return {};
 }
 
@@ -362,6 +459,7 @@ result::Status DevicePlaces::addPass(mrhiResourceId environment, mrhiResourceId 
     pictures_ = pictures;
     blocks_ = blocks;
     std::vector<mrhiAccess> accesses = {wholeOf(placingsResource_, mrhi_accessUniform),
+                                        wholeOf(aroundResource_, mrhi_accessStorageRead),
                                         wholeOf(environment_, mrhi_accessSampled),
                                         wholeOf(blocks_, mrhi_accessStorageReadWrite)};
     if (pictures_.index1 != environment_.index1) {
@@ -394,7 +492,11 @@ result::Status DevicePlaces::write(mrhiPassId upload) {
                                 kHeld.writing - kHeld.written));
         }
     }
-    return rooms_.empty() ? result::Status{} : kWrite(placingsResource_, 0, placings_.data(), placings_.size());
+    if (rooms_.empty()) {
+        return {};
+    }
+    RAWFRAME_TRY(kWrite(aroundResource_, 0, around_.data(), around_.size() * sizeof(around_[0])));
+    return kWrite(placingsResource_, 0, placings_.data(), placings_.size());
 }
 
 result::Status DevicePlaces::record(const Pipelines& pipelines, std::uint64_t blockBytes) {
@@ -410,13 +512,14 @@ result::Status DevicePlaces::record(const Pipelines& pipelines, std::uint64_t bl
         const Held& kHeld = held_.at(rooms_[at].volume);
         mrhiBinding placing = bufferAt(0, placingsResource_, sizeof(PlacingBlock));
         placing.offset = at * kStride;
-        const std::array<mrhiBinding, 6> kBindings = {
+        const std::array<mrhiBinding, 7> kBindings = {
             placing,
             bufferAt(1, kHeld.resource, kHeld.bytes),
             cubeAt(2, environment_),
             samplerAt(3, pipelines.materialSamplers[samplerOf(material::Filter::Linear, material::Address::Clamp)]),
             cubesAt(4, pictures_),
-            bufferAt(5, blocks_, blockBytes)};
+            bufferAt(5, blocks_, blockBytes),
+            bufferAt(6, aroundResource_, around_.size() * sizeof(around_[0]))};
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_SetBindings(native_, pass_, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
             (outcome = mrhiPass_Dispatch(native_, pass_, (rooms_[at].places + kGroup - 1) / kGroup, 1, 1)) !=
@@ -441,10 +544,17 @@ void DevicePlaces::ended(bool submitted) noexcept {
 }
 
 std::uint64_t placedBytesOf(const render_scene::SceneFrame& frame) noexcept {
-    const auto kRooms = static_cast<std::uint64_t>(std::ranges::count_if(frame.probes, [](const auto& probe) {
-        return probe.places != nullptr;
-    }));
-    return kRooms == 0 ? 0 : render::bufferUploadBytes(kRooms * kStride);
+    std::uint64_t rooms = 0;
+    std::uint64_t points = 0;
+    for (std::size_t at = 0; at < frame.probes.size(); ++at) {
+        if (frame.probes[at].places != nullptr) {
+            ++rooms;
+            points += pointsOf(frame.probes, at);
+        }
+    }
+    return rooms == 0 ? 0
+                      : render::bufferUploadBytes(rooms * kStride) +
+                            render::bufferUploadBytes(points * kWays * 2 * sizeof(std::uint32_t));
 }
 
 } // namespace rawframe::render_scene_gpu
