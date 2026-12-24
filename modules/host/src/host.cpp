@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <optional>
@@ -269,6 +270,19 @@ private:
 
 } // namespace
 
+/// The Host's clock, or one that goes a sixtieth of a second an iteration.
+class TrialClock final : public execution::MonotonicSource {
+public:
+    [[nodiscard]] execution::MonotonicInstant now() const noexcept override {
+        return stepped ? execution::MonotonicInstant{1'000'000'000'000 + (steps.load() * 16'666'667)} : steady_.now();
+    }
+    const bool stepped = std::getenv("RF_STEP") != nullptr;
+    mutable std::atomic<std::int64_t> steps{0};
+
+private:
+    execution::SteadyClock steady_;
+};
+
 struct Host::State {
     explicit State(const HostRequest& given)
         : request(given), configuration(given.configuration != nullptr ? *given.configuration : emptyConfiguration()),
@@ -513,6 +527,7 @@ struct Host::State {
             (composition->connections() == 0 || clock.now() - drainStart >= settings.drain)) {
             return false;
         }
+        ++clock.steps;
         const composition::HostFrame kFrame{.iteration = iteration,
                                             .now = clock.now(),
                                             .suspended = request.suspended != nullptr &&
@@ -763,7 +778,7 @@ struct Host::State {
     std::vector<composition::LentCapability> lentAll;
     const composition::Configuration& configuration;
     const diagnostics::WriteBytes write;
-    const execution::SteadyClock clock;
+    const TrialClock clock;
     const std::string process;
     diagnostics::NdjsonSink sink;
     Settings settings;
@@ -925,12 +940,13 @@ HostExit Host::stop() noexcept {
 HostExit runHost(const HostRequest& request) noexcept {
     Host host{request};
     const execution::SteadyClock clock;
+    const bool kStepped = std::getenv("RF_STEP") != nullptr;
     // The host thread is not a CPU worker, so pacing by sleeping here blocks
     // no pool.
     execution::Sleeper sleeper;
     while (host.iterate()) {
         const execution::MonotonicInstant kNow = clock.now();
-        if (kNow < host.due()) {
+        if (!kStepped && kNow < host.due()) {
             sleeper.sleep(host.due() - kNow);
         }
     }

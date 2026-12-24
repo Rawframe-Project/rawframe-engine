@@ -13,13 +13,16 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -247,7 +250,7 @@ public:
             }
             framer_ = std::move(*made);
         }
-        const auto kDone = framer_->done();
+        const auto kDone = doneOrWaited();
         if (!kDone.has_value()) {
             fail(kDone.error());
             return;
@@ -643,10 +646,20 @@ private:
             rest_ = Rest::Limited;
         } else if (framer_ != nullptr) {
             // A failure is told where the frame is planned.
-            const auto kDone = framer_->done();
+            const auto kDone = doneOrWaited();
             rest_ = kDone.has_value() && !*kDone ? Rest::Busy : Rest::None;
         }
         return rest_;
+    }
+
+    /// Whether another frame may be made, waited for where the clock is stepped.
+    result::Result<bool> doneOrWaited() noexcept {
+        auto done = framer_->done();
+        while (std::getenv("RF_STEP") != nullptr && done.has_value() && !*done) {
+            std::this_thread::sleep_for(std::chrono::microseconds{100});
+            done = framer_->done();
+        }
+        return done;
     }
 
     /// The frames submitted, found running or done: from their
