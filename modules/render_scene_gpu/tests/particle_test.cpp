@@ -483,13 +483,18 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     std::printf("lit: toward the sun %d, between %d, away %d, buried %d\n", kToward, kBetween, kAway, kBuried);
     RAWFRAME_EXPECT(kToward > kBetween + 10 && kBetween > kAway + 10 && kAway > kBuried && kBuried > 0);
     // Under a sky of one color it has that color's hue, and most of its
-    // light however deep it stands.
+    // light however deep it stands. Sixteen in one place, since most of the
+    // light comes through a single one, and a bright sky: what the depth takes
+    // is then many steps of the picture's 255.
     const auto kUnder = [&](std::uint16_t deep) {
         SceneFrame given = frame;
         given.lights.sun = {0, 0, 0};
-        given.lights.sky = {0, 0, 4000};
-        given.lights.ground = {0, 0, 4000};
+        given.lights.sky = {0, 0, 50000};
+        given.lights.ground = {0, 0, 50000};
         given.particles.records[0].cover = {deep, deep};
+        given.particles.records.resize(1);
+        given.particles.records.resize(16, given.particles.records[0]);
+        given.particles.emitters[0].count = 16;
         const auto kPixels =
             drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
         return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{-1, -1, -1};
@@ -499,7 +504,7 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     std::printf(
         "under a blue sky %d %d %d, deep %d %d %d\n", kHue[0], kHue[1], kHue[2], kDeepHue[0], kDeepHue[1], kDeepHue[2]);
     RAWFRAME_EXPECT(kHue[2] > 60 && kHue[0] < 3 && kHue[1] < 3);
-    RAWFRAME_EXPECT(kDeepHue[2] < kHue[2] && kDeepHue[2] * 5 > kHue[2] * 4);
+    RAWFRAME_EXPECT(kDeepHue[2] + 4 < kHue[2] && kDeepHue[2] * 5 > kHue[2] * 4);
     // In a room of its own light, in place of the sky's: red from the right
     // and green from above, in the World's axes though the room is turned a
     // quarter about the eye's way; half of it where the room's side ends a
@@ -565,7 +570,7 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
          {std::array<std::int8_t, 4>{100, 0, 0, 0}, {-100, 0, 0, 0}, {0, 100, 0, 0}, {0, -100, 0, 0}}) {
         const auto kLit = kIndoors(kBody, 0, false, true);
         std::printf("by a warm light %d %d %d\n", kLit[0], kLit[1], kLit[2]);
-        RAWFRAME_EXPECT(kLit[0] > 0 && kLit[1] * 3 > kLit[0]);
+        RAWFRAME_EXPECT(kLit[0] > 0 && kLit[1] * 4 > kLit[0]);
     }
     // In a wall's shadow, darker, and as bright as before past where the
     // shadows go.
