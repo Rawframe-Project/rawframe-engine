@@ -17,6 +17,7 @@
 #include <system_error>
 #include <tuple>
 #include <utility>
+#include <version>
 
 namespace rawframe::cook {
 
@@ -144,8 +145,23 @@ struct Planned {
     std::map<std::string, content::ResourceId, std::less<>> subassets;
 };
 
-/// The cook key: every input the artifact depends on, and the
-/// tool that made it.
+/// The C++ library this tool is built with, which the build does not name.
+constexpr std::string_view kLibrary =
+#define RAWFRAME_TEXT_OF(macro) #macro
+#define RAWFRAME_TEXT(macro) RAWFRAME_TEXT_OF(macro)
+#if defined(_MSVC_STL_UPDATE)
+    "msvc " RAWFRAME_TEXT(_MSVC_STL_UPDATE);
+#elif defined(_LIBCPP_VERSION)
+    "libc++ " RAWFRAME_TEXT(_LIBCPP_VERSION);
+#elif defined(__GLIBCXX__) && defined(__GLIBC__)
+    "libstdc++ " RAWFRAME_TEXT(__GLIBCXX__) " glibc " RAWFRAME_TEXT(__GLIBC__) "." RAWFRAME_TEXT(__GLIBC_MINOR__);
+#else
+    "";
+#endif
+#undef RAWFRAME_TEXT
+#undef RAWFRAME_TEXT_OF
+
+/// The cook key: every input the artifact depends on, and what made it.
 base::Sha256Digest keyOf(const CookRequest& request, const Planned& planned) {
     base::Sha256 key;
     const auto kField = [&key](std::string_view text) {
@@ -157,8 +173,12 @@ base::Sha256Digest keyOf(const CookRequest& request, const Planned& planned) {
         key.update(kPrefix);
         key.update(text);
     };
-    kField("rawframe.cook.key.v1");
-    key.update(request.toolchain);
+    kField("rawframe.cook.key.v2");
+    kField(planned.importer->madeOf);
+    if (planned.importer->madeOf.empty()) {
+        key.update(request.toolchain);
+    }
+    kField(kLibrary);
     kField(planned.importer->identity);
     // What the importer runs besides this tool, where it runs anything.
     if (planned.importer->tools != base::Sha256Digest{}) {

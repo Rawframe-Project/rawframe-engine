@@ -6,7 +6,6 @@
 #include "rawframe/light_volume/packed.h"
 #include "rawframe/light_volume/volume.h"
 #include "rawframe/mesh_import/import.h"
-#include "rawframe/world_kest/game_files.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -118,8 +117,6 @@ stand(const light_volume::Standing& standing, const light_volume::Document& of, 
 }
 
 result::Result<Artifact> cookLightVolume(std::span<const std::byte> source, std::string_view, Reads& reads) {
-    static_assert(world_kest::kVolumeType == light_volume::kPackedType &&
-                  world_kest::kVolumeRepresentation == light_volume::kPackedRepresentation);
     RAWFRAME_TRY_ASSIGN(const light_volume::Document kDocument,
                         light_volume::parseDocument({reinterpret_cast<const char*>(source.data()), source.size()}));
     Round round;

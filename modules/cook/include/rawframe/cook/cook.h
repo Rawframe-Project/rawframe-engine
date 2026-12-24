@@ -171,8 +171,14 @@ struct Importer {
     /// runs besides this tool. Several sources may be cooked by it at once.
     std::function<result::Result<Artifact>(std::span<const std::byte> source, std::string_view settings, Reads& reads)>
         cook;
+    /// A digest of all this importer is made of: its own code, all it links,
+    /// and the compiler and its options. The build works it out
+    /// (cmake/importer_digests.cmake), and in the key it stands for the tool,
+    /// so any tool with the same importer reuses what it made. Empty: the
+    /// tool's own digest stands there.
+    std::string_view madeOf;
     /// The digest of the tools the importer runs besides this one, in its
-    /// key (tool identity is always in the key); nought for none.
+    /// key; nought for none.
     base::Sha256Digest tools{};
     /// Takes a source seconds: a picture to compress, a program to compile, the
     /// walls of a room to work out, minutes of music to encode.
@@ -207,8 +213,8 @@ struct CookRequest {
     /// ago goes.
     std::uintmax_t cacheBytes = std::uintmax_t{8} << 30U;
     std::span<const Importer> importers;
-    /// The digest of the tool doing the cook: in every key, so a changed
-    /// tool never reuses what another made.
+    /// The digest of the tool doing the cook: in the receipt, and in the key
+    /// of an importer that does not say what it is made of.
     base::Sha256Digest toolchain{};
     /// The target profile the artifacts are for (`kTargets`): `any` and
     /// `desktop` (and `web`, whose browsers are a desktop's for now) cook a

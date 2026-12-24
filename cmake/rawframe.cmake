@@ -373,22 +373,15 @@ set(RAWFRAME_FUZZ_RUNS 50000 CACHE STRING "Inputs each fuzz target tries in the 
 #   rawframe_embedded_file(TARGET <target> FILE <file> HEADER <header.h> SYMBOL <kName>)
 function(rawframe_embedded_file)
     cmake_parse_arguments(arg "" "TARGET;FILE;HEADER;SYMBOL" "" ${ARGN})
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${arg_FILE}")
-    file(READ "${arg_FILE}" hex HEX)
-    string(LENGTH "${hex}" digits)
-    math(EXPR size "${digits} / 2")
-    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
-    get_filename_component(name "${arg_FILE}" NAME)
-    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/${arg_HEADER}" CONTENT
-"#pragma once
-
-// ${name}, embedded by rawframe_embedded_file.
-
-#include <array>
-#include <cstdint>
-
-alignas(8) inline constexpr std::array<std::uint8_t, ${size}> ${arg_SYMBOL} = {${bytes}};
-" @ONLY)
+    set(made "${CMAKE_CURRENT_BINARY_DIR}/generated/${arg_HEADER}")
+    add_custom_command(
+        OUTPUT "${made}"
+        COMMAND "${CMAKE_COMMAND}" "-DFILE=${arg_FILE}" "-DOUTPUT=${made}" "-DSYMBOL=${arg_SYMBOL}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake"
+        DEPENDS "${arg_FILE}" "${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake"
+        COMMENT "Embedding ${arg_HEADER}"
+        VERBATIM)
+    target_sources(${arg_TARGET} PRIVATE "${made}")
     target_include_directories(${arg_TARGET} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 endfunction()
 
@@ -402,4 +395,152 @@ function(rawframe_shader_containers)
                                FILE "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/${name}${RAWFRAME_SHADER_SUFFIX}.mrsc"
                                HEADER "${name}_container.h" SYMBOL "k${first}${rest}Container")
     endforeach()
+endfunction()
+
+# Gives the cook a digest for each of its importers, of all that decides what
+# it makes of a source (cmake/importer_digests.cmake says what), in the header
+# generated/importer_digests.h of the target's own build directory.
+#
+# They are worked out before anything they are of is compiled.
+#
+#   rawframe_importer_digests(TARGET rawframe_cook)
+function(rawframe_importer_digests)
+    cmake_parse_arguments(arg "" "TARGET" "" ${ARGN})
+    set(graph "${CMAKE_CURRENT_BINARY_DIR}/importer_graph.txt")
+    set(made "${CMAKE_CURRENT_BINARY_DIR}/generated/importer_digests.h")
+    set(digest "${CMAKE_COMMAND}" "-DROOT=${PROJECT_SOURCE_DIR}" "-DBUILD=${PROJECT_BINARY_DIR}" "-DGRAPH=${graph}")
+    set(script "${PROJECT_SOURCE_DIR}/cmake/importer_digests.cmake")
+    add_custom_command(
+        OUTPUT "${made}"
+        COMMAND ${digest} "-DOUTPUT=${made}" "-DDEPFILE=${made}.d" -P "${script}"
+        DEPENDS "${graph}" "${graph}.C" "${graph}.CXX" "${script}"
+        DEPFILE "${made}.d"
+        COMMENT "Digesting what each importer is made of"
+        VERBATIM)
+    add_custom_target(${arg_TARGET}_importer_digests DEPENDS "${made}")
+    target_sources(${arg_TARGET} PRIVATE "${made}")
+    target_include_directories(${arg_TARGET} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    # Once every target it links is declared.
+    cmake_language(EVAL CODE
+        "cmake_language(DEFER DIRECTORY [[${PROJECT_SOURCE_DIR}]] CALL rawframe_write_importer_graph [[${arg_TARGET}]] [[${graph}]])")
+    set_property(GLOBAL PROPERTY RAWFRAME_IMPORTER_CHECK ${digest} "-DAGAINST=${made}" -P "${script}")
+endfunction()
+
+# Works the importers' digests out once more before a program that cooks is
+# linked, and stops the build where they are others: a source saved while the
+# build ran, so the program would hold other code than its digests say, and
+# hand what that cooks to every tree that shares its cache.
+#
+#   rawframe_checks_importer_digests(TARGET rawframe_host_cook_tool)
+function(rawframe_checks_importer_digests)
+    cmake_parse_arguments(arg "" "TARGET" "" ${ARGN})
+    get_property(check GLOBAL PROPERTY RAWFRAME_IMPORTER_CHECK)
+    add_custom_command(TARGET ${arg_TARGET} PRE_LINK COMMAND ${check} VERBATIM)
+endfunction()
+
+# The targets `target` links, theirs too: the folders each has its files in
+# and what it links, a line each, and what the build made of its lists: the
+# sources it compiles, and what single ones are compiled with. So the digests
+# hold all that was read while configuring, and not only the files it was read
+# from, which may have changed since. Into `graph`; and beside it, for each
+# language, what each target is compiled with.
+function(rawframe_write_importer_graph target graph)
+    set(told "build ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}\n")
+    string(APPEND told "build ${CMAKE_SYSTEM_NAME} ${CMAKE_SYSTEM_PROCESSOR} ${CMAKE_CXX_COMPILER_TARGET}\n")
+    string(APPEND told "build $<CONFIG> ${CMAKE_CXX_FLAGS} | ${CMAKE_C_FLAGS}")
+    foreach(each IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+        string(APPEND told " $<$<CONFIG:${each}>:${CMAKE_CXX_FLAGS_${each}} | ${CMAKE_C_FLAGS_${each}}>")
+    endforeach()
+    string(APPEND told "\n")
+    # Built elsewhere: what starts threads, and what signs and verifies.
+    # Neither has a say in what an importer writes.
+    set(decides_nothing "Threads::Threads" "openssl::crypto")
+    set(options "")
+    set(todo "${target}")
+    set(seen "")
+    while(todo)
+        list(POP_FRONT todo each)
+        get_target_property(aliased "${each}" ALIASED_TARGET)
+        if(aliased)
+            set(each "${aliased}")
+        endif()
+        get_target_property(imported "${each}" IMPORTED)
+        if(each IN_LIST seen OR imported)
+            continue()
+        endif()
+        list(APPEND seen "${each}")
+        get_target_property(type "${each}" TYPE)
+        set(links "")
+        set(folders "")
+        set(compiled "")
+        get_target_property(directory "${each}" SOURCE_DIR)
+        set(places "${directory}/.")
+        foreach(property IN ITEMS LINK_LIBRARIES INTERFACE_LINK_LIBRARIES SOURCES INTERFACE_INCLUDE_DIRECTORIES)
+            get_target_property(value "${each}" ${property})
+            if(NOT value)
+                continue()
+            endif()
+            foreach(item IN LISTS value)
+                # What an expression such as $<LINK_ONLY:...> holds.
+                while(item MATCHES "^\\$<[A-Z_]+:(.*)>$")
+                    set(item "${CMAKE_MATCH_1}")
+                endwhile()
+                if(property MATCHES "LINK_LIBRARIES")
+                    if(TARGET "${item}")
+                        get_target_property(aliased "${item}" ALIASED_TARGET)
+                        if(aliased)
+                            set(item "${aliased}")
+                        endif()
+                        get_target_property(imported "${item}" IMPORTED)
+                        if(NOT imported)
+                            list(APPEND links "${item}")
+                        elseif(NOT item IN_LIST decides_nothing)
+                            message(FATAL_ERROR "rawframe_importer_digests: ${each} links ${item}, "
+                                                "which no digest of an importer would tell of")
+                        endif()
+                    endif()
+                else()
+                    cmake_path(ABSOLUTE_PATH item BASE_DIRECTORY "${directory}" NORMALIZE)
+                    list(APPEND places "${item}")
+                    if(property STREQUAL "SOURCES")
+                        string(APPEND compiled " ${item}")
+                        foreach(asked IN ITEMS COMPILE_OPTIONS COMPILE_FLAGS COMPILE_DEFINITIONS LANGUAGE)
+                            get_source_file_property(alone "${item}" DIRECTORY "${directory}" ${asked})
+                            if(alone)
+                                string(APPEND compiled " (${alone})")
+                            endif()
+                        endforeach()
+                    endif()
+                endif()
+            endforeach()
+        endforeach()
+        # The module or the library a file lies in: two names deep. What the
+        # build generates is made from files there.
+        foreach(place IN LISTS places)
+            cmake_path(RELATIVE_PATH place BASE_DIRECTORY "${PROJECT_SOURCE_DIR}")
+            if(place MATCHES "^((modules|third_party)/[^/]+)(/|$)" AND IS_DIRECTORY "${PROJECT_SOURCE_DIR}/${CMAKE_MATCH_1}")
+                list(APPEND folders "${CMAKE_MATCH_1}")
+            endif()
+        endforeach()
+        list(REMOVE_DUPLICATES folders)
+        list(REMOVE_DUPLICATES links)
+        if(NOT folders AND NOT each STREQUAL "rawframe_policy")
+            message(FATAL_ERROR "rawframe_importer_digests: ${each} has its files outside modules/ and third_party/")
+        endif()
+        # Compiled only once the digests of its files are taken.
+        if(NOT type STREQUAL "INTERFACE_LIBRARY" AND NOT each STREQUAL "${target}")
+            add_dependencies(${each} ${target}_importer_digests)
+        endif()
+        list(APPEND todo ${links})
+        list(JOIN folders "," folders)
+        list(JOIN links "," links)
+        string(REPLACE ";" "," compiled "${compiled}")
+        string(APPEND told "target ${each} ${folders} ${links}\nsources ${each}${compiled}\n")
+        if(NOT type STREQUAL "INTERFACE_LIBRARY" AND NOT type STREQUAL "UTILITY")
+            string(APPEND options "options ${each} $<JOIN:$<TARGET_PROPERTY:${each},COMPILE_OPTIONS>, > "
+                                  "$<JOIN:$<TARGET_PROPERTY:${each},COMPILE_DEFINITIONS>, >\n")
+        endif()
+    endwhile()
+    file(GENERATE OUTPUT "${graph}" CONTENT "${told}")
+    file(GENERATE OUTPUT "${graph}.$<COMPILE_LANGUAGE>" CONTENT "${options}")
 endfunction()
