@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -151,6 +152,52 @@ inline std::optional<std::vector<std::byte>> drawnWith(render::Framer& framer,
         pixels = drawn(framer, renderer, frame, meshes, textures);
     }
     return pixels;
+}
+
+/// A dark room's frame: a white floor two meters below the eye, a
+/// half-meter box standing on it eight ahead, and a light to its right
+/// casting its shadow left: a spot three meters up shining down, or a lamp
+/// at the eye's height; one cluster holding it, and its squares of a small
+/// atlas taking both models, as the queue stage would place them; exposed
+/// for a dim room.
+inline render_scene::SceneFrame lamplit(bool spot) {
+    render_scene::SceneFrame frame = looking();
+    frame.lights.sun = {0, 0, 0};
+    frame.lights.ground = {0, 0, 0};
+    frame.lights.sky = {0, 0, 0};
+    frame.exposure = 0;
+    frame.shadows.count = 0;
+    render_scene::SceneDraw floor = box(8, 1, {1, 1, 1, 1});
+    floor.model[0] = 10;
+    floor.model[5] = 0.1F;
+    floor.model[10] = 10;
+    floor.model[13] = -2;
+    render_scene::SceneDraw cube = box(8, 0.5F, {1, 1, 1, 1});
+    cube.model[13] = -1.4F;
+    frame.draws = {floor, cube};
+    render_scene::SceneLight light{.position = {2, spot ? 1.0F : 0.0F, -8}, .range = 10};
+    const float kCandela = spot ? 300 / std::numbers::pi_v<float> : 1200 / (4 * std::numbers::pi_v<float>);
+    light.intensity = {kCandela, kCandela, kCandela};
+    if (spot) {
+        light.spot = true;
+        light.direction = {0, -1, 0};
+        light.cosInner = std::cos(0.9F);
+        light.cosOuter = std::cos(1.1F);
+    }
+    light.shadowSlots = spot ? 1 : 6;
+    frame.lights3d = {light};
+    frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, 1, 0, 0}, .indices = {0}};
+    frame.lightShadows.side = 512;
+    frame.lightShadows.casters = {floor, cube};
+    for (std::uint32_t face = 0; face < light.shadowSlots; ++face) {
+        render_scene::ShadowSlot slot = render_scene::shadowSlotOf(light, face);
+        slot.x = (face % 4) * 128;
+        slot.y = (face / 4) * 128;
+        slot.side = 128;
+        slot.casterCount = 2;
+        frame.lightShadows.slots.push_back(slot);
+    }
+    return frame;
 }
 
 } // namespace rawframe::scene_fixture
