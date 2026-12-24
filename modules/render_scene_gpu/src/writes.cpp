@@ -67,8 +67,10 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
         bytes += written(1, sizeof(ReflectionBlock));
     }
     // The land's shadow, on a frame that makes it again.
-    bytes += written(1, sizeof(std::array<float, 4>)) +
-             written(std::min(frame.grounds.size(), LandShadow::kMostGrounds), sizeof(LandGround));
+    if (LandShadow::wanted(frame)) {
+        bytes += written(1, sizeof(std::array<float, 4>)) +
+                 written(std::min(frame.grounds.size(), LandShadow::kMostGrounds), sizeof(LandGround));
+    }
     bytes += written(1, sizeof(ExposureBlock)) + written(1, sizeof(MeterBlock)) +
              written(kHistogramBins, sizeof(std::uint32_t));
     bytes += (frame.postProcesses.size() + 1) * written(1, sizeof(PostBlock));
