@@ -4,6 +4,7 @@
 // depth fitted with a square seen from the sun, its texels snapped to the
 // World's, so the shadows hold still as the eye moves.
 
+#include "lights.h"
 #include "rawframe/render_scene/scene.h"
 #include "space.h"
 
@@ -23,5 +24,38 @@ void fitCascades(const ShadowSettings& settings,
                  float aspect,
                  float near,
                  SceneShadows& shadows);
+
+/// The part of a view, from one distance ahead of its eye to another, whose
+/// shadows a cascade holds. The cascade's square is a good deal wider, so that
+/// it need not turn with the eye; what throws its shadow past this part is not
+/// asked for.
+class ShadowedSlice {
+public:
+    /// Of what `camera` sees from `from` to `to`, relative to `eye`; `margin` is
+    /// how far off a surface its shadow is still asked.
+    ShadowedSlice(const Vector& toSun,
+                  const SceneCamera& camera,
+                  const std::array<double, 3>& eye,
+                  float from,
+                  float to,
+                  float margin) noexcept;
+
+    /// Whether the shadow of `caster` may fall into it: no way across the
+    /// sunlight parts the two.
+    [[nodiscard]] bool shadowedBy(const ShadowCandidate& caster) const noexcept;
+
+private:
+    /// How far it reaches along a way, the least and the most.
+    [[nodiscard]] std::array<float, 2> reachAlong(const Vector& way) const noexcept;
+
+    std::array<Vector, 8> corners_{};
+    /// Across the sunlight and one of its own edges each, and its reach there.
+    std::array<Vector, 6> ways_{};
+    std::array<std::array<float, 2>, 6> reach_{};
+    /// The way the light goes, and how far that is the last of it.
+    Vector light_{};
+    float last_ = 0;
+    float margin_ = 0;
+};
 
 } // namespace rawframe::render_scene
