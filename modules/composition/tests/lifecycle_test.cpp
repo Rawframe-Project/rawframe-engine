@@ -6,6 +6,7 @@
 #include "rawframe/diagnostics/router.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <vector>
@@ -62,6 +63,52 @@ RAWFRAME_TEST(StartRunsInPlanOrderAndStopInReverse) {
     RAWFRAME_EXPECT(fixture().journal == expected);
     RAWFRAME_EXPECT(fixture().quiesceSawCancellation);
     RAWFRAME_EXPECT(!root.cancelled());
+}
+
+RAWFRAME_TEST(WhatStartsAheadRunsBeforeTheRestIsConstructed) {
+    const auto kPlan = [](std::vector<std::string_view> ahead, std::vector<Problem>& problems) {
+        static constexpr std::string_view kFirst[] = {"a"};
+        resetFixture().moduleA = {declare("a"), declare("b"), declare("c")};
+        fixture().moduleA[2].requiredParticipants = kFirst;
+        for (ParticipantDeclaration& each : fixture().moduleA) {
+            each.ahead = std::ranges::contains(ahead, each.identity);
+        }
+        return compose(request(kModuleA), problems);
+    };
+    std::vector<Problem> problems;
+    // One ahead of what it depends on is refused.
+    RAWFRAME_EXPECT(!kPlan({"c"}, problems).has_value());
+    RAWFRAME_EXPECT(kinds(problems) == std::vector{ProblemKind::AheadOfItsProvider});
+    problems.clear();
+    for (const bool kFails : {false, true}) {
+        const auto kMade = kPlan({"a", "c"}, problems);
+        RAWFRAME_EXPECT(kMade.has_value());
+        if (!kMade.has_value()) {
+            return;
+        }
+        RAWFRAME_EXPECT(kMade->ahead() == 2 && identities(*kMade) == (std::vector<std::string>{"a", "c", "b"}));
+        fixture().failConstruct = kFails ? "b" : "";
+        ManualClock clock;
+        CancellationScope root{clock};
+        Composition composition{*kMade, HostServices{.clock = &clock, .scope = &root}};
+        std::vector<std::string> expected = {"construct a", "construct c", "start a", "start c"};
+        RAWFRAME_EXPECT(composition.startAhead().has_value() && fixture().journal == expected);
+        RAWFRAME_EXPECT(composition.constructRest().has_value() != kFails && !composition.running());
+        if (!kFails) {
+            RAWFRAME_EXPECT(composition.startRest().has_value() && composition.running());
+            expected.insert(expected.end(), {"construct b", "start b", "quiesce b"});
+        }
+        composition.stop();
+        expected.insert(expected.end(), {"quiesce c", "quiesce a"});
+        for (const std::string_view kDone : {"stop ", "destroy "}) {
+            for (const std::string_view kEach : {"b", "c", "a"}) {
+                if (!kFails || kEach != "b") {
+                    expected.push_back(std::string{kDone} + std::string{kEach});
+                }
+            }
+        }
+        RAWFRAME_EXPECT(fixture().journal == expected);
+    }
 }
 
 RAWFRAME_TEST(AFailedConstructionUnwindsExactlyWhatWasBuilt) {

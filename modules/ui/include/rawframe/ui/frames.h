@@ -58,11 +58,6 @@ public:
     [[nodiscard]] virtual std::span<const Aside> asides() const noexcept {
         return {};
     }
-    /// Whether it is a game's, whose first picture is loaded behind it: until
-    /// that is whole, how far it is lies over the UI.
-    [[nodiscard]] virtual bool ofAGame() const noexcept {
-        return false;
-    }
     /// An aside's size in device pixels from the next iteration on, as
     /// `resize` is the window's.
     virtual void resizeAside(std::uint64_t /*window*/, std::uint32_t /*width*/, std::uint32_t /*height*/) noexcept {

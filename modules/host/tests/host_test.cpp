@@ -171,9 +171,23 @@ struct Drawn {
     std::atomic<int> pictures{0};
     std::atomic<int> beside{0};
     std::atomic<int> torn{0};
+    /// Whether it starts ahead and shows something until the rest is made, which
+    /// takes as long as so many of its pictures, or until that is cancelled; and
+    /// the flag it asks for a stop by with the first of them.
+    int loads = 0;
+    std::atomic<int> loading{0};
+    std::atomic<bool>* stop = nullptr;
 };
 
 Drawn drawn;
+
+/// Takes as long to construct as `drawn` says.
+result::Result<composition::ParticipantOwner> makeSlow(composition::ParticipantContext& context) noexcept {
+    for (int waited = 0; waited < 10000 && drawn.loading < drawn.loads && !context.token().cancelled(); ++waited) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    return composition::ParticipantOwner{new composition::Participant};
+}
 
 /// Presents, and for each picture waits for the World to go on, which it only
 /// does where the picture is made beside it.
@@ -184,7 +198,17 @@ public:
         context.keepInRow(drawn.inRow);
         return {};
     }
-    void runHostPhase(HostPhase phase, const composition::HostFrame& /*frame*/) noexcept override {
+    bool showsLoading() const noexcept override {
+        return drawn.loads > 0;
+    }
+    void runHostPhase(HostPhase phase, const composition::HostFrame& frame) noexcept override {
+        if (frame.loading) {
+            drawn.loading += phase == HostPhase::Present ? 1 : 0;
+            if (drawn.stop != nullptr) {
+                drawn.stop->store(true, std::memory_order_release);
+            }
+            return;
+        }
         if (phase == HostPhase::PresentationExtract) {
             drawn.torn += drawn.drawing ? 1 : 0;
             return;
@@ -219,6 +243,13 @@ void registerDrawing(composition::ParticipantRegistrar& registrar) noexcept {
             .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
             .hostPhases = static_cast<std::uint16_t>(composition::hostPhaseBit(HostPhase::PresentationExtract) |
                                                      composition::hostPhaseBit(HostPhase::Present)),
+            .ahead = drawn.loads > 0,
+        });
+        registrar.submit(composition::ParticipantDeclaration{
+            .identity = "test.slow",
+            .factory = &makeSlow,
+            .scope = composition::LifetimeScope::Runtime,
+            .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
         });
     }
 #else
@@ -373,6 +404,34 @@ RAWFRAME_TEST(APictureIsMadeBesideTheNextIteration) {
     drawn.inRow = true;
     RAWFRAME_EXPECT(run(kSettings, log) == host::HostExit::Stopped);
     RAWFRAME_EXPECT(drawn.pictures == 40 && drawn.beside == 0);
+    drawn.inRow = false;
+    drawn.draws = false;
+}
+
+RAWFRAME_TEST(WhatStartsAheadShowsWhileTheRestIsConstructed) {
+    constexpr std::string_view kSettings = "host.maximum_iterations = 5\nhost.iteration_rate = 1000\n"
+                                           "host.cpu_workers = 1";
+    reset();
+    drawn.draws = true;
+    drawn.inRow = true;
+    drawn.loads = 3;
+    std::string log;
+    // The World's iterations are counted from where it runs, and admission
+    // opens there.
+    RAWFRAME_EXPECT(run(kSettings, log) == host::HostExit::Stopped);
+    RAWFRAME_EXPECT(drawn.loading >= 3 && counts.runWorlds == 5 && counts.admitting == 5 && counts.stopped == 1);
+    RAWFRAME_EXPECT(movesThrough(log, {"starting", "preparing", "ready", "active", "stopped"}));
+    // A stop meanwhile ends it: the World never ran.
+    reset();
+    log.clear();
+    std::atomic<bool> stop{false};
+    drawn.stop = &stop;
+    drawn.loads = 1'000'000;
+    RAWFRAME_EXPECT(run(kSettings, log, &stop) == host::HostExit::Stopped);
+    RAWFRAME_EXPECT(counts.runWorlds == 0 && counts.started == 0);
+    RAWFRAME_EXPECT(movesThrough(log, {"preparing", "stopping", "stopped"}) && !mentions(log, "\"state\":\"ready\""));
+    drawn.stop = nullptr;
+    drawn.loads = 0;
     drawn.inRow = false;
     drawn.draws = false;
 }

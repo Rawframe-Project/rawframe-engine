@@ -417,29 +417,77 @@ struct Host::State {
                                                       .lifecycle = &lifecycle,
                                                       .files = request.files,
                                                       .lent = lentAll});
-        if (auto started = composition->start(); !started.has_value()) {
-            // What the failure was about, as its owners recorded it: `key:
-            // value` pairs, such as a Kest program's first diagnostic.
-            std::string context;
-            for (const result::ContextField& each : started.error().context()) {
-                context += context.empty() ? "" : "; ";
-                context += each.key;
-                context += ": ";
-                context += each.value;
+        period = execution::MonotonicDuration{static_cast<std::int64_t>(1'000'000'000 / settings.iterationRate)};
+        next = clock.now();
+#if RAWFRAME_THREADS
+        if (plan->ahead() > 0) {
+            if (auto started = composition->startAhead(); !started.has_value()) {
+                refuse(started.error());
+                return false;
             }
-            emitter.log(Severity::Critical,
-                        kStartFailed,
-                        started.error().description(),
-                        {diagnostics::field("errorClass", result::describe(started.error().errorClass())),
-                         diagnostics::field("context", std::string_view{context})});
-            startExit = startupExit(started.error().errorClass());
-            logExit(startExit);
-            enter(composition::HostState::Failed, "start_failed");
-            composition.reset();
-            shutDown();
-            drainLog();
+            if (!composition->showsLoading()) {
+                constructed = composition->constructRest();
+                return join();
+            }
+            // `iterate` goes on from here.
+            constructing.emplace([this] {
+                constructed = composition->constructRest();
+            });
+            constructing->begin();
+            return true;
+        }
+#endif
+        if (auto started = composition->start(); !started.has_value()) {
+            refuse(started.error());
             return false;
         }
+        return activate();
+    }
+
+    /// Starts what was constructed beside, and opens admission; false where
+    /// either was refused.
+    bool join() noexcept {
+        constructing.reset();
+        result::Status started = std::move(constructed);
+        if (started.has_value()) {
+            started = composition->startRest();
+        }
+        if (!started.has_value()) {
+            refuse(started.error());
+            return false;
+        }
+        return activate();
+    }
+
+    /// Logs why the start was refused, and takes down what there is of it.
+    void refuse(const result::Error& error) noexcept {
+        // What the failure was about, as its owners recorded it: `key:
+        // value` pairs, such as a Kest program's first diagnostic.
+        std::string context;
+        for (const result::ContextField& each : error.context()) {
+            context += context.empty() ? "" : "; ";
+            context += each.key;
+            context += ": ";
+            context += each.value;
+        }
+        emitter.log(Severity::Critical,
+                    kStartFailed,
+                    error.description(),
+                    {diagnostics::field("errorClass", result::describe(error.errorClass())),
+                     diagnostics::field("context", std::string_view{context})});
+        refused = true;
+        startExit = startupExit(error.errorClass());
+        logExit(startExit);
+        enter(composition::HostState::Failed, "start_failed");
+        composition->stop();
+        composition.reset();
+        shutDown();
+        drainLog();
+    }
+
+    /// With every participant started: the settings nobody read refused, and
+    /// admission opened.
+    bool activate() noexcept {
         // Every key is some participant's, or the Host's: one nothing read is
         // not a setting of this process.
         if (const std::vector<std::string_view> kUnknown = configuration.unread(); !kUnknown.empty()) {
@@ -449,6 +497,7 @@ struct Host::State {
                             "a configuration key is no setting of this process",
                             {diagnostics::field("key", kKey)});
             }
+            refused = true;
             startExit = HostExit::InvalidLaunchDescriptor;
             logExit(startExit);
             enter(composition::HostState::Failed, "unknown_setting");
@@ -484,14 +533,53 @@ struct Host::State {
         // Immediate activation, the only policy until a supervised one is
         // accepted: admission opens as soon as the Host is ready.
         enter(composition::HostState::Active, "immediate");
-        period = execution::MonotonicDuration{static_cast<std::int64_t>(1'000'000'000 / settings.iterationRate)};
         next = clock.now();
         return true;
+    }
+
+    /// One iteration while the rest is constructed beside: the phases of those
+    /// that started ahead, until it is there. False where the start was refused,
+    /// or a stop was asked for.
+    bool iterateLoading() noexcept {
+        if (constructing->finishWithin({})) {
+            return join();
+        }
+        if (request.stopRequested != nullptr && request.stopRequested->load(std::memory_order_acquire)) {
+            return false;
+        }
+        const composition::HostFrame kFrame{.iteration = loadingIteration++,
+                                            .now = clock.now(),
+                                            .suspended = request.suspended != nullptr &&
+                                                         request.suspended->load(std::memory_order_acquire),
+                                            .loading = true};
+        for (std::size_t at = 0; at < composition::kHostPhaseCount; ++at) {
+            const auto kPhase = static_cast<composition::HostPhase>(at);
+            composition->runHostPhase(kPhase, kFrame);
+            if (kPhase == composition::HostPhase::Maintenance) {
+                drainLog();
+            }
+        }
+        pace();
+        return true;
+    }
+
+    /// Sets when the next iteration is due.
+    void pace() noexcept {
+        next = next + period;
+        const execution::MonotonicInstant kNow = clock.now();
+        if (kNow >= next && (kNow - next) > period) {
+            // Far behind: pace from now instead of bursting to catch up. The
+            // World pacer, not the Host loop, owns catching up on ticks.
+            next = kNow;
+        }
     }
 
     /// One iteration of the Host schedule. False when the run has ended: the
     /// iteration bound reached, or a drain over.
     bool iterate() noexcept {
+        if (constructing.has_value()) {
+            return iterateLoading();
+        }
         if (settings.maximumIterations != 0 && iteration >= settings.maximumIterations) {
             return false;
         }
@@ -569,13 +657,7 @@ struct Host::State {
         if (iteration % settings.iterationRate == 0) {
             sampleMemory();
         }
-        next = next + period;
-        const execution::MonotonicInstant kNow = clock.now();
-        if (kNow >= next && (kNow - next) > period) {
-            // Far behind: pace from now instead of bursting to catch up. The
-            // World pacer, not the Host loop, owns catching up on ticks.
-            next = kNow;
-        }
+        pace();
         return true;
     }
 
@@ -706,6 +788,13 @@ struct Host::State {
     /// reached, or the Host's owner stopping it (a window closed), which a
     /// record once called the bound too.
     HostExit finish(std::string_view reason) noexcept {
+        if (constructing.has_value()) {
+            // Stopped while it loads: what is being read ends early, and what
+            // was constructed goes with the rest.
+            root->cancel(execution::CancelReason::OwnerStopping);
+            constructing.reset();
+            drainStart = clock.now();
+        }
         settle();
         if (lifecycle.state() == composition::HostState::Active) {
             drainFrom(reason);
@@ -793,6 +882,13 @@ struct Host::State {
     };
     std::vector<Attributed> attribution;
     PhaseTimes phaseTimes;
+    /// The thread that constructs what does not start ahead, only until that is
+    /// done, and how it ended: its thread's until then.
+    std::optional<execution::Companion> constructing;
+    result::Status constructed;
+    std::uint64_t loadingIteration = 0;
+    /// Whether the start was refused, all of it taken down already.
+    bool refused = false;
     /// The thread that presents beside; none where all runs in one row.
     std::optional<execution::Companion> drawer;
     /// The frame `drawer` presents, and when it was done: its thread's from
@@ -901,7 +997,7 @@ bool Host::iterate() noexcept {
         return false;
     }
     if (!state_->iterate()) {
-        ended_ = state_->finish("iteration_bound");
+        ended_ = state_->refused ? state_->startExit : state_->finish("iteration_bound");
         return false;
     }
     return true;

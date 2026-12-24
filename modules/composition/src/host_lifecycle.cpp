@@ -46,7 +46,8 @@ bool allowed(HostState from, HostState to) noexcept {
     case HostState::Starting:
         return to == HostState::Preparing || to == HostState::Failed;
     case HostState::Preparing:
-        return to == HostState::Ready || to == HostState::Failed;
+        // Stopped while it still prepares, it has nothing to drain.
+        return to == HostState::Ready || to == HostState::Stopping || to == HostState::Failed;
     case HostState::Ready:
         return to == HostState::Active || to == HostState::Draining || to == HostState::Failed;
     case HostState::Active:

@@ -467,7 +467,7 @@ bool WindowHost::coveredFrom(const window::Event& event) {
         return false;
     case window::EventKind::FocusLost:
     case window::EventKind::InputStateReset:
-        // All of it is let go of; what is held still is told again.
+        // All of it is let go of: an axis counts again as it next changes.
         heldCovered_.clear();
         return false;
     case window::EventKind::GamepadRemoved:

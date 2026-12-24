@@ -35,6 +35,7 @@ enum class ProblemKind : std::uint8_t {
     DependencyCycle,
     BudgetNotNested,
     PresentationInDedicatedServer,
+    AheadOfItsProvider,
 };
 
 [[nodiscard]] std::string_view describe(ProblemKind kind) noexcept;
@@ -86,6 +87,7 @@ struct PlannedParticipant {
     std::string observabilityIdentity;
     std::string budgetOwner;
     std::uint16_t hostPhases = 0;
+    bool ahead = false;
 
     struct Resolved {
         std::string capability;
@@ -100,12 +102,17 @@ struct PlannedParticipant {
 };
 
 /// A validated, immutable composition plan: participants in their start order,
-/// which is dependency order with ties broken by scope and then identity, so
-/// the same inputs always give the same plan.
+/// which is dependency order with ties broken by scope and then identity, those
+/// that start ahead before all others, so the same inputs always give the same
+/// plan.
 class Plan {
 public:
     [[nodiscard]] std::span<const PlannedParticipant> participants() const noexcept {
         return participants_;
+    }
+    /// How many of them start ahead: the first ones.
+    [[nodiscard]] std::size_t ahead() const noexcept {
+        return ahead_;
     }
     [[nodiscard]] execution::MonotonicDuration shutdownBudget() const noexcept {
         return shutdownBudget_;
@@ -115,6 +122,7 @@ private:
     friend result::Result<Plan> compose(const CompositionRequest& request, std::vector<Problem>& problems);
 
     std::vector<PlannedParticipant> participants_;
+    std::size_t ahead_ = 0;
     execution::MonotonicDuration shutdownBudget_;
 };
 
