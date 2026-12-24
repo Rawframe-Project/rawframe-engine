@@ -67,8 +67,8 @@ void divide(Stations& sum, const Stations& weight, float none) noexcept {
 
 } // namespace
 
-void placeInBody(std::span<const BodyPoint> points, std::vector<Vector>& made) {
-    made.assign(points.size(), Vector{});
+void placeInBody(std::span<const BodyPoint> points, std::vector<Across>& made) {
+    made.assign(points.size(), Across{});
     if (points.empty()) {
         return;
     }
@@ -134,8 +134,9 @@ void placeInBody(std::span<const BodyPoint> points, std::vector<Vector>& made) {
         const float kFar = std::sqrt(dot(kAway, kAway)) / kEdge;
         const float kHeld = kFar > kFarthestAcross ? kFarthestAcross / kFar : 1;
         for (std::size_t axis = 0; axis < 3; ++axis) {
-            made[at].at(axis) = kAway.at(axis) / kEdge * kHeld;
+            made[at].place.at(axis) = kAway.at(axis) / kEdge * kHeld;
         }
+        made[at].radius = std::min(points[at].radius / kEdge, kWidestAcross);
     }
 }
 
