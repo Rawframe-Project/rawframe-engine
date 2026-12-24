@@ -110,7 +110,7 @@ struct Settings {
     std::uint64_t iterationRate = 120;
     std::uint64_t maximumIterations = 0;
     std::optional<std::size_t> cpuWorkers;
-    std::size_t ioWorkers = execution::kDefaultBlockingIoWorkers;
+    std::size_t ioWorkers = 8;
     execution::MonotonicDuration shutdownBudget = execution::MonotonicDuration::fromSeconds(5);
     /// Two seconds, so a normal shutdown, the drain and the composition's
     /// stop, stays within the 8 s at their defaults.
