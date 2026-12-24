@@ -1394,8 +1394,7 @@ render::Lacking SceneRenderer::lacking() const {
     const bool kWhole = !state_->unfinished && kMissing == 0;
     // Its pipelines alone hold nothing up: some are of what is not in view.
     return {.things = kWhole ? 0 : 1 + kMissing + state_->device->pipelinesOpen(),
-            .come = state_->device->pipelinesCome() + state_->statistics.uploadBytes +
-                    state_->statistics.textureBytes};
+            .come = state_->device->pipelinesCome() + state_->statistics.uploadBytes + state_->statistics.textureBytes};
 }
 
 const RendererStatistics& SceneRenderer::statistics() const noexcept {

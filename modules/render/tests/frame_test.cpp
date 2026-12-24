@@ -281,11 +281,8 @@ RAWFRAME_TEST(ALoadingEndsWithEveryViewWholeOrWhenNothingMoreComes) {
             over = loading.over() ? tenth : -1;
         }
         if (over != each.over) {
-            std::printf("%.*s: over at %d, not %d\n",
-                        static_cast<int>(each.name.size()),
-                        each.name.data(),
-                        over,
-                        each.over);
+            std::printf(
+                "%.*s: over at %d, not %d\n", static_cast<int>(each.name.size()), each.name.data(), over, each.over);
         }
         RAWFRAME_EXPECT(over == each.over);
         // For good, whatever is lacked later.

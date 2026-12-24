@@ -29,7 +29,8 @@ constexpr diagnostics::EventIdentity kFailed{"canvas", "drawing_failed"};
 constexpr diagnostics::EventIdentity kUiDrawingSummary{"ui", "ui_drawing_summary"};
 constexpr diagnostics::EventIdentity kUiFailed{"ui", "ui_drawing_failed"};
 constexpr std::string_view kMaybe[] = {render::kFrames.name, render_canvas::kCanvasFrames.name};
-constexpr std::string_view kMaybeUi[] = {render::kFrames.name, ui::kUiFrames.name, view::kPreviewCamera.name, view::kCovering.name};
+constexpr std::string_view kMaybeUi[] = {
+    render::kFrames.name, ui::kUiFrames.name, view::kPreviewCamera.name, view::kCovering.name};
 constexpr std::uint32_t kServer = composition::only(composition::TargetRole::DedicatedServer);
 /// The canvas's place in a frame: after the scene; the UI's,
 /// over everything, the scene's post processes over the composed picture
@@ -349,7 +350,8 @@ private:
     const ui::DrawList*
     underLoading(const ui::DrawList* drawn, execution::MonotonicInstant now, float width, float height) {
         const float kScale = drawn != nullptr ? drawn->scale : std::max(height / 1080, 1.0F);
-        const ui::DrawList* over = loading_->at(now, frames_->loading().left(), width / kScale, height / kScale, kScale);
+        const ui::DrawList* over =
+            loading_->at(now, frames_->loading().left(), width / kScale, height / kScale, kScale);
         if (over == nullptr) {
             loading_.reset();
             return drawn;
