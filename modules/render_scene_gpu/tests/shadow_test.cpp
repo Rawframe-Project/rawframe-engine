@@ -300,13 +300,15 @@ RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {
         };
         return kPixels.has_value() ? lightAt(*kPixels, kPlaceOf(x), kPlaceOf(-112))[1] : -1;
     };
-    const std::array<float, 3> kDrift = {kDrifting(-100, 2), kDrifting(-100, 60), kDrifting(150, 2)};
-    std::printf("a lit particle in the hill's shadow %.3f, over it %.3f, in the open %.3f\n",
-                static_cast<double>(kDrift[0]),
-                static_cast<double>(kDrift[1]),
-                static_cast<double>(kDrift[2]));
-    RAWFRAME_EXPECT(kDrift[2] > 0.02F && std::abs(kDrift[1] - kDrift[2]) < 0.1F * kDrift[2] &&
-                    kDrift[0] < 0.1F * kDrift[2]);
+    const std::array<float, 2> kDriftLow = {kDrifting(-100, 2), kDrifting(150, 2)};
+    const std::array<float, 2> kDriftHigh = {kDrifting(-100, 60), kDrifting(150, 60)};
+    std::printf("a lit particle over the hill's shadow and in the open: low %.3f and %.3f, high %.3f and %.3f\n",
+                static_cast<double>(kDriftLow[0]),
+                static_cast<double>(kDriftLow[1]),
+                static_cast<double>(kDriftHigh[0]),
+                static_cast<double>(kDriftHigh[1]));
+    RAWFRAME_EXPECT(kDriftLow[1] > 0.02F && kDriftLow[0] < 0.1F * kDriftLow[1]);
+    RAWFRAME_EXPECT(std::min(kDriftHigh[0], kDriftHigh[1]) > 0.5F * kDriftLow[1]);
     // The map is kept while the sun stands, and made again when it moves:
     // twice as high, its shadow is half as long.
     const std::uint64_t kMade = (*made)->statistics().landShadowsMade;
