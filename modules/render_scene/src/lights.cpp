@@ -35,7 +35,15 @@ void cast(SceneLightShadows& out,
           std::span<const ShadowCandidate> candidates,
           const SceneLimits& limits) {
     slot.firstCaster = static_cast<std::uint32_t>(out.casters.size());
-    const float kSlant = std::sqrt(1 + (slot.tangent * slot.tangent));
+    // The four sides of its view, each way out, through the light.
+    std::array<Vector, 4> sides{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const float kBack = slot.tangent * slot.forward[axis];
+        sides[0][axis] = slot.right[axis] - kBack;
+        sides[1][axis] = -slot.right[axis] - kBack;
+        sides[2][axis] = slot.up[axis] - kBack;
+        sides[3][axis] = -slot.up[axis] - kBack;
+    }
     for (const ShadowCandidate& kCandidate : candidates) {
         const Vector kFrom = {kCandidate.center[0] - slot.position[0],
                               kCandidate.center[1] - slot.position[1],
@@ -43,16 +51,13 @@ void cast(SceneLightShadows& out,
         const auto kDot = [&kFrom](const Vector& axis) {
             return (axis[0] * kFrom[0]) + (axis[1] * kFrom[1]) + (axis[2] * kFrom[2]);
         };
-        const float kRadius = kCandidate.radius;
-        const float kAhead = kDot(slot.forward);
-        const float kAcross = kDot(slot.right);
-        const float kUpward = kDot(slot.up);
         const float kAway = std::sqrt((kFrom[0] * kFrom[0]) + (kFrom[1] * kFrom[1]) + (kFrom[2] * kFrom[2]));
-        if (kAway - kRadius > range || kAhead + kRadius < slot.near ||
-            (kAcross - (slot.tangent * kAhead)) / kSlant > kRadius ||
-            (-kAcross - (slot.tangent * kAhead)) / kSlant > kRadius ||
-            (kUpward - (slot.tangent * kAhead)) / kSlant > kRadius ||
-            (-kUpward - (slot.tangent * kAhead)) / kSlant > kRadius) {
+        if (kAway - kCandidate.radius > range || kDot(slot.forward) + kCandidate.along(slot.forward) < slot.near ||
+            std::ranges::any_of(sides,
+                                [&](const Vector& side) {
+                                    return kDot(side) > kCandidate.along(side);
+                                }) ||
+            !kCandidate.within(slot.position, range)) {
             continue;
         }
         if (out.casters.size() == limits.maximumModels) {
@@ -65,6 +70,28 @@ void cast(SceneLightShadows& out,
 }
 
 } // namespace
+
+float ShadowCandidate::along(const Vector& way) const noexcept {
+    float box = 0;
+    for (const Vector& kHalf : half) {
+        box += std::abs((kHalf[0] * way[0]) + (kHalf[1] * way[1]) + (kHalf[2] * way[2]));
+    }
+    return std::min(box, radius * std::sqrt((way[0] * way[0]) + (way[1] * way[1]) + (way[2] * way[2])));
+}
+
+bool ShadowCandidate::within(const Vector& place, float reach) const noexcept {
+    // From the box's nearest point.
+    Vector off = {place[0] - center[0], place[1] - center[1], place[2] - center[2]};
+    for (const Vector& kHalf : half) {
+        const float kSquare = (kHalf[0] * kHalf[0]) + (kHalf[1] * kHalf[1]) + (kHalf[2] * kHalf[2]);
+        const float kAlong = (off[0] * kHalf[0]) + (off[1] * kHalf[1]) + (off[2] * kHalf[2]);
+        const float kShare = kSquare > 0 ? std::clamp(kAlong / kSquare, -1.0F, 1.0F) : 0.0F;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            off[axis] -= kShare * kHalf[axis];
+        }
+    }
+    return (off[0] * off[0]) + (off[1] * off[1]) + (off[2] * off[2]) <= reach * reach;
+}
 
 ShadowSlot shadowSlotOf(const SceneLight& light, std::uint32_t face) noexcept {
     ShadowSlot slot{.position = light.position, .near = std::min(0.05F, light.range / 2)};
