@@ -125,12 +125,13 @@ struct Turned {
     std::array<std::uint16_t, kWays + 1> begins{};
 };
 
-Turned turnedWays(const std::array<Vector3, 3>& to, const std::array<Vector3, 3>& from) {
+/// `to` is the one box's axes as the other has them.
+Turned turnedWays(const std::array<Vector3, 3>& to) {
     constexpr float kEnds = 0.866F;
     Turned turned;
     turned.parts.reserve(kWays * 8);
     for (std::size_t way = 0; way < kWays; ++way) {
-        const Vector3 kToward = into(from, outOf(to, light_volume::ways()[way].toward));
+        const Vector3 kToward = outOf(to, light_volume::ways()[way].toward);
         const std::size_t kFirst = turned.parts.size();
         float whole = 0;
         for (std::size_t each = 0; each < kWays; ++each) {
@@ -243,10 +244,17 @@ result::Status DevicePlaces::hold(const render_scene::SceneFrame& frame, render:
     return {};
 }
 
+/// How the boxes of one frame stand in each other: a tunnel's rooms stand
+/// alike, and share one telling.
+struct DevicePlaces::Turns {
+    std::vector<std::pair<std::array<Vector3, 3>, Turned>> each;
+};
+
 std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::SceneFrame& frame,
                                                          std::span<const ProbeBlock> blocks,
                                                          std::span<const std::array<Vector3, 3>> axes,
-                                                         std::size_t at) const {
+                                                         std::size_t at,
+                                                         Turns& turns) const {
     const std::size_t kRooms = blocks.size();
     const auto kPlacesOf = [&](std::size_t room) {
         const auto kHeld = held_.find(frame.probes[room].places.get());
@@ -271,6 +279,10 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
     std::vector<std::vector<float>> shares(kPoints);
     std::vector<Vector3> stands(kPoints);
     std::vector<bool> asked(kRooms, false);
+    std::vector<bool> reaches(kRooms, false);
+    for (std::size_t room = at + 1; room < kRooms; ++room) {
+        reaches[room] = kTells(room) && within(kThing, kBoxOf(room)) > 0;
+    }
     for (std::size_t point = 0; point < kPoints; ++point) {
         const float kOn = (static_cast<float>(point) * kApart) - kHalf[kLong];
         const float kFirst = std::max(kOn - (kApart / 2), -kHalf[kLong]);
@@ -285,7 +297,7 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
         Box stretch{.middle = kAlong((kFirst + kLast) / 2), .half = kHalf, .axes = axes[at]};
         stretch.half[kLong] = (kLast - kFirst) / 2;
         shares[point] = sharedOut(at + 1, kRooms, [&](std::size_t room) {
-            return kTells(room) ? within(stretch, kBoxOf(room)) : 0.0F;
+            return reaches[room] ? within(stretch, kBoxOf(room)) : 0.0F;
         });
         for (std::size_t room = at + 1; room < kRooms; ++room) {
             asked[room] = asked[room] || shares[point][room] > 0;
@@ -295,8 +307,6 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
     // than half of its box is in theirs: two of a tunnel that overlap a little
     // do not stand in each other.
     std::vector<std::vector<float>> beyond(kRooms);
-    // Rooms that stand alike, as a tunnel's, share one telling of their ways.
-    std::vector<std::pair<std::size_t, Turned>> turns;
     std::vector<std::size_t> turnOf(kRooms, 0);
     std::vector<std::array<Vector3, kWays>> shows(kRooms);
     for (std::size_t room = at + 1; room < kRooms; ++room) {
@@ -309,13 +319,12 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
         for (std::size_t holder = room + 1; holder < kRooms; ++holder) {
             asked[holder] = asked[holder] || beyond[room][holder] > 0;
         }
-        turnOf[room] = static_cast<std::size_t>(std::ranges::find_if(turns,
-                                                                     [&](const auto& each) {
-                                                                         return axes[each.first] == axes[room];
-                                                                     }) -
-                                                turns.begin());
-        if (turnOf[room] == turns.size()) {
-            turns.emplace_back(room, turnedWays(axes[at], axes[room]));
+        const std::array<Vector3, 3> kTurn = {
+            into(axes[room], axes[at][0]), into(axes[room], axes[at][1]), into(axes[room], axes[at][2])};
+        const auto kFound = std::ranges::find(turns.each, kTurn, &std::pair<std::array<Vector3, 3>, Turned>::first);
+        turnOf[room] = static_cast<std::size_t>(kFound - turns.each.begin());
+        if (kFound == turns.each.end()) {
+            turns.each.emplace_back(kTurn, turnedWays(kTurn));
         }
         const light_volume::Terms kTerms = light_volume::comingOf(termsOf(blocks[room].irradiance));
         for (std::size_t way = 0; way < kWays && frame.probes[room].environment != 0; ++way) {
@@ -381,7 +390,7 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
                 }
             }
             const Around kBeyond = kTogether(room + 1, beyond[room]);
-            const Turned& kTurned = turns[turnOf[room]].second;
+            const Turned& kTurned = turns.each[turnOf[room]].second;
             for (std::size_t way = 0; way < kWays; ++way) {
                 float through = 0;
                 for (std::size_t part = kTurned.begins[way]; part < kTurned.begins[way + 1]; ++part) {
@@ -435,6 +444,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
     for (const render_scene::SceneProbe& kProbe : frame.probes) {
         axes.push_back(render_scene::axesOf(kProbe));
     }
+    Turns turns;
     std::uint64_t first = before / 16;
     std::size_t places = 0;
     for (const std::size_t kAt : asked) {
@@ -456,7 +466,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
         for (std::size_t way = 0; way < kWays; ++way) {
             placing.shares[way / 4][way % 4] = light_volume::ways()[way].share;
         }
-        const std::vector<Around> kAround = aroundOf(frame, blocks, axes, kAt);
+        const std::vector<Around> kAround = aroundOf(frame, blocks, axes, kAt, turns);
         placing.round = {static_cast<std::uint32_t>(around_.size() / 2),
                          static_cast<std::uint32_t>(kAround.size()),
                          static_cast<std::uint32_t>(longestOf(kVolume.half)),

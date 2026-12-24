@@ -101,6 +101,7 @@ private:
     /// What comes to a point of a room from the rooms it stands in, by the
     /// room's own ways: their pictures' light, and what they leave to the sky.
     using Around = std::array<std::array<float, 4>, light_volume::kWays>;
+    struct Turns;
     /// That for the room `at` of the frame's, whose rooms stand along `axes`, at
     /// even points from one end of its longest side to the other: each stands for
     /// its stretch of the box, shared out among the rooms by what of it lies in
@@ -109,7 +110,8 @@ private:
     [[nodiscard]] std::vector<Around> aroundOf(const render_scene::SceneFrame& frame,
                                                std::span<const ProbeBlock> blocks,
                                                std::span<const std::array<light_volume::Vector3, 3>> axes,
-                                               std::size_t at) const;
+                                               std::size_t at,
+                                               Turns& turns) const;
 
     mrhiDevice* native_ = nullptr;
     bool waits_ = false;
