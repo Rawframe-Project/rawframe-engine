@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <span>
 #include <vector>
@@ -203,6 +204,32 @@ inline constexpr std::size_t kMaximumPerceptionBytes = 10;
 struct KeptPerception {
     PerceptionContext moment;
     bool clamped = false;
+};
+
+/// A connection's round trip as a server measures it, in ticks: the least
+/// that any of its latest answers took, so one that answers now and then late
+/// gains nothing by it, and one has to answer everything late to look far off.
+class RoundTrip {
+public:
+    /// Something went out at `tick` that the connection is to answer.
+    void sent(std::uint64_t tick) noexcept;
+    /// It answered at `now` what went out at `sentAt`; answers older than
+    /// `window` ticks count no more, once there is a newer one.
+    void answered(std::uint64_t sentAt, std::uint64_t now, std::uint64_t window);
+    /// The least of them. None before the first answer; nought for a
+    /// connection that has answered nothing for more than `window` ticks of
+    /// what it was sent.
+    [[nodiscard]] std::optional<std::uint64_t> least(std::uint64_t now, std::uint64_t window) const noexcept;
+
+private:
+    struct Answer {
+        std::uint64_t at = 0;
+        std::uint64_t took = 0;
+    };
+    /// Oldest first, each longer than the ones before it.
+    std::deque<Answer> answers_;
+    /// When the first went out that it has answered nothing since.
+    std::optional<std::uint64_t> silentSince_;
 };
 
 /// Keeps a moment claimed by a command that arrived before tick `arrived`

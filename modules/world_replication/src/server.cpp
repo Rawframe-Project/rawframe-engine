@@ -85,6 +85,7 @@ void ReplicationServer::State::onFrame(world::World& world, Peer& peer, const ne
         peer.unacknowledged.pop_front();
         if (!peer.answer.has_value()) {
             peer.answered(peer.declaredAt.value_or(pumpTick), pumpTick);
+            peer.roundTrip.answered(peer.declaredAt.value_or(pumpTick), pumpTick, ticksASecond(peer));
         }
         const std::uint64_t kEnd = std::uint64_t{kAck->run.first.value} + kAck->run.count;
         for (auto at = peer.byNetEntity.lower_bound(kAck->run.first.value);
@@ -154,13 +155,13 @@ std::uint64_t ReplicationServer::State::waitOf(const Peer& peer) const noexcept 
 
 void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEvent& event) {
     const auto kAck = decodeStateAck(event.payload);
-    if (!kAck.has_value()) {
+    // Only what this server sent can be acknowledged. One that names what
+    // never went out would say it heard everything, and be timed for nothing.
+    if (!kAck.has_value() || kAck->latest > peer.stateSequence) {
         ++statistics.acknowledgementsRefused;
         strike(peer);
         return;
     }
-    // Only what this server sent can be acknowledged: a sequence it
-    // never sent, or one already forgotten, finds nothing.
     const std::uint64_t kReach = kAck->latest > kAckBits ? kAck->latest - kAckBits : 0;
     for (auto sent = std::ranges::lower_bound(peer.sent, kReach, {}, &SentState::sequence);
          sent != peer.sent.end() && sent->sequence <= kAck->latest;
@@ -176,6 +177,7 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
             continue;
         }
         sent->acknowledged = true;
+        peer.roundTrip.answered(sent->tick, pumpTick, ticksASecond(peer));
         if (peer.heard.empty() || peer.heard.back() < sent->tick) {
             peer.heard.push_back(sent->tick);
             while (peer.heard.front() + kInterestKept < sent->tick) {
@@ -202,11 +204,9 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
         }
     }
     // What is too far behind the newest one heard for any acknowledgement to
-    // come is lost, and forgotten. A connection claiming more than was sent
-    // only loses what it could have acknowledged.
-    const std::uint64_t kLatest = std::min(kAck->latest, peer.stateSequence);
+    // come is lost, and forgotten.
     while (!peer.sent.empty() &&
-           (peer.sent.front().acknowledged || peer.sent.front().sequence + kAckOutOfOrder < kLatest)) {
+           (peer.sent.front().acknowledged || peer.sent.front().sequence + kAckOutOfOrder < kAck->latest)) {
         lose(peer, peer.sent.front());
         peer.sent.pop_front();
     }
@@ -314,17 +314,23 @@ std::uint64_t ReplicationServer::State::maximumAgeTicks(const Peer& peer) const 
     return std::max(kAge, settings.targetInputLead + kInputLeadSlack);
 }
 
+std::uint64_t ReplicationServer::State::ticksASecond(const Peer& peer) const noexcept {
+    const std::uint64_t kSeconds = std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1);
+    return (peer.accept.tickRateTicks + kSeconds - 1) / kSeconds;
+}
+
 double ReplicationServer::State::furthestOf(const Peer& peer) const noexcept {
     const double kMost = static_cast<double>(settings.perceptionMaximumLagMilliseconds) *
                          static_cast<double>(peer.accept.tickRateTicks) /
                          (1000.0 * static_cast<double>(std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1)));
-    // Its answers' round trip and how much it varies, a tick each way to the
-    // next pump, and the ticks its newest state ages until the next is sent. A
-    // client that answers late to look further off is sent its state as one
-    // that is.
-    const double kRound = peer.answer.has_value()
-                              ? *peer.answer + (4 * peer.answerVaries) + 1 + static_cast<double>(settings.statePeriod)
-                              : kMost;
+    // Its round trip and how much its answers vary, a tick each way to the
+    // next pump, and the ticks its newest state ages until the next is sent.
+    // What it varies by is the client's own word too, so no more than a skew.
+    const std::optional<std::uint64_t> kLeast = peer.roundTrip.least(pumpTick, ticksASecond(peer));
+    const double kRound = kLeast.has_value() ? static_cast<double>(*kLeast) +
+                                                   std::min(4 * peer.answerVaries, settings.perceptionSkew) + 1 +
+                                                   static_cast<double>(settings.statePeriod)
+                                             : kMost;
     return settings.perceptionBehind + std::min(kRound, kMost);
 }
 

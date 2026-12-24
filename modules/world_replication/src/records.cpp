@@ -268,6 +268,29 @@ result::Result<InputWindow> decodeInputWindow(std::span<const std::byte> payload
     return window;
 }
 
+void RoundTrip::sent(std::uint64_t tick) noexcept {
+    silentSince_ = silentSince_.value_or(tick);
+}
+
+void RoundTrip::answered(std::uint64_t sentAt, std::uint64_t now, std::uint64_t window) {
+    silentSince_.reset();
+    const std::uint64_t kTook = now - std::min(sentAt, now);
+    while (!answers_.empty() && answers_.back().took >= kTook) {
+        answers_.pop_back();
+    }
+    answers_.push_back({.at = now, .took = kTook});
+    while (answers_.size() > 1 && answers_.front().at + window < now) {
+        answers_.pop_front();
+    }
+}
+
+std::optional<std::uint64_t> RoundTrip::least(std::uint64_t now, std::uint64_t window) const noexcept {
+    if (silentSince_.has_value() && *silentSince_ + window < now) {
+        return 0;
+    }
+    return answers_.empty() ? std::nullopt : std::optional{answers_.front().took};
+}
+
 KeptPerception keepPerception(
     PerceptionContext claimed, std::uint64_t arrived, double skew, double most, std::optional<double>& lag) noexcept {
     if (claimed.baseTick == 0) {

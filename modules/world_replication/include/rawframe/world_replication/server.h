@@ -109,8 +109,9 @@ struct ServerReplicationSettings {
     /// earlier claims behind their arrival) before it is clamped.
     double perceptionSkew = 6;
     /// How much of a connection's lag a claimed moment may make up for: no
-    /// more than its own round trip as the server measures it, and never more
-    /// than this. A shot is cast back at most so far, and the ticks its client
+    /// more than its own round trip as the server measures it by its answers,
+    /// and never more than this, which alone holds against one that answers
+    /// everything late. A claim goes back at most so far, and the ticks its client
     /// shows others behind (`perceptionBehind`).
     std::uint64_t perceptionMaximumLagMilliseconds = 250;
     /// The ticks a client shows others behind the server, as its

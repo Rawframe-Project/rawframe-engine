@@ -275,6 +275,29 @@ RAWFRAME_TEST(ASequenceWindowTakesEachSequenceOnce) {
     RAWFRAME_EXPECT(window.take(1000) && !window.take(200) && window.take(999));
 }
 
+RAWFRAME_TEST(ARoundTripIsTheLeastOfTheLatestAnswers) {
+    RoundTrip trip;
+    RAWFRAME_EXPECT(!trip.least(100, 60).has_value());
+    // One held back at first sets it only until one that was not.
+    trip.sent(100);
+    trip.answered(100, 130, 60);
+    RAWFRAME_EXPECT(trip.least(130, 60) == 30U);
+    trip.sent(131);
+    trip.answered(131, 133, 60);
+    trip.answered(110, 134, 60);
+    RAWFRAME_EXPECT(trip.least(134, 60) == 2U);
+    // A link that grew longer is longer once the quick answers are old.
+    for (std::uint64_t tick = 140; tick < 210; ++tick) {
+        trip.sent(tick);
+        trip.answered(tick - 9, tick, 60);
+    }
+    RAWFRAME_EXPECT(trip.least(209, 60) == 9U);
+    // Sent nothing, it stands; sent something and silent, it runs out.
+    RAWFRAME_EXPECT(trip.least(1000, 60) == 9U);
+    trip.sent(1000);
+    RAWFRAME_EXPECT(trip.least(1060, 60) == 9U && trip.least(1061, 60) == 0U);
+}
+
 RAWFRAME_TEST(AClaimedMomentIsKeptNearWhatItsConnectionUsuallyClaims) {
     std::optional<double> lag;
     // The first claim is taken as it is and sets the lag: ten ticks.
