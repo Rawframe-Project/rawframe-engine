@@ -58,6 +58,9 @@
 # (third_party/maul-rhi/tools/shader_tools.py). Studio's package bundles
 # those tools only (tools/package_studio.sh). A cook of the engine's own
 # containers asks the same first and stops where one is not its pin.
+# `--program-scene` writes in the directory given the digest of the scene
+# every material's program is linked with, as `--material` writes it beside
+# one, and builds nothing: the cook asks it which programs it may keep.
 # `--fetch-sdk` installs the Vulkan SDK's of these on Linux and macOS in the
 # directory given, by Maul RHI's fetcher. `--fetch-slang` installs the
 # pinned Slang compiler for this host in the directory given, for one user,
@@ -66,6 +69,7 @@
 #
 # usage: tools/gen_shaders.py
 #        tools/gen_shaders.py --material <material.slang> <directory>
+#        tools/gen_shaders.py --program-scene <directory>
 #        tools/gen_shaders.py --check [root]
 #        tools/gen_shaders.py --tools
 #        tools/gen_shaders.py --fetch-slang <directory>
@@ -88,8 +92,11 @@ import tempfile
 import urllib.request
 import zipfile
 
-# Maul RHI's tools are imported here: no bytecode goes into the vendored tree.
+# Before the first import of ours: no bytecode goes beside this file, into the
+# vendored tree, or into a package.
 sys.dont_write_bytecode = True
+
+from shader_containers import CONTAINERS, TEST_MATERIALS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHARED = os.path.join(ROOT, "modules", "render", "shaders")
@@ -137,56 +144,6 @@ VALUES_AT = (11, 12)
 # it, whose inputs D3D12 asks be exactly its outputs: a material may leave
 # an input unread, which Slang drops from the entry.
 DRAWN_WITH = {"scene": ("vs", ("fs", "fsDecaled", "cut", "normal", "cutNormal")), "shadow": ("vsCut", ("cut",))}
-# Materials written for a module's tests: its module and its name,
-# built from tests/materials/NAME.slang with each linked container, as
-# `--material` builds a game's, into tests/generated/NAME.CONTAINER.
-TEST_MATERIALS = (("render_scene_gpu", "checker"), ("render_scene_gpu", "faded"), ("render_scene_gpu", "faded_graph"),
-                  ("render_scene_gpu", "rising_graph"), ("render_scene_gpu", "facing_graph"),
-                  ("render_scene_gpu", "windy_graph"), ("render_scene_gpu", "satin"),
-                  ("render_scene_gpu", "heights_graph"),
-                  ("render_scene_gpu", "tinted_graph"), ("render_scene_gpu", "spaced_graph"),
-                  ("render_scene_gpu", "coated_graph"), ("render_scene_gpu", "brushed_graph"),
-                  ("render_scene_gpu", "glass_graph"), ("render_scene_gpu", "frosted_graph"),
-                  ("render_scene_gpu", "leaf_graph"), ("render_scene_gpu", "valued_graph"),
-                  ("render_scene_gpu", "water_graph"))
-# Each container: its module and its name.
-CONTAINERS = (
-    ("render", "display"),
-    ("render_canvas_gpu", "sprite"),
-    ("render_canvas_gpu", "ui"),
-    ("render_scene_gpu", "scene"),
-    ("render_scene_gpu", "occlusion"),
-    ("render_scene_gpu", "reflect"),
-    ("render_scene_gpu", "motion"),
-    ("render_scene_gpu", "focus"),
-    ("render_scene_gpu", "contact"),
-    ("render_scene_gpu", "decal"),
-    ("render_scene_gpu", "probe"),
-    ("render_scene_gpu", "places"),
-    ("render_scene_gpu", "skies"),
-    ("render_scene_gpu", "land"),
-    ("render_scene_gpu", "resolve"),
-    ("render_scene_gpu", "reexpose"),
-    ("render_scene_gpu", "fxaa"),
-    ("render_scene_gpu", "overlay"),
-    ("render_scene_gpu", "overlaid"),
-    ("render_scene_gpu", "bloom"),
-    ("render_scene_gpu", "gather"),
-    ("render_scene_gpu", "local"),
-    ("render_scene_gpu", "meter"),
-    ("render_scene_gpu", "skin"),
-    ("render_scene_gpu", "shadow"),
-    ("render_scene_gpu", "sky"),
-    ("render_scene_gpu", "temporal"),
-    ("render_scene_gpu", "tonemap"),
-    ("render_scene_gpu", "post"),
-    ("cover_gpu", "choose"),
-    ("cover_gpu", "grow"),
-    ("particles_gpu", "billows"),
-    ("particles_gpu", "particle"),
-)
-
-
 # The stamp beside each directory of containers, and the containers a
 # source gives: SPIR-V and WGSL, with Metal, with DXIL.
 STAMP = "containers.stamp"
@@ -297,8 +254,16 @@ def withImports(root, shared, shaders, sources, interfaces):
             sys.exit(f"gen_shaders: {os.path.relpath(path, root)} is built or imported, and is not there")
         files.add(path)
         with open(path, encoding="utf-8") as file:
-            left += [moduleOf(shaders, name, shared)
-                     for name in re.findall(r"^\s*(?:__exported\s+)?import\s+(\w+)\s*;", file.read(), re.M)]
+            text = file.read()
+        text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+        followed = r"\bimport\s+(\w+)\s*;"
+        # Any other way to another file would go unseen here, and so into no
+        # digest. `build` holds this against what the compiler read.
+        unseen = re.search(r"\b(?:import|include|__include|__import|implementing)\b[^\n]*", re.sub(followed, " ", text))
+        if unseen:
+            sys.exit(f"gen_shaders: {os.path.relpath(path, root)} takes another file by \"{unseen[0].strip()}\"; "
+                     "write `import <module>;`")
+        left += [moduleOf(shaders, name, shared) for name in re.findall(followed, text)]
     # A container may have no interface of its own.
     return files | {path for path in interfaces if os.path.isfile(path)}
 
@@ -767,8 +732,26 @@ def reflectionOf(work, shaders, name, material):
 
 def moduleOf(shaders, name, shared=SHARED):
     """A Slang module's source: beside the container's, or the render module's, which every rendering module shares."""
-    beside = os.path.join(shaders, f"{name}.slang")
-    return beside if os.path.exists(beside) else os.path.join(shared, f"{name}.slang")
+    beside, other = (os.path.join(directory, f"{name}.slang") for directory in (shaders, shared))
+    if shaders != shared and os.path.exists(beside) and os.path.exists(other):
+        sys.exit(f"gen_shaders: {name}.slang is in {shaders} and in {shared}: which one an import means is not said")
+    return beside if os.path.exists(beside) else other
+
+
+def readAlone(listed, known):
+    """Ends the cook where Slang read a file that is not among those known,
+    by the list of what it read (`-depfile`): the walk that the digests stand
+    on missed it."""
+    with open(listed, encoding="utf-8") as file:
+        told = file.read().split(": ", 1)[1]
+    def same(path):
+        return os.path.normcase(os.path.realpath(path))
+    known = {same(path) for path in known}
+    # As a make rule spells them: a backslash before a space, a colon, and a
+    # backslash.
+    for path in (re.sub(r"\\(.)", r"\1", each) for each in re.findall(r"(?:\\.|[^\\\s])+", told)):
+        if same(path) not in known:
+            sys.exit(f"gen_shaders: Slang read {path}, which no digest of the sources holds")
 
 
 def build(work, shaders, name, material=None):
@@ -787,6 +770,7 @@ def build(work, shaders, name, material=None):
     quiet = ("-warnings-disable", "39001", "-I", shaders, "-I", SHARED, f"-DRAWFRAME_VALUES={carried}",
              f"-DRAWFRAME_BEHIND={int(behind)}")
     inputs = (source,)
+    listed = os.path.join(work, f"{name}.dep")
     if name in LINKED:
         # Each module compiled alone, then linked: two sources on one
         # command line would be one module, where the extern and the
@@ -799,16 +783,20 @@ def build(work, shaders, name, material=None):
         if material is not None:
             sources[1] = material
         modules = []
+        known = withImports(ROOT, SHARED, shaders, sources, [])
         for each in sources:
             compiled = os.path.join(work, os.path.splitext(os.path.basename(each))[0] + ".slang-module")
-            run(SLANGC, each, *quiet, "-o", compiled)
+            run(SLANGC, each, *quiet, "-o", compiled, "-depfile", listed)
+            readAlone(listed, known)
             modules.append(os.path.basename(compiled))
         with open(os.path.join(shaders, f"{name}.json"), encoding="utf-8") as told:
             entries = json.load(told)["entries"]
         named = [part for entry in entries for part in ("-entry", entry["name"], "-stage", entry["stage"])]
         inputs = (modules[0], *named, *modules[1:])
     run(SLANGC, *inputs, *quiet, "-target", "spirv", "-profile", "spirv_1_6", "-fvk-use-entrypoint-name", "-o", linked,
-        cwd=work)
+        *(() if name in LINKED else ("-depfile", listed)), cwd=work)
+    if name not in LINKED:
+        readAlone(listed, withImports(ROOT, SHARED, shaders, [source], []))
     wgsl = os.path.join(work, f"{name}.wgsl")
     run(SLANGC, *inputs, *quiet, "-target", "wgsl", "-o", wgsl, cwd=work)
     # Slang ends the WGSL's lines as its host does: written again with
@@ -860,6 +848,9 @@ def main():
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--fetch-sdk":
         sys.exit(fetchSdk(os.path.abspath(sys.argv[2])))
+    if len(sys.argv) == 3 and sys.argv[1] == "--program-scene":
+        writeProgramScene(sys.argv[2])
+        return
     flags = strictFlags()
     checkSlang()
     # `--material <source> <directory>`: each linked container built with

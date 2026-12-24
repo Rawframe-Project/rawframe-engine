@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DXIL = Path("third_party/maul-rhi/tools/mrhi_dxil.py")
 RHI_TOOLS = Path("third_party/maul-rhi/tools")
 CONTRACT = Path("third_party/maul-rhi/contract/mrhi.json")
+LISTS = Path("tools/shader_containers.py")
 STAMP = Path("modules/render/src/generated/containers.stamp")
 CONTAINER = Path("modules/render/src/generated/display.d3d12.mrsc")
 PROGRAM_SCENE = Path("modules/render_scene_gpu/src/generated/program_scene.digest")
@@ -34,7 +35,7 @@ class Stamp(unittest.TestCase):
         cls.copy = Path(cls.work.name)
         listings = [path.relative_to(ROOT) for pattern in ("modules/**/CMakeLists.txt", "modules/**/*.cmake")
                     for path in ROOT.glob(pattern)]
-        for path in (Path("tools/gen_shaders.py"), CONTRACT, *listings):
+        for path in (Path("tools/gen_shaders.py"), LISTS, CONTRACT, *listings):
             (cls.copy / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, cls.copy / path)
         shutil.copytree(ROOT / RHI_TOOLS, cls.copy / RHI_TOOLS, ignore=shutil.ignore_patterns("__pycache__"))
@@ -48,6 +49,40 @@ class Stamp(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.work.cleanup()
+
+    def test_a_program_depends_on_the_scene_and_on_no_other_shader(self):
+        def scene():
+            with tempfile.TemporaryDirectory() as made:
+                subprocess.run([sys.executable, "-B", str(self.copy / "tools/gen_shaders.py"), "--program-scene", made],
+                               check=True)
+                return (Path(made) / PROGRAM_SCENE.name).read_text()
+        shaders = self.copy / "modules/render_scene_gpu/shaders"
+        told = scene()
+        self.assertEqual(told, (self.copy / PROGRAM_SCENE).read_text())
+        # air.slang is the render module's, which the scene imports.
+        for path, counts in ((shaders / "sky.slang", False), (shaders / "scene.slang", True),
+                             (shaders / "shadow.json", True), (self.copy / "modules/render/shaders/air.slang", True)):
+            before = path.read_bytes()
+            try:
+                path.write_bytes(before + b"\n")
+                self.assertEqual(scene() != told, counts, path.name)
+            finally:
+                path.write_bytes(before)
+        # A second import on a line is followed, and a way to another file
+        # that the digest would not follow is refused.
+        mesh = shaders / "mesh.slang"
+        before = mesh.read_bytes()
+        try:
+            mesh.write_bytes(before + b"/* a */ import light; import sky;\n")
+            told = scene()
+            (shaders / "sky.slang").write_bytes((shaders / "sky.slang").read_bytes() + b"\n")
+            self.assertNotEqual(scene(), told)
+            for other in (b'#include "sky.slang"\n', b"float a; import\n  render.sky;\n"):
+                mesh.write_bytes(before + other)
+                self.assertIn("takes another file", self.check().stderr)
+        finally:
+            mesh.write_bytes(before)
+            (shaders / "sky.slang").write_bytes((ROOT / "modules/render_scene_gpu/shaders/sky.slang").read_bytes())
 
     def check(self):
         return subprocess.run([sys.executable, "-B", str(self.copy / "tools/gen_shaders.py"), "--check"],
@@ -250,7 +285,7 @@ class Tools(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.TemporaryDirectory()
         self.copy = Path(self.work.name)
-        for path in (Path("tools/gen_shaders.py"), PINS, DXIL):
+        for path in (Path("tools/gen_shaders.py"), LISTS, PINS, DXIL):
             (self.copy / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, self.copy / path)
         sys.path.insert(0, str(ROOT / PINS.parent))

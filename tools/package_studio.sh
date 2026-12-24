@@ -78,7 +78,7 @@ if [ -n "$slangc" ] && [ -n "$dxc" ] && [ -n "$cross" ] && [ -n "$validator" ] &
     shaders="$into/shader-tools"
     mkdir -p "$shaders/tools" "$shaders/third_party/maul-rhi/tools" "$shaders/third_party/maul-rhi/contract" \
         "$shaders/modules/render_scene_gpu/shaders" "$shaders/modules/render/shaders" "$shaders/bin" "$shaders/lib"
-    cp tools/gen_shaders.py "$shaders/tools/"
+    cp tools/gen_shaders.py tools/shader_containers.py "$shaders/tools/"
     cp third_party/maul-rhi/tools/*.py "$shaders/third_party/maul-rhi/tools/"
     cp third_party/maul-rhi/contract/mrhi.json "$shaders/third_party/maul-rhi/contract/"
     cp modules/render_scene_gpu/shaders/* "$shaders/modules/render_scene_gpu/shaders/"

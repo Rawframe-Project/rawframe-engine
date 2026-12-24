@@ -42,6 +42,7 @@
 
 #include "rawframe/host/main.h"
 
+#include "rawframe/base/bits128.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/cook/animation.h"
@@ -58,20 +59,25 @@
 #include "rawframe/cook/text.h"
 #include "rawframe/cook/texture.h"
 #include "rawframe/execution/parallelism.h"
+#include "rawframe/process/child.h"
 #include "rawframe/process/self.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -175,13 +181,40 @@ std::filesystem::path packagedTool(const std::filesystem::path& packaged, std::s
     return std::filesystem::is_regular_file(kBeside, error) ? kBeside : std::filesystem::path{};
 }
 
+/// The digest of the scene a program is linked with, as the generator tells
+/// it: of the sources a program can import and of no other shader. Empty
+/// where it does not.
+std::string programScene(const std::filesystem::path& python, const std::filesystem::path& generator) {
+    namespace fs = std::filesystem;
+    std::error_code ignored;
+    std::array<char, rawframe::base::kBits128HexDigits> name{};
+    rawframe::base::formatBits128Hex(freshIdentity().value, name);
+    const fs::path kInto =
+        fs::temp_directory_path(ignored) / ("rawframe-scene-" + std::string{name.data(), name.size()});
+    fs::create_directories(kInto, ignored);
+    auto child = rawframe::process::Child::start(
+        {.program = python, .arguments = {generator.string(), "--program-scene", kInto.string()}});
+    std::string told;
+    if (child.has_value()) {
+        std::optional<int> exited;
+        while (!(exited = child->exited()).has_value()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{5});
+        }
+        std::ifstream file{kInto / "program_scene.digest"};
+        if (*exited == 0) {
+            std::getline(file, told);
+        }
+    }
+    fs::remove_all(kInto, ignored);
+    return told;
+}
+
 /// The shader toolchain where all of it is found, its identity the
-/// digest of every file it runs or reads: the generator, Maul RHI's tools
-/// and the contract its container writer reads, the scene's Slang sources and those it shares with the other rendering
-/// modules, the Slang compiler with its libraries, dxc,
-/// spirv-cross, spirv-val, spirv-dis, and spirv-as; none where any is
-/// missing. A
-/// toolchain packaged beside this tool (`shader-tools`, as Studio's package
+/// digest of every file that has a say in a program: the generator, Maul
+/// RHI's tools and the contract its container writer reads, the sources of
+/// the scene a program is linked with, the Slang compiler with its libraries,
+/// dxc, spirv-cross, spirv-val, spirv-dis, and spirv-as; none where any is
+/// missing. A toolchain packaged beside this tool (`shader-tools`, as Studio's package
 /// lays one out) is taken first: the generator and the sources under
 /// it as in the engine's tree, the programs in its `bin`; else the engine
 /// tree's generator this tool was built from, and the programs on the path
@@ -295,8 +328,17 @@ std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::
             }
         }
     }
+    const std::string kScene = programScene(python, kGenerator);
+    if (kScene.empty()) {
+        return std::nullopt;
+    }
     rawframe::base::Sha256 identity;
+    identity.update("rawframe.toolchain.v2 " + kScene);
     for (const fs::path& kFile : files) {
+        // The shaders have their say through the scene's digest.
+        if (kFile.parent_path().filename() == "shaders") {
+            continue;
+        }
         const auto kDigest = rawframe::cook::digestOfFile(kFile);
         if (!kDigest.has_value()) {
             return std::nullopt;
