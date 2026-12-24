@@ -320,6 +320,8 @@ struct Pipelines {
     /// take: set once, before they are first asked for; nought until then.
     Multisampled multisampled;
     std::uint32_t samples = 0;
+    /// Whether any view drew a picture with them yet.
+    bool drew = false;
     /// Every material's own program a frame has named, by its program,
     /// held so no other takes its place while its pipelines live.
     std::map<const material::ProgramMaterial*, ProgramShading> programs;

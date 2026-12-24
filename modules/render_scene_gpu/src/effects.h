@@ -15,6 +15,8 @@ namespace rawframe::render_scene_gpu {
 /// The effects a frame's own settings ask for, whatever else it draws.
 inline constexpr std::array kAskedByTheFrame = {Effect::Skinning,
                                                 Effect::Occlusion,
+                                                Effect::Reflections,
+                                                Effect::Surfaces,
                                                 Effect::MotionBlur,
                                                 Effect::DepthOfField,
                                                 Effect::Bloom,
@@ -34,6 +36,17 @@ inline constexpr std::array kAskedByTheFrame = {Effect::Skinning,
         return !frame.palette.empty();
     case Effect::Occlusion:
         return frame.occlusion.enabled;
+    case Effect::Reflections:
+        // They read the picture before, which only a view antialiased over
+        // time keeps; a mirror is of the frame itself.
+        return frame.mirror.has_value() || (frame.reflections.enabled && frame.temporal.enabled);
+    case Effect::Surfaces:
+        // The reflections have their own.
+        return (frame.occlusion.enabled || ContactPass::tells(frame)) && !asksFor(frame, Effect::Reflections);
+    case Effect::Skies:
+        return frame.lights.environment != 0 && frame.lights.nextEnvironment != 0 &&
+               frame.lights.environment != frame.lights.nextEnvironment && frame.lights.nextShare > 0 &&
+               frame.lights.nextShare < 1;
     case Effect::MotionBlur:
         return frame.motionBlur.enabled;
     case Effect::DepthOfField:

@@ -520,15 +520,38 @@ struct SceneRenderer::State {
         return *together->share;
     }
 
+    /// The first count of samples a view asks that the device has, at which the
+    /// multisampled pipelines are made.
+    bool samples() {
+        if (pipelines->samples == 0 && frame->samples > 1 && (sampleCounts & frame->samples) != 0) {
+            pipelines->samples = frame->samples;
+        }
+        return frame->samples > 1 && frame->samples == pipelines->samples;
+    }
+
+    /// Whether all is made that the frame's own settings ask for, asked for
+    /// before any material's program: there are few, and one that comes after
+    /// the first picture is seen to come.
+    result::Result<bool> whole() {
+        bool all = true;
+        for (const Effect kEffect : kAskedByTheFrame) {
+            RAWFRAME_TRY_ASSIGN(const bool kMade, made(kEffect));
+            all = all && (kMade || !asksFor(*frame, kEffect));
+        }
+        const bool kSampled = samples();
+        const bool kMirrored = kSampled && asksFor(*frame, Effect::Reflections);
+        RAWFRAME_TRY_ASSIGN(const bool kSampling, made(kSampled, Effect::Multisampled));
+        RAWFRAME_TRY_ASSIGN(const bool kMirrorSampling, made(kMirrored, Effect::MultisampledMirror));
+        // Not waited for: it takes the longest, and that the sky turns into the
+        // next a little later is not seen.
+        RAWFRAME_TRY(made(Effect::Skies));
+        return all && (kSampling || !kSampled) && (kMirrorSampling || !kMirrored);
+    }
+
     /// A frame that cannot draw yet, its pipelines still being compiled, takes
     /// up what the first that can will draw with: its share of the meshes and
-    /// the textures, and one material's program. The effects' pipelines are asked
-    /// for before the programs': there are few, and one that comes late is seen
-    /// to come.
+    /// the textures, and one material's program.
     result::Status takeUp(render::Frame& open) {
-        for (const Effect kEffect : kAskedByTheFrame) {
-            RAWFRAME_TRY(made(kEffect));
-        }
         pipelines->wantPrograms(frame->programs, frame->materialIds, false, false, 1);
         render::UploadShare& share = shareOf(open);
         static_cast<void>(meshesOf(meshes, share));
@@ -580,8 +603,14 @@ struct SceneRenderer::State {
             return {};
         }
         device->pump();
-        RAWFRAME_TRY_ASSIGN(const bool kReady, pipelines->ready());
-        if (!kReady) {
+        RAWFRAME_TRY_ASSIGN(bool ready, pipelines->ready());
+        // The first picture of all is shown whole. A later view draws at once,
+        // without what it alone wants until that is made.
+        if (!pipelines->drew) {
+            RAWFRAME_TRY_ASSIGN(const bool kWhole, whole());
+            ready = ready && kWhole;
+        }
+        if (!ready) {
             ++statistics.framesWaiting;
             return takeUp(open);
         }
@@ -693,18 +722,11 @@ struct SceneRenderer::State {
         // picture before into the other kept picture.
         RAWFRAME_TRY(temporal->declare(*frame, open.width, open.height, writes));
         // Multisampled where the view asks it, the device renders every
-        // target so, and the pipelines, asked for the first count a view
-        // asks, are made.
-        if (pipelines->samples == 0 && frame->samples > 1 && (sampleCounts & frame->samples) != 0) {
-            pipelines->samples = frame->samples;
-        }
-        RAWFRAME_TRY_ASSIGN(const bool kSampling,
-                            made(frame->samples > 1 && frame->samples == pipelines->samples, Effect::Multisampled));
+        // target so, and the pipelines are made.
+        RAWFRAME_TRY_ASSIGN(const bool kSampling, made(samples(), Effect::Multisampled));
         // Each effect the view wants, once its pipelines are made.
         RAWFRAME_TRY_ASSIGN(const bool kOccluding, made(Effect::Occlusion));
-        // The reflections read the picture before, which only a view
-        // antialiased over time keeps; a mirror is of the frame itself.
-        const bool kReflects = frame->mirror.has_value() || (frame->reflections.enabled && frame->temporal.enabled);
+        const bool kReflects = asksFor(*frame, Effect::Reflections);
         RAWFRAME_TRY_ASSIGN(const bool kReflectable, made(kReflects, Effect::Reflections));
         RAWFRAME_TRY_ASSIGN(const bool kMirrorSampling, made(kReflects && kSampling, Effect::MultisampledMirror));
         const bool kReflecting = kReflectable && (!kSampling || kMirrorSampling);
@@ -1201,6 +1223,7 @@ struct SceneRenderer::State {
         stood->ended(submitted);
         if (submitted) {
             ++statistics.frames;
+            pipelines->drew = true;
             statistics.framesSmoothed += picture->smoothed() ? 1 : 0;
             statistics.framesOverlaid += overlay->enabled() ? 1 : 0;
             statistics.overlayPieces += overlay->drawn();
