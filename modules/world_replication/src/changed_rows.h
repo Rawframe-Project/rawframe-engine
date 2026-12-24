@@ -41,6 +41,11 @@ public:
         forgetEmptied();
     }
 
+    /// Everything counts as changed in the next walk.
+    void forget() noexcept {
+        chunks_.clear();
+    }
+
     /// The entities that were in rows the last walk found others in. One of
     /// them may be in another row, which that walk called changed, or match no
     /// more.

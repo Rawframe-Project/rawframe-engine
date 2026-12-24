@@ -5,6 +5,7 @@
 // their ticks. Private to the server.
 
 #include "checksums.h"
+#include "due_slots.h"
 #include "rawframe/network/admission.h"
 #include "rawframe/network/provider.h"
 #include "rawframe/world/entity.h"
@@ -252,6 +253,31 @@ struct InputAllowance {
 };
 
 /// One admitted connection.
+/// What a connection need not ask again: whether an entity that stands is
+/// within reach stays so until the viewer has travelled as far as it was from
+/// the other answer.
+struct Nearness {
+    /// The viewer as the last look found it, the entity it was and the interest
+    /// cell it was in; none before the first look, or after one without a
+    /// viewer.
+    std::optional<std::array<double, 3>> at;
+    world::EntityHandle viewer;
+    std::array<std::int64_t, 3> cell{};
+    /// How far it travelled since everything was last looked at.
+    double travelled = 0;
+    /// Every entity held or in the cells around the viewer whose answer hangs
+    /// on the distance, due by the viewer's travel.
+    DueSlots due;
+    /// How many the last look at everything found around the viewer; and
+    /// whether so many moved since the last look that asking about everything is
+    /// the cheaper, and nothing is noted.
+    std::size_t around = 0;
+    bool many = false;
+    /// Those the last look left undone: past a bound on mappings, or waiting
+    /// for their retirement.
+    std::vector<world::EntityHandle> undone;
+};
+
 struct Peer {
     network::ConnectionId connection;
     network::Accept accept;
@@ -279,10 +305,15 @@ struct Peer {
     /// mapping unretired, at its last turn: its next looks at every entity
     /// again.
     bool bounded = false;
+    /// Whether it left a mapping unretired.
+    bool retiring = false;
     /// Which of the game's districts are in its interest, by their place,
     /// as of the districts' version.
     std::vector<bool> unitsIn;
     std::uint64_t unitsVersion = 0;
+    /// With interest, which entities its viewer's travel may have brought into
+    /// reach or out of it.
+    Nearness nearness;
     std::map<std::uint32_t, world::EntityHandle> byNetEntity;
     /// Declarations sent and not yet acknowledged, oldest first: a client
     /// acknowledges each whole and in turn, on the ordered control stream.

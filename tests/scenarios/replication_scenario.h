@@ -19,6 +19,9 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <memory>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace rawframe::scenario {
@@ -162,6 +165,57 @@ inline network::Compatibility compatibility() {
     return made;
 }
 
+/// A transport that digests what is sent through it.
+class Digested final : public network::Provider {
+public:
+    Digested(std::unique_ptr<network::Provider> beneath, std::uint64_t& digest) noexcept
+        : beneath_(std::move(beneath)), digest_(&digest) {
+    }
+
+    result::Status listen(const network::Endpoint& endpoint) override {
+        return beneath_->listen(endpoint);
+    }
+    result::Result<network::ConnectionId> connect(const network::Endpoint& endpoint) override {
+        return beneath_->connect(endpoint);
+    }
+    result::Result<network::StreamId> openStream(network::ConnectionId connection, bool unidirectional) override {
+        return beneath_->openStream(connection, unidirectional);
+    }
+    result::Status
+    send(network::ConnectionId connection, network::StreamId stream, std::span<const std::byte> bytes) override {
+        take(bytes);
+        return beneath_->send(connection, stream, bytes);
+    }
+    std::size_t pendingBytes(network::ConnectionId connection, network::StreamId stream) const noexcept override {
+        return beneath_->pendingBytes(connection, stream);
+    }
+    result::Status sendDatagram(network::ConnectionId connection, std::span<const std::byte> bytes) override {
+        take(bytes);
+        return beneath_->sendDatagram(connection, bytes);
+    }
+    void close(network::ConnectionId connection) noexcept override {
+        beneath_->close(connection);
+    }
+    std::size_t poll(std::vector<network::Event>& into, std::size_t maximum) override {
+        return beneath_->poll(into, maximum);
+    }
+    network::ProviderStatistics statistics() const noexcept override {
+        return beneath_->statistics();
+    }
+
+private:
+    /// FNV-1a over the length and the bytes.
+    void take(std::span<const std::byte> bytes) noexcept {
+        *digest_ = (*digest_ ^ bytes.size()) * 1099511628211U;
+        for (const std::byte kEach : bytes) {
+            *digest_ = (*digest_ ^ static_cast<std::uint64_t>(kEach)) * 1099511628211U;
+        }
+    }
+
+    std::unique_ptr<network::Provider> beneath_;
+    std::uint64_t* digest_;
+};
+
 /// What differs between scenarios besides the network.
 struct Options {
     std::uint32_t statePeriod = 1;
@@ -170,6 +224,9 @@ struct Options {
     MonotonicDuration admissionTimeout = kSessions.admissionTimeout;
     std::size_t mappingBytesPerPublish = world_replication::kMappingBytesPerPublish;
     std::size_t mappingsPerPublish = world_replication::kMappingsPerPublish;
+    std::size_t maximumMapped = world_replication::kMappedByDefault;
+    /// Where everything the server sends is digested; it outlives the scenario.
+    std::uint64_t* digest = nullptr;
     bool predicting = false;
     std::optional<world_replication::InterestSettings> interest;
     /// Districts streamed as units, outliving the scenario.
@@ -254,6 +311,9 @@ struct Scenario {
 
     explicit Scenario(network::LinkConditions conditions, Options options = {})
         : network(clock, conditions), stepLength(options.stepLength) {
+        if (options.digest != nullptr) {
+            serverTransport = std::make_unique<Digested>(std::move(serverTransport), *options.digest);
+        }
         serverSessions = *network::Sessions::server(*serverTransport,
                                                     clock,
                                                     {.profile = sessionsFor(options),
@@ -274,6 +334,7 @@ struct Scenario {
              .interest = std::move(options.interest),
              .units = options.units,
              .reach = options.reach,
+             .maximumMapped = options.maximumMapped,
              .statePeriod = options.statePeriod,
              .stateBytesPerPublish = options.stateBytesPerPublish,
              .mappingBytesPerPublish = options.mappingBytesPerPublish,
