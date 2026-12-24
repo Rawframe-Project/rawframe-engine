@@ -677,10 +677,10 @@ result::Result<bool> Device::open() {
                 kBuilders != nullptr && kBuilders->workerCount() > 1) {
                 // Half of the workers at the most: the rest go on reading what
                 // the game loads.
-                state.builds = std::make_unique<Builds>(
-                    *kBuilders,
-                    state.settings.builder,
-                    std::min<std::size_t>(kBuilders->workerCount() * 3 / 4, kMostBuildsAtOnce));
+                state.builds =
+                    std::make_unique<Builds>(*kBuilders,
+                                             state.settings.builder,
+                                             std::min<std::size_t>(kBuilders->workerCount() - 2, kMostBuildsAtOnce));
             }
             // Read once made; not held past it.
             state.pipelineCache = {};

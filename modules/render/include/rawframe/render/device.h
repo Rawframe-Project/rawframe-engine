@@ -135,7 +135,7 @@ struct DeviceSettings {
 /// The most pipelines compiled at a time. Most of the wait is one shader that
 /// takes longer than all the others together: beside it a second worker does
 /// the rest, and with four or eight nothing was ready sooner.
-inline constexpr std::size_t kMostBuildsAtOnce = 6;
+inline constexpr std::size_t kMostBuildsAtOnce = 30;
 
 /// The largest pipeline cache a device is handed: a driver's cache of a
 /// game's few hundred pipelines takes some megabytes.
