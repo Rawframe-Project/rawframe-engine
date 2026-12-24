@@ -7,6 +7,7 @@
 #include "generated/focus_container.h"
 #include "generated/fxaa_container.h"
 #include "generated/gather_container.h"
+#include "generated/land_container.h"
 #include "generated/local_container.h"
 #include "generated/meter_container.h"
 #include "generated/motion_container.h"
@@ -81,6 +82,9 @@ Pipelines::~Pipelines() {
                          &glassDecaled,
                          &probeFill,
                          &skyBlend,
+                         &landSeed,
+                         &landBegin,
+                         &landReach,
                          &decalNormalFill,
                          &lit,
                          &maskedLit,
@@ -131,7 +135,7 @@ Pipelines::~Pipelines() {
          {sceneShader,    tonemapShader,   shadowShader,   temporalShader, skyShader,     meterShader,  skinShader,
           fxaaShader,     occlusionShader, bloomShader,    gatherShader,   reflectShader, motionShader, focusShader,
           contactShader,  decalShader,     probeShader,    skiesShader,    resolveShader, postShader,   overlayShader,
-          overlaidShader, placesShader,    reexposeShader, localShader}) {
+          overlaidShader, placesShader,    reexposeShader, localShader,    landShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     for (auto& [kProgram, shading] : programs) {
@@ -723,7 +727,7 @@ result::Status Pipelines::askFor(Effect effect) {
         def.fragmentEntry = "shade";
         def.fragmentEntryLength = 5;
         def.colorTargetCount = 1;
-        def.colorTargets[0].format = kAmbientFormat;
+        def.colorTargets[0].format = kContactFormat;
         return ask(def, contactShade);
     }
     case Effect::Decals: {
@@ -787,6 +791,31 @@ result::Status Pipelines::askFor(Effect effect) {
         def.colorTargetCount = 1;
         def.colorTargets[0].format = kProbeFormat;
         return ask(def, skyBlend);
+    }
+    case Effect::Land: {
+        // The land's shadow: a map of heights, and the ways toward the sun
+        // looked along over it.
+        RAWFRAME_TRY(makeShader(kLandContainer, landShader));
+        mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+        def.shader = landShader;
+        def.vertexEntry = "vs";
+        def.vertexEntryLength = 2;
+        def.colorTargetCount = 1;
+        for (const auto& [kLabel, kEntry, kFormat, kAsked] :
+             {std::tuple{
+                  std::string_view{"rawframe.scene.land.seed"}, std::string_view{"seed"}, kLandHeightFormat, &landSeed},
+              std::tuple{
+                  std::string_view{"rawframe.scene.land.begin"}, std::string_view{"begin"}, kLandFormat, &landBegin},
+              std::tuple{
+                  std::string_view{"rawframe.scene.land.reach"}, std::string_view{"reach"}, kLandFormat, &landReach}}) {
+            def.label = kLabel.data();
+            def.labelLength = kLabel.size();
+            def.fragmentEntry = kEntry.data();
+            def.fragmentEntryLength = kEntry.size();
+            def.colorTargets[0].format = kFormat;
+            RAWFRAME_TRY(ask(def, *kAsked));
+        }
+        return {};
     }
     case Effect::PostProcess: {
         RAWFRAME_TRY(makeShader(kPostContainer, postShader));
@@ -928,6 +957,8 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
         return answered({&skyBlend});
     case Effect::MultisampledMirror:
         return answered({&multisampled.bentSurfaces, &multisampled.cutBentSurfaces});
+    case Effect::Land:
+        return answered({&landSeed, &landBegin, &landReach});
     case Effect::Multisampled: {
         Multisampled& sampled = multisampled;
         return answered({&sampled.depth,

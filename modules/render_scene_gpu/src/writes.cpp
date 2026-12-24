@@ -5,6 +5,7 @@
 #include "contact.h"
 #include "decals.h"
 #include "focus.h"
+#include "land.h"
 #include "local.h"
 #include "metering.h"
 #include "motion.h"
@@ -20,6 +21,7 @@
 #include "skinning.h"
 
 #include <algorithm>
+#include <array>
 
 namespace rawframe::render_scene_gpu {
 
@@ -64,6 +66,11 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
     // The reflections' has the air and its rooms, so it counts where asked for.
     if (frame.reflections.enabled || frame.mirror.has_value()) {
         bytes += written(1, sizeof(ReflectionBlock));
+    }
+    // The land's shadow, on a frame that makes it again.
+    if (LandShadow::wanted(frame)) {
+        bytes += written(1, sizeof(std::array<float, 4>)) +
+                 written(std::min(frame.grounds.size(), LandShadow::kMostGrounds), sizeof(LandGround));
     }
     bytes += written(1, sizeof(ExposureBlock)) + written(1, sizeof(MeterBlock)) +
              written(kHistogramBins, sizeof(std::uint32_t));

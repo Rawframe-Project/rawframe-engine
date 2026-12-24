@@ -1,0 +1,25 @@
+{
+  "root_block_bytes": 0,
+  "entries": [
+    {"name": "vs", "stage": "vertex",
+     "variables": [{"location": 0, "type": "uint32", "components": 1}]},
+    {"name": "seed", "stage": "fragment",
+     "variables": [{"location": 0, "type": "uint32", "components": 1}],
+     "outputs": [{"location": 0, "type": "float32", "components": 1}]},
+    {"name": "begin", "stage": "fragment",
+     "variables": [{"location": 0, "type": "uint32", "components": 1}],
+     "outputs": [{"location": 0, "type": "float32", "components": 2}]},
+    {"name": "reach", "stage": "fragment",
+     "variables": [{"location": 0, "type": "uint32", "components": 1}],
+     "outputs": [{"location": 0, "type": "float32", "components": 2}]}
+  ],
+  "bindings": [
+    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["fragment"], "min_size": 16},
+    {"table": 0, "slot": 1, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 32},
+    {"table": 0, "slot": 2, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "unfilterable_float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 3, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "unfilterable_float", "view_dimension": "2d", "multisampled": false}
+  ],
+  "constants": []
+}

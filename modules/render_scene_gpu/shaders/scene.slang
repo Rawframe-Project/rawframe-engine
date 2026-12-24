@@ -1467,17 +1467,19 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // What the passes found of a model whose thickness reaches behind it is the
     // opaque one's beneath it, but for the reflection.
     const bool prepassed = RAWFRAME_BEHIND == 0 && opacity >= 0.999 && transmission <= 0.0;
-    const float contact = frame.contact.x > 0.5 && prepassed ? contactTexture.Load(int3(texel, 0)).r : 1.0;
+    const float2 contacts = frame.contact.x > 0.5 && prepassed ? contactTexture.Load(int3(texel, 0)).rg : float2(1.0);
+    const float contact = contacts.x;
     const float3 sun = frame.sun.rgb * sunlit(corner.placed, litSide(surface, normal, frame.toSun.xyz), pixel);
     float3 direct = sun * contact *
                         (reflected(surface, normal, toEye, frame.toSun.xyz) +
                          passed(surface, normal, toEye, frame.toSun.xyz)) +
                     punctual(range, corner.placed, normal, surface, toEye);
     // The contact shadows march from the side the eye sees, where a wall lit
-    // from behind stands between the two.
+    // from behind stands between the two: it takes what the far land and the
+    // steam leave.
     if (surface.scatters)
     {
-        direct += sun * scattered(surface, normal, toEye, frame.toSun.xyz);
+        direct += sun * contacts.y * scattered(surface, normal, toEye, frame.toSun.xyz);
     }
     // The sky above and the ground below: their light across the
     // normal's side, diffused, and along the reflection, the Fresnel of a

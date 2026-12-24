@@ -868,6 +868,10 @@ bool DeviceTextures::volume(std::uint64_t id) const noexcept {
     return kFound != state_->chosen.end() && kFound->second->source->depth > 1;
 }
 
+bool DeviceTextures::refusedEver(std::uint64_t id) const noexcept {
+    return std::ranges::contains(state_->refusedEver, id, &RefusedTexture::id);
+}
+
 std::vector<RefusedTexture> DeviceTextures::refused() {
     return std::exchange(state_->refusedNew, {});
 }

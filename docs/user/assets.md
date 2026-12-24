@@ -102,6 +102,8 @@ holes
 
 A static body of shape Mesh that names the terrain collides with the same ground that is drawn, holes included.
 
+Under a low sun its hills shade the land kilometers off, past the reach of the sun's other shadows, without a setting. A terrain on an entity that is turned or scaled is shaded so, but shades nothing.
+
 Today a cell is drawn with the one layer that covers most of it; the weights are not blended in the picture yet. A ground larger than one grid is several terrains side by side, each on an entity of its own.
 
 A grid of heights holds no sheer cut: between two samples the ground slopes. Where one is needed, as round a tunnel's mouth, leave the cells open with `holes` and set a mesh in them.

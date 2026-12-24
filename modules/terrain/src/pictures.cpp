@@ -57,7 +57,8 @@ Pictures picturesOf(const Ground& ground) {
                   .rows = kTerrain.rows,
                   .cell = static_cast<float>(kTerrain.cell),
                   .height = {.format = texture::Format::R32Float, .levels = {}},
-                  .weights = {}};
+                  .weights = {},
+                  .holes = {.format = texture::Format::R8, .levels = {}}};
     texture::Level heights{.width = kTerrain.columns, .height = kTerrain.rows, .bytes = {}};
     heights.bytes.reserve(kTerrain.heights.size() * sizeof(float));
     for (const std::int32_t kEach : kTerrain.heights) {
@@ -65,6 +66,18 @@ Pictures picturesOf(const Ground& ground) {
         heights.bytes.insert(heights.bytes.end(), kBytes.begin(), kBytes.end());
     }
     made.height.levels.push_back(std::move(heights));
+    if (!kTerrain.holes.empty()) {
+        texture::Level level{.width = kTerrain.columns, .height = kTerrain.rows, .bytes = {}};
+        level.bytes.reserve(kTerrain.heights.size());
+        for (std::uint32_t row = 0; row < kTerrain.rows; ++row) {
+            for (std::uint32_t column = 0; column < kTerrain.columns; ++column) {
+                const bool kHole =
+                    row + 1 < kTerrain.rows && column + 1 < kTerrain.columns && holeAt(kTerrain, column, row);
+                level.bytes.push_back(kHole ? std::byte{255} : std::byte{0});
+            }
+        }
+        made.holes.levels.push_back(std::move(level));
+    }
     const std::size_t kLayers = kTerrain.layers.size();
     for (std::size_t first = 0; first < kLayers; first += kLayersAPicture) {
         texture::Level level{.width = kTerrain.columns, .height = kTerrain.rows, .bytes = {}};

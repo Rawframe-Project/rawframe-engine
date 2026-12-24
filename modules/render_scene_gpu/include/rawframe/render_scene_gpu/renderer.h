@@ -155,6 +155,9 @@ struct RendererStatistics {
     std::uint64_t framesMotionBlurred = 0;
     std::uint64_t framesFocused = 0;
     std::uint64_t framesContactShadowed = 0;
+    /// Frames shaded by the far land, and how many times its map was made.
+    std::uint64_t framesLandShadowed = 0;
+    std::uint64_t landShadowsMade = 0;
     /// Decals drawn, summed over the frames.
     std::uint64_t decalsDrawn = 0;
     /// Reflection probes drawn, summed over the frames.

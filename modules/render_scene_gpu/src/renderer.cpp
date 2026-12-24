@@ -10,6 +10,7 @@
 #include "decals.h"
 #include "environment.h"
 #include "focus.h"
+#include "land.h"
 #include "local.h"
 #include "meshes.h"
 #include "metering.h"
@@ -104,7 +105,8 @@ struct SceneRenderer::State {
     std::optional<ReflectionPass> reflecting;
     /// The mirror in its view, when it has one.
     std::optional<MirrorPass> mirroring;
-    /// Its contact shadows, when a view asks.
+    /// The far land's shadow, and what reads it with the contact shadows.
+    std::optional<LandShadow> land;
     std::optional<ContactPass> contact;
     /// The shadow maps.
     std::optional<ShadowPasses> shadows;
@@ -423,6 +425,10 @@ struct SceneRenderer::State {
         for (const std::uint64_t kId : probeAtlas->lacks(scene)) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
+        // The terrains' heights and holes, until the land's shadow has its own.
+        for (const std::uint64_t kId : land->needs(scene)) {
+            static_cast<void>(textures->choose(kId, textureGiven(kId)));
+        }
         // What the frame's emitters, ribbons, post processes, decals, and
         // draws sample.
         for (const std::uint64_t kId : sampledIds) {
@@ -654,7 +660,10 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kExposing, made(frame->localExposure.enabled, Effect::LocalExposure));
         RAWFRAME_TRY_ASSIGN(const bool kSmoothing, made(frame->fxaa, Effect::Fxaa));
         RAWFRAME_TRY_ASSIGN(const bool kOverlaying, made(!frame->overlay.empty() || frame->ground, Effect::Overlay));
-        RAWFRAME_TRY_ASSIGN(const bool kContacting, made(ContactPass::asked(*frame), Effect::ContactShadows));
+        RAWFRAME_TRY_ASSIGN(const bool kLanded, made(LandShadow::wanted(*frame), Effect::Land));
+        RAWFRAME_TRY(land->declare(*frame, kLanded, *textures, writes));
+        RAWFRAME_TRY_ASSIGN(const bool kContacting,
+                            made(ContactPass::asked(*frame) || LandShadow::wanted(*frame), Effect::ContactShadows));
         RAWFRAME_TRY_ASSIGN(const bool kDecaling, made(!frame->decals.empty(), Effect::Decals));
         RAWFRAME_TRY(decalAtlas->declare(*frame, kDecaling, *textures, writes));
         now.block.decals = {decalAtlas->drawn() > 0 ? 1.0F : 0.0F, 0, 0, 0};
@@ -702,7 +711,7 @@ struct SceneRenderer::State {
                                 open.height,
                                 writes));
         now.block.reflections = {reflecting->enabled() ? 1.0F : 0.0F, 0, 0, 0};
-        RAWFRAME_TRY(contact->declare(*frame, kContacting, now.block, open.width, open.height, writes));
+        RAWFRAME_TRY(contact->declare(*frame, kContacting, *land, now.block, open.width, open.height, writes));
         const std::uint32_t kSamples = kSampling ? frame->samples : 1;
         const bool kTelling = kSurfaces && contact->enabled() && ContactPass::tells(*frame);
         now.block.contact = {
@@ -807,6 +816,7 @@ struct SceneRenderer::State {
         // New probes' pictures into the atlas, and the sky's two into one.
         RAWFRAME_TRY(probeAtlas->addPasses());
         RAWFRAME_TRY(skyMix->addPasses());
+        RAWFRAME_TRY(land->addPasses());
         // The rooms' places, lit by both.
         RAWFRAME_TRY(places->addPass(now.environment,
                                      probeAtlas->atlas().index1 != 0 ? probeAtlas->atlas()
@@ -850,9 +860,8 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(mirroring->addPasses(*held, meshReads));
         RAWFRAME_TRY(models->addPrepass(reads));
         RAWFRAME_TRY(occlusion->addPasses(models->solidDepth(), models->surfaces()));
-        RAWFRAME_TRY(contact->addPasses(models->solidDepth(),
-                                        models->surfaced() ? models->surfaces() : resourceOf(textures->resource(0)),
-                                        models->surfaced()));
+        RAWFRAME_TRY(contact->addPasses(
+            models->solidDepth(), models->surfaces(), models->surfaced(), *land, resourceOf(textures->resource(0))));
         RAWFRAME_TRY(models->addWaterPrepass(reads));
         RAWFRAME_TRY(reflecting->addPasses(
             models->depth(), models->solidDepth(), models->surfaces(), models->bent(), metering->exposure()));
@@ -1005,6 +1014,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(occlusion->write(now.upload));
         RAWFRAME_TRY(mirroring->write(now.upload));
         RAWFRAME_TRY(reflecting->write(now.upload));
+        RAWFRAME_TRY(land->write(now.upload));
         RAWFRAME_TRY(contact->write(now.upload));
         RAWFRAME_TRY(decalAtlas->write(now.upload));
         RAWFRAME_TRY(probeAtlas->write(now.upload));
@@ -1025,6 +1035,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(probeAtlas->record(*pipelines));
         RAWFRAME_TRY(skyMix->record(*pipelines));
         RAWFRAME_TRY(places->record(*pipelines, probeAtlas->blockBytes()));
+        RAWFRAME_TRY(land->record(*pipelines));
         RAWFRAME_TRY(skinning->record(*pipelines, *held));
         RAWFRAME_TRY(clumps->record());
         RAWFRAME_TRY(stood->record());
@@ -1152,7 +1163,8 @@ struct SceneRenderer::State {
             statistics.framesMirrored += mirroring->seen() != nullptr ? 1 : 0;
             statistics.framesMotionBlurred += motionBlur->enabled() ? 1 : 0;
             statistics.framesFocused += focus->enabled() ? 1 : 0;
-            statistics.framesContactShadowed += contact->enabled() ? 1 : 0;
+            statistics.framesContactShadowed += contact->close() ? 1 : 0;
+            statistics.framesLandShadowed += land->enabled() && contact->enabled() ? 1 : 0;
             statistics.decalsDrawn += decalAtlas->drawn();
             statistics.framesMultisampled += models->samples() > 1 ? 1 : 0;
             statistics.probesDrawn += probeAtlas->drawn();
@@ -1182,6 +1194,8 @@ struct SceneRenderer::State {
         probeAtlas->ended(submitted);
         places->ended(submitted);
         skyMix->ended(submitted);
+        land->ended(submitted);
+        statistics.landShadowsMade = land->times();
         if (submitted && metering->metered()) {
             ++statistics.framesMetered;
         }
@@ -1262,6 +1276,9 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     state->reflecting.emplace(device.native());
     state->reflecting->timeBy(state->timer);
     state->contact.emplace(device.native());
+    state->contact->timeBy(state->timer);
+    state->land.emplace(device.native());
+    state->land->timeBy(state->timer);
     state->sampleCounts = 0xFF;
     for (const mrhiFormat kFormat : {kSceneFormat, kMotionFormat, kDepthFormat, kSurfaceFormat, kBentFormat}) {
         state->sampleCounts &= device.sampleCounts(static_cast<std::uint32_t>(kFormat));

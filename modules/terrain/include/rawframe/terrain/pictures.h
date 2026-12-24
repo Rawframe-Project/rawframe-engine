@@ -33,6 +33,10 @@ struct Pictures {
     /// with no ground on any side of it has no weight of any layer, so
     /// nothing grows over a hole.
     std::vector<texture::Texture> weights;
+    /// One level of a byte a texel, full where the cell from sample (column,
+    /// row) to the next of both is a hole; of no levels for a ground without
+    /// one.
+    texture::Texture holes;
 };
 
 [[nodiscard]] Pictures picturesOf(const Ground& ground);

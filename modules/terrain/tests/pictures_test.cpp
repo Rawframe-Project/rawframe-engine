@@ -63,6 +63,14 @@ RAWFRAME_TEST(AGroundsPicturesHoldItsSamples) {
     const Pictures kOpen = picturesOf(ground);
     RAWFRAME_EXPECT(kAt(kOpen.weights[0], 0, 0, 0) == 0 && kAt(kOpen.weights[0], 0, 1, 0) == 0 &&
                     kAt(kOpen.weights[0], 0, 2, 0) == 255);
+    // And which cells they are, a texel each, the last column and row none.
+    RAWFRAME_EXPECT(kWhole.holes.levels.empty() && texture::validate(kOpen.holes).has_value());
+    std::vector<int> holes;
+    for (const std::byte kByte : kOpen.holes.levels.front().bytes) {
+        holes.push_back(std::to_integer<int>(kByte));
+    }
+    const std::vector<int> kOpened = {255, 255, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0};
+    RAWFRAME_EXPECT(holes == kOpened);
     // No layers, no weights.
     ground.terrain.layers.clear();
     ground.terrain.weights.clear();

@@ -27,8 +27,9 @@ constexpr std::array<std::string_view, kEffects> kNames{"surfaces",
                                                         "skies",
                                                         "places",
                                                         "multisampled_mirror",
-                                                        "local_exposure"};
-static_assert(static_cast<std::size_t>(Effect::LocalExposure) + 1 == kEffects);
+                                                        "local_exposure",
+                                                        "land"};
+static_assert(static_cast<std::size_t>(Effect::Land) + 1 == kEffects);
 
 constexpr std::uint32_t kMultisampled = 1U << static_cast<std::uint32_t>(Effect::Multisampled);
 
