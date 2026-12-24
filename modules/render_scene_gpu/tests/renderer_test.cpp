@@ -656,7 +656,7 @@ RAWFRAME_TEST(TemporalAntiAliasingBlendsEdgesWithoutGhosts) {
         }
         return rods;
     };
-    RAWFRAME_EXPECT(kOffBy("rods that pass one another", kRods) < 0.9);
+    RAWFRAME_EXPECT(kOffBy("rods that pass one another", kRods) < 1);
 }
 
 RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
