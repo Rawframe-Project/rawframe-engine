@@ -374,10 +374,21 @@ RAWFRAME_TEST(AnInstanceSwitchingItsBaseCooksItsOwnProgram) {
     }
     ShaderTools keeping = *kTools;
     keeping.programs = kProject.cache / "programs";
-    const std::array<Importer, 2> kTooled = {audioImporter(), materialImporter(keeping)};
-    const auto kReport = cookSources(
-        CookRequest{.sources = kProject.sources, .output = kProject.output, .importers = kTooled, .atOnce = 4});
-    RAWFRAME_EXPECT(kReport.has_value() && kReport->failures.empty());
+    // Each program built once is kept as such, and once more by a cook that
+    // asks for two, which keeps what it has compared.
+    const auto kKeptAs = [&](bool once) {
+        return std::ranges::count_if(fs::directory_iterator{keeping.programs}, [once](const fs::directory_entry& each) {
+            return (each.path().extension() == ".once") == once;
+        });
+    };
+    for (const bool kOnce : {true, false}) {
+        keeping.once = kOnce;
+        const std::array<Importer, 2> kTooled = {audioImporter(), materialImporter(keeping)};
+        const auto kReport = cookSources(CookRequest{
+            .sources = kProject.sources, .output = kProject.output, .importers = kTooled, .atOnce = 4, .once = kOnce});
+        RAWFRAME_EXPECT(kReport.has_value() && kReport->failures.empty());
+        RAWFRAME_EXPECT(kKeptAs(true) == 2 && kKeptAs(false) == (kOnce ? 0 : 2));
+    }
     // Another build of the cook tool takes the programs kept, and starts no
     // compiler.
     const std::string kFirst = readText(kProject.output / "content.manifest");

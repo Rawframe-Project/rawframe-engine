@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <fstream>
 #include <iterator>
 #include <mutex>
@@ -134,6 +135,10 @@ std::optional<std::vector<Reads::Read>> readAgain(const std::filesystem::path& s
     return again.reads();
 }
 
+/// How often an artifact was cooked, as a cache record and a receipt say it.
+constexpr std::string_view kOnce = "single_cook";
+constexpr std::string_view kTwice = "double_cook";
+
 /// One source, read and ready to cook.
 struct Planned {
     std::string source;
@@ -242,6 +247,8 @@ Value valueOf(std::span<const std::pair<std::string, std::int64_t>> report) {
 struct Cached {
     Artifact artifact;
     std::vector<Reads::Read> reads;
+    /// Made by a cook that was asked for one, and never compared.
+    bool once = false;
 };
 
 std::optional<Cached>
@@ -290,13 +297,17 @@ fromCache(const std::filesystem::path& sources, const std::filesystem::path& cac
         return std::nullopt;
     }
     markUsed(cache / "keys" / key);
-    return Cached{.artifact = std::move(artifact), .reads = std::move(*reads)};
+    const Value* determinism = parsed->find("determinism");
+    return Cached{.artifact = std::move(artifact),
+                  .reads = std::move(*reads),
+                  .once = determinism != nullptr && determinism->text() != nullptr && *determinism->text() == kOnce};
 }
 
 void toCache(const std::filesystem::path& cache,
              const std::string& key,
              const Artifact& artifact,
-             std::span<const Reads::Read> reads) {
+             std::span<const Reads::Read> reads,
+             bool once) {
     // A cache is only ever a saving: failing to fill it fails nothing.
     const auto kKept = [&cache](Value& record,
                                 content::ResourceTypeId type,
@@ -320,6 +331,7 @@ void toCache(const std::filesystem::path& cache,
     record.add("subassets", std::move(subassets));
     record.add("report", valueOf(artifact.report));
     record.add("reads", valueOf(reads));
+    record.add("determinism", Value::string(std::string{once ? kOnce : kTwice}));
     if (kept) {
         static_cast<void>(writeText(cache / "keys" / key, document::write(record)));
     }
@@ -393,6 +405,8 @@ result::Result<std::vector<std::string>> sidecarsUnder(const std::filesystem::pa
 struct Done {
     std::string key;
     bool reused = false;
+    /// Its artifact was never compared with another cook's.
+    bool once = false;
     std::optional<Artifact> artifact;
     std::vector<Reads::Read> reads;
     std::vector<result::Error> failures;
@@ -401,12 +415,17 @@ struct Done {
 
 /// Cooks one source, or takes it from the cache. It touches nothing another
 /// source's cook does but the cache, whose files are each renamed into place
-/// whole.
-Done cookOne(const CookRequest& request, const std::filesystem::path& sources, const Planned& planned) {
+/// whole. `checked` holds the importers a cook asked for one has had a source
+/// of cooked twice: each has its first.
+Done cookOne(const CookRequest& request,
+             const std::filesystem::path& sources,
+             const Planned& planned,
+             std::span<std::atomic<bool>> checked) {
     Done done{.key = hexOf(keyOf(request, planned))};
-    if (std::optional<Cached> cached = request.cache ? fromCache(sources, *request.cache, done.key) : std::nullopt;
-        cached.has_value()) {
+    std::optional<Cached> cached = request.cache ? fromCache(sources, *request.cache, done.key) : std::nullopt;
+    if (cached.has_value() && (request.once || !cached->once)) {
         done.reused = true;
+        done.once = cached->once;
         done.artifact = std::move(cached->artifact);
         done.reads = std::move(cached->reads);
         return done;
@@ -420,9 +439,21 @@ Done cookOne(const CookRequest& request, const std::filesystem::path& sources, c
         done.said = reads.said();
         return done;
     }
-    const auto kSecond = planned.importer->cook(planned.bytes, planned.settings, reads);
-    if (!kSecond.has_value() || *kSecond != *first) {
-        done.failures.push_back(failure(CookError::Nondeterministic, "two cooks of one source differ", planned.source));
+    // What an earlier cook made of the same is the other of the two.
+    const auto kImporter = static_cast<std::size_t>(planned.importer - request.importers.data());
+    bool same = true;
+    if (cached.has_value()) {
+        same = cached->artifact == *first;
+    } else if (!request.once || !checked[kImporter].exchange(true)) {
+        const auto kSecond = planned.importer->cook(planned.bytes, planned.settings, reads);
+        same = kSecond.has_value() && *kSecond == *first;
+    }
+    if (!same) {
+        done.failures.push_back(
+            failure(CookError::Nondeterministic,
+                    cached.has_value() ? "a cook of the source differs from the one the cache has, which was made once"
+                                       : "two cooks of one source differ",
+                    planned.source));
         return done;
     }
     // Each subasset once, in key order, under a resource its sidecar
@@ -442,8 +473,10 @@ Done cookOne(const CookRequest& request, const std::filesystem::path& sources, c
     }
     done.artifact = std::move(*first);
     done.reads = reads.reads();
+    // Also the one compared: what it ran was built once (`ShaderTools::once`).
+    done.once = request.once;
     if (request.cache) {
-        toCache(*request.cache, done.key, *done.artifact, done.reads);
+        toCache(*request.cache, done.key, *done.artifact, done.reads, done.once);
     }
     return done;
 }
@@ -464,13 +497,14 @@ result::Status cookEach(const CookRequest& request,
         begun += stopped ? 0 : 1;
         return !stopped;
     };
+    std::vector<std::atomic<bool>> checked(request.importers.size());
     const std::size_t kWorkers = std::min({request.atOnce, which.size(), std::size_t{execution::kMaximumCpuWorkers}});
     if (kWorkers < 2) {
         for (const std::size_t kIndex : which) {
             if (!kGoesOn(kIndex)) {
                 break;
             }
-            Done done = cookOne(request, sources, plan[kIndex]);
+            Done done = cookOne(request, sources, plan[kIndex], checked);
             takeIn(kIndex, done);
         }
         return {};
@@ -492,7 +526,7 @@ result::Status cookEach(const CookRequest& request,
         lock.lock();
     };
     const auto kCook = [&](std::size_t index) {
-        Done made = cookOne(request, sources, plan[index]);
+        Done made = cookOne(request, sources, plan[index], checked);
         const std::lock_guard kLock{mutex};
         done.emplace_back(index, std::move(made));
         --running;
@@ -520,7 +554,7 @@ result::Status cookEach(const CookRequest& request,
             break;
         }
         if (plan[kIndex].importer->onCallingThread) {
-            Done made = cookOne(request, sources, plan[kIndex]);
+            Done made = cookOne(request, sources, plan[kIndex], checked);
             takeIn(kIndex, made);
             lock.lock();
             continue;
@@ -764,6 +798,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     };
     std::vector<Came> cameTo(plan.size());
     bool refused = !report.failures.empty();
+    bool once = false;
     const auto kTakeIn = [&](std::size_t index, Done& done) {
         const Planned& planned = plan[index];
         Came& came = cameTo[index];
@@ -831,6 +866,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
             return;
         }
         (kReused ? report.reused : report.cooked) += 1;
+        once = once || done.once;
         Value input = Value::object();
         input.add("resourceId", Value::string(hexOf(planned.id.value)));
         input.add("source", Value::string(planned.source));
@@ -907,7 +943,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     receipt.add("formatVersion", Value::integer(1));
     receipt.add("toolchain", Value::string("sha256:" + hexOf(request.toolchain)));
     receipt.add("target", Value::string(request.target));
-    receipt.add("determinism", Value::string("double_cook"));
+    receipt.add("determinism", Value::string(std::string{once ? kOnce : kTwice}));
     receipt.add("manifest", Value::string(content::ContentDigest::of(kManifestBytes).text()));
     receipt.add("variants", Value::integer(report.variants));
     receipt.add("variantsHeadroom", Value::integer(request.maximumVariants - report.variants));

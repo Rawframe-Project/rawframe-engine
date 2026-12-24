@@ -1215,6 +1215,50 @@ RAWFRAME_TEST(ANondeterministicImporterIsCaught) {
         CookRequest{.sources = kProject.sources, .output = kProject.output, .importers = kWobbly, .toolchain = {}});
     RAWFRAME_EXPECT(kReport.has_value() && failedWith(*kReport, CookError::Nondeterministic) &&
                     !fs::exists(kProject.output / "cook.receipt"));
+    // Asked for one, it still cooks the first source of an importer twice.
+    const auto kOnce = cookSources(CookRequest{
+        .sources = kProject.sources, .output = kProject.output, .importers = kWobbly, .toolchain = {}, .once = true});
+    RAWFRAME_EXPECT(kOnce.has_value() && kOnce->failures.size() == 1 && kOnce->cooked == 1);
+}
+
+RAWFRAME_TEST(ACookAskedForOneIsComparedByTheNextThatAsksForTwo) {
+    const Project kProject;
+    static std::atomic<int> calls{0};
+    static std::atomic<std::uint8_t> writes{1};
+    static const std::array<Importer, 1> kCounted = {
+        Importer{.identity = "rawframe.audio",
+                 .normalize = [](const document::Value*) -> result::Result<std::string> {
+                     return std::string{"x"};
+                 },
+                 .cook = [](std::span<const std::byte>, std::string_view, Reads&) -> result::Result<Artifact> {
+                     ++calls;
+                     return Artifact{.type = kSoundClipType,
+                                     .representation = *content::RepresentationId::parse("rawframe.audio.wave"),
+                                     .bytes = {static_cast<std::byte>(writes.load())}};
+                 }}};
+    const auto kCook = [&](bool once) {
+        calls = 0;
+        auto report = cookSources(CookRequest{.sources = kProject.sources,
+                                              .output = kProject.output,
+                                              .cache = kProject.cache,
+                                              .importers = kCounted,
+                                              .toolchain = {},
+                                              .once = once});
+        return report.has_value() ? std::move(*report) : CookReport{};
+    };
+    const auto kSays = [&](std::string_view determinism) {
+        return readText(kProject.output / "cook.receipt").find(determinism) != std::string::npos;
+    };
+    // Two sources, the importer's first twice; then all from the cache.
+    RAWFRAME_EXPECT(kCook(true).cooked == 2 && calls == 3 && kSays("single_cook"));
+    RAWFRAME_EXPECT(kCook(true).reused == 2 && calls == 0 && kSays("single_cook"));
+    // One that writes otherwise than the cache has is caught.
+    writes = 2;
+    RAWFRAME_EXPECT(failedWith(kCook(false), CookError::Nondeterministic));
+    writes = 1;
+    // Each once more, and compared: from then on it serves both.
+    RAWFRAME_EXPECT(kCook(false).cooked == 2 && calls == 2 && kSays("double_cook"));
+    RAWFRAME_EXPECT(kCook(true).reused == 2 && calls == 0 && kSays("double_cook"));
 }
 
 RAWFRAME_TEST(ACookedSoundIsReadByIdentityAndPlays) {

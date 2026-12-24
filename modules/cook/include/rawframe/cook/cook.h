@@ -234,6 +234,12 @@ struct CookRequest {
     /// Told each failure as soon as it is known, on the calling thread, with
     /// what a compiler said of the source.
     std::function<void(const result::Error& failure, std::string_view said)> refused;
+    /// Cook each source once and not twice, but the first of each importer:
+    /// for daily work. The receipt then says `single_cook`, which no Build is
+    /// packed from, unless every artifact was cooked twice before. What was
+    /// cooked once is in the cache as such: a cook that asks for two cooks it
+    /// once more and compares.
+    bool once = false;
     /// Cook the slow sources (`Importer::slow`) also when another was refused,
     /// though nothing is published: to have them in the cache for the next.
     bool goesOn = false;
@@ -257,7 +263,8 @@ struct CookReport {
 };
 
 /// Scans `sources` for sidecars (`<source file>.rfmeta`) in path order,
-/// cooks each source with its importer (twice, compared), the slow ones last
+/// cooks each source with its importer (twice, compared, unless asked for
+/// once), the slow ones last
 /// and only if no other was refused, or takes its
 /// artifact from the cache after verifying it and every read that made it,
 /// writes each artifact and subasset to `objects/<digest>` under the output

@@ -5,7 +5,7 @@
 // Import tooling, run by an author or by CI; never part of a client or a
 // server.
 //
-//   rawframe-cook [--target <profile>] [--jobs <count>] [--all] <sources> <output> [<cache>]
+//   rawframe-cook [--target <profile>] [--jobs <count>] [--all] [--once] <sources> <output> [<cache>]
 //   rawframe-cook --map <sources> [<source>]
 //
 // It cooks as many sources at once as the machine has processors, at most
@@ -16,6 +16,11 @@
 // it would publish nothing; `--all` cooks them nevertheless, so the next cook
 // finds them in the cache. What is refused is told at once, on the error
 // output.
+//
+// Each source is cooked twice and the two compared, which finds an importer
+// that does not write the same each time. `--once` cooks it once, for daily
+// work: no Build is packed from that, and a cook without `--once` cooks once
+// more what the cache has of one, and compares.
 //
 // The target profile is `any` unless named: `desktop`, `web`, `android`,
 // `ios` or `android-etc2`, which chooses a texture's block compression
@@ -318,10 +323,17 @@ int main(int argc, char** argv) {
     std::string target = "any";
     std::size_t jobs = std::min(rawframe::execution::effectiveParallelism(), kMostJobsUnasked);
     bool all = false;
+    bool once = false;
     while (argc >= 3) {
         const std::string_view kNamed{argv[1]};
         if (kNamed == "--all") {
             all = true;
+            argv += 1;
+            argc -= 1;
+            continue;
+        }
+        if (kNamed == "--once") {
+            once = true;
             argv += 1;
             argc -= 1;
             continue;
@@ -343,7 +355,8 @@ int main(int argc, char** argv) {
     }
     const bool kMap = (argc == 3 || argc == 4) && std::string_view{argv[1]} == "--map" && target == "any";
     if (!kMap && argc != 3 && argc != 4) {
-        std::fputs("usage: rawframe-cook [--target <profile>] [--jobs <count>] [--all] <sources> <output> [<cache>]\n"
+        std::fputs("usage: rawframe-cook [--target <profile>] [--jobs <count>] [--all] [--once] <sources> <output> "
+                   "[<cache>]\n"
                    "       rawframe-cook --map <sources> [<source>]\n",
                    stderr);
         return 2;
@@ -354,8 +367,11 @@ int main(int argc, char** argv) {
         std::fputs("rawframe-cook: cannot read its own executable\n", stderr);
         return 1;
     }
-    const std::vector<rawframe::cook::Importer> kImporters = rawframe::cook::engineImporters(
-        shaderTools(!kMap && argc == 4 ? std::optional<std::filesystem::path>{argv[3]} : std::nullopt));
+    auto tools = shaderTools(!kMap && argc == 4 ? std::optional<std::filesystem::path>{argv[3]} : std::nullopt);
+    if (tools.has_value()) {
+        tools->once = once;
+    }
+    const std::vector<rawframe::cook::Importer> kImporters = rawframe::cook::engineImporters(std::move(tools));
     if (kMap) {
         // One source alone where named, its path under the sources.
         const auto kReport = rawframe::cook::mapSubassets(
@@ -382,6 +398,7 @@ int main(int argc, char** argv) {
                                         .toolchain = *kToolchain,
                                         .target = target,
                                         .atOnce = jobs,
+                                        .once = once,
                                         .goesOn = all};
     if (argc == 4) {
         request.cache = argv[3];
