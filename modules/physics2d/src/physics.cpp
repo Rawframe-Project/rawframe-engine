@@ -194,6 +194,8 @@ struct Physics2D::State {
     m2World* physics = nullptr;
     Physics2DStatistics statistics;
     std::map<world::EntityHandle, Mapped> mapped;
+    /// Counts the bodies made, made anew and taken away.
+    std::uint64_t reachVersion = 0;
     std::optional<world::Query<world::Read<Body2D>, world::Change<Pose2D>, world::Change<Velocity2D>>> bodies;
     std::optional<schema::ComponentRuntimeId> impulse;
     std::optional<schema::ComponentRuntimeId> target;
@@ -234,6 +236,7 @@ struct Physics2D::State {
         into.made = body;
         into.pose = *row.pose;
         into.velocity = *row.velocity;
+        ++reachVersion;
         into.body = {};
         into.shape = {};
         into.trigger = {};
@@ -789,6 +792,7 @@ struct Physics2D::State {
             }
             remove(entry->second);
             entry = mapped.erase(entry);
+            ++reachVersion;
         }
         for (const Row& row : rows) {
             const auto [kEntry, kNew] = mapped.try_emplace(row.entity);
@@ -1079,6 +1083,10 @@ RayHit2D Physics2D::castCircle(
                                                 *kFilter,
                                                 &hit);
     return state_->hitOf(kHit, hit);
+}
+
+std::uint64_t Physics2D::reachVersion() const noexcept {
+    return state_->reachVersion;
 }
 
 double Physics2D::reach(world::EntityHandle entity) const noexcept {

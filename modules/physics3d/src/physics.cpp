@@ -67,6 +67,8 @@ struct Physics3D::State {
     /// The bodies refused and not yet told of, and why.
     std::vector<std::pair<world::EntityHandle, std::string_view>> untold;
     std::map<world::EntityHandle, Mapped> mapped;
+    /// Counts the bodies made, made anew and taken away.
+    std::uint64_t reachVersion = 0;
     std::optional<world::Query<world::Read<Body3D>, world::Change<Pose3D>, world::Change<Velocity3D>>> bodies;
     std::optional<schema::ComponentRuntimeId> impulse;
     std::optional<schema::ComponentRuntimeId> target;
@@ -103,6 +105,7 @@ struct Physics3D::State {
         into.made = body;
         into.pose = *row.pose;
         into.velocity = *row.velocity;
+        ++reachVersion;
         into.body = {};
         into.shape = {};
         into.trigger = {};
@@ -608,6 +611,7 @@ struct Physics3D::State {
             }
             remove(entry->first, entry->second);
             entry = mapped.erase(entry);
+            ++reachVersion;
         }
         for (const Row& row : rows) {
             const auto [kEntry, kNew] = mapped.try_emplace(row.entity);
@@ -1032,6 +1036,10 @@ void Physics3D::overlapSphere(
 
 std::uint64_t Physics3D::staticRevision() const noexcept {
     return state_->staticRevision;
+}
+
+std::uint64_t Physics3D::reachVersion() const noexcept {
+    return state_->reachVersion;
 }
 
 double Physics3D::reach(world::EntityHandle entity) const noexcept {
