@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <vector>
@@ -472,6 +474,7 @@ struct Host::State {
             (composition->connections() == 0 || clock.now() - drainStart >= settings.drain)) {
             return false;
         }
+        const auto kTurnBegan = std::chrono::steady_clock::now();
         const composition::HostFrame kFrame{.iteration = iteration,
                                             .now = clock.now(),
                                             .suspended = request.suspended != nullptr &&
@@ -494,6 +497,17 @@ struct Host::State {
         while (io->runOne() || cpu->runOne()) {
         }
 #endif
+        if (const char* into = std::getenv("RF_TURNS"); into != nullptr) {
+            static std::FILE* const kInto = std::fopen(into, "w");
+            const auto kNow = std::chrono::steady_clock::now();
+            static const auto kFirst = kTurnBegan;
+            std::fprintf(kInto,
+                         "%d %.2f %.2f\n",
+                         static_cast<int>(iteration),
+                         std::chrono::duration<double, std::milli>(kTurnBegan - kFirst).count(),
+                         std::chrono::duration<double, std::milli>(kNow - kTurnBegan).count());
+            std::fflush(kInto);
+        }
         ++iteration;
         status.iteration = iteration;
         watchHealth();
