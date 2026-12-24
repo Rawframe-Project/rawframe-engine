@@ -35,6 +35,8 @@ struct Drawing {
     mrhiResourceId instances{};
     const Placed* placed = nullptr;
     std::array<mrhiBinding, kTableSlots> table{};
+    /// What a pane mirrors, for the translucent models; none for none.
+    mrhiResourceId pane{};
 };
 
 /// A frame's models' passes: the prepass's depth, and each
@@ -77,8 +79,9 @@ public:
     /// The lit pass, reading `reads`; where one sees through a model, split:
     /// the opaque models and the sky, a copy of their light, the models that
     /// reach behind them, reading it, another copy where one transmits, and
-    /// the translucent models, reading that.
-    result::Status addLitPass(const std::vector<mrhiAccess>& reads);
+    /// the translucent models, reading that. Its picture holds nothing at first
+    /// where it is `open`, no light and no cover.
+    result::Status addLitPass(const std::vector<mrhiAccess>& reads, bool open = false);
 
     /// The prepass recorded, the masked runs cut, and the depth
     /// resolved unless nothing reads it.

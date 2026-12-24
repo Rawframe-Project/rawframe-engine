@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -117,6 +118,10 @@ constexpr float kNearest = 0.01F;
 /// The mirror of the frame before is kept until another fills this many
 /// times as much, so two alike do not take turns.
 constexpr float kKept = 1.25F;
+
+/// How long a mirror takes to come or go where its surface is in view, in
+/// seconds.
+constexpr float kEased = 0.25F;
 
 /// A surface that fills less of the picture shows nothing worth drawing the
 /// scene once more for.
@@ -271,7 +276,9 @@ void Scene::State::reflect(const SceneCamera& camera) {
     frame.mirror.reset();
     frame.mirrorsLeftOut = 0;
     frame.mirrorsBent = 0;
+    const std::vector<world::EntityHandle> kResting = std::exchange(mirrorsResting, {});
     if (mirrors.empty()) {
+        mirrorBefore.reset();
         return;
     }
     const std::array<Vector, 3> kAxes = axesOf(camera);
@@ -283,8 +290,11 @@ void Scene::State::reflect(const SceneCamera& camera) {
         Mirror mirror;
         float share = 0;
         std::array<float, 4> bounds{};
+        bool pane = false;
     };
     std::optional<Chosen> chosen;
+    // The one before, if it is in view still.
+    std::optional<Chosen> last;
     // Once over the models, however many mirrors there are among them.
     for (const ModelInstance& kModel : extracted) {
         const auto kMirror = std::ranges::lower_bound(mirrors, kModel.entity, {}, &MirrorInstance::entity);
@@ -296,35 +306,65 @@ void Scene::State::reflect(const SceneCamera& camera) {
             continue;
         }
         const auto kMesh = meshes.find(kModel.model.mesh);
-        if (kMesh == meshes.end() || !(kMirror->mirror.resolution > 0) || !wellFormed(kModel) ||
-            seenThrough(kModel, kMesh->second)) {
+        if (kMesh == meshes.end() || !wellFormed(kModel)) {
             continue;
         }
+        const bool kAsks = kMirror->mirror.resolution > 0;
+        const bool kHeld = mirrorBefore.has_value() && mirrorBefore->entity == kModel.entity;
         const std::optional<FlatSide> kSide = sideOf(kModel, kMesh->second);
         if (!kSide.has_value()) {
-            ++frame.mirrorsBent;
+            frame.mirrorsBent += kAsks ? 1 : 0;
             continue;
         }
         const OnPicture kOn = onPicture(*kSide, camera.eye, kAxes, kView);
         if (kOn.share < kLeast) {
             continue;
         }
-        const float kCounts = kOn.share * (mirrorBefore == kModel.entity ? kKept : 1.0F);
-        const bool kBetter = !chosen.has_value() || kCounts > chosen->share ||
-                             (kCounts == chosen->share && kModel.entity < chosen->entity);
+        const Chosen kThis{.entity = kModel.entity,
+                           .side = *kSide,
+                           .mirror = kAsks ? kMirror->mirror : (kHeld ? mirrorBefore->mirror : Mirror{}),
+                           .share = kOn.share * (kHeld ? kKept : 1.0F),
+                           .bounds = kOn.bounds,
+                           .pane = seenThrough(kModel, kMesh->second)};
+        if (kHeld) {
+            last = kThis;
+        }
+        mirrorsResting.push_back(kModel.entity);
+        if (!kAsks) {
+            continue;
+        }
+        const auto kBefore = [](const Chosen& left, const Chosen& right) {
+            return std::tuple{left.mirror.priority, left.share, right.entity} >
+                   std::tuple{right.mirror.priority, right.share, left.entity};
+        };
         frame.mirrorsLeftOut += chosen.has_value() ? 1 : 0;
-        if (kBetter) {
-            chosen = Chosen{.entity = kModel.entity,
-                            .side = *kSide,
-                            .mirror = kMirror->mirror,
-                            .share = kCounts,
-                            .bounds = kOn.bounds};
+        if (!chosen.has_value() || kBefore(kThis, *chosen)) {
+            chosen = kThis;
         }
     }
-    mirrorBefore = chosen.has_value() ? std::optional{chosen->entity} : std::nullopt;
+    // One goes before the next comes. What was in view without one, or with
+    // another, shows it by and by; what comes into view, or is there after a
+    // cut, has it at once.
+    const float kStep = camera.elapsed > 0 ? camera.elapsed / kEased : 1.0F;
+    const bool kStays = last.has_value() && chosen.has_value() && last->entity == chosen->entity;
+    float shows = 1;
+    if (kStays) {
+        shows = std::min(mirrorBefore->share + kStep, 1.0F);
+    } else if (last.has_value() && mirrorBefore->share > kStep) {
+        shows = mirrorBefore->share - kStep;
+        chosen = last;
+    } else if (chosen.has_value() &&
+               (last.has_value() || std::ranges::find(kResting, chosen->entity) != kResting.end())) {
+        shows = std::min(kStep, 1.0F);
+    }
+    std::erase_if(mirrorsResting, [&chosen](world::EntityHandle each) {
+        return chosen.has_value() && each == chosen->entity;
+    });
     if (!chosen.has_value()) {
+        mirrorBefore.reset();
         return;
     }
+    mirrorBefore = MirrorHeld{.entity = chosen->entity, .mirror = chosen->mirror, .share = shows};
     // A scene of its own that borrows this one's meshes and what it
     // extracted, so queueing it moves nothing of the view's history.
     if (reflecting == nullptr) {
@@ -374,6 +414,7 @@ void Scene::State::reflect(const SceneCamera& camera) {
                           .offset = inFront(chosen->side, shownFrom.eye),
                           .surface = chosen->entity,
                           .window = kWindow,
+                          .pane = chosen->pane,
                           .reach = chosen->mirror.reach,
                           .smallest = kAsked > 0   ? kAsked
                                       : kAsked < 0 ? 0.0F
@@ -382,6 +423,19 @@ void Scene::State::reflect(const SceneCamera& camera) {
     kLend();
     static_cast<void>(shown.queue(shownFrom));
     kLend();
+    // A lamp's squares are the same from anywhere: its shadows are those it has
+    // in the view.
+    for (std::size_t at = 0; at < shown.shadowed.size(); ++at) {
+        const ShadowAsker& kLamp = shown.shadowed[at];
+        const auto kSeen = std::ranges::find_if(shadowed, [&kLamp](const ShadowAsker& asker) {
+            return asker.entity == kLamp.entity && asker.spot == kLamp.spot;
+        });
+        if (kSeen != shadowed.end()) {
+            const SceneLight& kLight = frame.lights3d[static_cast<std::size_t>(kSeen - shadowed.begin())];
+            shown.frame.lights3d[at].shadowSlot = kLight.shadowSlot;
+            shown.frame.lights3d[at].shadowSlots = kLight.shadowSlots;
+        }
+    }
     // The sky as it is seen, whatever share of it lights the World, but for
     // the sun's disc and glow, whose reflection is the surface's own
     // highlight.
@@ -392,6 +446,9 @@ void Scene::State::reflect(const SceneCamera& camera) {
                                .resolution = std::min(chosen->mirror.resolution, 1.0F),
                                .window = kWindow,
                                .waves = chosen->mirror.waves > 0 ? std::min(chosen->mirror.waves, kHighest) : 0.0F,
+                               .pane = chosen->pane,
+                               .reach = std::max(chosen->mirror.reach, 0.0F),
+                               .share = shows,
                                .frame = &shown.frame};
 }
 

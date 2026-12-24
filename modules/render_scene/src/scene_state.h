@@ -201,9 +201,11 @@ struct Scene::State {
         float offset = 0;
         world::EntityHandle surface;
         /// The part of the picture that is seen (`SceneMirror::window`), and
-        /// what its mirror leaves out: beyond so far, smaller than so much
-        /// of half the picture's height, on this layer; nought for none.
+        /// what its mirror leaves out: beyond so far, from the surface where
+        /// that is a pane and else from the eye behind it; smaller than so much
+        /// of half the picture's height; on this layer; nought for none.
         std::array<float, 4> window{-1, -1, 1, 1};
+        bool pane = false;
         float reach = 0;
         float smallest = 0;
         std::uint32_t withoutLayer = 0;
@@ -212,7 +214,15 @@ struct Scene::State {
     /// The scene as the view's mirror shows it, made when one is first in
     /// view, and the mirror the frame before had.
     std::unique_ptr<State> reflecting;
-    std::optional<world::EntityHandle> mirrorBefore;
+    struct MirrorHeld {
+        world::EntityHandle entity;
+        Mirror mirror;
+        float share = 1;
+    };
+    std::optional<MirrorHeld> mirrorBefore;
+    /// The other surfaces in view then that have a mirror, without theirs: it
+    /// rested, at a resolution of nought, or another went before it.
+    std::vector<world::EntityHandle> mirrorsResting;
     /// Whether the sun's shadows were drawn for it alone in that frame.
     bool shadowedAlone = false;
 

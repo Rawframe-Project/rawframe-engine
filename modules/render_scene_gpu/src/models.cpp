@@ -207,11 +207,11 @@ result::Status ModelPasses::addBehindCopy(mrhiPassId& pass) {
     return {};
 }
 
-result::Status ModelPasses::addLitPass(const std::vector<mrhiAccess>& reads) {
+result::Status ModelPasses::addLitPass(const std::vector<mrhiAccess>& reads, bool open) {
     mrhiPassDef def = mrhiDefaultPassDef();
     def.accesses = reads.data();
     def.accessCount = static_cast<std::uint32_t>(reads.size());
-    target(def.colorTargets[0], sampledScene_, scene_, {.red = 0, .green = 0, .blue = 0, .alpha = 1});
+    target(def.colorTargets[0], sampledScene_, scene_, {.red = 0, .green = 0, .blue = 0, .alpha = open ? 0.0F : 1.0F});
     target(def.colorTargets[1], sampledMotion_, motion_, {.red = 0, .green = 0, .blue = 0, .alpha = 0});
     def.colorTargetCount = 2;
     def.depthTarget = depthTarget();
@@ -428,7 +428,14 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
 }
 
 result::Status ModelPasses::recordWaterPrepass(const Drawing& with) {
-    if (!seeing_.waters) {
+    // Nor where nothing reads the depth it leaves, as in a pane's picture of many
+    // samples: its passes are not in the frame then.
+    bool read = false;
+    if (mrhiResult outcome = mrhi_success;
+        seeing_.waters && (outcome = mrhiPass_IsKept(native_, waterPrepass_, &read)) != mrhi_success) {
+        return failed("the water's depth could not be looked at", outcome);
+    }
+    if (!read) {
         return {};
     }
     std::array<mrhiBinding, kTableSlots> table = with.table;
@@ -491,10 +498,10 @@ result::Status ModelPasses::recordLit(const Drawing& with, bool decaled, std::sp
                            kMasked)
                 : drawRuns(with, table, lit_, pipelines.maskedLit, kMany.maskedLit, with.placed->maskedRuns, kMasked));
     if (mrhiResult outcome = mrhi_success;
-        (outcome = mrhiPass_SetGraphicsPipeline(native_, lit_, (samples_ > 1 ? kMany.sky : pipelines.sky).pipeline)) !=
-            mrhi_success ||
-        (outcome = mrhiPass_SetBindings(native_, lit_, 0, sky.data(), sky.size())) != mrhi_success ||
-        (outcome = mrhiPass_Draw(native_, lit_, 3, 1, 0, 0)) != mrhi_success) {
+        !sky.empty() && ((outcome = mrhiPass_SetGraphicsPipeline(
+                              native_, lit_, (samples_ > 1 ? kMany.sky : pipelines.sky).pipeline)) != mrhi_success ||
+                         (outcome = mrhiPass_SetBindings(native_, lit_, 0, sky.data(), sky.size())) != mrhi_success ||
+                         (outcome = mrhiPass_Draw(native_, lit_, 3, 1, 0, 0)) != mrhi_success)) {
         return failed("the sky could not be drawn", outcome);
     }
     // Where one sees through a model, it is drawn in a pass of its own over a
@@ -559,6 +566,9 @@ result::Status ModelPasses::recordLit(const Drawing& with, bool decaled, std::sp
     } else if (seeing_.waters) {
         RAWFRAME_TRY(kEnd());
         RAWFRAME_TRY(kNext(glass_));
+    }
+    if (with.pane.index1 != 0) {
+        table[22] = textureAt(22, with.pane);
     }
     RAWFRAME_TRY(
         decaled

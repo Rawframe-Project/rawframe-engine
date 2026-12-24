@@ -88,7 +88,7 @@ fn reflect(count: i32, parts: [Part], mirrors: [model.Mirror]) {
         if parts[i].kind == u8(3) {
             resolution = 1.0
         }
-        mirrors[i] = model.Mirror(resolution, 0.0, 0.0, u32(0), 0.0)
+        mirrors[i] = model.Mirror(resolution, 0.0, 0.0, u32(0), 0.0, u32(0))
         i = i + 1
     }
 }

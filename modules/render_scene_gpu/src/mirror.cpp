@@ -41,7 +41,11 @@ MirrorPass::MirrorPass(mrhiDevice* native) noexcept
 }
 
 const MirrorSeen* MirrorPass::seen() const noexcept {
-    return enabled_ ? &seen_ : nullptr;
+    return enabled_ && !pane_ ? &seen_ : nullptr;
+}
+
+const MirrorSeen* MirrorPass::pane() const noexcept {
+    return enabled_ && pane_ ? &seen_ : nullptr;
 }
 
 std::size_t MirrorPass::drawn() const noexcept {
@@ -59,6 +63,7 @@ result::Status MirrorPass::declare(const render_scene::SceneFrame& frame,
                                    const ProbeAtlas& probes,
                                    std::uint32_t width,
                                    std::uint32_t height,
+                                   std::uint32_t samples,
                                    std::vector<mrhiAccess>& writes) {
     enabled_ = made && frame.mirror.has_value() && frame.mirror->frame != nullptr;
     if (!enabled_) {
@@ -66,6 +71,7 @@ result::Status MirrorPass::declare(const render_scene::SceneFrame& frame,
     }
     const render_scene::SceneMirror& kMirror = *frame.mirror;
     const render_scene::SceneFrame& kShown = *kMirror.frame;
+    pane_ = kMirror.pane;
     const auto kSide = [&kMirror](std::uint32_t whole) {
         return std::max(static_cast<std::uint32_t>(std::ceil(static_cast<float>(whole) * kMirror.resolution)), 1U);
     };
@@ -97,6 +103,7 @@ result::Status MirrorPass::declare(const render_scene::SceneFrame& frame,
     block.irradiance = view.block.irradiance;
     block.mode = view.block.mode;
     block.mirror = {kMirror.normal[0], kMirror.normal[1], kMirror.normal[2], kMirror.offset};
+    block.reflections = {0, 0, 0, kMirror.pane ? kMirror.reach : 0.0F};
     block.air = view.block.air;
     shadowed_ = kShown.shadows.count > 0;
     if (!shadowed_) {
@@ -126,7 +133,7 @@ result::Status MirrorPass::declare(const render_scene::SceneFrame& frame,
     RAWFRAME_TRY(models_.declare(
         width_,
         height_,
-        1,
+        samples,
         false,
         false,
         {.waters = !buffers_.placed.waterRuns.empty(), .translucent = !buffers_.placed.translucentRuns.empty()}));
@@ -135,6 +142,7 @@ result::Status MirrorPass::declare(const render_scene::SceneFrame& frame,
                        .toPoint = kToPoint,
                        .surface = {kMirror.normal[0], kMirror.normal[1], kMirror.normal[2], kMirror.offset},
                        .waves = kMirror.waves,
+                       .share = kMirror.share,
                        .shift = shift,
                        .window = {(kMirror.window[0] + 1) / 2,
                                   (1 - kMirror.window[3]) / 2,
@@ -169,7 +177,7 @@ result::Status MirrorPass::addPasses(const DeviceMeshes& meshes, const std::vect
     buffers_.litBy(all);
     RAWFRAME_TRY(models_.addPrepass(all));
     RAWFRAME_TRY(models_.addWaterPrepass(all));
-    RAWFRAME_TRY(models_.addLitPass(all));
+    RAWFRAME_TRY(models_.addLitPass(all, pane_));
     const std::array<mrhiAccess, 2> kCopied = {levelsOf(models_.scene(), mrhi_accessCopySource, 0, 1),
                                                levelsOf(seen_.picture, mrhi_accessCopyDestination, 0, 1)};
     mrhiPassDef copy = mrhiDefaultPassDef();
@@ -234,7 +242,8 @@ result::Status MirrorPass::record(const Drawing& view, std::array<mrhiBinding, 4
     }
     RAWFRAME_TRY(models_.recordPrepass(own));
     RAWFRAME_TRY(models_.recordWaterPrepass(own));
-    RAWFRAME_TRY(models_.recordLit(own, false, sky));
+    // Through a pane one sees the sky itself.
+    RAWFRAME_TRY(models_.recordLit(own, false, pane_ ? std::span<const mrhiBinding>{} : sky));
     const mrhiTextureCopy kFrom{.resource = models_.scene()};
     const mrhiTextureCopy kTo{.resource = seen_.picture};
     const mrhiExtent3d kExtent{.width = width_, .height = height_, .depthOrLayers = 1};

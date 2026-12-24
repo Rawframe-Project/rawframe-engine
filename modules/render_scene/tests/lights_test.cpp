@@ -301,20 +301,16 @@ RAWFRAME_TEST(PunctualShadowsShareOneAtlasByCover) {
     kLamps(full, 43);
     const SceneFrame& kFull = full.frame(kCamera);
     RAWFRAME_EXPECT(kFull.lightShadows.slots.size() == std::size_t{42} * 6 && kFull.lightShadows.evicted == 1);
-    // Two rows of lamps, as in a coach: the squares' sides by lamp, from each of
-    // these eyes in turn, and how much farther off the lamp of the largest is
-    // than the nearest.
+    // Two rows of lamps, as in a coach: the squares' sides by lamp, from one eye
+    // after another, and how much farther off the lamp of the largest is than
+    // the nearest.
     Rig rows;
     kLamps(rows, 18);
-    std::vector<std::uint32_t> before;
-    for (const auto& [kX, kZ, kSways] : {std::tuple{-0.01, 0.0, false},
-                                         {0.01, 0.0, true},
-                                         {-0.01, 0.01, true},
-                                         {0.0, -4.0, false},
-                                         {0.0, 0.0, false}}) {
+    const auto kSides = [&rows, &kCamera](double x, double z, float elapsed = 0.1F) {
         SceneCamera camera = kCamera;
-        camera.eye[0] += kX;
-        camera.eye[2] = kZ;
+        camera.eye[0] += x;
+        camera.eye[2] = z;
+        camera.elapsed = elapsed;
         const SceneFrame& kSeen = rows.frame(camera);
         std::vector<std::uint32_t> sides;
         std::array<float, 2> off{1000, 1000};
@@ -324,10 +320,17 @@ RAWFRAME_TEST(PunctualShadowsShareOneAtlasByCover) {
             off[0] = std::min(off[0], kOff);
             off[1] = sides.back() == 512 ? kOff : off[1];
         }
-        RAWFRAME_EXPECT(!kSways || sides == before);
         RAWFRAME_EXPECT(std::ranges::min(sides) == 128 && off[1] <= off[0] * 1.26F);
-        before = std::move(sides);
-    }
+        return sides;
+    };
+    const std::vector<std::uint32_t> kFirst = kSides(-0.01, 0);
+    RAWFRAME_EXPECT(kSides(0.01, 0) == kFirst && kSides(-0.01, 0.01) == kFirst);
+    // One that walks to the next two lamps has the largest squares on the lamp
+    // it came from a while longer. A picture that follows none, as a light
+    // bake's do, remembers none.
+    const std::vector<std::uint32_t> kWalked = kSides(-0.01, -1.6);
+    static_cast<void>(kSides(-0.01, 0));
+    RAWFRAME_EXPECT(kSides(-0.01, -1.6, 0) != kWalked);
     auto none = *Scene::create(*rig.schema,
                                {.models = {kModelId},
                                 .points = {kPointId},

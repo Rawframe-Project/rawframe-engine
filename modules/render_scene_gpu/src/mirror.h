@@ -37,6 +37,8 @@ struct MirrorSeen {
     Matrix4 toPoint{};
     std::array<float, 4> surface{};
     float waves = 0;
+    /// How much of it the surface shows.
+    float share = 1;
     std::array<float, 3> shift{};
     /// The part of the picture that is drawn: its low corner and its high
     /// one, from nought to one, the first row at the top.
@@ -44,12 +46,12 @@ struct MirrorSeen {
 };
 
 /// The scene's models and sky as the mirror shows them, without what is the
-/// view's alone: no effect of the screen, no decals, no samples, and no
-/// model that lets through what is behind it. The sun's shadows are the
-/// view's, or its own where its frame has cascades. The air lies over it from
-/// the surface on, as if every way there were straight, so its levels blur a
-/// thing and the air before it as one; the reflections' pass lays that before
-/// the surface.
+/// view's alone: no effect of the screen, no decals, no samples but for a
+/// pane, and no model that lets through what is behind it. The sun's shadows
+/// are the view's, or its own where its frame has cascades. The air lies over
+/// it from the surface on, as if every way there were straight, so its levels
+/// blur a thing and the air before it as one; the reflections' pass lays that
+/// before the surface.
 class MirrorPass {
 public:
     explicit MirrorPass(mrhiDevice* native) noexcept;
@@ -66,9 +68,17 @@ public:
                            const ProbeAtlas& probes,
                            std::uint32_t width,
                            std::uint32_t height,
+                           std::uint32_t samples,
                            std::vector<mrhiAccess>& writes);
 
+    /// What the reflections' pass reads, none where the mirror is a pane; and
+    /// what the pane's own model does.
     [[nodiscard]] const MirrorSeen* seen() const noexcept;
+    [[nodiscard]] const MirrorSeen* pane() const noexcept;
+    /// Whether it is drawn, for either.
+    [[nodiscard]] bool enabled() const noexcept {
+        return enabled_;
+    }
     /// How many draws it makes.
     [[nodiscard]] std::size_t drawn() const noexcept;
 
@@ -89,6 +99,7 @@ public:
 private:
     mrhiDevice* native_ = nullptr;
     bool enabled_ = false;
+    bool pane_ = false;
     MirrorSeen seen_;
     ViewBuffers buffers_;
     DeviceSkinning skinning_;

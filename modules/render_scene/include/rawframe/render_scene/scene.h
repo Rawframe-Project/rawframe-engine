@@ -736,6 +736,15 @@ struct SceneMirror {
     std::array<float, 4> window{-1, -1, 1, 1};
     /// How far off its plane its material moves the surface, in meters.
     float waves = 0;
+    /// Whether one sees through the surface. Its picture then has no sky, and
+    /// what lies farther than `reach` meters past the surface fades out of it
+    /// into the dark, nought for no end: where nothing stands then, it shows the
+    /// sky.
+    bool pane = false;
+    float reach = 0;
+    /// How much of what it mirrors the surface shows, one but while a mirror
+    /// comes or goes in view.
+    float share = 1;
     /// Its sun's shadows are its own where it has any, and the view's
     /// otherwise.
     const SceneFrame* frame = nullptr;

@@ -110,8 +110,10 @@ struct Frame
     float4 above;
     float4 below;
     // The plane of the surface that is the view's own mirror: its normal and how
-    // far before the eye it is, nought for none. How high its waves go is in
-    // `reflections`, last.
+    // far before the eye it is, nought for none. `reflections` has besides: for
+    // a pane how much of it shows, its picture's levels, and how far that
+    // reaches, nought for any distance; for one that is no pane how high its
+    // waves go, last; and in a pane's own picture there how far that reaches.
     float4 mirroring;
     // The air between the eye and everything it sees.
     Air air;
@@ -475,8 +477,8 @@ bool cutAway(Corner corner, Evaluated evaluated)
 // to, folded onto an octahedron. The ambient occlusion takes the mesh's: by
 // the bent one a flat wall would hide itself where its normal map leans, a
 // sixth of the light on a bed of gravel. The reflections take the bent one.
-// Under a coat it is the coat's roughness and normal, as far as it covers: the
-// one way the reflections go is the way of what shines most.
+// Under a coat the normal is the coat's as far as it covers, and the roughness
+// the one that a look-up for both layers goes by (lookedUpBy).
 struct Left
 {
     float4 surface : SV_Target0;
@@ -493,12 +495,14 @@ float2 folded(float3 direction)
 }
 
 // Whether the reflections' pass shows a point the view's mirror's picture and
-// not what the screen has (reflect.slang's shownAt); `normal` is the mesh's.
+// not what the screen has (reflect.slang's shownAt), which a pane never is;
+// `normal` is the mesh's.
 bool inMirror(float3 placed, float3 normal)
 {
     const float waves = frame.reflections.w;
     const float within = 0.05 + 0.0005 * length(placed) + waves;
-    return frame.mirroring.w > 0.0 && abs(dot(frame.mirroring.xyz, placed) + frame.mirroring.w) <= within &&
+    return frame.mirroring.w > 0.0 && frame.reflections.y <= 0.0 &&
+           abs(dot(frame.mirroring.xyz, placed) + frame.mirroring.w) <= within &&
            dot(frame.mirroring.xyz, normal) >= (waves > 0.0 ? 0.5 : 0.99);
 }
 
@@ -891,7 +895,11 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
                             : axes.y >= axes.z                   ? (toLight.y <= 0.0 ? 2u : 3u)
                                                                  : (toLight.z <= 0.0 ? 4u : 5u);
                 }
-                falloff *= lightShadow(slots[slot], placed, litSide(surface, normal, toward));
+                // The squares are placed about the view's eye, which is not
+                // the mirror's.
+                falloff *= lightShadow(slots[slot],
+                                       placed - 2.0 * frame.mirror.w * frame.mirror.xyz,
+                                       litSide(surface, normal, toward));
             }
             sum += light.intensity.rgb * falloff *
                    (reflected(surface, normal, toEye, toward) + passed(surface, normal, toEye, toward) +
@@ -1543,17 +1551,45 @@ Lit shaded(Corner corner, bool decaled, bool front)
     surface.ior = evaluated.ior;
     const int2 texel = int2(pixel);
     // What of the sun's light the contact shadows let through, for
-    // an opaque model the prepass saw, which a transmitting one is not.
+    // an opaque model the prepass saw, which a transmitting one is not, nor one
+    // that blends, however solid it is here.
     // What the passes found of a model whose thickness reaches behind it is the
     // opaque one's beneath it, but for the reflection.
-    const bool prepassed = RAWFRAME_BEHIND == 0 && opacity >= 0.999 && transmission <= 0.0;
+    const bool blends = (uint(materials[blobOf(placeOf(corner)) + 3u].w) & 32u) != 0u;
+    const bool prepassed = RAWFRAME_BEHIND == 0 && opacity >= 0.999 && transmission <= 0.0 && !blends;
     const float2 contacts = frame.contact.x > 0.5 && prepassed ? contactTexture.Load(int3(texel, 0)).rg : float2(1.0);
     const float contact = contacts.x;
     const float3 sun = frame.sun.rgb * sunlit(corner.placed, litSide(surface, normal, frame.toSun.xyz), pixel);
+    // What a pane mirrors of the room before it, at its place in the pane's
+    // picture: the view's turned over, its right and left exchanged. The lamps
+    // are in it, so their highlights are not laid on besides. Where it has
+    // nothing there is the sky, or, where it leaves out what is far, the dark:
+    // the probes hold the room as seen from one place and would show its lamps
+    // once more, elsewhere.
+    float asPane = 0.0;
+    float inPane = 0.0;
+    float3 before = float3(0.0);
+#if !RAWFRAME_BEHIND
+    if (frame.reflections.y > 0.0 && !prepassed &&
+        abs(dot(frame.mirroring.xyz, corner.placed) + frame.mirroring.w) < 0.02 &&
+        dot(frame.mirroring.xyz, normal) > 0.99)
+    {
+        const float2 on = corner.now.xy / corner.now.z * float2(-0.5, -0.5) + 0.5;
+        const float level = min(roughness * (frame.reflections.z - 1.0) * 2.0, frame.reflections.z - 1.0);
+        const float4 there = reflectionTexture.SampleLevel(environmentSampler, on, level);
+        asPane = frame.reflections.y;
+        inPane = saturate(there.a) * asPane;
+        before = bounded(there.rgb / max(there.a, 1e-4)) / max(exposure[0].value.y, 1e-12);
+    }
+#endif
+    Surface byLamps = surface;
+    byLamps.headOn *= 1.0 - inPane;
+    byLamps.grazing *= 1.0 - inPane;
+    byLamps.coat *= 1.0 - inPane;
     float3 direct = sun * contact *
                         (reflected(surface, normal, toEye, frame.toSun.xyz) +
                          passed(surface, normal, toEye, frame.toSun.xyz)) +
-                    punctual(range, corner.placed, normal, surface, toEye);
+                    punctual(range, corner.placed, normal, byLamps, toEye);
     // The contact shadows march from the side the eye sees, where a wall lit
     // from behind stands between the two: it takes what the far land and the
     // steam leave.
@@ -1589,7 +1625,10 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const float2 scaleBias = environmentBrdf(surface.roughness, nv);
     const float3 split = surface.headOn * scaleBias.x + surface.grazing * scaleBias.y;
     float left;
-    const float3 probed = probedAlong(range, corner.placed, normal, mirrored, surface.roughness, left);
+    const float3 probed =
+        (1.0 - asPane) * probedAlong(range, corner.placed, normal, mirrored, surface.roughness, left);
+    const float open = frame.reflections.w > 0.0 ? 0.0 : 1.0;
+    left = lerp(left, open, asPane);
     // What they left, the sky's picture's level for the roughness, by the
     // split sum; with none, the sky above and the ground below, by the
     // sheen.
@@ -1610,9 +1649,13 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // for an opaque model the prepass saw, and for one whose thickness reaches
     // behind it, whose share the pass writes below nought: beneath it, what
     // the pass found is not the opaque one's.
-    float found = 0.0;
-    float foundInCoat = 0.0;
-    float3 shown = float3(0.0);
+    float found = inPane;
+    float foundInCoat = inPane;
+    float3 shown = before;
+    if (inPane > 0.0)
+    {
+        alongReflection = lerp(alongReflection, split * before, inPane);
+    }
     if (frame.reflections.x > 0.5 && (prepassed || RAWFRAME_BEHIND != 0))
     {
         const float4 met = reflectionTexture.Load(int3(texel, 0));
@@ -1679,8 +1722,10 @@ Lit shaded(Corner corner, bool decaled, bool front)
                           .rgb;
         }
         float coatLeft;
-        coatSky = probedAlong(range, corner.placed, surface.coatNormal, coatMirrored, surface.coatRoughness, coatLeft) +
-                  coatLeft * coatSky;
+        coatSky = lerp(probedAlong(range, corner.placed, surface.coatNormal, coatMirrored, surface.coatRoughness, coatLeft) +
+                           coatLeft * coatSky,
+                       open * coatSky,
+                       asPane);
         coatSky = lerp(coatSky, shown, foundInCoat);
         sky = sky * (1.0 - surface.coat * coatFresnel) +
               occlusion * reaches * surface.coat * (kCoatHeadOn * coatBias.x + coatBias.y) * coatSky;
@@ -1728,6 +1773,12 @@ Lit shade(Corner corner, bool decaled, bool front)
         const uint states = uint(materials[blobOf(placeOf(corner)) + 3u].w);
         lit.color.a = (states & 32u) != 0u ? lit.color.a : 1.0;
         lit.color = !frontOf(corner, front) && (states & 96u) == 0u ? float4(lit.color.rgb, 1.0) / 1024.0 : lit.color;
+        if (frame.reflections.w > 0.0)
+        {
+            const float3 crossed =
+                corner.placed * min(frame.mirror.w / max(dot(frame.mirror.xyz, corner.placed), 1e-6), 1.0);
+            lit.color *= 1.0 - smoothstep(0.9, 1.0, length(corner.placed - crossed) / frame.reflections.w);
+        }
     }
     lit.color = unreadable(corner) ? float4(0.0) : lit.color;
     return lit;
