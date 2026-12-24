@@ -132,19 +132,25 @@ animation::Transform ShownPose::bone(std::size_t at) const noexcept {
     for (std::size_t each = 0; each < 4; ++each) {
         along += kFrom.rotation.at(each) * kTo.rotation.at(each);
     }
+    // Not `std::lerp`, whose care for what is not finite costs more than all
+    // else here: a hundred figures of sixty bones are blended each frame.
+    const auto kBetween = [this](double from, double to) {
+        return from + ((to - from) * share);
+    };
     animation::Transform made;
     double square = 0;
     for (std::size_t each = 0; each < 4; ++each) {
         const double kTurn = kFrom.rotation.at(each);
-        made.rotation.at(each) = std::lerp(along < 0 ? -kTurn : kTurn, kTo.rotation.at(each), share);
+        made.rotation.at(each) = kBetween(along < 0 ? -kTurn : kTurn, kTo.rotation.at(each));
         square += made.rotation.at(each) * made.rotation.at(each);
     }
+    const double kUnit = 1 / std::sqrt(square);
     for (double& each : made.rotation) {
-        each /= std::sqrt(square);
+        each *= kUnit;
     }
     for (std::size_t axis = 0; axis < 3; ++axis) {
-        made.translation.at(axis) = std::lerp(kFrom.translation.at(axis), kTo.translation.at(axis), share);
-        made.scale.at(axis) = std::lerp(kFrom.scale.at(axis), kTo.scale.at(axis), share);
+        made.translation.at(axis) = kBetween(kFrom.translation.at(axis), kTo.translation.at(axis));
+        made.scale.at(axis) = kBetween(kFrom.scale.at(axis), kTo.scale.at(axis));
     }
     return made;
 }
