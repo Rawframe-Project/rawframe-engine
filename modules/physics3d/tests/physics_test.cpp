@@ -281,6 +281,11 @@ RAWFRAME_TEST(ABallThatLandsIsToldWhatItHit) {
                                                  {.x = 3, .y = 3.9});
     scene.run(2);
     RAWFRAME_EXPECT(scene.contact(kBallEntity).touching == 1 && scene.contact(kDoor).touching == 1);
+    // Its ground gone, it does not sleep on in the air.
+    const double kRested = scene.pose(kBallEntity).y;
+    RAWFRAME_EXPECT(scene.world.destroy(kGroundEntity).has_value());
+    scene.run(30);
+    RAWFRAME_EXPECT(scene.pose(kBallEntity).y < kRested - 0.5);
 }
 
 RAWFRAME_TEST(ASensorIsEnteredAndLeftOnce) {
