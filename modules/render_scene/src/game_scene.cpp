@@ -128,6 +128,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
             RAWFRAME_TRY(kOne(loaded.wind, component.id, "a game has at most one wind"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Placed")) {
             loaded.placements.push_back(component.id);
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Casting")) {
+            loaded.castings.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Tracked")) {
             loaded.tracking.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.PointLight")) {
@@ -202,6 +204,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"x", offsetof(Placed, x)},
                            {"y", offsetof(Placed, y)},
                            {"z", offsetof(Placed, z)}}));
+    RAWFRAME_TRY(kLaidOut(
+        !loaded.castings.empty(), "rawframe.model.Casting", sizeof(Casting), {{"kind", offsetof(Casting, kind)}}));
     RAWFRAME_TRY(kLaidOut(!loaded.tracking.empty(),
                           "rawframe.model.Tracked",
                           sizeof(Tracked),

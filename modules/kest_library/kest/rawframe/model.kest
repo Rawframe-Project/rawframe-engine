@@ -31,6 +31,21 @@ struct Model {
     lift: f32
 }
 
+// How an entity's models cast shadows, of the sun and of lamps, in the
+// picture and in mirrors: CASTS as they do without this component,
+// CASTS_NOTHING, or CASTS_UNSEEN, which are drawn nowhere and cast all the
+// same. A lampshade that lets light through casts nothing; a plain shape that
+// casts unseen stands in for a fine mesh beside it that casts nothing. The
+// contact shadows go by what is drawn and not by this. Another kind draws
+// nothing and casts nothing.
+struct Casting {
+    kind: u32
+}
+
+const CASTS: u32 = 0
+const CASTS_NOTHING: u32 = 1
+const CASTS_UNSEEN: u32 = 2
+
 // Where an entity's models are drawn in place of its pose, while
 // `placed`: at `x`, `y`, and `z` in the World, turned as the pose turns,
 // `lift` still along its up. A client's present system places it, once a

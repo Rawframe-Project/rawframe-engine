@@ -140,12 +140,19 @@ RAWFRAME_TEST(AFrameListsTheGroundsItShowsWithTheirTextures) {
     const auto kGround = std::make_shared<const terrain::Ground>(std::move(made));
     rig.scene = *Scene::create(*rig.schema,
                                {.models = {kModelId},
+                                .castings = {kCastingId},
                                 .meshes = {{.id = kLand,
                                             .mesh = std::make_shared<const mesh::Mesh>(*terrain::meshOf(*kGround)),
                                             .ground = kGround}}});
     const world::EntityHandle kShown = rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = 1000, .y = 3, .z = -96});
     rig.spawn(Model{.mesh = kLand, .scaleY = 2}, physics3d::Pose3D{});
-    // Listed where it is, in view or behind the eye; one scaled is not.
+    Casting unseen{.kind = 2};
+    RAWFRAME_EXPECT(
+        rig.world
+            .insertErased(rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{}), *rig.schema->find(kCastingId), &unseen)
+            .has_value());
+    // Listed where it is, in view or behind the eye; one scaled is not, nor
+    // one that is only there to cast.
     const SceneFrame& kFrame = rig.frame({.eye = {0, 2, 0}, .fovY = 1, .aspect = 1});
     RAWFRAME_EXPECT(kFrame.grounds.size() == 1 && kFrame.groundsAskew == 1);
     if (kFrame.grounds.size() != 1) {
