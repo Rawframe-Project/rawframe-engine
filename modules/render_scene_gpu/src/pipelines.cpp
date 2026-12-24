@@ -138,8 +138,7 @@ Pipelines::~Pipelines() {
          {sceneShader,    tonemapShader,   shadowShader,   temporalShader, skyShader,     meterShader,  skinShader,
           fxaaShader,     occlusionShader, bloomShader,    gatherShader,   reflectShader, motionShader, focusShader,
           contactShader,  decalShader,     probeShader,    skiesShader,    resolveShader, postShader,   overlayShader,
-          overlaidShader, placesShader,    reexposeShader, localShader,    landShader,
-          keptShader}) {
+          overlaidShader, placesShader,    reexposeShader, localShader,    landShader,    keptShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     for (auto& [kProgram, shading] : programs) {

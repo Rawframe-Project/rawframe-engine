@@ -54,8 +54,7 @@ struct Casting {
 /// casters in their runs, then its masked ones cut by their material's
 /// texture; `kept` the map a square may begin with, or any depth the pass reads
 /// where they only begin with nothing.
-result::Status
-cast(const Casting& with, mrhiPassId pass, std::span<const Square> squares, mrhiResourceId kept = {});
+result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square> squares, mrhiResourceId kept = {});
 
 /// A frame's shadow maps: the sun's, its cascades' squares
 /// two by two, and the punctual lights' atlas, with the view each square

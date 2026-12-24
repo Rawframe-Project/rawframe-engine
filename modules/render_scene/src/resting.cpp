@@ -101,10 +101,9 @@ void RestingCasters::sort(ShadowSlot& slot,
             return Vector{kDot(slot.right), kDot(slot.up), kDot(slot.forward)};
         };
         const SceneDraw& kDraw = kCaster->draw;
-        const bool kCut =
-            kDraw.material < frame.materials.size() &&
-            (frame.materials[kDraw.material][14] > 0 ||
-             (static_cast<std::uint32_t>(frame.materials[kDraw.material][kFlagsAt]) & kBlendsFlag) != 0);
+        const bool kCut = kDraw.material < frame.materials.size() &&
+                          (frame.materials[kDraw.material][14] > 0 ||
+                           (static_cast<std::uint32_t>(frame.materials[kDraw.material][kFlagsAt]) & kBlendsFlag) != 0);
         Caster now{.entity = kDraw.entity,
                    .mesh = kDraw.mesh,
                    .material = kDraw.material < frame.materialIds.size() ? frame.materialIds[kDraw.material] : 0,
@@ -152,8 +151,8 @@ void RestingCasters::sort(ShadowSlot& slot,
     }
     // And none of those that stood is gone.
     same = same && still == static_cast<std::size_t>(std::ranges::count_if(kHad->casters, [](const Caster& had) {
-                                return had.rested >= kRested;
-                            }));
+                       return had.rested >= kRested;
+                   }));
     joined_ += joins ? 1 : 0;
     // Drawn anew, all of them are drawn where they are now.
     for (std::size_t at = 0; !same && at < places.size(); ++at) {

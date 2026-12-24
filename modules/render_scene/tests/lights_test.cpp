@@ -461,8 +461,7 @@ RAWFRAME_TEST(WhatRidesWithALampStandsStillToIt) {
     RAWFRAME_EXPECT(rig.world.insertErased(kLamp, *rig.schema->find(kPointId), &light).has_value());
     RAWFRAME_EXPECT(rig.world.insert(kLamp, *rig.schema->key<physics3d::Pose3D>(), {}).has_value());
     const world::EntityHandle kTable = rig.spawn(Model{.mesh = kBox, .scaleX = 2, .scaleY = 0.1F, .scaleZ = 2}, {});
-    const world::EntityHandle kCup =
-        rig.spawn(Model{.mesh = kBox, .scaleX = 0.1F, .scaleY = 0.1F, .scaleZ = 0.1F}, {});
+    const world::EntityHandle kCup = rig.spawn(Model{.mesh = kBox, .scaleX = 0.1F, .scaleY = 0.1F, .scaleZ = 0.1F}, {});
     static_cast<void>(rig.spawn(Model{.mesh = kBox, .scaleX = 50, .scaleY = 0.1F, .scaleZ = 50},
                                 physics3d::Pose3D{.x = 1000, .y = -4, .z = -10, .qw = 1}));
     float gone = 0;
@@ -537,13 +536,13 @@ RAWFRAME_TEST(WhatRidesWithALampStandsStillToIt) {
         const double kOut = each < 2 ? 1 + (0.5 * each) : 2;
         for (std::size_t at = 0; at < cups.size(); ++at) {
             const double kWay = at % 2 == 0 ? kOut : -kOut;
-            RAWFRAME_EXPECT(round.world
-                                .insert(cups[at],
-                                        *round.schema->key<physics3d::Pose3D>(),
-                                        {.x = at / 2 == 0 ? kWay : 0,
-                                         .y = at / 2 == 1 ? kWay : 0,
-                                         .z = -10 + (at / 2 == 2 ? kWay : 0)})
-                                .has_value());
+            RAWFRAME_EXPECT(
+                round.world
+                    .insert(
+                        cups[at],
+                        *round.schema->key<physics3d::Pose3D>(),
+                        {.x = at / 2 == 0 ? kWay : 0, .y = at / 2 == 1 ? kWay : 0, .z = -10 + (at / 2 == 2 ? kWay : 0)})
+                    .has_value());
         }
         joined.push_back(std::ranges::count(
             round.frame({.fovY = 1.5F, .near = 0.1F, .aspect = 1.5F}).lightShadows.slots, 1U, &ShadowSlot::stillCount));

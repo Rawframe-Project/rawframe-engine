@@ -22,6 +22,15 @@ namespace rawframe::render_scene {
 /// it keeps its place to the light, not to the World: the table in a coach
 /// stands still to its lamp however fast the coach goes, and the rails beneath
 /// do not.
+///
+/// Whatever is new that changes a shadow has to be noticed here or by the
+/// device's side, or a kept square goes stale. Noticed here: a caster that comes
+/// or goes, its place, turn and size to the lamp, its mesh, level and material,
+/// the color of one that is cut, the square's cone, near plane and side; a pose
+/// and a program that moves or cuts by time never stand (`castsWithTime`). By
+/// the device's side (`KeptSquares`): a mesh or a texture that arrives or is
+/// loaded anew, a material's numbers and program, a place in the atlas given to
+/// another, the atlas's side, a frame that was not submitted.
 class RestingCasters {
 public:
     /// A frame begins; the squares that `sort` is not asked for in it are

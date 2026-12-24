@@ -179,8 +179,7 @@ mrhiAccess depthOf(mrhiResourceId resource) noexcept {
 
 } // namespace
 
-ShadowPasses::ShadowPasses(mrhiDevice* native, bool lights) noexcept
-    : native_(native), lights_(lights), kept_(native) {
+ShadowPasses::ShadowPasses(mrhiDevice* native, bool lights) noexcept : native_(native), lights_(lights), kept_(native) {
 }
 
 void ShadowPasses::plan(const render_scene::SceneFrame& frame,
