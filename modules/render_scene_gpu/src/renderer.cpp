@@ -496,8 +496,63 @@ struct SceneRenderer::State {
         return declaredNow;
     }
 
+    /// What the meshes and the textures of this frame's views may upload.
+    render::UploadShare& shareOf(render::Frame& open) {
+        if (!together->share.has_value()) {
+            together->share = open.uploads->share(
+                together.get(), limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, together->needed));
+        }
+        return *together->share;
+    }
+
+    /// A frame that cannot draw yet, its pipelines still being compiled, takes
+    /// up what the first that can will draw with: its share of the meshes and
+    /// the textures, and one material's program.
+    result::Status takeUp(render::Frame& open) {
+        pipelines->wantPrograms(frame->programs, frame->materialIds, false, false, 1);
+        render::UploadShare& share = shareOf(open);
+        static_cast<void>(meshesOf(meshes, share));
+        texturesOf(*frame, share);
+        std::vector<mrhiAccess> writes;
+        std::vector<mrhiAccess> reads;
+        RAWFRAME_TRY(held->import(writes, reads));
+        RAWFRAME_TRY(textures->import());
+        for (const std::uint64_t kTexture : textures->uploading()) {
+            writes.push_back(wholeOf(resourceOf(kTexture), mrhi_accessCopyDestination));
+        }
+        if (!writes.empty()) {
+            RAWFRAME_TRY(addUpload(writes, taking.emplace()));
+        }
+        return {};
+    }
+
+    /// The pass that writes what `writes` names.
+    result::Status addUpload(const std::vector<mrhiAccess>& writes, mrhiPassId& pass) {
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.passClass = mrhi_passTransfer;
+        def.accesses = writes.data();
+        def.accessCount = static_cast<std::uint32_t>(writes.size());
+        if (const mrhiResult kAdded = mrhiAddPass(native, &def, &pass); kAdded != mrhi_success) {
+            return failed("the upload pass could not be added", kAdded);
+        }
+        return {};
+    }
+
+    result::Status recordTaking() {
+        if (const mrhiResult kOutcome = mrhiPass_Begin(native, *taking); kOutcome != mrhi_success) {
+            return failed("the upload pass could not begin", kOutcome);
+        }
+        RAWFRAME_TRY(held->write(*taking));
+        RAWFRAME_TRY(textures->write(render::requestKey(taking->index1, taking->generation)));
+        if (const mrhiResult kOutcome = mrhiPass_End(native, *taking); kOutcome != mrhi_success) {
+            return failed("the upload pass could not end", kOutcome);
+        }
+        return {};
+    }
+
     result::Status declareTimed(render::Frame& open) {
         declared.reset();
+        taking.reset();
         unfinished = true;
         givenMeshes.clear();
         givenTextures.clear();
@@ -508,7 +563,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kReady, pipelines->ready());
         if (!kReady) {
             ++statistics.framesWaiting;
-            return {};
+            return takeUp(open);
         }
         // Each part of the frame says what it goes without.
         unfinished = false;
@@ -518,11 +573,7 @@ struct SceneRenderer::State {
         // scene's share of what is left.
         const std::uint64_t kParticleBytes = particles_gpu::uploadBytesOf(frame->particles, open.uploads->needsLeft());
         open.uploads->needs(kParticleBytes);
-        if (!together->share.has_value()) {
-            together->share = open.uploads->share(
-                together.get(), limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, together->needed));
-        }
-        render::UploadShare& share = *together->share;
+        render::UploadShare& share = shareOf(open);
         // The rooms first: they are small, and one that comes into view at a
         // cut is then lit by place from its first frame.
         RAWFRAME_TRY(places->hold(*frame, share));
@@ -789,13 +840,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(overlay->declare(*frame, kOverlaying, now.block.unjittered, open.width, open.height, writes));
         RAWFRAME_TRY(metering->declare(*frame, writes));
         writes.insert(writes.end(), meshWrites.begin(), meshWrites.end());
-        mrhiPassDef uploadDef = mrhiDefaultPassDef();
-        uploadDef.passClass = mrhi_passTransfer;
-        uploadDef.accesses = writes.data();
-        uploadDef.accessCount = static_cast<std::uint32_t>(writes.size());
-        if (const mrhiResult kAdded = mrhiAddPass(native, &uploadDef, &now.upload); kAdded != mrhi_success) {
-            return failed("the upload pass could not be added", kAdded);
-        }
+        RAWFRAME_TRY(addUpload(writes, now.upload));
         // New decals' textures into the atlas, after their upload.
         RAWFRAME_TRY(decalAtlas->addPasses());
         // New probes' pictures into the atlas, and the sky's two into one.
@@ -984,7 +1029,7 @@ struct SceneRenderer::State {
 
     result::Status record() {
         if (!declared.has_value()) {
-            return {};
+            return taking.has_value() ? recordTaking() : result::Status{};
         }
         const Declared& now = *declared;
         if (const mrhiResult kOutcome = mrhiPass_Begin(native, now.upload); kOutcome != mrhi_success) {
@@ -1117,19 +1162,18 @@ struct SceneRenderer::State {
     }
 
     void ended(bool submitted) noexcept {
+        const bool kWritten = submitted && (declared.has_value() || taking.has_value());
+        held->ended(kWritten, statistics);
+        const std::uint64_t kUploaded = textures->statistics().texturesUploaded;
+        const std::uint64_t kBytes = textures->statistics().uploadBytes;
+        textures->ended(kWritten);
+        statistics.texturesUploaded += textures->statistics().texturesUploaded - kUploaded;
+        statistics.textureBytes += textures->statistics().uploadBytes - kBytes;
         if (!declared.has_value()) {
-            held->ended(false, statistics);
-            textures->ended(false);
             return;
         }
         unfinished = unfinished || !submitted;
-        held->ended(submitted, statistics);
         stood->ended(submitted);
-        const std::uint64_t kUploaded = textures->statistics().texturesUploaded;
-        const std::uint64_t kBytes = textures->statistics().uploadBytes;
-        textures->ended(submitted);
-        statistics.texturesUploaded += textures->statistics().texturesUploaded - kUploaded;
-        statistics.textureBytes += textures->statistics().uploadBytes - kBytes;
         if (submitted) {
             ++statistics.frames;
             statistics.framesSmoothed += picture->smoothed() ? 1 : 0;
@@ -1181,6 +1225,8 @@ struct SceneRenderer::State {
     }
 
     std::optional<Declared> declared;
+    /// The upload pass of a frame that only takes up what later ones draw.
+    std::optional<mrhiPassId> taking;
 };
 
 SceneRenderer::SceneRenderer(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {

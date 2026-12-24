@@ -87,13 +87,18 @@ base::Bits128 programScene() noexcept {
 void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named,
                              std::span<const std::uint64_t> ids,
                              bool decaled,
-                             bool sampled) {
+                             bool sampled,
+                             std::size_t most) {
     for (std::size_t place = 0; place < named.size(); ++place) {
         const std::shared_ptr<const material::ProgramMaterial>& kProgram = named[place];
         if (kProgram == nullptr) {
             continue;
         }
+        if (most == 0 && !programs.contains(kProgram.get())) {
+            continue;
+        }
         auto [at, made] = programs.try_emplace(kProgram.get());
+        most -= made ? 1 : 0;
         ProgramShading& shading = at->second;
         if (made) {
             shading.program = kProgram;
