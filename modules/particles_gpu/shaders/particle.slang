@@ -464,7 +464,11 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
             abs(mul(view.viewProjection, float4(view.up.xyz * size, 0.0)).y) / max(2.0 * corner.position.w, 1e-3);
         const float reached =
             sunAbout(placed, reach, clamp(tall * kPointsATall, 1.0, kSunPoints), here.y - 0.5 * size);
-        corner.lit = float3(reached, exp(-max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
+        // Leaves and stones are no steam: no light goes about in them.
+        const float deep =
+            max(max(unpackHalf2x16ToFloat(particle.cell.z).x, unpackHalf2x16ToFloat(particle.cell.w).x), 0.0);
+        const float left = emitter.lit.w > 0.5 ? 1.0 : kSunOnTop * exp(-kLostDeeper * deep);
+        corner.lit = float3(reached * left, exp(-max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
     }
     return corner;
 }
@@ -529,6 +533,16 @@ static const float kSided = 0.695;
 // root of how much thicker they are: followed through a plume with soot in it.
 static const float kColored = 5.28;
 
+// What of the sun's light is left where steam lies in its body, by how deep it
+// lies toward the sun: the law above knows only the eye's way. Followed through
+// plumes of two thicknesses from six sides.
+static const float kSunOnTop = 0.836;
+static const float kLostDeeper = 0.066;
+// The light behind a body comes on through it, the less the thicker it is: nine
+// tenths of it through one opaque particle, half through a body of twelve.
+static const float kComesThrough = 2.3;
+static const float kHeldBack = 3.4;
+
 // The share of the sun's illuminance a body `thick` gives toward the eye, as a
 // luminance: `ahead` the cosine between the eye's way and the light's, `faces`
 // that between the body's normal and the way to the sun.
@@ -553,21 +567,22 @@ float thickAt(float3 placed, float channel)
     return thicknessMap.SampleLevel(billowsSampler, clamp(at, half, 1.0 - half), 0.0)[uint(channel)];
 }
 
-// What `around` gives what faces `normal` in a body: the share `open` of it
-// straight, and of the rest what comes through the body, from all sides.
-float3 facing(float4 around[4], float3 normal, float open)
+// What `around` gives a place in a body: the share `open` of it straight, from
+// about `way`, which is as long as that share at most; and of the share `shut`
+// what comes through the body, from all sides.
+float3 facing(float4 around[4], float3 way, float open, float shut)
 {
     const float3 straight = max(
-        around[0].rgb + around[1].rgb * normal.x + around[2].rgb * normal.y + around[3].rgb * normal.z, float3(0.0));
-    return straight * open + around[0].rgb * (kFromAll * (1.0 - open));
+        around[0].rgb * open + around[1].rgb * way.x + around[2].rgb * way.y + around[3].rgb * way.z, float3(0.0));
+    return straight + around[0].rgb * (kFromAll * shut);
 }
 
 // The light a white particle gives back toward the eye, in physical units: the
 // sun's through its body, by how thick that is here; and the sky's and the
 // ground's from all around, or that of the rooms it is in. `bent` is the normal
 // its material's texture gives, in the particle's own axes (right, up, and
-// toward the eye); a ball's where it has none.
-float3 lightOn(Corner corner, float3 bent, float thick)
+// toward the eye); a ball's where it has none. A `surface` lets nothing through.
+float3 lightOn(Corner corner, float3 bent, float thick, bool surface)
 {
     const float3 toEye = -normalize(corner.placed + float3(0.0, 0.0, 1e-9));
     float3 round = corner.across + toEye * sqrt(max(1.0 - dot(corner.across, corner.across), 0.0));
@@ -590,14 +605,20 @@ float3 lightOn(Corner corner, float3 bent, float thick)
     const float3 normal = faces / max(length(faces), 1e-3);
     const float3 toSun = view.light.toSun.xyz;
     const float3 sun = view.light.sun.rgb * (sunThrough(thick, -dot(toEye, toSun), dot(normal, toSun)) * corner.lit.x);
-    float3 around = facing(view.light.around, normal, corner.lit.y) * (1.0 - corner.rooms.y - corner.rooms.w);
+    // In a body what lies behind it, as the eye sees it, shines on through: the
+    // rest is what falls on its face.
+    const float through = surface ? 0.0 : min(kComesThrough / (1.0 + thick / kHeldBack), 1.0);
+    const float open = corner.lit.y * (1.0 - through);
+    const float3 way = normal * open - toEye * through;
+    const float shut = 1.0 - through - open;
+    float3 around = facing(view.light.around, way, open + through, shut) * (1.0 - corner.rooms.y - corner.rooms.w);
     if (corner.rooms.y > 0.0)
     {
-        around += facing(view.light.rooms[uint(corner.rooms.x)].around, normal, corner.lit.y) * corner.rooms.y;
+        around += facing(view.light.rooms[uint(corner.rooms.x)].around, way, open + through, shut) * corner.rooms.y;
     }
     if (corner.rooms.w > 0.0)
     {
-        around += facing(view.light.rooms[uint(corner.rooms.z)].around, normal, corner.lit.y) * corner.rooms.w;
+        around += facing(view.light.rooms[uint(corner.rooms.z)].around, way, open + through, shut) * corner.rooms.w;
     }
     return sun + around;
 }
@@ -720,7 +741,7 @@ float4 fs(Corner corner) : SV_Target0
         const float over = max(max(max(air.r, air.g), air.b), 1.0);
         const float3 taken = over * pow(max(air / over, float3(1e-4)), float3(sqrt(thick / kColored)));
         const float3 left = tinted.rgb * (surface ? air : taken);
-        color = bounded(left * lightOn(corner, bent, thick) * exposure[0].value.y);
+        color = bounded(left * lightOn(corner, bent, thick, surface) * exposure[0].value.y);
     }
     // Seen through the air: what arrives of it, and the air's own light
     // before what it covers. What multiplies does so less, for the air in
