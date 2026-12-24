@@ -34,7 +34,8 @@ using Programs = std::map<base::Bits128, ReadProgram>;
 [[nodiscard]] SceneTexture sceneTextureOf(const material::SampledTexture& texture) noexcept;
 
 /// A material's cooked bytes, the representation they are in, and the
-/// revision (the cook's digest of them) they were read at.
+/// revision (the cook's digest of them) they were read at. A program's bytes may
+/// be left out where the programs read so far hold it at that revision.
 struct CookedMaterial {
     std::string representation;
     content::ContentDigest revision;
