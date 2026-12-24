@@ -476,7 +476,7 @@ RAWFRAME_TEST(StateGoesOutOnceAPeriodAndPredictionHolds) {
 }
 
 RAWFRAME_TEST(AClientSendingMalformedInputStrikesOut) {
-    // The strikes: malformed input windows are refused, and
+    // The strikes: malformed input windows and acknowledgements are refused, and
     // the eighth within ten seconds closes the connection and takes its
     // player out of the World.
     Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(20)}};
@@ -486,13 +486,15 @@ RAWFRAME_TEST(AClientSendingMalformedInputStrikesOut) {
     RAWFRAME_EXPECT(scenario.client->admitted() && scenario.firstPlayerPosition() != nullptr);
     const std::uint64_t kEpoch = scenario.client->accept().has_value() ? scenario.client->accept()->inputEpoch : 0;
     const std::vector<std::byte> kGarbage(3, std::byte{0xff});
-    const auto kStrike = [&](std::uint64_t sequence) {
+    const auto kStrike = [&](std::uint64_t sequence,
+                             std::uint64_t type = world_replication::kInputWindowPayload,
+                             std::optional<std::span<const std::byte>> payload = {}) {
         static_cast<void>(scenario.clientSessions->sendDatagram(network::ConnectionId{1},
                                                                 {.lane = network::DatagramLane::Input,
                                                                  .laneEpoch = kEpoch,
                                                                  .sequence = sequence,
-                                                                 .payloadType = world_replication::kInputWindowPayload,
-                                                                 .payload = kGarbage}));
+                                                                 .payloadType = type,
+                                                                 .payload = payload.value_or(kGarbage)}));
         // Ticks without input: once struck out, the client may still think
         // itself admitted until it hears the close.
         for (int step = 0; step < 5; ++step) {
@@ -507,7 +509,11 @@ RAWFRAME_TEST(AClientSendingMalformedInputStrikesOut) {
         kStrike(1000 + strike);
     }
     RAWFRAME_EXPECT(scenario.firstPlayerPosition() != nullptr);
-    kStrike(2000);
+    // The last says it heard a state far ahead of any that was sent.
+    std::array<std::byte, 32> forged{};
+    network::Writer writer{forged};
+    RAWFRAME_EXPECT(world_replication::encodeStateAck(writer, {.latest = 100'000}).has_value());
+    kStrike(2000, world_replication::kStateAckPayload, writer.written());
     RAWFRAME_EXPECT(scenario.firstPlayerPosition() == nullptr);
     RAWFRAME_EXPECT(scenario.server->statistics().strikes == network::kMaximumStrikes);
     RAWFRAME_EXPECT(scenario.serverSessions->struckOut() == 1);

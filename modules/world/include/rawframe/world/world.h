@@ -81,7 +81,7 @@ public:
     /// a reader reads through a const World.
     template <schema::Component T> [[nodiscard]] T* get(EntityHandle entity, schema::ComponentKey<T> key) noexcept {
         RAWFRAME_ASSERT(registry_->owns(key), "a component key from another registry");
-        return static_cast<T*>(getErased(entity, key.id));
+        return static_cast<T*>(writeErased(entity, key.id));
     }
     template <schema::Component T>
     [[nodiscard]] const T* get(EntityHandle entity, schema::ComponentKey<T> key) const noexcept {
@@ -100,7 +100,9 @@ public:
     // keeps the identity it has, or draws a fresh one.
     [[nodiscard]] result::Status insertErased(EntityHandle entity, schema::ComponentRuntimeId component, void* value);
     [[nodiscard]] result::Status removeErased(EntityHandle entity, schema::ComponentRuntimeId component);
-    [[nodiscard]] void* getErased(EntityHandle entity, schema::ComponentRuntimeId component) noexcept;
+    /// The value to be read, and the value to be written, which wakes what
+    /// replication let sleep: two names, so no reader does so unawares.
+    [[nodiscard]] void* writeErased(EntityHandle entity, schema::ComponentRuntimeId component) noexcept;
     [[nodiscard]] const void* getErased(EntityHandle entity, schema::ComponentRuntimeId component) const noexcept;
     [[nodiscard]] bool hasErased(EntityHandle entity, schema::ComponentRuntimeId component) const noexcept;
 

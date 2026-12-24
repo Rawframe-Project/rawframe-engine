@@ -7,6 +7,7 @@
 #include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/physics.h"
 #include "rawframe/test/test.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world/world.h"
 
@@ -31,6 +32,7 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
         .add<Mesh3D>()
         .add<Joint3D>()
         .add<Attach3D>()
+        .add<world::Jumps>()
         .add<Force3D>()
         .add<Align3D>();
     return *builder.freeze();

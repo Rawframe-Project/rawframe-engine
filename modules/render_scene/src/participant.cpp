@@ -252,7 +252,7 @@ public:
             return;
         }
         if (phase == composition::HostPhase::PresentationExtract) {
-            if (!taken_) {
+            if (!taken_ || (lost_ && lost_())) {
                 textureViews_.undrawn();
                 notTaken_ += queued_ != nullptr ? 1 : 0;
                 undrawn();
@@ -501,6 +501,10 @@ public:
 
     void restsWhen(std::function<bool(const composition::HostFrame&)> resting) override {
         resting_ = std::move(resting);
+    }
+
+    void lostWhen(std::function<bool()> lost) override {
+        lost_ = std::move(lost);
     }
 
     void taken() noexcept override {
@@ -1081,6 +1085,7 @@ private:
     std::optional<execution::MonotonicInstant> presented_;
     /// Whether the device draws nothing in an iteration; empty for never.
     std::function<bool(const composition::HostFrame&)> resting_;
+    std::function<bool()> lost_;
     std::size_t gameMeshes_ = 0;
     /// Frames seen through the player's own camera.
     std::uint64_t viewed_ = 0;

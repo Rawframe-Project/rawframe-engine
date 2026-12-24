@@ -270,7 +270,7 @@ RAWFRAME_TEST(AViewToComeNamesWhatItWouldDraw) {
     RAWFRAME_EXPECT(rig.world.insertErased(kNear, *rig.schema->find(kCastingId), &nothing).has_value());
     RAWFRAME_EXPECT(kWhy(kRock) == NamedFor::World);
     // One of no field of view is none.
-    static_cast<Coming*>(rig.world.getErased(kEntity, *rig.schema->find(kComingId)))->fovY = 0;
+    static_cast<Coming*>(rig.world.writeErased(kEntity, *rig.schema->find(kComingId)))->fovY = 0;
     RAWFRAME_EXPECT(kWhy(kSphere) == NamedFor::World);
 }
 

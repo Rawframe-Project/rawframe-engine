@@ -86,6 +86,9 @@ public:
     render::FramePace pace() const noexcept override {
         return {};
     }
+    bool lost() const noexcept override {
+        return false;
+    }
     void timePasses(bool /*timed*/) noexcept override {
     }
     std::span<const render::PassTime> passTimes() const noexcept override {
@@ -161,6 +164,8 @@ public:
         return {};
     }
     void restsWhen(std::function<bool(const composition::HostFrame&)> /*resting*/) override {
+    }
+    void lostWhen(std::function<bool()> /*lost*/) override {
     }
     void taken() noexcept override {
         took = true;

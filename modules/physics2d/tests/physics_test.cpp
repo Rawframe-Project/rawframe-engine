@@ -4,10 +4,12 @@
 #include "rawframe/physics2d/physics.h"
 #include "rawframe/test/test.h"
 #include "rawframe/tilemap/tilemap.h"
+#include "rawframe/world/column_query.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world/world.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <numbers>
@@ -236,6 +238,31 @@ RAWFRAME_TEST(ABodyTellsHowFarItsShapeReachesFromItsOrigin) {
     RAWFRAME_EXPECT(std::abs(scene.physics->reach(kLevel) - std::sqrt(45.0)) < 1e-6);
     RAWFRAME_EXPECT(scene.physics->reach(kRefused) == 0);
     RAWFRAME_EXPECT(scene.physics->reach(kBodiless) == 0);
+}
+
+RAWFRAME_TEST(AStepLeavesAtRestWhatItOnlyReads) {
+    // An impulse of nought, no target, and what its shape is made of: none is
+    // handed out to be written, so replication has nothing to look at again.
+    Scene scene;
+    const world::EntityHandle kBody = scene.body(kCrate, {.x = 0, .y = 0});
+    RAWFRAME_EXPECT(scene.world.insert(kBody, *scene.schema->key<Target2D>(), Target2D{}).has_value());
+    RAWFRAME_EXPECT(scene.world.insert(kBody, *scene.schema->key<Tiles2D>(), Tiles2D{}).has_value());
+    const std::array<world::ColumnTerm, 3> kTerms = {
+        world::ColumnTerm{*scene.schema->find(Impulse2D::kComponentTypeId)},
+        world::ColumnTerm{*scene.schema->find(Target2D::kComponentTypeId)},
+        world::ColumnTerm{*scene.schema->find(Tiles2D::kComponentTypeId)}};
+    auto read = *world::ColumnQuery::resolve(kTerms, *scene.schema);
+    const auto kVersion = [&] {
+        std::uint64_t version = 0;
+        read.forEachChunk(scene.world, [&version](const world::ColumnChunk& chunk) {
+            version = chunk.version;
+        });
+        return version;
+    };
+    scene.run(2);
+    const std::uint64_t kBefore = kVersion();
+    scene.run(5);
+    RAWFRAME_EXPECT(kBefore != 0 && kVersion() == kBefore);
 }
 
 RAWFRAME_TEST(ATilesBodyIsStaticSolidAndOfAKnownTilemap) {

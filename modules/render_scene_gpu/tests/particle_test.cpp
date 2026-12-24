@@ -502,7 +502,8 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     // In a room of its own light, in place of the sky's: red from the right
     // and green from above, in the World's axes though the room is turned a
     // quarter about the eye's way; half of it where the room's side ends a
-    // twentieth of its size before the particle.
+    // twentieth of its size before the particle. Many deep, since one alone
+    // shows what is behind it.
     const auto kRoom = cubeOf({{{0, 1, 0}, {0, 0, 0}, {0, 0, 0}, {1, 0, 0}, {0, 0, 0}, {0, 0, 0}}});
     const render_scene_gpu::TextureSource kTextures = [&kRoom](std::uint64_t id) {
         return id == 0xc0be ? kRoom : nullptr;
@@ -513,6 +514,9 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
         given.lights.sky = {0, 0, 20000};
         given.lights.ground = {0, 0, 20000};
         given.particles.records[0].body = body;
+        given.particles.records.resize(1);
+        given.particles.records.resize(16, given.particles.records[0]);
+        given.particles.emitters[0].count = 16;
         const std::array<float, 3> kPlace = given.particles.records[0].place;
         given.probes = {{.position = {kPlace[0] + shift, kPlace[1], kPlace[2]},
                          .turn = {0, 0, 0.70710678F, 0.70710678F},
@@ -680,6 +684,76 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     // gets with the sun, as steam is.
     RAWFRAME_EXPECT(kSurface < kThinWith && kThickSurface > kSurface + 10);
     RAWFRAME_EXPECT(std::abs(kApart - kThin) < 3 && kAsOne < kThin - 20);
+    // Under a sky over black ground, seen from below: what of the sky comes
+    // through; and with the sun behind the eye alone, `hidden` deep from it.
+    const auto kInside = [&](std::size_t many, bool fromBelow, std::uint16_t hidden, bool surface = false) {
+        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(white)), 0, 3);
+        given.shadows.count = 0;
+        given.lights.toSun = kBack;
+        given.lights.sun.fill(fromBelow ? 0.0F : 30000.0F);
+        given.lights.sky.fill(fromBelow ? 8000.0F : 0.0F);
+        given.lights.ground = {0, 0, 0};
+        particles::ParticleRecord record = given.particles.records[0];
+        record.cover[0] = hidden;
+        if (fromBelow) {
+            given.view = {1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1};
+            record.place = {0, 5, 0};
+        }
+        given.particles.records.assign(many, record);
+        given.particles.emitters[0].lit = true;
+        given.particles.emitters[0].surface = surface;
+        given.particles.emitters[0].count = static_cast<std::uint32_t>(many);
+        const auto kPixels =
+            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
+    };
+    const int kThinBelow = kInside(1, true, 0);
+    const int kThickBelow = kInside(16, true, 0);
+    const int kLeafBelow = kInside(1, true, 0, true);
+    // Eight deep, as a half float.
+    const int kOutside = kInside(16, false, 0);
+    const int kWithin = kInside(16, false, 0x4800);
+    const int kStone = kInside(16, false, 0, true);
+    const int kStoneWithin = kInside(16, false, 0x4800, true);
+    std::printf("under the sky: %d, thick %d, a leaf %d; toward the sun: %d, within %d, stones %d and %d\n",
+                kThinBelow,
+                kThickBelow,
+                kLeafBelow,
+                kOutside,
+                kWithin,
+                kStone,
+                kStoneWithin);
+    RAWFRAME_EXPECT(kThinBelow > kThickBelow + 20 && kThinBelow > kLeafBelow + 20);
+    RAWFRAME_EXPECT(kWithin < kOutside - 15 && kWithin > 0 && kStoneWithin == kStone);
+    // A leaf or a stone takes the sun as a box of its look does, whose face
+    // is where its middle is: bright with the sun behind the eye, and in its
+    // own shade against it.
+    const auto kLikeABox = [&](std::array<float, 3> toSun, bool boxed) {
+        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(grey)), 0, 3);
+        given.shadows.count = 0;
+        given.lights.toSun = toSun;
+        given.lights.sun = {15000, 15000, 15000};
+        given.lights.sky = {0, 0, 0};
+        given.lights.ground = {0, 0, 0};
+        given.particles.emitters[0].lit = true;
+        given.particles.emitters[0].surface = true;
+        if (boxed) {
+            given.particles = {};
+            given.draws = {box(6, 1, {1, 1, 1, 1})};
+        }
+        const auto kPixels =
+            boxed ? drawn(**framer, **made, given, kMeshes)
+                  : drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
+    };
+    const int kStoneWith = kLikeABox(kBack, false);
+    const int kBoxWith = kLikeABox(kBack, true);
+    const int kStoneAgainst = kLikeABox(kAhead, false);
+    const int kBoxAgainst = kLikeABox(kAhead, true);
+    std::printf(
+        "with the sun: a stone %d, a box %d; against it %d and %d\n", kStoneWith, kBoxWith, kStoneAgainst, kBoxAgainst);
+    RAWFRAME_EXPECT(kBoxWith > 60 && std::abs(kStoneWith - kBoxWith) < 15);
+    RAWFRAME_EXPECT(kStoneAgainst < 5 && kBoxAgainst < 5);
     // Brighter than white, an orange one is brighter and as orange.
     const auto kOrange = [&](float brightness) {
         SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(white)), 0, 3);
@@ -819,6 +893,10 @@ RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
     frame.particles.emitters[0].surface = true;
     const int kStoneToward = kDeepAt(0);
     const int kStoneAway = kDeepAt(0x4248);
+    frame.particles.records.resize(1);
+    frame.particles.emitters[0].count = 1;
+    const int kLoneToward = kShown(0);
+    const int kLoneAway = kShown(0x4248);
     const auto kLeaf = [&](std::size_t many) {
         frame.particles.records.assign(many, kDeep[0]);
         for (particles::ParticleRecord& record : frame.particles.records) {
@@ -830,7 +908,9 @@ RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
     };
     const auto kOne = kLeaf(1);
     const auto kMany = kLeaf(16);
-    std::printf("stones as deep %d and %d; a leaf %d %d %d, as deep %d %d %d\n",
+    std::printf("a stone %d and %d, as deep %d and %d; a leaf %d %d %d, as deep %d %d %d\n",
+                kLoneToward,
+                kLoneAway,
                 kStoneToward,
                 kStoneAway,
                 kOne[0],
@@ -839,7 +919,8 @@ RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
                 kMany[0],
                 kMany[1],
                 kMany[2]);
-    RAWFRAME_EXPECT(std::abs(kStoneToward - kToward) < 3 && std::abs(kStoneAway - kAway) < 3);
+    RAWFRAME_EXPECT(kLoneToward > kLoneAway + 5);
+    RAWFRAME_EXPECT(std::abs(kStoneToward - kLoneToward) < 3 && std::abs(kStoneAway - kLoneAway) < 3);
     RAWFRAME_EXPECT(kOne[1] > kOne[0] + 10 && kOne[0] > kOne[2] + 10);
     for (std::size_t channel = 0; channel < 3; ++channel) {
         RAWFRAME_EXPECT(std::abs(kMany.at(channel) - kOne.at(channel)) < 4);

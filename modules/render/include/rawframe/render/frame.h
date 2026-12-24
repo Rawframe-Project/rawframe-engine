@@ -328,6 +328,9 @@ private:
     std::vector<std::uint32_t> orders_;
 };
 
+/// The frames in a row the device may have no room for.
+inline constexpr int kMostRefusedFrames = 24;
+
 class Frames {
 public:
     Frames() = default;
@@ -379,6 +382,11 @@ public:
     virtual void waiting() noexcept = 0;
     /// How the last frame done kept up with the device.
     [[nodiscard]] virtual FramePace pace() const noexcept = 0;
+    /// Whether the last frame planned came to nothing, so what was prepared for
+    /// it was never seen: the device had no room for it, or somebody who draws
+    /// was not ready. The picture before it stands. Past `kMostRefusedFrames`
+    /// in a row that the device had no room for no more frames are made.
+    [[nodiscard]] virtual bool lost() const noexcept = 0;
     /// Times the passes of every frame from the next on, or no longer:
     /// an editor's preview asks while it looks.
     virtual void timePasses(bool timed) noexcept = 0;

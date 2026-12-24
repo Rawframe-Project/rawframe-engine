@@ -25,13 +25,12 @@ struct Placing
     float4 above;
     float4 below;
     // How many places, the first word of what they see, and where their light
-    // goes, in sixteen bytes; and the places a row and the rows a layer.
+    // goes, in sixteen bytes; the places a row and the rows a layer.
     uint4 what;
     uint4 count;
-    // What of outside is another room's: the light that comes from each side
-    // by that room's picture, in the World's axes; in the first's last number
-    // what the rooms leave to the sky.
-    float4 rooms[9];
+    // What comes from the rooms round this one: its first two ways in `around`,
+    // how many points tell it, and the axis they lie along, end to end.
+    uint4 round;
     // The share of all directions each way has.
     float4 shares[18];
 }
@@ -47,6 +46,10 @@ struct Placing
 // Eight times sixteen bytes a place: twenty-seven halves of light, a half
 // that says how much the place counts, and the distances.
 [[vk::binding(5, 0)]] RWStructuredBuffer<uint4> lit;
+// What of outside is another room's, by this box's ways, two ways a row and
+// the points one after another: the light that room's picture shows there,
+// told as the places' is, and what it leaves to the sky, in halves.
+[[vk::binding(6, 0)]] StructuredBuffer<uint4> around;
 
 static const uint kSeenWords = 56u;
 static const uint kLitWords = 8u;
@@ -62,17 +65,20 @@ float3 turned(float4 turn, float3 toward)
     return unturned(float4(-turn.xyz, turn.w), toward);
 }
 
-// Below nought beside one far brighter side, as nine terms tell it: cut off
-// here, the sum of all ways would be too bright.
-float3 roomsToward(float3 way)
+// What the rooms round this one give and leave a place `along` its longest
+// side, from nought to one: the points on either side, as near as each is.
+float4 roomsToward(uint way, float along)
 {
-    const float4 terms[9] = placing.rooms;
-    return terms[0].rgb * 0.282095 +
-           (terms[1].rgb * way.y + terms[2].rgb * way.z + terms[3].rgb * way.x) * 0.488603 +
-           (terms[4].rgb * (way.x * way.y) + terms[5].rgb * (way.y * way.z) + terms[7].rgb * (way.x * way.z)) *
-               1.092548 +
-           terms[6].rgb * (0.315392 * (3.0 * way.z * way.z - 1.0)) +
-           terms[8].rgb * (0.546274 * (way.x * way.x - way.y * way.y));
+    const float at = along * float(placing.round.y - 1u);
+    const uint low = min(uint(at), placing.round.y - 2u);
+    const uint row = placing.round.x + low * (kWays / 2u) + way / 2u;
+    const uint4 first = around[row];
+    const uint4 next = around[row + kWays / 2u];
+    const uint2 a = way % 2u == 0u ? first.xy : first.zw;
+    const uint2 b = way % 2u == 0u ? next.xy : next.zw;
+    return lerp(float4(unpackHalf2x16ToFloat(a.x), unpackHalf2x16ToFloat(a.y)),
+                float4(unpackHalf2x16ToFloat(b.x), unpackHalf2x16ToFloat(b.y)),
+                at - float(low));
 }
 
 // What comes from beyond the room along `way`, in the World's axes. A way is
@@ -80,14 +86,15 @@ float3 roomsToward(float3 way)
 // what it reflects. The ground's light comes from below the horizon and the
 // other from above it, all of it: a surface that sees both takes them by how
 // far it is turned up, which is how the scene mixes them where no place does.
-float3 outsideAlong(float3 way)
+// `rooms` is what the rooms round this one give and leave.
+float3 outsideAlong(float3 way, float4 rooms)
 {
     const float up = way.y > 0.0 ? 1.0 : 0.0;
     const float3 looks =
         placing.sky.w > 0.5
             ? placing.sky.rgb * environment.SampleLevel(blended, way, 0.35 * (placing.sky.w - 1.0)).rgb
             : lerp(placing.ground.rgb, placing.sky.rgb, up);
-    return (looks + lerp(placing.below.rgb, placing.above.rgb, up)) * placing.rooms[0].w + roomsToward(way);
+    return (looks + lerp(placing.below.rgb, placing.above.rgb, up)) * rooms.w + rooms.rgb / placing.below.w;
 }
 
 // What the walls give `at`, along the box's axes, along `way`: what the
@@ -114,6 +121,8 @@ void light(uint3 id : SV_DispatchThreadID)
     const float3 stands = float3(float(id.x % count.x), float((id.x / count.x) % count.y), float(id.x / (count.x * count.y)));
     const float3 apart = 2.0 * placing.extent.xyz / (float3(count) - 0.8);
     const float3 at = (stands + 0.1) * apart - placing.extent.xyz;
+    const uint longest = placing.round.z;
+    const float along = clamp(0.5 + 0.5 * at[longest] / placing.extent[longest], 0.0, 1.0);
     float3 terms[9];
     for (uint term = 0u; term < 9u; ++term)
     {
@@ -127,7 +136,7 @@ void light(uint3 id : SV_DispatchThreadID)
         float3 comes = float3(0.0);
         if (outside > 0.0)
         {
-            comes = outside * outsideAlong(turned(placing.turn, way));
+            comes = outside * outsideAlong(turned(placing.turn, way), roomsToward(each, along));
         }
         if (outside < 1.0 && placing.walls.x >= 0.0)
         {

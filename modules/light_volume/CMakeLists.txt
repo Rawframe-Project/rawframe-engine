@@ -1,7 +1,7 @@
 # Light volumes: what each place of a box sees of what is round it, worked out
 # from triangles in plain code, so that a cook and a game share it.
 rawframe_module(NAME light_volume
-    SOURCES src/trace.cpp src/seen.cpp src/volume.cpp src/document.cpp src/packed.cpp
+    SOURCES src/trace.cpp src/seen.cpp src/volume.cpp src/sharing.cpp src/document.cpp src/packed.cpp
     DEPS result base
 )
 

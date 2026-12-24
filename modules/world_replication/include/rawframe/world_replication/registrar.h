@@ -20,6 +20,8 @@ namespace rawframe::world_replication {
 ///                                    every tick (0)
 ///   replication.egress_bytes_per_second
 ///                                    state bytes per connection (65536)
+///   replication.compensated_lag_ms   the most of a player's lag a shot cast
+///                                    back in time makes up for (250)
 ///   replication.interest             false sends every entity to every
 ///                                    connection, whatever the game's
 ///                                    interest, as an editor's World does

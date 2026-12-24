@@ -1,7 +1,9 @@
 // Centered metering on lavapipe: a sunlit white box in the middle
 // of a dim sky. Every pixel counted alike, the box's few bright ones fall
 // in the brightest tenth left out and the sky sets the exposure; with the
-// middle counting more, the box does, and the sky shows darker.
+// middle counting more, the box does, and the sky shows darker. A frame that
+// is dropped leaves the exposure it had, and the picture kept of the frames
+// before.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -15,6 +17,27 @@
 using namespace rawframe;
 using namespace rawframe::scene_fixture;
 using render_scene::SceneFrame;
+
+namespace {
+
+/// Joins a frame and lets it fail.
+class Fails final : public render::FrameRecorder {
+public:
+    void plan(render::UploadBudget& /*uploads*/, std::uint32_t /*height*/) override {
+    }
+    result::Status declare(render::Frame& /*frame*/) override {
+        return {};
+    }
+    result::Status record(render::Frame& /*frame*/) override {
+        return std::unexpected<result::Error>{
+            result::fail(result::ErrorClass::Unavailable, render::kRenderDomain, result::ErrorCode{1}, "no room")
+                .error()};
+    }
+    void ended(bool /*submitted*/) noexcept override {
+    }
+};
+
+} // namespace
 
 RAWFRAME_TEST(CenteredMeteringCountsTheMiddleMore) {
     const auto kDevice = opened();
@@ -57,9 +80,23 @@ RAWFRAME_TEST(CenteredMeteringCountsTheMiddleMore) {
                           .snap = true};
         static_cast<void>(drawn(**framer, **made, frame, kMeshes));
         frame.metering.snap = false;
-        const auto kPixels = drawn(**framer, **made, frame, kMeshes);
+        frame.temporal.enabled = frame.temporal.history = true;
+        const auto kPixels =
+            drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::historyReused);
         RAWFRAME_EXPECT(kPixels.has_value());
-        return kPixels.has_value() ? at(*kPixels, 2, 2)[0] : -1;
+        const int kShown = kPixels.has_value() ? at(*kPixels, 2, 2)[0] : -1;
+        Fails fails;
+        (*made)->prepare(&frame, kMeshes);
+        RAWFRAME_EXPECT(!(*framer)
+                             ->make(std::array<render::FrameRecorder*, 3>{made->get(), &(*made)->ahead(), &fails},
+                                    {.width = kSide, .height = kSide})
+                             .has_value());
+        const std::uint64_t kReused = (*made)->statistics().historyReused;
+        const auto kAfter = drawn(**framer, **made, frame, kMeshes);
+        RAWFRAME_EXPECT(kAfter.has_value() && std::abs(at(*kAfter, 2, 2)[0] - kShown) <= 1 &&
+                        (*made)->statistics().historyReused == kReused + 1);
+        frame.temporal.enabled = false;
+        return kShown;
     };
     const int kEvenly = kCorner(0);
     const int kCentered = kCorner(1);

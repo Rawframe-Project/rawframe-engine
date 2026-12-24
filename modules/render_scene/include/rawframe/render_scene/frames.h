@@ -90,6 +90,11 @@ public:
     /// is not drawn again, is taken too. A render texture's drawn on demand
     /// that it did not take is offered again, as one missed.
     virtual void taken() noexcept = 0;
+    /// `lost` is asked before each extraction, where the frames queued last
+    /// were `taken`: where it says yes they came to nothing on the device
+    /// (`render::Frames::lost`), and are as if none had taken them. Empty, what
+    /// is taken is drawn.
+    virtual void lostWhen(std::function<bool()> lost) = 0;
     /// The color around the regions, 8-bit sRGB: a constrained aspect's
     /// bars, else black.
     [[nodiscard]] virtual std::array<std::uint8_t, 3> bars() const noexcept = 0;
