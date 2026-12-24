@@ -27,6 +27,8 @@ jobs:
     if: github.repository == 'Rawframe-Project/rawframe-engine'
     runs-on: windows-2025
     timeout-minutes: 60
+    env:
+      SCCACHE_CACHE_SIZE: 600M
     permissions:
       contents: read
     steps:
@@ -44,6 +46,24 @@ jobs:
           # the image raises the Clang the STL accepts, and a separately
           # installed LLVM falls behind it.
           "$vs\VC\Tools\Llvm\x64\bin" >> $env:GITHUB_PATH
+      # The compiler's cache: ccache keeps nothing that is compiled with
+      # clang-cl's /clang: options, as the engine is. Kept by runs on main alone.
+      - name: sccache
+        env:
+          VERSION: v0.23.0
+          SHA256: 7c206a459043cedd80071427ab405001db4dc839fef9eb39989f24246d3d201e
+        run: |
+          name="sccache-$VERSION-x86_64-pc-windows-msvc"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sccache.zip" "https://github.com/mozilla/sccache/releases/download/$VERSION/$name.zip"
+          echo "$SHA256 *$RUNNER_TEMP/sccache.zip" | sha256sum -c -
+          /c/Windows/System32/tar.exe -xf "$RUNNER_TEMP/sccache.zip" -C "$RUNNER_TEMP"
+          cygpath -w "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - name: Restore the compiler's cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/Mozilla/sccache
+          key: sccache-windows-development-${{ github.sha }}
+          restore-keys: sccache-windows-development-
       - name: Restore MsQuic and OpenSSL
         id: quic
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -59,6 +79,8 @@ jobs:
         run: >-
           cmake --preset windows-development "-DRAWFRAME_BASH=C:/Program Files/Git/bin/bash.exe"
           "-DPython3_EXECUTABLE=$((Get-Command python).Source)" "-DRAWFRAME_TEST_FILES:PATH=."
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
       - name: Keep MsQuic and OpenSSL
         if: steps.quic.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -75,6 +97,14 @@ jobs:
             [[ "$target" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || { echo "not a target: $target"; exit 2; }
           done
           cmake --build out/windows-development --target "${targets[@]}"
+          sccache --show-stats
+      - name: Keep the compiler's cache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/Mozilla/sccache
+          key: sccache-windows-development-${{ github.sha }}
+        continue-on-error: true
       - name: Gather the programs
         run: |
           cd out/windows-development
