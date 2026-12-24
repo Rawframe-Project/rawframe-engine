@@ -6,6 +6,7 @@
 #include "rawframe/result/result.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <initializer_list>
 #include <map>
@@ -52,6 +53,10 @@ constexpr mrhiFormat kLandHeightFormat = mrhi_formatR32Float;
 constexpr mrhiFormat kLandFormat = mrhi_formatRg32Float;
 /// The frame's picture, as `render` declares it.
 constexpr mrhiFormat kPictureFormat = mrhi_formatRgba8UnormSrgb;
+
+/// What a frame spends on asking for programs it sees for the first time: half
+/// of one at 60 a second, so that what a player sees goes on moving.
+inline constexpr std::chrono::milliseconds kLongestAsking{8};
 
 /// A pipeline asked of the device, graphics or compute, and whether it is
 /// made.
@@ -320,6 +325,8 @@ struct Pipelines {
     /// take: set once, before they are first asked for; nought until then.
     Multisampled multisampled;
     std::uint32_t samples = 0;
+    /// Whether any view drew a picture with them that lacked nothing.
+    bool drewWhole = false;
     /// Every material's own program a frame has named, by its program,
     /// held so no other takes its place while its pipelines live.
     std::map<const material::ProgramMaterial*, ProgramShading> programs;
@@ -360,8 +367,10 @@ struct Pipelines {
     /// for, plain and, where the frame wants them, under decals and
     /// multisampled (`sampled`); those asked before polled. A program refused
     /// is refused for good, and is no frame's failure. `ids` are the materials'
-    /// identities, at the places of `named`.
-    void wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named,
+    /// identities, at the places of `named`. Of the programs not seen before one
+    /// has its shaders made, and more until `kLongestAsking` has passed: whether
+    /// none is left for the next frame.
+    bool wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named,
                       std::span<const std::uint64_t> ids,
                       bool decaled,
                       bool sampled);

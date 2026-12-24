@@ -240,6 +240,7 @@ struct SceneRenderer::State {
             leastSince = kNow;
         }
         whole = whole || (!unfinished && missing() == 0) || kNow - leastSince >= kLongestForNothing;
+        pipelines->drewWhole = pipelines->drewWhole || whole;
     }
 
     [[nodiscard]] bool settled() const {
@@ -556,8 +557,11 @@ struct SceneRenderer::State {
         }
         device->pump();
         RAWFRAME_TRY_ASSIGN(const bool kReady, pipelines->ready());
+        // Nothing else wants the processor as much until a picture is whole.
+        device->compileWide(!pipelines->drewWhole);
         if (!kReady) {
             ++statistics.framesWaiting;
+            pipelines->wantPrograms(frame->programs, frame->materialIds, !frame->decals.empty(), false);
             return {};
         }
         // Each part of the frame says what it goes without.
@@ -789,8 +793,8 @@ struct SceneRenderer::State {
         // drawn in that runs a material's code has its program's pipeline.
         const bool kDecaled = decalAtlas->drawn() > 0;
         const bool kSurfaced = models->surfaced();
-        pipelines->wantPrograms(frame->programs, frame->materialIds, kDecaled, kSampling);
-        unfinished = unfinished || pipelines->programsWaiting();
+        const bool kAsked = pipelines->wantPrograms(frame->programs, frame->materialIds, kDecaled, kSampling);
+        unfinished = unfinished || !kAsked || pipelines->programsWaiting();
         pipelines->forgetPrograms();
         pipelines->tellRefused(statistics);
         for (const Runs* kRuns :

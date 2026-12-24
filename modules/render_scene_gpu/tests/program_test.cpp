@@ -1086,6 +1086,15 @@ RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     RAWFRAME_EXPECT(kCounts.frames == kBefore + 4 && kCounts.programModelsDrawn == 0 &&
                     kCounts.programModelsWaiting >= 400);
     released = true;
+    // Materials that go while theirs are still compiled leave nothing behind:
+    // what nobody names is answered too, and let go.
+    frame.programs = {nullptr};
+    frame.draws.resize(1);
+    for (int wait = 0; wait < 60'000 && kCounts.programsHeld > 0; ++wait) {
+        RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    RAWFRAME_EXPECT(kCounts.programsHeld == 0);
 }
 
 #endif

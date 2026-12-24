@@ -110,7 +110,8 @@ struct Settings {
     std::uint64_t iterationRate = 120;
     std::uint64_t maximumIterations = 0;
     std::optional<std::size_t> cpuWorkers;
-    std::size_t ioWorkers = execution::kDefaultBlockingIoWorkers;
+    /// Absent: `ioWorkersFor` the role.
+    std::optional<std::size_t> ioWorkers;
     execution::MonotonicDuration shutdownBudget = execution::MonotonicDuration::fromSeconds(5);
     /// Two seconds, so a normal shutdown, the drain and the composition's
     /// stop, stays within the 8 s at their defaults.
@@ -144,6 +145,14 @@ bool drawsBesideByDefault() noexcept {
 bool mayDrawBeside(composition::Platform platform) noexcept {
     return RAWFRAME_THREADS != 0 && platform != composition::Platform::Android &&
            platform != composition::Platform::Ios;
+}
+
+/// What may draw compiles its pipelines on them until its first picture, on as
+/// many as the processor runs threads.
+std::size_t ioWorkersFor(composition::TargetRole role) noexcept {
+    return role == composition::TargetRole::Client || role == composition::TargetRole::Tool
+               ? std::max(execution::effectiveParallelism(), execution::kDefaultBlockingIoWorkers)
+               : execution::kDefaultBlockingIoWorkers;
 }
 
 /// The longest a normal stop can take: the drain and the composition's stop.
@@ -180,11 +189,13 @@ std::optional<std::string_view> readSettings(const composition::Configuration& c
         }
         settings.cpuWorkers = static_cast<std::size_t>(*kWorkers);
     }
-    const auto kIo = configuration.unsignedInteger("host.io_workers", settings.ioWorkers);
-    if (!kIo.has_value()) {
-        return "host.io_workers";
+    if (configuration.text("host.io_workers")) {
+        const auto kIo = configuration.unsignedInteger("host.io_workers", 0);
+        if (!kIo.has_value()) {
+            return "host.io_workers";
+        }
+        settings.ioWorkers = static_cast<std::size_t>(*kIo);
     }
-    settings.ioWorkers = static_cast<std::size_t>(*kIo);
     const auto kBudget = configuration.unsignedInteger("host.shutdown_budget_ms", shutdownBudgetMs);
     if (!kBudget.has_value() || *kBudget == 0 || *kBudget > 600'000) {
         return "host.shutdown_budget_ms";
@@ -369,7 +380,7 @@ struct Host::State {
         cpu.emplace(execution::ExecutorSettings{
             .kind = execution::ExecutorKind::Cpu, .workers = settings.cpuWorkers, .clock = &clock, .emitter = emitter});
         io.emplace(execution::ExecutorSettings{.kind = execution::ExecutorKind::BlockingIo,
-                                               .workers = settings.ioWorkers,
+                                               .workers = settings.ioWorkers.value_or(ioWorkersFor(request.role)),
                                                .clock = &clock,
                                                .emitter = emitter});
         root.emplace(clock);

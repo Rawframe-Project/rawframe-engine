@@ -70,6 +70,16 @@ std::string refusalOf(const result::Error& error, std::string_view part) {
     return made;
 }
 
+/// Whether a pipeline of it is asked for and not made.
+bool waits(const ProgramShading& shading) {
+    for (std::size_t variant = 0; variant < shading.variants.size() && !shading.refused; ++variant) {
+        if (shading.asked.at(variant) && !shading.variants.at(variant).ready) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::string textOf(const base::Bits128& digest) {
     std::string text(base::kBits128HexDigits, '0');
     base::formatBits128Hex(digest, std::span<char, base::kBits128HexDigits>{text.data(), text.size()});
@@ -84,13 +94,20 @@ base::Bits128 programScene() noexcept {
     return kDigest;
 }
 
-void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named,
+bool Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named,
                              std::span<const std::uint64_t> ids,
                              bool decaled,
                              bool sampled) {
+    const auto kBegan = std::chrono::steady_clock::now();
+    bool full = false;
+    bool all = true;
     for (std::size_t place = 0; place < named.size(); ++place) {
         const std::shared_ptr<const material::ProgramMaterial>& kProgram = named[place];
         if (kProgram == nullptr) {
+            continue;
+        }
+        if (full && !programs.contains(kProgram.get())) {
+            all = false;
             continue;
         }
         auto [at, made] = programs.try_emplace(kProgram.get());
@@ -171,6 +188,14 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
                 shading.refusal = refusalOf(kAsked.error(), kLabels.at(variant));
             }
         }
+        // Where each is compiled as it is asked for, all are: such a run's
+        // pictures hold the same whatever a compiler took.
+        full = full || (made && device->builds() != nullptr &&
+                        std::chrono::steady_clock::now() - kBegan >= kLongestAsking);
+    }
+    // Those of a material that changed meanwhile too, which nothing names now:
+    // one never answered would be held, and waited for, for good.
+    for (auto& [program, shading] : programs) {
         for (std::size_t variant = 0; variant < shading.variants.size() && !shading.refused; ++variant) {
             if (shading.asked.at(variant) && !shading.variants.at(variant).ready) {
                 const auto kAnswered = answered({&shading.variants.at(variant)});
@@ -181,20 +206,12 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
             }
         }
     }
+    return all;
 }
 
 bool Pipelines::programsWaiting() const {
     return std::ranges::any_of(programs, [](const auto& each) {
-        const ProgramShading& kShading = each.second;
-        if (kShading.refused) {
-            return false;
-        }
-        for (std::size_t variant = 0; variant < kShading.variants.size(); ++variant) {
-            if (kShading.asked.at(variant) && !kShading.variants.at(variant).ready) {
-                return true;
-            }
-        }
-        return false;
+        return waits(each.second);
     });
 }
 

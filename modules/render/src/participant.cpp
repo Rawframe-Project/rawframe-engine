@@ -3,6 +3,7 @@
 #include "rawframe/base/platform.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
+#include "rawframe/execution/bounds.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/headset.h"
 #include "rawframe/render/registrar.h"
@@ -621,7 +622,8 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .providedCapabilities = kProvided,
         .optionalCapabilities = kMaybe,
         .eligibility = {.roles = ~kServer},
-        .executor = {.blockingIo = true, .quota = {.maximumPendingTasks = kMostBuildsAtOnce, .mayOutlast = true}},
+        .executor = {.blockingIo = true,
+                     .quota = {.maximumPendingTasks = execution::kMaximumBlockingIoWorkers, .mayOutlast = true}},
         // Stopping releases surfaces, which waits for nothing; destroying the
         // device waits for it to idle and the driver to end its own threads,
         // some 20 ms on lavapipe and ten times that on a loaded machine.
