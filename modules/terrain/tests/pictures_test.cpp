@@ -69,7 +69,8 @@ RAWFRAME_TEST(AGroundsPicturesHoldItsSamples) {
     for (const std::byte kByte : kOpen.holes.levels.front().bytes) {
         holes.push_back(std::to_integer<int>(kByte));
     }
-    RAWFRAME_EXPECT(holes == std::vector<int>{255, 255, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0});
+    const std::vector<int> kOpened = {255, 255, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0};
+    RAWFRAME_EXPECT(holes == kOpened);
     // No layers, no weights.
     ground.terrain.layers.clear();
     ground.terrain.weights.clear();
