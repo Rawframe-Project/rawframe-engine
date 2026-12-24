@@ -116,6 +116,11 @@ public:
                             context.configuration().unsignedInteger("replication.egress_bytes_per_second", 65'536));
         const std::uint64_t kPerPublish =
             kEgress > (std::uint64_t{1} << 30U) ? 0 : kEgress * kRate.seconds * kPeriod / kRate.ticks;
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kCompensated,
+                            context.configuration().unsignedInteger("replication.compensated_lag_ms", 250));
+        if (kCompensated > 1000) {
+            return missing("replication.compensated_lag_ms is at most 1000");
+        }
         // Mapping declarations per publish, within the bound records.h gives.
         RAWFRAME_TRY_ASSIGN(
             const std::uint64_t kMappingBytes,
@@ -149,6 +154,7 @@ public:
                     .playerComponents = {plan->playerComponents().begin(), plan->playerComponents().end()},
                     .input = plan->input(),
                     .perception = plan->perceivedInput(),
+                    .perceptionMaximumLagMilliseconds = kCompensated,
                     .interest = kInterest ? plan->interest() : std::optional<InterestSettings>{},
                     .units = plan->streamedUnits(),
                     .reach = plan->interestReach(),

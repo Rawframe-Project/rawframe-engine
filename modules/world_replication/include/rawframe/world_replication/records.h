@@ -207,14 +207,13 @@ struct KeptPerception {
 
 /// Keeps a moment claimed by a command that arrived before tick `arrived`
 /// within `skew` ticks of `lag`, how far a connection's claims have lagged
-/// their arrival, and folds it into `lag` a sixty-fourth at a time: a claim
-/// moves it by a sixty-fourth of the skew at most, so a connection lying the
-/// same way every tick drags it about six ticks a second at 60 Hz, and one
-/// cannot pick a different moment for each shot. The first
-/// claim is kept as it is and starts `lag`; a moment of tick nought saw
+/// their arrival, and at most `most` ticks back whatever they did before. It
+/// folds it into `lag` a sixty-fourth at a time: a claim moves it by a
+/// sixty-fourth of the skew at most, so one cannot pick a different moment for
+/// each shot. The first claim starts `lag`; a moment of tick nought saw
 /// nothing and is kept, touching nothing.
-[[nodiscard]] KeptPerception
-keepPerception(PerceptionContext claimed, std::uint64_t arrived, double skew, std::optional<double>& lag) noexcept;
+[[nodiscard]] KeptPerception keepPerception(
+    PerceptionContext claimed, std::uint64_t arrived, double skew, double most, std::optional<double>& lag) noexcept;
 
 /// The checksum record: a client's hash of its whole predicted scope
 /// at a confirmed server tick (checksum.h), and the fingerprint of the scope

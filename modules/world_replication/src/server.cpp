@@ -314,6 +314,20 @@ std::uint64_t ReplicationServer::State::maximumAgeTicks(const Peer& peer) const 
     return std::max(kAge, settings.targetInputLead + kInputLeadSlack);
 }
 
+double ReplicationServer::State::furthestOf(const Peer& peer) const noexcept {
+    const double kMost = static_cast<double>(settings.perceptionMaximumLagMilliseconds) *
+                         static_cast<double>(peer.accept.tickRateTicks) /
+                         (1000.0 * static_cast<double>(std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1)));
+    // Its answers' round trip and how much it varies, a tick each way to the
+    // next pump, and the ticks its newest state ages until the next is sent. A
+    // client that answers late to look further off is sent its state as one
+    // that is.
+    const double kRound = peer.answer.has_value()
+                              ? *peer.answer + (4 * peer.answerVaries) + 1 + static_cast<double>(settings.statePeriod)
+                              : kMost;
+    return settings.perceptionBehind + std::min(kRound, kMost);
+}
+
 void ReplicationServer::State::applyInputs(world::World& world) {
     if (!settings.input || !input) {
         return;
@@ -384,7 +398,7 @@ Perception ReplicationServer::State::perceived(Peer& peer,
     if (!kSeen.has_value()) {
         return Perception{.viewer = peer.viewer};
     }
-    const KeptPerception kKept = keepPerception(*kSeen, arrived, settings.perceptionSkew, peer.lag);
+    const KeptPerception kKept = keepPerception(*kSeen, arrived, settings.perceptionSkew, furthestOf(peer), peer.lag);
     statistics.perceptionsClamped += kKept.clamped ? 1 : 0;
     return Perception{.baseTick = kKept.moment.baseTick, .fraction = kKept.moment.fraction, .viewer = peer.viewer};
 }

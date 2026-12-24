@@ -268,19 +268,17 @@ result::Result<InputWindow> decodeInputWindow(std::span<const std::byte> payload
     return window;
 }
 
-KeptPerception
-keepPerception(PerceptionContext claimed, std::uint64_t arrived, double skew, std::optional<double>& lag) noexcept {
+KeptPerception keepPerception(
+    PerceptionContext claimed, std::uint64_t arrived, double skew, double most, std::optional<double>& lag) noexcept {
     if (claimed.baseTick == 0) {
         return KeptPerception{.moment = claimed};
     }
     const double kClaimed = static_cast<double>(claimed.baseTick) + (claimed.fraction / 65536.0);
     const double kLag = static_cast<double>(arrived) - kClaimed;
-    if (!lag.has_value()) {
-        lag = kLag;
-        return KeptPerception{.moment = claimed};
-    }
-    const double kKept = std::clamp(kLag, *lag - skew, *lag + skew);
-    *lag += (kKept - *lag) / 64;
+    const double kFurthest = lag.has_value() ? std::min(*lag + skew, most) : most;
+    const double kNearest = lag.has_value() ? std::min(*lag - skew, kFurthest) : std::min(kLag, kFurthest);
+    const double kKept = std::clamp(kLag, kNearest, kFurthest);
+    lag = std::min(lag.has_value() ? *lag + ((kKept - *lag) / 64) : kKept, most);
     if (kKept == kLag) {
         return KeptPerception{.moment = claimed};
     }

@@ -108,6 +108,14 @@ struct ServerReplicationSettings {
     /// the lag the server measures for its connection (the smoothed lag of
     /// earlier claims behind their arrival) before it is clamped.
     double perceptionSkew = 6;
+    /// How much of a connection's lag a claimed moment may make up for: no
+    /// more than its own round trip as the server measures it, and never more
+    /// than this. A shot is cast back at most so far, and the ticks its client
+    /// shows others behind (`perceptionBehind`).
+    std::uint64_t perceptionMaximumLagMilliseconds = 250;
+    /// The ticks a client shows others behind the server, as its
+    /// `InterpolationSettings::delay`.
+    std::uint32_t perceptionBehind = 6;
     /// Every entity is in every connection's interest without one.
     std::optional<InterestSettings> interest;
     /// The game's districts, where it has any; read only under interest,

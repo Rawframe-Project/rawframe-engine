@@ -303,6 +303,8 @@ struct ReplicationServer::State {
     /// The ticks after which a value sent and unanswered goes again: as long
     /// as this connection's answers take, by the usual smoothing.
     [[nodiscard]] std::uint64_t waitOf(const Peer& peer) const noexcept;
+    /// How many ticks back `peer` may claim to have seen.
+    [[nodiscard]] double furthestOf(const Peer& peer) const noexcept;
 
     void onInput(Peer& peer, const network::SessionEvent& event);
 
