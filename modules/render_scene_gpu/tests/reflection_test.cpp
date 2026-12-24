@@ -6,6 +6,11 @@
 // map leans, what it mirrors moves, and the ambient occlusion does not.
 
 #include "fixture.h"
+#include "generated/coated_graph_scene_container.h"
+#include "generated/coated_graph_shadow_container.h"
+#include "generated/satin_scene_container.h"
+#include "generated/satin_shadow_container.h"
+#include "programs.h"
 #include "rawframe/light_volume/volume.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
@@ -210,6 +215,62 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
         RAWFRAME_EXPECT(same.has_value() && changed == 0);
     }
     RAWFRAME_EXPECT((*made)->statistics().framesMirrored > 8 && (*made)->statistics().framesMultisampled > 0);
+    // Black, rough and varnished, it shows the block in its varnish.
+    SceneFrame varnished = once;
+    varnished.samples = 1;
+    varnished.exposure = shown.exposure = 8;
+    varnished.draws[0].color = {0, 0, 0, 1};
+    varnished.materials[1] = render_scene::noMaterial();
+    varnished.programs = {nullptr, programOf(kCoatedGraphScene, kCoatedGraphShadow, material::Shading::Lit)};
+    const auto kVarnished =
+        drawnWith(**framer, **made, varnished, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+    shown.exposure = 12;
+    RAWFRAME_EXPECT(kVarnished.has_value());
+    if (!kVarnished.has_value()) {
+        return;
+    }
+    const std::array<int, 3> kIn = at(*kVarnished, kSide / 2, foot + 4);
+    const std::array<int, 3> kBeside = at(*kVarnished, 2, kSide - 3);
+    std::printf("a varnished floor below the block %d %d %d, aside %d %d %d\n",
+                kIn[0],
+                kIn[1],
+                kIn[2],
+                kBeside[0],
+                kBeside[1],
+                kBeside[2]);
+    RAWFRAME_EXPECT(red(kIn) && !red(kBeside));
+    // A satin metal takes nothing of what the screen has, and does so under any
+    // weight of a smooth varnish, which shows but its own twentieth. As a mirror
+    // it shows the block, blurred, bare and varnished.
+    for (const float kCoat : {0.0F, 0.4F, 1.0F}) {
+        SceneFrame metal = hall(true);
+        metal.draws[0].color[3] = kCoat;
+        metal.programs = {nullptr, programOf(kSatinScene, kSatinShadow, material::Shading::Lit)};
+        static_cast<void>(
+            drawnWith(**framer, **made, metal, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn));
+        const auto kScreen = kDrawn(metal);
+        SceneFrame mirroring = once;
+        mirroring.samples = 1;
+        mirroring.draws[0].color[3] = kCoat;
+        mirroring.programs = metal.programs;
+        const auto kMirror =
+            drawnWith(**framer, **made, mirroring, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+        RAWFRAME_EXPECT(kScreen.has_value() && kMirror.has_value());
+        if (!kScreen.has_value() || !kMirror.has_value()) {
+            return;
+        }
+        const std::array<int, 3> kFound = at(*kScreen, kSide / 2, foot + 4);
+        const std::array<int, 3> kMirrored = at(*kMirror, kSide / 2, foot + 4);
+        std::printf("a satin metal floor below the block, varnished by %.1f: %d %d %d, as a mirror %d %d %d\n",
+                    static_cast<double>(kCoat),
+                    kFound[0],
+                    kFound[1],
+                    kFound[2],
+                    kMirrored[0],
+                    kMirrored[1],
+                    kMirrored[2]);
+        RAWFRAME_EXPECT(kFound[0] < kFound[1] + 10 && kFound[1] > 40 && red(kMirrored));
+    }
     // Moved off the mirror's plane by its material, as waves are, the floor
     // shows it only where the mirror says how far they go.
     once.draws[0].model[13] -= 0.2F;
