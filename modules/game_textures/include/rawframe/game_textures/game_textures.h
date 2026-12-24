@@ -77,6 +77,8 @@ public:
     [[nodiscard]] std::shared_ptr<const texture::Texture> texture(std::uint64_t id, std::uint64_t tick) const;
 
     [[nodiscard]] TextureCounts counts() const noexcept;
+    /// The first declared texture that is neither ready nor failed yet.
+    [[nodiscard]] std::optional<std::uint64_t> pending() const noexcept;
 
     struct State;
 

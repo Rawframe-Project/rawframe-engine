@@ -1,3 +1,4 @@
+#include "camera.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/world/layer.h"
@@ -7,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 #include <optional>
 
 namespace rawframe::render_scene {
@@ -309,6 +311,39 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
             }
         });
     }
+    state.comings.clear();
+    for (world::ColumnQuery& query : state.comingQueries) {
+        query.forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+            for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                Coming coming;
+                std::memcpy(&coming, chunk.columns[0] + (row * sizeof(Coming)), sizeof(Coming));
+                const auto* pose =
+                    state.pose
+                        ? static_cast<const physics3d::Pose3D*>(world.getErased(chunk.entities[row], *state.pose))
+                        : nullptr;
+                const auto kEye = eyeOf({.offsetX = coming.offsetX,
+                                         .offsetY = coming.offsetY,
+                                         .offsetZ = coming.offsetZ,
+                                         .anchor = coming.anchor},
+                                        pose);
+                const bool kSound = kEye.has_value() &&
+                                    std::ranges::all_of(*kEye,
+                                                        [](double value) {
+                                                            return std::isfinite(value);
+                                                        }) &&
+                                    std::isfinite(coming.yaw) && std::isfinite(coming.pitch) && coming.fovY > 0 &&
+                                    coming.fovY < std::numbers::pi_v<float>;
+                if (kSound) {
+                    state.comings.push_back({.entity = chunk.entities[row],
+                                             .eye = *kEye,
+                                             .axes = axesOf(coming.yaw, coming.pitch),
+                                             .half = coming.fovY / 2});
+                }
+            }
+        });
+    }
+    std::ranges::stable_sort(state.comings, {}, &State::ComingView::entity);
+    state.comings.resize(std::min(state.comings.size(), kMostComings));
     state.emitters.clear();
     for (std::size_t component = 0; component < state.emitterQueries.size(); ++component) {
         state.emitterQueries[component].forEachChunk(world, [&](const world::ColumnChunk& chunk) {

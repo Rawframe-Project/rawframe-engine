@@ -86,6 +86,7 @@ result::Status
 ProbeAtlas::declare(const render_scene::SceneFrame& frame, bool made, const render::DeviceTextures& textures) {
     ++frame_;
     fills_.clear();
+    waits_ = false;
     drawn_ = 0;
     behind_ = 0;
     atlas_ = {};
@@ -104,8 +105,12 @@ ProbeAtlas::declare(const render_scene::SceneFrame& frame, bool made, const rend
         for (const std::uint64_t kPicture : kNearest) {
             const std::uint64_t kSource = textures.resource(kPicture);
             if (std::ranges::find(cubes_, kPicture, &Cube::picture) != cubes_.end() || kSource == 0 ||
-                !textures.cube(kPicture) || fills_.size() == kMostFills) {
+                !textures.cube(kPicture)) {
                 continue;
+            }
+            if (fills_.size() == kMostFills) {
+                waits_ = true;
+                break;
             }
             // A free cube, else the least lately drawn: there are as many as
             // are nearest, so one is not of them.

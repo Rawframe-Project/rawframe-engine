@@ -8,6 +8,7 @@
 #include "rawframe/world/random.h"
 #include "rawframe/world_kest/cursor_doors.h"
 #include "rawframe/world_kest/debug_doors.h"
+#include "rawframe/world_kest/frame_doors.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/sound_doors.h"
 #include "rawframe/world_replication/client_worlds.h"
@@ -416,6 +417,7 @@ public:
         // A sample sets no volume; rawframe.sound asks for its door.
         RAWFRAME_TRY(world_kest::addSoundDoors(table, nullptr));
         RAWFRAME_TRY(world_kest::addCursorDoors(table, nullptr));
+        RAWFRAME_TRY(world_kest::addFrameDoors(table, nullptr));
         RAWFRAME_TRY(world_kest::addDebugDoors(table, nullptr));
         for (const world_kest::CommandKind& command : shared.commands) {
             auto kind = std::make_unique<CommandDoorContext::Kind>();

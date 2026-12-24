@@ -14,9 +14,12 @@ add_library(rawframe_maul3d_vendor STATIC
     src/body_state.c
     src/broad_phase.c
     src/character.c
+    src/contact_ahead.c
     src/contact_kernel.c
     src/contact_prepare.c
+    src/contact_seams.c
     src/contact_solver.c
+    src/contact_surface.c
     src/continuous.c
     src/core.c
     src/destruction.c
@@ -98,6 +101,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/spherical_joint_params.c
     src/state_prefix.c
     src/step_scratch.c
+    src/submerged.c
     src/tree_rebuild.c
     src/triangle_contact.c
     src/vehicle.c

@@ -56,6 +56,7 @@ public:
         return ClientView{.world = world,
                           .seconds = static_cast<double>(simulation_->tick().value) *
                                      static_cast<double>(kRate.seconds) / static_cast<double>(kRate.ticks),
+                          .moment = static_cast<double>(simulation_->tick().value),
                           .tick = simulation_->tick().value};
     }
 

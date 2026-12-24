@@ -26,7 +26,7 @@ std::string restOf(const std::string& line) {
 
 std::string sectionName(std::string_view word) {
     // A section of the game description by what it holds.
-    constexpr std::array<std::pair<std::string_view, std::string_view>, 24> kNames = {{
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 25> kNames = {{
         {"program", "Program"},
         {"physics3d", "Physics"},
         {"physics2d", "2D physics"},
@@ -41,6 +41,7 @@ std::string sectionName(std::string_view word) {
         {"sample", "Input sampling"},
         {"presentation", "Presentation"},
         {"present", "Present systems"},
+        {"frame", "Frame systems"},
         {"spawn", "Spawned at start"},
         {"material", "Materials"},
         {"texture", "Textures"},

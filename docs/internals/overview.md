@@ -95,6 +95,7 @@ The games under `games/` are architecture tests as much as samples: a core syste
 | Quarry (`quarry`) | A voxel-like land of thousands of block entities, dug and built on. |
 | Reach (`reach`) | VR hands at a table: pose input, grabbing and throwing. |
 | Lighting (`lighting`) | The lighting fixture: materials, lights, shadows, probes and post-processing. |
+| Shore (`shore`) | Water one sees into, in the 3D scene: a bank, stones, a post and a crate under a clear stream. |
 | `arena`, `crowd`, `crates`, `ledges` and the variants | Fixtures for budgets and tests. |
 
 `templates/` holds the games a new game is made from, by `rawframe-author new` or Studio's start screen.

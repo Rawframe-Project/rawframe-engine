@@ -61,6 +61,17 @@ struct Camera {
 /// `rawframe.model.FIXED`: a camera placed in the World.
 inline constexpr std::uint32_t kCameraFixed = 1;
 
+/// `rawframe.model.Coming` as C++ reads it: a camera's place and lens.
+struct Coming {
+    float offsetX = 0;
+    float offsetY = 0;
+    float offsetZ = 0;
+    float yaw = 0;
+    float pitch = 0;
+    float fovY = 0;
+    std::uint32_t anchor = 0;
+};
+
 /// `rawframe.model.View` as C++ reads it: the render
 /// texture its entity's camera draws into, its order among the views
 /// naming it, and the update it asks for, where the texture is drawn on

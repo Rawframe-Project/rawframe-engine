@@ -731,9 +731,13 @@ static const mvfxFileField s_fields_mvfxEmitterDef[] = {
      "rateParameter"},
     {62, offsetof(mvfxEmitterDef, cover), mvfx_fieldStruct, 0, 1, &s_mvfxCoverCoupling, 0, 0,
      "cover"},
+    {63, offsetof(mvfxEmitterDef, distanceCurve), mvfx_fieldStruct, 0, 1, &s_mvfxCurve, 0, 0,
+     "distanceCurve"},
+    {64, offsetof(mvfxEmitterDef, distancePeriod), mvfx_fieldF32, 0, 1, nullptr, 0, 0,
+     "distancePeriod"},
 };
 static const mvfxFileType s_mvfxEmitterDef =
-    MVFX_FILE_TYPE(mvfxEmitterDef, 58, offsetof(mvfxFileDefaultBlock, mvfxEmitterDef));
+    MVFX_FILE_TYPE(mvfxEmitterDef, 60, offsetof(mvfxFileDefaultBlock, mvfxEmitterDef));
 
 static const mvfxFileField s_fields_mvfxQualityLevel[] = {
     {1, offsetof(mvfxQualityLevel, capacityScale), mvfx_fieldF32, 0, 1, nullptr, 0, 0,

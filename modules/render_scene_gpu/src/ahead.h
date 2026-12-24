@@ -22,25 +22,6 @@
 
 namespace rawframe::render_scene_gpu {
 
-/// Calls `each` with every texture `named`'s material samples that is not held
-/// whole; whether there is one.
-template <typename Each>
-bool lackedTextures(const render_scene::SceneFrame& scene,
-                    const render_scene::SceneNamed& named,
-                    const render::DeviceTextures& textures,
-                    Each&& each) {
-    bool any = false;
-    if (named.material < scene.textures.size()) {
-        scene.textures[named.material].forEach([&](const render_scene::SceneTexture& texture) {
-            if (!textures.holds(texture.id)) {
-                any = true;
-                each(texture.id);
-            }
-        });
-    }
-    return any;
-}
-
 class Ahead final : public render::FrameRecorder {
 public:
     /// Uploads `most` bytes a frame at the most into what `store` and
@@ -62,6 +43,9 @@ public:
 
     void plan(render::UploadBudget& /*uploads*/, std::uint32_t /*height*/) override {
         views_.clear();
+        // What the views to come were to draw a frame ago goes last.
+        held_.keep(comingMeshes_);
+        textures_->keep(comingTextures_);
     }
     result::Status declare(render::Frame& open) override;
     result::Status record(render::Frame& open) override;
@@ -79,11 +63,26 @@ private:
         const render_scene::SceneNamed* named = nullptr;
     };
 
+    /// Calls `each` with every texture `named`'s material samples.
+    template <typename Each>
+    static void forTextures(const View& view, const render_scene::SceneNamed& named, Each&& each) {
+        if (named.material < view.frame->textures.size()) {
+            view.frame->textures[named.material].forEach([&each](const render_scene::SceneTexture& texture) {
+                each(texture.id);
+            });
+        }
+    }
     /// What the views lack, the largest first, and room made for it.
     [[nodiscard]] std::vector<Lacking> lacking();
-    /// Makes room for as many meshes and textures, where no model of any World
-    /// names those that had it any more.
-    void makeRoom(std::size_t meshes, std::size_t textures);
+    struct Places {
+        std::size_t meshes = 0;
+        std::size_t textures = 0;
+    };
+    /// Makes room for `all` that is lacking, where no model of any World names
+    /// those that had it any more; and for what the views to come lack and
+    /// could be held, also where others are held that no view draws, or drew
+    /// before it rests, or is to draw.
+    void makeRoom(const Places& all, const Places& coming);
 
     mrhiDevice* native_ = nullptr;
     DeviceMeshes held_;
@@ -91,6 +90,13 @@ private:
     RendererStatistics* statistics_ = nullptr;
     std::uint64_t most_ = 0;
     std::vector<View> views_;
+    /// All that the views to come are to draw, held or not.
+    std::vector<std::uint64_t> comingMeshes_;
+    std::vector<std::uint64_t> comingTextures_;
+    /// The last frame in which the device had no memory for one of them, though
+    /// there was a place; none once one of them was loaded after it. Others
+    /// are let go for none again for some seconds.
+    std::optional<std::uint64_t> refusedIn_;
     std::optional<render::UploadShare> share_;
     std::optional<mrhiPassId> pass_;
     bool written_ = false;

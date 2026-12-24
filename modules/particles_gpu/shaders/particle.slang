@@ -171,7 +171,8 @@ struct Corner
     [[vk::location(5)]] float3 body;
     [[vk::location(6)]] float3 across;
     // The share of the sun's light that reaches it, and that of the light
-    // from around that does so straight; and one where light falls on it.
+    // from around that does so straight; and one where light falls on it, two
+    // where it is a surface and no haze.
     [[vk::location(7)]] float3 lit;
     // The cosine and the sine of its angle.
     [[vk::location(8)]] float2 angled;
@@ -428,7 +429,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
             const float2 away = float2((side & 1u) != 0u ? 1.0 : -1.0, (side & 2u) != 0u ? 1.0 : -1.0);
             reached += sunlit(here + (view.right.xyz * away.x + view.up.xyz * away.y) * size);
         }
-        corner.lit = float3(reached / 5.0, exp(-max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0);
+        corner.lit = float3(reached / 5.0, exp(-max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
     }
     return corner;
 }
@@ -478,14 +479,20 @@ static const float kOwnRound = 0.4;
 // Light keeps its way through thin steam, and loses it in thick (Henyey and
 // Greenstein's g to the power of one, and one more for each `kWidens` of
 // thickness): so against the sun the thin places shine, and with it behind the
-// eye the thick ones do. Next to none is lost on the way; and more comes out of
-// the side that faces the sun. `kThickOfDrawn` is how thick a body so opaque is.
+// eye the thick ones do. More comes out of the side that faces the sun, and
+// only the side in the shade loses more the thicker the body is.
+// `kThickOfDrawn` is how thick a body so opaque is.
 static const float kThickOfDrawn = 1.35;
-static const float kAheadWay = 0.81;
-static const float kWidens = 4.0;
-static const float kPasses = 93.0;
-static const float kGives = 1.8;
-static const float kSided = 0.785;
+static const float kAheadWay = 0.803;
+static const float kWidens = 3.9;
+static const float kPasses = 65.0;
+static const float kGives = 1.6;
+static const float kSided = 0.695;
+// How thick a body is that shows its particles' color as it is given: one
+// opaque particle's. What a smoke takes of the light it takes at every turn, so
+// thin places keep more of it than their color says and thick ones less, by the
+// root of how much thicker they are: followed through a plume with soot in it.
+static const float kColored = 5.28;
 
 // The share of the sun's illuminance a body `thick` gives toward the eye, as a
 // luminance: `ahead` the cosine between the eye's way and the light's, `faces`
@@ -494,7 +501,8 @@ float sunThrough(float thick, float ahead, float faces)
 {
     const float way = pow(kAheadWay, 1.0 + thick / kWidens);
     const float scattered = (1.0 - way * way) / (12.5663706 * pow(max(1.0 + way * way - 2.0 * way * ahead, 1e-4), 1.5));
-    return kGives * scattered * exp(-thick / kPasses) * (1.0 + kSided * faces);
+    const float shaded = 0.5 - 0.5 * faces;
+    return kGives * scattered * exp(-shaded * thick / kPasses) * (1.0 + kSided * faces);
 }
 
 // How thick the particle's body is where `placed` is seen.
@@ -524,7 +532,7 @@ float3 facing(float4 around[4], float3 normal, float open)
 // ground's from all around, or that of the rooms it is in. `bent` is the normal
 // its material's texture gives, in the particle's own axes (right, up, and
 // toward the eye); a ball's where it has none.
-float3 lightOn(Corner corner, float3 bent, float opacity)
+float3 lightOn(Corner corner, float3 bent, float thick)
 {
     const float3 toEye = -normalize(corner.placed + float3(0.0, 0.0, 1e-9));
     float3 round = corner.across + toEye * sqrt(max(1.0 - dot(corner.across, corner.across), 0.0));
@@ -534,11 +542,13 @@ float3 lightOn(Corner corner, float3 bent, float opacity)
         const float3 up = view.up.xyz * corner.angled.x - view.right.xyz * corner.angled.y;
         round = normalize(right * bent.x + up * bent.y + toEye * bent.z);
     }
-    const float3 faces = corner.body + kOwnRound * round;
+    // Its creases show where it stands alone. In a body thicker than one
+    // opaque particle light goes about for longer than a crease is wide, and
+    // comes out as if there were none: there it is a face toward the eye.
+    const float alone = kColored / max(thick, kColored);
+    const float3 faces = corner.body + kOwnRound * lerp(toEye, round, alone * alone);
     const float3 normal = faces / max(length(faces), 1e-3);
     const float3 toSun = view.light.toSun.xyz;
-    // One alone is as thick as it is drawn.
-    const float thick = kThickOfDrawn * max(thickAt(corner.placed, corner.gone.z), -log(1.0 - min(opacity, 0.98)));
     const float3 sun = view.light.sun.rgb * (sunThrough(thick, -dot(toEye, toSun), dot(normal, toSun)) * corner.lit.x);
     float3 around = facing(view.light.around, normal, corner.lit.y) * (1.0 - corner.rooms.y - corner.rooms.w);
     if (corner.rooms.y > 0.0)
@@ -658,7 +668,19 @@ float4 fs(Corner corner) : SV_Target0
     // Where light falls on it, its color is what it gives back of it.
     if (corner.lit.z > 0.5)
     {
-        color = bounded(color * lightOn(corner, bent, opacity) * exposure[0].value.y);
+        // One alone is as thick as it is drawn, and so is a surface: what
+        // lies before or behind it is no part of it.
+        const bool surface = corner.lit.z > 1.5;
+        const float drawn = -log(1.0 - min(opacity, 0.98));
+        const float thick = kThickOfDrawn * (surface ? drawn : max(thickAt(corner.placed, corner.gone.z), drawn));
+        // What is brighter than white takes nothing: that light is on top.
+        // The particle's color is what is in the air, the material's what
+        // the surface looks like: that one is as it is however thick.
+        const float3 air = corner.color.rgb;
+        const float over = max(max(max(air.r, air.g), air.b), 1.0);
+        const float3 taken = over * pow(max(air / over, float3(1e-4)), float3(sqrt(thick / kColored)));
+        const float3 left = tinted.rgb * (surface ? air : taken);
+        color = bounded(left * lightOn(corner, bent, thick) * exposure[0].value.y);
     }
     // Seen through the air: what arrives of it, and the air's own light
     // before what it covers. What multiplies does so less, for the air in

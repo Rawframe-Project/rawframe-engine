@@ -266,6 +266,8 @@ public struct Placed
 // the transmission's weight, nought for none, the color its volume
 // tints toward and the depth it reaches there, its thickness, and whether
 // it is thin walled (KHR_materials_transmission and KHR_materials_volume);
+// what the volume scatters by that depth (OpenPBR's transmission_scatter),
+// and whether its thickness is the way to what lies behind it;
 // how much of its diffuse light a thin wall scatters within it, nought for
 // none, that light's color, and which way it leaves: one all through it,
 // minus one all back, nought as much each way (OpenPBR's subsurface); and
@@ -289,6 +291,7 @@ public struct Evaluated
     public float transmission;
     public float3 transmissionColor;
     public float transmissionDepth;
+    public float3 transmissionScatter;
     public float thickness;
     public bool thinWalled;
     public float subsurface;

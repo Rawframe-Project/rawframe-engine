@@ -56,6 +56,16 @@ struct Scene::State {
     std::vector<ProbeInstance> probes;
     std::vector<world::ColumnQuery> volumeQueries;
     std::map<std::uint64_t, std::shared_ptr<const light_volume::Volume>> volumes;
+    /// The views to come: their queries, and those extracted, in the order of
+    /// their entities.
+    struct ComingView {
+        world::EntityHandle entity;
+        std::array<double, 3> eye{};
+        std::array<Vector, 3> axes{};
+        float half = 0;
+    };
+    std::vector<world::ColumnQuery> comingQueries;
+    std::vector<ComingView> comings;
     /// The decals' queries, and what the frame extracted.
     std::vector<world::ColumnQuery> decalQueries;
     std::vector<DecalInstance> decals;
@@ -210,9 +220,26 @@ struct Scene::State {
     const SceneFrame& queue(const SceneCamera& camera);
 
     /// Names `mesh` drawn with `material` for the frame, `size` large.
-    void name(std::uint64_t mesh, std::uint32_t material, float size, bool inView);
-    /// Names what a model that draws nothing now would draw, after all else.
-    void nameHidden(const Bounded& bounds, const Model& model);
+    void name(std::uint64_t mesh, std::uint32_t material, float size, NamedFor why);
+    /// Why what lies in a sphere out of view is wanted, its `center` relative
+    /// to `eye`, and how large it is there: by a view to come, of the frame's
+    /// `aspect` and `near` and its sun casting as far as `shadows`, or by the
+    /// World alone.
+    [[nodiscard]] std::pair<NamedFor, float> wantedAt(const Vector& center,
+                                                      float radius,
+                                                      const std::array<double, 3>& eye,
+                                                      float aspect,
+                                                      float near,
+                                                      float shadows) const;
+    /// Names what a model that draws nothing now would draw: for a view to come
+    /// that it would be in once shown, else after all else. The rest as in
+    /// `wantedAt`.
+    void nameHidden(const Bounded& bounds,
+                    const ModelInstance& instance,
+                    const std::array<double, 3>& eye,
+                    float aspect,
+                    float near,
+                    float shadows);
     /// Names what grows and stands, of every kind and level: whichever the
     /// view needs next, it stands about the eye in numbers.
     void namePlants();

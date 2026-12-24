@@ -28,7 +28,8 @@ result::Result<Material> statesIn(const Value* states) {
     if (states == nullptr) {
         return made;
     }
-    constexpr std::array<std::string_view, 4> kOrder = {"shading", "blend", "alpha_cutoff", "double_sided"};
+    constexpr std::array<std::string_view, 5> kOrder = {
+        "shading", "blend", "alpha_cutoff", "double_sided", "thickness"};
     if (states->kind() != Value::Kind::Object || states->names().empty()) {
         return invalid("a material's states are an object, left out when all are at their defaults");
     }
@@ -38,7 +39,8 @@ result::Result<Material> statesIn(const Value* states) {
         const Value& value = states->items()[at];
         const auto kPlace = std::ranges::find(kOrder, name);
         if (kPlace == kOrder.end() || static_cast<std::size_t>(kPlace - kOrder.begin()) < next) {
-            return invalid("a material's states are shading, blend, alpha_cutoff, and double_sided, in that order");
+            return invalid(
+                "a material's states are shading, blend, alpha_cutoff, double_sided, and thickness, in that order");
         }
         next = static_cast<std::size_t>(kPlace - kOrder.begin()) + 1;
         if (name == "shading" || name == "blend") {
@@ -62,6 +64,11 @@ result::Result<Material> statesIn(const Value* states) {
                 return invalid("a material's alpha cutoff is from nought to one, when not 0.5");
             }
             made.alphaCutoff = static_cast<float>(*kCutoff);
+        } else if (name == "thickness") {
+            if (value.kind() != Value::Kind::String || *value.text() != "behind") {
+                return invalid("a material's thickness is behind, when not the default");
+            }
+            made.reachesBehind = true;
         } else if (value.truth() != true) {
             return invalid("a material is double sided when it says so");
         }

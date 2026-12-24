@@ -23,6 +23,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         if (!kHeld(kEmitter.lifetime) || !kHeld(kEmitter.speed) || !kHeld(kEmitter.size)) {
             std::abort();
         }
+        if (kEmitter.brightnessParameter.has_value() && *kEmitter.brightnessParameter >= kVfx->parameters.size()) {
+            std::abort();
+        }
         for (const vfx::Force& kForce : kEmitter.forces) {
             if (kForce.strengthParameter.has_value() && *kForce.strengthParameter >= kVfx->parameters.size()) {
                 std::abort();

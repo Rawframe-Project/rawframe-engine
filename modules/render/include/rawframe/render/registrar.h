@@ -23,6 +23,9 @@ namespace rawframe::render {
 ///   render.device    which adapters may serve: `hardware` (a GPU) or `any`
 ///                    (a software rasterizer too: CI and tests); absent for
 ///                    no device
+///   render.adapter   a part of the name of the adapter to draw with, for a
+///                    machine with several; one that none has is told in the
+///                    log. Without it one with memory of its own goes first
 ///   render.present   the present policy: `vsync` (the default),
 ///                    `adaptive_vsync`, `low_latency_vsync`, or `immediate`
 ///   render.unavailable_says  `true` to say in the platform's message box,

@@ -15,6 +15,7 @@
 #include "kill.h"
 #include "life.h"
 #include "over_life.h"
+#include "rate_check.h"
 #include "refusal.h"
 #include "shape.h"
 #include "value.h"
@@ -34,42 +35,6 @@ MVFX_NODISCARD static bool IsWhite(const mvfxGradient* gradient)
 MVFX_NODISCARD static bool IsWithin(float x, float low, float high)
 {
     return x >= low && x <= high;
-}
-
-// Whether a rate curve is valid for an emitter of this rate and duration:
-// no keys, or keys over [0, 1] that bake to values never below 0 and never
-// past MVFX_MAX_SPAWN_RATE once times rate; naming the field it refuses
-// below the emitter's path at.
-static mvfxResult CheckRateCurve(const mvfxFieldPath* at, const mvfxEmitterDef* def)
-{
-    if (def->rateCurve.keyCount == 0)
-    {
-        return mvfx_success;
-    }
-    if (def->duration <= 0.0f)
-    {
-        return mvfxRefuseField(at, MVFX_TAG_EMITTER_DEF_RATE_CURVE, mvfx_errorInvalid);
-    }
-    mvfxFieldPath curveAt = mvfxFieldIn(at, MVFX_TAG_EMITTER_DEF_RATE_CURVE, -1);
-    mvfxResult curve = mvfxCheckCurve(&curveAt, &def->rateCurve, true);
-    if (curve != mvfx_success)
-    {
-        return curve;
-    }
-    mvfxRateCurve baked;
-    mvfxBakeRateCurve(&def->rateCurve, 1.0f, &baked);
-    if (!mvfxIsCurveTableNonNegative(&baked.table))
-    {
-        return mvfxRefuseHere(&curveAt, mvfx_errorInvalid);
-    }
-    for (int32_t i = 0; i < MVFX_CURVE_SAMPLES; ++i)
-    {
-        if (!((double)baked.table.samples[i] * (double)def->rate <= (double)MVFX_MAX_SPAWN_RATE))
-        {
-            return mvfxRefuseHere(&curveAt, mvfx_errorLimit);
-        }
-    }
-    return mvfx_success;
 }
 
 static mvfxResult CheckBurst(const mvfxFieldPath* at, const mvfxBurst* burst)
@@ -168,6 +133,10 @@ static uint32_t RefusedEmitterField(const mvfxEmitterDef* def, int32_t parameter
     {
         return MVFX_TAG_EMITTER_DEF_RATE_PARAMETER;
     }
+    if (def->distanceCurve.keyCount < 0)
+    {
+        return MVFX_TAG_EMITTER_DEF_DISTANCE_CURVE;
+    }
     return def->rateCurve.keyCount < 0 ? MVFX_TAG_EMITTER_DEF_RATE_CURVE : 0;
 }
 
@@ -217,7 +186,7 @@ static mvfxResult CheckEmitterDef(const mvfxFieldPath* at, const mvfxEmitterDef*
                 ? valid
                 : mvfxRefuseField(at, MVFX_TAG_EMITTER_DEF_BURSTS,
                                   mvfxWithinBound(BurstRate(def) <= (double)MVFX_MAX_SPAWN_RATE));
-    valid = valid != mvfx_success ? valid : CheckRateCurve(at, def);
+    valid = valid != mvfx_success ? valid : mvfxCheckRateCurves(at, def);
     mvfxFieldPath shape = mvfxFieldIn(at, MVFX_TAG_EMITTER_DEF_SHAPE, -1);
     valid = valid != mvfx_success ? valid : mvfxCheckShape(&shape, &def->shape);
     mvfxFieldPath velocity = mvfxFieldIn(at, MVFX_TAG_EMITTER_DEF_VELOCITY, -1);

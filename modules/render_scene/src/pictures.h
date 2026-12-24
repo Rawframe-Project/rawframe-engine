@@ -55,6 +55,8 @@ public:
     void ask(std::uint64_t id) noexcept;
     /// Every picture `frame` names.
     void askAll(const SceneFrame& frame) noexcept;
+    /// A texture asked for that is still being read, if one is.
+    [[nodiscard]] std::optional<std::uint64_t> reading() const noexcept;
     /// Takes finished reads and reloads at `tick`.
     void update(std::uint64_t tick) noexcept;
     /// Texture or picture `id` as it is at `tick`; none before it is read.

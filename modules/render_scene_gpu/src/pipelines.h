@@ -93,7 +93,8 @@ enum class Shade : std::uint8_t {
     Depth,
     Casting,
     BentSurfaces,
-    CutBentSurfaces
+    CutBentSurfaces,
+    Water
 };
 
 /// A material's own program's pipelines: the engine's own
@@ -106,8 +107,8 @@ struct ProgramShading {
     mrhiShaderId shader{};
     /// The shadow's shader, which its masked casters are cut by.
     mrhiShaderId shadowShader{};
-    std::array<Asked, 26> variants{};
-    std::array<bool, 26> asked{};
+    std::array<Asked, 30> variants{};
+    std::array<bool, 30> asked{};
     bool refused = false;
     /// What refused it, as the device said, and whether that was told.
     std::string refusal;
@@ -120,9 +121,13 @@ struct ProgramShading {
 /// twelve, then the prepass's six, which no decal changes, then the masked
 /// casters', which no view multisamples; then a moving material's depth,
 /// single and multisampled, and its solid casters'; then the surfaces with
-/// the bent normals, whole and masked, single and multisampled.
+/// the bent normals, whole and masked, single and multisampled; then the lit
+/// ones of a material whose thickness reaches behind it, as the lit twelve.
 [[nodiscard]] constexpr std::size_t variantOf(Shade shade, bool decaled, bool multisampled) noexcept {
     const auto kShade = static_cast<std::size_t>(shade);
+    if (shade == Shade::Water) {
+        return 26U + (decaled ? 1U : 0U) + (multisampled ? 2U : 0U);
+    }
     if (shade == Shade::CutCasting) {
         return 18;
     }

@@ -116,7 +116,8 @@ presentation gale.waters on gale.sea
 presentation gale.swell on gale.sea
 present gale.flood flood read gale.sea write gale.water write gale.swell write gale.waters entities lookup rawframe.physics3d.pose
 presentation gale.view on player
-present gale.frame frame read gale.ship write gale.view entities lookup rawframe.physics3d.pose
+# In every frame, as the ship it follows is shown, and not once a tick.
+frame gale.frame frame read gale.ship write gale.view entities lookup rawframe.physics3d.pose
 # Every other ship's broadsides heard from it as the server's state counts
 # them; a client's own are its predicted effect.
 presentation gale.report on gale.ship

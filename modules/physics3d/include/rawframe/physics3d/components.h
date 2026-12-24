@@ -144,11 +144,11 @@ struct Target3D {
 };
 
 /// What a body touched and what overlapped it, written by every step: counts
-/// now and for this step; the other body of the hardest hit this step, its
-/// closing speed, and the normal from this body toward it; and the first
-/// body that began to overlap it this step. An entity field is the null
-/// entity when nothing began. Overlaps are counted on both sides: on the
-/// sensor and on what is inside it.
+/// now and for this step, `touching` of those that hold it or push it, where
+/// `began` and `ended` also count an edge that it passes within millimeters; the other body of the hardest hit this
+/// step, its closing speed, and the normal from this body toward it; and the first body that began to overlap it this
+/// step. An entity field is the null entity when nothing began. Overlaps are counted on both sides: on the sensor and
+/// on what is inside it.
 struct Contact3D {
     static constexpr schema::ComponentTypeId kComponentTypeId =
         schema::ComponentTypeId::fromText("f8cec8db-03a1-4289-9748-6e82f36e778b");

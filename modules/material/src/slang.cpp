@@ -763,6 +763,7 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
     inputs.emplace("transmission_weight", "0.0");
     inputs.emplace("transmission_color", "float3(1.0, 1.0, 1.0)");
     inputs.emplace("transmission_depth", "0.0");
+    inputs.emplace("transmission_scatter", "float3(0.0, 0.0, 0.0)");
     inputs.emplace("geometry_thickness", "0.0");
     inputs.emplace("geometry_thin_walled", "false");
     // The subsurface's: none, OpenPBR's gray, as much back as through.
@@ -860,6 +861,7 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
                   ";\n        made.transmission = " + inputs.at("transmission_weight") +
                   ";\n        made.transmissionColor = " + inputs.at("transmission_color") +
                   ";\n        made.transmissionDepth = " + inputs.at("transmission_depth") +
+                  ";\n        made.transmissionScatter = " + inputs.at("transmission_scatter") +
                   ";\n        made.thickness = " + inputs.at("geometry_thickness") +
                   ";\n        made.thinWalled = " + inputs.at("geometry_thin_walled") +
                   ";\n        made.subsurface = " + inputs.at("subsurface_weight") +
@@ -882,6 +884,12 @@ result::Result<GeneratedSlang> generateSlang(const graph::Document& document, Qu
     made.blend = kStates.blend;
     made.alphaCutoff = kStates.alphaCutoff;
     made.doubleSided = kStates.doubleSided;
+    made.reachesBehind = kStates.reachesBehind;
+    if (made.reachesBehind) {
+        // The scene's part for it is compiled in for no other material.
+        made.bindings.insert(made.bindings.empty() ? 0 : 1,
+                             made.bindings.empty() ? "[{\"behind\": true}]\n" : "{\"behind\": true},\n ");
+    }
     // Each interface input's default in its own vector.
     RAWFRAME_TRY_ASSIGN(const std::vector<surface_graph::InterfaceInput> kInterface,
                         surface_graph::interfaceOf(surface));

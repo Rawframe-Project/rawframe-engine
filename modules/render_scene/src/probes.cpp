@@ -166,6 +166,7 @@ void asReflected(SceneFrame& frame) noexcept {
     for (SceneProbe& probe : frame.probes) {
         probe.environment = 0;
     }
+    frame.particles = {};
     frame.temporal.enabled = false;
     frame.temporal.history = false;
     frame.fxaa = false;

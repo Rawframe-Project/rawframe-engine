@@ -128,7 +128,7 @@
     {"table": 0, "slot": 22, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "float", "view_dimension": "2d", "multisampled": false},
     {"table": 0, "slot": 23, "kind": "sampled_texture", "stages": ["fragment"],
-     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+     "sample_type": "unfilterable_float", "view_dimension": "2d", "multisampled": false},
     {"table": 0, "slot": 24, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 96},
     {"table": 0, "slot": 25, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "float", "view_dimension": "2d_array", "multisampled": false},

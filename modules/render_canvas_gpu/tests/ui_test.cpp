@@ -13,6 +13,7 @@
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_canvas_gpu/ui.h"
+#include "rawframe/test/device.h"
 #include "rawframe/test/test.h"
 #include "rawframe/ui/tree.h"
 
@@ -30,29 +31,7 @@ using namespace rawframe;
 
 namespace {
 
-bool required() {
-    const char* value = std::getenv("RAWFRAME_REQUIRE_GPU");
-    return value != nullptr && value[0] != '\0';
-}
-
-std::unique_ptr<render::Device> opened() {
-    auto device = render::Device::request({.adapters = render::Adapters::Any});
-    if (!device.has_value()) {
-        return nullptr;
-    }
-    for (int poll = 0; poll < 1000; ++poll) {
-        const auto kOpen = (*device)->open();
-        if (!kOpen.has_value()) {
-            RAWFRAME_EXPECT(!required());
-            std::puts("skip: no adapter");
-            return nullptr;
-        }
-        if (*kOpen) {
-            return std::move(*device);
-        }
-    }
-    return nullptr;
-}
+using test::opened;
 
 constexpr std::uint32_t kSide = 64;
 

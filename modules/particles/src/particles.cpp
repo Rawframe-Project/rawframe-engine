@@ -149,22 +149,30 @@ void Particles::lightBodies(Frame& frame, std::span<Placed> drawn, const Viewer&
     std::vector<std::size_t> parts;
     std::vector<BodyPoint> points;
     std::vector<Vector> made;
+    // What makes a body; a surface is lit too, and part of none.
+    std::vector<bool> haze(drawn.size());
+    for (std::size_t at = 0; at < drawn.size(); ++at) {
+        EmitterDraw& draw = drawn[at].draw;
+        const Falls kFalls = viewer.lit(draw.material);
+        draw.lit = kFalls != Falls::Nothing;
+        draw.surface = kFalls == Falls::Surface;
+        haze[at] = kFalls == Falls::Haze;
+    }
     for (std::size_t first = 0; first < drawn.size(); ++first) {
-        // Every lit emitter of the same body.
+        // Every such emitter of the same body.
         parts.clear();
         points.clear();
         for (std::size_t at = first; at < drawn.size() && !done[first]; ++at) {
-            EmitterDraw& draw = drawn[at].draw;
-            if (drawn[at].body != drawn[first].body || !viewer.lit(draw.material)) {
+            const EmitterDraw& kDraw = drawn[at].draw;
+            if (drawn[at].body != drawn[first].body || !haze[at]) {
                 continue;
             }
-            draw.lit = true;
             parts.push_back(at);
-            for (const ParticleRecord& kRecord : std::span{frame.records}.subspan(draw.first, draw.count)) {
+            for (const ParticleRecord& kRecord : std::span{frame.records}.subspan(kDraw.first, kDraw.count)) {
                 points.push_back({.place = kRecord.place,
                                   .radius = kRecord.size / 2,
                                   .opacity = std::clamp(kRecord.color[3], 0.0F, 1.0F),
-                                  .age = kRecord.through * draw.lifetime});
+                                  .age = kRecord.through * kDraw.lifetime});
             }
         }
         placeInBody(points, made);
@@ -188,12 +196,12 @@ void Particles::giveChannels(std::span<Placed> drawn) {
     std::array<std::size_t, kBodyChannels> have{};
     for (const Placed& kEach : drawn) {
         if (const auto kFound = channels_.find(kEach.body);
-            kEach.draw.lit && kFound != channels_.end() && kept.insert(*kFound).second) {
+            kEach.draw.lit && !kEach.draw.surface && kFound != channels_.end() && kept.insert(*kFound).second) {
             ++have.at(kFound->second);
         }
     }
     for (Placed& each : drawn) {
-        if (!each.draw.lit) {
+        if (!each.draw.lit || each.draw.surface) {
             continue;
         }
         const auto kFewest = static_cast<std::uint32_t>(std::ranges::min_element(have) - have.begin());

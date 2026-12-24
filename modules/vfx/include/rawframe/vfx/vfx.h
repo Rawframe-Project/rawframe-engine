@@ -270,12 +270,14 @@ struct Emitter {
 
     /// How it shows: its size across, and that times a curve over its life;
     /// its color, that color's light times its brightness (above one it is
-    /// brighter than white, and blooms), and both times the colors over its
-    /// life; its angle and how fast it turns.
+    /// brighter than white, and blooms) and times what a parameter, by its
+    /// place, is at its birth where one is named, and both times the colors
+    /// over its life; its angle and how fast it turns.
     Drawn size{.minimum = 1, .maximum = 1, .parameter = std::nullopt};
     std::vector<Key> sizeOverLife;
     std::uint32_t color = 0xFFFFFFFF;
     float brightness = 1;
+    std::optional<std::uint32_t> brightnessParameter;
     std::vector<ColorKey> colorOverLife;
     Drawn angle;
     Drawn turn;

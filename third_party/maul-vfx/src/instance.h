@@ -14,6 +14,7 @@
 #include "force.h"
 #include "gas_splat.h"
 #include "rigid_shape.h"
+#include "way.h"
 
 #include "maul-vfx/instance.h"
 #include "maul-vfx/plan.h"
@@ -310,6 +311,9 @@ typedef struct mvfxEmitterState
     double distanceSkip;
     uint64_t distanceTake;
     uint64_t distanceNext;
+    // With a distance curve its count along the way, in place of the first
+    // two.
+    mvfxWayCursor way;
 } mvfxEmitterState;
 
 // Where an instance is: its origin, rotation (x, y, z, w) and scale.
@@ -347,6 +351,9 @@ typedef struct mvfxInstance
     // The distance it travels over the step being taken, and its velocity
     // over it.
     double stepDistance;
+    // The distance it has travelled by the start of the step, or where the
+    // host set it.
+    double travel;
     float velocity[3];
     // The clock at the start of the step being taken.
     int64_t stepStart;
@@ -384,6 +391,9 @@ typedef struct mvfxInstance
     // the last plans began, and whether the last plans begin after a clear.
     bool clearPending;
     bool planCleared;
+    // How many of its plans began after a clear, for a simulation that did
+    // not take one of them.
+    uint32_t planClears;
     // No birth past this tick; INT64_MAX until the instance is stopped.
     int64_t stopTick;
     // A stop's clear (mvfxInstance_StopAt) at the end of the step that

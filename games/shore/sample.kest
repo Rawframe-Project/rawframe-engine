@@ -1,0 +1,14 @@
+module sample
+
+// A client's input for Shore (shore.game's `sample` line): its view turned and
+// raised while a key or the stick is held (shore.actions).
+
+import controls
+import rawframe.input
+
+const LOOK: u64 = 0xf76fdc6c369aad6b
+
+fn sample(into: [controls.Look]) {
+    into[0].turn = input.x(LOOK)
+    into[0].lift = input.y(LOOK)
+}

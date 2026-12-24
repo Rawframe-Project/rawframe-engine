@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "resourceId": "0bf5987e0ead92cb07e8feb98a68becf",
+  "importer": "rawframe.texture",
+  "settings": {
+    "environment": {
+      "side": 64,
+      "levels": 5,
+      "samples": 64
+    }
+  }
+}

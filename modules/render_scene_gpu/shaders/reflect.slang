@@ -59,6 +59,9 @@ struct Exposure
 [[vk::binding(6, 0)]] Texture2D mirrored;
 [[vk::binding(7, 0)]] DepthTexture2D mirroredDepth;
 [[vk::binding(8, 0)]] StructuredBuffer<Exposure> exposure;
+// The opaque models' depth: where a surface one sees into lies before them,
+// `depth` has that.
+[[vk::binding(9, 0)]] DepthTexture2D solid;
 
 static const int kSteps = 32;
 // Of a leaning way across the mirror's picture, and the share of it taken for
@@ -401,7 +404,7 @@ float4 followed(int2 at, float3 place, float4 surface)
         {
             break;
         }
-        const float there = depth.Load(int3(int2(on.xy * size), 0));
+        const float there = solid.Load(int3(int2(on.xy * size), 0));
         const float behind = there > 0.0 ? on.z - near / there : -1.0;
         if (behind > 0.0 && behind < thickness)
         {
@@ -418,7 +421,7 @@ float4 followed(int2 at, float3 place, float4 surface)
     {
         const float between = (nearer + farther) * 0.5;
         const float3 on = seenAt(reflections.viewProjection, from + toward * between);
-        const float there = depth.Load(int3(int2(clamp(on.xy, float2(0.0), float2(0.999)) * size), 0));
+        const float there = solid.Load(int3(int2(clamp(on.xy, float2(0.0), float2(0.999)) * size), 0));
         if (there > 0.0 && on.z > near / there)
         {
             farther = between;
@@ -462,10 +465,12 @@ float4 march(Bare bare) : SV_Target0
     // Interleaved gradient noise (Jimenez 2014), another each frame.
     const float noise = 52.9829189 * frac(dot(bare.position.xy, float2(0.06711056, 0.00583715)));
     const float turned = frac(noise + reflections.turned.x);
-    const float4 shown = shownAt(place, normalize(surface.xyz), leaning, surface.w, turned);
-    if (shown.a > 0.0 || reflections.settings.z < 0.5)
+    float4 met = shownAt(place, normalize(surface.xyz), leaning, surface.w, turned);
+    if (met.a <= 0.0 && reflections.settings.z > 0.5)
     {
-        return shown;
+        met = followed(at, place, surface);
     }
-    return followed(at, place, surface);
+    // A share below nought is that of a surface one sees into: the opaque
+    // model beneath it takes none of it.
+    return float4(met.rgb, here > solid.Load(int3(at, 0)) ? -met.a : met.a);
 }

@@ -157,6 +157,11 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
     modelsLeftOut += append(placing, kDraws.first(kOpaque), Part::Solid, placed.runs);
     modelsLeftOut += append(placing, kDraws.first(kOpaque), Part::Masked, placed.maskedRuns);
     modelsLeftOut += append(placing, kDraws.subspan(kOpaque), Part::All, placed.translucentRuns);
+    const auto kWaters = std::ranges::stable_partition(placed.translucentRuns, [](const Run& run) {
+        return run.program == nullptr || !run.program->reachesBehind;
+    });
+    placed.waterRuns.assign(kWaters.begin(), kWaters.end());
+    placed.translucentRuns.erase(kWaters.begin(), kWaters.end());
     for (std::size_t at = 0; at < scene.shadows.count && at < placed.cascadeRuns.size(); ++at) {
         const render_scene::ShadowCascade& kCascade = scene.shadows.cascades[at];
         appendCasters(placing, kSunCasters.subspan(kCascade.firstCaster, kCascade.casterCount), placed.cascadeRuns[at]);

@@ -1,0 +1,27 @@
+module rawframe.frame
+
+// The time of the frame a client draws, for its frame systems (`frame` lines
+// of the game's description). They run in every frame drawn, after what
+// replicates was blended for it and after the present systems of that frame.
+// Anywhere else these fail the run: a tick has no frame.
+
+extern fn Frame.seconds() -> f32
+extern fn Frame.tick() -> f64
+
+// The seconds since the frame before: nought in a World's first frame, and
+// never more than 0.25, so what follows something softly goes on softly after
+// a halt. How far to go is this times a speed, never a fixed step.
+fn seconds() -> f32 {
+    return Frame.seconds()
+}
+
+// The moment the World is shown at, in the server's ticks, with how far it is
+// on the way to the next: `world.tick()` with its fraction. What is worked
+// out from the time, as a place along a path is, moves evenly by it at any
+// frame rate. It never goes back while the player stays admitted, and stands
+// while the server is late. It is the moment other entities are shown at: the
+// player's own is shown nearer to now where the client predicts it, so what
+// follows the player goes by its pose and not by this.
+fn tick() -> f64 {
+    return Frame.tick()
+}

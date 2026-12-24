@@ -40,6 +40,8 @@ struct Counts {
     /// unhealthy at.
     int stopAt = -1;
     int unhealthyAt = -1;
+    /// What the participant says at its stop that it has not done.
+    std::string_view undone;
     std::string_view unhealthyReason = "test_failure";
     std::atomic<bool>* stop = nullptr;
     /// The iteration a task that holds the CPU worker is submitted at, and
@@ -69,6 +71,9 @@ public:
     }
     void stop() noexcept override {
         ++counts.stopped;
+        if (!counts.undone.empty()) {
+            context_->reportUndone(counts.undone);
+        }
 #if RAWFRAME_THREADS
         std::this_thread::sleep_for(std::chrono::milliseconds(counts.stopMilliseconds));
 #endif
@@ -162,6 +167,7 @@ void reset() {
     counts.holdConnections = false;
     counts.stopAt = -1;
     counts.unhealthyAt = -1;
+    counts.undone = {};
     counts.unhealthyReason = "test_failure";
     counts.stop = nullptr;
     counts.holdWorkerAt = -1;
@@ -371,6 +377,21 @@ RAWFRAME_TEST(AnUnhealthyReportDrainsAndEndsTheRunUnhealthy) {
                     mentions(log, "\"participant\":\"test.counting\""));
     RAWFRAME_EXPECT(mentions(log, "\"reason\":\"unhealthy\"") &&
                     mentions(log, "\"exit\":\"runtime_failure\",\"exitCode\":70"));
+}
+
+RAWFRAME_TEST(AToolThatLeavesWorkUndoneFailsItsRun) {
+    // Said as late as at its stop.
+    reset();
+    std::string log;
+    counts.undone = "not_baked";
+    RAWFRAME_EXPECT(run("host.iteration_rate = 1000\nhost.maximum_iterations = 5", log) ==
+                    host::HostExit::RuntimeFailure);
+    RAWFRAME_EXPECT(mentions(log, "\"reason\":\"not_baked\"") && mentions(log, "\"exitCode\":70"));
+    // An unhealthy report of the run's last iteration, which the Host acts on
+    // no more, leaves its end as it was.
+    reset();
+    counts.unhealthyAt = 5;
+    RAWFRAME_EXPECT(run("host.iteration_rate = 1000\nhost.maximum_iterations = 5", log) == host::HostExit::Stopped);
 }
 
 RAWFRAME_TEST(AStopRequestEndsAnUnboundedRun) {

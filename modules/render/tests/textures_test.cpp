@@ -6,8 +6,8 @@
 // RAWFRAME_REQUIRE_GPU is set.
 
 #include "rawframe/render/device.h"
-#include "rawframe/render/errors.h"
 #include "rawframe/render/textures.h"
+#include "rawframe/test/device.h"
 #include "rawframe/test/test.h"
 
 #include <cstdio>
@@ -19,31 +19,7 @@ using namespace rawframe;
 
 namespace {
 
-std::unique_ptr<render::Device> opened() {
-    auto device = render::Device::request({.adapters = render::Adapters::Any});
-    RAWFRAME_EXPECT(device.has_value());
-    if (!device.has_value()) {
-        return nullptr;
-    }
-    for (int poll = 0; poll < 1000; ++poll) {
-        const auto kOpen = (*device)->open();
-        if (!kOpen.has_value()) {
-            const char* kRequired = std::getenv("RAWFRAME_REQUIRE_GPU");
-            const bool kNoAdapter = kOpen.error().domain() == render::kRenderDomain &&
-                                    kOpen.error().code() == render::code(render::RenderError::NoAdapter);
-            RAWFRAME_EXPECT(kNoAdapter && (kRequired == nullptr || kRequired[0] == '\0'));
-            if (kNoAdapter) {
-                std::puts("skip: no adapter");
-            }
-            return nullptr;
-        }
-        if (*kOpen) {
-            return std::move(*device);
-        }
-    }
-    RAWFRAME_EXPECT(false);
-    return nullptr;
-}
+using test::opened;
 
 std::shared_ptr<const texture::Texture> picture(std::uint32_t side, std::byte value) {
     texture::Texture made{.format = texture::Format::Rgba8Srgb};
@@ -303,6 +279,18 @@ RAWFRAME_TEST(WhatOneDrawerHoldsIsThereForAnother) {
     images = {kWide, kWide};
     share = render::UploadShare{std::uint64_t{1} << 20U};
     RAWFRAME_EXPECT(kFrame(7, 7, true) && other.image(7) == kWide);
+    // Nor is a revision that the first writes over some frames, by one that
+    // still asks for the old one: it takes the old one's place once whole.
+    images = {kSquare(64), nullptr};
+    images[1] = images[0];
+    RAWFRAME_EXPECT(kFrame(8, 8, true));
+    images[0] = kSquare(64);
+    const std::uint64_t kReplaced = one.statistics().texturesReplaced;
+    for (int frame = 0; frame < 4; ++frame) {
+        share = render::UploadShare{std::uint64_t{1} << 12U};
+        RAWFRAME_EXPECT(kFrame(8, 8, true));
+    }
+    RAWFRAME_EXPECT(one.statistics().texturesReplaced == kReplaced + 1);
 }
 
 // A texture of each block-compressed format is drawn where the device

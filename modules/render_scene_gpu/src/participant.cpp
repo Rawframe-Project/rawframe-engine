@@ -192,7 +192,10 @@ public:
         // The view follows the frame from the next one.
         scene_->resize(kPlanned->first, kPlanned->second);
         if (capturing_.has_value()) {
-            renderer_->prepare(&*capturing_, meshes_, textures_);
+            renderer_->prepare(&*capturing_, meshes_, [this](std::uint64_t id) {
+                const auto kOwn = capturePictures_.find(id);
+                return kOwn != capturePictures_.end() ? kOwn->second : textures_(id);
+            });
             // The first frame of it may be what asks for a pipeline or an
             // upload: its light is read only after one that lacked nothing.
             capturingSince_ = capturingSince_.value_or(frame.now);
@@ -392,13 +395,16 @@ public:
         return {};
     }
 
-    bool capture(render_scene::SceneFrame frame) override {
+    bool capture(render_scene::SceneFrame frame, CapturePictures pictures) override {
         // Once nothing more is drawn a capture is taken all the same, so that
         // `captured` can say it will not come.
         if ((renderer_ == nullptr && !failed_) || capturing_.has_value()) {
             return false;
         }
         capturing_ = std::move(frame);
+        // Those of the capture before are let go of only now: the frame
+        // drawn last is asked for them until then.
+        capturePictures_ = std::move(pictures);
         asked_ = false;
         drawnBefore_ = renderer_ != nullptr ? renderer_->statistics().frames : 0;
         capturingSince_.reset();
@@ -747,6 +753,7 @@ private:
     render_scene::SceneFrames* scene_ = nullptr;
     MeshSource meshes_;
     TextureSource textures_;
+    CapturePictures capturePictures_;
     std::unique_ptr<SceneRenderer> renderer_;
     /// The render textures' views, drawn before the scene.
     std::vector<std::unique_ptr<TextureView>> views_;

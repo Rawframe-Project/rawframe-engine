@@ -61,14 +61,21 @@ public:
                            std::vector<mrhiAccess>& writes);
 
     [[nodiscard]] bool enabled() const noexcept;
-    /// What each point reflects, pre-exposed, and how much in its alpha.
+    /// What each point reflects, pre-exposed, and how much in its alpha:
+    /// below nought where the point is of a model whose thickness reaches
+    /// behind it.
     [[nodiscard]] mrhiResourceId reflected() const noexcept;
 
-    /// Its pass, after the prepass that wrote `depth`, `surfaces`, and
+    /// Its pass, after the prepass that wrote `depth`, which the points are
+    /// taken from, `solid`, the opaque models', which their reflections are
+    /// followed through, `surfaces`, and
     /// `bent`, the normals the materials bent, seen by the `exposure` the
     /// device holds.
-    result::Status
-    addPasses(mrhiResourceId depth, mrhiResourceId surfaces, mrhiResourceId bent, mrhiResourceId exposure);
+    result::Status addPasses(mrhiResourceId depth,
+                             mrhiResourceId solid,
+                             mrhiResourceId surfaces,
+                             mrhiResourceId bent,
+                             mrhiResourceId exposure);
 
     /// Its write, in the upload pass.
     result::Status write(mrhiPassId upload);
@@ -89,6 +96,7 @@ private:
     mrhiResourceId blockResource_{};
     mrhiResourceId before_{};
     mrhiResourceId depth_{};
+    mrhiResourceId solid_{};
     mrhiResourceId surfaces_{};
     mrhiResourceId bent_{};
     mrhiResourceId exposure_{};

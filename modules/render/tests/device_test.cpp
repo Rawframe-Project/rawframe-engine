@@ -9,6 +9,7 @@
 #include "../src/present.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/errors.h"
+#include "rawframe/test/device.h"
 #include "rawframe/test/test.h"
 
 #include <array>
@@ -16,11 +17,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <maul-rhi/device.h>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/surface.h>
-#include <memory>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -45,33 +46,7 @@ bool vulkanRequired() {
     return required() && drivers != nullptr && drivers[0] != '\0';
 }
 
-/// A device opened, or none where no adapter answers and none is required.
-std::unique_ptr<render::Device> opened(const render::DeviceSettings& settings = {.adapters = render::Adapters::Any}) {
-    auto device = render::Device::request(settings);
-    RAWFRAME_EXPECT(device.has_value());
-    if (!device.has_value()) {
-        return nullptr;
-    }
-    // Natively the answers come at once; a bound keeps a broken layer from
-    // spinning the test.
-    for (int poll = 0; poll < 1000; ++poll) {
-        const auto kOpen = (*device)->open();
-        if (!kOpen.has_value()) {
-            const bool kNoAdapter = kOpen.error().domain() == render::kRenderDomain &&
-                                    kOpen.error().code() == render::code(render::RenderError::NoAdapter);
-            RAWFRAME_EXPECT(kNoAdapter && !required());
-            if (kNoAdapter) {
-                std::puts("skip: no adapter");
-            }
-            return nullptr;
-        }
-        if (*kOpen) {
-            return std::move(*device);
-        }
-    }
-    RAWFRAME_EXPECT(false);
-    return nullptr;
-}
+using test::opened;
 
 /// A runtime that makes the Vulkan objects on the first device the
 /// loader lists, as an OpenXR runtime does on the one it presents from, or
@@ -286,8 +261,10 @@ RAWFRAME_TEST(NoHardwareAdapterIsNotASoftwareOne) {
 RAWFRAME_TEST(ASoftwareDeviceIsARasterizerOnTheCpuThoughAGpuIsListedFirst) {
     // Asked for software only, a machine with a GPU listed first still
     // opens its software rasterizer (lavapipe, WARP); one without any finds
-    // none. Neither is a crash or a hang.
-    auto device = render::Device::request({.adapters = render::Adapters::Software});
+    // none. Neither is a crash or a hang. A name that no adapter has leaves the
+    // choice as it is.
+    auto device =
+        render::Device::request({.adapters = render::Adapters::Software, .adapter = "no adapter has this name"});
     RAWFRAME_EXPECT(device.has_value());
     if (!device.has_value()) {
         return;
@@ -300,6 +277,33 @@ RAWFRAME_TEST(ASoftwareDeviceIsARasterizerOnTheCpuThoughAGpuIsListedFirst) {
         }
     }
     RAWFRAME_EXPECT(false);
+}
+
+RAWFRAME_TEST(EveryAdapterIsTriedBeforeTheDeviceFails) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    // More passes a frame than any device counts: none can be made with them.
+    auto device = render::Device::request(
+        {.adapters = render::Adapters::Any, .framePasses = std::numeric_limits<std::uint32_t>::max()});
+    RAWFRAME_EXPECT(device.has_value());
+    if (!device.has_value()) {
+        return;
+    }
+    RAWFRAME_EXPECT(!openToTheEnd(**device).has_value());
+    const std::vector<std::string>& found = kDevice->adapter()->found;
+    const auto kRefused = (*device)->refusedAdapters();
+    RAWFRAME_EXPECT(kRefused.size() == found.size() && kRefused.back().name == found.back() &&
+                    !kRefused.back().why.empty());
+}
+
+RAWFRAME_TEST(AnAdapterIsNamedByAPartOfItsName) {
+    const std::vector<std::string> kNames = {"NVIDIA GeForce RTX 5080", "AMD Radeon(TM) Graphics", "AMD Radeon Pro"};
+    RAWFRAME_EXPECT(render::adapterNamed(kNames, "radeon") == 1 && render::adapterNamed(kNames, "RADEON PRO") == 2);
+    RAWFRAME_EXPECT(render::adapterNamed(kNames, "5080") == 0);
+    RAWFRAME_EXPECT(!render::adapterNamed(kNames, "intel").has_value() &&
+                    !render::adapterNamed(kNames, "").has_value());
 }
 
 RAWFRAME_TEST(APolicyPresentsByTheFirstModeOfItsChainTheSurfaceOffers) {

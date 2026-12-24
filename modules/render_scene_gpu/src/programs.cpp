@@ -29,7 +29,7 @@ namespace {
 constexpr std::size_t kContainer = RAWFRAME_PROGRAM_CONTAINER;
 static_assert(kContainer < material::kProgramContainers);
 
-constexpr std::array<std::string_view, 26> kLabels = {"rawframe.scene.program.lit",
+constexpr std::array<std::string_view, 30> kLabels = {"rawframe.scene.program.lit",
                                                       "rawframe.scene.program.masked",
                                                       "rawframe.scene.program.glass",
                                                       "rawframe.scene.program.lit.decaled",
@@ -54,7 +54,11 @@ constexpr std::array<std::string_view, 26> kLabels = {"rawframe.scene.program.li
                                                       "rawframe.scene.program.depth.surfaces.bent",
                                                       "rawframe.scene.program.depth.surfaces.bent.masked",
                                                       "rawframe.scene.program.depth.surfaces.bent.multisampled",
-                                                      "rawframe.scene.program.depth.surfaces.bent.masked.multisampled"};
+                                                      "rawframe.scene.program.depth.surfaces.bent.masked.multisampled",
+                                                      "rawframe.scene.program.water",
+                                                      "rawframe.scene.program.water.decaled",
+                                                      "rawframe.scene.program.water.multisampled",
+                                                      "rawframe.scene.program.water.decaled.multisampled"};
 
 /// What the device said refusing a program's `part`: the error and what it
 /// names, one line.
@@ -122,24 +126,28 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
         for (std::size_t variant = 0; variant < shading.variants.size() && !shading.refused; ++variant) {
             // The lit twelve, the prepass's six, then the masked casters';
             // then a moving material's depth, two, and its solid casters';
-            // then the surfaces with the bent normals, four (`variantOf`).
+            // then the surfaces with the bent normals, four; then the lit
+            // ones of a thickness that reaches behind, four (`variantOf`).
             const bool kLit = variant < 12;
             const bool kCasting = variant == 18 || variant == 21;
-            const bool kBent = variant >= 22;
-            const bool kMoving = variant > 18 && !kBent;
+            const bool kWater = variant >= 26;
+            const bool kBent = variant >= 22 && !kWater;
+            const bool kMoving = variant > 18 && !kBent && !kWater;
             const bool kDepth = variant == 19 || variant == 20;
             const std::size_t kPrepass = kLit || variant >= 18 ? 0 : (variant - 12) % 3;
-            const bool kDecaled = kLit && (variant % 6) >= 3;
+            const bool kDecaled = kWater ? variant % 2 == 1 : kLit && (variant % 6) >= 3;
             const bool kMultisampled = kLit     ? variant >= 6
+                                       : kWater ? variant >= 28
                                        : kDepth ? variant == 20
                                        : kBent  ? variant >= 24
                                                 : !kCasting && variant >= 15;
             if (shading.asked.at(variant) || (kDecaled && !decaled) || (kMultisampled && !sampled) ||
                 (!kLit && variant < 18 && kPrepass > 0 && !kSurfaced) || (kMoving && !kProgram->moves) ||
-                (kBent && (kMultisampled ? !kMirrorSampled : !kReflecting))) {
+                (kWater && !kProgram->reachesBehind) || (kBent && (kMultisampled ? !kMirrorSampled : !kReflecting))) {
                 continue;
             }
             mrhiGraphicsPipelineDef def = kLit            ? shading_.at(variant % 3)
+                                          : kWater        ? shading_[0]
                                           : variant == 18 ? cutCasting_
                                           : variant == 21 ? casting_
                                           : kDepth        ? prepass_
@@ -149,6 +157,8 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
             def.shader = kCasting ? shading.shadowShader : shading.shader;
             def.label = kLabels.at(variant).data();
             def.labelLength = kLabels.at(variant).size();
+            // A surface to all that is drawn after it.
+            def.depthWrite = def.depthWrite || kWater;
             if (kDecaled) {
                 def = decaledOf(def, kLabels.at(variant));
             }

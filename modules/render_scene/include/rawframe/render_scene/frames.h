@@ -121,6 +121,10 @@ public:
     /// the models' motion then is measured from this frame. None while the
     /// scene is idle.
     [[nodiscard]] virtual const SceneFrame* queueFrom(const SceneCamera& camera) noexcept = 0;
+    /// A texture the scene asked for that is still being read, if one is: a
+    /// frame that samples it is drawn without. One that could not be read is
+    /// none of them.
+    [[nodiscard]] virtual std::optional<std::uint64_t> reading() const noexcept = 0;
     /// The reflection probes last extracted, where their poses put them;
     /// none while the scene is idle.
     [[nodiscard]] virtual std::span<const ProbeInstance> probes() const noexcept = 0;

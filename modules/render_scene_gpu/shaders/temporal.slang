@@ -3,7 +3,10 @@
 // read where the texel's motion says it was and kept within the colors
 // around the texel now (in YCoCg), so what was not there before does not
 // ghost. The motion is that of the nearest of the nine texels about it, so
-// an edge or a wire before a still sky goes along whole. A tenth of each
+// an edge or a wire before a still sky goes along whole; on one surface it is
+// the texel's own, or ground that slopes away would slide. What is one surface
+// the depths tell, at any speed: over a plane near over distance changes
+// evenly across the picture, whatever its slope. A tenth of each
 // frame is kept, the brighter weighted less, so a lone bright texel does not
 // flicker; and up to three tenths where the picture before is read between
 // its texels, which softens it a little each time. Without a picture before,
@@ -85,6 +88,7 @@ float4 fs(Screen screen) : SV_Target0
     float3 highest = lowest;
     int2 nearest = texel;
     float front = depth.Load(int3(texel, 0));
+    float depths[9];
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
@@ -94,6 +98,7 @@ float4 fs(Screen screen) : SV_Target0
             lowest = min(lowest, around);
             highest = max(highest, around);
             const float ahead = depth.Load(int3(there, 0));
+            depths[(y + 1) * 3 + x + 1] = ahead;
             if (ahead > front)
             {
                 front = ahead;
@@ -101,7 +106,24 @@ float4 fs(Screen screen) : SV_Target0
             }
         }
     }
-    const float2 went = motion.Load(int3(nearest, 0)).xy;
+    // Two texels that lie opposite are together as far off as the middle twice.
+    // Held against how the depth changes there: what stands closer before a
+    // slope than that goes on nearly as it does.
+    const int2 inside = min(texel, size - 1 - texel);
+    bool whole = true;
+    for (int pair = 0; pair < 4; ++pair)
+    {
+        // Two of which one is off the picture tell nothing.
+        if (all(abs(int2(pair % 3 - 1, pair / 3 - 1)) <= inside))
+        {
+            const float bend = abs(depths[pair] + depths[8 - pair] - 2.0 * depths[4]);
+            whole = whole && bend <= 0.25 * abs(depths[pair] - depths[8 - pair]) + 1e-4 * depths[4];
+        }
+    }
+    // The nearest of the nine tells where an edge was. On one surface it is
+    // only the next texel, which goes farther, and what is read would slide by
+    // that much more with each picture.
+    const float2 went = motion.Load(int3(whole ? texel : nearest, 0)).xy;
     const float2 was = (float2(texel) + 0.5) / float2(size) - went;
     // What stood at the eye itself has no place there, and no number either.
     if (temporal.state.x == 0.0 || !(all(was >= float2(0.0)) && all(was <= float2(1.0))))

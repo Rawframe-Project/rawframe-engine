@@ -755,6 +755,7 @@ RAWFRAME_TEST(PresentationStateIsAClientsAlone) {
     const auto kGame = parseGame(kHead + "presentation g.look on g.stick\n"
                                          "presentation g.view on player\n"
                                          "present g.dress dress read g.stick write g.look entities\n"
+                                         "frame g.follow follow read g.stick write g.view\n"
                                          "replicate g.stick g.score\n");
     RAWFRAME_EXPECT(kGame.has_value() && kGame->presentation.size() == 2 &&
                     kGame->presentation[1].components == std::vector<std::string>{"g.view"} &&
@@ -762,7 +763,8 @@ RAWFRAME_TEST(PresentationStateIsAClientsAlone) {
                     kGame->presentation[0].components == std::vector<std::string>{"g.look"} &&
                     kGame->presentation[0].on == "g.stick" && kGame->presented.size() == 1 &&
                     kGame->presented[0].entry == "dress" && kGame->presented[0].columns.size() == 3 &&
-                    kGame->presented[0].columns[2].entities);
+                    kGame->presented[0].columns[2].entities && kGame->framed.size() == 1 &&
+                    kGame->framed[0].identity == "g.follow" && kGame->framed[0].columns.size() == 2);
     for (const std::string_view kLines : {// The shape of each line.
                                           "presentation g.look\n",
                                           "presentation on g.stick\n",
@@ -778,7 +780,9 @@ RAWFRAME_TEST(PresentationStateIsAClientsAlone) {
                                           "presentation g.look on g.stick\nreplicate g.look\n",
                                           "presentation g.look on g.stick\nplayer g.look\n",
                                           "presentation g.look on g.stick\nsystem g.s simulation s read g.look\n",
-                                          // And only present systems write it, and only it.
+                                          // And only present and frame systems write it, and only it.
+                                          "presentation g.look on g.stick\nframe g.f f write g.score\n",
+                                          "present g.d d read g.stick\nframe g.d e read g.stick\n",
                                           "presentation g.look on g.stick\npresent g.d d write g.score\n",
                                           "present g.d d read g.stick\npresent g.d e read g.stick\n"}) {
         const std::string kText = kHead + std::string{kLines};

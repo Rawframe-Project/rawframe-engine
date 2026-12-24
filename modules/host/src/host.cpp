@@ -41,6 +41,7 @@ constexpr EventIdentity kStartFailed{"host", "start_failed"};
 constexpr EventIdentity kStarted{"host", "started"};
 constexpr EventIdentity kStopping{"host", "stopping"};
 constexpr EventIdentity kStopped{"host", "stopped"};
+constexpr EventIdentity kWorkUndone{"host", "work_undone"};
 constexpr EventIdentity kNotStarted{"host", "not_started"};
 constexpr EventIdentity kUnknownSetting{"host", "unknown_setting"};
 constexpr EventIdentity kLifecycle{"host", "lifecycle"};
@@ -623,6 +624,16 @@ struct Host::State {
                      diagnostics::field("drainMs", (clock.now() - drainStart).nanoseconds / 1'000'000),
                      diagnostics::field("connections", kConnections)});
         composition->stop();
+        if (const std::optional<composition::Undone>& kUndone = composition->undone(); kUndone.has_value()) {
+            emitter.log(Severity::Warning,
+                        kWorkUndone,
+                        "a participant has not done all it was asked for",
+                        {diagnostics::field("reason", kUndone->reason),
+                         diagnostics::field("participant", kUndone->participant)});
+            if (exit == HostExit::Stopped) {
+                exit = HostExit::RuntimeFailure;
+            }
+        }
         // A run that was otherwise clean says it outlived its budget; a
         // failure already said says more.
         if (composition->overran() && exit == HostExit::Stopped) {

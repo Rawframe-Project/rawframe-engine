@@ -214,6 +214,12 @@ public:
     /// to the schedule's.
     void showTick(std::uint64_t tick) noexcept;
 
+    /// Whether the runs from the next on change only the columns they write:
+    /// the doors that create, spawn, destroy, insert, or remove then fail the
+    /// run. For systems that run as often as a client draws, where what they
+    /// did would hang on its screen.
+    void keepToColumns(bool kept) noexcept;
+
     [[nodiscard]] kest::Machine& machine() noexcept {
         return *machine_;
     }

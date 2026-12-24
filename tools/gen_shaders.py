@@ -144,7 +144,8 @@ TEST_MATERIALS = (("render_scene_gpu", "checker"), ("render_scene_gpu", "faded")
                   ("render_scene_gpu", "tinted_graph"), ("render_scene_gpu", "spaced_graph"),
                   ("render_scene_gpu", "coated_graph"), ("render_scene_gpu", "brushed_graph"),
                   ("render_scene_gpu", "glass_graph"), ("render_scene_gpu", "frosted_graph"),
-                  ("render_scene_gpu", "leaf_graph"), ("render_scene_gpu", "valued_graph"))
+                  ("render_scene_gpu", "leaf_graph"), ("render_scene_gpu", "valued_graph"),
+                  ("render_scene_gpu", "water_graph"))
 # Each container: its module and its name.
 CONTAINERS = (
     ("render", "display"),
@@ -711,14 +712,16 @@ def fetchSlang(folder):
 
 def ownOf(material):
     """What a material says of itself, in a JSON array beside its source: the
-    slots it declares, and, as {"values": 0} and {"values": 1}, which of a
-    mesh's two sets of values it reads where it is evaluated."""
+    slots it declares; as {"values": 0} and {"values": 1}, which of a mesh's
+    two sets of values it reads where it is evaluated; and, as
+    {"behind": true}, that its thickness reaches what lies behind it."""
     own = os.path.splitext(material)[0] + ".json" if material is not None else ""
     given = []
     if os.path.exists(own):
         with open(own, encoding="utf-8") as file:
             given = json.load(file)
-    return [each for each in given if "slot" in each], [each["values"] for each in given if "values" in each]
+    return [each for each in given if "slot" in each], [each["values"] for each in given if "values" in each], \
+        any(each.get("behind", False) for each in given)
 
 
 def reflectionOf(work, shaders, name, material):
@@ -727,7 +730,7 @@ def reflectionOf(work, shaders, name, material):
     in place of the engine's of that table and slot, or added to them, and
     each set of values it reads among what the vertex entries hand on."""
     told = os.path.join(shaders, f"{name}.json")
-    given, values = ownOf(material)
+    given, values, _ = ownOf(material)
     if not given and not values:
         return told
     with open(told, encoding="utf-8") as file:
@@ -760,10 +763,13 @@ def build(work, shaders, name, material=None):
     # entries, so Slang's overlap warning (39001) is no fault. A source
     # imports the modules beside it (screen.slang), and those every
     # rendering module shares, the render module's (air.slang, light.slang).
-    # The sets of values handed to the fragment entries, one bit each: only
-    # those the material reads, so no other pays for them.
-    carried = sum(1 << each for each in ownOf(material)[1])
-    quiet = ("-warnings-disable", "39001", "-I", shaders, "-I", SHARED, f"-DRAWFRAME_VALUES={carried}")
+    # The sets of values handed to the fragment entries, one bit each, and the
+    # way through a volume to what lies behind it: only what the material
+    # asks for, so no other pays for it.
+    _, values, behind = ownOf(material)
+    carried = sum(1 << each for each in values)
+    quiet = ("-warnings-disable", "39001", "-I", shaders, "-I", SHARED, f"-DRAWFRAME_VALUES={carried}",
+             f"-DRAWFRAME_BEHIND={int(behind)}")
     inputs = (source,)
     if name in LINKED:
         # Each module compiled alone, then linked: two sources on one

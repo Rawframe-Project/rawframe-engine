@@ -6,8 +6,8 @@
 # gives for maul-rhi-VERSION.tar.gz: a tag can move, an archive of that
 # digest cannot. A move of the pin sets both.
 
-set(MAUL_VFX_RHI_VERSION 0.38.1)
-set(MAUL_VFX_RHI_SHA256 397d541f303aabf2dc36b6f2fdae24c2eb041300113d08f8eb4f1386ecb6e267)
+set(MAUL_VFX_RHI_VERSION 0.41.1)
+set(MAUL_VFX_RHI_SHA256 6224290e0906deb38b901fcdc76e84c9a9d1cf7424d62fe00a840567e55521df)
 find_package(maul-rhi ${MAUL_VFX_RHI_VERSION} QUIET)
 if(NOT maul-rhi_FOUND)
     set(MAUL_RHI_BUILD_TESTS OFF)
@@ -25,7 +25,7 @@ if(NOT maul-rhi_FOUND)
 endif()
 
 add_library(maul-vfx-rhi STATIC rhi/src/allocator.c rhi/src/collider_words.c rhi/src/grid_numbers.c
-    rhi/src/grids.c
+    rhi/src/grids.c rhi/src/kernel_needs.c
     rhi/src/kernels.c rhi/src/mesh_image.c rhi/src/numbers.c rhi/src/record.c rhi/src/records.c
     rhi/src/sim.c rhi/src/sim_contacts.c rhi/src/sim_events.c rhi/src/sim_gas.c rhi/src/sim_grid.c
     rhi/src/sim_attach.c rhi/src/sim_follow.c rhi/src/sim_liquid.c rhi/src/sim_liquid_gas.c
