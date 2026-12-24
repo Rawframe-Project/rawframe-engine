@@ -1060,6 +1060,11 @@ struct Reaches final : world_replication::InterestReach {
         const auto kFound = held.find(entity);
         return kFound != held.end() ? kFound->second : 0;
     }
+    std::uint64_t version() const noexcept override {
+        return set;
+    }
+    /// Counts what was put into `held`.
+    std::uint64_t set = 0;
 };
 
 } // namespace
@@ -1081,6 +1086,7 @@ RAWFRAME_TEST(AWideEntityStaysInInterestWhileAnyOfItIsNear) {
         const world::EntityHandle kMade = *scenario.serverWorld.create();
         RAWFRAME_EXPECT(scenario.serverWorld.insert(kMade, kPosition, Position{x, 0}).has_value());
         reaches.held[kMade] = reach;
+        ++reaches.set;
     };
     kProp(0, 50);
     kProp(21, 2);
@@ -1107,6 +1113,13 @@ RAWFRAME_TEST(AWideEntityStaysInInterestWhileAnyOfItIsNear) {
     RAWFRAME_EXPECT((scenario.othersAt() == std::vector<float>{0}));
     kPlaceAt(62.5F);
     RAWFRAME_EXPECT(scenario.othersAt().empty());
+    // Its shape grows and shrinks again while neither moves.
+    for (const double kReach : {53.0, 50.0}) {
+        reaches.held.begin()->second = kReach;
+        ++reaches.set;
+        kPlaceAt(62.5F);
+        RAWFRAME_EXPECT(scenario.othersAt().size() == (kReach > 51 ? 1 : 0));
+    }
     // Coming back, it enters at the entering radius past its edge.
     kPlaceAt(60.5F);
     RAWFRAME_EXPECT(scenario.othersAt().empty());
@@ -1147,6 +1160,7 @@ RAWFRAME_TEST(InterestCellsMissNothingWithinReachOfAnyShape) {
         const world::EntityHandle kProp = *scenario.serverWorld.create();
         RAWFRAME_EXPECT(scenario.serverWorld.insert(kProp, kPosition, prop.at).has_value());
         reaches.held[kProp] = prop.reach;
+        ++reaches.set;
     }
     const auto kMirrored = [&] {
         std::vector<std::pair<float, float>> found;

@@ -63,4 +63,13 @@ void ChangedRows::leave(std::span<const world::EntityHandle> rows) {
     });
 }
 
+std::size_t ChangedRows::heldBytes() const noexcept {
+    std::size_t bytes = (chunks_.capacity() * sizeof(Chunk)) + (left_.capacity() * sizeof(world::EntityHandle));
+    for (const Chunk& kChunk : chunks_) {
+        bytes += (kChunk.versions.capacity() * sizeof(std::uint64_t)) +
+                 (kChunk.rows.capacity() * sizeof(world::EntityHandle));
+    }
+    return bytes;
+}
+
 } // namespace rawframe::world_replication

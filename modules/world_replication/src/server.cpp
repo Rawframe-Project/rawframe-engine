@@ -625,7 +625,8 @@ result::Status ReplicationServer::declareSystems(const schema::SchemaRegistry& r
                                                  std::vector<world::SystemDeclaration>& systems) noexcept {
     State& state = *state_;
     state.table.clear();
-    state.queries.clear();
+    state.rows.clear();
+    state.forgetValues();
     state.playerComponents.clear();
     state.inputWrites.clear();
     state.input.reset();
@@ -642,7 +643,7 @@ result::Status ReplicationServer::declareSystems(const schema::SchemaRegistry& r
         state.table.push_back(kId);
         const std::array<world::ColumnTerm, 1> kTerm = {world::ColumnTerm{kId, world::Access::Read}};
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, world::ColumnQuery::resolve(kTerm, registry));
-        state.queries.push_back(std::move(query));
+        state.rows.emplace_back(std::move(query));
     }
     for (const schema::ComponentTypeId kComponent : state.settings.playerComponents) {
         RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kId, registry.find(kComponent));
@@ -682,7 +683,8 @@ result::Status ReplicationServer::declareSystems(const schema::SchemaRegistry& r
                           "an interest axis lies outside the position component");
         }
         const std::array<world::ColumnTerm, 1> kTerm = {world::ColumnTerm{kId, world::Access::Read}};
-        RAWFRAME_TRY_ASSIGN(state.positions, world::ColumnQuery::resolve(kTerm, registry));
+        RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, world::ColumnQuery::resolve(kTerm, registry));
+        state.positions.emplace(std::move(query));
         if (std::ranges::find(state.reads, kId) == state.reads.end()) {
             state.reads.push_back(kId);
         }
@@ -709,15 +711,7 @@ void ReplicationServer::forgetWorld() noexcept {
         state.sessions->close(peer.connection);
     }
     state.peers.clear();
-    // Another World's values are no earlier state of the next one's.
-    state.previousPresent.clear();
-    state.previousEncoded.clear();
-    state.previousEntities.clear();
-    state.changed.clear();
-    // Its archetypes and their versions are no earlier blocks of the next
-    // one's.
-    state.previousGathered.clear();
-    state.previousBlocks.clear();
+    state.forgetValues();
 }
 
 void ReplicationServer::pump(world::World& world, world::TickIndex tick) {
@@ -874,18 +868,16 @@ constexpr std::size_t kNodeOverhead = 32;
 
 std::size_t ReplicationServer::heldBytes() const noexcept {
     const State& state = *state_;
-    std::size_t bytes =
-        capacityBytes(state.present) + capacityBytes(state.gathered) + capacityBytes(state.encoded) +
-        capacityBytes(state.named) + capacityBytes(state.valuesAt) + capacityBytes(state.filling) +
-        capacityBytes(state.located) + capacityBytes(state.locatedAt) + capacityBytes(state.entities) +
-        capacityBytes(state.entityAt) + capacityBytes(state.bucketed) + capacityBytes(state.bucketAt) +
-        capacityBytes(state.bucketOf) + capacityBytes(state.unplaced) + capacityBytes(state.reachable) +
-        capacityBytes(state.entering) + capacityBytes(state.heldMark) + capacityBytes(state.candidates) +
-        capacityBytes(state.records) + capacityBytes(state.datagram) + capacityBytes(state.frame) +
-        capacityBytes(state.inDatagram) + capacityBytes(state.previousPresent) + capacityBytes(state.previousEncoded) +
-        capacityBytes(state.looking) + capacityBytes(state.unsettling) + capacityBytes(state.previousEntities) +
-        capacityBytes(state.comings) + capacityBytes(state.previousGathered) + capacityBytes(state.blocks) +
-        capacityBytes(state.previousBlocks);
+    std::size_t bytes = state.kept.heldBytes() + capacityBytes(state.named) + capacityBytes(state.places) +
+                        (state.positions ? state.positions->heldBytes() : 0) + state.moved.heldBytes() +
+                        capacityBytes(state.entities) + capacityBytes(state.filed) + capacityBytes(state.buckets) +
+                        capacityBytes(state.unitAt) + capacityBytes(state.reachable) + capacityBytes(state.entering) +
+                        capacityBytes(state.heldMark) + capacityBytes(state.candidates) + capacityBytes(state.records) +
+                        capacityBytes(state.datagram) + capacityBytes(state.frame) + capacityBytes(state.inDatagram) +
+                        capacityBytes(state.looking) + capacityBytes(state.unsettling) + capacityBytes(state.comings);
+    for (const ChangedRows& kRows : state.rows) {
+        bytes += kRows.heldBytes();
+    }
     for (const State::Changed& kChanged : state.changed) {
         bytes += sizeof(State::Changed) + capacityBytes(kChanged.entities) + capacityBytes(kChanged.appeared) +
                  capacityBytes(kChanged.gone);

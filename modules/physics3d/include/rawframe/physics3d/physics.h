@@ -224,6 +224,9 @@ public:
     /// body was made; nought for an entity without a body, or one the
     /// physics refused.
     [[nodiscard]] virtual double reach(world::EntityHandle entity) const noexcept = 0;
+    /// Moves on whenever a body was made, made anew or taken away, and with it
+    /// whenever a reach may have changed.
+    [[nodiscard]] virtual std::uint64_t reachVersion() const noexcept = 0;
 };
 
 class Physics3D final : public world_runtime::SystemContributor, public Physics3DQueries {
@@ -278,6 +281,7 @@ public:
     [[nodiscard]] std::uint64_t staticRevision() const noexcept override;
     void staticGeometry(StaticGeometry& into) const override;
     [[nodiscard]] double reach(world::EntityHandle entity) const noexcept override;
+    [[nodiscard]] std::uint64_t reachVersion() const noexcept override;
 
     struct State;
     explicit Physics3D(std::unique_ptr<State> state) noexcept;

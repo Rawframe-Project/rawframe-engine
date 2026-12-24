@@ -4,6 +4,8 @@
 // connection and of the World between ticks. Input and admission are in
 // server.cpp, publishing committed state to every connection in publish.cpp.
 
+#include "changed_rows.h"
+#include "kept.h"
 #include "peers.h"
 #include "rawframe/network/close.h"
 #include "rawframe/world/column_query.h"
@@ -101,8 +103,10 @@ struct ReplicationServer::State {
     std::vector<schema::ComponentRuntimeId> playerComponents;
     std::optional<schema::ComponentRuntimeId> input;
     std::optional<schema::ComponentRuntimeId> perception;
-    std::vector<world::ColumnQuery> queries;
-    std::optional<world::ColumnQuery> positions;
+    /// The rows of each table component, and those of the position interest
+    /// goes by.
+    std::vector<ChangedRows> rows;
+    std::optional<ChangedRows> positions;
     std::size_t positionSize = 0;
     std::vector<schema::ComponentRuntimeId> reads;
     std::vector<std::unique_ptr<world::System>> systems;
@@ -118,61 +122,17 @@ struct ReplicationServer::State {
     std::vector<ReceivedCommand> commands;
     std::vector<std::uint64_t> commandConnections;
 
-    // Scratch reused every tick. Every replicated value is encoded once per
-    // tick, in entity then component order, and copied to each connection.
-    struct PresentValue {
-        world::EntityHandle entity;
-        std::size_t component = 0;
-        std::size_t offset = 0;
-        std::size_t length = 0;
-        /// The value in memory, while publish runs, and its row there.
-        const std::byte* source = nullptr;
-        std::size_t row = 0;
-        /// Taken from the publish before, its block untouched since: the
-        /// same value, neither encoded nor compared again.
-        bool dormant = false;
-    };
-    std::vector<PresentValue> present;
-    /// The values as the queries gave them, before they are in order, and
-    /// the publish before's.
-    std::vector<PresentValue> gathered;
-    std::vector<PresentValue> previousGathered;
-    /// Each replicated component's blocks of rows as a publish found them, in
-    /// table, archetype, then row order: the version the World gave, and the
-    /// run of `gathered` its values took. One whose version has not moved
-    /// since the publish before is dormant: its values are that publish's.
-    struct BlockSeen {
-        std::size_t component = 0;
-        std::size_t archetype = 0;
-        std::size_t block = 0;
-        std::uint64_t version = 0;
-        std::size_t first = 0;
-        std::size_t count = 0;
-    };
-    std::vector<BlockSeen> blocks;
-    std::vector<BlockSeen> previousBlocks;
-    /// Where each slot's values start in `present`, and one past the last
-    /// slot; and the next place for each while they are put in order.
-    std::vector<std::size_t> valuesAt;
-    std::vector<std::size_t> filling;
-    std::vector<std::byte> encoded;
-    /// The publish before's values, to find which changed; the
-    /// publishes counted; and for each of the last few, the entities with
-    /// a value that changed or appeared in it, or that names entities, in
-    /// entity order. A connection looks at those and at what it was not
-    /// yet known to hold, not at every value it holds.
-    std::vector<PresentValue> previousPresent;
-    std::vector<std::byte> previousEncoded;
+    /// Every replicated value, encoded once and copied to each connection.
+    KeptValues kept;
+    /// The publishes counted, and what each of the last few found changed. A
+    /// connection looks at that and at what it was not yet known to hold, not
+    /// at every value it holds.
     std::uint64_t publishes = 0;
-    struct Changed {
+    struct Changed : KeptValues::Changes {
         std::uint64_t publish = 0;
-        std::vector<world::EntityHandle> entities;
-        /// The entities that appeared and that were gone in it.
-        std::vector<world::EntityHandle> appeared;
-        std::vector<world::EntityHandle> gone;
     };
-    /// The publish before's entities, in slot order.
-    std::vector<world::EntityHandle> previousEntities;
+
+    // Scratch reused every tick.
     /// One connection's entities gone or appeared since its last turn.
     std::vector<world::EntityHandle> comings;
     /// One connection's mappings to retire, by ID, and those retired.
@@ -194,16 +154,20 @@ struct ReplicationServer::State {
     /// none where the game does not count jumps.
     std::vector<std::uint8_t> withJumps;
     std::optional<std::size_t> jumps;
-    /// Every positioned entity, when interest is spatial, and where each is
-    /// in it by slot.
-    struct Located {
+    /// Where each slot's entity is, when interest is spatial, and the publish
+    /// that last found it there.
+    struct Place {
         world::EntityHandle entity;
         std::array<double, 3> at{};
+        std::uint64_t seen = 0;
     };
-    std::vector<Located> located;
-    std::vector<std::size_t> locatedAt;
-    /// Every entity with a replicated value, in entity order, and where it
-    /// is: what each connection's mappings are walked along.
+    std::vector<Place> places;
+    /// The version of the shapes' reach that `entities` holds.
+    std::optional<std::uint64_t> reachVersion;
+    /// The slots whose entity, or its place, is not what it was.
+    SlotSet moved;
+    /// The entity with replicated values in each slot, null where there is
+    /// none, and where it is.
     struct PresentEntity {
         world::EntityHandle entity;
         bool located = false;
@@ -213,36 +177,42 @@ struct ReplicationServer::State {
         double reach = 0;
     };
     std::vector<PresentEntity> entities;
-    /// Where each slot's entity is in `entities`, or nowhere.
-    std::vector<std::size_t> entityAt;
-    /// Positioned entities by interest cell, when interest is spatial:
+    /// Present entities by interest cell, when interest is spatial:
     /// cells as wide as the entering radius and the reach a cell holds, so
-    /// everything a viewer may enter is in the cells around its own. Cells are hashed into
-    /// buckets; `bucketed` holds indices into `entities`, bucket by bucket
-    /// and in entity order within one, and `bucketAt` where each bucket
-    /// starts, with one past the last. A bucket may hold several cells.
-    std::vector<std::size_t> bucketed;
-    std::vector<std::size_t> bucketAt;
-    std::vector<std::size_t> bucketOf;
-    std::size_t bucketMask = 0;
-    /// Indices into `entities` of those no cell holds: those without a
-    /// position, in every connection's interest, and those whose position
-    /// is not finite or whose shape reaches farther than a cell holds,
-    /// looked at by every connection.
-    std::vector<std::size_t> unplaced;
-    /// The district each entity is of, by slot, or kNowhere.
-    std::vector<std::size_t> unitAt;
+    /// everything a viewer may enter is in the cells around its own. Cells are
+    /// hashed into buckets, each a list of slots in no order, and one more
+    /// bucket past the last holds those no cell does: those without a
+    /// position, in every connection's interest, and those whose position is
+    /// not finite or whose shape reaches farther than a cell holds. A bucket
+    /// may hold several cells.
+    struct Filed {
+        std::size_t bucket = kNowhere;
+        std::size_t next = kNowhere;
+        std::size_t previous = kNowhere;
+    };
+    std::vector<Filed> filed;
+    std::vector<std::size_t> buckets;
+    std::size_t filedCount = 0;
+    /// The district each slot's entity is of, and the version of the districts
+    /// that says so.
+    struct UnitMember {
+        world::EntityHandle entity;
+        std::size_t unit = kNowhere;
+    };
+    std::vector<UnitMember> unitAt;
+    std::optional<std::uint64_t> unitsVersion;
     /// One connection's entities that may enter, by bucket, and those that
     /// do.
     std::vector<std::size_t> reachable;
     std::vector<std::size_t> entering;
     /// Which entities the connection being published to holds: those
-    /// marked `markNow`, which counts connections through a tick.
+    /// marked `markNow`, which counts the connections published to.
     std::vector<std::uint64_t> heldMark;
     std::uint64_t markNow = 0;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> inDatagram;
     struct Candidate {
         std::uint64_t priority = 0;
+        /// Its place in `kept`.
         std::size_t present = 0;
         /// Where a value that names entities was encoded for this
         /// connection in `named`.
@@ -321,17 +291,23 @@ struct ReplicationServer::State {
     [[nodiscard]] Perception
     perceived(Peer& peer, std::span<const std::byte> command, std::size_t wire, std::uint64_t arrived);
 
+    /// Another World's values and places are no earlier state of the next
+    /// one's.
+    void forgetValues() noexcept;
+
     void publish(world::World& world, world::TickIndex tick);
 
-    /// Keeps which entities' values changed since the publish before,
-    /// and which appeared and were gone, as `changed`'s
-    /// newest.
-    void noteChanges();
+    /// Brings `entities` up to the World: those `newest` says appeared or were
+    /// gone, and those that are elsewhere than the publish before found them.
+    void locate(world::World& world, const Changed& newest);
+    /// Reads the places of the rows that changed into `places`.
+    void readPlaces(world::World& world);
 
-    void locate(world::World& world);
+    /// Files a slot's entity into the bucket its cell is in, or takes it out.
+    void file(std::size_t slot);
 
-    /// Files `entities` into `cells` and `unplaced`.
-    void cellEntities();
+    /// Reads which district each entity is of, once they changed.
+    void readUnits();
 
     /// Fills `reachable` with what a connection whose player is at `viewer`
     /// may enter, in no order: what its player's cell and those around it
@@ -359,7 +335,7 @@ struct ReplicationServer::State {
 
     [[nodiscard]] bool isPresent(world::EntityHandle entity) const noexcept;
 
-    /// Where `entity` is in `entities` this tick, or kNowhere.
+    /// Where `entity` is in `entities`, which is its slot, or kNowhere.
     [[nodiscard]] std::size_t presentIndex(world::EntityHandle entity) const noexcept;
 
     void sendPace(Peer& peer);

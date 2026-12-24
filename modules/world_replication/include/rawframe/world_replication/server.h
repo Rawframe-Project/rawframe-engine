@@ -72,8 +72,8 @@ public:
     [[nodiscard]] virtual std::uint64_t version() const noexcept = 0;
 };
 
-/// How far each entity's shape reaches from its position, read at every
-/// publish under spatial interest: an entity is near a player while any of
+/// How far each entity's shape reaches from its position, read under spatial
+/// interest when the entity moves and when `version` does: an entity is near a player while any of
 /// it is, so a floor eighty meters across stays in the interest of a player
 /// standing at its edge, far from its middle.
 class InterestReach {
@@ -86,6 +86,8 @@ public:
     /// The radius about the entity's position that holds all of it, in the
     /// interest's units; nought for a point, or an entity it does not know.
     [[nodiscard]] virtual double reach(world::EntityHandle entity) const noexcept = 0;
+    /// Moves on whenever the reach of any entity may have changed.
+    [[nodiscard]] virtual std::uint64_t version() const noexcept = 0;
 };
 
 struct ServerReplicationSettings {

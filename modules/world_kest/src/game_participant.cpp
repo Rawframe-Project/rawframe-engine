@@ -1172,6 +1172,11 @@ private:
             }
             return 0;
         }
+
+        std::uint64_t version() const noexcept override {
+            return (queries != nullptr ? queries->reachVersion() : 0) +
+                   (queries3d != nullptr ? queries3d->reachVersion() : 0);
+        }
     };
     BodyReach bodyReach_;
     SceneFollower scenes_;
