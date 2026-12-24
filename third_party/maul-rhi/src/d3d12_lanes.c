@@ -99,7 +99,7 @@ static mrhiD3d12Lane ClearLane(const mrhiD3d12Recorder* recorder, const mrhiDriv
 }
 
 // Places each pass on its class's lane, or an earlier one where its
-// clears, its textures, their barriers or an aliasing barrier ask it. A placed
+// textures, their barriers, an aliasing barrier or its clears ask it. A placed
 // target's first use discards it in a target state.
 static void Place(mrhiD3d12Lanes* lanes)
 {
@@ -110,7 +110,6 @@ static void Place(mrhiD3d12Lanes* lanes)
         const mrhiDriverPass* pass = &frame->passes[p];
         lanes->passLanes[pass->id.index1] =
             pass->native ? mrhiD3d12LaneDirect : LaneOfClass(pass->passClass);
-        Lower(lanes, pass->id, ClearLane(recorder, pass));
         // A timed pass runs where its times tick as the direct queue's,
         // whose frequency is the device's timestamp period: on the compute
         // queue where its frequency is the same, which also takes every
@@ -165,6 +164,16 @@ static void Place(mrhiD3d12Lanes* lanes)
         if (!takes || !mrhiD3d12ComputeTakes(mrhiD3d12TextureState(barrier->after)))
         {
             Lower(lanes, barrier->pass, mrhiD3d12LaneDirect);
+        }
+    }
+    // The commands of a pass on the direct lane, which makes every clear,
+    // need no look: a frame has thousands, nearly all in such passes.
+    for (uint32_t p = 0; p < frame->passCount; ++p)
+    {
+        const mrhiDriverPass* pass = &frame->passes[p];
+        if (lanes->passLanes[pass->id.index1] != mrhiD3d12LaneDirect)
+        {
+            Lower(lanes, pass->id, ClearLane(recorder, pass));
         }
     }
 }

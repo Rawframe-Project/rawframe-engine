@@ -218,8 +218,9 @@ extern "C"
 
     /// Reads a device texture's Vulkan image. In a native pass the texture is
     /// in the layout its access puts it in:
-    /// VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL for mrhi_accessSampled,
-    /// VK_IMAGE_LAYOUT_GENERAL for the storage accesses,
+    /// VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL for mrhi_accessSampled, or
+    /// VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL where its format has
+    /// depth or stencil, VK_IMAGE_LAYOUT_GENERAL for the storage accesses,
     /// VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL and
     /// VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL for the copies.
     ///

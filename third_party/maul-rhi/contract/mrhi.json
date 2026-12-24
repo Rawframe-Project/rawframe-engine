@@ -13367,7 +13367,7 @@
               "mapping": {
                 "vulkan": {
                   "class": "direct",
-                  "note": "SHADER_SAMPLED_READ, SHADER_READ_ONLY_OPTIMAL"
+                  "note": "SHADER_SAMPLED_READ, SHADER_READ_ONLY_OPTIMAL, or DEPTH_STENCIL_READ_ONLY_OPTIMAL for a format with depth or stencil"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -14272,7 +14272,7 @@
               "mapping": {
                 "vulkan": {
                   "class": "direct",
-                  "note": "SHADER_READ_ONLY_OPTIMAL, SHADER_SAMPLED_READ"
+                  "note": "SHADER_READ_ONLY_OPTIMAL, or DEPTH_STENCIL_READ_ONLY_OPTIMAL for a format with depth or stencil, SHADER_SAMPLED_READ"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -14640,7 +14640,7 @@
               "mapping": {
                 "vulkan": {
                   "class": "direct",
-                  "note": "SHADER_READ_ONLY_OPTIMAL, SHADER_SAMPLED_READ in every shader stage for textures; every read access and stage for buffers"
+                  "note": "the sampled state's layout, SHADER_SAMPLED_READ in every shader stage for textures; every read access and stage for buffers"
                 },
                 "d3d12": {
                   "class": "direct",
@@ -23018,7 +23018,7 @@
           "kind": "function",
           "name": "texture_get_vulkan_texture",
           "object": "texture",
-          "doc": "Reads a device texture's Vulkan image. In a native pass the texture is in the layout its access puts it in: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL for mrhi_accessSampled, VK_IMAGE_LAYOUT_GENERAL for the storage accesses, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL and VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL for the copies.",
+          "doc": "Reads a device texture's Vulkan image. In a native pass the texture is in the layout its access puts it in: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL for mrhi_accessSampled, or VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL where its format has depth or stencil, VK_IMAGE_LAYOUT_GENERAL for the storage accesses, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL and VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL for the copies.",
           "returns": {
             "type": "result",
             "doc": "`mrhi_success`; `mrhi_errorUnsupported` where the device's driver is not Vulkan; `mrhi_errorStale` for a texture the device no longer has; `mrhi_errorInvalid` for a NULL argument."
@@ -23729,5 +23729,5 @@
       ]
     }
   ],
-  "contract_version": 58
+  "contract_version": 59
 }

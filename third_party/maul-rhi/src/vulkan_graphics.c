@@ -357,6 +357,9 @@ mrhiResult mrhiVulkanCreateGraphics(mrhiVulkanPipelines* pipelines,
         return status;
     }
     made->bindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    // Only the strides the room is for count here, not the largest buffer.
+    const mrhiVertexRoom room = mrhiVertexRoomOf(pipelines->properties.vendorID, 0);
+    mrhiVertexElements(pipeline->def, &room, made->elements);
     status = pipeline->byProgram
                  ? mrhiVulkanKeepRoom(pipelines, pipeline->def->constantCount, made)
                  : mrhiVulkanCompileGraphics(pipelines, made, pipeline, pipelines->constants);

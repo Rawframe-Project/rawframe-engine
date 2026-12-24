@@ -13,6 +13,7 @@
 #include "d3d12_kept.h"
 #include "d3d12_slots.h"
 #include "driver.h"
+#include "vertex_range.h"
 
 // A buffer, with a number the device gives no other resource. Its pointer
 // alone would not do to know it by: D3D12 may give it again to a resource
@@ -113,6 +114,8 @@ typedef struct mrhiD3d12Objects
     mrhiD3d12KeptViews kept;
     // The numbers given to resources and to samplers' settings.
     uint64_t numbers;
+    // The room past a vertex buffer's end (vertex_range.h).
+    mrhiVertexRoom vertexRoom;
 } mrhiD3d12Objects;
 
 // Where the tables lie in a device's block.
@@ -151,7 +154,8 @@ mrhiResult mrhiD3d12CreateSampler(mrhiD3d12Objects* objects, const mrhiSamplerDe
 mrhiResult mrhiD3d12CreateQuerySet(mrhiD3d12Objects* objects, const mrhiQuerySetDef* def,
                                    uint64_t* handleOut);
 // What D3D12 makes a buffer or a texture from.
-D3D12_RESOURCE_DESC mrhiD3d12DescribeBuffer(const mrhiBufferDef* def);
+D3D12_RESOURCE_DESC mrhiD3d12DescribeBuffer(const mrhiD3d12Objects* objects,
+                                            const mrhiBufferDef* def);
 D3D12_RESOURCE_DESC mrhiD3d12DescribeTexture(const mrhiTextureDef* def);
 // A frame's transient, placed in a heap at an offset, or committed, and
 // a committed buffer of the driver's own, each in the common state

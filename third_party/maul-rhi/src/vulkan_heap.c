@@ -163,6 +163,7 @@ void mrhiVulkanWriteHeapEntry(const mrhiVulkanHeaps* heaps, uint64_t heap, uint3
                               const mrhiDriverHeapEntry* entry)
 {
     MRHI_ASSERT(index < heaps->entries);
+    const mrhiVulkanObjectView* view = nullptr;
     VkDescriptorImageInfo image = {0};
     VkDescriptorBufferInfo buffer = {0};
     VkWriteDescriptorSet write = {
@@ -175,14 +176,15 @@ void mrhiVulkanWriteHeapEntry(const mrhiVulkanHeaps* heaps, uint64_t heap, uint3
     switch (entry->kind)
     {
     case mrhi_heapSampledTexture:
-        image = (VkDescriptorImageInfo){VK_NULL_HANDLE, heaps->objects->views[entry->handle - 1],
-                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        view = &heaps->objects->views[entry->handle - 1];
+        image = (VkDescriptorImageInfo){VK_NULL_HANDLE, view->view,
+                                        mrhiVulkanSampledLayout(view->format)};
         write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         write.pImageInfo = &image;
         break;
     case mrhi_heapStorageTexture:
-        image = (VkDescriptorImageInfo){VK_NULL_HANDLE, heaps->objects->views[entry->handle - 1],
-                                        VK_IMAGE_LAYOUT_GENERAL};
+        view = &heaps->objects->views[entry->handle - 1];
+        image = (VkDescriptorImageInfo){VK_NULL_HANDLE, view->view, VK_IMAGE_LAYOUT_GENERAL};
         write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         write.pImageInfo = &image;
         break;

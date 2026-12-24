@@ -146,7 +146,7 @@ static void ZeroUnranStages(const mrhiVulkanRecording* recording, VkBuffer buffe
 
 // Copies the queries the frame wrote and fills the others with 0, in
 // runs of either.
-static void Resolve(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+static void Resolve(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     const mrhiVulkanDevice* api = recording->frames->api;
     VkCommandBuffer commands = recording->slot->commands;
@@ -155,6 +155,7 @@ static void Resolve(const mrhiVulkanRecording* recording, const mrhiCommand* com
     uint32_t first = (uint32_t)command->c;
     uint32_t count = (uint32_t)(command->c >> 32);
     VkDeviceSize stride = mrhiQueryBytes(set->kind);
+    mrhiVulkanOrderBytes(recording, (uint32_t)command->a, command->d, count * stride);
     uint32_t i = 0;
     while (i < count)
     {

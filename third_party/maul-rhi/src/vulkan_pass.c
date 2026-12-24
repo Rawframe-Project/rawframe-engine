@@ -32,13 +32,18 @@ static const mrhiDriverResource* Find(const mrhiDriverFrame* frame, uint32_t ind
 mrhiVulkanFrameTexture mrhiVulkanFrameImage(const mrhiVulkanRecording* recording, uint32_t index1)
 {
     const mrhiDriverResource* resource = Find(recording->frame, index1);
-    mrhiVulkanFrameTexture texture = {.def = resource->texture, .lasting = true};
+    mrhiVulkanFrameTexture texture = {
+        .def = resource->texture,
+        .usage = mrhiVulkanImageUsage(resource->texture->usage, resource->texture->format),
+        .lasting = true,
+    };
     if (resource->kind == mrhiDriverDeviceTexture)
     {
         const mrhiVulkanTexture* object =
             &recording->frames->objects->textures[resource->handle - 1];
         texture.image = object->image;
         texture.number = object->number;
+        texture.usage = object->usage;
         texture.lasting = !object->adopted || !object->ended;
     }
     else if (resource->kind == mrhiDriverSurfaceImage)
@@ -53,6 +58,7 @@ mrhiVulkanFrameTexture mrhiVulkanFrameImage(const mrhiVulkanRecording* recording
         const mrhiVulkanTransient* transient = &recording->slot->transients.used[index1 - 1];
         texture.image = transient->image;
         texture.number = transient->number;
+        texture.usage = mrhiVulkanImageUsage(resource->usage, resource->texture->format);
     }
     return texture;
 }
@@ -220,8 +226,44 @@ static void DepthOf(mrhiVulkanRecording* recording, VkRenderingAttachmentInfo* d
     stencilOut->storeOp = (VkAttachmentStoreOp)pass->stencilStore;
     stencilOut->clearValue.depthStencil =
         (VkClearDepthStencilValue){.stencil = target->clearStencil};
+    // Storing and discarding are both writes, which what the pass and the
+    // next ones only read would have to wait for.
+    if (target->readOnly)
+    {
+        depthOut->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+        stencilOut->storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+    }
     *hasDepth = mrhiFormatHasDepth(format);
     *hasStencil = mrhiFormatHasStencil(format);
+}
+
+void mrhiVulkanOrderWrite(mrhiVulkanRecording* recording, const mrhiVulkanWrite* write)
+{
+    if (!mrhiVulkanAddWrite(&recording->writes, write))
+    {
+        return;
+    }
+    const VkMemoryBarrier2 barrier = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+    };
+    const VkDependencyInfo dependency = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .memoryBarrierCount = 1,
+        .pMemoryBarriers = &barrier,
+    };
+    recording->frames->api->vkCmdPipelineBarrier2(recording->slot->commands, &dependency);
+}
+
+void mrhiVulkanOrderBytes(mrhiVulkanRecording* recording, uint32_t object, uint64_t offset,
+                          uint64_t bytes)
+{
+    mrhiVulkanOrderWrite(
+        recording,
+        &(mrhiVulkanWrite){.object = object, .from = {offset}, .to = {offset + bytes, 1, 1, 1}});
 }
 
 MRHI_NODISCARD static bool HasTargets(const mrhiDriverPass* pass)
@@ -235,13 +277,8 @@ void mrhiVulkanBeginPass(mrhiVulkanRecording* recording)
     recording->pipeline = nullptr;
     memset(recording->root, 0, sizeof(recording->root));
     recording->tablesBound = 0;
-    uint32_t depthRead = pass->depthTarget.readOnly ? pass->depthTarget.resource.index1 : 0;
-    for (uint32_t t = 0; t < MRHI_VULKAN_TABLES && depthRead != recording->depthRead; ++t)
-    {
-        recording->lastTables[t].command = nullptr;
-    }
-    recording->depthRead = depthRead;
     recording->dispatched = false;
+    recording->writes.count = 0;
     if (!HasTargets(pass))
     {
         return;
@@ -367,16 +404,6 @@ static VkImageViewType ViewTypeOf(mrhiTextureKind kind)
     return types[kind];
 }
 
-// The layout a sampled texture is in: read-only depth when the pass
-// also tests against it.
-static VkImageLayout SampledLayout(const mrhiVulkanRecording* recording, uint32_t object)
-{
-    const mrhiDepthTarget* depth = &recording->pass->depthTarget;
-    return depth->resource.index1 == object && depth->readOnly
-               ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-               : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-}
-
 static VkDescriptorType TypeOf(mrhiBindingKind kind)
 {
     static const VkDescriptorType types[] = {
@@ -425,7 +452,7 @@ static mrhiVulkanInfo InfoOf(mrhiVulkanRecording* recording, const mrhiCommandBi
     return (mrhiVulkanInfo){
         .image = {.imageView = TakeView(recording, &texture, &shape),
                   .imageLayout = storage ? VK_IMAGE_LAYOUT_GENERAL
-                                         : SampledLayout(recording, binding->object)},
+                                         : mrhiVulkanSampledLayout(texture.def->format)},
     };
 }
 
@@ -535,6 +562,7 @@ void mrhiVulkanSetPipeline(mrhiVulkanRecording* recording, const mrhiCommand* co
     const mrhiVulkanPipeline* before = recording->pipeline;
     const mrhiVulkanPipeline* pipeline = &recording->frames->pipelines->pipelines[command->b - 1];
     recording->pipeline = pipeline;
+    recording->verticesChanged = true;
     mrhiVulkanBindPipeline(recording);
     if (before == nullptr || IsOfContainer(before, pipeline))
     {

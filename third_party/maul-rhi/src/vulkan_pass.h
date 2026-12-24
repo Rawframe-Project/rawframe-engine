@@ -9,6 +9,7 @@
 
 #include "command.h"
 #include "vulkan_frame.h"
+#include "vulkan_writes.h"
 
 // What a binding's descriptor is written from.
 typedef union mrhiVulkanInfo
@@ -28,6 +29,17 @@ typedef struct mrhiVulkanTable
     mrhiVulkanInfo infos[MRHI_MAX_TABLE_BINDINGS];
 } mrhiVulkanTable;
 
+// A vertex buffer a pass set: the frame's resource, a slot plus one, 0 for
+// none, and its range; and the size bound, unless it is to be bound anew.
+typedef struct mrhiVulkanVertices
+{
+    uint32_t object;
+    bool bound;
+    VkDeviceSize offset;
+    VkDeviceSize size;
+    VkDeviceSize given;
+} mrhiVulkanVertices;
+
 typedef struct mrhiVulkanRecording
 {
     mrhiVulkanFrames* frames;
@@ -43,6 +55,12 @@ typedef struct mrhiVulkanRecording
     const mrhiDriverPass* pass;
     const mrhiVulkanPipeline* pipeline;
     uint8_t root[MRHI_MAX_CONTAINER_ROOT_BLOCK_BYTES];
+    // The vertex buffers the pass has set, in vertexSlots slots from the
+    // first, bound at the next draw since the size to give depends on the
+    // pipeline's strides (vertex_range.h).
+    mrhiVulkanVertices vertices[MRHI_VULKAN_VERTEX_BUFFERS];
+    uint32_t vertexSlots;
+    bool verticesChanged;
     // The descriptor set each table bound in the pass, with a bit for each
     // bound. A set bound for an earlier pipeline stays here, and may not
     // fit the empty layout the current one has for a table it lacks.
@@ -50,14 +68,14 @@ typedef struct mrhiVulkanRecording
     VkDescriptorSet tables[MRHI_VULKAN_TABLES];
     const mrhiVulkanPipeline* tableOwners[MRHI_VULKAN_TABLES];
     uint32_t tablesBound;
-    // The frame's last table at each place, kept over its passes, and the
-    // depth target they were set under where it is only read, 0 for any
-    // other: a texture sampled beside such a target is in another layout.
+    // The frame's last table at each place, kept over its passes.
     mrhiVulkanTable lastTables[MRHI_VULKAN_TABLES];
-    uint32_t depthRead;
     // Whether the pass has dispatched, so that a later dispatch may have to
     // wait for what that one wrote.
     bool dispatched;
+    // What the pass's copies have written, which later ones may have to
+    // follow.
+    mrhiVulkanWrites writes;
     // Where in the slot's guard buffer the counts of the pass's next
     // indirect dispatch lie (vulkan_guard.c).
     VkDeviceSize guardedAt;
@@ -89,18 +107,26 @@ typedef struct mrhiVulkanRecording
     VkResult result;
 } mrhiVulkanRecording;
 
-// A frame resource's image with its number, and def, and whether a view of it may outlive
-// the frame; and its buffer.
+// A frame resource's image with its number, its def, the usage it was
+// made with and whether a view of it may outlive the frame; and its
+// buffer.
 typedef struct mrhiVulkanFrameTexture
 {
     VkImage image;
     uint64_t number;
     const mrhiTextureDef* def;
+    VkImageUsageFlags usage;
     bool lasting;
 } mrhiVulkanFrameTexture;
 
 mrhiVulkanFrameTexture mrhiVulkanFrameImage(const mrhiVulkanRecording* recording, uint32_t index1);
 VkBuffer mrhiVulkanFrameBuffer(const mrhiVulkanRecording* recording, uint32_t index1);
+
+// Orders a transfer command's write after those of the pass it meets:
+// bytes of a buffer, or any box of a frame resource.
+void mrhiVulkanOrderWrite(mrhiVulkanRecording* recording, const mrhiVulkanWrite* write);
+void mrhiVulkanOrderBytes(mrhiVulkanRecording* recording, uint32_t object, uint64_t offset,
+                          uint64_t bytes);
 
 // The Vulkan aspects of a contract aspect on a format.
 VkImageAspectFlags mrhiVulkanAspect(mrhiTextureAspect aspect, mrhiFormat format);

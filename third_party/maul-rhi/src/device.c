@@ -297,7 +297,7 @@ typedef struct FrameParts
     size_t boxes;
     uint32_t boxLimit;
     size_t order;
-    size_t vertexBytes;
+    size_t vertices;
     size_t chunks;
     uint32_t chunkCount;
     size_t labels;
@@ -369,9 +369,9 @@ static FrameParts AddFrameParts(mrhiLayout* layout, const mrhiDeviceDef* def)
     parts.boxes = mrhiLayoutAdd(layout, parts.boxLimit, sizeof(mrhiBox), alignof(mrhiBox));
     parts.order =
         mrhiLayoutAdd(layout, limits->frameResources, sizeof(uint32_t), alignof(uint32_t));
-    parts.vertexBytes =
+    parts.vertices =
         mrhiLayoutAdd(layout, mrhiLayoutTimes(layout, passes, def->limits.vertexBuffers),
-                      sizeof(uint64_t), alignof(uint64_t));
+                      sizeof(const mrhiCommand*), alignof(const mrhiCommand*));
     parts.chunks = mrhiLayoutAdd(layout, parts.chunkCount, sizeof(mrhiCommandChunk),
                                  alignof(mrhiCommandChunk));
     parts.labels = mrhiLayoutAdd(
@@ -400,7 +400,7 @@ static void PlaceFrameParts(mrhiDevice* device, unsigned char* block, const Fram
     device->frameBoxes = (mrhiBox*)(block + parts->boxes);
     device->frameBoxLimit = parts->boxLimit;
     device->frameOrder = (uint32_t*)(block + parts->order);
-    device->frameVertexBytes = (uint64_t*)(block + parts->vertexBytes);
+    device->frameVertices = (const mrhiCommand**)(block + parts->vertices);
     device->frameChunks = (mrhiCommandChunk*)(block + parts->chunks);
     device->frameChunkCount = parts->chunkCount;
     device->frameProgramChunks = parts->programChunks;

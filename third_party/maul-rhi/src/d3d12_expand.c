@@ -251,8 +251,30 @@ static void Write(mrhiD3d12Recorder* recorder, Walk walk, uint64_t to)
     }
 }
 
+// Whether a pass may read indirect arguments, by what it declares: a sealed
+// buffer may hold them too. It saves most passes a walk of their commands.
+MRHI_NODISCARD static bool ReadsArguments(const mrhiD3d12Recorder* recorder,
+                                          const mrhiDriverPass* pass)
+{
+    for (uint32_t i = 0; i < pass->accessCount; ++i)
+    {
+        const mrhiDriverAccess* access = &pass->accesses[i];
+        if (access->state == mrhi_stateIndirect ||
+            (access->state == mrhi_stateSealed &&
+             recorder->table[access->resource - 1].texture == nullptr))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void mrhiD3d12ExpandPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
 {
+    if (!ReadsArguments(recorder, pass))
+    {
+        return;
+    }
     const Walk first = {.recorder = recorder, .chunk = pass->firstChunk};
     uint64_t bytes = 0;
     Walk walk = first;
@@ -316,6 +338,10 @@ static const mrhiCommand* NextDispatch(Walk* walk)
 
 void mrhiD3d12GuardPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
 {
+    if (!ReadsArguments(recorder, pass))
+    {
+        return;
+    }
     const Walk first = {.recorder = recorder, .chunk = pass->firstChunk};
     uint64_t bytes = 0;
     Walk walk = first;

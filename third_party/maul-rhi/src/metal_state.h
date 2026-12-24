@@ -43,6 +43,13 @@ typedef struct mrhiMetalBound
     uint64_t size;
 } mrhiMetalBound;
 
+// A vertex buffer a pass set: nil for none.
+typedef struct mrhiMetalVertices
+{
+    id<MTLBuffer> buffer;
+    uint64_t offset;
+} mrhiMetalVertices;
+
 typedef struct mrhiMetalEncoder
 {
     const mrhiDriverFrame* frame;
@@ -75,6 +82,11 @@ typedef struct mrhiMetalEncoder
     const mrhiMetalPipeline* pipeline;
     uint8_t root[MRHI_METAL_ROOT_BYTES];
     bool dirty;
+    // The vertex buffers the pass has set, and a bit for each that its
+    // index holds. The vertex stage's other buffers share those indices, so
+    // a pipeline may take the index of one it does not read.
+    mrhiMetalVertices vertices[MRHI_METAL_BUFFERS];
+    uint32_t verticesPlaced;
     mrhiMetalBound tables[MRHI_METAL_TABLES][MRHI_MAX_TABLE_BINDINGS];
     uint32_t tableCounts[MRHI_METAL_TABLES];
     uint32_t sizes[MRHI_METAL_BUFFERS];

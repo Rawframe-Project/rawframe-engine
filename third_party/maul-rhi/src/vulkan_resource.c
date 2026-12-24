@@ -14,7 +14,9 @@ VkImageUsageFlags mrhiVulkanImageUsage(mrhiTextureUsage usage, mrhiFormat format
     VkImageUsageFlags flags = 0;
     flags |= (usage & mrhi_textureSampled) != 0 ? VK_IMAGE_USAGE_SAMPLED_BIT : 0;
     flags |= (usage & mrhi_textureStorage) != 0 ? VK_IMAGE_USAGE_STORAGE_BIT : 0;
-    if ((usage & mrhi_textureRenderTarget) != 0)
+    // A depth texture is sampled in the layout of a read-only target
+    // (mrhiVulkanSampledLayout), which only an attachment may have.
+    if ((usage & mrhi_textureRenderTarget) != 0 || (depth && (usage & mrhi_textureSampled) != 0))
     {
         flags |= depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
                        : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
@@ -23,6 +25,26 @@ VkImageUsageFlags mrhiVulkanImageUsage(mrhiTextureUsage usage, mrhiFormat format
     flags |= (usage & mrhi_textureCopySource) != 0 ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0;
     flags |= (usage & mrhi_textureCopyDestination) != 0 ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0;
     return flags;
+}
+
+VkImageUsageFlags mrhiVulkanLayoutUsage(VkImageLayout layout)
+{
+    switch (layout)
+    {
+    case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
+        return VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:
+    case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL:
+        return VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+        return VK_IMAGE_USAGE_SAMPLED_BIT;
+    case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+        return VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+        return VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    default:
+        return 0;
+    }
 }
 
 void mrhiVulkanImageOf(const mrhiTextureDef* def, VkFormat depthStencil,
@@ -104,5 +126,8 @@ VkBufferCreateInfo mrhiVulkanBufferOf(const mrhiBufferDef* def, const mrhiVulkan
     flags |= (usage & (mrhi_bufferCopyDestination | mrhi_bufferQueryResolve)) != 0
                  ? VK_BUFFER_USAGE_TRANSFER_DST_BIT
                  : 0;
-    return mrhiVulkanBufferInfo(def->size, flags, sharing);
+    uint64_t size = (usage & mrhi_bufferVertex) != 0
+                        ? mrhiVertexBytes(def->size, &sharing->vertexRoom)
+                        : def->size;
+    return mrhiVulkanBufferInfo(size, flags, sharing);
 }

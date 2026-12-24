@@ -258,7 +258,11 @@ mrhiResult mrhiPass_Begin(mrhiDevice* device, mrhiPassId id)
         return mrhi_errorState;
     }
     uint32_t slots = device->limits.vertexBuffers;
-    memset(&device->frameVertexBytes[(size_t)(id.index1 - 1) * slots], 0, slots * sizeof(uint64_t));
+    const mrhiCommand** vertices = &device->frameVertices[(size_t)(id.index1 - 1) * slots];
+    for (uint32_t i = 0; i < slots; ++i)
+    {
+        vertices[i] = nullptr;
+    }
     pass->vertexSlots = 0;
     return mrhi_success;
 }

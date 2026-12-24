@@ -45,6 +45,8 @@ typedef struct mrhiMetalPipeline
     // The vertex and fragment entries' buffer sizes, or the compute
     // entry's first.
     uint8_t sizes[2];
+    // The vertex buffers it reads, from the first.
+    uint32_t vertexBuffers;
     uint32_t bindingCount;
     const mrhiMetalBinding* bindings;
     // Which flattened index its compute entry reads (1 for WGSL's

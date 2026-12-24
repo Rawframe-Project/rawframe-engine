@@ -37,9 +37,9 @@ typedef struct mrhiVulkanNative
 MRHI_NODISCARD bool mrhiVulkanDeviceNative(const mrhiDeviceDriver* driver,
                                            mrhiVulkanNative* nativeOut);
 
-// Reads a device texture's image, its memory and the VkFormat, usage and
-// create flags its def makes: false for a device driver that is not
-// Vulkan's.
+// Reads a device texture's image, its memory, the usage it was made with,
+// and the VkFormat and create flags its def makes: false for a device
+// driver that is not Vulkan's.
 MRHI_NODISCARD bool mrhiVulkanDeviceTexture(const mrhiDeviceDriver* driver, uint64_t handle,
                                             const mrhiTextureDef* def,
                                             mrhiVulkanTextureInfo* textureOut);
