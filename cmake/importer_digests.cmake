@@ -196,6 +196,9 @@ if(DEFINED AGAINST)
         endif()
     endforeach()
     if(changed)
+        # The next build takes them anew, also where the file was written while
+        # they were taken, which a build does not notice by itself.
+        file(REMOVE "${AGAINST}")
         message(FATAL_ERROR "A source of an importer changed while this was built: build again. (${changed})")
     endif()
     return()

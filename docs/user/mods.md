@@ -41,4 +41,4 @@ A mod with code names one program, compiled from the `kest.project` beside it. I
 
 ## Playing with mods
 
-Mods are cooked and packed like games, and a Composition names the game's Build and the exact mods beside it (`rawframe-build compose ... --mod <mod root>`). Whether the game takes them is decided when the Composition is opened, under the game's policy. A checkpoint records the mods its World ran with.
+Mods are cooked with `rawframe-cook` and packed with `rawframe-build` like games. What Studio or `rawframe-author` cooked to play is not packed: it was cooked once, and a Build takes only what was cooked twice and compared. A Composition names the game's Build and the exact mods beside it (`rawframe-build compose ... --mod <mod root>`). Whether the game takes them is decided when the Composition is opened, under the game's policy. A checkpoint records the mods its World ran with.

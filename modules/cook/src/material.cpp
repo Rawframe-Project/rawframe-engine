@@ -238,7 +238,9 @@ void keep(const std::filesystem::path& path, const Built& built) {
 
 /// The program's containers. One to be kept is built twice at once and kept
 /// only where both are the same, so what the cook's second time finds here
-/// was compared as everything else it cooks is.
+/// was compared as everything else it cooks is. Asked for one, it is kept
+/// under another name, and is one of the two for a cook that asks for both,
+/// unless they differ: that cook builds a second of its own.
 result::Result<Built> buildProgram(const material::GeneratedSlang& generated, const ShaderTools& tools) {
     Building first;
     if (tools.programs.empty()) {
@@ -249,15 +251,30 @@ result::Result<Built> buildProgram(const material::GeneratedSlang& generated, co
     if (std::optional<Built> found = kept(kPlace); found.has_value()) {
         return std::move(*found);
     }
+    std::filesystem::path onceBuilt = kPlace;
+    onceBuilt += ".once";
+    std::optional<Built> before = kept(onceBuilt);
+    if (tools.once && before.has_value()) {
+        return std::move(*before);
+    }
     Building second;
     RAWFRAME_TRY(first.start(generated, tools));
-    RAWFRAME_TRY(second.start(generated, tools));
+    const bool kTwo = !tools.once && !before.has_value();
+    if (kTwo) {
+        RAWFRAME_TRY(second.start(generated, tools));
+    }
     RAWFRAME_TRY_ASSIGN(Built made, first.finish());
-    RAWFRAME_TRY_ASSIGN(const Built kAgain, second.finish());
+    const bool kDiffers = before.has_value() && made != *before;
+    if (kDiffers) {
+        RAWFRAME_TRY(second.start(generated, tools));
+    }
+    if (kTwo || kDiffers) {
+        RAWFRAME_TRY_ASSIGN(before, second.finish());
+    }
     if (tools.unchanged && !tools.unchanged()) {
         return toolFailed("a file of the shader toolchain changed while a program material was built; cook again");
     }
-    if (made != kAgain) {
+    if (before.has_value() && made != *before) {
         return std::unexpected<result::Error>{
             result::fail(result::ErrorClass::FailedPrecondition,
                          kCookDomain,
@@ -265,7 +282,7 @@ result::Result<Built> buildProgram(const material::GeneratedSlang& generated, co
                          "the shader toolchain built one program material in two ways")
                 .error()};
     }
-    keep(kPlace, made);
+    keep(tools.once ? onceBuilt : kPlace, made);
     return made;
 }
 

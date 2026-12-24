@@ -81,10 +81,13 @@ RAWFRAME_TEST(ABuildIsPackedFromProvenArtifacts) {
 
 RAWFRAME_TEST(OnlyAProofIsPacked) {
     Cooked cooked;
-    // A receipt with a failure, one naming another manifest, and none.
+    // A receipt with a failure, one naming another manifest, one of a cook
+    // nobody compared, and none.
     cooked.prove(1);
     RAWFRAME_EXPECT(refusedAs(cooked.pack(), BuildError::NoProof));
     cooked.prove(0, "sha256:0000000000000000000000000000000000000000000000000000000000000000");
+    RAWFRAME_EXPECT(refusedAs(cooked.pack(), BuildError::NoProof));
+    cooked.prove(0, {}, "single_cook");
     RAWFRAME_EXPECT(refusedAs(cooked.pack(), BuildError::NoProof));
     fs::remove(cooked.cooked / "cook.receipt");
     RAWFRAME_EXPECT(refusedAs(cooked.pack(), BuildError::NoProof));

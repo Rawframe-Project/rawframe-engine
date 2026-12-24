@@ -102,7 +102,8 @@ result::Status Cooking::start(const document::Value& id,
                                        "the cook's output cannot be made")
                                    .withContext("output", output.string())};
     }
-    std::vector<std::string> arguments = {sources.string(), output.string()};
+    // For playing and looking at; an export cooks for itself, twice.
+    std::vector<std::string> arguments = {"--once", sources.string(), output.string()};
     if (cache.has_value()) {
         arguments.push_back(cache->string());
     }
