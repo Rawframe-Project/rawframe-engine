@@ -535,9 +535,9 @@ static void Draw(mrhiMetalEncoder* encoder, const mrhiCommand* command)
     switch (command->type)
     {
     case mrhiCommandVertexBuffer:
-        [encoder->render setVertexBuffer:encoder->objects[command->b - 1]
-                                  offset:(NSUInteger)command->c
-                                 atIndex:MRHI_METAL_VERTEX_BUFFER_TOP - command->a];
+        encoder->vertices[command->a] =
+            (mrhiMetalVertices){.buffer = encoder->objects[command->b - 1], .offset = command->c};
+        encoder->verticesPlaced &= ~(1u << command->a);
         break;
     case mrhiCommandIndexBuffer:
         encoder->indexBuffer = encoder->objects[command->b - 1];
@@ -784,6 +784,11 @@ void mrhiMetalEncodePass(mrhiMetalEncoder* encoder, const mrhiDriverPass* pass)
     // Each pass starts with its root block zeroed, not the last pass's.
     memset(encoder->root, 0, sizeof(encoder->root));
     encoder->dirty = false;
+    for (uint32_t i = 0; i < MRHI_METAL_BUFFERS; ++i)
+    {
+        encoder->vertices[i].buffer = nil;
+    }
+    encoder->verticesPlaced = 0;
     encoder->indexBuffer = nil;
     encoder->labelCount = 0;
     memset(encoder->tableCounts, 0, sizeof(encoder->tableCounts));

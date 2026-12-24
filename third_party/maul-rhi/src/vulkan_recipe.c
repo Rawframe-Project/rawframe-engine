@@ -58,6 +58,8 @@ static void Enable(const mrhiFeatures* granted, mrhiVulkanEnabled* enabled)
     enabled->features12.timelineSemaphore = VK_TRUE;
     enabled->features12.bufferDeviceAddress = VK_TRUE;
     enabled->features12.descriptorIndexing = VK_TRUE;
+    // The graph moves the depth and the stencil plane of a texture apart.
+    enabled->features12.separateDepthStencilLayouts = VK_TRUE;
     enabled->features13.dynamicRendering = VK_TRUE;
     enabled->features13.synchronization2 = VK_TRUE;
     // Heaps: descriptor indexing over sampled images and samplers, and over

@@ -487,33 +487,56 @@ void mrhiD3d12BindBuffer(mrhiD3d12Recorder* recorder, const mrhiCommand* command
     MRHI_ASSERT(command->a < MRHI_D3D12_VERTEX_BUFFERS);
     recorder->vertices[command->a] =
         (mrhiD3d12Vertices){.object = object, .offset = command->c, .size = command->d};
+    recorder->vertexSlots =
+        command->a + 1 > recorder->vertexSlots ? command->a + 1 : recorder->vertexSlots;
     recorder->verticesChanged = true;
 }
 
-// Sets the vertex buffers set, up to the last, with the pipeline's
-// strides.
+// Gives the list the vertex buffers the pass has set, with the pipeline's
+// strides: from the first the list does not have so to the last.
 static void SetVertices(mrhiD3d12Recorder* recorder)
 {
     D3D12_VERTEX_BUFFER_VIEW views[MRHI_D3D12_VERTEX_BUFFERS] = {{0}};
-    UINT count = 0;
-    for (UINT i = 0; i < MRHI_D3D12_VERTEX_BUFFERS; ++i)
+    UINT first = recorder->vertexSlots;
+    UINT end = 0;
+    for (UINT i = 0; i < recorder->vertexSlots; ++i)
     {
-        const mrhiD3d12Vertices* vertices = &recorder->vertices[i];
+        mrhiD3d12Vertices wanted = recorder->vertices[i];
+        if (wanted.object == 0)
+        {
+            continue;
+        }
+        wanted.stride = recorder->pipeline->strides[i];
+        const uint64_t made = mrhiVertexBytes(recorder->frame->resources[wanted.object - 1].size,
+                                              &recorder->objects->vertexRoom);
+        wanted.size =
+            mrhiVertexRange(wanted.offset, wanted.size, made, &recorder->pipeline->elements[i]);
+        mrhiD3d12Vertices* has = &recorder->listVertices[i];
+        if (has->object != wanted.object || has->stride != wanted.stride ||
+            has->offset != wanted.offset || has->size != wanted.size)
+        {
+            *has = wanted;
+            first = first < i ? first : i;
+            end = i + 1;
+        }
+    }
+    for (UINT i = first; i < end; ++i)
+    {
+        const mrhiD3d12Vertices* vertices = &recorder->listVertices[i];
         if (vertices->object == 0)
         {
             continue;
         }
         ID3D12Resource* resource = recorder->table[vertices->object - 1].resource;
-        views[i] = (D3D12_VERTEX_BUFFER_VIEW){
+        views[i - first] = (D3D12_VERTEX_BUFFER_VIEW){
             .BufferLocation = ID3D12Resource_GetGPUVirtualAddress(resource) + vertices->offset,
             .SizeInBytes = (UINT)vertices->size,
-            .StrideInBytes = recorder->pipeline->strides[i],
+            .StrideInBytes = vertices->stride,
         };
-        count = i + 1;
     }
-    if (count > 0)
+    if (first < end)
     {
-        ID3D12GraphicsCommandList_IASetVertexBuffers(recorder->list, 0, count, views);
+        ID3D12GraphicsCommandList_IASetVertexBuffers(recorder->list, first, end - first, views);
     }
     recorder->verticesChanged = false;
 }
@@ -537,7 +560,7 @@ void mrhiD3d12Ready(mrhiD3d12Recorder* recorder)
         {
             mrhiD3d12Use(recorder, recorder->indexObject, D3D12_RESOURCE_STATE_INDEX_BUFFER);
         }
-        for (uint32_t i = 0; i < MRHI_D3D12_VERTEX_BUFFERS; ++i)
+        for (uint32_t i = 0; i < recorder->vertexSlots; ++i)
         {
             if (recorder->vertices[i].object != 0)
             {

@@ -103,6 +103,7 @@ mrhiResult mrhiVulkanCreateTexture(mrhiVulkanObjects* objects, const mrhiTexture
         *made = (mrhiVulkanTexture){
             .image = (VkImage)adopt->image,
             .number = mrhiVulkanNumberImages(objects->frameViews, 1),
+            .usage = mrhiVulkanImageUsage(def->usage, def->format),
             .adopted = true,
         };
         mrhiVulkanName(objects->api, objects->device, VK_OBJECT_TYPE_IMAGE,
@@ -132,6 +133,7 @@ mrhiResult mrhiVulkanCreateTexture(mrhiVulkanObjects* objects, const mrhiTexture
         return status;
     }
     made->number = mrhiVulkanNumberImages(objects->frameViews, 1);
+    made->usage = image.info.usage;
     mrhiVulkanName(objects->api, objects->device, VK_OBJECT_TYPE_IMAGE,
                    MRHI_VULKAN_HANDLE(made->image), def->label, def->labelLength);
     *handleOut = handle;
@@ -183,6 +185,13 @@ static VkImageAspectFlags AspectOf(mrhiTextureAspect aspect, mrhiFormat format)
     return flags != 0 ? flags : VK_IMAGE_ASPECT_COLOR_BIT;
 }
 
+VkImageLayout mrhiVulkanSampledLayout(mrhiFormat format)
+{
+    return mrhiFormatHasDepth(format) || mrhiFormatHasStencil(format)
+               ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+               : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+}
+
 mrhiResult mrhiVulkanCreateView(mrhiVulkanObjects* objects, uint64_t texture,
                                 const mrhiViewDef* def, uint64_t* handleOut)
 {
@@ -210,23 +219,24 @@ mrhiResult mrhiVulkanCreateView(mrhiVulkanObjects* objects, uint64_t texture,
                 .layerCount = def->layerCount,
             },
     };
-    VkResult result = objects->api->vkCreateImageView(objects->device, &info, nullptr,
-                                                      &objects->views[handle - 1]);
+    mrhiVulkanObjectView* view = &objects->views[handle - 1];
+    view->format = def->format;
+    VkResult result = objects->api->vkCreateImageView(objects->device, &info, nullptr, &view->view);
     if (result != VK_SUCCESS)
     {
         mrhiVulkanGiveSlot(&objects->viewSlots, handle);
         return StatusOf(result);
     }
     mrhiVulkanName(objects->api, objects->device, VK_OBJECT_TYPE_IMAGE_VIEW,
-                   MRHI_VULKAN_HANDLE(objects->views[handle - 1]), def->label, def->labelLength);
+                   MRHI_VULKAN_HANDLE(view->view), def->label, def->labelLength);
     *handleOut = handle;
     return mrhi_success;
 }
 
 void mrhiVulkanDestroyView(mrhiVulkanObjects* objects, uint64_t handle)
 {
-    objects->api->vkDestroyImageView(objects->device, objects->views[handle - 1], nullptr);
-    objects->views[handle - 1] = VK_NULL_HANDLE;
+    objects->api->vkDestroyImageView(objects->device, objects->views[handle - 1].view, nullptr);
+    objects->views[handle - 1].view = VK_NULL_HANDLE;
     mrhiVulkanGiveSlot(&objects->viewSlots, handle);
 }
 

@@ -87,7 +87,8 @@ mrhiVulkanLayout mrhiVulkanLayoutOf(const mrhiDeviceDef* def, const mrhiVulkanFr
         mrhiLayoutAdd(layout, limits->buffers, sizeof(mrhiVulkanBuffer), alignof(mrhiVulkanBuffer));
     at.textures = mrhiLayoutAdd(layout, limits->textures, sizeof(mrhiVulkanTexture),
                                 alignof(mrhiVulkanTexture));
-    at.views = mrhiLayoutAdd(layout, limits->views, sizeof(VkImageView), alignof(VkImageView));
+    at.views = mrhiLayoutAdd(layout, limits->views, sizeof(mrhiVulkanObjectView),
+                             alignof(mrhiVulkanObjectView));
     at.samplers = mrhiLayoutAdd(layout, limits->samplers, sizeof(VkSampler), alignof(VkSampler));
     at.querySets = mrhiLayoutAdd(layout, limits->querySets, sizeof(mrhiVulkanQuerySet),
                                  alignof(mrhiVulkanQuerySet));

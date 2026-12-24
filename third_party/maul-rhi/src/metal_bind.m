@@ -8,7 +8,9 @@
 // unless it sees the whole of it as it is. A heap pass binds its heap's
 // buffer at the pipeline's heap indices, and each of its encoders names
 // to Metal the resources the pass declares, which its shaders reach
-// through heap entries Metal does not see.
+// through heap entries Metal does not see. Vertex buffers lie at the
+// vertex stage's highest indices and are placed last, those the pipeline
+// reads, since its own buffers may take the index of another.
 
 #include "metal_bind.h"
 
@@ -166,9 +168,17 @@ static void SetOnCompute(id<MTLComputeCommandEncoder> compute, const mrhiMetalBi
     }
 }
 
-static void SetOnRender(id<MTLRenderCommandEncoder> render, const mrhiMetalBinding* binding,
+// Notes that the vertex stage's buffer index holds something else than the
+// vertex buffer that may have been there.
+static void Taken(mrhiMetalEncoder* encoder, uint32_t index)
+{
+    encoder->verticesPlaced &= ~(1u << (MRHI_METAL_VERTEX_BUFFER_TOP - index));
+}
+
+static void SetOnRender(mrhiMetalEncoder* encoder, const mrhiMetalBinding* binding,
                         const mrhiMetalBound* bound)
 {
+    id<MTLRenderCommandEncoder> render = encoder->render;
     bool vertex = (binding->stages & mrhi_stageVertex) != 0;
     bool fragment = (binding->stages & mrhi_stageFragment) != 0;
     bool sampler = binding->kind == mrhi_bindingSampler;
@@ -184,6 +194,7 @@ static void SetOnRender(id<MTLRenderCommandEncoder> render, const mrhiMetalBindi
     if (vertex && buffer)
     {
         [render setVertexBuffer:bound->object offset:bound->offset atIndex:binding->index];
+        Taken(encoder, binding->index);
     }
     if (fragment && buffer)
     {
@@ -200,8 +211,8 @@ static void SetOnRender(id<MTLRenderCommandEncoder> render, const mrhiMetalBindi
 }
 
 // Sets bytes on every stage of the open encoder at an index.
-static void SetBytes(const mrhiMetalEncoder* encoder, const void* bytes, size_t length,
-                     uint8_t index, bool vertex, bool fragment)
+static void SetBytes(mrhiMetalEncoder* encoder, const void* bytes, size_t length, uint8_t index,
+                     bool vertex, bool fragment)
 {
     if (encoder->compute != nil)
     {
@@ -211,6 +222,7 @@ static void SetBytes(const mrhiMetalEncoder* encoder, const void* bytes, size_t 
     if (vertex)
     {
         [encoder->render setVertexBytes:bytes length:length atIndex:index];
+        Taken(encoder, index);
     }
     if (fragment)
     {
@@ -220,7 +232,7 @@ static void SetBytes(const mrhiMetalEncoder* encoder, const void* bytes, size_t 
 
 // Binds the pass's heap at the pipeline's heap indices: its sampler
 // entries from its start, its resource entries from their offset.
-static void SetHeaps(const mrhiMetalEncoder* encoder, const mrhiMetalPipeline* pipeline)
+static void SetHeaps(mrhiMetalEncoder* encoder, const mrhiMetalPipeline* pipeline)
 {
     if (encoder->pass->heap == 0)
     {
@@ -242,19 +254,15 @@ static void SetHeaps(const mrhiMetalEncoder* encoder, const mrhiMetalPipeline* p
         else
         {
             [encoder->render setVertexBuffer:heap offset:offsets[i] atIndex:indices[i]];
+            Taken(encoder, indices[i]);
             [encoder->render setFragmentBuffer:heap offset:offsets[i] atIndex:indices[i]];
         }
     }
 }
 
-void mrhiMetalFlush(mrhiMetalEncoder* encoder)
+static void SetBindings(mrhiMetalEncoder* encoder)
 {
     const mrhiMetalPipeline* pipeline = encoder->pipeline;
-    MRHI_ASSERT(pipeline != nullptr);
-    if (!encoder->dirty)
-    {
-        return;
-    }
     for (uint32_t i = 0; i < pipeline->bindingCount; ++i)
     {
         const mrhiMetalBinding* binding = &pipeline->bindings[i];
@@ -273,7 +281,7 @@ void mrhiMetalFlush(mrhiMetalEncoder* encoder)
         }
         else
         {
-            SetOnRender(encoder->render, binding, bound);
+            SetOnRender(encoder, binding, bound);
         }
     }
     SetHeaps(encoder, pipeline);
@@ -289,5 +297,35 @@ void mrhiMetalFlush(mrhiMetalEncoder* encoder)
                      stage == 0, stage == 1);
         }
     }
-    encoder->dirty = false;
+}
+
+// Places the vertex buffers the pipeline reads where their indices do not
+// hold them. The core refuses a draw that lacks one, and a pipeline that
+// reads one has nothing else at its index. The rest stay out of the way.
+static void SetVertices(mrhiMetalEncoder* encoder)
+{
+    for (uint32_t i = 0; i < encoder->pipeline->vertexBuffers; ++i)
+    {
+        if ((encoder->verticesPlaced & (1u << i)) == 0)
+        {
+            [encoder->render setVertexBuffer:encoder->vertices[i].buffer
+                                      offset:(NSUInteger)encoder->vertices[i].offset
+                                     atIndex:MRHI_METAL_VERTEX_BUFFER_TOP - i];
+            encoder->verticesPlaced |= 1u << i;
+        }
+    }
+}
+
+void mrhiMetalFlush(mrhiMetalEncoder* encoder)
+{
+    MRHI_ASSERT(encoder->pipeline != nullptr);
+    if (encoder->dirty)
+    {
+        SetBindings(encoder);
+        encoder->dirty = false;
+    }
+    if (encoder->render != nil)
+    {
+        SetVertices(encoder);
+    }
 }

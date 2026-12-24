@@ -13,6 +13,8 @@
 
 #include "allocator.h"
 #include "driver.h"
+#include "vertex_range.h"
+#include "vulkan_facts.h"
 #include "vulkan_object.h"
 
 // The binding tables a pipeline layout has at most; a heap's set follows
@@ -46,6 +48,7 @@ typedef struct mrhiVulkanPipeline
     VkShaderStageFlags rootStages;
     uint32_t rootBytes;
     VkPipelineBindPoint bindPoint;
+    mrhiVertexElement elements[MRHI_VULKAN_VERTEX_BUFFERS];
     // Which flattened index its compute entry reads (1 for WGSL's
     // workgroup_index, 2 for global_invocation_index) and its workgroup's
     // invocations, which the guard of an indirect dispatch takes: such a

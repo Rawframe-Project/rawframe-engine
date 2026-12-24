@@ -42,7 +42,7 @@ bool mrhiVulkanMeetsFloor(const mrhiVulkanFacts* facts)
     return facts->family != UINT32_MAX && HasFloorFeatures(&facts->features.features) &&
            facts->features13.dynamicRendering && facts->features13.synchronization2 &&
            facts->features12.timelineSemaphore && facts->features12.bufferDeviceAddress &&
-           facts->features12.descriptorIndexing;
+           facts->features12.descriptorIndexing && facts->features12.separateDepthStencilLayouts;
 }
 
 // Whether a device has what a heap of sampled images and samplers

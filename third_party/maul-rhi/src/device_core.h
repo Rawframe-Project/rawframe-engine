@@ -429,9 +429,9 @@ typedef struct mrhiFramePass
     // the pipeline last set (a slot plus one and its generation, 0 for
     // none); the tables set, by bit,
     // with the digests of the containers they were set under; and the
-    // index buffer's format (none when unset) and bytes. Its vertex
-    // buffers' bytes are in the device's frameVertexBytes, and the
-    // highest slot set, plus one, is its vertexSlots.
+    // command that set its index buffer (NULL for none). Those of its
+    // vertex buffers are in the device's frameVertices, and the highest
+    // slot set, plus one, is its vertexSlots.
     _Atomic uint32_t recording;
     uint32_t firstChunk;
     uint32_t lastChunk;
@@ -461,8 +461,7 @@ typedef struct mrhiFramePass
     uint32_t groupAt;
     uint32_t dispatchChunk;
     uint32_t dispatchAt;
-    mrhiIndexFormat indexFormat;
-    uint64_t indexBytes;
+    const mrhiCommand* indices;
     uint32_t vertexSlots;
     // Its occlusion query set (a slot plus one and its generation, 0 for
     // none), and whether one of its queries is open.
@@ -713,9 +712,9 @@ struct mrhiDevice
     // all, never past frameIndirectDraws.
     _Atomic uint64_t countedTaken;
     uint32_t* runningRegions;
-    // Each pass's vertex buffers' bytes plus one (0 for unset),
+    // The commands that set each pass's vertex buffers (NULL for none),
     // vertexBuffers per pass.
-    uint64_t* frameVertexBytes;
+    const mrhiCommand** frameVertices;
     // The command arena: the program's frameCommandBytes in chunks, and
     // beyond them room for the clears of the frame's first pass, which
     // records first, so the program's passes may take as many chunks as

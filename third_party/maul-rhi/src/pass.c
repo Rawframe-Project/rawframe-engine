@@ -602,11 +602,12 @@ static uint32_t MakeUses(mrhiDevice* device, const mrhiPassDef* def, mrhiResult*
     {
         *statusOut = UseOfDepth(device, &def->depthTarget, ViewsOf(def), &shape, &uses[count]);
         // Sampling a read-only depth target shares its state, which allows
-        // it.
+        // it. So does every part of its texture that the pass samples, the
+        // target or not: accesses that meet have one state.
         for (uint32_t i = 0; i < def->accessCount && *statusOut == mrhi_success; ++i)
         {
             if (uses[i].state == mrhi_stateSampled && uses[count].state == mrhi_stateDepthRead &&
-                Meet(&uses[i], &uses[count]))
+                uses[i].resource == uses[count].resource)
             {
                 uses[i].state = mrhi_stateDepthRead;
             }

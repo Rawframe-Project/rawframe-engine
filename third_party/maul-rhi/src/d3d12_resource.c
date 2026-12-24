@@ -139,9 +139,13 @@ static ID3D12Resource* Commit(const mrhiD3d12Objects* objects, const D3D12_RESOU
     return CommitIn(objects, desc, D3D12_HEAP_FLAG_NONE, label, labelLength);
 }
 
-D3D12_RESOURCE_DESC mrhiD3d12DescribeBuffer(const mrhiBufferDef* def)
+D3D12_RESOURCE_DESC mrhiD3d12DescribeBuffer(const mrhiD3d12Objects* objects,
+                                            const mrhiBufferDef* def)
 {
-    uint64_t size = (def->size + CONSTANT_BYTES - 1) & ~(uint64_t)(CONSTANT_BYTES - 1);
+    uint64_t wanted = (def->usage & mrhi_bufferVertex) != 0
+                          ? mrhiVertexBytes(def->size, &objects->vertexRoom)
+                          : def->size;
+    uint64_t size = (wanted + CONSTANT_BYTES - 1) & ~(uint64_t)(CONSTANT_BYTES - 1);
     return (D3D12_RESOURCE_DESC){
         .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
         .Width = size > 0 ? size : CONSTANT_BYTES,
@@ -164,7 +168,7 @@ mrhiResult mrhiD3d12CreateBuffer(mrhiD3d12Objects* objects, const mrhiBufferDef*
     {
         return mrhi_errorCapacity;
     }
-    D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(def);
+    D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(objects, def);
     ID3D12Resource* resource = Commit(objects, &desc, def->label, def->labelLength);
     if (resource == nullptr)
     {
@@ -280,7 +284,7 @@ ID3D12Resource* mrhiD3d12CommitTransient(const mrhiD3d12Objects* objects,
 
 ID3D12Resource* mrhiD3d12CommitBuffer(const mrhiD3d12Objects* objects, const mrhiBufferDef* def)
 {
-    D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(def);
+    D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(objects, def);
     return Commit(objects, &desc, def->label, def->labelLength);
 }
 
@@ -383,6 +387,6 @@ void mrhiD3d12TextureMemory(const mrhiD3d12Objects* objects, const mrhiTextureDe
 void mrhiD3d12BufferMemory(const mrhiD3d12Objects* objects, const mrhiBufferDef* def,
                            uint64_t* bytesOut, uint64_t* alignmentOut)
 {
-    D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(def);
+    D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(objects, def);
     MemoryOf(objects, &desc, bytesOut, alignmentOut);
 }

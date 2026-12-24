@@ -10,7 +10,9 @@
 #   stages (and a WGSL compute entry's literal workgroup size);
 # - every binding either module declares is in the reflection, and a
 #   WGSL binding's kind, and a texture's dimension, match it.
-# A module may leave out a binding it does not use.
+# A module may leave out a binding it does not use. It also refuses an
+# entry that reads a texture of a sample type other than float through a
+# filtering sampler, as WebGPU refuses its pipeline (tools/shader_pairs.py).
 #
 # An entry may read the pass's heap, listing its "heap_uses"
 # ("sampled_textures", "storage_textures", "storage_buffers", "samplers",
@@ -539,6 +541,20 @@ def check_spirv(code, reflection, bindings):
              f"SPIR-V binds {key[0]}.{key[1]}, which the reflection does not")
 
 
+def check_pairs(language, code, bindings):
+    """Refuses an entry of a module, SPIR-V or WGSL without its comments,
+    that reads a texture through a sampler as WebGPU does not allow."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import shader_pairs
+    try:
+        pairs = (shader_pairs.spirv_pairs if language == "SPIR-V" else
+                 shader_pairs.wgsl_pairs)(code)
+    except shader_pairs.PairError as error:
+        raise ContainerError(str(error)) from error
+    wrong = shader_pairs.problem(pairs, bindings)
+    need(wrong is None, f"{language}: {wrong}")
+
+
 # Metal.
 
 def metal_class(kind):
@@ -821,6 +837,7 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None):
     need(len(binding_records) <= MAX_RECORDS and len(constants) <= MAX_RECORDS,
          "too many records")
     check_spirv(spirv, reflection, bindings)
+    check_pairs("SPIR-V", spirv, bindings)
     heaps = any(e.get("heap_uses") for e in reflection["entries"])
     views = any("view_index" in e.get("builtins", []) for e in reflection["entries"])
     int64 = CAPABILITY_INT64 in capabilities(spirv)
@@ -837,6 +854,7 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None):
             raise ContainerError(f"WGSL: not UTF-8 ({error})") from error
         need(wgsl and "\0" not in text, "WGSL: empty, or holds NUL")
         check_wgsl(text, reflection, bindings)
+        check_pairs("WGSL", strip_comments(text), bindings)
     sections = [
         (1, struct.pack("<I12x", root)),
         (2, bytes(strings)),

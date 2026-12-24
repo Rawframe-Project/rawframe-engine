@@ -510,6 +510,7 @@ mrhiResult mrhiD3d12CreateGraphics(mrhiD3d12Pipelines* pipelines,
     {
         made->strides[i] = def->vertexBuffers[i].stride;
     }
+    mrhiVertexElements(def, &pipelines->vertexRoom, made->elements);
     mrhiResult status = mrhi_errorUnsupported;
     if (Specialize(shader, pipeline->reflection, def->constants, def->constantCount,
                    made->constants))

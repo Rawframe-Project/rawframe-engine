@@ -17,6 +17,7 @@
 #include "d3d12_root.h"
 #include "d3d12_slots.h"
 #include "driver.h"
+#include "vertex_range.h"
 
 // A shader: its root signature and layout, and in one block each entry's
 // code and whether it reads the vertex information, its bindings, and
@@ -57,6 +58,7 @@ typedef struct mrhiD3d12Pipeline
     bool vertexInfo;
     D3D_PRIMITIVE_TOPOLOGY topology;
     uint32_t strides[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+    mrhiVertexElement elements[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
     uint32_t rootBytes;
     size_t bytes;
     unsigned char* block;
@@ -85,6 +87,8 @@ typedef struct mrhiD3d12Pipelines
     mrhiDriverEvent* pending;
     uint64_t* pendingHandles;
     uint32_t pendingCount;
+    // The room past a vertex buffer's end (vertex_range.h).
+    mrhiVertexRoom vertexRoom;
 } mrhiD3d12Pipelines;
 
 // Where the tables lie in a device's block.

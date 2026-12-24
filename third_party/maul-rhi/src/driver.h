@@ -20,7 +20,7 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 27
+#define MRHI_SPI_VERSION 28
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
 // SPI digest: e25ce64a193c4e9be1c94fd74bda237f855b0841d97c07c2e02cbae85cfcd46f
@@ -198,6 +198,8 @@ typedef struct mrhiDriverPass
     mrhiColorTarget colorTargets[MRHI_MAX_COLOR_TARGETS];
     mrhiStoreOp colorStores[MRHI_MAX_COLOR_TARGETS];
     uint32_t colorTargetCount;
+    // Where it is read-only, every part of its texture that the pass samples
+    // is in mrhi_stateDepthRead, the target or not.
     mrhiDepthTarget depthTarget;
     mrhiStoreOp depthStore;
     mrhiStoreOp stencilStore;

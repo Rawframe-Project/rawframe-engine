@@ -512,6 +512,7 @@ mrhiResult mrhiMetalCreateGraphics(mrhiMetalPipelines* pipelines,
     made->raster = mrhiMetalRasterOf(pipeline->def);
     made->sizes[0] = shader->sizes[pipeline->vertexEntry];
     made->sizes[1] = fragment ? shader->sizes[pipeline->fragmentEntry] : MRHI_METAL_NONE;
+    made->vertexBuffers = pipeline->def->vertexBufferCount;
     mrhiResult status =
         pipeline->byProgram ? mrhi_success : MakeRender(pipelines, shader, pipeline, made);
     return Finish(pipelines, made, status, pipeline->byProgram, tag, handleOut);

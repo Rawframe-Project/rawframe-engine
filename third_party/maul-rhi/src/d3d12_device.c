@@ -425,6 +425,22 @@ static void Lay(D3d12Device* made, const Room* room, const mrhiDeviceDef* def)
     mrhiD3d12LayTiming(&made->timing, block, &room->timing, limits, def->features.presentTiming);
 }
 
+// The PCI vendor of a device's adapter, 0 where DXGI does not tell it.
+static uint32_t VendorOf(IDXGIFactory4* factory, ID3D12Device* device)
+{
+    LUID luid = {0};
+    (void)ID3D12Device_GetAdapterLuid(device, &luid);
+    IDXGIAdapter1* adapter = nullptr;
+    DXGI_ADAPTER_DESC1 desc = {0};
+    if (SUCCEEDED(
+            IDXGIFactory4_EnumAdapterByLuid(factory, luid, &IID_IDXGIAdapter1, (void**)&adapter)))
+    {
+        (void)IDXGIAdapter1_GetDesc1(adapter, &desc);
+        IDXGIAdapter1_Release(adapter);
+    }
+    return desc.VendorId;
+}
+
 mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12Api* api,
                                  IDXGIFactory4* factory, ID3D12Device* device,
                                  const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut)
@@ -464,6 +480,9 @@ mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12
         .swapchains = {.factory = factory, .queue = queue},
     };
     Lay(made, &room, def);
+    // A view's size has 32 bits.
+    made->objects.vertexRoom = mrhiVertexRoomOf(VendorOf(factory, device), UINT32_MAX);
+    made->pipelines.vertexRoom = made->objects.vertexRoom;
     made->frames.fills = def->fillTransients;
     if (mrhiD3d12OpenObjects(&made->objects) != mrhi_success ||
         mrhiD3d12OpenFrames(&made->frames) != mrhi_success)

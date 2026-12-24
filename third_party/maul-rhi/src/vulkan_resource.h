@@ -9,17 +9,20 @@
 #define MAUL_RHI_SRC_VULKAN_RESOURCE_H
 
 #include "driver.h"
+#include "vertex_range.h"
 #include "vulkan_api.h"
 
 #include "maul-rhi/resources.h"
 
 // The queue families a device's buffers and images are used on. With
 // more than one, each is made concurrent over them all, so that the
-// passes of each family's queue use it with no ownership transfer.
+// passes of each family's queue use it with no ownership transfer. And the
+// room past a vertex buffer's end (vertex_range.h).
 typedef struct mrhiVulkanSharing
 {
     uint32_t families[MRHI_PASS_CLASSES];
     uint32_t count;
+    mrhiVertexRoom vertexRoom;
 } mrhiVulkanSharing;
 
 // An image's create info with the format list it points to.
@@ -38,6 +41,10 @@ void mrhiVulkanImageOf(const mrhiTextureDef* def, VkFormat depthStencil,
 
 // The image usage a texture usage is for a format.
 VkImageUsageFlags mrhiVulkanImageUsage(mrhiTextureUsage usage, mrhiFormat format);
+
+// The usage an image must have been made with to be in a layout, 0 where
+// any will do.
+VkImageUsageFlags mrhiVulkanLayoutUsage(VkImageLayout layout);
 
 // A buffer's create info from a buffer def, shared by the device's
 // families; it points into the sharing.

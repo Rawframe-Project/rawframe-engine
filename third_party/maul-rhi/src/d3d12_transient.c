@@ -145,12 +145,13 @@ MRHI_NODISCARD static bool TakeKept(mrhiD3d12Transients* set, mrhiD3d12Transient
     return false;
 }
 
-static D3D12_RESOURCE_DESC Describe(const mrhiDriverResource* resource)
+static D3D12_RESOURCE_DESC Describe(const mrhiD3d12Objects* objects,
+                                    const mrhiDriverResource* resource)
 {
     if (resource->kind == mrhiDriverTransientBuffer)
     {
         const mrhiBufferDef def = {.size = resource->size, .usage = resource->usage};
-        return mrhiD3d12DescribeBuffer(&def);
+        return mrhiD3d12DescribeBuffer(objects, &def);
     }
     mrhiTextureDef def = *resource->texture;
     def.usage = resource->usage;
@@ -197,7 +198,7 @@ MRHI_NODISCARD static bool Take(mrhiD3d12Transients* set, mrhiD3d12Objects* obje
 {
     bool texture = resource->kind == mrhiDriverTransientTexture;
     bool placed = transient->bytes > 0;
-    transient->desc = Describe(resource);
+    transient->desc = Describe(objects, resource);
     transient->keep = placed;
     object->texture = texture ? resource->texture : nullptr;
     object->counted = texture && placed;

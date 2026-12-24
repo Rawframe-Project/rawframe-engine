@@ -147,6 +147,7 @@ typedef struct mrhiD3d12Table
 typedef struct mrhiD3d12Vertices
 {
     uint32_t object;
+    uint32_t stride;
     uint64_t offset;
     uint64_t size;
 } mrhiD3d12Vertices;
@@ -224,9 +225,13 @@ typedef struct mrhiD3d12Recorder
     // The sampler tables the frame wrote to its ring, which count what the
     // ring has given.
     mrhiD3d12SamplerRuns* samplerRuns;
-    // The vertex buffers set, set on the list at the next draw since
-    // their strides are the pipeline's, and the index buffer.
+    // The vertex buffers the pass has set, in vertexSlots slots from the
+    // first, which go to the list at the next draw since their strides are
+    // the pipeline's; those the list has, with their strides; and the
+    // index buffer.
     mrhiD3d12Vertices vertices[MRHI_D3D12_VERTEX_BUFFERS];
+    mrhiD3d12Vertices listVertices[MRHI_D3D12_VERTEX_BUFFERS];
+    uint32_t vertexSlots;
     bool verticesChanged;
     uint32_t indexObject;
     // The query the pass has open.

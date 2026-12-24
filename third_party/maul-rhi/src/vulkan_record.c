@@ -110,6 +110,18 @@ static const Use* BufferUse(mrhiResourceState state)
     return state == mrhi_stateSealed ? &s_sealedBuffer : &s_uses[state];
 }
 
+// What a state is to Vulkan for a texture of a format, whose layout tells
+// a depth texture that is only sampled from another.
+static Use TextureUse(mrhiResourceState state, mrhiFormat format)
+{
+    Use use = s_uses[state];
+    if (state == mrhi_stateSampled || state == mrhi_stateSealed)
+    {
+        use.layout = mrhiVulkanSampledLayout(format);
+    }
+    return use;
+}
+
 // The barriers gathered for one vkCmdPipelineBarrier2.
 typedef struct Batch
 {
@@ -230,15 +242,12 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
                        bool native, Batch* batch)
 {
     bool aliased = mrhiVulkanAliases(&recording->slot->transients, barrier);
-    const Use* before = aliased ? &s_aliased : &s_uses[barrier->before];
-    Use into = NativeUse(&s_uses[barrier->after]);
-    const Use* after = native ? &into : &s_uses[barrier->after];
     uint32_t index1 = barrier->resource.index1;
     if (!IsTexture(recording->frame, index1))
     {
-        before = aliased ? &s_aliased : BufferUse(barrier->before);
-        into = NativeUse(BufferUse(barrier->after));
-        after = native ? &into : BufferUse(barrier->after);
+        const Use* before = aliased ? &s_aliased : BufferUse(barrier->before);
+        Use into = NativeUse(BufferUse(barrier->after));
+        const Use* after = native ? &into : BufferUse(barrier->after);
         Use from = Fit(recording, before);
         Use to = Fit(recording, after);
         batch->buffers[batch->bufferCount++] = (VkBufferMemoryBarrier2){
@@ -257,26 +266,31 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
     {
         const mrhiTextureRange* range = &barrier->range;
         mrhiVulkanFrameTexture texture = mrhiVulkanFrameImage(recording, index1);
-        Use from = Fit(recording, before);
-        Use to = Fit(recording, after);
+        const mrhiFormat format = texture.def->format;
+        Use before = aliased ? s_aliased : TextureUse(barrier->before, format);
+        Use after = TextureUse(barrier->after, format);
+        after = native ? NativeUse(&after) : after;
+        Use from = Fit(recording, &before);
+        Use to = Fit(recording, &after);
         // An image's first transition follows the frame's semaphore waits, a
         // surface image's acquire and the slot's last frame, which may have
         // used the same transient, only through a stage it waits for itself.
         from.stages = from.stages == VK_PIPELINE_STAGE_2_NONE ? to.stages : from.stages;
+        MRHI_ASSERT((mrhiVulkanLayoutUsage(before.layout) & ~texture.usage) == 0 &&
+                    (mrhiVulkanLayoutUsage(after.layout) & ~texture.usage) == 0);
         batch->images[batch->imageCount++] = (VkImageMemoryBarrier2){
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
             .srcStageMask = from.stages,
             .srcAccessMask = from.access,
             .dstStageMask = to.stages,
             .dstAccessMask = to.access,
-            .oldLayout = before->layout,
-            .newLayout = after->layout,
+            .oldLayout = before.layout,
+            .newLayout = after.layout,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .image = texture.image,
-            .subresourceRange = {mrhiVulkanAspect(range->aspect, texture.def->format),
-                                 range->baseMip, range->mipCount, range->baseLayer,
-                                 range->layerCount},
+            .subresourceRange = {mrhiVulkanAspect(range->aspect, format), range->baseMip,
+                                 range->mipCount, range->baseLayer, range->layerCount},
         };
     }
     if (batch->imageCount == BATCH || batch->bufferCount == BATCH)
@@ -357,11 +371,36 @@ static void NoteReadback(const mrhiVulkanRecording* recording, uint64_t offset, 
     slot->readbacks[slot->readbackCount++] = (mrhiVulkanRange){.offset = offset, .size = size};
 }
 
-static void CopyBuffers(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+// Orders a copy into a buffer after the pass's writes it meets. The
+// readback ring, object 0, gives each read bytes of its own.
+static void OrderIntoBuffer(mrhiVulkanRecording* recording, const mrhiCommandBufferSide* target,
+                            uint64_t bytes)
+{
+    if (target->object != 0)
+    {
+        mrhiVulkanOrderBytes(recording, target->object, target->offset, bytes);
+    }
+}
+
+// The same for a copy into a texture, of the size its command has.
+static void OrderIntoTexture(mrhiVulkanRecording* recording, const mrhiCommandTextureSide* target,
+                             const mrhiCommand* command)
+{
+    const mrhiVulkanWrite write = {
+        .object = target->object,
+        .from = {target->mip, target->z, target->y, target->x},
+        .to = {(uint64_t)target->mip + 1, target->z + command->d, target->y + command->c,
+               target->x + command->b},
+    };
+    mrhiVulkanOrderWrite(recording, &write);
+}
+
+static void CopyBuffers(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     mrhiCommandBufferSide sides[2];
     memcpy(&sides[0], &command[1], sizeof(sides[0]));
     memcpy(&sides[1], &command[2], sizeof(sides[1]));
+    OrderIntoBuffer(recording, &sides[1], command->b);
     const VkBufferCopy region = {
         .srcOffset = sides[0].offset,
         .dstOffset = sides[1].offset,
@@ -376,7 +415,7 @@ static void CopyBuffers(const mrhiVulkanRecording* recording, const mrhiCommand*
     }
 }
 
-static void CopyWithTexture(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+static void CopyWithTexture(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     bool fromBuffer =
         command->type == mrhiCommandCopyBufferToTexture || command->type == mrhiCommandWriteTexture;
@@ -391,10 +430,12 @@ static void CopyWithTexture(const mrhiVulkanRecording* recording, const mrhiComm
     const mrhiVulkanDevice* api = recording->frames->api;
     if (fromBuffer)
     {
+        OrderIntoTexture(recording, &texture, command);
         api->vkCmdCopyBufferToImage(recording->slot->commands, side, image.image,
                                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         return;
     }
+    OrderIntoBuffer(recording, &buffer, bytes);
     api->vkCmdCopyImageToBuffer(recording->slot->commands, image.image,
                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, side, 1, &region);
     if (command->type == mrhiCommandReadTexture)
@@ -403,7 +444,7 @@ static void CopyWithTexture(const mrhiVulkanRecording* recording, const mrhiComm
     }
 }
 
-static void CopyTextures(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+static void CopyTextures(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     mrhiCommandTextureSide sides[2];
     memcpy(&sides[0], &command[1], sizeof(sides[0]));
@@ -423,6 +464,7 @@ static void CopyTextures(const mrhiVulkanRecording* recording, const mrhiCommand
         .dstOffset = {(int32_t)target->x, (int32_t)target->y, volume ? (int32_t)target->z : 0},
         .extent = {(uint32_t)command->b, (uint32_t)command->c, volume ? depth : 1},
     };
+    OrderIntoTexture(recording, target, command);
     recording->frames->api->vkCmdCopyImage(recording->slot->commands, from.image,
                                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.image,
                                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
@@ -507,21 +549,57 @@ static void SetState(mrhiVulkanRecording* recording, const mrhiCommand* command)
     }
 }
 
-static void BindBuffer(const mrhiVulkanRecording* recording, const mrhiCommand* command)
+static void BindBuffer(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
-    VkBuffer buffer = mrhiVulkanFrameBuffer(recording, (uint32_t)command->b);
-    VkCommandBuffer commands = recording->slot->commands;
     if (command->type == mrhiCommandIndexBuffer)
     {
         VkIndexType type =
             command->a == mrhi_indexUint16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
-        recording->frames->api->vkCmdBindIndexBuffer(commands, buffer, command->c, type);
+        recording->frames->api->vkCmdBindIndexBuffer(
+            recording->slot->commands, mrhiVulkanFrameBuffer(recording, (uint32_t)command->b),
+            command->c, type);
         return;
     }
-    const VkDeviceSize offset = command->c;
-    const VkDeviceSize size = command->d;
-    recording->frames->api->vkCmdBindVertexBuffers2(commands, command->a, 1, &buffer, &offset,
-                                                    &size, nullptr);
+    MRHI_ASSERT(command->a < MRHI_VULKAN_VERTEX_BUFFERS);
+    recording->vertices[command->a] = (mrhiVulkanVertices){
+        .object = (uint32_t)command->b, .offset = command->c, .size = command->d};
+    recording->vertexSlots =
+        command->a + 1 > recording->vertexSlots ? command->a + 1 : recording->vertexSlots;
+    recording->verticesChanged = true;
+}
+
+// Binds the vertex buffers set since the last draw, and those whose size
+// to give is another under the pipeline set since.
+static void BindVertices(mrhiVulkanRecording* recording)
+{
+    if (!recording->verticesChanged ||
+        recording->pipeline->bindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS)
+    {
+        return;
+    }
+    recording->verticesChanged = false;
+    for (uint32_t i = 0; i < recording->vertexSlots; ++i)
+    {
+        mrhiVulkanVertices* vertices = &recording->vertices[i];
+        if (vertices->object == 0)
+        {
+            continue;
+        }
+        const uint64_t made =
+            mrhiVertexBytes(recording->frame->resources[vertices->object - 1].size,
+                            &recording->frames->sharing->vertexRoom);
+        const VkDeviceSize given = mrhiVertexRange(vertices->offset, vertices->size, made,
+                                                   &recording->pipeline->elements[i]);
+        if (vertices->bound && vertices->given == given)
+        {
+            continue;
+        }
+        vertices->bound = true;
+        vertices->given = given;
+        VkBuffer buffer = mrhiVulkanFrameBuffer(recording, vertices->object);
+        recording->frames->api->vkCmdBindVertexBuffers2(recording->slot->commands, i, 1, &buffer,
+                                                        &vertices->offset, &given, nullptr);
+    }
 }
 
 // A counted multi-draw from its count; or, without one, every record, in
@@ -555,6 +633,7 @@ static void Draw(mrhiVulkanRecording* recording, const mrhiCommand* command)
 {
     const mrhiVulkanDevice* api = recording->frames->api;
     VkCommandBuffer commands = recording->slot->commands;
+    BindVertices(recording);
     switch (command->type)
     {
     case mrhiCommandDraw:
@@ -638,6 +717,7 @@ static void RecordCommand(mrhiVulkanRecording* recording, const mrhiCommand* com
         CopyTextures(recording, command);
         break;
     case mrhiCommandClearBuffer:
+        mrhiVulkanOrderBytes(recording, command->a, command->c, command->d);
         recording->frames->api->vkCmdFillBuffer(
             recording->slot->commands, mrhiVulkanFrameBuffer(recording, command->a), command->c,
             command->d, command->b == mrhiClearOnes ? UINT32_MAX : 0);
@@ -728,6 +808,8 @@ static void RecordPass(mrhiVulkanRecording* recording, size_t* barrier)
     mrhiVulkanPassTimestamp(recording, false);
     mrhiVulkanGuardPass(recording);
     mrhiVulkanBeginPass(recording);
+    memset(recording->vertices, 0, recording->vertexSlots * sizeof(recording->vertices[0]));
+    recording->vertexSlots = 0;
     for (uint32_t chunk = recording->pass->firstChunk; chunk != 0;
          chunk = frame->chunks[chunk - 1].next)
     {

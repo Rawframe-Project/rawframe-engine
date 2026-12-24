@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// Draws and dispatches: vertex and index buffers set per slot, and
+// Draws and dispatches: vertex and index buffers set per slot, recorded
+// only where they change what the pass has set, and
 // each draw or dispatch checked against the pass's state as WebGPU
 // checks it: its pipeline, the tables that pipeline reads, and buffers
 // large enough for the elements it names. Indirect forms check the
@@ -43,6 +44,34 @@ static uint32_t DeclaredRange(mrhiDevice* device, const mrhiFramePass* pass, mrh
     return object;
 }
 
+// The commands that set a pass's vertex buffers, by slot.
+static const mrhiCommand** VerticesOf(const mrhiDevice* device, mrhiPassId id)
+{
+    return &device->frameVertices[(size_t)(id.index1 - 1) * device->limits.vertexBuffers];
+}
+
+// Records a vertex or index buffer, unless the command that set the one
+// before it in its place (NULL for none) set the same: false where the
+// frame's commands are full, or a call of the pass found them so.
+MRHI_NODISCARD static bool SetBuffer(mrhiDevice* device, mrhiFramePass* pass,
+                                     const mrhiCommand** set, const mrhiCommand* wanted)
+{
+    const mrhiCommand* had = *set;
+    if (pass->overflow == 0 && had != nullptr && had->a == wanted->a && had->b == wanted->b &&
+        had->c == wanted->c && had->d == wanted->d)
+    {
+        return true;
+    }
+    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    if (record == nullptr)
+    {
+        return false;
+    }
+    *record = *wanted;
+    *set = record;
+    return true;
+}
+
 mrhiResult mrhiPass_SetVertexBuffer(mrhiDevice* device, mrhiPassId id, uint32_t slot,
                                     mrhiResourceId resource, uint64_t offset, uint64_t size)
 {
@@ -75,20 +104,17 @@ mrhiResult mrhiPass_SetVertexBuffer(mrhiDevice* device, mrhiPassId id, uint32_t 
     {
         return status;
     }
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
-    if (record == nullptr)
-    {
-        return mrhi_errorCapacity;
-    }
-    *record = (mrhiCommand){
+    const mrhiCommand wanted = {
         .type = mrhiCommandVertexBuffer,
         .a = slot,
         .b = object,
         .c = offset,
         .d = size,
     };
-    device->frameVertexBytes[(size_t)(id.index1 - 1) * device->limits.vertexBuffers + slot] =
-        size + 1;
+    if (!SetBuffer(device, pass, &VerticesOf(device, id)[slot], &wanted))
+    {
+        return mrhi_errorCapacity;
+    }
     pass->vertexSlots = slot + 1 > pass->vertexSlots ? slot + 1 : pass->vertexSlots;
     return mrhi_success;
 }
@@ -129,21 +155,14 @@ mrhiResult mrhiPass_SetIndexBuffer(mrhiDevice* device, mrhiPassId id, mrhiResour
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticTransferAlignment);
     }
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
-    if (record == nullptr)
-    {
-        return mrhi_errorCapacity;
-    }
-    *record = (mrhiCommand){
+    const mrhiCommand wanted = {
         .type = mrhiCommandIndexBuffer,
         .a = format,
         .b = object,
         .c = offset,
         .d = size,
     };
-    pass->indexFormat = format;
-    pass->indexBytes = size;
-    return mrhi_success;
+    return SetBuffer(device, pass, &pass->indices, &wanted) ? mrhi_success : mrhi_errorCapacity;
 }
 
 // Whether the pass's index buffer suits the pipeline, as WebGPU's
@@ -151,8 +170,8 @@ mrhiResult mrhiPass_SetIndexBuffer(mrhiDevice* device, mrhiPassId id, mrhiResour
 // format for a strip, which a strip without one has not.
 MRHI_NODISCARD static bool IndicesFit(const mrhiFramePass* pass, const mrhiPipelineSlot* slot)
 {
-    return pass->indexFormat != mrhi_indexNone &&
-           (!slot->strip || slot->stripIndexFormat == pass->indexFormat);
+    return pass->indices != nullptr &&
+           (!slot->strip || slot->stripIndexFormat == (mrhiIndexFormat)pass->indices->a);
 }
 
 // The pass's pipeline, of a kind, with every table its reflection reads
@@ -217,24 +236,23 @@ static mrhiResult CheckVertexBuffers(const mrhiDevice* device, mrhiPassId id,
     uint32_t slots = device->limits.vertexBuffers;
     const mrhiVertexFacts* facts =
         &device->pipelineVertex[(size_t)(slot - device->pipelineSlots) * slots];
-    const uint64_t* bytes = &device->frameVertexBytes[(size_t)(id.index1 - 1) * slots];
+    const mrhiCommand* const* set = VerticesOf(device, id);
     mrhiResult status = mrhi_success;
     for (uint32_t i = 0; i < slot->vertexBufferCount && status != mrhi_errorState; ++i)
     {
-        if (bytes[i] == 0)
+        if (set[i] == nullptr)
         {
             status = mrhi_errorState;
         }
         else if (facts[i].stepMode == mrhi_stepInstance)
         {
-            status = Holds(&facts[i], bytes[i] - 1, firstInstance, instanceCount)
-                         ? status
-                         : mrhi_errorInvalid;
+            status = Holds(&facts[i], set[i]->d, firstInstance, instanceCount) ? status
+                                                                               : mrhi_errorInvalid;
         }
         else
         {
-            status = Holds(&facts[i], bytes[i] - 1, firstVertex, vertexCount) ? status
-                                                                              : mrhi_errorInvalid;
+            status =
+                Holds(&facts[i], set[i]->d, firstVertex, vertexCount) ? status : mrhi_errorInvalid;
         }
     }
     return status;
@@ -331,8 +349,8 @@ mrhiResult mrhiPass_DrawIndexed(mrhiDevice* device, mrhiPassId id, uint32_t inde
         return mrhi_errorState;
     }
     status = CheckVertexBuffers(device, id, slot, 0, 0, firstInstance, instanceCount);
-    uint64_t width = pass->indexFormat == mrhi_indexUint16 ? 2 : 4;
-    if (status == mrhi_success && (uint64_t)firstIndex + indexCount > pass->indexBytes / width)
+    uint64_t width = pass->indices->a == mrhi_indexUint16 ? 2 : 4;
+    if (status == mrhi_success && (uint64_t)firstIndex + indexCount > pass->indices->d / width)
     {
         status = mrhi_errorInvalid;
     }

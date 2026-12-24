@@ -14,6 +14,7 @@
 #include "capabilities_core.h"
 #include "invariant.h"
 #include "metal_names.h"
+#include "vertex_range.h"
 
 #include <string.h>
 
@@ -33,12 +34,22 @@ void mrhiMetalRelease(uint64_t handle)
     [mrhiMetalObject(handle) release];
 }
 
+// The bytes a buffer is made with: one with the vertex usage has room past
+// its end (vertex_range.h).
+static NSUInteger BufferBytes(id<MTLDevice> device, const mrhiBufferDef* def)
+{
+    const mrhiVertexRoom room = {.bytes = MRHI_VERTEX_ROOM_BYTES,
+                                 .largest = device.maxBufferLength};
+    return (NSUInteger)((def->usage & mrhi_bufferVertex) != 0 ? mrhiVertexBytes(def->size, &room)
+                                                              : def->size);
+}
+
 mrhiResult mrhiMetalCreateBuffer(id<MTLDevice> device, const mrhiBufferDef* def,
                                  uint64_t* handleOut)
 {
     @autoreleasepool
     {
-        id<MTLBuffer> buffer = [device newBufferWithLength:def->size
+        id<MTLBuffer> buffer = [device newBufferWithLength:BufferBytes(device, def)
                                                    options:MTLResourceStorageModePrivate];
         *handleOut = HandleOf(buffer);
         if (buffer == nil)
@@ -340,7 +351,7 @@ void mrhiMetalTextureMemory(id<MTLDevice> device, const mrhiTextureDef* def, uin
 void mrhiMetalBufferMemory(id<MTLDevice> device, const mrhiBufferDef* def, uint64_t* bytesOut,
                            uint64_t* alignmentOut)
 {
-    MTLSizeAndAlign needs = [device heapBufferSizeAndAlignWithLength:def->size
+    MTLSizeAndAlign needs = [device heapBufferSizeAndAlignWithLength:BufferBytes(device, def)
                                                              options:MTLResourceStorageModePrivate];
     *bytesOut = needs.size;
     *alignmentOut = needs.align;
