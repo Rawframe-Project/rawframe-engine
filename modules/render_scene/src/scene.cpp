@@ -204,6 +204,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     frame.standsOverLimit = 0;
     frame.hidden = 0;
     frame.malformed = 0;
+    frame.unknownCasting.reset();
     frame.unknownMeshes = 0;
     frame.unknownMaterials = 0;
     frame.overLimit = 0;
@@ -288,6 +289,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     auto lastMaterial = materials.end();
     for (const ModelInstance* instance : order) {
         const Model& kModel = instance->model;
+        // A view to come wants what casts into it, though it is not in it.
+        const float kCastsFrom = kShadows && instance->casts != Casts::Nothing ? kAsked.distance : 0;
         // A mirror shows what is before it, not itself.
         if (behind.has_value() && (behind->surface == instance->entity ||
                                    (behind->withoutLayer != 0 && behind->withoutLayer == instance->layer))) {
@@ -297,12 +300,19 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             ++frame.malformed;
             continue;
         }
+        if (!instance->casts.has_value()) {
+            ++frame.malformed;
+            if (!frame.unknownCasting.has_value()) {
+                frame.unknownCasting.emplace(instance->entity, kModel.mesh);
+            }
+            continue;
+        }
         if (kModel.mesh == 0 || (kModel.color & 0xFFU) == 0 || kModel.scaleX == 0 || kModel.scaleY == 0 ||
             kModel.scaleZ == 0) {
             ++frame.hidden;
             // It may be shown the next moment: named after all that is drawn.
             if (const auto kHidden = meshes.find(kModel.mesh); kHidden != meshes.end()) {
-                nameHidden(kHidden->second, *instance, camera.eye, kAspect, kNear, kShadows ? kAsked.distance : 0);
+                nameHidden(kHidden->second, *instance, camera.eye, kAspect, kNear, kCastsFrom);
             }
             continue;
         }
@@ -326,7 +336,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
         const std::array<Vector, 3> kTurn = turnOf(kTurned ? instance->rotation : std::array<float, 4>{0, 0, 0, 1});
         const Vector kScale = {kModel.scaleX, kModel.scaleY, kModel.scaleZ};
         const Bounded& kBounds = kMesh->second;
-        if (kBounds.ground.has_value()) {
+        // Nothing grows on a ground that is drawn nowhere.
+        if (kBounds.ground.has_value() && instance->casts != Casts::Unseen) {
             // Turned by nothing, or by the unit quaternion either way.
             const bool kLevel =
                 !kTurned || (instance->rotation[0] == 0 && instance->rotation[1] == 0 && instance->rotation[2] == 0);
@@ -418,7 +429,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                 into.push_back(draw);
             }
         };
-        bool hidden = false;
+        bool hidden = instance->casts == Casts::Unseen;
         // Draws `runs` of what lies within a sphere: into the shadows
         // whether seen or not, or `casts` in their place where given, and
         // among what is seen where it is in view.
@@ -440,6 +451,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             // A model near enough casts into the shadows, seen or not: a
             // caster behind the eye still shades what is before it.
             const float kAway = std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2]));
+            if (instance->casts == Casts::Nothing) {
+                casters = {};
+            }
             for (const SceneDraw& kRun : casters) {
                 if (kLightShadows) {
                     candidates.push_back({.draw = kRun, .center = center, .radius = radius});
@@ -463,7 +477,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                 outside = outside || (kPlane[0] * kSeen[0]) + (kPlane[1] * kSeen[1]) + (kPlane[2] * kSeen[2]) > radius;
             }
             const std::pair<NamedFor, float> kWanted =
-                outside ? wantedAt(center, radius, camera.eye, kAspect, kNear, kShadows ? kAsked.distance : 0)
+                outside ? wantedAt(center, radius, camera.eye, kAspect, kNear, kCastsFrom)
                         : std::pair{NamedFor::View, sizeAt(kAway, radius, kNear)};
             for (const SceneDraw& kRun : std::span{seen}.subspan(kFirst)) {
                 name(kRun.mesh, kRun.material, kWanted.second, kWanted.first);
@@ -518,7 +532,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
             frame.chunksCulled += kIn ? 0 : 1;
         }
         if (seen.empty()) {
-            ++frame.culled;
+            ++(instance->casts == Casts::Unseen ? frame.hidden : frame.culled);
             continue;
         }
         // Past the limit, this model and every one after it are left
@@ -891,24 +905,23 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, kQueryOf(kId, sizeof(Model)));
         state->models.push_back(std::move(query));
     }
-    for (const schema::ComponentTypeId kId : settings.placements) {
-        RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kComponent, registry.find(kId));
-        if (registry.descriptor(kComponent).size != sizeof(Placed)) {
-            return refuse(result::ErrorClass::InvalidArgument,
-                          RenderSceneError::BadComponents,
-                          "a rawframe.model component is not that module's size");
+    const auto kFound = [&registry](const std::vector<schema::ComponentTypeId>& ids,
+                                    std::size_t size,
+                                    std::vector<schema::ComponentRuntimeId>& into) -> result::Status {
+        for (const schema::ComponentTypeId kId : ids) {
+            RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kComponent, registry.find(kId));
+            if (registry.descriptor(kComponent).size != size) {
+                return refuse(result::ErrorClass::InvalidArgument,
+                              RenderSceneError::BadComponents,
+                              "a rawframe.model component is not that module's size");
+            }
+            into.push_back(kComponent);
         }
-        state->placements.push_back(kComponent);
-    }
-    for (const schema::ComponentTypeId kId : settings.tracking) {
-        RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kComponent, registry.find(kId));
-        if (registry.descriptor(kComponent).size != sizeof(Tracked)) {
-            return refuse(result::ErrorClass::InvalidArgument,
-                          RenderSceneError::BadComponents,
-                          "a rawframe.model component is not that module's size");
-        }
-        state->tracking.push_back(kComponent);
-    }
+        return {};
+    };
+    RAWFRAME_TRY(kFound(settings.placements, sizeof(Placed), state->placements));
+    RAWFRAME_TRY(kFound(settings.castings, sizeof(Casting), state->castings));
+    RAWFRAME_TRY(kFound(settings.tracking, sizeof(Tracked), state->tracking));
     if (settings.sun.has_value()) {
         RAWFRAME_TRY_ASSIGN(state->sun, kQueryOf(*settings.sun, sizeof(Sun)));
     }

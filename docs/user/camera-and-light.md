@@ -91,3 +91,18 @@ A game declares at most one of each. Without a `Sun` and a `Sky` it is a clear n
 | `Wind` | `velocityX`, `velocityZ`, `gust`, `gustSize` | What bends plants and carries smoke. |
 
 Rooms have light of their own from a `ReflectionProbe`, a box with a picture of what is seen from its middle, and a `LightVolume`, by which a room is bright at its window and dim at its back. Lamps are `PointLight` and `SpotLight`, in lumens.
+
+## What casts a shadow
+
+Every model that is drawn casts shadows, of the sun and of each lamp whose `shadows` is on. A `Casting` on its entity says otherwise, for all of that entity's models:
+
+| `kind` | Drawn | Casts |
+|---|---|---|
+| `model.CASTS` | yes | yes, as without a `Casting` |
+| `model.CASTS_NOTHING` | yes | no |
+| `model.CASTS_UNSEEN` | no | yes |
+
+- **A lamp in its shade:** a silk shade lets light through, and to a shadow it is a wall. With `model.CASTS_NOTHING` on the shade alone, the lamp's shadows can be on, and the table under it holds the light back while the silk does not.
+- **A stand-in:** a finely modelled chair that casts nothing, and a few plain boxes at its place that cast unseen. The shadow is plainer and costs less.
+- A system may change the `kind` at any time, as for a car's own body that casts nothing while the eye sits inside.
+- The view's `ContactShadows` go by what is drawn, so a model that casts nothing still has those.

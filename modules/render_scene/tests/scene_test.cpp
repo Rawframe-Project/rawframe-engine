@@ -246,7 +246,7 @@ RAWFRAME_TEST(AViewToComeNamesWhatItWouldDraw) {
     // All behind the eye: one before the view to come, one behind that near
     // enough to cast into it, and one farther behind.
     rig.spawn(Model{.mesh = kSphere}, kAt(900, 1000));
-    rig.spawn(Model{.mesh = kRock}, kAt(1005, 1000));
+    const world::EntityHandle kNear = rig.spawn(Model{.mesh = kRock}, kAt(1005, 1000));
     rig.spawn(Model{.mesh = kBox}, kAt(3000, 1000));
     // And two that draw nothing yet, which the view to come may show.
     rig.spawn(Model{.mesh = kCylinder, .scaleX = 0, .scaleY = 0, .scaleZ = 0}, kAt(700, 1000));
@@ -265,6 +265,10 @@ RAWFRAME_TEST(AViewToComeNamesWhatItWouldDraw) {
     RAWFRAME_EXPECT(kWhy(kSphere) == NamedFor::Coming && kWhy(kRock) == NamedFor::Coming &&
                     kWhy(kBox) == NamedFor::World);
     RAWFRAME_EXPECT(kWhy(kCylinder) == NamedFor::Coming && kWhy(kCapsule) == NamedFor::Coming);
+    // One that casts nothing does not cast into it.
+    Casting nothing{.kind = 1};
+    RAWFRAME_EXPECT(rig.world.insertErased(kNear, *rig.schema->find(kCastingId), &nothing).has_value());
+    RAWFRAME_EXPECT(kWhy(kRock) == NamedFor::World);
     // One of no field of view is none.
     static_cast<Coming*>(rig.world.getErased(kEntity, *rig.schema->find(kComingId)))->fovY = 0;
     RAWFRAME_EXPECT(kWhy(kSphere) == NamedFor::World);
@@ -430,7 +434,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "        processes: [model.PostProcess], fountains: [model.ParticleEmitter], trails: [model.Trail],\n"
         "        beams: [model.Beam], fogs: [model.Fog],\n"
         "        gifts: [model.SkyLight], discs: [model.SunDisc], turns: [model.SkyChange],\n"
-        "        reaches: [model.SunShadows], nexts: [model.Coming]) {\n}\n";
+        "        reaches: [model.SunShadows], nexts: [model.Coming], kinds: [model.Casting]) {\n}\n";
     const std::string kModel = "component 3c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.look rawframe.model.Model\n";
     const std::string kLights = "component 5c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sun rawframe.model.Sun\n"
                                 "component 6c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.sky rawframe.model.Sky\n"
@@ -447,6 +451,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "component 7c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.view rawframe.model.Camera\n"
         "component 7f8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.lens rawframe.model.Camera\n"
         "component ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b20 shown.next rawframe.model.Coming\n"
+        "component 0e8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.kind rawframe.model.Casting\n"
         "component bc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.meter rawframe.model.AutoExposure\n"
         "component cc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.grade rawframe.model.Grading\n"
         "component ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.hidden "
@@ -476,6 +481,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         kLoaded->spots == (std::vector<schema::ComponentTypeId>{kSpotId}) &&
         kLoaded->probes == (std::vector<schema::ComponentTypeId>{kProbeId}) &&
         kLoaded->comings == (std::vector<schema::ComponentTypeId>{kComingId}) &&
+        kLoaded->castings == (std::vector<schema::ComponentTypeId>{kCastingId}) &&
         kLoaded->autoExposure == schema::ComponentTypeId::fromText("bc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->grading == schema::ComponentTypeId::fromText("cc8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->occlusion == schema::ComponentTypeId::fromText("ec8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&

@@ -286,6 +286,38 @@ RAWFRAME_TEST(PunctualShadowsShareOneAtlasByCover) {
                     kNone.lights3d[0].shadowSlots == 0);
 }
 
+RAWFRAME_TEST(AModelCastsAsItsEntitySays) {
+    // A box under a shadowed lamp and the noon's sun, in view.
+    Rig rig;
+    const world::EntityHandle kLamp = *rig.world.create();
+    PointLight light{.lumens = 800, .range = 10, .color = 0xFFFFFFFF, .shadows = true};
+    RAWFRAME_EXPECT(rig.world.insertErased(kLamp, *rig.schema->find(kPointId), &light).has_value());
+    RAWFRAME_EXPECT(
+        rig.world.insert(kLamp, *rig.schema->key<physics3d::Pose3D>(), {.y = 4, .z = -10, .qw = 1}).has_value());
+    const world::EntityHandle kEntity = rig.spawn(Model{.mesh = kBox}, physics3d::Pose3D{.z = -10, .qw = 1});
+    struct Expected {
+        std::optional<std::uint32_t> kind;
+        bool drawn;
+        bool casts;
+    };
+    for (const Expected& kOf : {Expected{std::nullopt, true, true},
+                                Expected{0, true, true},
+                                Expected{1, true, false},
+                                Expected{2, false, true},
+                                Expected{3, false, false}}) {
+        if (kOf.kind.has_value()) {
+            Casting casting{.kind = *kOf.kind};
+            RAWFRAME_EXPECT(rig.world.insertErased(kEntity, *rig.schema->find(kCastingId), &casting).has_value());
+        }
+        const SceneFrame& kFrame = rig.frame({});
+        RAWFRAME_EXPECT(kFrame.draws.size() == (kOf.drawn ? 1 : 0));
+        RAWFRAME_EXPECT(kFrame.shadows.count > 0 && kFrame.shadows.casters.empty() != kOf.casts);
+        RAWFRAME_EXPECT(!kFrame.lightShadows.slots.empty() && kFrame.lightShadows.casters.empty() != kOf.casts);
+        RAWFRAME_EXPECT(kFrame.unknownCasting.has_value() == (kOf.kind == 3) &&
+                        kFrame.malformed == (kOf.kind == 3 ? 1 : 0));
+    }
+}
+
 RAWFRAME_TEST(ProbesInViewAreOrderedAsAPointTakesThemAndClustered) {
     // Far from the origin, so the boxes are placed relative to the eye.
     constexpr double kX = 100000;
