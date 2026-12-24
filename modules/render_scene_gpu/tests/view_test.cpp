@@ -556,9 +556,15 @@ RAWFRAME_TEST(AFullStoreIsAtRestWhileAViewIsToCome) {
         return std::make_shared<const texture::Texture>(std::move(made));
     };
     const auto kPlain = kPicture(texture::Format::Rgba8, 64);
-    const auto kOther = kPicture(kDevice->adapter()->astc ? texture::Format::Bc7 : texture::Format::Astc4x4, 16);
+    // A Mac samples them all: there it is one more that is missing.
+    std::shared_ptr<const texture::Texture> other;
+    for (const texture::Format kFormat : {texture::Format::Bc7, texture::Format::Astc4x4, texture::Format::Etc2Rgba8}) {
+        if (!render::samples(*kDevice->adapter(), kFormat)) {
+            other = kPicture(kFormat, 16);
+        }
+    }
     const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
-        return id == kMissing ? nullptr : id == kUnread ? kOther : kPlain;
+        return id == kMissing ? nullptr : id == kUnread ? other : kPlain;
     };
     const auto kSeeing = [](std::uint64_t mesh) {
         SceneFrame frame = looking();
