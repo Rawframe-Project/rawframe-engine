@@ -179,7 +179,10 @@ std::vector<std::string> Cooking::poll(bool& failed) {
             }
             said.push_back(std::move(*progress));
         } else if (constexpr std::string_view kTool = "rawframe-cook: "; kLine.starts_with(kTool)) {
-            firstFailure_ = failures_++ == 0 ? kLine.substr(kTool.size()) : firstFailure_;
+            // The first by its source's name: the tool tells them as they
+            // come, which changes from cook to cook.
+            const std::string kFailure = kLine.substr(kTool.size());
+            firstFailure_ = failures_++ == 0 ? kFailure : std::min(firstFailure_, kFailure);
             // `rawframe-cook: <source>: <why>`: that source failed.
             const std::string_view kSaid = std::string_view{kLine}.substr(kTool.size());
             const std::size_t kColon = kSaid.find(": ");
