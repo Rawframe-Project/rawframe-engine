@@ -3,6 +3,7 @@
 #include "rawframe/audio/output.h"
 #include "rawframe/audio/snapshots.h"
 #include "rawframe/audio/sounds.h"
+#include "rawframe/base/steps.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/content/source.h"
@@ -107,6 +108,8 @@ struct Hearing {
     std::uint64_t takenBack = 0;
     std::unique_ptr<WorldAudio> heard;
     std::optional<execution::MonotonicInstant> last;
+    /// What the World was shown at then.
+    std::optional<double> shownTo;
     /// The game's sounds, read by identity from the Runtime's cooked
     /// content, which outlives them.
     std::unique_ptr<SoundLoader> loader;
@@ -335,7 +338,9 @@ struct Hearing {
                             .orientation = kLeft.orientation};
         }
         heard->hearStatics(statics != nullptr ? statics->source() : world_kest::StaticsView{});
-        heard->update(*kView.world, static_cast<float>(kSeconds), head);
+        heard->update(
+            *kView.world, static_cast<float>(kSeconds), base::secondsOn(shownTo, kView.seconds, kSeconds), head);
+        shownTo = kView.seconds;
         // After the World is heard, so a zone entered moves its snapshot
         // in this frame.
         snapshots->update(static_cast<float>(kSeconds), *mixer);

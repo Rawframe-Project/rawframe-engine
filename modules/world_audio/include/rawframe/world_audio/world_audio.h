@@ -153,9 +153,12 @@ public:
     /// in, every emitter's continuous sound and new cues, what despawned,
     /// then the Sounds. A zone's snapshot is brought in or taken out here,
     /// and moves as the snapshots are next updated.
+    /// `seconds` are the Host's, by which sounds go on and fade; `shown` those
+    /// the World as it is shown went on by, for which a cue that a prediction
+    /// took back is remembered (`base::Steps`).
     /// Where a headset shows, its `head` moves and turns a listener of a 3D
     /// pose, that pose the play space.
-    void update(world::World& world, float seconds, const std::optional<HeadPose>& head = std::nullopt);
+    void update(world::World& world, float seconds, double shown, const std::optional<HeadPose>& head = std::nullopt);
 
     /// Once a frame, before `update`: the walls the Sounds hear through, the
     /// static bodies of `statics` (none for none), each of the material its

@@ -126,13 +126,6 @@ std::array<diagnostics::Field, 8> Tally::fields() const noexcept {
             diagnostics::field("particleEffectsUnshaded", bodiesUncovered_)};
 }
 
-float secondsOn(const std::optional<double>& before, const std::optional<double>& shown, float elapsed) noexcept {
-    if (!shown.has_value() || elapsed <= 0) {
-        return elapsed;
-    }
-    return before.has_value() ? static_cast<float>(std::max(*shown - *before, 0.0)) : 0.0F;
-}
-
 Particles::Particles(Documents documents)
     : simulation_(std::make_unique<Simulation>()), playback_(std::make_unique<Playback>(std::move(documents))) {
 }

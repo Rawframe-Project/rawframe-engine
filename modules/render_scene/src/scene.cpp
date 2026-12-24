@@ -9,6 +9,7 @@
 #include "lines.h"
 #include "mirror.h"
 #include "probes.h"
+#include "rawframe/base/steps.h"
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/errors.h"
@@ -640,7 +641,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
                           }},
                      materials,
                      settings.limits.particles,
-                     particles::secondsOn(flownTo, running, camera.elapsed));
+                     static_cast<float>(base::secondsOn(flownTo, running, camera.elapsed)));
     flownTo = running;
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
