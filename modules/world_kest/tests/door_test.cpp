@@ -798,6 +798,45 @@ RAWFRAME_TEST(APredictorCountsTimersAsTheServerDoes) {
     RAWFRAME_EXPECT((*predictor)->set(kLife, std::as_bytes(std::span{&kTwoTicks, 1})).has_value());
 }
 
+RAWFRAME_TEST(APredictedJumpWithoutItsCountPredictedIsRefused) {
+    // The player's pose would jump at once and its count come a round trip
+    // later.
+    const std::string kGame = "program hop.kest\n"
+                              "component 3d7a5c10-6b2e-4f98-8a41-c5e90d1b7f26 hop.keys Keys\n"
+                              "replicate hop.keys rawframe.world.jumps\n"
+                              "player hop.keys rawframe.world.jumps\n"
+                              "input hop.keys\n"
+                              "system hop.hop simulation hop read hop.keys entities predicted\n";
+    const std::string kProgram = "module hop\n\nimport rawframe.world\n\nstruct Keys {\n    down: u32\n}\n\n"
+                                 "fn hop(count: i32, keys: [Keys], entities: [world.Entity]) {\n"
+                                 "    world.jumped(entities[0])\n}\n";
+    const auto kSteps = [&](const std::string& game) {
+        const auto kFiles = world_kest::GameFiles::fromHeld("hop.game", {{"hop.game", game}, {"hop.kest", kProgram}});
+        RAWFRAME_EXPECT(kFiles.has_value());
+        const auto kCompiled = kFiles->compile("hop.kest", {});
+        RAWFRAME_EXPECT(kCompiled.has_value());
+        std::vector<schema::ComponentDescriptor> descriptors;
+        for (const world_kest::GameComponent& component : kFiles->description().components) {
+            const auto kLayout = world_kest::componentLayout(kFiles->description(), **kCompiled, component);
+            descriptors.push_back({.id = component.id,
+                                   .name = component.name,
+                                   .size = kLayout->size,
+                                   .alignment = kLayout->alignment,
+                                   .plainData = true});
+        }
+        auto predictor = world_kest::makePredictor(
+            world_kest::PredictorSettings{.program = *kCompiled,
+                                          .game = &kFiles->description(),
+                                          .descriptors = descriptors,
+                                          .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000}});
+        RAWFRAME_EXPECT(predictor.has_value());
+        const std::array<std::byte, 4> kNoPress{};
+        return (*predictor)->step(kNoPress, world::TickIndex{1}).has_value();
+    };
+    RAWFRAME_EXPECT(!kSteps(kGame));
+    RAWFRAME_EXPECT(kSteps(kGame + "predict rawframe.world.jumps\n"));
+}
+
 RAWFRAME_TEST(AClientBindsAProgramWithQueues) {
     // The relay's program, given a present system and a predicted one: a
     // client's presentation and its predictor bind the queue doors too.

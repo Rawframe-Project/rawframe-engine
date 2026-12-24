@@ -6,6 +6,7 @@
 #include "navigation.h"
 #include "physics_facts.h"
 #include "rawframe/base/hex64.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/layer.h"
 #include "rawframe/world/persistent.h"
 #include "rawframe/world_animation/components.h"
@@ -1038,6 +1039,21 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     // And be put on a layer, which an editor groups it by.
     game.components.push_back(GameComponent{
         .id = world::Layer::kComponentTypeId, .name = std::string{world::Layer::kComponentName}, .kestType = "Layer"});
+    // And count its jumps, in a game that names them: `world.jumped` says one.
+    if (std::ranges::contains(uses, world::Jumps::kComponentName, &std::pair<std::size_t, std::string>::second)) {
+        game.components.push_back(GameComponent{.id = world::Jumps::kComponentTypeId,
+                                                .name = std::string{world::Jumps::kComponentName},
+                                                .kestType = "JumpCount"});
+        // Otherwise the count lands as it is heard and the pose is shown some
+        // ticks later, so everybody starts anew too early.
+        const bool kPoses = std::ranges::contains(game.interpolated, std::string{physics2d::Pose2D::kComponentName}) ||
+                            std::ranges::contains(game.interpolated, std::string{physics3d::Pose3D::kComponentName});
+        if (kPoses && !std::ranges::contains(game.interpolated, std::string{world::Jumps::kComponentName})) {
+            return badLine(number,
+                           WorldKestError::BadGameLine,
+                           "a game that interpolates its poses interpolates `rawframe.world.jumps` with them");
+        }
+    }
     for (std::size_t at = 0; at < game.groundTextures.size(); ++at) {
         if (!taken.meshes.hasFile(game.groundTextures[at].path)) {
             return badLine(

@@ -14,6 +14,7 @@ struct Entity {
 
 extern fn World.create() -> Entity
 extern fn World.destroy(entity: Entity)
+extern fn World.jumped(entity: Entity)
 extern fn World.tick() -> u64
 
 // Records the creation of an entity, which exists from the next barrier.
@@ -40,6 +41,18 @@ fn tick() -> u64 {
 // that is already gone by then is skipped, not refused.
 fn destroy(entity: Entity) {
     World.destroy(entity)
+}
+
+// Records that an entity did not go to where it is put in this tick: it
+// respawned, or went through a portal. It is shown at the new place at once,
+// and leaves no streak of particles, sound, or blur on the way, however near
+// that place is. What nobody says so of has moved, at any speed. Set its pose
+// in the same system. A game that calls this names `rawframe.world.jumps` on
+// its `replicate` line and, where its poses are interpolated, beside them; a
+// system a client predicts needs it on the `predict` line too. An entity made
+// in this run was nowhere before, so there is nothing to say of it.
+fn jumped(entity: Entity) {
+    World.jumped(entity)
 }
 
 // An entity's persistent identity, which it keeps from one World

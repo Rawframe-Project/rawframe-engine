@@ -1,7 +1,9 @@
 #include "doorway.h"
+#include "rawframe/world/jumps.h"
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace rawframe::world_kest {
 
@@ -98,6 +100,48 @@ void destroyDoor(kest::DoorCall& call, void* context) noexcept {
         return;
     }
     if (!doorway.context->commands.destroy(*kLive).has_value()) {
+        call.fail("the system's command buffer is full");
+    }
+}
+
+void jumpedDoor(kest::DoorCall& call, void* context) noexcept {
+    const Doorway& doorway = *static_cast<const Doorway*>(context);
+    if (doorway.context == nullptr) {
+        call.fail("a jump is told only while a system runs");
+        return;
+    }
+    if (doorway.jumps == nullptr) {
+        call.fail("the game counts no jumps: name `rawframe.world.jumps` on its `replicate` line, and on its "
+                  "`interpolate` line beside the pose");
+        return;
+    }
+    if (!doorway.jumpsHeard) {
+        call.fail("a client predicts this jump and not its count, which would come after it: name "
+                  "`rawframe.world.jumps` on the game's `player` and `predict` lines");
+        return;
+    }
+    if (!doorway.records(call)) {
+        return;
+    }
+    const auto kTarget = doorway.target(call, 0);
+    if (!kTarget) {
+        return;
+    }
+    const auto* kLive = std::get_if<world::EntityHandle>(&*kTarget);
+    if (kLive == nullptr) {
+        // One this run creates was nowhere before.
+        return;
+    }
+    // Changed at barriers alone, so every system of a phase reads the same
+    // count, and two that tell of one jump tell of one.
+    world::Jumps jumps;
+    if (const void* const kHeld = std::as_const(doorway.context->world).getErased(*kLive, doorway.jumpsRuntime)) {
+        std::memcpy(&jumps, kHeld, sizeof jumps);
+    }
+    ++jumps.count;
+    if (!doorway.context->commands
+             .insertBytes(*kTarget, doorway.jumpsRuntime, *doorway.jumps, std::as_bytes(std::span{&jumps, 1}))
+             .has_value()) {
         call.fail("the system's command buffer is full");
     }
 }

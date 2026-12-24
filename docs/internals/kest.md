@@ -44,7 +44,7 @@ A program asking for a door its machine does not offer is refused naming the doo
 
 ## Staging
 
-Scripts never mutate the World directly. Structural changes (`World.create`, `World.destroy`, a component's `insert` and `remove`, `Scene.spawn`) go into the running system's command buffer and apply at the next barrier. What other doors stage beside them (messages, effects, sounds) is kept only when the run that staged it succeeds, under the same rule as the system's commands and writes.
+Scripts never mutate the World directly. Structural changes (`World.create`, `World.destroy`, `World.jumped`, a component's `insert` and `remove`, `Scene.spawn`) go into the running system's command buffer and apply at the next barrier. What other doors stage beside them (messages, effects, sounds) is kept only when the run that staged it succeeds, under the same rule as the system's commands and writes.
 
 ## Clients
 
