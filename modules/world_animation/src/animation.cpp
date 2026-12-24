@@ -120,6 +120,35 @@ double read(const std::byte* data, const ParameterField& field) noexcept {
 
 } // namespace
 
+animation::Transform ShownPose::bone(std::size_t at) const noexcept {
+    const animation::Transform& kTo = last->bones[at];
+    if (before == nullptr) {
+        return kTo;
+    }
+    // Along the way and by the shorter turn. Two steps lie so near each other
+    // that the straight way between two turns is as good as the round one.
+    const animation::Transform& kFrom = before->bones[at];
+    double along = 0;
+    for (std::size_t each = 0; each < 4; ++each) {
+        along += kFrom.rotation.at(each) * kTo.rotation.at(each);
+    }
+    animation::Transform made;
+    double square = 0;
+    for (std::size_t each = 0; each < 4; ++each) {
+        const double kTurn = kFrom.rotation.at(each);
+        made.rotation.at(each) = std::lerp(along < 0 ? -kTurn : kTurn, kTo.rotation.at(each), share);
+        square += made.rotation.at(each) * made.rotation.at(each);
+    }
+    for (double& each : made.rotation) {
+        each /= std::sqrt(square);
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        made.translation.at(axis) = std::lerp(kFrom.translation.at(axis), kTo.translation.at(axis), share);
+        made.scale.at(axis) = std::lerp(kFrom.scale.at(axis), kTo.scale.at(axis), share);
+    }
+    return made;
+}
+
 struct WorldAnimation::State {
     AnimationSettings settings;
     schema::ComponentRuntimeId animatorComponent;
@@ -141,8 +170,14 @@ struct WorldAnimation::State {
         std::size_t settings = 0;
         animation::GraphInstance instance;
         animation::Pose pose;
+        /// The step before's, while frames are shown between steps; no bones
+        /// for one that just began.
+        animation::Pose before;
         std::vector<animation::GraphEvent> events;
     };
+    /// How far the frame shown is from the last step to the next; none where
+    /// none is shown between them.
+    std::optional<double> share;
     std::map<world::EntityHandle, Playing> playing;
     std::set<world::EntityHandle> refused;
     const world::World* world = nullptr;
@@ -220,6 +255,9 @@ struct WorldAnimation::State {
             // runs only the simulation's.
             statistics.stagesRun += evaluator.modify(played->instance, local, settings.simulationOnly);
             writeProperties(stepped, kEntity, *played);
+            if (share.has_value()) {
+                std::swap(played->before, played->pose);
+            }
             animation::toModelSpace(played->instance.graph().parents(), local, played->pose);
             for (const animation::Transform& bone : played->pose.bones) {
                 digested.update(std::as_bytes(std::span{bone.translation}));
@@ -312,6 +350,7 @@ struct WorldAnimation::State {
                                          .settings = static_cast<std::size_t>(kSettings - settings.animators.begin()),
                                          .instance = animation::GraphInstance{kSettings->graph},
                                          .pose = {},
+                                         .before = {},
                                          .events = {}})
                         .first;
             ++statistics.instancesMade;
@@ -486,6 +525,10 @@ result::Status WorldAnimation::play(world::World& world, world::TickRate rate) {
     return state_->step(world, rate);
 }
 
+void WorldAnimation::show(double share) noexcept {
+    state_->share = std::clamp(share, 0.0, 1.0);
+}
+
 AnimationStatistics WorldAnimation::statistics() const noexcept {
     return state_->statistics;
 }
@@ -497,6 +540,17 @@ std::uint64_t WorldAnimation::digest() const noexcept {
 const animation::Pose* WorldAnimation::pose(world::EntityHandle entity) const noexcept {
     const auto kFound = state_->playing.find(entity);
     return kFound == state_->playing.end() ? nullptr : &kFound->second.pose;
+}
+
+ShownPose WorldAnimation::shown(world::EntityHandle entity) const noexcept {
+    const auto kFound = state_->playing.find(entity);
+    if (kFound == state_->playing.end()) {
+        return {};
+    }
+    const State::Playing& kPlayed = kFound->second;
+    const bool kBetween = state_->share.has_value() && kPlayed.before.bones.size() == kPlayed.pose.bones.size();
+    return {
+        .last = &kPlayed.pose, .before = kBetween ? &kPlayed.before : nullptr, .share = kBetween ? *state_->share : 1};
 }
 
 std::span<const base::Bits128> WorldAnimation::bones(world::EntityHandle entity) const noexcept {

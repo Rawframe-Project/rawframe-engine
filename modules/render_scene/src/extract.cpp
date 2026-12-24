@@ -27,12 +27,17 @@ void Scene::State::posePalette(const world_animation::AnimationQueries* poses, M
     if (kMesh == meshes.end() || kMesh->second.mesh->joints.empty()) {
         return;
     }
-    const animation::Pose* kPose = poses->pose(instance.entity);
-    if (kPose == nullptr) {
+    const world_animation::ShownPose kShown = poses->shown(instance.entity);
+    if (kShown.last == nullptr) {
         return;
     }
+    shownPose.bones.resize(kShown.last->bones.size());
+    for (std::size_t bone = 0; bone < shownPose.bones.size(); ++bone) {
+        shownPose.bones[bone] = kShown.bone(bone);
+    }
     const std::size_t kFirst = posed.size();
-    if (skinning.pose(instance.model.mesh, kMesh->second.mesh->joints, poses->bones(instance.entity), *kPose, posed)) {
+    if (skinning.pose(
+            instance.model.mesh, kMesh->second.mesh->joints, poses->bones(instance.entity), shownPose, posed)) {
         instance.palette = static_cast<std::uint32_t>(kFirst);
         instance.joints = static_cast<std::uint32_t>(posed.size() - kFirst);
     }

@@ -27,4 +27,4 @@ A dedicated server poses only what gameplay needs: an animator's `subset` names 
 
 ## On clients
 
-A client poses the animators it mirrors for drawing; skinned meshes are posed by a compute pass on the device. Presentation animation (a sprite sheet's frames, a look that is only shown) runs in present systems over the client's mirror and never reaches the server.
+A client poses the animators it mirrors for drawing; skinned meshes are posed by a compute pass on the device. It steps them once a presented tick, and draws each between its last two poses, by how far the frame is from that tick to the next (`WorldAnimation::show`): limbs go on evenly at any frame rate, a tick late, while events and transitions come at their ticks. A frame system that asks for a bone is told the one that is drawn; a present system, the tick's. Presentation animation (a sprite sheet's frames, a look that is only shown) runs in present systems over the client's mirror and never reaches the server.

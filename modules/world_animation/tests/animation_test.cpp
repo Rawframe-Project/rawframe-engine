@@ -175,6 +175,41 @@ RAWFRAME_TEST(APoseFollowsTheGamesParameters) {
     RAWFRAME_EXPECT(stage.animation->pose(kWalker)->bones[0].translation[0] == 0.0);
 }
 
+RAWFRAME_TEST(AFigureGoesOnEvenlyBetweenItsSteps) {
+    Stage stage;
+    const world::EntityHandle kWalker = stage.walker(0.0F);
+    RAWFRAME_EXPECT(stage.animation->shown(kWalker).last == nullptr);
+    // 144 frames of a second at 60 ticks. In each tick the walk counts so much
+    // more against the idle that the root goes on by a centimeter, and turns a
+    // little.
+    double along = 0;
+    std::optional<double> before;
+    for (int frame = 0; frame < 144; ++frame) {
+        const int kTicks = ((frame * 60) / 144) - (frame > 0 ? ((frame - 1) * 60) / 144 : -1);
+        for (int tick = 0; tick < kTicks; ++tick) {
+            stage.run(1);
+            along += 0.01;
+            stage.stride(kWalker).move = static_cast<float>(along / (2 - along));
+        }
+        stage.animation->show(std::fmod(frame * 60.0 / 144.0, 1.0));
+        const ShownPose kShown = stage.animation->shown(kWalker);
+        // What a tick reads is the tick's own.
+        RAWFRAME_EXPECT(kShown.last == stage.animation->pose(kWalker));
+        const animation::Transform kRootNow = kShown.bone(0);
+        const animation::Transform kArmNow = kShown.bone(1);
+        // From the second tick on there is a step to come from.
+        if (frame > 3) {
+            RAWFRAME_EXPECT(before.has_value() &&
+                            std::abs(kRootNow.translation[0] - *before - (0.01 * 60 / 144)) < 1e-6);
+        }
+        before = kRootNow.translation[0];
+        // The arm stays as long as it is.
+        RAWFRAME_EXPECT(std::abs(std::hypot(kArmNow.translation[0] - kRootNow.translation[0],
+                                            kArmNow.translation[1] - kRootNow.translation[1]) -
+                                 1) < 1e-3);
+    }
+}
+
 RAWFRAME_TEST(EventsAreCountedOnTheAnimator) {
     Stage stage;
     const world::EntityHandle kWalker = stage.walker(1.0F);

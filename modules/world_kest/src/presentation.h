@@ -69,6 +69,8 @@ struct ShownFrame {
     double at = 0;
     /// Since the frame before.
     float seconds = 0;
+    /// How far it is from the last presented tick to the next, 0 to 1.
+    double share = 0;
 };
 
 class ClientPresentation {

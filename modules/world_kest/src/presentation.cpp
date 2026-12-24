@@ -440,6 +440,9 @@ result::Status ClientPresentation::frame(world::World& mirror,
                                          diagnostics::Emitter emitter,
                                          const execution::MonotonicSource* clock) {
     State& state = *state_;
+    if (state.animation != nullptr) {
+        state.animation->show(shown.share);
+    }
     // Nothing is attached to a mirror before its first tick.
     if (state.bound != &mirror || !state.frameSchedule.has_value()) {
         return {};
@@ -449,10 +452,12 @@ result::Status ClientPresentation::frame(world::World& mirror,
     state.log->showTick(shown.tick);
     const float kSeconds = std::isfinite(shown.seconds) ? std::clamp(shown.seconds, 0.0F, kMostFrameSeconds) : 0;
     state.frameDoor = {.framing = true, .seconds = state.frame.value == 0 ? 0 : kSeconds, .tick = shown.at};
+    state.animationDoors.framing = true;
     state.systems->keepToColumns(true);
     result::Result<world::TickReport> report = state.frameSchedule->runTick(mirror, state.frame, rate, emitter, clock);
     state.systems->keepToColumns(false);
     state.frameDoor.framing = false;
+    state.animationDoors.framing = false;
     if (!report.has_value()) {
         return std::unexpected{std::move(report).error()};
     }
@@ -643,12 +648,16 @@ public:
             }
             // In every frame, whether it owed a tick or not.
             const std::uint64_t kTick = kView.tick.value_or(0);
-            if (!went(each.presentation->frame(*kView.world,
-                                               kView.owned,
-                                               {.tick = kTick, .at = kView.moment.value_or(0), .seconds = kSeconds},
-                                               rate_,
-                                               emitter_,
-                                               clock_))) {
+            if (!went(each.presentation->frame(
+                    *kView.world,
+                    kView.owned,
+                    {.tick = kTick,
+                     .at = kView.moment.value_or(0),
+                     .seconds = kSeconds,
+                     .share = static_cast<double>(owed_.nanoseconds) * rate_.ticks / (1e9 * rate_.seconds)},
+                    rate_,
+                    emitter_,
+                    clock_))) {
                 return;
             }
         }
