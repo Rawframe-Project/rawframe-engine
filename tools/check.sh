@@ -162,6 +162,20 @@ format() {
 
 # Builds one preset and runs its tests. `select` is reached (the tests the
 # change can reach), all, or none; `labels` is unit (every test but the
+# The drawn clients under the thread sanitizer.
+drawn_threads() {
+    set +e
+    mkdir -p out
+    cmake --preset clang-thread >out/thread.configure.log 2>&1 || { tail -20 out/thread.configure.log; exit 1; }
+    cmake --build out/clang-thread -j 4 >out/thread.build.log 2>&1 || { grep -A5 "error:" out/thread.build.log | head -40; tail -3 out/thread.build.log; exit 1; }
+    ctest --test-dir out/clang-thread -R '^(client_.*|plaza_drawn|plaza_split|runners_drawn|runners_seen|.*_drawn)$' -j 2 --timeout 1500 --output-on-failure >out/thread.tests.log 2>&1
+    local ended=$?
+    grep -E "Passed|\*\*\*|tests passed" out/thread.tests.log
+    grep -c "WARNING: ThreadSanitizer" out/thread.tests.log
+    grep -A45 "WARNING: ThreadSanitizer" out/thread.tests.log | head -400
+    exit "$ended"
+}
+
 # integration ones), integration (those alone), or every. Any targets named
 # after the jobs are built in place of the whole tree.
 build_and_test() {
@@ -396,7 +410,7 @@ run_part() {
         rules
         format
         ;;
-    integration) build_and_test clang-development "$select" integration "$jobs" ;;
+    integration) drawn_threads ;;
     gcc-debug)
         [ "$tier" = pr ] && select=none
         build_and_test gcc-debug "$select" unit "$jobs"

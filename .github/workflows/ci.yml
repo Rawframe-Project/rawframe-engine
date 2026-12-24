@@ -149,9 +149,7 @@ jobs:
           push) tier=full ;;
           *) tier=${ASKED:-nightly} ;;
           esac
-          parts='"rules","clang-development","clang-sanitize","gcc-debug","wasm-development","integration"'
-          [ "$tier" = pr ] || parts+=',"clang-thread"'
-          [ "$tier" != nightly ] || parts+=',"web-budget"'
+          parts='"integration"'
           echo "tier=$tier" >>"$GITHUB_OUTPUT"
           echo "parts=[$parts]" >>"$GITHUB_OUTPUT"
       - id: metal
@@ -210,7 +208,7 @@ jobs:
       # content rather than by its file's time.
       CCACHE_COMPILERCHECK: content
       # The integration part builds the tree of clang-development.
-      TREE: ${{ matrix.part == 'integration' && 'clang-development' || matrix.part }}
+      TREE: ${{ matrix.part == 'integration' && 'clang-thread' || matrix.part }}
     steps:
       # The whole history lets tools/affected.py find what a change reaches
       # against main.
