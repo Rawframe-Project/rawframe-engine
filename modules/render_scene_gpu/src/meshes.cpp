@@ -251,6 +251,11 @@ void MeshStore::settle(render::UploadShare& share, RendererStatistics& statistic
     bool uploads = true;
     for (const auto& [kHeld, kAt] : order) {
         HeldMesh* mesh = kHeld ? parts[kAt] : nullptr;
+        // One that gets none of this frame's uploads is made when it does:
+        // the buffers of all that a view lacks would hold a frame up.
+        if (mesh == nullptr && !uploads) {
+            continue;
+        }
         if (mesh == nullptr && places() > 0) {
             mesh = made(lacking[kAt].first, lacking[kAt].second);
             // The places of what went for it are free some frames later.
