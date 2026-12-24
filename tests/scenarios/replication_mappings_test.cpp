@@ -143,7 +143,10 @@ std::uint64_t sentIn(std::uint32_t seed, bool restless) {
                 static_cast<void>(world.insert(kThing, kPosition, kSomewhere()));
                 break;
             case 5:
-                reaches.held[kThing] = kUpTo(25);
+                // Now and then all of the World, or more than can be squared.
+                reaches.held[kThing] = kUpTo(12) != 0  ? kUpTo(25)
+                                       : kUpTo(2) == 0 ? 1.0e200
+                                                       : std::numeric_limits<double>::infinity();
                 ++reaches.set;
                 break;
             case 6:

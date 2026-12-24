@@ -273,6 +273,9 @@ struct Nearness {
     /// the cheaper, and nothing is noted.
     std::size_t around = 0;
     bool many = false;
+    /// Whether the client holds all it may: then nothing is asked about that it
+    /// does not hold, and everything is once it has room again.
+    bool full = false;
     /// Those the last look left undone: past a bound on mappings, or waiting
     /// for their retirement.
     std::vector<world::EntityHandle> undone;

@@ -1,8 +1,13 @@
 #include "due_slots.h"
 
+#include "rawframe/base/assert.h"
+
+#include <cmath>
+
 namespace rawframe::world_replication {
 
 void DueSlots::set(std::uint32_t slot, double at) {
+    RAWFRAME_ASSERT(!std::isnan(at), "a slot due at no number would hide those below it");
     if (slot >= placeOf_.size()) {
         placeOf_.resize(std::size_t{slot} + 1, 0);
     }
