@@ -107,12 +107,7 @@ void print(const rawframe::result::Error& error) {
 
 /// What a compiler said of a source that failed, each line set in under its
 /// failure's, so none reads as a failure of its own.
-void printSaid(const rawframe::cook::CookReport& report, std::string_view file) {
-    const auto kSaid = report.said.find(file);
-    if (kSaid == report.said.end()) {
-        return;
-    }
-    std::string_view rest = kSaid->second;
+void printSaid(std::string_view rest) {
     while (!rest.empty()) {
         const std::string_view kLine = rest.substr(0, rest.find('\n'));
         std::fprintf(stderr, "  %.*s\n", static_cast<int>(kLine.size()), kLine.data());
@@ -316,8 +311,15 @@ int main(int argc, char** argv) {
     // they are named.
     std::string target = "any";
     std::size_t jobs = std::min(rawframe::execution::effectiveParallelism(), kMostJobsUnasked);
+    bool all = false;
     while (argc >= 3) {
         const std::string_view kNamed{argv[1]};
+        if (kNamed == "--all") {
+            all = true;
+            argv += 1;
+            argc -= 1;
+            continue;
+        }
         const std::string_view kGiven{argv[2]};
         if (kNamed == "--target") {
             target = kGiven;
@@ -335,7 +337,7 @@ int main(int argc, char** argv) {
     }
     const bool kMap = (argc == 3 || argc == 4) && std::string_view{argv[1]} == "--map" && target == "any";
     if (!kMap && argc != 3 && argc != 4) {
-        std::fputs("usage: rawframe-cook [--target <profile>] [--jobs <count>] <sources> <output> [<cache>]\n"
+        std::fputs("usage: rawframe-cook [--target <profile>] [--jobs <count>] [--all] <sources> <output> [<cache>]\n"
                    "       rawframe-cook --map <sources> [<source>]\n",
                    stderr);
         return 2;
@@ -373,7 +375,8 @@ int main(int argc, char** argv) {
                                         .importers = kImporters,
                                         .toolchain = *kToolchain,
                                         .target = target,
-                                        .atOnce = jobs};
+                                        .atOnce = jobs,
+                                        .goesOn = all};
     if (argc == 4) {
         request.cache = argv[3];
     }
@@ -390,19 +393,23 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
         return true;
     };
+    request.refused = [](const rawframe::result::Error& failure, std::string_view said) {
+        print(failure);
+        printSaid(said);
+    };
     const auto kReport = rawframe::cook::cookSources(request);
     if (!kReport.has_value()) {
         print(kReport.error());
         return 2;
-    }
-    for (const auto& failure : kReport->failures) {
-        print(failure);
-        printSaid(*kReport, fileOf(failure));
     }
     if (kReport->stopped) {
         std::printf("stopped, cooked %zu, reused %zu, published nothing\n", kReport->cooked, kReport->reused);
         return 3;
     }
     std::printf("cooked %zu, reused %zu, failed %zu\n", kReport->cooked, kReport->reused, kReport->failures.size());
+    if (kReport->left > 0) {
+        std::printf("%zu textures, meshes and materials left until the others cook (--all cooks them now)\n",
+                    kReport->left);
+    }
     return kReport->failures.empty() ? 0 : 1;
 }

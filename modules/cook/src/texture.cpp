@@ -158,7 +158,8 @@ constexpr std::array<SettingField, 3> kFields = {
     SettingField{.name = "levels", .kind = SettingField::Kind::Truth, .fallback = "true"}};
 
 Importer textureImporter() noexcept {
-    return Importer{.identity = "rawframe.texture", .fields = kFields, .normalize = &normalize, .cook = &cookTexture};
+    return Importer{
+        .identity = "rawframe.texture", .fields = kFields, .normalize = &normalize, .cook = &cookTexture, .slow = true};
 }
 
 } // namespace rawframe::cook

@@ -1121,6 +1121,62 @@ RAWFRAME_TEST(TextDocumentsCookIntoResourcesOfTheirKind) {
     RAWFRAME_EXPECT(kCook().failures.size() == 2);
 }
 
+RAWFRAME_TEST(ARefusedDocumentIsToldBeforeAnythingSlowIsCooked) {
+    const Project kProject;
+    fs::remove_all(kProject.sources / "sounds");
+    const auto kNormal = [](const document::Value*) -> result::Result<std::string> {
+        return std::string{};
+    };
+    const auto kCooked = [](std::span<const std::byte> source, std::string_view, Reads&) -> result::Result<Artifact> {
+        if (source.size() == 3) {
+            return result::fail(
+                result::ErrorClass::InvalidArgument, kCookDomain, code(CookError::BadReference), "three bytes");
+        }
+        return Artifact{.type = kSoundClipType,
+                        .representation = *content::RepresentationId::parse("rawframe.audio.wave"),
+                        .bytes = {source.begin(), source.end()}};
+    };
+    const std::array<Importer, 2> kImporters = {
+        Importer{.identity = "rawframe.text", .normalize = kNormal, .cook = kCooked},
+        Importer{.identity = "rawframe.texture", .normalize = kNormal, .cook = kCooked, .slow = true}};
+    // The slow one first by its identity and its name, and a sidecar without
+    // its source beside a document that is refused.
+    writeText(kProject.sources / "a.png", "a picture");
+    writeText(kProject.sources / "a.png.rfmeta", sidecar("000000000000000000000000000000b1", "", "rawframe.texture"));
+    writeText(kProject.sources / "b.txt", "bad");
+    writeText(kProject.sources / "b.txt.rfmeta", sidecar("000000000000000000000000000000b2", "", "rawframe.text"));
+    writeText(kProject.sources / "c.txt", "a text");
+    writeText(kProject.sources / "c.txt.rfmeta", sidecar("000000000000000000000000000000b3", "", "rawframe.text"));
+    writeText(kProject.sources / "d.txt.rfmeta", sidecar("000000000000000000000000000000b4", "", "rawframe.text"));
+    std::vector<std::string> told;
+    CookRequest request{.sources = kProject.sources, .output = kProject.output, .importers = kImporters};
+    request.step = [&told](const CookStep& step) {
+        told.emplace_back(step.source);
+        return true;
+    };
+    request.refused = [&told](const result::Error& failure, std::string_view) {
+        told.push_back("refused: " + std::string{failure.description()});
+    };
+    using Told = std::vector<std::string>;
+    const auto kEnded = cookSources(request);
+    RAWFRAME_EXPECT(kEnded.has_value() && kEnded->failures.size() == 2 && kEnded->left == 1);
+    RAWFRAME_EXPECT(told ==
+                    (Told{"refused: the sidecar's source is missing", "b.txt", "refused: three bytes", "c.txt"}));
+    // Asked to go on, it cooks the slow one too, and publishes nothing.
+    told.clear();
+    request.goesOn = true;
+    const auto kWhole = cookSources(request);
+    RAWFRAME_EXPECT(kWhole.has_value() && kWhole->cooked == 2 && kWhole->left == 0 && told.back() == "a.png" &&
+                    !fs::exists(kProject.output / "cook.receipt"));
+    // Mended, what is published is in the order of the identities, whatever
+    // was cooked first.
+    writeText(kProject.sources / "b.txt", "good");
+    writeText(kProject.sources / "d.txt", "a source");
+    RAWFRAME_EXPECT(cookSources(request)->failures.empty());
+    const std::string kReceipt = readText(kProject.output / "cook.receipt");
+    RAWFRAME_EXPECT(kReceipt.find("\"a.png\"") < kReceipt.find("\"b.txt\""));
+}
+
 RAWFRAME_TEST(ANondeterministicImporterIsCaught) {
     const Project kProject;
     static std::atomic<int> calls{0};
