@@ -350,9 +350,10 @@ class Tools(unittest.TestCase):
 
     def test_a_mac_cooks_the_engines_only_for_trying(self):
         def told(*arguments):
-            program = ("import runpy, sys, urllib.request\n"
+            program = ("import os, runpy, sys, urllib.request\n"
                        "sys.platform = 'darwin'\n"
                        "sys.argv = sys.argv[1:]\n"
+                       "sys.path.insert(0, os.path.dirname(sys.argv[0]))\n"
                        "runpy.run_path(sys.argv[0], run_name='__main__')\n")
             return subprocess.run([sys.executable, "-B", "-c", program, str(self.copy / "tools/gen_shaders.py"),
                                    *arguments], capture_output=True, text=True,
