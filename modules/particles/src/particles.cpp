@@ -178,8 +178,8 @@ void Particles::lightBodies(Frame& frame, std::span<Placed> drawn, const Viewer&
                     record.body.at(axis) = static_cast<std::int8_t>(
                         std::lround(std::clamp(across->place.at(axis) / kFarthestAcross, -1.0F, 1.0F) * 127));
                 }
-                record.body[3] = static_cast<std::int8_t>(
-                    std::lround(std::clamp(across->radius / kWidestAcross, 0.0F, 1.0F) * 127));
+                record.body[3] =
+                    static_cast<std::int8_t>(std::lround(std::clamp(across->radius / kWidestAcross, 0.0F, 1.0F) * 127));
                 ++across;
             }
         }

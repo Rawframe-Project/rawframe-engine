@@ -8,7 +8,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/pipeline.h>
@@ -233,7 +236,14 @@ struct Programs {
 
     result::Status makeShader() {
         mrhiShaderDef def = mrhiDefaultShaderDef();
-        const std::span<const std::uint8_t> kContainer{kParticleContainer};
+        std::span<const std::uint8_t> kContainer{kParticleContainer};
+        // A trial's: the container a file holds.
+        std::vector<std::uint8_t> trial;
+        if (const char* const kPath = std::getenv("RAWFRAME_TRIAL_PARTICLE"); kPath != nullptr) {
+            std::ifstream file{kPath, std::ios::binary};
+            trial.assign(std::istreambuf_iterator<char>{file}, {});
+            kContainer = trial;
+        }
         def.bytes = kContainer.data();
         def.byteCount = kContainer.size();
         if (const mrhiResult kMade = mrhiCreateShader(native, &def, &shader); kMade != mrhi_success) {
