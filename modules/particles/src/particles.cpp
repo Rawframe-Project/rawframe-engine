@@ -141,7 +141,7 @@ void Particles::lightBodies(Frame& frame, std::span<Placed> drawn, const Viewer&
     std::vector<bool> done(drawn.size());
     std::vector<std::size_t> parts;
     std::vector<BodyPoint> points;
-    std::vector<Vector> made;
+    std::vector<Across> made;
     // What makes a body; a surface is lit too, and part of none.
     std::vector<bool> haze(drawn.size());
     for (std::size_t at = 0; at < drawn.size(); ++at) {
@@ -176,8 +176,10 @@ void Particles::lightBodies(Frame& frame, std::span<Placed> drawn, const Viewer&
             for (ParticleRecord& record : std::span{frame.records}.subspan(kDraw.first, kDraw.count)) {
                 for (std::size_t axis = 0; axis < 3; ++axis) {
                     record.body.at(axis) = static_cast<std::int8_t>(
-                        std::lround(std::clamp(across->at(axis) / kFarthestAcross, -1.0F, 1.0F) * 127));
+                        std::lround(std::clamp(across->place.at(axis) / kFarthestAcross, -1.0F, 1.0F) * 127));
                 }
+                record.body[3] =
+                    static_cast<std::int8_t>(std::lround(std::clamp(across->radius / kWidestAcross, 0.0F, 1.0F) * 127));
                 ++across;
             }
         }

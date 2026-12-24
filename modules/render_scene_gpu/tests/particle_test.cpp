@@ -569,8 +569,27 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
         frame.shadows.cascades[at].casterCount = 1;
     }
     const int kShaded = kShown(frame);
-    std::printf("in the open %d, in a shadow %d\n", kOpen, kShaded);
+    // A small one that is in the shadow whole, but part of a body ten times as
+    // wide as itself, which lies mostly in the open: it loses little, and does
+    // not show as a dark disc.
+    frame.particles.records[0].size = 0.5F;
+    frame.particles.records[0].body = {0, 0, 0, 127};
+    const int kSmall = kShown(frame);
+    frame.particles.records[0].body = {0, 0, 0, 6};
+    const int kOfAWideOne = kShown(frame);
+    std::printf(
+        "in the open %d, in a shadow %d, a small one %d, one of a wide body %d\n", kOpen, kShaded, kSmall, kOfAWideOne);
     RAWFRAME_EXPECT(kOpen > kShaded + 3 && kShaded > 0);
+    RAWFRAME_EXPECT(kOfAWideOne - kSmall > (kOpen - kSmall) / 2);
+    // Low over the ground it loses nothing to the shadow within the ground.
+    frame.shadows.casters.clear();
+    const int kInTheOpen = kShown(frame);
+    render_scene::SceneDraw ground = box(5, 40, {1, 1, 1, 1});
+    ground.model[13] -= 40.5F;
+    frame.shadows.casters = {ground};
+    const int kOverGround = kShown(frame);
+    std::printf("one of a wide body in the open %d, low over the ground %d\n", kInTheOpen, kOverGround);
+    RAWFRAME_EXPECT(std::abs(kInTheOpen - kOverGround) < 3);
 }
 
 RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
@@ -757,14 +776,16 @@ RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
     frame.lights.sun = {60000, 60000, 60000};
     frame.lights.sky = {4000, 4000, 4000};
     frame.particles.emitters[0].lit = true;
-    // At an angle, as a half float.
-    const auto kShown = [&](std::uint16_t angle) {
+    // Alone, it is larger than what its body is from its middle to its edge.
+    frame.particles.records[0].body = {0, 0, 0, 91};
+    // At an angle, as a half float; its middle, or halfway to its rim.
+    const auto kShown = [&](std::uint16_t angle, std::uint32_t across = 32) {
         frame.particles.records[0].angle = angle;
         for (int attempt = 0; attempt < 1000 && !(**made).settled(); ++attempt) {
             static_cast<void>(drawn(**framer, **made, frame, kMeshes, kTextures));
         }
         const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
-        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
+        return kPixels.has_value() ? at(*kPixels, across, 32)[0] : -1;
     };
     static_cast<void>(
         drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn, kTextures));
@@ -773,6 +794,11 @@ RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
     const int kAway = kShown(0x4248);
     std::printf("leaning toward the sun %d, up %d, away %d\n", kToward, kUp, kAway);
     RAWFRAME_EXPECT(kToward > kUp + 5 && kUp > kAway + 3 && kAway > 0);
+    // Its folds show there as they do in its middle.
+    const int kOutToward = kShown(0, 37);
+    const int kOutAway = kShown(0x4248, 37);
+    std::printf("halfway to its rim, toward the sun %d, away %d\n", kOutToward, kOutAway);
+    RAWFRAME_EXPECT((kOutToward - kOutAway) * 5 > (kToward - kAway) * 4);
     // Many in one place are a thick body, whose light knows no crease.
     const std::vector<particles::ParticleRecord> kDeep(16, frame.particles.records[0]);
     const auto kDeepAt = [&](std::uint16_t angle) {

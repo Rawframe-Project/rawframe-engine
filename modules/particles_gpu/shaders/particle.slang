@@ -78,7 +78,8 @@ struct Emitter
 // A particle: where it is relative to the eye, and its size; its color; its
 // velocity, and how far through its life it is; and its flipbook's cell,
 // with where it is across the body its emitter's particles make (three signed
-// bytes, one 1.25 times the body's edge), how deep in it the sun and the sky
+// bytes, one 1.25 times the body's edge) and its own radius in the body's (a
+// fourth, one twice as large), how deep in it the sun and the sky
 // above are hidden from it (optical depths, two half floats),
 // and, in the last word's low half, how far it is turned (radians, a half
 // float, counterclockwise as the eye sees it).
@@ -166,9 +167,10 @@ struct Corner
     [[vk::location(3)]] float2 shape;
     // Where it is, relative to the eye.
     [[vk::location(4)]] float3 placed;
-    // Of a lit particle: where it is across its body, out along that way,
-    // and where this is across the particle, one at its edge.
-    [[vk::location(5)]] float3 body;
+    // Of a lit particle: where it is across its body, out along that way, and
+    // its own radius in the body's; and where this is across the particle, one
+    // at its edge.
+    [[vk::location(5)]] float4 body;
     [[vk::location(6)]] float3 across;
     // The share of the sun's light that reaches it, and that of the light
     // from around that does so straight; and one where light falls on it, two
@@ -253,6 +255,39 @@ float sunlit(float3 placed)
     const float2 columns = lerp(rows[0], rows[1], between.y);
     const float reached = lerp(columns.x, columns.y, between.x);
     return lerp(1.0, reached, clamp((most - ahead) / (0.1 * most), 0.0, 1.0));
+}
+
+// How far light spreads along a body before it comes out, in what the body is
+// from its middle to its edge: followed through tubes 6 to 60 of its free paths
+// thick, seen from every side, it is 1.0 to 2.2, and 1.3 to 1.9 for a plume.
+static const float kSpreads = 1.4;
+// The points the sun is asked at for a particle's corner, the most and for one
+// as tall as the picture: one of ten pixels asks at one.
+static const float kSunPoints = 12.0;
+static const float kPointsATall = 120.0;
+
+// What of the sun reaches a body about `placed`: the mean over a disc of
+// `reach` that faces it. It is a thing of the place and not of a particle, so
+// none goes dark or lights up as one. Nothing is asked for beneath `lowest`,
+// where the ground may be.
+float sunAbout(float3 placed, float reach, float points, float lowest)
+{
+    const float3 toSun = view.light.toSun.xyz;
+    const float3 beside =
+        normalize(abs(toSun.y) < 0.9 ? cross(toSun, float3(0.0, 1.0, 0.0)) : cross(toSun, float3(1.0, 0.0, 0.0)));
+    const float3 over = cross(beside, toSun);
+    float reached = 0.0;
+    // Evenly over the disc, each a golden angle on; the last counts as far as
+    // it is one, so that a particle that comes nearer changes nothing at once.
+    for (float point = 0.0; point < points; point += 1.0)
+    {
+        const float away = reach * min(points - 1.0, 1.0) * sqrt((point + 0.5) / points);
+        const float angle = 2.3999632 * point;
+        float3 at = placed + (beside * cos(angle) + over * sin(angle)) * away;
+        at.y = max(at.y, lowest);
+        reached += sunlit(at) * min(points - point, 1.0);
+    }
+    return reached / points;
 }
 
 // The two rooms that hold most of `here`, and how much of it each does. All of
@@ -358,7 +393,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     Corner corner;
     corner.color = particle.color;
     corner.soft = max(0.5 * size, 1e-4);
-    corner.body = float3(0.0);
+    corner.body = float4(0.0);
     corner.across = float3(0.0);
     corner.lit = float3(0.0);
     corner.angled = float2(1.0, 0.0);
@@ -417,19 +452,19 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     if (emitter.lit.x > 0.5)
     {
         const uint body = particle.cell.y;
-        corner.body = 1.25 * float3(signedByte(body, 0u), signedByte(body, 1u), signedByte(body, 2u));
+        const float share = 2.0 * signedByte(body, 3u);
         corner.across = 2.0 * (view.right.xyz * turned.x + view.up.xyz * turned.y);
+        corner.body =
+            float4(1.25 * float3(signedByte(body, 0u), signedByte(body, 1u), signedByte(body, 2u)), share);
         corner.rooms = roomsAt(here);
         corner.gone.z = emitter.lit.z;
-        // Light spreads sideways in a body, so the edge of the World's shadow
-        // crosses it as softly as the particle is large.
-        float reached = sunlit(lerp(here, placed, 0.5));
-        for (uint side = 0u; side < 4u; ++side)
-        {
-            const float2 away = float2((side & 1u) != 0u ? 1.0 : -1.0, (side & 2u) != 0u ? 1.0 : -1.0);
-            reached += sunlit(here + (view.right.xyz * away.x + view.up.xyz * away.y) * size);
-        }
-        corner.lit = float3(reached / 5.0, exp(-max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
+        const float reach = share > 0.0 ? 0.5 * kSpreads * size / share : 0.5 * size;
+        // How much of the picture's height it takes.
+        const float tall =
+            abs(mul(view.viewProjection, float4(view.up.xyz * size, 0.0)).y) / max(2.0 * corner.position.w, 1e-3);
+        const float reached =
+            sunAbout(placed, reach, clamp(tall * kPointsATall, 1.0, kSunPoints), here.y - 0.5 * size);
+        corner.lit = float3(reached, exp(-max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
     }
     return corner;
 }
@@ -462,7 +497,7 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
     corner.placed = node.placeWidth.xyz + across * (side * node.placeWidth.w);
     corner.air = airTo(corner.placed);
     corner.position = mul(view.viewProjection, float4(corner.placed, 1.0));
-    corner.body = float3(0.0);
+    corner.body = float4(0.0);
     corner.across = float3(0.0);
     corner.lit = float3(0.0);
     corner.angled = float2(1.0, 0.0);
@@ -546,7 +581,12 @@ float3 lightOn(Corner corner, float3 bent, float thick)
     // opaque particle light goes about for longer than a crease is wide, and
     // comes out as if there were none: there it is a face toward the eye.
     const float alone = kColored / max(thick, kColored);
-    const float3 faces = corner.body + kOwnRound * lerp(toEye, round, alone * alone);
+    const float own = alone * alone;
+    // In a body it is where this very point is across it that counts, and not
+    // the particle's middle: all that is seen at a pixel then faces one way,
+    // whichever particle it is of, and none shows as a disc of its own.
+    const float3 faces =
+        corner.body.xyz + corner.across * (corner.body.w * (1.0 - own)) + kOwnRound * lerp(toEye, round, own);
     const float3 normal = faces / max(length(faces), 1e-3);
     const float3 toSun = view.light.toSun.xyz;
     const float3 sun = view.light.sun.rgb * (sunThrough(thick, -dot(toEye, toSun), dot(normal, toSun)) * corner.lit.x);
