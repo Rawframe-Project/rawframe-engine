@@ -2,6 +2,7 @@
 
 #include "rawframe/render/display.h"
 #include "rawframe/render/errors.h"
+#include "rawframe/render/rf_steps.h"
 #include "rawframe/render/timing.h"
 
 #include <algorithm>
@@ -237,6 +238,7 @@ struct Framer::State {
         // What earlier refusals left, the pipelines' among them, is taken,
         // so the queue has room for this frame's and names nothing older.
         static_cast<void>(takeLimit());
+        rfSteps.begin();
         const mrhiFrameDef kFrameDef = mrhiDefaultFrameDef();
         if (const mrhiResult kBegun = mrhiDevice_BeginFrame(native, &kFrameDef); kBegun != mrhi_success) {
             return std::unexpected<result::Error>{named(failed("a frame could not begin", kBegun).error())};
@@ -253,9 +255,11 @@ struct Framer::State {
         }
         // What every recorder writes is known before any takes a share.
         uploads.begin(device->frameTransferBytes());
+        rfSteps.mark(0);
         for (FrameRecorder* recorder : recorders) {
             recorder->plan(uploads, target.height);
         }
+        rfSteps.mark(1);
         Frame open{.device = device,
                    .uploads = &uploads,
                    .width = target.width,
@@ -517,9 +521,11 @@ struct Framer::State {
             }
             reading = made;
         }
+        rfSteps.mark(2);
         if (const mrhiResult kCompiled = mrhiDevice_CompileFrame(native); kCompiled != mrhi_success) {
             return drop(recorders, failed("the frame could not be compiled", kCompiled).error());
         }
+        rfSteps.mark(3);
         if (mrhiResult outcome = mrhi_success;
             clearing.has_value() && ((outcome = mrhiPass_Begin(native, *clearing)) != mrhi_success ||
                                      (outcome = mrhiPass_End(native, *clearing)) != mrhi_success)) {
@@ -590,10 +596,13 @@ struct Framer::State {
             handing();
         }
         mrhiRequestId token{};
+        rfSteps.mark(4);
         if (const mrhiResult kSubmitted = mrhiDevice_SubmitFrame(native, &token); kSubmitted != mrhi_success) {
             // Some limits leave it open, and none could begin after it.
             return drop(recorders, failed("the frame could not be submitted", kSubmitted).error());
         }
+        rfSteps.mark(5);
+        rfSteps.end();
         statistics.mostUnnamedBytes = std::max(statistics.mostUnnamedBytes, uploads.unnamed(measure()));
         device->handedOver(kHanding);
         for (FrameRecorder* recorder : recorders) {

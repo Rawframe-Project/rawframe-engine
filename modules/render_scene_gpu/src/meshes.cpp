@@ -2,6 +2,7 @@
 
 #include "blocks.h"
 #include "pipelines.h"
+#include "rawframe/render/rf_steps.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -13,6 +14,17 @@
 #include <utility>
 
 namespace rawframe::render_scene_gpu {
+
+namespace {
+mrhiResult rfBuffer(mrhiDevice* device, const mrhiBufferDef* def, mrhiBufferId* out) {
+    const auto kBegan = std::chrono::steady_clock::now();
+    const mrhiResult kMade = mrhiCreateBuffer(device, def, out);
+    render::rfSteps.buffers +=
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - kBegan).count();
+    ++render::rfSteps.buffersMade;
+    return kMade;
+}
+} // namespace
 
 namespace {
 
@@ -156,7 +168,7 @@ HeldMesh* MeshStore::made(std::uint64_t id, std::shared_ptr<const mesh::Mesh> so
         if (kSkinned && kUsages.at(at) == mrhi_bufferVertex) {
             def.usage |= mrhi_bufferStorage;
         }
-        if (mrhiCreateBuffer(native_, &def, &made.buffers.at(at)) != mrhi_success) {
+        if (rfBuffer(native_, &def, &made.buffers.at(at)) != mrhi_success) {
             made.buffers.at(at) = {};
             destroy(native_, made);
             return nullptr;
@@ -461,7 +473,7 @@ result::Status DeviceMeshes::import(std::vector<mrhiAccess>& writes, std::vector
             mrhiBufferDef def = mrhiDefaultBufferDef();
             def.size = sizeof(kBare);
             def.usage = mrhi_bufferStorage | mrhi_bufferCopyDestination;
-            if (const mrhiResult kMade = mrhiCreateBuffer(native_, &def, &store_->bare_); kMade != mrhi_success) {
+            if (const mrhiResult kMade = rfBuffer(native_, &def, &store_->bare_); kMade != mrhi_success) {
                 return failed("what unpainted meshes are drawn with could not be made", kMade);
             }
         }
