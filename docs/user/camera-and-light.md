@@ -110,3 +110,5 @@ Every model that is drawn casts shadows, of the sun and of each lamp whose `shad
 - **A stand-in:** a finely modelled chair that casts nothing, and a few plain boxes at its place that cast unseen. The shadow is plainer and costs less.
 - A system may change the `kind` at any time, as for a car's own body that casts nothing while the eye sits inside.
 - The view's `ContactShadows` go by what is drawn. A model that casts nothing is passed over there too, and what stands behind it, which nobody sees, casts nothing in them either.
+
+A lamp's shadows cost mostly what moves near it. What stands still to the lamp is drawn into them once and kept: a room round its lamp, and as well a coach round the lamp that rides in it, however fast it goes. What a material moves, as leaves in the wind, and a posed figure are drawn anew in every picture. So a furnished room may have many lamps that cast, while beside a tree in the wind each costs its full price.
