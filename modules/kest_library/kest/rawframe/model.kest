@@ -548,7 +548,14 @@ struct Mirror {
 // it, each reflection projected onto the box, in place of the sky: a room
 // whose picture is dark is dark, and so is the `Fog` in it. Past the box's
 // sides it fades into the sky's across a tenth of its size. Where boxes
-// overlap, the higher `priority` wins, then the smaller box. Sides of
+// overlap, the higher `priority` wins, then the smaller box. So give what
+// moves through a room the higher one, a coach than its tunnel: it stands
+// then in that room, whose light comes in where a `LightVolume` of the coach
+// sees out. Among equals the sizes say so, and a box as wide and as high as the
+// other that laps over its end counts as its neighbor. Two rooms side by side
+// want one priority, or boxes that end at the wall between them: else the
+// higher one takes its daylight through the lower one where the two overlap,
+// and has a darker band there, a little wider than the overlap. Sides of
 // nought, or no environment, are no probe.
 struct ReflectionProbe {
     halfX: f32

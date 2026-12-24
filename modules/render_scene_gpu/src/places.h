@@ -30,10 +30,12 @@ struct PlacingBlock {
     std::array<float, 4> below{};
     std::array<std::uint32_t, 4> what{};
     std::array<std::uint32_t, 4> count{};
-    std::array<std::array<float, 4>, 9> rooms{};
+    /// What comes from the rooms round this one: the first two ways of its
+    /// first point in the list, its points, and the axis they lie along.
+    std::array<std::uint32_t, 4> round{};
     std::array<std::array<float, 4>, light_volume::kWays / 4> shares{};
 };
-static_assert(sizeof(PlacingBlock) == 576, "the places' shader reads a volume as 576 bytes");
+static_assert(sizeof(PlacingBlock) == 448, "the places' shader reads a volume as 448 bytes");
 
 /// The rooms lit by place: what each place of their light volumes sees, kept
 /// on the device while a frame shows them, and each frame the light it makes
@@ -96,6 +98,21 @@ private:
         bool shown = false;
     };
 
+    /// What comes to a point of a room from the rooms it stands in, by the
+    /// room's own ways: their pictures' light, and what they leave to the sky.
+    using Around = std::array<std::array<float, 4>, light_volume::kWays>;
+    struct Turns;
+    /// That for the room `at` of the frame's, whose rooms stand along `axes`, at
+    /// even points from one end of its longest side to the other: each stands for
+    /// its stretch of the box, shared out as `light_volume::Sharing` does, and
+    /// the places of a room that stand round the point say how much it lets
+    /// through, as they say it to a surface there.
+    [[nodiscard]] std::vector<Around> aroundOf(const render_scene::SceneFrame& frame,
+                                               std::span<const ProbeBlock> blocks,
+                                               std::span<const std::array<light_volume::Vector3, 3>> axes,
+                                               std::size_t at,
+                                               Turns& turns) const;
+
     mrhiDevice* native_ = nullptr;
     bool waits_ = false;
     std::map<const light_volume::Volume*, Held> held_;
@@ -106,8 +123,11 @@ private:
     };
     std::vector<Room> rooms_;
     std::vector<std::uint8_t> placings_;
+    /// Each way of each point of the rooms, in halves.
+    std::vector<std::array<std::uint32_t, 2>> around_;
     std::uint64_t lit_ = 0;
     mrhiResourceId placingsResource_{};
+    mrhiResourceId aroundResource_{};
     mrhiResourceId environment_{};
     mrhiResourceId pictures_{};
     mrhiResourceId blocks_{};
