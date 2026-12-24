@@ -258,7 +258,7 @@ It is written in one form: fields in the order below, and a field at its default
 
 A value a particle draws (`lifetime`, `speed`, `size`, `angle`, `turn`) is a number, or `minimum` and `maximum` it is drawn between, which `parameter` multiplies by one of the effect's parameters. A rate, a force's `strength` and a color's `brightness` are one number for all the particles, times `rateParameter`, `strengthParameter` and `brightnessParameter`.
 
-A color's light is times its `brightness`, up to 1,000, which leaves its opacity alone. At 1, the default, `ffffff` is white. Above 1 it is brighter than white, so a spark or a flame blooms. With `brightnessParameter` it is also times what a parameter is when the particle is born, which the particle keeps: a fire that dies, or a chimney whose smoke goes dark as the engine works harder. On a lit particle that is soot, which darkens the thick places and leaves the thin edges bright. A value below 0 is not taken, for whatever else the parameter turns either, and the one before stays. The limit of 1,000 is the file's; while it plays the parameter may go past it.
+A color's light is times its `brightness`, up to 1,000, which leaves its opacity alone. At 1, the default, `ffffff` is white. Above 1 it is brighter than white, so a spark or a flame blooms. With `brightnessParameter` it is also times what a parameter is when the particle is born, which the particle keeps: a fire that dies, or a chimney whose smoke goes dark as the engine works harder. On a lit particle that is soot, which darkens the thick places and leaves the thin edges bright ([below](#the-color-of-smoke)). A value below 0 is not taken, for whatever else the parameter turns either, and the one before stays. The limit of 1,000 is the file's; while it plays the parameter may go past it.
 
 An effect has up to 13 parameters and 16 emitters, whose capacities together are at most 65,536, as many particles as a view draws. With `warmup`, up to 30 seconds, it starts as if it had played that long already, so a chimney smokes from the first frame. All of that is played in the frame it starts in, so the seconds times the capacities may be at most 65,536: 512 particles for the whole 30 seconds, 65,536 for one. An emitter's fields:
 
@@ -279,6 +279,21 @@ An effect has up to 13 parameters and 16 emitters, whose capacities together are
 | `wear` | What the air eats of its particles as they age: `from` (0) at birth and `to` (1) at death, 1 being all of it, the share of its life `after` which it begins to grow (0; 1 for never), and `scale`, how large its largest billows are, in meters. Not for a streak |
 
 Smoke that ends by `colorOverLife` alone thins evenly and keeps its texture's hard rim, so the last puffs of a trail hang in the air as lumps. With `wear` the rim and the thin places go first, neighbours tear together, and the trail comes apart; `colorOverLife` then keeps its opacity to the end. Without `after` the air eats from birth on, and a dense plume is thin and pale long before its end: give it a `from` of about 0.3 for soft rims and let the rest begin after a third of its life. A `scale` far above the size of a puff wears it away evenly, and one far below it leaves crumbs. A `from` above `to` goes the other way: torn at birth, a puff closes as it ages. The body of the effect is shaded for what is left, so a worn trail casts a fainter shadow; an emitter that hands its color on (`from` with `"color": true` in another) is shaded as if nothing were worn.
+
+### The color of smoke
+
+White steam gives back all the light that meets it. Soot takes a little at every turn the light makes, so a trace of it hardly shows at a thin edge and darkens a thick heart, which grows browner too, since soot takes more of the blue than of the red. Of a lit particle, give the `color` by the share of light its grains scatter:
+
+| Scattered | `color` | Such as |
+|---|---|---|
+| 1 | `ffffff` | Steam, mist |
+| 0.99 | `f6f6f4` | Steam with a trace of soot, a clean fire |
+| 0.98 | `f1f0ee` | |
+| 0.95 | `e3e1dc` | Steam and smoke of a coal fire worked hard |
+| 0.9 | `cfcbc4` | |
+| 0.8 | `ada7a7` | Thick black smoke |
+
+The colors are worked out from light followed through a plume with grains of 0.99, 0.97, 0.9 and 0.8; what a fire's smoke scatters is an estimate. `brightnessParameter` darkens all three channels alike, so a smoke that clears with it keeps the tint of its `color`.
 
 ## Naming assets in a game
 
