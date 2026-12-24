@@ -104,6 +104,23 @@ static uint32_t ListLimit(uint32_t batchLimit, mrhiD3d12Lane lane)
     return batchLimit + (lane == mrhiD3d12LaneDirect ? MRHI_MAX_NATIVE_PASSES : 0);
 }
 
+// The records a frame's commands take, each of which is one binding at
+// most.
+static uint32_t RecordsOf(const mrhiDeviceBudgets* limits)
+{
+    uint32_t records = limits->frameCommandBytes / (uint32_t)sizeof(mrhiCommand);
+    return records > 0 ? records : 1;
+}
+
+// The sampler descriptors a slot's ring takes, past count heaps of samplers
+// each.
+static uint32_t SamplerLimit(const mrhiDeviceBudgets* limits, uint32_t count, uint32_t samplers)
+{
+    uint32_t records = RecordsOf(limits);
+    uint32_t room = RingRoom(D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE, count, samplers);
+    return records < room ? records : room;
+}
+
 mrhiD3d12FrameRoom mrhiD3d12PlanFrames(mrhiLayout* layout, const mrhiDeviceBudgets* limits,
                                        uint32_t slots)
 {
@@ -145,6 +162,11 @@ mrhiD3d12FrameRoom mrhiD3d12PlanFrames(mrhiLayout* layout, const mrhiDeviceBudge
     room.retireCapacity = retirees < UINT32_MAX ? (uint32_t)retirees : UINT32_MAX;
     room.retirees = mrhiLayoutAdd(layout, room.retireCapacity, sizeof(mrhiD3d12Retiree),
                                   alignof(mrhiD3d12Retiree));
+    // For the largest ring, of a device without heaps.
+    uint32_t samplers = SamplerLimit(limits, 0, 0);
+    room.samplerNumbers = mrhiLayoutAdd(layout, samplers, sizeof(uint64_t), alignof(uint64_t));
+    room.samplerPlaces = mrhiLayoutAdd(layout, mrhiD3d12SamplerPlaces(samplers),
+                                       sizeof(mrhiD3d12SamplerRun), alignof(mrhiD3d12SamplerRun));
     return room;
 }
 
@@ -165,16 +187,19 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
     // new buffers among them, and the first draw of the frame whose
     // arguments a kernel reads from a buffer; a slot's rings take what its
     // shader-visible heaps hold past the program's heaps at most.
-    uint32_t records = limits->frameCommandBytes / (uint32_t)sizeof(mrhiCommand);
-    records = records > 0 ? records : 1;
+    uint32_t records = RecordsOf(limits);
     frames->clearLimit = room->clearLimit;
     uint32_t views = RingRoom(D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1,
                               frames->heapCount, frames->heapEntries);
-    uint32_t samplers = RingRoom(D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE, frames->heapCount,
-                                 frames->heapSamplers);
     uint64_t viewRecords = (uint64_t)records + limits->frameResources;
     frames->viewLimit = viewRecords < views ? (uint32_t)viewRecords : views;
-    frames->samplerLimit = records < samplers ? records : samplers;
+    frames->samplerLimit = SamplerLimit(limits, frames->heapCount, frames->heapSamplers);
+    frames->samplerRuns = (mrhiD3d12SamplerRuns){
+        .numbers = (uint64_t*)(block + room->samplerNumbers),
+        .places = (mrhiD3d12SamplerRun*)(block + room->samplerPlaces),
+        .placeCount = mrhiD3d12SamplerPlaces(frames->samplerLimit),
+        .capacity = frames->samplerLimit,
+    };
     // Each indirect draw or dispatch is a record, larger than the
     // arguments it copies or guards; each counted draw expanded takes an
     // indexed draw's arguments and the vertex information. The buffer is
@@ -676,6 +701,7 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
                          frames->clearLimit),
         .samplers = GpuRingOf(frames->device, slot->samplerHeap, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
                               frames->heapCount * frames->heapSamplers, frames->samplerLimit),
+        .samplerRuns = &frames->samplerRuns,
         .heapEntries = frames->heapEntries,
         .heapSamplers = frames->heapSamplers,
         .readbacks = slot->readbacks,
@@ -696,6 +722,7 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         .placeLimit = frames->placeLimit,
         .status = mrhi_success,
     };
+    mrhiD3d12BeginSamplers(&frames->samplerRuns);
     mrhiD3d12Lanes* lanes = &frames->lanes;
     mrhiD3d12BeginLanes(lanes, &slot->lanes, slot->viewHeap, slot->samplerHeap, frames->submitted);
     for (uint32_t i = 0; i < frame->passCount && recorder->status == mrhi_success; ++i)

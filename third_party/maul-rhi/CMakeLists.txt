@@ -125,6 +125,8 @@ add_library(maul-rhi ${MAUL_LIBRARY_KIND}
     src/readback.c
     src/submit.c
     src/draw.c
+    src/overlap.c
+    src/scope.c
     src/encoder.c
     src/frame.c
     src/format_caps.c
@@ -191,9 +193,9 @@ if(MAUL_RHI_VULKAN_DRIVER)
                                    src/vulkan_device.c src/vulkan_facts.c src/vulkan_frame.c src/vulkan_graphics.c
                                    src/vulkan_heap.c src/vulkan_label.c src/vulkan_lanes.c src/vulkan_layout.c
                                    src/vulkan_memory.c src/vulkan_object.c src/vulkan_pass.c src/vulkan_pipeline.c
-                                   src/vulkan_query.c src/vulkan_recipe.c src/vulkan_record.c
-                                   src/vulkan_resource.c src/vulkan_shared.c
-                                   src/vulkan_surface.c src/vulkan_swapchain.c src/vulkan_timing.c
+                                   src/vulkan_guard.c src/vulkan_query.c src/vulkan_recipe.c src/vulkan_record.c
+                                   src/vulkan_resource.c src/vulkan_shared.c src/vulkan_surface.c
+                                   src/vulkan_swapchain.c src/vulkan_timing.c
                                    src/vulkan_transient.c src/vulkan_view.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_VULKAN_DRIVER)
     if(MAUL_RHI_VULKAN_SPLIT_LANES)
@@ -241,7 +243,8 @@ endif()
 if(MAUL_RHI_D3D12_DRIVER)
     target_sources(maul-rhi PRIVATE src/driver_d3d12.c src/d3d12_api.c src/d3d12_device.c
                                    src/d3d12_names.c src/d3d12_resource.c src/d3d12_shared.c src/d3d12_slots.c
-                                   src/d3d12_view.c src/d3d12_kept.c src/d3d12_pipeline.c src/d3d12_root.c
+                                   src/d3d12_view.c src/d3d12_kept.c src/d3d12_samplers.c
+                                   src/d3d12_pipeline.c src/d3d12_root.c
                                    src/d3d12_graphics.c src/d3d12_frame.c src/d3d12_lanes.c
                                    src/d3d12_record.c src/d3d12_barrier.c src/d3d12_copy.c
                                    src/d3d12_bind.c src/d3d12_draw.c src/d3d12_expand.c src/d3d12_heap.c
@@ -325,8 +328,8 @@ if(MAUL_RHI_BUILD_TESTS)
         # vertex's number.
         target_include_directories(test_d3d12_barriers PRIVATE ${PROJECT_SOURCE_DIR}/samples)
         # Acquired images and present times, from a fake DXGI swapchain, and
-        # the views kept for tables.
-        foreach(test d3d12_kept d3d12_swapchain d3d12_timing)
+        # the views and the sampler tables kept for tables.
+        foreach(test d3d12_kept d3d12_samplers d3d12_swapchain d3d12_timing)
             maul_add_test(${test} WHITEBOX)
             if(TARGET test_${test})
                 target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
@@ -418,6 +421,8 @@ if(MAUL_RHI_BUILD_TESTS)
         maul_add_test(encoder WHITEBOX)
         maul_add_test(binding WHITEBOX)
         maul_add_test(draw WHITEBOX)
+        maul_add_test(overlap WHITEBOX)
+        maul_add_test(scope WHITEBOX)
         maul_add_test(cts WHITEBOX)
         maul_add_test(copy WHITEBOX)
         maul_add_test(upload WHITEBOX)

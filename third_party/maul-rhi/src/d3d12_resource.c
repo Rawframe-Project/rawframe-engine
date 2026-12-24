@@ -16,6 +16,7 @@
 #include "invariant.h"
 
 #include <stdalign.h>
+#include <string.h>
 
 // The bytes D3D12 reads a constant buffer view in.
 #define CONSTANT_BYTES 256
@@ -33,6 +34,8 @@ mrhiD3d12ObjectRoom mrhiD3d12PlanObjects(mrhiLayout* layout, const mrhiDeviceBud
                                   alignof(mrhiD3d12Texture)),
         .views =
             mrhiLayoutAdd(layout, limits->views, sizeof(mrhiD3d12View), alignof(mrhiD3d12View)),
+        .samplers = mrhiLayoutAdd(layout, limits->samplers, sizeof(mrhiD3d12Sampler),
+                                  alignof(mrhiD3d12Sampler)),
         .querySets = mrhiLayoutAdd(layout, limits->querySets, sizeof(mrhiD3d12QuerySet),
                                    alignof(mrhiD3d12QuerySet)),
         .slots = mrhiLayoutAdd(layout, (size_t)slots, sizeof(uint32_t), alignof(uint32_t)),
@@ -47,6 +50,10 @@ void mrhiD3d12LayObjects(mrhiD3d12Objects* objects, unsigned char* block,
     objects->buffers = (mrhiD3d12Buffer*)(block + room->buffers);
     objects->textures = (mrhiD3d12Texture*)(block + room->textures);
     objects->views = (mrhiD3d12View*)(block + room->views);
+    objects->samplers = (mrhiD3d12Sampler*)(block + room->samplers);
+    // The memory comes from the program's allocator as it is, and may hold
+    // the numbers of a device that ended.
+    memset(objects->samplers, 0, limits->samplers * sizeof(*objects->samplers));
     objects->querySets = (mrhiD3d12QuerySet*)(block + room->querySets);
     uint32_t* next = (uint32_t*)(block + room->slots);
     next = mrhiD3d12InitSlots(&objects->bufferSlots, next, limits->buffers);

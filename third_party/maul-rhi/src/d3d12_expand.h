@@ -4,7 +4,8 @@
 // The arguments the D3D12 driver writes for indirect work, in the
 // slot's scratch buffer: those of a pass's indirect draws that read the
 // vertex information, all written before the pass's first draw, and the
-// room a guarded dispatch takes. Included by the driver's files only.
+// checked counts of its indirect dispatches, all before its first
+// dispatch. Included by the driver's files only.
 
 #ifndef MAUL_RHI_SRC_D3D12_EXPAND_H
 #define MAUL_RHI_SRC_D3D12_EXPAND_H
@@ -22,12 +23,15 @@ void mrhiD3d12ExpandPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass
 // lie: asked once for each, in the pass's order.
 uint64_t mrhiD3d12TakeExpanded(mrhiD3d12Recorder* recorder, const mrhiCommand* command);
 
-// Takes bytes of the slot's scratch buffer, making it at its first use:
-// false, failing the frame, when it cannot.
-MRHI_NODISCARD bool mrhiD3d12TakeScratch(mrhiD3d12Recorder* recorder, uint64_t bytes,
-                                         uint64_t* offsetOut);
+// Copies the counts of every indirect dispatch in the pass, before the
+// pass sets anything, or zeros where one passes workgroupsPerDimension,
+// since D3D12 leaves such a dispatch undefined, or where they pass
+// 2^32 - 1 workgroups, or invocations, for a pipeline reading a
+// flattened index. They are final here too.
+void mrhiD3d12GuardPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass);
 
-// Queues the scratch buffer's transition to a state it is not in.
-void mrhiD3d12MoveScratch(mrhiD3d12Recorder* recorder, D3D12_RESOURCE_STATES state);
+// Where in the scratch buffer the counts of the pass's next indirect
+// dispatch lie: asked once for each, in the pass's order.
+uint64_t mrhiD3d12TakeGuarded(mrhiD3d12Recorder* recorder);
 
 #endif // MAUL_RHI_SRC_D3D12_EXPAND_H

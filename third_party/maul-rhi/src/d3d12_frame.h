@@ -86,6 +86,8 @@ typedef struct mrhiD3d12Frames
     uint32_t depthLimit;
     uint32_t viewLimit;
     uint32_t samplerLimit;
+    // The sampler tables of the frame being recorded.
+    mrhiD3d12SamplerRuns samplerRuns;
     uint32_t clearLimit;
     uint32_t readbackLimit;
     uint64_t uploadBytes;
@@ -143,6 +145,8 @@ typedef struct mrhiD3d12FrameRoom
     size_t transients;
     size_t readbacks;
     size_t retirees;
+    size_t samplerNumbers;
+    size_t samplerPlaces;
     uint32_t retireCapacity;
     // The batches and runs of a slot, and the views of the targets and of
     // the clears a frame takes at most, which size its descriptor heaps.

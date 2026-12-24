@@ -2,21 +2,22 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // Guards an indirect dispatch's workgroup counts as WebGPU's
-// dispatchWorkgroupsIndirect does: the three counts at t0 are copied to
-// u0, or zeros when one passes `most`, the device's workgroupsPerDimension,
+// dispatchWorkgroupsIndirect does: the three counts at a byte of t0 are
+// copied to u0, or zeros when one passes `most`, the device's workgroupsPerDimension,
 // or when the entry reads a flattened index (`indices`: 1 for
 // workgroup_index, 2 for global_invocation_index) that the dispatch's
 // workgroups, or its workgroups times `invocations`, pass 32 bits for.
 // tools/gen_kernels.py compiles it to src/generated/d3d12_guard.h.
 
 #define GUARD_ROOT                                                                                 \
-    "RootConstants(num32BitConstants=3, b0), SRV(t0), UAV(u0)"
+    "RootConstants(num32BitConstants=4, b0), DescriptorTable(SRV(t0)), UAV(u0)"
 
 cbuffer Shape : register(b0)
 {
     uint most;
     uint indices;
     uint invocations;
+    uint first;
 };
 
 ByteAddressBuffer arguments : register(t0);
@@ -33,7 +34,7 @@ bool Times(uint a, uint b, out uint product)
 [numthreads(1, 1, 1)]
 void main()
 {
-    uint3 counts = arguments.Load3(0);
+    uint3 counts = arguments.Load3(first);
     bool fits = counts.x <= most && counts.y <= most && counts.z <= most;
     uint workgroups = 0;
     uint total = 0;

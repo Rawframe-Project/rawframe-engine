@@ -170,7 +170,10 @@ static void CheckCommand(Walk* walk, const mrhiCommand* command)
     case mrhiCommandDrawIndirect:
     case mrhiCommandDrawIndexedIndirect:
     case mrhiCommandDispatchIndirect:
-        WALK_CHECK(Names(walk, command->a, true));
+        WALK_CHECK(Names(walk, command->a, true) && command->d <= 1);
+        break;
+    case mrhiCommandDispatch:
+        WALK_CHECK(command->d <= 1);
         break;
     case mrhiCommandDrawIndirectCount:
     case mrhiCommandDrawIndexedIndirectCount:
