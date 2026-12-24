@@ -61,27 +61,28 @@ SceneClouds cloudsOf(const std::optional<Clouds>& asked,
         return {};
     }
     const double kSize = std::max(asked->size, 1.0F);
-    const float kWindX = kFinite(asked->windX);
-    const float kWindZ = kFinite(asked->windZ);
-    // Where the eye is among the heaps, wound back over a stretch far longer
-    // than any session drifts, where a float still holds a pixel.
-    constexpr double kStretch = 65536;
+    // Where the eye is among the heaps, within what a double holds to far
+    // less than a pixel: 30,000 years of a storm.
+    constexpr double kFarthest = 1099511627776;
     const auto kPlaced = [&](double along, double went) {
-        const double kAt = std::fmod((along - went) / kSize, kStretch);
-        return std::isfinite(kAt) ? static_cast<float>(kAt) : 0.0F;
+        const double kAt = std::fmod((along - went) / kSize, kFarthest);
+        return std::isfinite(kAt) ? kAt : 0.0;
     };
-    const float kSpeed = std::hypot(kWindX, kWindZ);
+    // Never less than a twentieth of a heap over the eye.
+    const auto kAbove = [&](double height) {
+        return static_cast<float>(std::clamp((height - eye[1]) / kSize, 0.05, 4000.0));
+    };
+    const double kHeight = kFinite(asked->height);
+    const float kBearing = kFinite(asked->bearing);
     SceneClouds made{.cover = std::clamp(kFinite(asked->cover), 0.0F, 1.0F),
                      .streaks = std::clamp(kFinite(asked->streaks), 0.0F, 1.0F),
-                     // Never less than a twentieth of a heap over the eye.
-                     .above = static_cast<float>(std::clamp((kFinite(asked->height) - eye[1]) / kSize, 0.05, 1000.0)),
+                     .above = kAbove(kHeight),
+                     .streaksAbove = kAbove(kHeight * 4),
                      .place = {kPlaced(eye[0], drift[0]), kPlaced(eye[2], drift[1])},
+                     .along = {std::cos(kBearing), std::sin(kBearing)},
                      // From the ground's dusk to a noon up there, at most.
                      .sunlight = std::clamp(kFinite(asked->sunlight), 0.0F, 1e6F),
                      .albedo = colorOf(asked->color)};
-    if (kSpeed > 0 && std::isfinite(kSpeed)) {
-        made.wind = {kWindX / kSpeed, kWindZ / kSpeed};
-    }
     made.enabled = made.cover > 0 || made.streaks > 0;
     return made.enabled ? made : SceneClouds{};
 }

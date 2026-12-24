@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <span>
 #include <utility>
 
 namespace rawframe::render_scene_gpu {
@@ -226,6 +227,25 @@ float beginsAt(float share, float spread, float edge) noexcept {
     return 0.5F - (spread * 0.6F * std::log(kShare / (1 - kShare))) - (edge / 2);
 }
 
+/// Where `x` and `z` lie on the sizes of a noise, each turned and half of the
+/// one before, as `heaped` in `clouds.slang` goes through them.
+void layOn(std::span<CloudCell> sizes, double x, double z) noexcept {
+    constexpr double kCells = 4294967296.0;
+    const auto kCellOf = [](double floor) {
+        const double kLeft = std::fmod(floor, kCells);
+        return static_cast<std::uint32_t>(kLeft < 0 ? kLeft + kCells : kLeft);
+    };
+    for (CloudCell& size : sizes) {
+        const double kFloorX = std::floor(x);
+        const double kFloorZ = std::floor(z);
+        size = {.cell = {kCellOf(kFloorX), kCellOf(kFloorZ)},
+                .within = {static_cast<float>(x - kFloorX), static_cast<float>(z - kFloorZ)}};
+        const double kNextX = (x * 1.6) + (z * 1.2);
+        z = (z * 1.6) - (x * 1.2);
+        x = kNextX;
+    }
+}
+
 } // namespace
 
 CloudBlock cloudsOf(const render_scene::SceneFrame& frame, const FrameBlock& block) noexcept {
@@ -236,14 +256,26 @@ CloudBlock cloudsOf(const render_scene::SceneFrame& frame, const FrameBlock& blo
     }
     // The spreads of `clouds.slang`'s noises, and its edges.
     made.cover = {beginsAt(kClouds.cover, 0.0928F, 0.16F), beginsAt(kClouds.streaks, 0.0651F, 0.12F), kClouds.above, 1};
-    made.place = {kClouds.place[0], kClouds.place[1], kClouds.wind[0], kClouds.wind[1]};
+    made.along = {kClouds.along[0], kClouds.along[1], kClouds.streaksAbove, 0};
+    // The noises `clouds.slang` names by their first size there: the heaps'
+    // and what bends them, then the streaks' three, along and across them.
+    const std::span<CloudCell> kCells{made.cells};
+    const auto [kX, kZ] = kClouds.place;
+    const double kAlong = (kX * kClouds.along[0]) + (kZ * kClouds.along[1]);
+    const double kAcross = (kZ * kClouds.along[0]) - (kX * kClouds.along[1]);
+    layOn(kCells.subspan(0, 6), kX, kZ);
+    layOn(kCells.subspan(6, 2), kX * 0.7, kZ * 0.7);
+    layOn(kCells.subspan(8, 3), kAlong * 0.09, kAcross * 0.2);
+    layOn(kCells.subspan(11, 4), kAlong * 0.09, kAcross * 0.25);
+    layOn(kCells.subspan(15, 7), kAlong * 0.3, kAcross * 1.2);
     for (std::size_t channel = 0; channel < 3; ++channel) {
-        // The sun's light spread evenly, and the sky's from all around: with
-        // a picture its mean, the first of its irradiance's terms.
+        // The sun's light spread evenly, and the sky's from all around, all of
+        // it whatever share lights the ground: with a picture its mean, the
+        // first of its irradiance's terms.
         constexpr float kFirstTerm = 0.282095F;
         const bool kPictured = block.environment[3] > 0.5F;
         made.sun[channel] = kClouds.albedo[channel] * kClouds.sunlight * block.sun[channel] / std::numbers::pi_v<float>;
-        made.around[channel] = kClouds.albedo[channel] * block.sky[channel] *
+        made.around[channel] = kClouds.albedo[channel] * frame.lights.sky[channel] *
                                (kPictured ? block.irradiance[0][channel] * kFirstTerm : 1.0F);
     }
     return made;

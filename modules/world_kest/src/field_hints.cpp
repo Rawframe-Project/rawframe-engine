@@ -74,6 +74,7 @@ const auto kEngineHints = std::to_array<EngineHint>({
     {.type = "rawframe.model.Clouds", .field = "height", .unit = "m"},
     {.type = "rawframe.model.Clouds", .field = "windX", .unit = "m/s"},
     {.type = "rawframe.model.Clouds", .field = "windZ", .unit = "m/s"},
+    {.type = "rawframe.model.Clouds", .field = "bearing", .unit = "rad"},
     {.type = "rawframe.model.Clouds", .field = "sunlight", .least = 0.0},
     {.type = "rawframe.model.Clouds", .field = "color", .color = true},
     {.type = "rawframe.model.Fog", .field = "visibility", .unit = "m", .least = 0.0},

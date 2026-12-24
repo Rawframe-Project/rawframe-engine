@@ -8,6 +8,23 @@ module clouds;
 
 import lighting;
 
+// Where the eye is on one size of one of the clouds' noises: the grid's cell,
+// which starts over past 2 to the 32nd, as the noise's numbers do, and how far
+// within it. So a place far out or long after is as fine as the first.
+public struct CloudCell
+{
+    public uint2 cell;
+    public float2 within;
+}
+
+// Each noise's sizes in `Clouds.cells`, by its first (`blocks.cpp` lays them).
+static const uint kHeapsFirst = 0u;
+static const uint kBendFirst = 6u;
+static const uint kTornFirst = 8u;
+static const uint kBankFirst = 11u;
+static const uint kThreadsFirst = 15u;
+static const uint kCloudCells = 22u;
+
 // The clouds as a frame gives them (std140).
 public struct Clouds
 {
@@ -15,15 +32,15 @@ public struct Clouds
     // one for none; how far the heaps' layer is above the eye, in heaps; and
     // one where there are any.
     public float4 cover;
-    // Where the eye is among the heaps, and the way the wind goes.
-    public float4 place;
+    // The way the streaks are drawn out, and how far their layer is above the
+    // eye, in heaps.
+    public float4 along;
     // The light a cloud gives back of the sun's, and of the sky's.
     public float4 sun;
     public float4 around;
+    public CloudCell cells[kCloudCells];
 }
 
-// The streaks' layer is this many times as high as the heaps'.
-static const float kHigher = 4.0;
 // Past where a cloud begins, how much thicker the noise is where it is whole
 // (`blocks.cpp` finds where each begins, for a share of the sky, by these).
 static const float kHeapsEdge = 0.16;
@@ -33,9 +50,9 @@ static const float kStreaksEdge = 0.12;
 static const float kLeastClimb = 0.09;
 
 // Two numbers of nought to one for a place of the noise's grid.
-float2 scattered(int2 at, uint layer)
+float2 scattered(uint2 at, uint layer)
 {
-    uint2 mixed = uint2(at) * uint2(1597334677u, 3812015801u) + uint2(layer * 2798796415u, layer * 1979697957u);
+    uint2 mixed = at * uint2(1597334677u, 3812015801u) + uint2(layer * 2798796415u, layer * 1979697957u);
     const uint once = (mixed.x ^ mixed.y) * 1597334677u;
     mixed = uint2(once, once ^ (once >> 16)) * uint2(2246822519u, 3266489917u);
     mixed ^= mixed >> 15;
@@ -43,26 +60,27 @@ float2 scattered(int2 at, uint layer)
 }
 
 // Gradient noise about nought: a slope at each place of a grid, blended
-// between them without a crease.
-float noise(float2 at, uint layer)
+// between them without a crease; `off` is how far from where the eye is.
+float noise(CloudCell eye, float2 off, uint layer)
 {
+    const float2 at = eye.within + off;
     const float2 cell = floor(at);
     const float2 within = at - cell;
     const float2 blend = within * within * within * (within * (within * 6.0 - 15.0) + 10.0);
     float corners[4];
     for (uint corner = 0u; corner < 4u; ++corner)
     {
-        const int2 aside = int2(int(corner & 1u), int(corner >> 1));
-        const float turn = scattered(int2(cell) + aside, layer).x * 2.0 * kPi;
+        const uint2 aside = uint2(corner & 1u, corner >> 1);
+        const float turn = scattered(eye.cell + uint2(int2(cell)) + aside, layer).x * 2.0 * kPi;
         corners[corner] = dot(float2(cos(turn), sin(turn)), within - float2(aside));
     }
     return lerp(lerp(corners[0], corners[1], blend.x), lerp(corners[2], corners[3], blend.x), blend.y) * 1.5;
 }
 
-// The noise at `octaves` sizes, each half of the one before and `rough`
-// times as strong, and turned, so no grid shows; one too fine for the pixel,
-// `wide` across, fades out.
-float heaped(float2 at, float wide, uint octaves, uint layer, float rough)
+// The noise whose sizes begin at `first`, `off` from where the eye is, at
+// `octaves` sizes, each half of the one before and `rough` times as strong, and
+// turned, so no grid shows; one too fine for the pixel, `wide` across, fades out.
+float heaped(Clouds clouds, uint first, float2 off, float wide, uint octaves, uint layer, float rough)
 {
     float sum = 0.0;
     float weight = 1.0;
@@ -72,25 +90,25 @@ float heaped(float2 at, float wide, uint octaves, uint layer, float rough)
         const float shows = saturate(1.5 - 2.0 * wide);
         if (shows > 0.0)
         {
-            sum += weight * shows * noise(at, layer + octave);
+            sum += weight * shows * noise(clouds.cells[first + octave], off, layer + octave);
         }
         weights += weight;
-        at = float2(at.x * 1.6 + at.y * 1.2, at.y * 1.6 - at.x * 1.2);
+        off = float2(off.x * 1.6 + off.y * 1.2, off.y * 1.6 - off.x * 1.2);
         wide *= 2.0;
         weight *= rough;
     }
     return sum / weights;
 }
 
-float heaped(float2 at, float wide, uint octaves, uint layer)
+float heaped(Clouds clouds, uint first, float2 off, float wide, uint octaves, uint layer)
 {
-    return heaped(at, wide, octaves, layer, 0.52);
+    return heaped(clouds, first, off, wide, octaves, layer, 0.52);
 }
 
-// How thick the heaps are over `at`, nought to one about a half.
-float heapsAt(float2 at, float2 bend, float wide, uint octaves)
+// How thick the heaps are `off` from over the eye, nought to one about a half.
+float heapsAt(Clouds clouds, float2 off, float wide, uint octaves)
 {
-    return heaped(at + bend, wide, octaves, 1u) * 0.5 + 0.5;
+    return heaped(clouds, kHeapsFirst, off, wide, octaves, 1u) * 0.5 + 0.5;
 }
 
 // How much of light toward `cosine` of the sun's way a drop sends on ahead
@@ -105,10 +123,10 @@ float ahead(float cosine, float g)
 public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 behind)
 {
     const float climb = max(toward.y, 0.0);
-    const float2 over = toward.xz / (climb + kLeastClimb) * clouds.cover.z;
-    const float2 at = clouds.place.xy + over;
-    // How wide the pixel is up there.
-    const float wide = max(length(ddx(over)), length(ddy(over)));
+    // How far off the way meets a layer, and how wide the pixel is there, for
+    // each it is above the eye.
+    const float2 reach = toward.xz / (climb + kLeastClimb);
+    const float widens = max(length(ddx(reach)), length(ddy(reach)));
     if (climb <= 0.0)
     {
         return behind;
@@ -119,16 +137,18 @@ public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 b
     float3 seen = behind;
     if (clouds.cover.y < 1.0)
     {
-        // The streaks: banks far apart, long along the wind, and in them
+        // The streaks: banks far apart, long the way they are drawn out, and in them
         // finer threads, ragged, that show where the bank lets them.
-        const float2 wind = clouds.place.zw;
-        const float2 high = clouds.place.xy + over * kHigher;
-        const float2 along = float2(dot(high, wind), dot(high, float2(-wind.y, wind.x)));
-        const float highWide = wide * kHigher;
-        const float torn = heaped(along * float2(0.09, 0.2) + float2(0.0, 5.0), highWide * 0.2, 3u, 31u);
-        const float bank = heaped(along * float2(0.09, 0.25) + torn * float2(0.7, 0.4), highWide * 0.25, 4u, 53u);
-        const float threads =
-            heaped(along * float2(0.3, 1.2) + torn * float2(0.7, 1.4), highWide * 1.2, 7u, 37u, 0.72);
+        const float2 drawn = clouds.along.xy;
+        const float2 high = reach * clouds.along.z;
+        const float2 along = float2(dot(high, drawn), dot(high, float2(-drawn.y, drawn.x)));
+        const float wide = widens * clouds.along.z;
+        const float torn =
+            heaped(clouds, kTornFirst, along * float2(0.09, 0.2) + float2(0.0, 5.0), wide * 0.2, 3u, 31u);
+        const float bank =
+            heaped(clouds, kBankFirst, along * float2(0.09, 0.25) + torn * float2(0.7, 0.4), wide * 0.25, 4u, 53u);
+        const float threads = heaped(clouds, kThreadsFirst, along * float2(0.3, 1.2) + torn * float2(0.7, 1.4),
+                                     wide * 1.2, 7u, 37u, 0.72);
         const float thin =
             smoothstep(clouds.cover.y, clouds.cover.y + kStreaksEdge, 0.5 + 0.25 * bank + 0.3 * threads);
         const float3 lit = clouds.sun.rgb * (0.85 + 0.15 * ahead(cosine, 0.5)) + clouds.around.rgb * 0.4;
@@ -136,18 +156,21 @@ public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 b
     }
     if (clouds.cover.x < 1.0)
     {
-        const float2 bend = 0.55 * float2(heaped(at * 0.7 + float2(3.1, 0.0), wide * 0.7, 2u, 11u),
-                                          heaped(at * 0.7 + float2(0.0, 7.7), wide * 0.7, 2u, 17u));
+        const float2 over = reach * clouds.cover.z;
+        const float wide = widens * clouds.cover.z;
+        const float2 at =
+            over + 0.55 * float2(heaped(clouds, kBendFirst, over * 0.7 + float2(3.1, 0.0), wide * 0.7, 2u, 11u),
+                                 heaped(clouds, kBendFirst, over * 0.7 + float2(0.0, 7.7), wide * 0.7, 2u, 17u));
         const float edge = clouds.cover.x;
-        const float thick = heapsAt(at, bend, wide, 6u);
+        const float thick = heapsAt(clouds, at, wide, 6u);
         const float body = smoothstep(edge, edge + kHeapsEdge, thick) * shows * 0.95;
         if (body > 0.0)
         {
             // What of the heap is on the way to the sun: two looks along it,
             // coarser, since light spreads as it goes.
             const float2 flat = toSun.xz / max(length(toSun.xz), 1e-4);
-            const float before = saturate((heapsAt(at + flat * 0.10, bend, wide, 4u) - edge) / 0.3) +
-                                 saturate((heapsAt(at + flat * 0.28, bend, wide, 4u) - edge) / 0.3);
+            const float before = saturate((heapsAt(clouds, at + flat * 0.10, wide, 4u) - edge) / 0.3) +
+                                 saturate((heapsAt(clouds, at + flat * 0.28, wide, 4u) - edge) / 0.3);
             const float deep = saturate((thick - edge) / 0.35);
             // Light goes on from drop to drop, so the far side of a heap is
             // dimmer and never dark.

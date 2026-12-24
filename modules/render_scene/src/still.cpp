@@ -37,6 +37,7 @@ bool same(SceneFrame& last, const SceneFrame& frame, bool held) {
     // An edited World's emitters and skinned poses are time's too: they
     // play on the client while the documents stand.
     if (held) {
+        last.clouds.place = frame.clouds.place;
         last.particles = frame.particles;
         last.palette = frame.palette;
     }
@@ -53,6 +54,10 @@ bool movesWithTime(const SceneFrame& frame) noexcept {
     // A trail's or a beam's points are the frame's own, compared as the
     // rest is; an emitter's particles move every frame.
     if (!frame.particles.emitters.empty() || !frame.postProcesses.empty()) {
+        return true;
+    }
+    // Stars that flicker; clouds that drift are elsewhere in the next frame.
+    if (frame.stars.luminance > 0 && frame.stars.twinkle > 0) {
         return true;
     }
     const auto kPrograms = [&frame](std::uint32_t material) {

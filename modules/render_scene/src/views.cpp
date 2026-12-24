@@ -47,6 +47,7 @@ void TextureViews::extract(world::World& world,
                            double shown,
                            bool stands,
                            const SceneWind& wind,
+                           const std::array<double, 2>& clouds,
                            const world_animation::AnimationQueries* poses,
                            const GameCameras& cameras,
                            diagnostics::Emitter& emitter) {
@@ -127,6 +128,7 @@ void TextureViews::extract(world::World& world,
         }
         each.scene->shownAt(shown, stands);
         each.scene->blow(wind);
+        each.scene->carryClouds(clouds);
         each.scene->extract(world, poses);
         static_cast<void>(cameras.read(world, *each.entity, each.camera));
     }

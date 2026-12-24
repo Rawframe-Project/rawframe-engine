@@ -332,6 +332,8 @@ RAWFRAME_TEST(WhatTheSkyGivesIsApartFromHowItLooks) {
     render_scene::SceneDraw box = scene_fixture::box(3, 1, {1, 1, 1, 1});
     box.model[13] = -2;
     frame.draws = {box};
+    // A sky all clouds, which nothing but the sky lights, is as it looks too.
+    frame.clouds = {.enabled = true, .cover = 1, .above = 1, .streaksAbove = 4, .sunlight = 0};
     // The same with the sky's picture and without.
     for (const std::uint64_t kSky : {kPicture, std::uint64_t{0}}) {
         frame.lights.environment = kSky;

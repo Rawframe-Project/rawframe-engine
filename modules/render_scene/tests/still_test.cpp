@@ -45,15 +45,17 @@ RAWFRAME_TEST(AFrameThatChangesWithTimeAloneStandsStill) {
 }
 
 RAWFRAME_TEST(AFrameThatMovesWithTimeIsNeverStill) {
-    // An emitter's particles, a post process, or a model drawn with a
-    // program material (which may read the World's time).
+    // An emitter's particles, a post process, a model drawn with a program
+    // material (which may read the World's time), or stars that flicker.
     SceneFrame emitting = aFrame(1);
     emitting.particles.emitters.emplace_back();
     SceneFrame processed = aFrame(1);
     processed.postProcesses.emplace_back();
     SceneFrame programmed = aFrame(1);
     programmed.programs[0] = std::make_shared<const material::ProgramMaterial>();
-    for (const SceneFrame& kFrame : {emitting, processed, programmed}) {
+    SceneFrame starry = aFrame(1);
+    starry.stars = {.luminance = 1, .side = 9, .twinkle = 0.5F};
+    for (const SceneFrame& kFrame : {emitting, processed, programmed, starry}) {
         Stillness stillness;
         RAWFRAME_EXPECT(movesWithTime(kFrame));
         for (int frame = 0; frame < 4; ++frame) {

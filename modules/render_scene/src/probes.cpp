@@ -175,6 +175,9 @@ void asReflected(SceneFrame& frame) noexcept {
     frame.lights.skyShown = frame.lights.skyShare;
     frame.lights.disc = {0, 0, 0};
     frame.lights.halo = {0, 0, 0};
+    // The moment's clouds would stay in the room whatever the hour.
+    frame.stars = {};
+    frame.clouds = {};
 }
 
 } // namespace rawframe::render_scene

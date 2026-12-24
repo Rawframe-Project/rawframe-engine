@@ -427,17 +427,18 @@ struct SceneStars {
 [[nodiscard]] SceneStars starsOf(const std::optional<Stars>& asked) noexcept;
 
 /// The clouds of the sky, made sound: how much of it their heaps and their
-/// streaks cover, nought to one; how far their layer is above the eye and
-/// where the eye is among them, in heaps, wound back by their drift; the
-/// way the wind goes, level; how many times the sun's light on the ground
-/// reaches them; and the share of light they give back.
+/// streaks cover, nought to one; how far the layer of each is above the eye
+/// and where the eye is among them, in heaps, wound back by their drift; the
+/// level way the streaks are drawn out; how many times the sun's light on the
+/// ground reaches them; and the share of light they give back.
 struct SceneClouds {
     bool enabled = false;
     float cover = 0;
     float streaks = 0;
     float above = 0;
-    std::array<float, 2> place{0, 0};
-    std::array<float, 2> wind{1, 0};
+    float streaksAbove = 0;
+    std::array<double, 2> place{0, 0};
+    std::array<float, 2> along{1, 0};
     float sunlight = 1;
     std::array<float, 3> albedo{1, 1, 1};
 
@@ -1345,6 +1346,12 @@ public:
     /// in several scenes gives each the same one: how far the gusts were
     /// carried is summed once (`windAfter`).
     void blow(const SceneWind& wind) noexcept;
+    /// The clouds the World names, as extracted; none where it names none.
+    [[nodiscard]] const std::optional<Clouds>& extractedClouds() const noexcept;
+    /// How far the clouds of the frames queued from now were carried, in
+    /// meters: summed once for all the scenes that show a World, as the wind's
+    /// gusts are (`CarriedClouds`).
+    void carryClouds(const std::array<double, 2>& drift) noexcept;
 
     /// The view and queue stages, in `present`: the extracted models seen
     /// through `camera` and culled to its view, those in view in the order

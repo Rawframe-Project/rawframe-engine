@@ -67,6 +67,23 @@ private:
     std::optional<double> at_;
 };
 
+/// How far one client's clouds were carried, from frame to frame, in meters
+/// along the World's X and Z.
+class CarriedClouds {
+public:
+    /// How far at `seconds` of the World's presented time, where the World
+    /// names `named`: the first as if their wind had blown so since the World
+    /// began, and so in an edited World and after the time went back; from
+    /// then on by the wind of each frame, so another turns them where they
+    /// are. Not wrapped: a double holds a storm's way for longer than any
+    /// World stands.
+    const std::array<double, 2>& at(const std::optional<Clouds>& named, double seconds, bool edited) noexcept;
+
+private:
+    std::array<double, 2> drift_{};
+    std::optional<double> at_;
+};
+
 /// The wind's velocity at `x` and `z` of the World, along X and Z: the
 /// steady velocity, stronger in a gust and weaker between two, never turned.
 [[nodiscard]] std::array<float, 2> windAt(const SceneWind& wind, double x, double z) noexcept;

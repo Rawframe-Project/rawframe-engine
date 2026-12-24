@@ -182,18 +182,6 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera) {
     latest.seconds = running;
     frame.wind = {blowing, before.wind.value_or(blowing)};
     latest.wind = blowing;
-    if (cloudsNow.has_value()) {
-        // From how far the wind would have taken them since the World began,
-        // the same for all it is shown to; then by the wind of each frame,
-        // so another wind turns them where they are.
-        const double kPast = seconds - cloudsAt.value_or(0);
-        const std::array<float, 2> kWind{cloudsNow->windX, cloudsNow->windZ};
-        for (std::size_t axis = 0; axis < kWind.size(); ++axis) {
-            const double kWent = static_cast<double>(kWind[axis]) * kPast;
-            cloudsDrift[axis] += std::isfinite(kWent) ? kWent : 0;
-        }
-        cloudsAt = seconds;
-    }
     frame.stars = starsOf(starsNow);
     frame.clouds = cloudsOf(cloudsNow, camera.eye, cloudsDrift);
     frame.draws.clear();
@@ -1075,6 +1063,14 @@ const std::optional<Wind>& Scene::extractedWind() const noexcept {
 
 void Scene::blow(const SceneWind& wind) noexcept {
     state_->blowing = wind;
+}
+
+const std::optional<Clouds>& Scene::extractedClouds() const noexcept {
+    return state_->cloudsNow;
+}
+
+void Scene::carryClouds(const std::array<double, 2>& drift) noexcept {
+    state_->cloudsDrift = drift;
 }
 
 void Scene::undrawn() noexcept {

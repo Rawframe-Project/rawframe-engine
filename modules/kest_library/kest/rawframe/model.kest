@@ -409,8 +409,8 @@ struct SunDisc {
 // light is added to the sky's, so a bright sky hides them and a game leaves
 // them on by day. They flicker by `twinkle`, from nought to one, most near
 // the horizon. They are the same in every game and do not turn with the
-// hour. A luminance or a count of nought is none, and a game declares at
-// most one.
+// hour. More than a million count as a million. A luminance or a count of
+// nought is none, and a game declares at most one.
 struct Stars {
     luminance: f32
     twinkle: f32
@@ -422,13 +422,19 @@ struct Stars {
 // `Fog`. `cover` is how much of the sky heaps of cloud take, from nought to
 // one, each about `size` meters across and `height` meters up the World's Y;
 // `streaks` is the same of thin ones four times as high, drawn out along
-// the wind. They drift by `windX` and `windZ` meters a second, and pass
-// overhead as the eye travels, the same for all who play. The sun lights
-// them `sunlight` times as much as the ground: one by day, and more when it
-// has just set down here and still shines up there. `color` is the
+// `bearing`, an angle in radians from the World's X toward its Z. It is of
+// the sky and not of the wind: another one lays the streaks anew, so a game
+// sets it once, for its usual wind `atan2(windZ, windX)`.
+// They drift by `windX` and `windZ` meters a second, and pass
+// overhead as the eye travels, the same for all who play while the wind
+// stays; one who joins after it changed sees others. The sun lights
+// them `sunlight` times as much as the ground: one by day, more when it
+// has just set down here and still shines up there, and nought leaves them
+// the sky's light alone. `color` is the
 // share of the light they give back (0xRRGGBBAA, sRGB; alpha unused; white
 // for water's). They are for eyes under them: one above their height sees
-// them as from just below. They light nothing and cast no shadow. A size of
+// them as from just below. A `Mirror` shows them; they light nothing, cast
+// no shadow and are in no `ReflectionProbe`, and neither are the stars. A size of
 // nought is none, and a game declares at most one.
 struct Clouds {
     cover: f32
@@ -437,6 +443,7 @@ struct Clouds {
     height: f32
     windX: f32
     windZ: f32
+    bearing: f32
     sunlight: f32
     color: u32
 }
@@ -482,7 +489,8 @@ struct Fog {
 // does. The sun's shadows are in it: a surface that lies shows the view's
 // own, and one that stands, such as a glass on a wall, has the scene cast
 // once more for what lies behind the eye, at half as many texels a side.
-// It shows the sky as it is seen, whatever `SkyLight` has it light, but
+// It shows the sky as it is seen, with its clouds and stars and whatever
+// `SkyLight` has it light, but
 // not the sun's disc and glow, which are the surface's own highlight.
 // Particles, decals, what grows on the grounds, and the lamps' shadows are
 // not in it. A resolution not above nought is no mirror, and neither is a

@@ -228,6 +228,7 @@ struct Clouds {
     float height = 0;
     float windX = 0;
     float windZ = 0;
+    float bearing = 0;
     float sunlight = 0;
     std::uint32_t color = 0xFFFFFFFF;
 };

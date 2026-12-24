@@ -621,6 +621,8 @@ private:
         // views.
         wind_ = carried_.at(scene_->extractedWind(), shown_, preview_ != nullptr && preview_->edited());
         scene_->blow(wind_);
+        cloudsWent_ = carriedClouds_.at(scene_->extractedClouds(), shown_, preview_ != nullptr && preview_->edited());
+        scene_->carryClouds(cloudsWent_);
         extracted_ = true;
         extractSplits(*kView.world, kSeen);
         extractEyes(*kView.world, hands);
@@ -706,7 +708,7 @@ private:
             scene_->show(lines_);
         }
         textureViews_.extract(
-            *kView.world, settings_, shown_, stands_, wind_, posesOf(*kView.world), cameras_, emitter_);
+            *kView.world, settings_, shown_, stands_, wind_, cloudsWent_, posesOf(*kView.world), cameras_, emitter_);
         extractPlayers();
     }
 
@@ -749,6 +751,7 @@ private:
             }
             eyeScenes_[at]->shownAt(shown_, stands_);
             eyeScenes_[at]->blow(wind_);
+            eyeScenes_[at]->carryClouds(cloudsWent_);
             eyeScenes_[at]->extract(world, posesOf(world), &hands);
         }
     }
@@ -801,6 +804,7 @@ private:
             }
             each.scene->shownAt(kView.seconds.value_or(0), !kView.seconds.has_value());
             each.scene->blow(wind_);
+            each.scene->carryClouds(cloudsWent_);
             each.scene->extract(*kView.world, posesOf(*kView.world));
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
                 static_cast<void>(cameras_.read(*kView.world, kView.owned, each.camera));
@@ -834,6 +838,7 @@ private:
             }
             splitScenes_[at]->shownAt(shown_, stands_);
             splitScenes_[at]->blow(wind_);
+            splitScenes_[at]->carryClouds(cloudsWent_);
             splitScenes_[at]->hideLayers(preview_->hidden());
             splitScenes_[at]->hold(preview_->held());
             splitScenes_[at]->extract(world, posesOf(world));
@@ -1063,6 +1068,9 @@ private:
     /// The wind this client draws in, and how it came to it.
     CarriedWind carried_;
     SceneWind wind_;
+    /// How far its clouds were carried, in meters.
+    CarriedClouds carriedClouds_;
+    std::array<double, 2> cloudsWent_{};
     /// The lines the player's view shows.
     std::vector<SceneLine> lines_;
     /// The splines' paths' lines, the preview's paths last seen, and how

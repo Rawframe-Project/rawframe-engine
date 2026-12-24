@@ -135,9 +135,8 @@ struct Scene::State {
     std::optional<SunShadows> sunShadowsNow;
     std::optional<Stars> starsNow;
     std::optional<Clouds> cloudsNow;
-    /// How far the clouds went, in meters, and when that was.
+    /// How far the clouds were carried, in meters (`Scene::carryClouds`).
     std::array<double, 2> cloudsDrift{};
-    std::optional<double> cloudsAt;
     std::optional<Fog> fogNow;
     std::optional<Wind> windNow;
     /// Whether the sky is drawn graded.

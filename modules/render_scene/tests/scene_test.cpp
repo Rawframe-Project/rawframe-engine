@@ -407,39 +407,49 @@ RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {
                         .height = 1200,
                         .windX = 3,
                         .windZ = 4,
+                        .bearing = 1.5707964F,
                         .sunlight = 5,
                         .color = 0xFFFFFFFF};
     const SceneClouds kMade = cloudsOf(kAsked, kEye, {100, 0});
+    // The streaks' layer is four times as high, not as far over the eye.
     RAWFRAME_EXPECT(kMade.enabled && kMade.cover == 0.5F && kMade.streaks == 1 && near(kMade.above, 1) &&
-                    near(kMade.place[0], 0.2F) && near(kMade.place[1], -0.9F) && near(kMade.wind[0], 0.6F) &&
-                    near(kMade.wind[1], 0.8F) && kMade.sunlight == 5);
+                    near(kMade.streaksAbove, 4.6F) && near(static_cast<float>(kMade.place[0]), 0.2F) &&
+                    near(static_cast<float>(kMade.place[1]), -0.9F) && near(kMade.along[0], 0) &&
+                    near(kMade.along[1], 1) && kMade.sunlight == 5);
     RAWFRAME_EXPECT(cloudsOf(Clouds{.cover = 1, .size = kNan}, kEye, {}) == SceneClouds{} &&
                     cloudsOf(Clouds{.cover = kNan, .size = 10}, kEye, {}) == SceneClouds{});
     // What is not finite is nought, and an eye over them stays under.
     const SceneClouds kOdd = cloudsOf(
-        Clouds{.cover = 1, .size = 10, .height = kNan, .windX = kNan, .sunlight = kNan}, {0, 5, 1e300}, {kNan, 0});
-    RAWFRAME_EXPECT(kOdd.enabled && kOdd.above == 0.05F && kOdd.wind == (std::array<float, 2>{1, 0}) &&
+        Clouds{.cover = 1, .size = 10, .height = kNan, .bearing = kNan, .sunlight = kNan}, {0, 5, 1e300}, {kNan, 0});
+    RAWFRAME_EXPECT(kOdd.enabled && kOdd.above == 0.05F && kOdd.along == (std::array<float, 2>{1, 0}) &&
                     kOdd.place[0] == 0 && kOdd.sunlight == 0 && std::isfinite(kOdd.place[1]));
     const SceneStars kStars = starsOf(Stars{.luminance = 1, .twinkle = kNan, .count = 0xFFFFFFFF});
     RAWFRAME_EXPECT(kStars.twinkle == 0 && kStars.side == 564 &&
                     starsOf(Stars{.luminance = kNan, .count = 9}) == SceneStars{});
 
     // They go with the presented time: where the wind took them since the
-    // World began for one who joins late, and on from there in a new wind.
-    Rig early;
-    Rig late;
-    Clouds blown{.cover = 0.5F, .size = 100, .height = 1000, .windX = -10};
-    const auto kAt = [&](Rig& rig, double seconds) {
-        const world::EntityHandle kSky = *rig.world.create();
-        RAWFRAME_EXPECT(rig.world.insertErased(kSky, *rig.schema->find(kCloudsId), &blown).has_value());
-        rig.scene->shownAt(seconds);
-        const float kPlace = rig.frame({}).clouds.place[0];
-        RAWFRAME_EXPECT(rig.world.destroy(kSky).has_value());
-        return kPlace;
+    // World began for one who joins, on from there in a new wind, and anew
+    // after the time went back.
+    CarriedClouds carried;
+    const auto kAt = [&](float wind, double seconds) {
+        return carried.at(Clouds{.windX = wind}, seconds, false)[0];
     };
-    RAWFRAME_EXPECT(near(kAt(early, 10), 1) && near(kAt(early, 25), 2.5F) && near(kAt(late, 25), 2.5F));
-    blown.windX = 20;
-    RAWFRAME_EXPECT(near(kAt(early, 26), 2.3F));
+    RAWFRAME_EXPECT(kAt(-10, 10) == -100 && kAt(-10, 25) == -250 && kAt(20, 26) == -230 && kAt(20, 5) == 100 &&
+                    carried.at(std::nullopt, 6, false)[0] == 0);
+
+    // Every scene given one way shows one sky, and a baked probe's none.
+    Rig rig;
+    const world::EntityHandle kSky = *rig.world.create();
+    Clouds shown{.cover = 0.5F, .size = 100, .height = 1000};
+    Stars night{.luminance = 1, .twinkle = 0.5F, .count = 9000};
+    RAWFRAME_EXPECT(rig.world.insertErased(kSky, *rig.schema->find(kCloudsId), &shown).has_value());
+    RAWFRAME_EXPECT(rig.world.insertErased(kSky, *rig.schema->find(kStarsId), &night).has_value());
+    rig.scene->carryClouds({-250, 0});
+    SceneFrame seen = rig.frame({});
+    RAWFRAME_EXPECT(rig.scene->extractedClouds().has_value() && seen.clouds.place[0] == 2.5 &&
+                    seen.stars.luminance == 1);
+    asReflected(seen);
+    RAWFRAME_EXPECT(seen.clouds == SceneClouds{} && seen.stars == SceneStars{});
 }
 
 RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {

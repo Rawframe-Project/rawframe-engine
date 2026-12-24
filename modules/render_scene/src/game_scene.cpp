@@ -346,6 +346,7 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"height", offsetof(Clouds, height)},
                            {"windX", offsetof(Clouds, windX)},
                            {"windZ", offsetof(Clouds, windZ)},
+                           {"bearing", offsetof(Clouds, bearing)},
                            {"sunlight", offsetof(Clouds, sunlight)},
                            {"color", offsetof(Clouds, color)}}));
     RAWFRAME_TRY(kLaidOut(loaded.fog.has_value(),
