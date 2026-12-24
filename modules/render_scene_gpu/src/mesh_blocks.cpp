@@ -73,15 +73,20 @@ MeshBlocks::~MeshBlocks() {
 }
 
 std::optional<std::uint32_t> MeshBlocks::make(Kept kept, std::uint64_t units, bool alone) {
-    const auto kFree = std::ranges::find(blocks_, false, &std::optional<Block>::has_value);
+    const auto kFree = std::ranges::find_if(blocks_, [](const std::optional<Block>& block) {
+        return !block.has_value();
+    });
     if (kFree == blocks_.end() && blocks_.size() >= most_) {
         return std::nullopt;
     }
     mrhiBufferDef def = mrhiDefaultBufferDef();
     def.size = units * unitBytesOf(kept);
     // A skinned mesh's vertices are read by skinning too.
-    def.usage = mrhi_bufferCopyDestination | (kept == Kept::Indices ? mrhi_bufferIndex : mrhi_bufferStorage) |
-                (kept == Kept::Vertices ? mrhi_bufferVertex : 0U);
+    def.usage = mrhi_bufferCopyDestination;
+    def.usage |= kept == Kept::Indices ? mrhi_bufferIndex : mrhi_bufferStorage;
+    if (kept == Kept::Vertices) {
+        def.usage |= mrhi_bufferVertex;
+    }
     Block made{.kept = kept, .units = units, .runs = FreeRuns{units}, .alone = alone};
     if (mrhiCreateBuffer(native_, &def, &made.buffer) != mrhi_success) {
         return std::nullopt;
