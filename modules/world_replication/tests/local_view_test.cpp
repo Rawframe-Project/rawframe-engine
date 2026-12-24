@@ -96,7 +96,8 @@ RAWFRAME_TEST(ALocalViewShowsTheWorldWhereItIsKept) {
     RAWFRAME_EXPECT(kLater.seconds.has_value() &&
                     *kLater.seconds == static_cast<double>(simulated->tick().value) / 10.0);
     RAWFRAME_EXPECT(simulated->tick().value > 0);
-    RAWFRAME_EXPECT(kLater.tick == simulated->tick().value);
+    RAWFRAME_EXPECT(kLater.tick == simulated->tick().value &&
+                    kLater.moment == static_cast<double>(simulated->tick().value));
     // No client past the one.
     RAWFRAME_EXPECT(shown->client(1).world == nullptr);
     composition.stop();

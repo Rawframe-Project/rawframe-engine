@@ -72,6 +72,8 @@ struct KestSystems::Doorway {
     /// The tick `World.tick` answers in place of the schedule's, where its
     /// systems run over a World shown at another.
     std::optional<std::uint64_t> shownTick;
+    /// Whether a run changes only its columns: no door records a command.
+    bool columnsOnly = false;
     /// What the running system may look up on any entity.
     std::span<const schema::ComponentRuntimeId> lookups;
     /// Journal bytes the machine's systems took in `journalTick`, against
@@ -94,6 +96,15 @@ struct KestSystems::Doorway {
     std::vector<std::byte> prefabScratch;
     std::vector<world::PendingEntity> prefabMade;
     std::vector<std::size_t> prefabOffsets;
+
+    /// Whether the running system may record commands; the call is failed
+    /// where it may not.
+    [[nodiscard]] bool records(kest::DoorCall& call) const {
+        if (columnsOnly) {
+            call.fail("a frame system changes only the columns it writes: this is a present system's to do");
+        }
+        return !columnsOnly;
+    }
 
     /// The target an entity from the program names, or why it names none.
     [[nodiscard]] std::optional<world::CommandTarget> target(kest::DoorCall& call, std::size_t argument) const {

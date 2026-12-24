@@ -522,6 +522,10 @@ void KestSystems::showTick(std::uint64_t tick) noexcept {
     doorway_->shownTick = tick;
 }
 
+void KestSystems::keepToColumns(bool kept) noexcept {
+    doorway_->columnsOnly = kept;
+}
+
 result::Status KestSystems::reload(std::shared_ptr<const kest::Program> program) {
     if (program == nullptr) {
         return refuse(result::ErrorClass::InvalidArgument, WorldKestError::EntryMismatch, "a reload needs a program");

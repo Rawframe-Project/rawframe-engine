@@ -190,8 +190,11 @@ public:
             seconds = *kShown * static_cast<double>(kClient.accept()->tickRateSeconds) /
                       static_cast<double>(kClient.accept()->tickRateTicks);
         }
-        return ClientView{
-            .world = bots_[index].world.get(), .owned = kClient.owned(), .seconds = seconds, .tick = tick};
+        return ClientView{.world = bots_[index].world.get(),
+                          .owned = kClient.owned(),
+                          .seconds = seconds,
+                          .moment = kClient.shownMoment(),
+                          .tick = tick};
     }
 
     std::uint64_t readEffects(std::size_t index, std::uint64_t seen, std::vector<EffectEvent>& into) noexcept override {

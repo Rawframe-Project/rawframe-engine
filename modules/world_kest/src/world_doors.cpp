@@ -11,6 +11,9 @@ void createDoor(kest::DoorCall& call, void* context) noexcept {
         call.fail("entities are created only while a system runs");
         return;
     }
+    if (!doorway.records(call)) {
+        return;
+    }
     auto pending = doorway.context->commands.create();
     if (!pending.has_value()) {
         call.fail("the system's command buffer is full");
@@ -24,6 +27,9 @@ void spawnDoor(kest::DoorCall& call, void* context) noexcept {
     Doorway& doorway = *static_cast<Doorway*>(context);
     if (doorway.context == nullptr) {
         call.fail("prefabs are spawned only while a system runs");
+        return;
+    }
+    if (!doorway.records(call)) {
         return;
     }
     const auto kId = static_cast<std::uint64_t>(call.integer(0));
@@ -77,6 +83,9 @@ void destroyDoor(kest::DoorCall& call, void* context) noexcept {
     Doorway& doorway = *static_cast<Doorway*>(context);
     if (doorway.context == nullptr) {
         call.fail("entities are destroyed only while a system runs");
+        return;
+    }
+    if (!doorway.records(call)) {
         return;
     }
     const auto kTarget = doorway.target(call, 0);
@@ -164,6 +173,9 @@ void insertDoor(kest::DoorCall& call, void* context) noexcept {
         call.fail("components are inserted only while a system runs");
         return;
     }
+    if (!doorway.records(call)) {
+        return;
+    }
     const auto kTarget = doorway.target(call, 0);
     if (!kTarget) {
         return;
@@ -199,6 +211,9 @@ void removeDoor(kest::DoorCall& call, void* context) noexcept {
     Doorway& doorway = *component.doorway;
     if (doorway.context == nullptr || component.descriptor == nullptr) {
         call.fail("components are removed only while a system runs");
+        return;
+    }
+    if (!doorway.records(call)) {
         return;
     }
     const auto kTarget = doorway.target(call, 0);
