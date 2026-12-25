@@ -284,6 +284,7 @@ if(MAUL_VFX_BUILD_TESTS)
     maul_add_test(step)
     maul_add_test(tear WHITEBOX)
     maul_add_test(rigid)
+    maul_add_test(rigid_crowd)
     maul_add_test(rigid_pair WHITEBOX)
     maul_add_test(hull)
     maul_add_test(convex)
@@ -331,7 +332,7 @@ if(MAUL_VFX_BUILD_TESTS)
         # Vulkan validation layer fails them.
         # hygiene: a device test skips without an adapter, unless a cell requires one
         set_tests_properties(rhi_kernels PROPERTIES SKIP_RETURN_CODE 77
-                             FAIL_REGULAR_EXPRESSION "Validation Error|VUID-")
+                             FAIL_REGULAR_EXPRESSION "Validation Error|VUID-|SYNC-HAZARD")
         set_property(TEST rhi_kernels APPEND PROPERTY LABELS integration nightly)
         # A value of MVFX_RHI_REQUIRED that names no driver fails the device
         # suites before any adapter search (test/rhi_driver.h), so this needs
@@ -348,7 +349,7 @@ if(MAUL_VFX_BUILD_TESTS)
         foreach(suite rhi_sim rhi_records rhi_events rhi_spawn rhi_shapes rhi_ribbons
                 rhi_ribbon_points rhi_beams rhi_lights rhi_sprites rhi_neighbors rhi_steering
                 rhi_contacts rhi_plexus rhi_units rhi_rigid rhi_pairs rhi_gas rhi_liquid
-                rhi_water rhi_surface_gas)
+                rhi_water rhi_surface_gas rhi_shared rhi_covers)
             maul_add_test(${suite} WHITEBOX)
             target_sources(test_${suite} PRIVATE ${PROJECT_SOURCE_DIR}/test/rhi_harness.c
                 ${PROJECT_SOURCE_DIR}/test/rhi_apart.c ${PROJECT_SOURCE_DIR}/test/rhi_waters.c
@@ -364,7 +365,7 @@ if(MAUL_VFX_BUILD_TESTS)
             # in place of a run's default.
             # hygiene: a device test skips without an adapter, unless a cell requires one
             set_tests_properties(${suite} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800
-                                 FAIL_REGULAR_EXPRESSION "Validation Error|VUID-")
+                                 FAIL_REGULAR_EXPRESSION "Validation Error|VUID-|SYNC-HAZARD")
             set_property(TEST ${suite} APPEND PROPERTY LABELS integration nightly)
         endforeach()
         # On D3D12 with the Agility SDK (the windows-rhi-d3d12 preset),
@@ -422,7 +423,7 @@ if(MAUL_VFX_BUILD_TESTS)
         target_link_libraries(test_guide_rhi PRIVATE maul-vfx-rhi)
         # hygiene: a device test skips without an adapter, unless a cell requires one
         set_tests_properties(guide_rhi PROPERTIES SKIP_RETURN_CODE 77
-                             FAIL_REGULAR_EXPRESSION "Validation Error|VUID-")
+                             FAIL_REGULAR_EXPRESSION "Validation Error|VUID-|SYNC-HAZARD")
         set_property(TEST guide_rhi APPEND PROPERTY LABELS integration nightly)
     endif()
     maul_add_header_tests()

@@ -56,107 +56,78 @@ static int32_t FindRuns(mvfxEmitterState* state)
     return runs;
 }
 
-// Each body's runs, in run order: where its list starts (count + 1
-// starts), then the lists.
-static void ListBodyRuns(mvfxEmitterState* state, int32_t count, int32_t runs)
+// A run's round and colour, as if every run were looked at in each round: a
+// run is decided once those before it at both its bodies are, in the round
+// after the last of them, or without a colour in the round after a body of
+// its has given all it has.
+static void DecideRun(mvfxPairTurn* a, mvfxPairTurn* b, int32_t* colour)
 {
-    int32_t* at = state->rigidBodyRunsAt;
-    for (int32_t i = 0; i <= count; ++i)
+    int32_t ready = (a->last > b->last ? a->last : b->last) + 1;
+    int32_t full = (a->full < b->full ? a->full : b->full) + 1;
+    uint32_t taken = a->taken | b->taken;
+    int32_t round = full < ready ? full : ready;
+    *colour = MVFX_PAIR_COLOURS;
+    if (round <= MVFX_PAIR_ROUNDS && round == ready && taken != UINT32_MAX)
     {
-        at[i] = 0;
-    }
-    for (int32_t r = 0; r < runs; ++r)
-    {
-        const mvfxPairContact* c = &state->rigidPairs[state->rigidRunStart[r]];
-        at[c->a + 1] += 1;
-        at[c->b + 1] += 1;
-    }
-    for (int32_t i = 0; i < count; ++i)
-    {
-        at[i + 1] += at[i];
-    }
-    // Filled in run order, each start a cursor that ends at the next
-    // list's start; then the starts moved back by one.
-    for (int32_t r = 0; r < runs; ++r)
-    {
-        const mvfxPairContact* c = &state->rigidPairs[state->rigidRunStart[r]];
-        state->rigidBodyRuns[at[c->a]++] = r;
-        state->rigidBodyRuns[at[c->b]++] = r;
-    }
-    for (int32_t i = count; i > 0; --i)
-    {
-        at[i] = at[i - 1];
-    }
-    at[0] = 0;
-}
-
-// The least colour none of body's coloured runs has, run r's stamp
-// marking those taken.
-static void StampBody(mvfxEmitterState* state, int32_t body, int32_t r)
-{
-    for (int32_t j = state->rigidBodyRunsAt[body]; j < state->rigidBodyRunsAt[body + 1]; ++j)
-    {
-        int32_t colour = state->rigidRunColours[state->rigidBodyRuns[j]];
-        if (colour >= 0)
+        int32_t least = 0;
+        while ((taken >> least & 1u) != 0u)
         {
-            state->rigidStamps[colour] = r + 1;
+            ++least;
         }
+        *colour = least;
+        a->taken |= 1u << least;
+        b->taken |= 1u << least;
+        a->full = a->taken == UINT32_MAX ? round : a->full;
+        b->full = b->taken == UINT32_MAX ? round : b->full;
     }
+    a->last = round > a->last ? round : a->last;
+    b->last = round > b->last ? round : b->last;
 }
 
 void mvfxColourBodyPairs(mvfxEmitterState* state, int32_t count)
 {
     int32_t runs = FindRuns(state);
     state->rigidRunCount = runs;
-    state->rigidColourCount = 0;
+    state->rigidColouredCount = runs;
     if (runs == 0)
     {
         return;
     }
-    ListBodyRuns(state, count, runs);
+    state->rigidTurnCount = count;
+    for (int32_t i = 0; i < count; ++i)
+    {
+        state->rigidPairTurns[i] = (mvfxPairTurn){.full = MVFX_PAIR_ROUNDS + 1};
+    }
     // Priorities: the hash above, the lower index first on a tie.
     for (int32_t r = 0; r < runs; ++r)
     {
         const mvfxPairContact* c = &state->rigidPairs[state->rigidRunStart[r]];
         mvfxWords4 h = mvfxPcg4d((mvfxWords4){(uint32_t)c->a, (uint32_t)c->b, PAIR_SALT, 0u});
         state->rigidRunKeys[r] = (uint64_t)h.x << 32u | (uint64_t)(0xFFFFFFFFu - (uint32_t)r);
-        state->rigidRunColours[r] = -1;
-        state->rigidStamps[r] = 0;
     }
-    state->rigidStamps[runs] = 0;
     SortKeys(state->rigidRunKeys, runs);
-    int32_t colours = 0;
+    // The colours' first places in the passes' order, by a counting sort.
+    int32_t places[MVFX_PAIR_COLOURS + 2] = {0};
     for (int32_t k = runs - 1; k >= 0; --k)
     {
         int32_t r = (int32_t)(0xFFFFFFFFu - (uint32_t)state->rigidRunKeys[k]);
         const mvfxPairContact* c = &state->rigidPairs[state->rigidRunStart[r]];
-        StampBody(state, c->a, r);
-        StampBody(state, c->b, r);
+        mvfxPairTurn* a = &state->rigidPairTurns[c->a];
+        mvfxPairTurn* b = &state->rigidPairTurns[c->b];
         int32_t colour = 0;
-        while (state->rigidStamps[colour] == r + 1)
-        {
-            ++colour;
-        }
+        DecideRun(a, b, &colour);
         state->rigidRunColours[r] = colour;
-        colours = colour + 1 > colours ? colour + 1 : colours;
+        places[colour + 1] += 1;
+        a->left += colour == MVFX_PAIR_COLOURS ? 1 : 0;
+        b->left += colour == MVFX_PAIR_COLOURS ? 1 : 0;
     }
-    state->rigidColourCount = colours;
-    // The passes' order: by colour, then pool order (a counting sort in
-    // the stamps, each colour's first place).
-    for (int32_t k = 0; k <= colours; ++k)
+    for (int32_t k = 0; k <= MVFX_PAIR_COLOURS; ++k)
     {
-        state->rigidStamps[k] = 0;
+        places[k + 1] += places[k];
     }
+    state->rigidColouredCount = places[MVFX_PAIR_COLOURS];
     for (int32_t r = 0; r < runs; ++r)
     {
-        state->rigidStamps[state->rigidRunColours[r] + 1] += 1;
-    }
-    for (int32_t k = 0; k < colours; ++k)
-    {
-        state->rigidStamps[k + 1] += state->rigidStamps[k];
-    }
-    for (int32_t r = 0; r < runs; ++r)
-    {
-        state->rigidRunOrder[state->rigidStamps[state->rigidRunColours[r]]++] = r;
+        state->rigidRunOrder[places[state->rigidRunColours[r]]++] = r;
     }
 }

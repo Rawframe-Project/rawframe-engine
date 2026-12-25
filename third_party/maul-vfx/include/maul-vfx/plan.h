@@ -485,6 +485,23 @@ extern "C"
         float drag;
     } mvfxPlannedPour;
 
+    // A cover as resolved for a planned instance (mvfxInstance_GetCoverPlan)
+    // after the context's last step: its cells a side and slices, the frame
+    // of its light, and the place its map is told from.
+    typedef struct mvfxCoverPlan
+    {
+        int32_t size;
+        int32_t slices;
+        // Whether the light has a direction; without one every cover is 0
+        // and the axes are zeros.
+        bool lit;
+        // The directions of the map's two edges and the one away from the
+        // light, unit vectors in the world.
+        double axes[3][3];
+        // The instance's place in the world.
+        double origin[3];
+    } mvfxCoverPlan;
+
     // A gas's step as resolved for a plan (mvfxInstance_GetGasPlan),
     // in its box's frame (mvfxInstance_GetGasInfo places the box): what
     // the CPU path's gas step takes from the instance, resolved once at
@@ -754,6 +771,8 @@ extern "C"
         // values, row by row: row k the gradient of velocity component k),
         // which its gas reads and gives back (mvfxLiquidDef.solver).
         int16_t affine;
+        // Its depth in each of the effect's covers (mvfxCoverCoupling).
+        int16_t cover[MVFX_MAX_COVERS];
         int32_t count;
     } mvfxAttributeArrays;
 
@@ -1007,6 +1026,9 @@ extern "C"
         const uint16_t* hullFaceStart;
         const uint8_t* hullLoop;
         const float* hullPlanes;
+        // The covers its particles are in, and how much of the light they
+        // hide (mvfxEmitterDef's cover; none for 0).
+        mvfxCoverCoupling cover;
     } mvfxEmitterView;
 
 // The most levels of a gas's multigrid: from MVFX_MAX_GAS_SIZE cells along
@@ -1140,6 +1162,24 @@ extern "C"
                                                                    mvfxInstanceId instance,
                                                                    int32_t emitter,
                                                                    mvfxEmitterPlan* planOut);
+
+    /// Returns a cover of a planned instance as the context's last step
+    /// left it to be worked out: the last step's of a frame of several, and
+    /// a step of no length's too, whose light may have turned.
+    ///
+    /// @param context   The context.
+    /// @param instance  The planned instance.
+    /// @param cover     The cover's index in the effect.
+    /// @param planOut   Receives the plan; zeroed on failure.
+    /// @return `mvfx_success`; `mvfx_errorInvalid` for a NULL argument or a
+    ///         cover out of range; `mvfx_errorStale` for an instance that is
+    ///         gone; `mvfx_errorUnsupported` for one that is not planned.
+    /// @par Thread safety
+    /// Safe from any thread; the context is used by one thread at a time.
+    MVFX_NODISCARD MVFX_API mvfxResult mvfxInstance_GetCoverPlan(const mvfxContext* context,
+                                                                 mvfxInstanceId instance,
+                                                                 int32_t cover,
+                                                                 mvfxCoverPlan* planOut);
 
     /// Returns a gas of an effect as compiled.
     ///

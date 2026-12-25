@@ -131,6 +131,21 @@ typedef struct mvfxPlexusRoom
     int32_t linkCount;
 } mvfxPlexusRoom;
 
+// A body in its pairs' colouring: the colours taken, a bit each; the last
+// round one of its runs was decided in and the one its colours ran out in;
+// how many of its runs have no colour; and those runs' moves of it in a
+// pass, summed: its place, velocity, angular velocity, start place,
+// orientation and start orientation.
+#define MVFX_PAIR_MOVES 20
+typedef struct mvfxPairTurn
+{
+    uint32_t taken;
+    int32_t last;
+    int32_t full;
+    int32_t left;
+    double moves[MVFX_PAIR_MOVES];
+} mvfxPairTurn;
+
 typedef struct mvfxEmitterState
 {
     unsigned char* particles;
@@ -256,19 +271,18 @@ typedef struct mvfxEmitterState
     mvfxPairContact* rigidPairs;
     int32_t rigidPairCount;
     // The pool's runs (a pair's contacts) coloured for the passes
-    // (rigid_pair.c): each run's first contact, the runs in the passes'
-    // order, their priorities and colours, each body's runs (where its
-    // list starts, then the lists) and the stamps a least free colour is
-    // found by, all laid out with the pool; how many runs and colours.
+    // (rigid_colour.h): each run's first contact, the runs in the passes'
+    // order, their priorities and colours, all laid out with the pool; each
+    // body's turns; how many runs, how many of them have a colour and how many
+    // bodies there are.
     int32_t* rigidRunStart;
     int32_t* rigidRunOrder;
     uint64_t* rigidRunKeys;
     int32_t* rigidRunColours;
-    int32_t* rigidBodyRunsAt;
-    int32_t* rigidBodyRuns;
-    int32_t* rigidStamps;
+    mvfxPairTurn* rigidPairTurns;
     int32_t rigidRunCount;
-    int32_t rigidColourCount;
+    int32_t rigidColouredCount;
+    int32_t rigidTurnCount;
     // A body's candidates for pairs as the grid finds them (an array of
     // the capacity), and the grid's entries the search has examined.
     int32_t* rigidCandidates;

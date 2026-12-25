@@ -17,13 +17,17 @@
 
 // A particle as its cover sees it: its place along the map's two edges and
 // away from the light, in the world's lengths; its disc's radius, below 0
-// for a particle left out; and the optical depth at its middle.
+// for a particle left out; and the optical depth at its middle, below 0
+// for one of an emitter that hides nothing (MVFX_COVER_READS).
 typedef struct mvfxCoverDisc
 {
     double at[3];
     float radius;
     float depth;
 } mvfxCoverDisc;
+
+// The depth of a particle that reads the cover and is no part of the body.
+#define MVFX_COVER_READS (-1.0f)
 
 // No size of cell held: the body's first step takes the one it needs.
 #define MVFX_COVER_NO_SIZE INT32_MIN
@@ -44,12 +48,15 @@ typedef struct mvfxCoverState
     int32_t sizeStep;
     // The frame: the map's two edges' directions and the one away from the
     // light, unit vectors; its corner in cells along both edges from the
-    // world's origin; the nearest particle's distance along the third, and
-    // the farthest's from it.
+    // world's origin; the distance along the third of the body's nearest
+    // particle, and the farthest's from it.
     double axes[3][3];
     double corner[2];
     double nearest;
     double length;
+    // The mean diameter of the body's discs, each by the units it adds at
+    // its middle.
+    double width;
 } mvfxCoverState;
 
 // Whether a cover def is valid in an effect of so many parameters.
