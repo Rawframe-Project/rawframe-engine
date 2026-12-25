@@ -43,11 +43,9 @@ void clearParts(const std::filesystem::path& directory) {
     for (std::filesystem::directory_iterator each{directory, ended};
          !ended && each != std::filesystem::directory_iterator{};
          each.increment(ended)) {
-        std::error_code untimed;
-        const auto kWritten = each->last_write_time(untimed);
-        if (each->path().extension() == kPart && !untimed &&
-            std::filesystem::file_time_type::clock::now() - kWritten > kAbandoned) {
-            std::filesystem::remove(each->path(), untimed);
+        if (each->path().extension() == kPart && abandoned(each->path())) {
+            std::error_code ignored;
+            std::filesystem::remove(each->path(), ignored);
         }
     }
 }
@@ -55,6 +53,12 @@ void clearParts(const std::filesystem::path& directory) {
 void markUsed(const std::filesystem::path& path) noexcept {
     std::error_code ignored;
     std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), ignored);
+}
+
+bool abandoned(const std::filesystem::path& path) noexcept {
+    std::error_code untimed;
+    const auto kWritten = std::filesystem::last_write_time(path, untimed);
+    return !untimed && std::filesystem::file_time_type::clock::now() - kWritten > kAbandoned;
 }
 
 } // namespace rawframe::cook

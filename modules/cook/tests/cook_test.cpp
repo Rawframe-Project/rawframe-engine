@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -146,6 +147,8 @@ RAWFRAME_TEST(ACookToldEachSourceStopsWhereItIsToldToPublishingNothing) {
 RAWFRAME_TEST(TheCacheIsKeyedOnEveryInputAndVerified) {
     const Project kProject;
     static_cast<void>(kProject.cook());
+    const fs::path kObjects = kProject.output / "objects";
+    writeText(kObjects / "notes", "x");
     // A setting changed: that source again, the other reused.
     writeText(kProject.sources / "sounds" / "tone.ogg.rfmeta",
               sidecar(kToneId, "\"tier\": \"opus\",\n    \"bitrate\": 32000"));
@@ -157,6 +160,48 @@ RAWFRAME_TEST(TheCacheIsKeyedOnEveryInputAndVerified) {
                   fs::copy_options::overwrite_existing);
     const CookReport kEdited = kProject.cook();
     RAWFRAME_EXPECT(kEdited.cooked == 1 && kEdited.reused == 1);
+    // Every object of the output an hour old, the first cook's again asked for:
+    // another cook ends while that one is at work, and deletes none of what it
+    // found there, but all that no one names. Another's file stays.
+    const auto kAge = [&] {
+        for (const auto& each : fs::directory_iterator{kObjects}) {
+            fs::last_write_time(each.path(), fs::file_time_type::clock::now() - std::chrono::hours{2});
+        }
+    };
+    const auto kMany = [&] {
+        return std::ranges::distance(fs::directory_iterator{kObjects});
+    };
+    RAWFRAME_EXPECT(kMany() == 5);
+    kAge();
+    const std::string kSettings = readText(kProject.sources / "sounds" / "tone.ogg.rfmeta");
+    writeText(kProject.sources / "sounds" / "tone.ogg.rfmeta", sidecar(kToneId, "\"tier\": \"opus\""));
+    std::vector<Importer> importers = {audioImporter()};
+    const auto kOuter = cookSources({.sources = kProject.sources,
+                                     .output = kProject.output,
+                                     .cache = kProject.cache,
+                                     .importers = importers,
+                                     .step = [&](const CookStep& step) {
+                                         if (step.index == 1) {
+                                             writeText(kProject.sources / "sounds" / "tone.ogg.rfmeta", kSettings);
+                                             fs::copy_file(fs::path{RAWFRAME_COOK_DATA} / "tone.mp3",
+                                                           kProject.sources / "sounds" / "tone.mp3",
+                                                           fs::copy_options::overwrite_existing);
+                                             static_cast<void>(kProject.cook());
+                                         }
+                                         return true;
+                                     }});
+    const auto kNamed = content::readManifest(readText(kProject.output / "content.manifest"));
+    RAWFRAME_EXPECT(kOuter.has_value() && kNamed.has_value() && std::ranges::all_of(*kNamed, [&](const auto& each) {
+                        return fs::exists(kProject.output / each.locator);
+                    }));
+    // Two changed cooks later, what no cook has found there for an hour is gone.
+    static_cast<void>(kProject.cook());
+    kAge();
+    fs::copy_file(fs::path{RAWFRAME_COOK_DATA} / "tone.ogg",
+                  kProject.sources / "sounds" / "tone.mp3",
+                  fs::copy_options::overwrite_existing);
+    static_cast<void>(kProject.cook());
+    RAWFRAME_EXPECT(kMany() == 4 && fs::exists(kObjects / "notes"));
     // Every cached object corrupted: none is trusted, all are cooked anew.
     for (const auto& object : fs::directory_iterator{kProject.cache / "objects"}) {
         writeText(object.path(), "corrupt");
