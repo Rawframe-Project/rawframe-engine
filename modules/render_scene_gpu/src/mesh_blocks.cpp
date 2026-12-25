@@ -157,13 +157,10 @@ void MeshBlocks::expect(std::span<const std::array<std::uint64_t, kKept>> meshes
             left -= std::min(left, kUnits);
         }
         for (const std::uint64_t kUnits : its.alone) {
-            if (kUnits > may) {
-                continue;
+            // One past what a buffer may be keeps no other from its own.
+            if (kUnits <= may && make(kThis, kUnits, true).has_value()) {
+                may -= kUnits;
             }
-            if (!make(kThis, kUnits, true).has_value()) {
-                return;
-            }
-            may -= kUnits;
         }
     }
 }
