@@ -12,6 +12,7 @@
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/pipeline.h>
+#include <maul-rhi/pipeline_trace.h>
 #include <maul-rhi/resources.h>
 #include <maul-rhi/shader.h>
 #include <memory>
@@ -328,7 +329,7 @@ struct UiRenderer::State {
         mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
         shaderDef.bytes = kUiContainer.data();
         shaderDef.byteCount = kUiContainer.size();
-        if (const mrhiResult kMade = mrhiCreateShader(native, &shaderDef, &shader); kMade != mrhi_success) {
+        if (const mrhiResult kMade = mrhiTracedShader(native, &shaderDef, &shader); kMade != mrhi_success) {
             return failed("the UI's shader could not be made", kMade);
         }
         constexpr std::array<std::array<std::string_view, 3>, 6> kEntries = {{

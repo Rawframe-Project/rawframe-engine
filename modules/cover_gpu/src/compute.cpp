@@ -4,6 +4,7 @@
 #include "rawframe/render/pipelines.h"
 #include "rawframe/render/timing.h"
 
+#include <maul-rhi/pipeline_trace.h>
 #include <string>
 
 namespace rawframe::cover_gpu {
@@ -88,7 +89,7 @@ result::Status Pipelines::ask() {
         mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
         shaderDef.bytes = container_.data();
         shaderDef.byteCount = container_.size();
-        if (const mrhiResult kMade = mrhiCreateShader(kNative, &shaderDef, &shader_); kMade != mrhi_success) {
+        if (const mrhiResult kMade = mrhiTracedShader(kNative, &shaderDef, &shader_); kMade != mrhi_success) {
             return failed("the plants' shader could not be made", kMade);
         }
     }

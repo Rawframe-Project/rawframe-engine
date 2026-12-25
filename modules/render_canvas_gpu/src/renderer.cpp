@@ -13,6 +13,7 @@
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/pipeline.h>
+#include <maul-rhi/pipeline_trace.h>
 #include <maul-rhi/resources.h>
 #include <maul-rhi/shader.h>
 #include <string>
@@ -221,7 +222,7 @@ struct CanvasRenderer::State {
         mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
         shaderDef.bytes = kSpriteContainer.data();
         shaderDef.byteCount = kSpriteContainer.size();
-        if (const mrhiResult kMade = mrhiCreateShader(native, &shaderDef, &shader); kMade != mrhi_success) {
+        if (const mrhiResult kMade = mrhiTracedShader(native, &shaderDef, &shader); kMade != mrhi_success) {
             return failed("the sprite shader could not be made", kMade);
         }
         constexpr std::array<mrhiVertexBufferLayout, 1> kBuffers = {

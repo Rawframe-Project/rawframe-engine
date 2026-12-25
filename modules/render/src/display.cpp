@@ -9,6 +9,7 @@
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/pipeline.h>
+#include <maul-rhi/pipeline_trace.h>
 #include <maul-rhi/resources.h>
 #include <maul-rhi/shader.h>
 #include <optional>
@@ -130,7 +131,7 @@ result::Result<std::unique_ptr<Display>> Display::create(Device& device) {
     mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
     shaderDef.bytes = kDisplayContainer.data();
     shaderDef.byteCount = kDisplayContainer.size();
-    if (const mrhiResult kMade = mrhiCreateShader(state->native, &shaderDef, &state->shader); kMade != mrhi_success) {
+    if (const mrhiResult kMade = mrhiTracedShader(state->native, &shaderDef, &state->shader); kMade != mrhi_success) {
         return failed("the display shader could not be made", kMade);
     }
     mrhiSamplerDef samplerDef = mrhiDefaultSamplerDef();

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <maul-rhi/pipeline.h>
+#include <maul-rhi/pipeline_trace.h>
 #include <string>
 #include <string_view>
 
@@ -33,6 +34,7 @@ std::int32_t createPipeline(Device& device,
         return kMade;
     }
     device.compiles(requestKey(request.index1, request.generation));
+    mrhiTraceGraphics(&asked);
     if (kBuilds == nullptr) {
         return mrhi_success;
     }
@@ -64,6 +66,7 @@ std::int32_t createPipeline(Device& device,
         return kMade;
     }
     device.compiles(requestKey(request.index1, request.generation));
+    mrhiTraceCompute(&asked);
     if (kBuilds == nullptr) {
         return mrhi_success;
     }

@@ -13,6 +13,7 @@
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/pipeline.h>
+#include <maul-rhi/pipeline_trace.h>
 #include <maul-rhi/resources.h>
 #include <maul-rhi/shader.h>
 #include <memory>
@@ -242,7 +243,7 @@ struct Programs {
         const std::span<const std::uint8_t> kContainer{kParticleContainer};
         def.bytes = kContainer.data();
         def.byteCount = kContainer.size();
-        if (const mrhiResult kMade = mrhiCreateShader(native, &def, &shader); kMade != mrhi_success) {
+        if (const mrhiResult kMade = mrhiTracedShader(native, &def, &shader); kMade != mrhi_success) {
             return failed("the particles' shader could not be made", kMade);
         }
         mrhiSamplerDef samplerDef = mrhiDefaultSamplerDef();
@@ -279,7 +280,7 @@ struct Programs {
         const std::span<const std::uint8_t> kContainer{kBillowsContainer};
         shaderDef.bytes = kContainer.data();
         shaderDef.byteCount = kContainer.size();
-        if (const mrhiResult kMade = mrhiCreateShader(native, &shaderDef, &billowsShader); kMade != mrhi_success) {
+        if (const mrhiResult kMade = mrhiTracedShader(native, &shaderDef, &billowsShader); kMade != mrhi_success) {
             return failed("the billows' shader could not be made", kMade);
         }
         mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();

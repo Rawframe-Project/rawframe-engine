@@ -32,6 +32,7 @@
 #include "rawframe/render_scene_gpu/renderer.h"
 
 #include <array>
+#include <maul-rhi/pipeline_trace.h>
 #include <string>
 #include <tuple>
 
@@ -153,7 +154,7 @@ result::Status Pipelines::makeShader(std::span<const std::uint8_t> container, mr
     mrhiShaderDef def = mrhiDefaultShaderDef();
     def.bytes = container.data();
     def.byteCount = container.size();
-    if (const mrhiResult kMade = mrhiCreateShader(native, &def, &shader); kMade != mrhi_success) {
+    if (const mrhiResult kMade = mrhiTracedShader(native, &def, &shader); kMade != mrhi_success) {
         return failed("a scene shader could not be made", kMade);
     }
     return {};

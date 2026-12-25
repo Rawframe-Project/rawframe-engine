@@ -550,6 +550,9 @@ struct Device::State {
 
     /// Asks for a device on the adapter chosen, whose answer comes later.
     result::Status openChosen() {
+        if (static int left = std::getenv("RF_REFUSE") != nullptr ? 1 : 0; left-- > 0) {
+            return refuse(result::ErrorClass::Unavailable, RenderError::Device, "a trial's refusal");
+        }
         mrhiAdapterInfo info{};
         if (const mrhiResult kRead = mrhiAdapter_GetInfo(instance, chosen, &info); kRead != mrhi_success) {
             return failed("the adapter could not be read", kRead);
