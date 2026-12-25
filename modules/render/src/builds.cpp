@@ -30,6 +30,12 @@ void Builds::pump() noexcept {
     beginLocked();
 }
 
+void Builds::allow(std::size_t atOnce) noexcept {
+    const std::lock_guard kLock{mutex_};
+    atOnce_ = atOnce;
+    beginLocked();
+}
+
 void Builds::beginLocked() noexcept {
     while (running_.size() < atOnce_) {
         const auto kNext = std::ranges::find_if(waiting_, [this](const Build& each) {

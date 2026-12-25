@@ -16,8 +16,10 @@ inline constexpr std::size_t kMaximumCpuWorkers = 64;
 inline constexpr std::size_t kReservedSchedulingThreads = 1; // the thread driving the Host schedule
 
 // Blocking-I/O workers: bounded by the device, not derived from the CPU count.
+// A Host that draws has as many as the processor runs threads: until its first
+// picture all but two compile pipelines, and then they sleep.
 inline constexpr std::size_t kMinimumBlockingIoWorkers = 1;
-inline constexpr std::size_t kMaximumBlockingIoWorkers = 8;
+inline constexpr std::size_t kMaximumBlockingIoWorkers = 32;
 // Two for the files, and in a client two for the pipelines, whose compiles block
 // for up to a second.
 inline constexpr std::size_t kDefaultBlockingIoWorkers = 4;

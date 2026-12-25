@@ -336,6 +336,8 @@ struct Device::State {
     std::set<std::uint64_t> sharing;
     std::vector<std::uint64_t> handing;
     std::unique_ptr<Builds> builds;
+    /// Whether as many compile at once as may (`compileWide`).
+    bool wide = false;
 
     ~State() {
         // A device is not destroyed while a pipeline of it is compiled.
@@ -706,6 +708,20 @@ std::span<const RefusedAdapter> Device::refusedAdapters() const noexcept {
 
 mrhiDevice* Device::native() const noexcept {
     return state_->phase == Phase::Ready ? state_->device : nullptr;
+}
+
+void Device::compileWide(bool wide) noexcept {
+    if (state_->builds == nullptr || state_->wide == wide) {
+        return;
+    }
+    state_->wide = wide;
+    const std::size_t kWorkers = state_->settings.builders->workerCount();
+    const std::size_t kNarrow = std::min(kWorkers / 2, kMostBuildsAtOnce);
+    state_->builds->allow(wide ? std::max(kNarrow, kWorkers - std::min(kWorkers, kWorkersNotCompiling)) : kNarrow);
+}
+
+bool Device::compilesWide() const noexcept {
+    return state_->wide;
 }
 
 Builds* Device::builds() const noexcept {

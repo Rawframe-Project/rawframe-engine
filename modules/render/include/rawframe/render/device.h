@@ -132,10 +132,12 @@ struct DeviceSettings {
     execution::OwnerId builder;
 };
 
-/// The most pipelines compiled at a time. Most of the wait is one shader that
-/// takes longer than all the others together: beside it a second worker does
-/// the rest, and with four or eight nothing was ready sooner.
+/// The most pipelines compiled at a time while a game plays, which has a use
+/// for the processor too.
 inline constexpr std::size_t kMostBuildsAtOnce = 2;
+/// The workers that go on reading files while all others compile
+/// (`Device::compileWide`).
+inline constexpr std::size_t kWorkersNotCompiling = 2;
 
 /// The largest pipeline cache a device is handed: a driver's cache of a
 /// game's few hundred pipelines takes some megabytes.
@@ -300,6 +302,11 @@ public:
     /// What compiles its pipelines beside the frames, once ready; none where
     /// each is compiled as it is asked for. For `createPipeline` only.
     [[nodiscard]] Builds* builds() const noexcept;
+    /// Whether as many pipelines are compiled at once as there are workers but
+    /// `kWorkersNotCompiling`: while nothing is drawn yet, and nothing else
+    /// wants the processor as much. `kMostBuildsAtOnce` otherwise.
+    void compileWide(bool wide) noexcept;
+    [[nodiscard]] bool compilesWide() const noexcept;
     /// Its Vulkan objects, once ready on a Vulkan adapter; none otherwise.
     [[nodiscard]] std::optional<VulkanObjects> vulkan() const noexcept;
 
