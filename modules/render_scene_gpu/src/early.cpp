@@ -8,6 +8,7 @@
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene/frames.h"
 
+#include <cstdlib>
 #include <mutex>
 #include <span>
 #include <string>
@@ -54,7 +55,8 @@ public:
 
     void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
         render::Device* const kDevice = frames_ != nullptr && !done_ ? frames_->device() : nullptr;
-        if (kDevice == nullptr) {
+        static const bool kLate = std::getenv("RF_LATE") != nullptr; // the trial's alone
+        if (kDevice == nullptr || kLate) {
             return;
         }
         if (made_.renderer == nullptr) {

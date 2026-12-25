@@ -1,6 +1,7 @@
 #include "frames.h"
 
 #include "rawframe/base/platform.h"
+#include "rawframe/base/rf_start.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/render/capture.h"
@@ -226,6 +227,20 @@ public:
             loading_.judge(frame.now);
         }
         judges_ = !frame.loading;
+        if (static std::FILE* const kFile =
+                std::getenv("RF_LEFT") != nullptr ? std::fopen(std::getenv("RF_LEFT"), "w") : nullptr;
+            kFile != nullptr) {
+            Device* const kNow = devices_ != nullptr ? devices_->ready() : nullptr;
+            std::fprintf(
+                kFile,
+                "%.1f %u %u %llu %d\n",
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - base::rfBegan).count(),
+                loading_.left(),
+                kNow != nullptr ? kNow->pipelinesOpen() : 0U,
+                kNow != nullptr ? static_cast<unsigned long long>(kNow->pipelinesCome()) : 0ULL,
+                loading_.over() ? 1 : 0);
+            std::fflush(kFile);
+        }
         now_ = frame.now;
         if (devices_ == nullptr || failed_ || joined_.recorders().empty()) {
             return;

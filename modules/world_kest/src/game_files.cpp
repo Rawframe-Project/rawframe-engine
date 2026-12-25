@@ -4,6 +4,7 @@
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/base/rf_start.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/content/reads_ahead.h"
@@ -363,6 +364,7 @@ std::unexpected<result::Error> modRefused(std::string_view why, std::string_view
 } // namespace
 
 result::Status GameFiles::readMods(game_content::GameContent* content) {
+    const base::RfStart kTimed9216{"files: mods"};
     const game_content::ComposedBuild* game = content != nullptr ? content->composedGame() : nullptr;
     if (game == nullptr) {
         return checkMods(description_, "", {}, heldComponents_).transform([](const std::vector<SetAsideClaim>&) {});
@@ -461,6 +463,7 @@ GameFiles::compileMod(const GameModProgram& program, const kest::CompileSettings
 result::Status GameFiles::readMeshes(game_content::GameContent* content,
                                      const std::vector<base::Bits128>& resources,
                                      const execution::Helpers& helpers) {
+    const base::RfStart kTimed96169{"files: meshes"};
     if (description_.meshes.empty()) {
         return {};
     }
@@ -516,6 +519,7 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content,
 }
 
 result::Status GameFiles::readTilemaps(game_content::GameContent* content) {
+    const base::RfStart kTimed85742{"files: tilemaps"};
     if (tilemaps_.empty()) {
         return {};
     }
@@ -544,6 +548,7 @@ result::Status GameFiles::readTilemaps(game_content::GameContent* content) {
 
 result::Status GameFiles::readAnimations(
     const std::function<result::Result<std::string>(base::Bits128, animation::DocumentKind)>& read) {
+    const base::RfStart kTimed85738{"files: animations"};
     std::vector<std::pair<base::Bits128, std::string>> found;
     // Reads `id` as a document of `kind` unless it has been, and says
     // whether it was new.
@@ -976,6 +981,7 @@ result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
 result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& content,
                                                  content::ResourceId description,
                                                  const execution::Helpers& helpers) {
+    const base::RfStart kTimed58400{"files: from content"};
     const content::ResourceTypeId kGameType{kCookedGameType};
     const content::ResourceTypeId kSourcesType{kest_library::kGameSourcesType};
     const content::ResourceTypeId kSceneType{scene::kSceneType};
@@ -1354,6 +1360,7 @@ result::Result<std::string_view> GameFiles::animationDocument(base::Bits128 id) 
 
 result::Result<std::shared_ptr<const kest::Program>>
 GameFiles::compileAlone(std::string_view name, const kest::CompileSettings& settings, std::string* report) const {
+    const base::RfStart kTimed83880{"kest: compile " + std::string{name}};
     const auto kProgram = std::ranges::find(programs_, name, &Program::name);
     if (kProgram == programs_.end()) {
         return unreadable("the description names no such program", name);

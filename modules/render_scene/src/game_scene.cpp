@@ -1,3 +1,4 @@
+#include "rawframe/base/rf_start.h"
 #include "rawframe/light_volume/packed.h"
 #include "rawframe/render_scene/errors.h"
 #include "rawframe/render_scene/scene.h"
@@ -73,6 +74,7 @@ result::Status whole(const cover::Cover& cover, const world_kest::GameFiles& fil
 
 result::Result<GameScene>
 loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, const execution::Helpers& helpers) {
+    const base::RfStart kTimed61038{"scene: load"};
     const world_kest::GameDescription& kDescription = game.description();
     GameScene loaded;
     const auto kOne = [](std::optional<schema::ComponentTypeId>& slot,
