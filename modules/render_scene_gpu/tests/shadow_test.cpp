@@ -2,7 +2,8 @@
 // draws a shadow's edge through more shades than the hardware's blend of
 // four, the shadow as dark within and the floor as lit without; and the
 // top class draws it as sharp as the soft class near its caster
-// and wider away from it. And the far land's shadow, past the cascades.
+// and wider away from it. The lamps' shadows through their atlas, hard, and
+// soft for a lamp with a size. And the far land's shadow, past the cascades.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -17,6 +18,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <numbers>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -71,6 +74,87 @@ SceneFrame wall(render_scene::ShadowFilter filter) {
         made.shadows.cascades[at].casterCount = 2;
     }
     return made;
+}
+
+/// A dark room's frame: a white floor two meters below the eye, a
+/// half-meter box standing on it eight ahead, and a light to its right
+/// casting its shadow left: a spot three meters up shining down, or a lamp
+/// at the eye's height; one cluster holding it, and its squares of a small
+/// atlas taking both models, as the queue stage would place them; exposed
+/// for a dim room.
+SceneFrame lamplit(bool spot) {
+    SceneFrame frame = looking();
+    frame.lights.sun = {0, 0, 0};
+    frame.lights.ground = {0, 0, 0};
+    frame.lights.sky = {0, 0, 0};
+    frame.exposure = 0;
+    frame.shadows.count = 0;
+    SceneDraw floor = box(8, 1, {1, 1, 1, 1});
+    floor.model[0] = 10;
+    floor.model[5] = 0.1F;
+    floor.model[10] = 10;
+    floor.model[13] = -2;
+    SceneDraw cube = box(8, 0.5F, {1, 1, 1, 1});
+    cube.model[13] = -1.4F;
+    frame.draws = {floor, cube};
+    render_scene::SceneLight light{.position = {2, spot ? 1.0F : 0.0F, -8}, .range = 10};
+    const float kCandela = spot ? 300 / std::numbers::pi_v<float> : 1200 / (4 * std::numbers::pi_v<float>);
+    light.intensity = {kCandela, kCandela, kCandela};
+    if (spot) {
+        light.spot = true;
+        light.direction = {0, -1, 0};
+        light.cosInner = std::cos(0.9F);
+        light.cosOuter = std::cos(1.1F);
+    }
+    light.shadowSlots = spot ? 1 : 6;
+    frame.lights3d = {light};
+    frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, 1, 0, 0}, .indices = {0}};
+    frame.lightShadows.side = 512;
+    frame.lightShadows.casters = {floor, cube};
+    for (std::uint32_t face = 0; face < light.shadowSlots; ++face) {
+        render_scene::ShadowSlot slot = render_scene::shadowSlotOf(light, face);
+        slot.x = (face % 4) * 128;
+        slot.y = (face / 4) * 128;
+        slot.side = 128;
+        slot.casterCount = 2;
+        frame.lightShadows.slots.push_back(slot);
+    }
+    return frame;
+}
+
+/// How much of `lamp`, a ball, `lamplit`'s box leaves to see from `place`.
+float seenOf(const render_scene::SceneLight& lamp, const std::array<float, 3>& place) {
+    const std::array<float, 3> kWay = {
+        lamp.position[0] - place[0], lamp.position[1] - place[1], lamp.position[2] - place[2]};
+    const float kAway = std::hypot(kWay[0], kWay[1], kWay[2]);
+    // Across the way, level, and over both.
+    const float kLevel = std::hypot(kWay[0], kWay[2]);
+    const std::array<float, 3> kAcross = {kWay[2] / kLevel, 0, -kWay[0] / kLevel};
+    const std::array<float, 3> kOver = {
+        -kWay[1] * kWay[0] / (kLevel * kAway), kLevel / kAway, -kWay[1] * kWay[2] / (kLevel * kAway)};
+    constexpr int kSteps = 64;
+    int all = 0;
+    int seen = 0;
+    for (int at = 0; at < kSteps * kSteps; ++at) {
+        const float kX = ((static_cast<float>(at % kSteps) + 0.5F) * 2 / kSteps) - 1;
+        const float kY = ((static_cast<float>(at / kSteps) + 0.5F) * 2 / kSteps) - 1;
+        if ((kX * kX) + (kY * kY) > 1) {
+            continue;
+        }
+        float enters = 0;
+        float leaves = 1;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const float kGoes = kWay[axis] + (lamp.radius * ((kX * kAcross[axis]) + (kY * kOver[axis])));
+            const float kMiddle = std::array<float, 3>{0, -1.4F, -8}[axis];
+            const float kOne = (kMiddle - 0.5F - place[axis]) / kGoes;
+            const float kTwo = (kMiddle + 0.5F - place[axis]) / kGoes;
+            enters = std::max(enters, std::min(kOne, kTwo));
+            leaves = std::min(leaves, std::max(kOne, kTwo));
+        }
+        ++all;
+        seen += enters < leaves ? 0 : 1;
+    }
+    return static_cast<float>(seen) / static_cast<float>(all);
 }
 
 } // namespace
@@ -171,6 +255,155 @@ RAWFRAME_TEST(TheTopFilterHardensShadowsAtContact) {
     // wider and lighter, the penumbra wider than the rod.
     RAWFRAME_EXPECT(std::abs(darkest[1][0] - darkest[0][0]) < 10 && shaded[1][0] <= shaded[0][0] + 1);
     RAWFRAME_EXPECT(shaded[1][1] > shaded[0][1] + 1 && darkest[1][1] > darkest[0][1] + 30);
+}
+
+RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    for (const bool kSpot : {true, false}) {
+        // The floor a meter left of the box, in its shadow, and two and a
+        // half right, lit; then the same light without shadows.
+        SceneFrame frame = lamplit(kSpot);
+        RAWFRAME_EXPECT(frame.lights3d.size() == 1 && frame.lightShadows.slots.size() == (kSpot ? 1U : 6U));
+        const auto kShadowed = drawn(**framer, **made, frame, kMeshes);
+        frame.lights3d[0].shadowSlots = 0;
+        const auto kUnshadowed = drawn(**framer, **made, frame, kMeshes);
+        RAWFRAME_EXPECT(kShadowed.has_value() && kUnshadowed.has_value());
+        if (!kShadowed.has_value() || !kUnshadowed.has_value()) {
+            return;
+        }
+        const int kInShadow = at(*kShadowed, 27, 39)[0];
+        const int kWithout = at(*kUnshadowed, 27, 39)[0];
+        const int kLit = at(*kShadowed, 42, 39)[0];
+        std::printf("%s: in its shadow %d, without shadows %d; lit %d and %d\n",
+                    kSpot ? "spot" : "lamp",
+                    kInShadow,
+                    kWithout,
+                    kLit,
+                    at(*kUnshadowed, 42, 39)[0]);
+        RAWFRAME_EXPECT(kWithout > 60 && kInShadow < kWithout / 3 && kLit > 60 &&
+                        std::abs(kLit - at(*kUnshadowed, 42, 39)[0]) < 4);
+
+        // The same lamp as a ball: each place on the floor gets as much of its
+        // light as the box leaves of it to see from there.
+        frame = lamplit(kSpot);
+        frame.temporal.enabled = true;
+        frame.lights3d[0].radius = 0.4F;
+        for (SceneDraw& each : frame.draws) {
+            each.previous = each.model;
+        }
+        // The shade is smoothed over some pixels: fine ones, against its edge.
+        constexpr std::uint32_t kLines = 512;
+        const std::uint64_t kUntil = (*made)->statistics().framesSoftlyLit + 60;
+        std::optional<std::vector<std::byte>> soft;
+        for (int each = 0; each < 1000 && (*made)->statistics().framesSoftlyLit < kUntil; ++each) {
+            soft = drawn(**framer, **made, frame, kMeshes, {}, kLines);
+        }
+        // The box gone, and the shadows with it.
+        SceneFrame gone = frame;
+        gone.draws.pop_back();
+        for (render_scene::ShadowSlot& slot : gone.lightShadows.slots) {
+            slot.casterCount = 1;
+        }
+        const auto kGone = drawn(**framer, **made, gone, kMeshes, {}, kLines);
+        frame.lights3d[0].shadowSlots = 0;
+        const auto kOpen = drawn(**framer, **made, frame, kMeshes, {}, kLines);
+        RAWFRAME_EXPECT(soft.has_value() && kGone.has_value() && kOpen.has_value());
+        if (!soft.has_value() || !kGone.has_value() || !kOpen.has_value()) {
+            return;
+        }
+        const auto kLightAt = [](const std::vector<std::byte>& pixels, std::uint32_t x, std::uint32_t y) {
+            const float kCode = static_cast<float>(std::to_integer<int>(pixels[((y * kLines) + x) * 4])) / 255;
+            return std::pow((kCode + 0.055F) / 1.055F, 2.4F);
+        };
+        float off = 0;
+        float farthest = 0;
+        int places = 0;
+        int half = 0;
+        // Along the floor through the box's middle, but for the box itself.
+        constexpr std::uint32_t kRow = 316;
+        for (std::uint32_t x = 120; x < 400; x += 4) {
+            const float kDown = 1.9F / (((kRow + 0.5F) / (kLines / 2)) - 1);
+            const std::array<float, 3> kPlace = {
+                (((static_cast<float>(x) + 0.5F) / (kLines / 2)) - 1) * kDown, -1.9F, -kDown};
+            if (std::abs(kPlace[0]) < 0.6F) {
+                continue;
+            }
+            const float kWanted = seenOf(frame.lights3d[0], kPlace);
+            const float kGot = kLightAt(*soft, x, kRow) / kLightAt(*kOpen, x, kRow);
+            off += std::abs(kGot - kWanted);
+            farthest = std::max(farthest, std::abs(kGot - kWanted));
+            half += kWanted > 0.2F && kWanted < 0.8F ? 1 : 0;
+            ++places;
+        }
+        off /= static_cast<float>(places);
+        std::printf("%s with a size: %.3f off the light it should have, %.3f at the most; half lit %d places\n",
+                    kSpot ? "spot" : "lamp",
+                    static_cast<double>(off),
+                    static_cast<double>(farthest),
+                    half);
+        RAWFRAME_EXPECT(half > 2 && off < 0.02F && farthest < 0.15F);
+        // Where it was dark, all is light in the first picture without the box.
+        const float kAfter = kLightAt(*kGone, 224, kRow) / kLightAt(*kOpen, 224, kRow);
+        std::printf("%s: %.2f of the light in the first picture without the box\n",
+                    kSpot ? "spot" : "lamp",
+                    static_cast<double>(kAfter));
+        RAWFRAME_EXPECT(kLightAt(*soft, 224, kRow) < 0.05F * kLightAt(*kOpen, 224, kRow) && kAfter > 0.9F);
+    }
+}
+
+RAWFRAME_TEST(AMaskedCasterCastsOnlyWhatIsLeftOfIt) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // The spot's room with its box masked by a texture opaque or clear:
+    // opaque, the floor left of the box is in its shadow; clear, the box is
+    // cut away from the light, and the floor is lit.
+    const auto kFloor = [&](std::byte alpha) {
+        texture::Texture one{.format = texture::Format::Rgba8Srgb};
+        one.levels.push_back(
+            {.width = 1, .height = 1, .bytes = {std::byte{255}, std::byte{255}, std::byte{255}, alpha}});
+        const auto kOne = std::make_shared<const texture::Texture>(std::move(one));
+        const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+            return id == 0x77 ? kOne : nullptr;
+        };
+        SceneFrame frame = lamplit(true);
+        frame.draws[1].material = 1;
+        frame.lightShadows.casters[1].material = 1;
+        render_scene::MaterialBlob masked = render_scene::noMaterial();
+        masked[14] = 0.5F;
+        masked[15] = 4;
+        frame.materials = {render_scene::noMaterial(), masked};
+        frame.textures = {{}, {.base = {.id = 0x77}}};
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        return kPixels.has_value() ? at(*kPixels, 27, 39)[0] : -1;
+    };
+    const int kShadowed = kFloor(std::byte{255});
+    const int kLit = kFloor(std::byte{0});
+    std::printf("left of the box: opaque %d, clear %d\n", kShadowed, kLit);
+    RAWFRAME_EXPECT(kLit > 60 && kShadowed < kLit / 3);
 }
 
 RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {

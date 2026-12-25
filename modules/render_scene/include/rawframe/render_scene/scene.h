@@ -414,6 +414,11 @@ struct SceneLight {
     float range = 0;
     std::array<float, 3> intensity{};
     bool spot = false;
+    /// How large what burns is, a ball's, in meters; nought for a point.
+    float radius = 0;
+    /// How much of its mirror image is its own, and not a model's that shows
+    /// what burns.
+    float shine = 1;
     std::array<float, 3> direction{0, 0, -1};
     /// Nought and minus one for a point: every way is inside.
     float cosInner = -1;

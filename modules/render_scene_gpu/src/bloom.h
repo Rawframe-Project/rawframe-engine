@@ -50,10 +50,8 @@ public:
     result::Status write(mrhiPassId upload);
 
     [[nodiscard]] bool enabled() const noexcept;
-    /// The finest level that carries the glow, holding every level's light,
-    /// and how many carry it.
+    /// The finest level that carries the glow, holding every level's light.
     [[nodiscard]] mrhiResourceId spread() const noexcept;
-    [[nodiscard]] std::size_t levels() const noexcept;
 
     /// Its passes, reading `scene`.
     result::Status addPasses(mrhiResourceId scene);

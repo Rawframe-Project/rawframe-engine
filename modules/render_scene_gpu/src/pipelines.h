@@ -189,9 +189,10 @@ enum class Effect : std::uint8_t {
     Places,
     MultisampledMirror,
     LocalExposure,
-    Land
+    Land,
+    LampShades
 };
-inline constexpr std::size_t kEffects = 19;
+inline constexpr std::size_t kEffects = 20;
 
 /// The scene's shaders, samplers, and pipelines: what every
 /// frame draws with asked of the device at once, each effect's when a view
@@ -216,6 +217,7 @@ struct Pipelines {
     mrhiShaderId motionShader{};
     mrhiShaderId focusShader{};
     mrhiShaderId contactShader{};
+    mrhiShaderId shadesShader{};
     mrhiShaderId decalShader{};
     mrhiShaderId probeShader{};
     mrhiShaderId placesShader{};
@@ -267,6 +269,12 @@ struct Pipelines {
     Asked focusCombine;
     /// The contact shadows.
     Asked contactShade;
+    /// The lamps' soft shades: found, smoothed over like neighbors, joined with
+    /// those before, and how far each place went kept for the next.
+    Asked shadesFind;
+    Asked shadesEven;
+    Asked shadesJoin;
+    Asked shadesKeep;
     /// A decal's texture drawn into the colors' atlas, its normal texture
     /// into the normals', and the lit, masked, and translucent
     /// models under the frame's decals.
