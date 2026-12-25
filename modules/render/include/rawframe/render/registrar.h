@@ -80,6 +80,10 @@ namespace rawframe::render {
 ///                      or 2 (2); always 1 for a headset, for a picture
 ///                      shared or streamed, and where every frame is read
 ///                      back
+///   render.submitting_beside  `true` to submit a frame on a thread of its
+///                      own while the next is begun (where the processor
+///                      runs three threads or more); never for a headset
+///                      or on a phone
 void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept;
 
 inline constexpr std::uint8_t kScopes = composition::scopeBit(composition::LifetimeScope::Runtime) |

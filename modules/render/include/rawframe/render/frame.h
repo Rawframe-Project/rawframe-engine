@@ -244,9 +244,25 @@ public:
     /// Never waits. `handing` is called once all of it is recorded, right
     /// before it is submitted: whether the frame before still runs then says
     /// whether the device had to wait for this one.
+    ///
+    /// Given `taken`, the frame is submitted beside what the caller does next
+    /// (`Device::beside`), and `taken` is called on that thread once the device
+    /// has it. True then says that it was recorded: what became of it, and what
+    /// its recorders learn at its end, comes with `settle`, before which none of
+    /// them may go. Not for a target with `images`, whose other side waits.
     [[nodiscard]] result::Result<bool> make(std::span<FrameRecorder* const> recorders,
                                             const FrameTarget& target,
-                                            const std::function<void()>& handing = {});
+                                            const std::function<void()>& handing = {},
+                                            std::function<void()> taken = {});
+    /// Whether a frame is submitted beside, and `settle` was not called since.
+    [[nodiscard]] bool settling() const noexcept;
+    /// Waits until the device has the frame submitted beside, if there is one,
+    /// and ends it: the error `make` would have given. `make`, `done` and
+    /// `finish` do so themselves.
+    [[nodiscard]] result::Status settle();
+    /// Whether there is room for another frame by what is known without asking
+    /// the device; where not, `done` says.
+    [[nodiscard]] bool hasRoom() const noexcept;
 
     /// Whether the GPU has room for another frame; with one at a time, whether
     /// the last one is done, its pixels ready if it read them back. Never
@@ -351,15 +367,16 @@ public:
     [[nodiscard]] virtual bool resting(const composition::HostFrame& frame) noexcept = 0;
     /// The size of the frame this Host iteration makes; none when it makes
     /// none (no device, as many frames running as may be, a window showing
-    /// nothing).
-    [[nodiscard]] virtual std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() const noexcept = 0;
+    /// nothing). The first to ask in an iteration waits where the device is
+    /// still given the frame before: what needs neither is best done first.
+    [[nodiscard]] virtual std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() noexcept = 0;
     /// The size of the planned frame's panel, where it shows the UI apart
     /// (`Frame::panel`): the UI is laid out at it. None for none.
-    [[nodiscard]] virtual std::optional<std::pair<std::uint32_t, std::uint32_t>> plannedPanel() const noexcept = 0;
+    [[nodiscard]] virtual std::optional<std::pair<std::uint32_t, std::uint32_t>> plannedPanel() noexcept = 0;
     /// The planned frame's asides (`FrameTarget::asides`): the
     /// windows beside the one shown, each one's UI laid out at its size.
     /// None where none is planned.
-    [[nodiscard]] virtual std::span<const FrameTarget::Aside> plannedAsides() const noexcept = 0;
+    [[nodiscard]] virtual std::span<const FrameTarget::Aside> plannedAsides() noexcept = 0;
     /// Joins every frame from the next ready on, recorded in `order`'s
     /// order: the scene is 0, the canvas 1, and the scene's post processes
     /// over the composed picture 2. Of one order, who joined first.

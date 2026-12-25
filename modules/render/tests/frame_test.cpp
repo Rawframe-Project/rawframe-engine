@@ -20,7 +20,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdio>
+#include <functional>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <memory>
@@ -366,14 +368,21 @@ RAWFRAME_TEST(TwoFramesRunAtATimeAndEachGivesItsOwnPicture) {
     std::vector<std::string> log;
     Filling red{{1, 0, 0, 1}, log, "red"};
     Filling green{{0, 1, 0, 1}, log, "green"};
-    // Again and again, as a device may be done with the first by chance.
+    // Again and again, as a device may be done with the first by chance; in
+    // half the rounds each is submitted beside what comes after it.
+    std::atomic<int> taken = 0;
+    const std::function<void()> kTaken = [&taken] {
+        ++taken;
+    };
     for (int round = 0; round < 20; ++round) {
         for (render::FrameRecorder* each : std::array<render::FrameRecorder*, 2>{&red, &green}) {
             const std::array<render::FrameRecorder*, 1> kOne = {each};
-            RAWFRAME_EXPECT(
-                (*framer)
-                    ->make(kOne, {.width = each == &red ? kSide : 2 * kSide, .height = kSide, .readBack = true})
-                    .value_or(false));
+            RAWFRAME_EXPECT((*framer)
+                                ->make(kOne,
+                                       {.width = each == &red ? kSide : 2 * kSide, .height = kSide, .readBack = true},
+                                       {},
+                                       round % 2 == 0 ? kTaken : std::function<void()>{})
+                                .value_or(false));
         }
         RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
         const auto kFirst = (*framer)->picture();
@@ -384,7 +393,7 @@ RAWFRAME_TEST(TwoFramesRunAtATimeAndEachGivesItsOwnPicture) {
                         first(kSecond->pixels) == (std::array<int, 4>{0, 255, 0, 255}));
         RAWFRAME_EXPECT(!(*framer)->picture().has_value());
     }
-    RAWFRAME_EXPECT((*framer)->statistics().framesDone == 40);
+    RAWFRAME_EXPECT((*framer)->statistics().framesDone == 40 && taken == 20);
 }
 
 RAWFRAME_TEST(AFrameThatWaitedItsTurnIsNotSlow) {
@@ -482,6 +491,14 @@ RAWFRAME_TEST(AFrameSaysWhatItTookOfItsLimitsAndWhichOneRefusedIt) {
     const auto kLate = (*framer)->make(std::span{recorders}.first(1), {.width = kSide, .height = kSide});
     RAWFRAME_EXPECT(!kLate.has_value() && kLate.error().description() == "the frame could not be submitted" &&
                     log.back() == "blue dropped");
+    // Submitted beside, the same is said once it is waited for.
+    log.clear();
+    RAWFRAME_EXPECT(
+        (*framer)->make(std::span{recorders}.first(1), {.width = kSide, .height = kSide}, {}, [] {}).value_or(false) &&
+        (*framer)->settling() && !std::ranges::contains(log, "blue dropped"));
+    const auto kAfter = (*framer)->settle();
+    RAWFRAME_EXPECT(!kAfter.has_value() && kAfter.error().description() == "the frame could not be submitted" &&
+                    log.back() == "blue dropped" && !(*framer)->settling());
     fillings[0]->floods = false;
     RAWFRAME_EXPECT((*framer)->make(std::span{recorders}.first(1), kTarget).value_or(false));
 }

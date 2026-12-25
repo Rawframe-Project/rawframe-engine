@@ -14,6 +14,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace rawframe::render {
 
@@ -84,6 +86,7 @@ struct Framer::State {
     State(const State&) = delete;
     State& operator=(const State&) = delete;
     ~State() {
+        device->settle();
         if (timestamps.has_value()) {
             static_cast<void>(mrhiDestroyQuerySet(native, *timestamps));
         }
@@ -109,6 +112,20 @@ struct Framer::State {
     };
     /// The oldest first, `mostRunning` at a time.
     std::deque<Running> running;
+    /// A frame given to the device, until it is known whether it took it: its
+    /// recorders, what it is once it runs, and what it counts for.
+    struct Handed {
+        std::vector<FrameRecorder*> recorders;
+        Running frame;
+        std::size_t handingOver = 0;
+        std::optional<bool> shown;
+        std::size_t placed = 0;
+        std::size_t notPlaced = 0;
+        mrhiRequestId token{};
+        mrhiResult outcome = mrhi_success;
+    };
+    /// The one submitted beside what follows it (`Framer::settle`).
+    std::optional<Handed> handed;
     std::size_t mostRunning = 1;
     /// The pictures read back and not taken, the oldest first.
     std::deque<FramePicture> pictures;
@@ -216,8 +233,11 @@ struct Framer::State {
         return std::unexpected<result::Error>{std::move(error)};
     }
 
-    result::Result<bool>
-    make(std::span<FrameRecorder* const> recorders, const FrameTarget& target, const std::function<void()>& handing) {
+    result::Result<bool> make(std::span<FrameRecorder* const> recorders,
+                              const FrameTarget& target,
+                              const std::function<void()>& handing,
+                              std::function<void()> taken) {
+        RAWFRAME_TRY(settle());
         if (target.width == 0 || target.height == 0 || target.width > kMaximumSide || target.height > kMaximumSide) {
             return refuse(
                 result::ErrorClass::OutOfRange, RenderError::OverLimit, "a picture's sides are from 1 to 8192");
@@ -589,25 +609,50 @@ struct Framer::State {
         if (handing) {
             handing();
         }
-        mrhiRequestId token{};
-        if (const mrhiResult kSubmitted = mrhiDevice_SubmitFrame(native, &token); kSubmitted != mrhi_success) {
+        handed = Handed{.recorders = {recorders.begin(), recorders.end()},
+                        .frame = std::move(submitted),
+                        .handingOver = kHanding,
+                        .shown = target.surface.has_value() ? std::optional{displaying.has_value()} : std::nullopt,
+                        .placed = placing.size(),
+                        .notPlaced = target.images.size() - placing.size()};
+        if (taken && target.images.empty()) {
+            device->beside([this, told = std::move(taken)] {
+                handed->outcome = mrhiDevice_SubmitFrame(native, &handed->token);
+                told();
+            });
+            return true;
+        }
+        handed->outcome = mrhiDevice_SubmitFrame(native, &handed->token);
+        RAWFRAME_TRY(settle());
+        return true;
+    }
+
+    /// Ends the frame handed over, whether the device took it or not.
+    result::Status settle() {
+        device->settle();
+        if (!handed.has_value()) {
+            return {};
+        }
+        Handed ended = std::move(*handed);
+        handed.reset();
+        if (ended.outcome != mrhi_success) {
             // Some limits leave it open, and none could begin after it.
-            return drop(recorders, failed("the frame could not be submitted", kSubmitted).error());
+            return drop(ended.recorders, failed("the frame could not be submitted", ended.outcome).error());
         }
         statistics.mostUnnamedBytes = std::max(statistics.mostUnnamedBytes, uploads.unnamed(measure()));
-        device->handedOver(kHanding);
-        for (FrameRecorder* recorder : recorders) {
+        device->handedOver(ended.handingOver);
+        for (FrameRecorder* recorder : ended.recorders) {
             recorder->ended(true);
         }
-        submitted.token = requestKey(token.index1, token.generation);
-        running.push_back(std::move(submitted));
+        ended.frame.token = requestKey(ended.token.index1, ended.token.generation);
+        running.push_back(std::move(ended.frame));
         ++statistics.frames;
-        if (target.surface.has_value()) {
-            ++(displaying.has_value() ? statistics.framesShown : statistics.framesNotShown);
+        if (ended.shown.has_value()) {
+            ++(*ended.shown ? statistics.framesShown : statistics.framesNotShown);
         }
-        statistics.imagesPlaced += placing.size();
-        statistics.imagesNotPlaced += target.images.size() - placing.size();
-        return true;
+        statistics.imagesPlaced += ended.placed;
+        statistics.imagesNotPlaced += ended.notPlaced;
+        return {};
     }
 
     std::optional<mrhiPassId> clearing;
@@ -642,16 +687,31 @@ result::Result<std::unique_ptr<Framer>> Framer::create(Device& device, std::size
 
 result::Result<bool> Framer::make(std::span<FrameRecorder* const> recorders,
                                   const FrameTarget& target,
-                                  const std::function<void()>& handing) {
-    return state_->make(recorders, target, handing);
+                                  const std::function<void()>& handing,
+                                  std::function<void()> taken) {
+    return state_->make(recorders, target, handing, std::move(taken));
+}
+
+bool Framer::settling() const noexcept {
+    return state_->handed.has_value();
+}
+
+result::Status Framer::settle() {
+    return state_->settle();
+}
+
+bool Framer::hasRoom() const noexcept {
+    return state_->running.size() + (state_->handed.has_value() ? 1 : 0) < state_->mostRunning;
 }
 
 result::Result<bool> Framer::done() {
+    RAWFRAME_TRY(state_->settle());
     state_->takeDone();
     return state_->running.size() < state_->mostRunning;
 }
 
 result::Status Framer::finish(std::uint64_t nanoseconds) {
+    RAWFRAME_TRY(state_->settle());
     if (state_->running.empty()) {
         return {};
     }

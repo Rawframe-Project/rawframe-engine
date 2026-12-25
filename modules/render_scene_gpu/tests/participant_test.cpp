@@ -57,13 +57,13 @@ public:
     bool resting(const composition::HostFrame& /*frame*/) noexcept override {
         return false;
     }
-    std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() const noexcept override {
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() noexcept override {
         return plans ? std::optional{std::pair{kSide, kSide}} : std::nullopt;
     }
-    std::optional<std::pair<std::uint32_t, std::uint32_t>> plannedPanel() const noexcept override {
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> plannedPanel() noexcept override {
         return std::nullopt;
     }
-    std::span<const render::FrameTarget::Aside> plannedAsides() const noexcept override {
+    std::span<const render::FrameTarget::Aside> plannedAsides() noexcept override {
         return {};
     }
     void join(render::FrameRecorder& recorder, std::uint32_t order) override {
