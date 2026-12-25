@@ -1,3 +1,6 @@
+#include "rawframe/base/sun_measuring.h"
+#include <cstdio>
+#include <cmath>
 #include "runs.h"
 
 #include "tables.h"
@@ -174,6 +177,24 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
     });
     placed.waterRuns.assign(kWaters.begin(), kWaters.end());
     placed.translucentRuns.erase(kWaters.begin(), kWaters.end());
+    base::sun.casters.clear();
+    for (const render_scene::SceneDraw& kDraw : kSunCasters) {
+        if (base::sun.into == nullptr) {
+            break;
+        }
+        const auto kMesh = usable.find(kDraw.mesh);
+        const double kAll = kMesh == usable.end() ? 0 : static_cast<double>(kMesh->second->source->indices.size());
+        double moved = 0;
+        for (std::size_t each = 0; each < 16; ++each) {
+            moved = std::max(moved, static_cast<double>(std::abs(kDraw.model[each] - kDraw.previous[each])));
+        }
+        const bool kMoves = kDraw.material < scene.programs.size() && scene.programs[kDraw.material] != nullptr &&
+                            scene.programs[kDraw.material]->moves;
+        base::sun.casters.push_back({(kDraw.indexCount != 0 ? kDraw.indexCount : kAll - kDraw.firstIndex) / 3,
+                                     moved,
+                                     kMoves ? 1.0 : 0.0,
+                                     placing.cut(kDraw.material) ? 1.0 : 0.0});
+    }
     for (std::size_t at = 0; at < scene.shadows.count && at < placed.cascadeRuns.size(); ++at) {
         const render_scene::ShadowCascade& kCascade = scene.shadows.cascades[at];
         appendCasters(placing, kSunCasters.subspan(kCascade.firstCaster, kCascade.casterCount), placed.cascadeRuns[at]);

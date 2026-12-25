@@ -1,3 +1,4 @@
+#include "rawframe/base/sun_measuring.h"
 #include "casting.h"
 
 #include "tables.h"
@@ -320,6 +321,8 @@ result::Status ShadowPasses::write(mrhiPassId upload) {
 }
 
 result::Status ShadowPasses::record(const Casting& with, const Placed& placed) {
+    static std::array<Casters, 4> kept; // MEASURING
+    const int kLeft = lights_ ? base::sunLeft() : 0;
     // The sun's cascades, each its square of the map two by two; and the
     // punctual lights' squares of their atlas.
     std::vector<Square> squares;
@@ -333,6 +336,22 @@ result::Status ShadowPasses::record(const Casting& with, const Placed& placed) {
                                         .minDepth = 0,
                                         .maxDepth = 1},
                            .casters = &placed.cascadeRuns[at]});
+        if (kLeft != 0) {
+            kept[at] = placed.cascadeRuns[at];
+            const auto kPlants = [](const Run& run) { return run.arguments.has_value(); };
+            const auto kModels = [](const Run& run) { return !run.arguments.has_value(); };
+            if (kLeft == 8 || kLeft == static_cast<int>(at) + 1) {
+                kept[at] = {};
+            } else if (kLeft == 5) {
+                std::erase_if(kept[at].solid, kPlants);
+                std::erase_if(kept[at].masked, kPlants);
+            } else if (kLeft == 6) {
+                std::erase_if(kept[at].solid, kModels);
+            } else if (kLeft == 7) {
+                std::erase_if(kept[at].masked, kModels);
+            }
+            squares.back().casters = &kept[at];
+        }
     }
     RAWFRAME_TRY(cast(with, sunPass_, squares));
     if (!lights_) {

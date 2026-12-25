@@ -1,3 +1,4 @@
+#include "rawframe/base/sun_measuring.h"
 #include "rawframe/render_scene/scene.h"
 
 #include "bounded.h"
@@ -965,6 +966,7 @@ std::vector<Scene::State::LitBox> Scene::State::litBoxes(const SceneCamera& came
 }
 
 void Scene::State::castIntoCascades(const SceneCamera& camera) {
+    base::sun.boxes.clear();
     // The most a surface asks beside itself, in texels: nine across the square's
     // corner where shadows harden at contact, and one and a half off its face.
     constexpr float kBeside = 15;
@@ -1004,6 +1006,16 @@ void Scene::State::castIntoCascades(const SceneCamera& camera) {
             }
             if (shadows.casters.size() < settings.limits.maximumModels) {
                 shadows.casters.push_back(candidate.draw);
+                if (base::sun.into != nullptr) {
+                    std::array<float, 12> box{};
+                    for (std::size_t axis = 0; axis < 3; ++axis) {
+                        box[axis] = candidate.center[axis];
+                        for (std::size_t side = 0; side < 3; ++side) {
+                            box[3 + (side * 3) + axis] = candidate.half[side][axis];
+                        }
+                    }
+                    base::sun.boxes.push_back(box);
+                }
             } else {
                 ++shadows.overLimit;
             }

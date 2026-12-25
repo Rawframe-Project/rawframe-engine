@@ -1,3 +1,4 @@
+#include "rawframe/base/sun_measuring.h"
 #include "stands.h"
 
 #include "clumps.h"
@@ -91,6 +92,10 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
                                                                          kMesh->second->source->indices.size()),
                                                                      .first = kMesh->second->firstIndex(),
                                                                      .vertex = kMesh->second->firstVertex()});
+    }
+    base::sun.rangeTriangles.clear();
+    for (const cover_gpu::Indices& kEach : indices) {
+        base::sun.rangeTriangles.push_back(kEach.count / 3.0);
     }
     RAWFRAME_TRY(stands_->declare(plan_, indices));
     if (!stands_->enabled()) {

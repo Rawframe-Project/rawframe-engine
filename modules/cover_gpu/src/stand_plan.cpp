@@ -5,6 +5,8 @@
 #include <cmath>
 #include <limits>
 
+#include "rawframe/base/sun_measuring.h"
+
 namespace rawframe::cover_gpu {
 
 namespace {
@@ -183,6 +185,16 @@ struct Planner {
                 continue;
             }
             plan.instances += room;
+            if (base::sun.into != nullptr && at > 0) {
+                base::SunChunk kept{.view = at};
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    const double kApart = stands[near.stand].position[axis] - given.view.eye[axis];
+                    kept.least[axis] = static_cast<float>(static_cast<double>(chunk.least[axis]) + kApart);
+                    kept.most[axis] = static_cast<float>(static_cast<double>(chunk.most[axis]) + kApart);
+                }
+                kLevels([&](std::uint32_t range, std::uint32_t count) { kept.drawn.emplace_back(range, count); });
+                base::sun.chunks.push_back(std::move(kept));
+            }
             kLevels([this](std::uint32_t range, std::uint32_t count) {
                 asked[range] += count;
             });
@@ -216,6 +228,7 @@ StandPlan standsPlanned(std::span<const StandAt> stands,
                         std::span<const StandView> views,
                         const MaterialPlace& materials,
                         std::uint32_t mostInstances) {
+    base::sun.chunks.clear();
     Planner planner{.stands = stands, .plan = {}, .asked = {}, .drawn = {}, .kinds = {}};
     for (std::uint32_t at = 0; at < views.size(); ++at) {
         planner.view(at, views[at], mostInstances);

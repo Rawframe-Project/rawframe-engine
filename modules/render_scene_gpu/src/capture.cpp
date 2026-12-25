@@ -1,3 +1,6 @@
+#include "rawframe/base/sun_measuring.h"
+#include <cstdio>
+#include <cmath>
 #include "capture.h"
 
 #include "blocks.h"
@@ -52,6 +55,69 @@ result::Status LightCapturing::declare(const std::array<mrhiResourceId, 2>& targ
                        .withContext("width", std::to_string(width))
                        .withContext("height", std::to_string(height));
         return {};
+    }
+    if (base::sun.into != nullptr) {
+        const std::string kName = std::string{base::sun.into} + "/" + std::to_string(base::sun.captures);
+        if (std::FILE* out = std::fopen((kName + ".json").c_str(), "w"); out != nullptr) {
+            const auto kPut = [out](const char* name, const auto& all) {
+                std::fprintf(out, "\"%s\":[", name);
+                bool first = true;
+                for (const auto kEach : all) {
+                    std::fprintf(out, "%s%.9g", first ? "" : ",", static_cast<double>(kEach));
+                    first = false;
+                }
+                std::fprintf(out, "],\n");
+            };
+            std::fprintf(out, "{\"picture\":%d,\"width\":%u,\"height\":%u,\n", base::sun.pictures, width, height);
+            kPut("view", frame.view);
+            kPut("projection", frame.projection);
+            kPut("eye", frame.eye);
+            std::fprintf(out, "\"cascades\":[");
+            for (std::size_t at = 0; at < frame.shadows.count; ++at) {
+                const render_scene::ShadowCascade& kOne = frame.shadows.cascades[at];
+                std::fprintf(out, "%s{", at == 0 ? "" : ",");
+                kPut("matrix", kOne.viewProjection);
+                std::fprintf(out,
+                             "\"far\":%.9g,\"texel\":%.9g,\"first\":%u,\"count\":%u}",
+                             static_cast<double>(kOne.far),
+                             static_cast<double>(kOne.texel),
+                             kOne.firstCaster,
+                             kOne.casterCount);
+            }
+            std::fprintf(out, "],\n\"casters\":[");
+            for (std::size_t at = 0; at < base::sun.casters.size() && at < base::sun.boxes.size(); ++at) {
+                std::fprintf(out, "%s[", at == 0 ? "" : ",\n");
+                for (const float kEach : base::sun.boxes[at]) {
+                    std::fprintf(out, "%.7g,", static_cast<double>(kEach));
+                }
+                const std::array<double, 4>& kWhat = base::sun.casters[at];
+                std::fprintf(out, "%.0f,%.5g,%.0f,%.0f]", kWhat[0], kWhat[1], kWhat[2], kWhat[3]);
+            }
+            std::fprintf(out, "],\n\"chunks\":[");
+            for (std::size_t at = 0; at < base::sun.chunks.size(); ++at) {
+                const base::SunChunk& kOne = base::sun.chunks[at];
+                double triangles = 0;
+                double plants = 0;
+                for (const auto& [kRange, kCount] : kOne.drawn) {
+                    triangles += kRange < base::sun.rangeTriangles.size() ? base::sun.rangeTriangles[kRange] * kCount : 0;
+                    plants += kCount;
+                }
+                std::fprintf(out,
+                             "%s[%u,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,%.0f,%.0f]",
+                             at == 0 ? "" : ",\n",
+                             kOne.view,
+                             static_cast<double>(kOne.least[0]),
+                             static_cast<double>(kOne.least[1]),
+                             static_cast<double>(kOne.least[2]),
+                             static_cast<double>(kOne.most[0]),
+                             static_cast<double>(kOne.most[1]),
+                             static_cast<double>(kOne.most[2]),
+                             plants,
+                             triangles);
+            }
+            std::fprintf(out, "]}\n");
+            std::fclose(out);
+        }
     }
     std::array<mrhiAccess, 2> reads{};
     for (std::size_t at = 0; at < reads.size(); ++at) {

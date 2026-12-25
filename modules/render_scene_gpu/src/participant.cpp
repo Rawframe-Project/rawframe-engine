@@ -1,3 +1,4 @@
+#include "rawframe/base/sun_measuring.h"
 #include "rawframe/base/files.h"
 #include "rawframe/base/mark_measuring.h"
 #include "rawframe/base/platform.h"
@@ -134,14 +135,41 @@ public:
             }
         }
         sayLacking();
+        ++base::sun.pictures;
+        if (base::sun.into != nullptr && renderer_ != nullptr) {
+            static bool asked = false;
+            if (asked) {
+                if (auto got = renderer_->captured(); got.has_value() && got->has_value()) {
+                    const std::string kName =
+                        std::string{base::sun.into} + "/" + std::to_string(base::sun.captures++) + ".depth";
+                    if (std::FILE* out = std::fopen(kName.c_str(), "wb"); out != nullptr) {
+                        const LightCapture& kSeen = **got;
+                        for (std::uint32_t y = 1; y < kSeen.height; y += 3) {
+                            for (std::uint32_t x = 1; x < kSeen.width; x += 3) {
+                                std::fwrite(&kSeen.ahead[(std::size_t{y} * kSeen.width) + x], 4, 1, out);
+                            }
+                        }
+                        std::fclose(out);
+                    }
+                    asked = false;
+                }
+            } else if (base::sun.pictures > 400) {
+                renderer_->capture();
+                asked = true;
+            }
+        }
         if (static const char* const kInto = std::getenv("RF_PASS_TIMES");
             kInto != nullptr) { // MEASURING, never committed
             frames_->timePasses(true);
             static std::map<std::string, std::vector<double>> kept;
             static int calls = 0;
             std::map<std::string, double> now;
+            const int kWithin = base::sun.pictures % base::kSunLong;
+            const std::string kTurn = base::sun.turns == nullptr ? "" : "/" + std::to_string(base::sunLeft());
             for (const render::PassTime& kEach : frames_->passTimes()) {
-                now[std::string{kEach.pass}] += static_cast<double>(kEach.nanoseconds) / 1e6;
+                if (base::sun.turns == nullptr || (kEach.pass == "sun shadows" && kWithin >= 10)) {
+                    now[std::string{kEach.pass} + kTurn] += static_cast<double>(kEach.nanoseconds) / 1e6;
+                }
             }
             double all = 0;
             for (const auto& [kName, kTime] : now) {
