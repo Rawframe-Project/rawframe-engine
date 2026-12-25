@@ -1,6 +1,7 @@
 #include "rawframe/render/device.h"
 
 #include "present.h"
+#include "rawframe/base/rf_start.h"
 #include "rawframe/render/builds.h"
 #include "rawframe/render/errors.h"
 
@@ -636,7 +637,9 @@ struct Device::State {
             def.next = &adopt.chain;
         }
         mrhiRequestId request{};
-        if (const mrhiResult kMade = mrhiCreateDevice(instance, &def, &device, &request); kMade != mrhi_success) {
+        if (const mrhiResult kMade =
+                (base::RfStart{"device: make"}, mrhiCreateDevice(instance, &def, &device, &request));
+            kMade != mrhi_success) {
             device = nullptr;
             return failed("the device could not be made", kMade);
         }
@@ -678,7 +681,8 @@ result::Result<std::unique_ptr<Device>> Device::request(const DeviceSettings& se
         return std::unique_ptr<Device>{new Device{std::move(state)}};
     }
     const mrhiInstanceDef kInstance = mrhiDefaultInstanceDef();
-    if (const mrhiResult kMade = mrhiCreateInstance(&kInstance, &state->instance); kMade != mrhi_success) {
+    if (const mrhiResult kMade = (base::RfStart{"device: instance"}, mrhiCreateInstance(&kInstance, &state->instance));
+        kMade != mrhi_success) {
         state->instance = nullptr;
         return failed("the device layer could not start", kMade);
     }
@@ -694,7 +698,8 @@ result::Result<bool> Device::open() {
         RAWFRAME_TRY(state.search());
     }
     mrhiInstanceNotification record{};
-    while (state.phase != Phase::Ready && mrhiInstance_TakeNotification(state.instance, &record) == mrhi_success) {
+    while (state.phase != Phase::Ready &&
+           (base::RfStart{"device: take"}, mrhiInstance_TakeNotification(state.instance, &record)) == mrhi_success) {
         if (record.kind == mrhi_instanceAdaptersFound && state.phase == Phase::Finding) {
             RAWFRAME_TRY(state.found(record));
         } else if (record.kind == mrhi_instanceDeviceReady && state.phase == Phase::Opening) {

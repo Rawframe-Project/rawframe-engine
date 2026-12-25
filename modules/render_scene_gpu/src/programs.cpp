@@ -105,8 +105,7 @@ std::uint32_t shadesOf(const material::ProgramMaterial& program, bool cut) noexc
     if (program.blend != material::Blend::Translucent && !program.transmits) {
         return shadesOf(cut);
     }
-    return bitOf(Shade::CutCasting) |
-           (program.reachesBehind ? bitOf(Shade::Water) | kBeside : bitOf(Shade::Glass));
+    return bitOf(Shade::CutCasting) | (program.reachesBehind ? bitOf(Shade::Water) | kBeside : bitOf(Shade::Glass));
 }
 
 /// Whether a pipeline of it is asked for and not made.
@@ -214,7 +213,8 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
                                        : kDepth ? variant == 20
                                        : kBent  ? variant >= 24
                                                 : !kCasting && variant >= 15;
-            if (shading.asked.at(variant) || (shading.shades & bitOf(kShadeOf.at(variant))) == 0 || (kDecaled && !decaled) || (kMultisampled && !sampled) ||
+            if (shading.asked.at(variant) || (shading.shades & bitOf(kShadeOf.at(variant))) == 0 ||
+                (kDecaled && !decaled) || (kMultisampled && !sampled) ||
                 (!kLit && variant < 18 && kPrepass > 0 && !kSurfaced) || (kMoving && !kProgram->moves) ||
                 (kWater && !kProgram->reachesBehind) || (kBent && (kMultisampled ? !kMirrorSampled : !kReflecting))) {
                 continue;
@@ -246,8 +246,8 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
         }
         // Where each is compiled as it is asked for, all are: such a run's
         // pictures hold the same whatever a compiler took.
-        full = full || (made && device->builds() != nullptr &&
-                        std::chrono::steady_clock::now() - kBegan >= kLongestAsking);
+        full = full ||
+               (made && device->builds() != nullptr && std::chrono::steady_clock::now() - kBegan >= kLongestAsking);
     }
     // Those of a material that changed meanwhile too, which nothing names now:
     // one never answered would be held, and waited for, for good.

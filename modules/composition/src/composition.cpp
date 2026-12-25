@@ -1,6 +1,7 @@
 #include "rawframe/composition/composition.h"
 
 #include "rawframe/base/assert.h"
+#include "rawframe/base/rf_start.h"
 
 #include <algorithm>
 #include <utility>
@@ -215,7 +216,11 @@ result::Status Composition::construct(std::size_t from, std::size_t to) {
         }
         slot.context = std::make_unique<ParticipantContext>(*this, index);
         RAWFRAME_TRY(admit(slot));
-        RAWFRAME_TRY_ASSIGN(slot.object, slot.planned->factory(*slot.context));
+        auto constructed = [&] {
+            const base::RfStart kTimed{"construct " + std::string{slot.planned->identity}};
+            return slot.planned->factory(*slot.context);
+        }();
+        RAWFRAME_TRY_ASSIGN(slot.object, std::move(constructed));
         slot.state = ParticipantState::Constructed;
     }
     return {};
@@ -228,7 +233,10 @@ result::Status Composition::begin(std::size_t from, std::size_t to) {
         // One whose start fails may already own work, so it is unwound with the
         // ones before.
         started_ = index + 1;
-        RAWFRAME_TRY(slot.object->start(*slot.context));
+        {
+            const base::RfStart kTimed{"start " + std::string{slot.planned->identity}};
+            RAWFRAME_TRY(slot.object->start(*slot.context));
+        }
         slot.state = ParticipantState::Running;
     }
     return {};
