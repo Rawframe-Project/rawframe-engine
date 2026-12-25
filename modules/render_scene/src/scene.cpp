@@ -1,4 +1,3 @@
-#include "rawframe/base/rf_lap.h"
 #include "rawframe/render_scene/scene.h"
 
 #include "bounded.h"
@@ -10,6 +9,7 @@
 #include "lines.h"
 #include "mirror.h"
 #include "probes.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/base/steps.h"
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"

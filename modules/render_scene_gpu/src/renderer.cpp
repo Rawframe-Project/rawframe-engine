@@ -1,4 +1,3 @@
-#include "rawframe/base/rf_lap.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 
 #include "ahead.h"
@@ -26,6 +25,7 @@
 #include "places.h"
 #include "post.h"
 #include "probes.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/cover_gpu/covers.h"
 #include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render/textures.h"
