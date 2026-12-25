@@ -109,9 +109,10 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, KestError e
     return result::fail(errorClass, kKestDomain, code(error), description);
 }
 
-/// What a machine has said since last asked.
+/// What a machine has said since last asked, as much as an error holds and a
+/// character more, so that the error still says where it was cut.
 std::string reportOf(KestRuntime* runtime) {
-    Report said;
+    Report said{result::kMaximumDescriptionBytes + 4};
     kest_report_to(runtime, &Report::write, &said, KEST_FORM_TEXT);
     return std::string{said.text()};
 }
@@ -547,7 +548,7 @@ result::Result<std::unique_ptr<Machine>> Machine::start(std::shared_ptr<const Pr
     state->runtime = kest_start(kBuild, kHost, &options);
     kest_host_free(kHost);
     if (state->runtime == nullptr) {
-        Report said;
+        Report said{kMaximumBuildReportBytes};
         kest_build_report_to(kBuild, &Report::write, &said, KEST_FORM_TEXT);
         const std::string_view kText = said.text();
         return refuse(result::ErrorClass::FailedPrecondition,

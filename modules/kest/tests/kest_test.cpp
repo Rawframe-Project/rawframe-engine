@@ -169,6 +169,12 @@ RAWFRAME_TEST(WhatDoesNotCompileIsReported) {
     const std::array<SourceFile, 1> kDear = {SourceFile{.path = "dear.kest", .text = std::string{kAdd}}};
     RAWFRAME_EXPECT(refusedWith(Program::compile(kDear, {.work = 1}, &report), KestError::DoesNotCompile) &&
                     report.contains("K0666") && Program::compile(kDear, {}).has_value());
+    // A script's name is in the report, which takes no more of it than it holds.
+    const std::array<SourceFile, 1> kLong = {
+        SourceFile{.path = "long.kest",
+                   .text = "module long\n\nfn a() -> i32 {\n    return " + std::string(100'000, 'x') + "\n}\n"}};
+    RAWFRAME_EXPECT(refusedWith(Program::compile(kLong, {}, &report), KestError::DoesNotCompile) &&
+                    report.contains("K0306") && report.size() == 64 * 1024);
 }
 
 RAWFRAME_TEST(TheStandardLibraryIsHandedLikeAnyFile) {

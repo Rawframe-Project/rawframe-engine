@@ -27,7 +27,7 @@ The server's `tick_summary` gives its tick durations. A World that falls behind 
 
 ## Something in the game never happens
 
-A system that is refused changes nothing in that tick and is run again in the next, so a game goes on without it and nothing stops. The log names it, in the server's as `system_failed`, in the client's as `present_failed`, `frame_system_failed` or `predicted_failed`: once at the first failure, then once a minute with the number since. `error` has the reason and the line of the script. When it runs again the log says `system_runs_again` or `present_runs_again`.
+A system that is refused changes nothing in that tick and is run again in the next, so a game goes on without it and nothing stops. The log names it, in the server's as `system_failed`, in the client's as `present_failed`, `frame_system_failed` or `predicted_failed`: once at the first failure, then once a minute with the number since. `error` has the reason and the line of the script. When it runs again the log says `system_runs_again`, `present_runs_again`, `frame_system_runs_again` or `predicted_runs_again`.
 
 The most common reason is a component the script reads and the system's line in the game description does not name: add it as `read`, `scan` or `lookup`.
 
