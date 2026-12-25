@@ -101,13 +101,31 @@ struct DoorCall::Shape {
 /// How a value of a layout `crossesByValue` crosses.
 [[nodiscard]] Crossing crossingOf(const KestLayout* layout);
 
-/// What Kest says, taken as text. Kest hands it over a piece at a time, in
-/// memory: a refused system may say something in every tick.
+/// The most that is kept of what a build says: a script's own names and
+/// lines are in it, and they are as long as the script makes them.
+inline constexpr std::size_t kMaximumBuildReportBytes = 64 * 1024;
+
+/// What Kest says, taken as text up to a bound and no further. Kest hands it
+/// over a piece at a time, in memory: a refused system may say something in
+/// every tick.
 class Report {
 public:
+    explicit Report(std::size_t mostBytes) : mostBytes_{mostBytes} {
+    }
+
     /// For Kest to call with the `Report` as its `own`.
     static void write(void* own, const char* bytes, std::size_t length) noexcept {
-        static_cast<Report*>(own)->text_.append(bytes, length);
+        Report& report = *static_cast<Report*>(own);
+        const std::size_t kLeft = report.mostBytes_ - report.text_.size();
+        if (length > kLeft) {
+            length = kLeft;
+            // Not inside a character.
+            while (length > 0 && (static_cast<unsigned char>(bytes[length]) & 0xC0U) == 0x80U) {
+                --length;
+            }
+            report.mostBytes_ = report.text_.size() + length;
+        }
+        report.text_.append(bytes, length);
     }
 
     /// Everything taken so far, trailing newlines removed.
@@ -117,6 +135,7 @@ public:
     }
 
 private:
+    std::size_t mostBytes_;
     std::string text_;
 };
 

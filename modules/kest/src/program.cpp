@@ -133,7 +133,7 @@ Program::compile(std::span<const SourceFile> files, const CompileSettings& setti
     for (const SourceFile& file : files) {
         handed.push_back(KestFile{.path = file.path.c_str(), .text = file.text.c_str(), .length = file.text.size()});
     }
-    Report errors;
+    Report errors{kMaximumBuildReportBytes};
     const KestBuildOptions kOptions = buildOptions(settings, errors);
     KestBuild* const kBuild = kest_build_from(handed.data(), static_cast<std::uint32_t>(handed.size()), &kOptions);
     return finish(kBuild, errors, report);
@@ -148,7 +148,7 @@ Program::compileFile(const std::string& path, const CompileSettings& settings, s
                             code(KestError::DoesNotCompile),
                             "a program needs a path, and finite room and work to compile in");
     }
-    Report errors;
+    Report errors{kMaximumBuildReportBytes};
     const KestBuildOptions kOptions = buildOptions(settings, errors);
     KestBuild* const kBuild = kest_build(path.c_str(), &kOptions);
     return finish(kBuild, errors, report);
