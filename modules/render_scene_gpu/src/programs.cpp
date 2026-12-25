@@ -245,8 +245,9 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
             }
         }
         // Where each is compiled as it is asked for, all are: such a run's
-        // pictures hold the same whatever a compiler took.
-        full = full || (made && device->builds() != nullptr &&
+        // pictures hold the same whatever a compiler took. And while a loading
+        // covers the picture, whose frames a slow card takes long for.
+        full = full || (made && device->builds() != nullptr && !device->compilesWide() &&
                         std::chrono::steady_clock::now() - kBegan >= kLongestAsking);
     }
     // Those of a material that changed meanwhile too, which nothing names now:

@@ -368,8 +368,9 @@ struct Pipelines {
     /// where the frame wants them, under decals and multisampled (`sampled`);
     /// those asked before polled. A program refused is refused for good, and is
     /// no frame's failure. Of the programs not seen before one has its shaders
-    /// made, and more until `kLongestAsking` has passed: whether none is left for
-    /// the next frame.
+    /// made, and more until `kLongestAsking` has passed, or all while a loading
+    /// covers the picture (`Device::compilesWide`): whether none is left for the
+    /// next frame.
     bool wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled);
 
     /// The pipeline `program` draws `shade` with, made; none before, and
