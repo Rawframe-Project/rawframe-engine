@@ -468,16 +468,18 @@ struct SunShadows {
 
 // The sun as the sky shows it, on any entity: a disc where the `Sun`
 // stands, as wide as its `angle` and in its color, sharp whatever the
-// sky's picture is, which is too coarse to hold it. `luminance` is its
-// middle's in candela per square meter: the real one's is over a billion,
-// and a few hundred times the sky's is white in a picture. Round it lies a
-// glow, `halo` candela per square meter at the disc's middle, falling to
-// 1/e every `spread` radians, as a lens sees a low sun. The sky's picture
+// sky's picture is, which is too coarse to hold it. `share` is how many
+// times as bright it is as the `Sun`'s light makes a disc so wide: one is
+// the true one at any hour, over a billion candela per square meter at
+// noon, and a `Bloom` then has the glow a true one gives. A `Sun` whose
+// angle is nought has no disc. Round it lies a glow of the game's own,
+// `halo` candela per square meter at the disc's middle, falling to 1/e
+// every `spread` radians, as a lens sees a low sun. The sky's picture
 // should then have no sun of its own. Reflections do not show it: a
 // surface's highlight is the sun already. A game declares at most one;
 // without one, no disc is drawn.
 struct SunDisc {
-    luminance: f32
+    share: f32
     halo: f32
     spread: f32
 }

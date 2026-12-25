@@ -65,20 +65,22 @@ struct Written
     float2 motion : SV_Target1;
 }
 
-// The sun's disc and its glow along `toward`: the disc dims to its edge as
-// the Sun's does (Eddington's limb), softened over a pixel at the edge
-// itself, and the glow falls off from its middle.
-float3 sunAlong(float3 toward)
+// The sun's disc and its glow, `off` from its middle: the disc dims to its
+// edge as the Sun's does (Eddington's limb), softened over a pixel at the
+// edge itself, and the glow falls off from its middle.
+float3 discAt(float off)
 {
-    // The chord between the two ways, near enough the angle where either
-    // is bright, and ever longer all the way round.
-    const float off = length(toward - sky.toSun.xyz);
     const float pixel = max(fwidth(off), 1e-6);
     const float wide = max(sky.toSun.w, 1e-6);
     const float within = min(off / wide, 1.0);
     const float limb = 0.4 + 0.6 * sqrt(max(1.0 - within * within, 0.0));
     const float covers = sky.toSun.w > 0.0 ? saturate((wide - off) / pixel + 0.5) : 0.0;
-    return sky.disc.rgb * (limb * covers) + sky.halo.rgb * exp(-off * sky.halo.w);
+    return sky.disc.rgb * (limb * covers);
+}
+
+float3 haloAt(float off)
+{
+    return sky.halo.rgb * exp(-off * sky.halo.w);
 }
 
 [shader("vertex")]
@@ -125,16 +127,25 @@ Written fs(Corner corner)
         written.color.rgb +=
             starlight(sky.stars.x, sky.stars.y, sky.stars.z, sky.stars.w, toward) * exposure[0].value.y;
     }
-    if (sky.disc.w > 0.5)
+    // The chord between the way seen and the sun's, near enough the angle where
+    // either is bright, and ever longer all the way round.
+    const float off = length(toward - sky.toSun.xyz);
+    const bool sunned = sky.disc.w > 0.5;
+    float3 disc = sunned ? discAt(off) * exposure[0].value.y : float3(0.0);
+    if (sunned)
     {
-        written.color.rgb = min(written.color.rgb + sunAlong(toward) * exposure[0].value.y, float3(kMostLight));
+        written.color.rgb += haloAt(off) * exposure[0].value.y;
     }
     if (sky.clouds.cover.w > 0.5)
     {
-        const float3 behind = bounded(written.color.rgb) / max(exposure[0].value.y, 1e-12);
-        written.color.rgb =
-            bounded(throughClouds(sky.clouds, toward, sky.toSun.xyz, behind) * exposure[0].value.y);
+        const float3 behind = written.color.rgb / max(exposure[0].value.y, 1e-12);
+        float straight;
+        written.color.rgb = throughClouds(sky.clouds, toward, sky.toSun.xyz, behind, straight) * exposure[0].value.y;
+        disc *= straight;
     }
+    // Past what the target holds until what lies before it has dimmed it: the
+    // sun dazzles through a haze that lets a thousandth of it by.
+    written.color.rgb += disc;
     if (sky.air.around.w > 0.5)
     {
         written.color.rgb = airOverSky(sky.air, toward, written.color.rgb, exposure[0].value.y);

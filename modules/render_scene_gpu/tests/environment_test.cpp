@@ -431,6 +431,45 @@ RAWFRAME_TEST(TheSunsDiscIsAsWideAsItsAngle) {
         frame.lights.toSun = {0, 0, 1};
         RAWFRAME_EXPECT(kLook({20000, 0, 0}, {0, 0, 0}) == kBare);
     }
+    // Air that lets a millionth by dims what the disc is, not what a target
+    // holds of it: a sun far past that still dazzles through it.
+    frame = facing(0, 0.5F);
+    frame.tonemapper = render_scene::Tonemapper::Linear;
+    frame.dither = false;
+    frame.lights.sky = {0, 0, 0};
+    frame.lights.sunWidth = 2 * std::tan(0.175F);
+    frame.lights.toSun = {0, std::sin(0.5F), -std::cos(0.5F)};
+    frame.lights.disc = {1e11F, 1e11F, 1e11F};
+    frame.air = render_scene::airOf(render_scene::Fog{.mist = 60, .mistDepth = 100}, 0);
+    const auto kThrough = drawn(**framer, **made, frame, {}, kTextures);
+    RAWFRAME_EXPECT(kThrough.has_value());
+    if (kThrough.has_value()) {
+        std::printf("a sun through thick air: %.3f, beside it %.3f\n",
+                    lightAt(*kThrough, 32, 32)[1],
+                    lightAt(*kThrough, 32, 10)[1]);
+        RAWFRAME_EXPECT(lightAt(*kThrough, 32, 32)[1] > 0.9F && lightAt(*kThrough, 32, 10)[1] < 0.1F);
+    }
+    // A veil of streaks leaves a noon's sun dazzling, and a closed cover hides it: no
+    // brighter there than the cloud beside it.
+    frame.air = {};
+    frame.lights.disc = {2e9F, 2e9F, 2e9F};
+    for (const bool kClosed : {false, true}) {
+        frame.clouds = {.enabled = true,
+                        .cover = kClosed ? 1.0F : 0.0F,
+                        .streaks = 1,
+                        .above = 1,
+                        .streaksAbove = 4,
+                        .sunlight = 0};
+        const auto kClouded = drawn(**framer, **made, frame, {}, kTextures);
+        RAWFRAME_EXPECT(kClouded.has_value());
+        if (kClouded.has_value()) {
+            const float kSun = lightAt(*kClouded, 32, 32)[1];
+            const float kBeside = lightAt(*kClouded, 32, 10)[1];
+            std::printf(
+                "a sun behind %s: %.3f, beside it %.3f\n", kClosed ? "a closed cover" : "streaks", kSun, kBeside);
+            RAWFRAME_EXPECT(kBeside < 0.1F && (kClosed ? kSun < 0.1F : kSun > 0.9F));
+        }
+    }
 }
 
 RAWFRAME_TEST(ASkyBetweenTwoPicturesIsTheirMix) {
