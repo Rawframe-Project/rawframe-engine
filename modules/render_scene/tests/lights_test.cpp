@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <memory>
 #include <numbers>
+#include <span>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -75,11 +76,10 @@ RAWFRAME_TEST(TheSunsCascadesCoverTheViewAndHoldStill) {
                 behind[1],
                 behind[2],
                 behind[3]);
-    // The sun is high: the box ahead reaches even the first cascade, which
-    // ends 5.5 m ahead; the one behind, twenty meters from the first two's
-    // spheres, only the last two.
-    RAWFRAME_EXPECT(named == kShadows.casters.size() && ahead == (std::array<std::uint32_t, 4>{1, 1, 1, 1}) &&
-                    behind == (std::array<std::uint32_t, 4>{0, 0, 1, 1}));
+    // The sun is high: the shadow of the box ahead falls about it and into the
+    // parts that lie there, and that of the one behind the eye into none.
+    RAWFRAME_EXPECT(named == kShadows.casters.size() && ahead == (std::array<std::uint32_t, 4>{0, 1, 1, 0}) &&
+                    behind == (std::array<std::uint32_t, 4>{}));
     // Nearer the sun is deeper: a point above another is nearer one.
     const std::array<float, 3> kAbove = clipOf(kShadows.cascades[1].viewProjection, {0, 8, -10});
     RAWFRAME_EXPECT(kAbove[2] > kInFirst[2]);
@@ -128,6 +128,99 @@ RAWFRAME_TEST(TheSunsCascadesCoverTheViewAndHoldStill) {
     RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &dark).has_value());
     const SceneFrame& kDark = rig.frame(kCamera);
     RAWFRAME_EXPECT(kDark.shadows.count == 0 && kDark.shadows.casters.empty());
+}
+
+RAWFRAME_TEST(ACascadeTakesWhatShadesThePartOfTheViewItIsFor) {
+    // Slabs and posts all about, under a sun high and low, before the eye,
+    // beside it and behind: whatever stands between the sun and a place in view
+    // casts into that place's cascade; and few others do.
+    struct Slab {
+        world::EntityHandle entity;
+        std::array<float, 3> center;
+        std::array<float, 3> half;
+    };
+    std::uint32_t state = 7;
+    const auto kNext = [&state](float least, float most) {
+        state = (state * 1664525U) + 1013904223U;
+        return least + ((most - least) * static_cast<float>(state >> 16U) / 65535.0F);
+    };
+    Rig rig;
+    std::vector<Slab> slabs;
+    for (int at = 0; at < 240; ++at) {
+        Slab slab{.center = {kNext(-60, 60), kNext(-20, 30), kNext(-60, 60)},
+                  .half = {kNext(0.2F, 6), kNext(0.2F, 6), kNext(0.2F, 6)}};
+        slab.entity =
+            rig.spawn(Model{.mesh = kBox, .scaleX = slab.half[0], .scaleY = slab.half[1], .scaleZ = slab.half[2]},
+                      physics3d::Pose3D{.x = slab.center[0], .y = slab.center[1], .z = slab.center[2], .qw = 1});
+        slabs.push_back(slab);
+    }
+    const world::EntityHandle kLight = *rig.world.create();
+    std::size_t shaded = 0;
+    std::size_t casting = 0;
+    for (const std::array<float, 3>& kWay : {std::array<float, 3>{0.2F, -1, 0.1F},
+                                             std::array<float, 3>{1, -0.1F, 0},
+                                             std::array<float, 3>{0.1F, -0.1F, -1},
+                                             std::array<float, 3>{0.3F, -0.4F, 1}}) {
+        Sun sun{.directionX = kWay[0], .directionY = kWay[1], .directionZ = kWay[2], .illuminance = 1000};
+        RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &sun).has_value());
+        const SceneFrame& kFrame = rig.frame({.fovY = 1, .near = 0.1F, .aspect = 1.5F});
+        const std::array<float, 3> kToSun = kFrame.lights.toSun;
+        casting += kFrame.shadows.casters.size();
+        for (int each = 0; each < 4000; ++each) {
+            const float kAhead = kNext(0.1F, 100);
+            const std::array<float, 3> kPlace = {
+                kAhead * 0.5463F * 1.5F * kNext(-1, 1), kAhead * 0.5463F * kNext(-1, 1), -kAhead};
+            std::size_t cascade = 0;
+            while (cascade + 1 < kFrame.shadows.count && kAhead > kFrame.shadows.cascades[cascade].far) {
+                ++cascade;
+            }
+            const ShadowCascade& kCascade = kFrame.shadows.cascades[cascade];
+            const auto kCasters = std::span{kFrame.shadows.casters}.subspan(kCascade.firstCaster, kCascade.casterCount);
+            for (const Slab& kSlab : slabs) {
+                float enters = 0;
+                float leaves = 100;
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    const float kOne = (kSlab.center[axis] - kSlab.half[axis] - kPlace[axis]) / kToSun[axis];
+                    const float kTwo = (kSlab.center[axis] + kSlab.half[axis] - kPlace[axis]) / kToSun[axis];
+                    enters = std::max(enters, std::min(kOne, kTwo));
+                    leaves = std::min(leaves, std::max(kOne, kTwo));
+                }
+                if (enters < leaves) {
+                    ++shaded;
+                    RAWFRAME_EXPECT(std::ranges::contains(kCasters, kSlab.entity, &SceneDraw::entity));
+                }
+            }
+        }
+    }
+    std::printf("slabs that shade a place in view %zu, casters %zu\n", shaded, casting);
+    RAWFRAME_EXPECT(shaded > 1000 && casting < 900);
+
+    // A lit particle at the view's edge asks for the sun at corners past it: of
+    // two slabs that shade no place in view, the one over it casts.
+    Rig steaming;
+    steaming.scene = *Scene::create(*steaming.schema,
+                                    {.models = {kModelId},
+                                     .sun = kSunId,
+                                     .emitters = {kEmitterId},
+                                     .materials = {{.id = 0xa1, .blob = noMaterial()}}});
+    const auto kAt = [](double x, double y) {
+        return physics3d::Pose3D{.x = x, .y = y, .z = -10, .qw = 1};
+    };
+    particles::ParticleEmitter steam{.rate = 10, .lifetime = 1, .speed = 0, .sizeStart = 4};
+    steam.material = 0xa1;
+    const world::EntityHandle kSteam = *steaming.world.create();
+    RAWFRAME_EXPECT(steaming.world.insertErased(kSteam, *steaming.schema->find(kEmitterId), &steam).has_value());
+    RAWFRAME_EXPECT(steaming.world.insert(kSteam, *steaming.schema->key<physics3d::Pose3D>(), kAt(9, 0)).has_value());
+    Sun noon{.directionX = 0, .directionY = -1, .directionZ = 0, .illuminance = 1000};
+    RAWFRAME_EXPECT(
+        steaming.world.insertErased(*steaming.world.create(), *steaming.schema->find(kSunId), &noon).has_value());
+    const Model kSlab{.mesh = kBox, .scaleX = 0.25F, .scaleY = 0.25F, .scaleZ = 0.25F};
+    const world::EntityHandle kOver = steaming.spawn(kSlab, kAt(10.5, 20));
+    const world::EntityHandle kBeside = steaming.spawn(kSlab, kAt(16, 20));
+    const SceneFrame& kSteamed = steaming.frame({.fovY = 1, .near = 0.1F, .aspect = 1.5F, .elapsed = 0.2F});
+    RAWFRAME_EXPECT(kSteamed.particles.records.size() > 0 && kSteamed.particles.emitters[0].lit);
+    RAWFRAME_EXPECT(std::ranges::contains(kSteamed.shadows.casters, kOver, &SceneDraw::entity) &&
+                    !std::ranges::contains(kSteamed.shadows.casters, kBeside, &SceneDraw::entity));
 }
 
 RAWFRAME_TEST(PointAndSpotLightsLightInCandelaAndNameTheirClusters) {

@@ -169,6 +169,12 @@ struct ParticleRecord {
 };
 static_assert(sizeof(ParticleRecord) == 64, "the particles' shader reads a particle as 64 bytes");
 
+/// How far from a lit particle's middle its corners ask what reaches them of the
+/// sun (meters): from the corner over as wide a disc as light goes about in its
+/// body, as `sunAbout` in particle.slang does. What shades the sun there has to
+/// be in its shadows, in view or not.
+[[nodiscard]] float asksAbout(const ParticleRecord& record) noexcept;
+
 /// What the air eats of an emitter's particles in a frame, as its document
 /// has it; how many meters the cube of its billows' noise is across; and where
 /// the eye is in those cubes, nought to two, after which it is all the same

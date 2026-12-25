@@ -632,7 +632,6 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                                  return kLeftProgram != kRightProgram ? kLeftProgram < kRightProgram
                                                                       : kTextureOf(left) < kTextureOf(right);
                              });
-    castIntoCascades();
     temporal(camera, kSees);
     frame.metering.snap = frame.metering.enabled && (!before.metered || !continuous);
     latest.metered = frame.metering.enabled;
@@ -878,10 +877,68 @@ void Scene::State::namePlants() {
     }
 }
 
-void Scene::State::castIntoCascades() {
+std::vector<Scene::State::LitBox> Scene::State::litBoxes(const SceneCamera& camera) const {
+    const Vector kForward = axesOf(camera)[2];
+    const SceneShadows& kShadows = frame.shadows;
+    std::vector<LitBox> boxes;
+    for (const particles::EmitterDraw& emitter : frame.particles.emitters) {
+        // A streak shines and takes no light.
+        if (!emitter.lit || emitter.streak > 0) {
+            continue;
+        }
+        std::array<std::optional<LitBox>, std::tuple_size_v<decltype(kShadows.cascades)>> about;
+        for (const particles::ParticleRecord& record :
+             std::span{frame.particles.records}.subspan(emitter.first, emitter.count)) {
+            const float kAbout = particles::asksAbout(record);
+            const float kAhead = dotOf(kForward, record.place);
+            // The first cascade holds what is nearer than it, too.
+            for (std::size_t at = 0; at < kShadows.count; ++at) {
+                if ((at > 0 && kAhead + kAbout < kShadows.cascades[at - 1].far) ||
+                    kAhead - kAbout > kShadows.cascades[at].far) {
+                    continue;
+                }
+                LitBox& box =
+                    about[at].has_value()
+                        ? *about[at]
+                        : about[at].emplace(LitBox{.cascade = at, .least = record.place, .most = record.place});
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    box.least[axis] = std::min(box.least[axis], record.place[axis] - kAbout);
+                    box.most[axis] = std::max(box.most[axis], record.place[axis] + kAbout);
+                }
+            }
+        }
+        for (const std::optional<LitBox>& each : about) {
+            if (each.has_value()) {
+                boxes.push_back(*each);
+            }
+        }
+    }
+    return boxes;
+}
+
+void Scene::State::castIntoCascades(const SceneCamera& camera) {
+    // The most a surface asks beside itself, in texels: nine across the square's
+    // corner where shadows harden at contact, and one and a half off its face.
+    constexpr float kBeside = 15;
     SceneShadows& shadows = frame.shadows;
+    const std::vector<LitBox> kLit = litBoxes(camera);
+    std::vector<ShadowedSlice> parts;
+    float from = camera.near;
     for (std::size_t at = 0; at < shadows.count; ++at) {
         ShadowCascade& cascade = shadows.cascades[at];
+        const auto kPartOf = [&](const SceneCamera& of) {
+            return ShadowedSlice(frame.lights.toSun, of, camera.eye, from, cascade.far, cascade.texel * kBeside);
+        };
+        parts.assign(1, kPartOf(camera));
+        if (shadowedAlike.has_value()) {
+            parts.push_back(kPartOf(*shadowedAlike));
+        }
+        for (const LitBox& box : kLit) {
+            if (box.cascade == at) {
+                parts.emplace_back(frame.lights.toSun, box.least, box.most, cascade.texel * kBeside);
+            }
+        }
+        from = cascade.far;
         const Matrix& kSeen = cascade.viewProjection;
         cascade.firstCaster = static_cast<std::uint32_t>(shadows.casters.size());
         for (const ShadowCandidate& candidate : sunCandidates) {
@@ -892,7 +949,9 @@ void Scene::State::castIntoCascades() {
                 const float kMargin = candidate.along({kSeen[row], kSeen[4 + row], kSeen[8 + row]});
                 inside = inside && kAt >= (row == 2 ? 0.0F : -1.0F) - kMargin && kAt <= 1 + kMargin;
             }
-            if (!inside) {
+            if (!inside || std::ranges::none_of(parts, [&](const ShadowedSlice& part) {
+                    return part.shadowedBy(candidate);
+                })) {
                 continue;
             }
             if (shadows.casters.size() < settings.limits.maximumModels) {
@@ -1199,12 +1258,14 @@ void Scene::undrawn() noexcept {
 const SceneFrame& Scene::queue(const SceneCamera& camera) {
     const SceneFrame& kFrame = state_->queue(camera);
     state_->reflect(camera);
+    state_->castIntoCascades(camera);
     return kFrame;
 }
 
 const SceneFrame& Scene::queueEye(const SceneCamera& camera, const HeadsEyes& eyes) {
     const SceneFrame& kFrame = state_->queue(camera, eyes);
     state_->reflect(camera);
+    state_->castIntoCascades(camera);
     return kFrame;
 }
 

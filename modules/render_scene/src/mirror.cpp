@@ -274,6 +274,7 @@ bool Scene::State::seenThrough(const ModelInstance& instance, const Bounded& mes
 
 void Scene::State::reflect(const SceneCamera& camera) {
     frame.mirror.reset();
+    shadowedAlike.reset();
     frame.mirrorsLeftOut = 0;
     frame.mirrorsBent = 0;
     const std::vector<world::EntityHandle> kResting = std::exchange(mirrorsResting, {});
@@ -422,6 +423,10 @@ void Scene::State::reflect(const SceneCamera& camera) {
                           .withoutLayer = chosen->mirror.withoutLayer};
     kLend();
     static_cast<void>(shown.queue(shownFrom));
+    shown.castIntoCascades(shownFrom);
+    if (!shadowedAlone) {
+        shadowedAlike = shownFrom;
+    }
     kLend();
     // A lamp's squares are the same from anywhere: its shadows are those it has
     // in the view.

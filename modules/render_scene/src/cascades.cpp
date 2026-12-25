@@ -1,5 +1,7 @@
 #include "cascades.h"
 
+#include "camera.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -92,6 +94,79 @@ void fitCascades(const ShadowSettings& settings,
         shadows.cascades[at].texel = kTexel;
         start = kEnd;
     }
+}
+
+ShadowedSlice::ShadowedSlice(const Vector& toSun,
+                             const SceneCamera& camera,
+                             const std::array<double, 3>& eye,
+                             float from,
+                             float to,
+                             float margin) noexcept
+    : light_({-toSun[0], -toSun[1], -toSun[2]}), margin_(margin) {
+    const std::array<Vector, 3> kAxes = axesOf(camera);
+    const float kTall = std::tan(camera.fovY / 2);
+    std::array<Vector, 6> edges = {kAxes[0], kAxes[1]};
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        const float kAcross = (corner % 2 == 0 ? -kTall : kTall) * camera.aspect;
+        const float kUpward = corner < 2 ? -kTall : kTall;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const float kRay = kAxes[2][axis] + (kAxes[0][axis] * kAcross) + (kAxes[1][axis] * kUpward);
+            const auto kFrom = static_cast<float>(camera.eye[axis] - eye[axis]);
+            edges[2 + corner][axis] = kRay;
+            corners_[corner][axis] = kFrom + (kRay * from);
+            corners_[4 + corner][axis] = kFrom + (kRay * to);
+        }
+    }
+    measure(edges);
+}
+
+ShadowedSlice::ShadowedSlice(const Vector& toSun, const Vector& least, const Vector& most, float margin) noexcept
+    : light_({-toSun[0], -toSun[1], -toSun[2]}), margin_(margin) {
+    for (std::size_t corner = 0; corner < corners_.size(); ++corner) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            corners_[corner][axis] = (corner >> axis) % 2 == 0 ? least[axis] : most[axis];
+        }
+    }
+    // Its edges go three ways only; each stands for two.
+    measure({Vector{1, 0, 0}, Vector{0, 1, 0}, Vector{0, 0, 1}, Vector{1, 0, 0}, Vector{0, 1, 0}, Vector{0, 0, 1}});
+}
+
+void ShadowedSlice::measure(const std::array<Vector, 6>& edges) noexcept {
+    for (std::size_t at = 0; at < edges.size(); ++at) {
+        ways_[at] = cross(light_, edges[at]);
+        reach_[at] = reachAlong(ways_[at]);
+    }
+    last_ = reachAlong(light_)[1];
+}
+
+std::array<float, 2> ShadowedSlice::reachAlong(const Vector& way) const noexcept {
+    float least = dotOf(way, corners_[0]);
+    float most = least;
+    for (const Vector& kCorner : corners_) {
+        least = std::min(least, dotOf(way, kCorner));
+        most = std::max(most, dotOf(way, kCorner));
+    }
+    return {least, most};
+}
+
+bool ShadowedSlice::shadowedBy(const ShadowCandidate& caster) const noexcept {
+    const auto kParted = [&](const Vector& way, const std::array<float, 2>& reach) {
+        const float kAt = dotOf(way, caster.center);
+        const float kReach = caster.along(way) + (margin_ * std::sqrt(dotOf(way, way)));
+        return kAt - kReach > reach[1] || kAt + kReach < reach[0];
+    };
+    if (dotOf(light_, caster.center) - caster.along(light_) > last_ + margin_) {
+        return false;
+    }
+    for (std::size_t at = 0; at < ways_.size(); ++at) {
+        if (kParted(ways_[at], reach_[at])) {
+            return false;
+        }
+    }
+    return std::ranges::none_of(caster.half, [&](const Vector& half) {
+        const Vector kWay = cross(light_, half);
+        return kParted(kWay, reachAlong(kWay));
+    });
 }
 
 } // namespace rawframe::render_scene

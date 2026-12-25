@@ -17,6 +17,10 @@ inline Vector cross(const Vector& a, const Vector& b) noexcept {
     return {(a[1] * b[2]) - (a[2] * b[1]), (a[2] * b[0]) - (a[0] * b[2]), (a[0] * b[1]) - (a[1] * b[0])};
 }
 
+inline float dotOf(const Vector& a, const Vector& b) noexcept {
+    return (a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]);
+}
+
 /// `a` made a meter long; straight up if it has no length.
 inline Vector normalized(const Vector& a) noexcept {
     const float kLength = std::sqrt((a[0] * a[0]) + (a[1] * a[1]) + (a[2] * a[2]));
