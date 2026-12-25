@@ -220,7 +220,7 @@ void Particles::giveChannels(std::span<Placed> drawn) {
 }
 
 void Particles::faceSun(const Frame& frame, std::span<Placed> drawn, const Viewer& viewer) {
-    if (!viewer.sun.has_value()) {
+    if (!viewer.sun.has_value() || !viewer.sunShines) {
         sunSteps_ = {};
         return;
     }
@@ -273,7 +273,10 @@ void Particles::faceSun(const Frame& frame, std::span<Placed> drawn, const Viewe
         // Two texels to spare on every side, and one that the middle moves by.
         // Four steps are twice the width. It widens at once and narrows only
         // by two, so a body that breathes about a step stays with one.
-        const double kWide = std::max({ends[0][1] - ends[0][0], ends[1][1] - ends[1][0], 0.01F});
+        // Past the most, which no sound game reaches, a texel tells nothing.
+        constexpr double kMost = 1e9;
+        const double kWide =
+            std::clamp(std::max(double{ends[0][1]} - ends[0][0], double{ends[1][1]} - ends[1][0]), 0.01, kMost);
         const int kWants = static_cast<int>(std::ceil(std::log2(kWide / (kSunTexels - 5)) * 4));
         step = step.has_value() && kWants <= *step && kWants > *step - 2 ? *step : kWants;
         const double kTexel = std::exp2(*step / 4.0);

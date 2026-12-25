@@ -415,6 +415,9 @@ struct Viewer {
     /// with a material, by its place among the view's. Without either,
     /// nothing is lit.
     std::optional<Vector> sun;
+    /// Whether that sun has any light: without, nothing is worked out of how
+    /// deep a body lies toward it.
+    bool sunShines = true;
     std::function<Falls(std::uint32_t material)> lit;
 };
 
