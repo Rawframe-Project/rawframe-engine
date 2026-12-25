@@ -586,6 +586,9 @@ struct ReplicationClient::State {
         if (interpolation) {
             interpolation->heard(kHeader->serverTick);
         }
+        if (tickBlend) {
+            tickBlend->heard(kHeader->serverTick);
+        }
         for (const Staged& record : staged) {
             session.appliedAt[{record.net, record.component}] = kHeader->serverTick;
             ++statistics.recordsApplied;
