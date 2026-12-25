@@ -1,0 +1,158 @@
+#include "winds.h"
+
+#include "rawframe/physics3d/components.h"
+#include "rawframe/world/world.h"
+#include "rawframe/world_kest/errors.h"
+#include "rawframe/world_kest/layouts.h"
+
+#include <array>
+#include <cstddef>
+#include <cstring>
+#include <span>
+#include <utility>
+
+namespace rawframe::world_kest {
+
+namespace {
+
+constexpr kest::Parameter kReal{kest::Slot::F64};
+constexpr std::array<kest::Parameter, 3> kPlaceTakes = {kReal, kReal, kReal};
+constexpr std::array<kest::Parameter, 1> kAirGives = {kest::Parameter{kest::Slot::Value, "rawframe.wind.Air"}};
+
+/// `Wind.at(x, y, z)`.
+void windDoor(kest::DoorCall& call, void* context) noexcept {
+    const auto* const kWinds = static_cast<const GameWinds*>(context);
+    const wind::Vec kAir =
+        kWinds != nullptr ? kWinds->field().at({call.real(0), call.real(1), call.real(2)}) : wind::Vec{};
+    if (!call.answerValue(std::as_bytes(std::span{kAir}))) {
+        call.fail("the program's Air is not the engine's");
+    }
+}
+
+class WindSystem final : public world::System {
+public:
+    explicit WindSystem(GameWinds& owner) noexcept : owner_(&owner) {
+    }
+    result::Status run(world::SystemContext& context) noexcept override {
+        owner_->gather(context.world);
+        return {};
+    }
+
+private:
+    GameWinds* owner_;
+};
+
+} // namespace
+
+std::unique_ptr<GameWinds> GameWinds::of(const GameDescription& game) {
+    auto made = std::make_unique<GameWinds>();
+    for (const GameComponent& component : game.components) {
+        if (ofEngineType(component, "rawframe.model.Wind")) {
+            made->windId_ = component.id;
+        } else if (ofEngineType(component, "rawframe.model.WindSource")) {
+            made->sourceIds_.push_back(component.id);
+        }
+    }
+    return made->windId_.has_value() || !made->sourceIds_.empty() ? std::move(made) : nullptr;
+}
+
+GameWinds::GameWinds() noexcept = default;
+
+GameWinds::~GameWinds() = default;
+
+result::Status GameWinds::declareSystems(const schema::SchemaRegistry& registry,
+                                         std::vector<world::SystemDeclaration>& systems) noexcept {
+    const auto kQuery = [&](schema::ComponentTypeId id,
+                            std::size_t size) -> result::Result<std::optional<world::ColumnQuery>> {
+        const auto kFound = registry.find(id);
+        if (!kFound.has_value()) {
+            return std::nullopt;
+        }
+        if (registry.descriptor(*kFound).size != size) {
+            return result::fail(result::ErrorClass::InvalidArgument,
+                                kWorldKestDomain,
+                                code(WorldKestError::BadGameLine),
+                                "the program's rawframe.model wind is not the engine's");
+        }
+        reads_.push_back(*kFound);
+        const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kFound, world::Access::Read}};
+        RAWFRAME_TRY_ASSIGN(world::ColumnQuery query, world::ColumnQuery::resolve(kTerms, registry));
+        return std::optional{std::move(query)};
+    };
+    reads_.clear();
+    sources_.clear();
+    if (windId_.has_value()) {
+        RAWFRAME_TRY_ASSIGN(wind_, kQuery(*windId_, sizeof(wind::Wind)));
+    }
+    for (const schema::ComponentTypeId kId : sourceIds_) {
+        RAWFRAME_TRY_ASSIGN(std::optional<world::ColumnQuery> query, kQuery(kId, sizeof(wind::WindSource)));
+        if (query.has_value()) {
+            sources_.push_back(*std::move(query));
+        }
+    }
+    for (auto& [kId, into] : {std::pair{physics3d::Pose3D::kComponentTypeId, &pose_},
+                              std::pair{physics3d::Velocity3D::kComponentTypeId, &velocity_}}) {
+        into->reset();
+        if (const auto kFound = registry.find(kId); kFound.has_value()) {
+            *into = *kFound;
+            reads_.push_back(*kFound);
+        }
+    }
+    system_ = std::make_unique<WindSystem>(*this);
+    systems.push_back(world::SystemDeclaration{
+        .identity = kWindSystem, .phase = world::Phase::BeginTick, .reads = reads_, .system = system_.get()});
+    return {};
+}
+
+void GameWinds::gather(world::World& world) {
+    // The first in the World's order, as the picture takes it.
+    std::optional<wind::Wind> blows;
+    if (wind_.has_value()) {
+        wind_->forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+            if (!blows.has_value() && !chunk.entities.empty()) {
+                std::memcpy(&blows.emplace(), chunk.columns[0], sizeof(wind::Wind));
+            }
+        });
+    }
+    placed_.clear();
+    const world::World& kWorld = world;
+    for (world::ColumnQuery& query : sources_) {
+        query.forEachChunk(world, [&](const world::ColumnChunk& chunk) {
+            for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
+                const auto* const kPose =
+                    pose_ ? static_cast<const physics3d::Pose3D*>(kWorld.getErased(chunk.entities[row], *pose_))
+                          : nullptr;
+                if (kPose == nullptr) {
+                    continue;
+                }
+                wind::Placed& placed = placed_.emplace_back();
+                std::memcpy(
+                    &placed.source, chunk.columns[0] + (row * sizeof(wind::WindSource)), sizeof(wind::WindSource));
+                placed.place = {kPose->x, kPose->y, kPose->z};
+                placed.rotation = {kPose->qx, kPose->qy, kPose->qz, kPose->qw};
+                if (const auto* const kGoes = velocity_ ? static_cast<const physics3d::Velocity3D*>(
+                                                              kWorld.getErased(chunk.entities[row], *velocity_))
+                                                        : nullptr;
+                    kGoes != nullptr) {
+                    placed.velocity = {kGoes->x, kGoes->y, kGoes->z};
+                }
+            }
+        });
+    }
+    field_ = wind::Field{blows.value_or(wind::Wind{}), placed_};
+}
+
+const wind::Field& GameWinds::field() const noexcept {
+    return field_;
+}
+
+result::Status addWindDoors(kest::DoorTable& doors, const GameWinds* winds) {
+    return doors.add(kest::Door{.name = "Wind.at",
+                                .function = &windDoor,
+                                .context = const_cast<GameWinds*>(winds),
+                                .takes = kPlaceTakes,
+                                .gives = kAirGives,
+                                .safeForUntrusted = true});
+}
+
+} // namespace rawframe::world_kest

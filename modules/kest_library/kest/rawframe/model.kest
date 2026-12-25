@@ -341,7 +341,8 @@ struct Sun {
 // wind of a game that had none is there at once; a change of `gustSize`
 // lays the gusts anew, so they jump. Every player has the same wind, but
 // where its gusts are is each screen's own once the wind has changed, so a
-// rule of the game goes by the velocity and never by a gust. A game declares
+// rule of the game goes by the velocity and never by a gust: rawframe.wind
+// tells it the air at a place. A game declares
 // at most one; without one the air is still.
 struct Wind {
     velocityX: f32
@@ -375,7 +376,8 @@ struct Wind {
 // For a train at 18 meters a second a `carry` of a third and a `reach` of 8
 // move the air by some 4 meters a second a meter beside it, by 2.5 at two
 // meters and by next to nothing past five. Where a wake lies is each
-// screen's own, so no rule of the game goes by it.
+// screen's own, so no rule of the game goes by it: rawframe.wind tells it
+// what the sources blow and drag along where they are.
 struct WindSource {
     radius: f32
     length: f32

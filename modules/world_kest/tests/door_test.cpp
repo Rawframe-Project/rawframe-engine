@@ -298,6 +298,70 @@ RAWFRAME_TEST(AWalkerAsksItsWayAcrossTheWaypoints) {
     RAWFRAME_EXPECT(refusals.told == 1);
 }
 
+RAWFRAME_TEST(ARuleAsksHowTheAirMoves) {
+    play("breeze.game", 2, [](world::World& world) {
+        const auto kFelt =
+            world.registry().find(schema::ComponentTypeId::fromText("c83b16d4-50f9-47e2-a1d8-f4092e7b6c15"));
+        const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kFelt, world::Access::Read}};
+        auto query = world::ColumnQuery::resolve(kTerms, world.registry());
+        // breeze.kest's Felt: before the fan, behind it, and far from it.
+        std::array<std::array<float, 3>, 3> felt{};
+        query->forEachChunk(world, [&felt](const world::ColumnChunk& chunk) {
+            if (!chunk.entities.empty()) {
+                std::memcpy(&felt, chunk.columns[0], sizeof felt);
+            }
+        });
+        // Three meters before a fan of 8 m/s, a radius of one and a reach of
+        // six, some three tenths are left; and half of its own way up.
+        RAWFRAME_EXPECT(std::abs(felt[0][0] - 3) < 0.01F && felt[0][1] > 0.1F && felt[0][1] < 0.5F);
+        RAWFRAME_EXPECT(felt[0][2] < -2 && felt[0][2] > -3);
+        RAWFRAME_EXPECT((felt[1] == std::array<float, 3>{3, 0, 0}) && (felt[2] == std::array<float, 3>{3, 0, 0}));
+    });
+    // A client that predicts feels the wind it was sent as a neighbor.
+    const auto kFiles = world_kest::GameFiles::fromHeld(
+        "sail.game",
+        {{"sail.game",
+          "program sail.kest\n"
+          "component 5b0e93c7-21d6-4a8f-b7e4-0c69f2a18d35 sail.wind rawframe.model.Wind\n"
+          "component e1c47a28-9f50-4b36-8d12-73a5be0f6c94 sail.boat Boat\n"
+          "replicate sail.wind sail.boat\n"
+          "nearby sail.wind\n"
+          "player sail.boat\n"
+          "input sail.boat\n"
+          "system sail.go simulation go write sail.boat predicted\n"},
+         {"sail.kest",
+          "module sail\n\nimport rawframe.model\nimport rawframe.wind\n\nstruct Boat {\n    speed: f32\n}\n\n"
+          "fn go(count: i32, boats: [Boat]) {\n    boats[0].speed = wind.at(0.0, 0.0, 0.0).x\n}\n\n"
+          "fn blow(winds: [model.Wind]) {\n}\n"}});
+    RAWFRAME_EXPECT(kFiles.has_value());
+    const auto kCompiled = kFiles->compile("sail.kest", {});
+    RAWFRAME_EXPECT(kCompiled.has_value());
+    std::vector<schema::ComponentDescriptor> descriptors;
+    for (const world_kest::GameComponent& component : kFiles->description().components) {
+        const auto kLayout = world_kest::componentLayout(kFiles->description(), **kCompiled, component);
+        descriptors.push_back({.id = component.id,
+                               .name = component.name,
+                               .size = kLayout->size,
+                               .alignment = kLayout->alignment,
+                               .plainData = true});
+    }
+    auto predictor = world_kest::makePredictor(
+        world_kest::PredictorSettings{.program = *kCompiled,
+                                      .game = &kFiles->description(),
+                                      .descriptors = descriptors,
+                                      .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000}});
+    RAWFRAME_EXPECT(predictor.has_value());
+    const std::array<float, 4> kWind = {4, 0, 0, 0};
+    const std::array<world_replication::NeighborValue, 1> kSent = {world_replication::NeighborValue{
+        .entity = 1, .component = descriptors[0].id, .value = std::as_bytes(std::span{kWind})}};
+    const std::array<float, 1> kStill{};
+    float speed = 0;
+    RAWFRAME_EXPECT((*predictor)->place(kSent).has_value());
+    RAWFRAME_EXPECT((*predictor)->step(std::as_bytes(std::span{kStill}), world::TickIndex{1}).has_value());
+    std::memcpy(&speed, (*predictor)->get(descriptors[1].id).data(), sizeof speed);
+    RAWFRAME_EXPECT(speed == 4);
+}
+
 RAWFRAME_TEST(AWaypointGraphOverCapacityIsRefusedAndSaysSo) {
     // A sink keeping the whole-graph refusals told, and their counts.
     class Refusals final : public diagnostics::Sink {

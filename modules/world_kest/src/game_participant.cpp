@@ -50,6 +50,7 @@
 #include "timers.h"
 #include "ui_doors.h"
 #include "waypoints.h"
+#include "winds.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -356,6 +357,8 @@ public:
             waypoints_ = std::make_unique<GameWaypoints>();
         }
         RAWFRAME_TRY(addWaypointDoors(doors, waypoints_.get()));
+        winds_ = GameWinds::of(game_);
+        RAWFRAME_TRY(addWindDoors(doors, winds_.get()));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kHeap, configuration.unsignedInteger("kest.heap_bytes", 64U << 20U));
         // Half a million steps: about 3.5 ms of a spinning loop here, so a
         // system that runs away is stopped within the 8 ms
@@ -407,6 +410,9 @@ public:
         }
         if (waypoints_ != nullptr) {
             RAWFRAME_TRY(simulation_->addSystems(*waypoints_));
+        }
+        if (winds_ != nullptr) {
+            RAWFRAME_TRY(simulation_->addSystems(*winds_));
         }
         if (splines_ != nullptr) {
             RAWFRAME_TRY(simulation_->addSystems(*splines_));
@@ -1193,6 +1199,7 @@ private:
     std::unique_ptr<GameGrids> grids_;
     std::unique_ptr<NavigationTicks> navigationTicks_;
     std::unique_ptr<GameWaypoints> waypoints_;
+    std::unique_ptr<GameWinds> winds_;
     std::unique_ptr<GameSplines> splines_;
     std::unique_ptr<GameSequences> sequences_;
     std::unique_ptr<GameTimers> timers_;

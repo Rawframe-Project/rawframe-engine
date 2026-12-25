@@ -25,6 +25,7 @@
 #include "splines.h"
 #include "ui_doors.h"
 #include "waypoints.h"
+#include "winds.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -161,6 +162,8 @@ public:
             addNavigationDoors(doors, nullptr, game.navigation.has_value() ? &game.navigation->areas : nullptr));
         RAWFRAME_TRY(addGridDoors(doors, nullptr));
         RAWFRAME_TRY(addWaypointDoors(doors, nullptr));
+        winds_ = GameWinds::of(game);
+        RAWFRAME_TRY(addWindDoors(doors, winds_.get()));
         // Nor does it measure splines: a predicted follower finds none.
         RAWFRAME_TRY(addSplineDoors(doors, nullptr));
         // Nor sequences: a predicted reader finds no event.
@@ -175,6 +178,9 @@ public:
                                 .jumpsHeard = std::ranges::contains(game.predicted, world::Jumps::kComponentName)}));
         std::vector<world::SystemDeclaration> scheduled;
         RAWFRAME_TRY(systems_->declareSystems(*registry_, scheduled));
+        if (winds_ != nullptr) {
+            RAWFRAME_TRY(winds_->declareSystems(*registry_, scheduled));
+        }
         if (settings.timers.has_value()) {
             GameTimerSettings counted = *settings.timers;
             counted.destroys = false;
@@ -355,6 +361,7 @@ private:
     std::shared_ptr<PredictedStatics> statics_;
     /// A client knows no one's interest but its own: nothing is gated.
     PhysicsDoorContext doorContext_;
+    std::unique_ptr<GameWinds> winds_;
     /// Never set: prediction plays no animation.
     AnimationDoorContext animationDoors_;
     std::optional<world::Schedule> schedule_;

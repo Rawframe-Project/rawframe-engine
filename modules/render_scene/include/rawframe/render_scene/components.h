@@ -5,6 +5,7 @@
 // its scene loads, which the scene's CPU half (scene.h) copies out of a
 // World.
 
+#include "rawframe/wind/wind.h"
 #include "rawframe/world/entity.h"
 
 #include <cstdint>
@@ -191,29 +192,8 @@ struct Sun {
     float angle = 0;
 };
 
-/// `rawframe.model.Wind` as C++ reads it.
-struct Wind {
-    float velocityX = 0;
-    float velocityZ = 0;
-    float gust = 0;
-    float gustSize = 0;
-};
-
-/// `rawframe.model.WindSource` as C++ reads it.
-struct WindSource {
-    float radius = 0;
-    float length = 0;
-    float reach = 0;
-    float along = 0;
-    float outward = 0;
-    float around = 0;
-    float carry = 0;
-    float settle = 0;
-    float spread = 0;
-    float rough = 0;
-
-    friend bool operator==(const WindSource&, const WindSource&) = default;
-};
+using wind::Wind;
+using wind::WindSource;
 
 /// `rawframe.model.Sky` as C++ reads it.
 struct Sky {
