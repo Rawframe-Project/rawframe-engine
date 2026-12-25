@@ -4,6 +4,7 @@ together are named whichever of the two changed what the other uses, and two
 that cannot are let through."""
 
 import io
+import os
 import subprocess
 import tempfile
 import unittest
@@ -28,7 +29,10 @@ class Meets(unittest.TestCase):
 
     def test_a_module_left_by_a_move_and_a_new_dependency_count(self):
         # The request makes audio use physics; main moves a file out of physics.
-        with tempfile.TemporaryDirectory() as root:
+        # A push hook names its repository to git by GIT_DIR, and all below would
+        # be done to that one.
+        own = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        with mock.patch.dict(os.environ, own, clear=True), tempfile.TemporaryDirectory() as root:
             root = Path(root)
 
             def commit(files, *removed):
