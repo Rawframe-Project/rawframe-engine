@@ -204,7 +204,8 @@ Look lookOf(const render_scene::SceneFrame& scene, std::uint32_t material) noexc
 
 Placed placeDraws(const render_scene::SceneFrame& scene,
                   const std::map<std::uint64_t, const HeldMesh*>& usable,
-                  std::uint64_t& modelsLeftOut) {
+                  std::uint64_t& modelsLeftOut,
+                  std::span<const std::uint8_t> anew) {
     Placed placed;
     std::vector<Look> looks;
     looks.reserve(scene.materials.size());
@@ -226,8 +227,14 @@ Placed placeDraws(const render_scene::SceneFrame& scene,
         const render_scene::ShadowCascade& kCascade = scene.shadows.cascades[at];
         appendCasters(placing, kSunCasters.subspan(kCascade.firstCaster, kCascade.casterCount), placed.cascadeRuns[at]);
     }
-    for (const render_scene::ShadowSlot& slot : scene.lightShadows.slots) {
-        appendCasters(placing, kCasters.subspan(slot.firstCaster, slot.casterCount), placed.slotRuns.emplace_back());
+    for (std::size_t at = 0; at < scene.lightShadows.slots.size(); ++at) {
+        const render_scene::ShadowSlot& kSlot = scene.lightShadows.slots[at];
+        const auto kAll = kCasters.subspan(kSlot.firstCaster, kSlot.casterCount);
+        appendCasters(placing, anew.empty() ? kAll : kAll.subspan(kSlot.stillCount), placed.slotRuns.emplace_back());
+        Casters& still = placed.stillRuns.emplace_back();
+        if (at < anew.size() && anew[at] != 0) {
+            appendCasters(placing, kAll.first(kSlot.stillCount), still);
+        }
     }
     return placed;
 }

@@ -76,52 +76,6 @@ SceneFrame wall(render_scene::ShadowFilter filter) {
     return made;
 }
 
-/// A dark room's frame: a white floor two meters below the eye, a
-/// half-meter box standing on it eight ahead, and a light to its right
-/// casting its shadow left: a spot three meters up shining down, or a lamp
-/// at the eye's height; one cluster holding it, and its squares of a small
-/// atlas taking both models, as the queue stage would place them; exposed
-/// for a dim room.
-SceneFrame lamplit(bool spot) {
-    SceneFrame frame = looking();
-    frame.lights.sun = {0, 0, 0};
-    frame.lights.ground = {0, 0, 0};
-    frame.lights.sky = {0, 0, 0};
-    frame.exposure = 0;
-    frame.shadows.count = 0;
-    SceneDraw floor = box(8, 1, {1, 1, 1, 1});
-    floor.model[0] = 10;
-    floor.model[5] = 0.1F;
-    floor.model[10] = 10;
-    floor.model[13] = -2;
-    SceneDraw cube = box(8, 0.5F, {1, 1, 1, 1});
-    cube.model[13] = -1.4F;
-    frame.draws = {floor, cube};
-    render_scene::SceneLight light{.position = {2, spot ? 1.0F : 0.0F, -8}, .range = 10};
-    const float kCandela = spot ? 300 / std::numbers::pi_v<float> : 1200 / (4 * std::numbers::pi_v<float>);
-    light.intensity = {kCandela, kCandela, kCandela};
-    if (spot) {
-        light.spot = true;
-        light.direction = {0, -1, 0};
-        light.cosInner = std::cos(0.9F);
-        light.cosOuter = std::cos(1.1F);
-    }
-    light.shadowSlots = spot ? 1 : 6;
-    frame.lights3d = {light};
-    frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, 1, 0, 0}, .indices = {0}};
-    frame.lightShadows.side = 512;
-    frame.lightShadows.casters = {floor, cube};
-    for (std::uint32_t face = 0; face < light.shadowSlots; ++face) {
-        render_scene::ShadowSlot slot = render_scene::shadowSlotOf(light, face);
-        slot.x = (face % 4) * 128;
-        slot.y = (face / 4) * 128;
-        slot.side = 128;
-        slot.casterCount = 2;
-        frame.lightShadows.slots.push_back(slot);
-    }
-    return frame;
-}
-
 /// How much of `lamp`, a ball, `lamplit`'s box leaves to see from `place`.
 float seenOf(const render_scene::SceneLight& lamp, const std::array<float, 3>& place) {
     const std::array<float, 3> kWay = {

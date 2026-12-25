@@ -932,7 +932,7 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
             {
                 // The squares are placed about the view's eye, which is not
                 // the mirror's.
-                held = lightShadow(slots[uint(light.shadow.x) + (light.shadow.y > 1.5 ? faceOf(-toLight) : 0u)],
+                held = lightShadow(slots[uint(light.shadow.x) + (light.shadow.y > 1.5 ? faceOf(-toLight, light.direction) : 0u)],
                                    placed - 2.0 * frame.mirror.w * frame.mirror.xyz,
                                    litSide(surface, normal, toward));
             }

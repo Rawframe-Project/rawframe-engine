@@ -12,6 +12,7 @@
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/world/column_query.h"
+#include "resting.h"
 #include "skinning.h"
 #include "stands.h"
 
@@ -182,6 +183,7 @@ struct Scene::State {
     /// kept for the view asks for shadows.
     std::vector<ShadowCandidate> candidates;
     std::vector<ShadowAsker> shadowed;
+    RestingCasters resting;
     /// Where each material was last named for the uploads.
     std::vector<std::size_t> namedAt;
     /// What the clusters name this frame.

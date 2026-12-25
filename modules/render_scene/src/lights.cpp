@@ -1,5 +1,7 @@
 #include "lights.h"
 
+#include "resting.h"
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -27,14 +29,10 @@ std::pair<std::uint32_t, std::uint32_t> mortonOf(std::uint64_t index) noexcept {
     return {x, y};
 }
 
-/// The models within a square's view and the light's reach, in draw
-/// order, into its run of casters.
-void cast(SceneLightShadows& out,
-          ShadowSlot& slot,
-          float range,
-          std::span<const ShadowCandidate> candidates,
-          const SceneLimits& limits) {
-    slot.firstCaster = static_cast<std::uint32_t>(out.casters.size());
+/// The models within a square's view and the light's reach, in draw order.
+std::vector<const ShadowCandidate*>
+castersOf(const ShadowSlot& slot, float range, std::span<const ShadowCandidate> candidates) {
+    std::vector<const ShadowCandidate*> casters;
     // The four sides of its view, each way out, through the light.
     std::array<Vector, 4> sides{};
     for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -60,13 +58,9 @@ void cast(SceneLightShadows& out,
             !kCandidate.within(slot.position, range)) {
             continue;
         }
-        if (out.casters.size() == limits.maximumModels) {
-            ++out.overLimit;
-            continue;
-        }
-        out.casters.push_back(kCandidate.draw);
+        casters.push_back(&kCandidate);
     }
-    slot.casterCount = static_cast<std::uint32_t>(out.casters.size()) - slot.firstCaster;
+    return casters;
 }
 
 } // namespace
@@ -103,9 +97,17 @@ ShadowSlot shadowSlotOf(const SceneLight& light, std::uint32_t face) noexcept {
     } else {
         constexpr std::array<Vector, 6> kFaces = {
             {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
-        slot.forward = kFaces[face];
+        const std::array<Vector, 3> kTurn = turnOf(light.turn);
+        const auto kTurned = [&kTurn](const Vector& way) {
+            Vector turned{};
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                turned[axis] = (kTurn[0][axis] * way[0]) + (kTurn[1][axis] * way[1]) + (kTurn[2][axis] * way[2]);
+            }
+            return turned;
+        };
+        slot.forward = kTurned(kFaces[face]);
         slot.tangent = 1;
-        up = face == 2 || face == 3 ? Vector{0, 0, 1} : Vector{0, 1, 0};
+        up = kTurned(face == 2 || face == 3 ? Vector{0, 0, 1} : Vector{0, 1, 0});
     }
     slot.right = normalized(cross(slot.forward, up));
     slot.up = cross(slot.right, slot.forward);
@@ -182,11 +184,13 @@ void clusterLights(SceneFrame& frame,
                         .spot = instance->spot,
                         .radius = std::isfinite(kLight.radius) ? std::clamp(kLight.radius, 0.0F, kRange / 2) : 0.0F,
                         .shine = std::isfinite(kLight.drawn) ? 1 - std::clamp(kLight.drawn, 0.0F, 1.0F) : 1.0F};
-        if (instance->spot) {
-            const bool kTurned = std::ranges::any_of(instance->rotation, [](float value) {
+        if (std::ranges::any_of(instance->rotation, [](float value) {
                 return value != 0;
-            });
-            const std::array<Vector, 3> kTurn = turnOf(kTurned ? instance->rotation : std::array<float, 4>{0, 0, 0, 1});
+            })) {
+            made.turn = instance->rotation;
+        }
+        if (instance->spot) {
+            const std::array<Vector, 3> kTurn = turnOf(made.turn);
             made.direction = normalized({-kTurn[2][0], -kTurn[2][1], -kTurn[2][2]});
             const float kOuter = std::clamp(kLight.outer, 0.0F, std::numbers::pi_v<float>);
             const float kInner = std::clamp(kLight.inner, 0.0F, kOuter);
@@ -278,7 +282,9 @@ void shadowLights(SceneFrame& frame,
                   std::vector<ShadowAsker>& shadowed,
                   std::span<const ShadowCandidate> candidates,
                   const LightShadowSettings& atlas,
-                  const SceneLimits& limits) {
+                  const SceneLimits& limits,
+                  RestingCasters& resting) {
+    resting.begin();
     SceneLightShadows& out = frame.lightShadows;
     out.side = 0;
     out.slots.clear();
@@ -346,7 +352,9 @@ void shadowLights(SceneFrame& frame,
     }
     shareOut(granted, kCells, atlas.smallest);
     out.side = atlas.side;
-    std::ranges::stable_sort(granted, std::greater{}, &Sharer::side);
+    std::ranges::sort(granted, [](const Sharer& left, const Sharer& right) {
+        return left.side != right.side ? left.side > right.side : left.at < right.at;
+    });
     std::uint64_t cursor = 0;
     for (const Sharer& sharer : granted) {
         shadowed[sharer.at].side = sharer.side;
@@ -360,7 +368,16 @@ void shadowLights(SceneFrame& frame,
             slot.x = kX * atlas.smallest;
             slot.y = kY * atlas.smallest;
             slot.side = sharer.side;
-            cast(out, slot, light.range, candidates, limits);
+            std::vector<const ShadowCandidate*> casters = castersOf(slot, light.range, candidates);
+            const std::size_t kRoom = limits.maximumModels - out.casters.size();
+            out.overLimit += casters.size() - std::min(casters.size(), kRoom);
+            casters.resize(std::min(casters.size(), kRoom));
+            resting.sort(slot, shadowed[sharer.at].entity, light.spot ? 6 : face, casters, frame);
+            slot.firstCaster = static_cast<std::uint32_t>(out.casters.size());
+            slot.casterCount = static_cast<std::uint32_t>(casters.size());
+            for (const ShadowCandidate* const kCaster : casters) {
+                out.casters.push_back(kCaster->draw);
+            }
             out.slots.push_back(slot);
         }
     }

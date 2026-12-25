@@ -60,10 +60,12 @@ public float falloffOf(Light light, float3 toward, float square)
     return falloff;
 }
 
-// Which of a point light's six squares holds what lies `along` from it: +X, -X,
-// +Y, -Y, +Z, -Z.
-public uint faceOf(float3 along)
+// Which of a point light's six squares holds what lies `from` it: +X, -X, +Y,
+// -Y, +Z, -Z, of its own axes, `turn` a quaternion of the World's to them.
+public uint faceOf(float3 from, float4 turn)
 {
+    const float3 aside = 2.0 * cross(from, turn.xyz);
+    const float3 along = from + turn.w * aside + cross(aside, turn.xyz);
     const float3 axes = abs(along);
     return axes.x >= axes.y && axes.x >= axes.z ? (along.x >= 0.0 ? 0u : 1u)
            : axes.y >= axes.z                   ? (along.y >= 0.0 ? 2u : 3u)
