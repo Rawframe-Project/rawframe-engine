@@ -81,6 +81,9 @@ public:
     /// The same of a scene's text, named `path` in what refuses it.
     [[nodiscard]] result::Result<SceneSpawns>
     sceneSpawns(const GameFiles& files, std::string_view sceneText, const std::string& path) const;
+    /// The same of a scene read already, or refused.
+    [[nodiscard]] result::Result<SceneSpawns>
+    sceneSpawns(const GameFiles& files, result::Result<scene::Scene> authored, const std::string& path) const;
 
     /// A scene's text read as `sceneSpawns` reads it, its persistent
     /// entities named as `addScenes` names them.
