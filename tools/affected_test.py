@@ -58,11 +58,17 @@ class Meets(unittest.TestCase):
             with mock.patch.object(affected, "ROOT", root), redirect_stdout(io.StringIO()) as said:
                 affected.print_meets("request", "line")
             self.assertIn("audio", said.getvalue().split())
-            # What the graph cannot place is named by its file.
-            commit({"tools/some_test.py": "\n", "third_party/lib/a.h": body})
+            # A library is in the modules that link it, by way of another too.
+            commit({"modules/physics/CMakeLists.txt": "target_link_libraries(rawframe_physics PRIVATE\n  top::top)\n",
+                    "third_party/lib/a.h": body, "third_party/top.cmake": "set(TOP_USES lib)\n"})
             with mock.patch.object(affected, "ROOT", root), redirect_stdout(io.StringIO()) as said:
                 affected.print_meets("request", "line")
-            self.assertEqual(said.getvalue(), "everything third_party/lib/a.h\n")
+            self.assertEqual(said.getvalue(), "audio\n")
+            # What the graph cannot place is named by its file.
+            commit({"tools/some_test.py": "\n", "third_party/unlinked/a.h": body})
+            with mock.patch.object(affected, "ROOT", root), redirect_stdout(io.StringIO()) as said:
+                affected.print_meets("request", "line")
+            self.assertEqual(said.getvalue(), "everything third_party/unlinked/a.h\n")
 
 
 if __name__ == "__main__":

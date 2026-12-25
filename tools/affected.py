@@ -20,7 +20,9 @@ the full check after the push running everything.
 With --meets it says instead where <head> and what <main> (origin/main unless
 named) has taken since <head> left it can break each other, each being right
 alone: the modules and hosts, `scenarios` and `games` that one of the two
-changed and the other's change reaches, one per line, or nothing. `everything`
+changed and the other's change reaches, one per line, or nothing. A vendored
+library counts as the modules that link it, and a template as the program that
+makes a game of it. `everything`
 stands for a change the graph cannot place, and the line goes on with the first
 file that made it so, of each side that has one. The graph is that of both sides
 together, whatever is checked out. Where it prints nothing, no build of the two
@@ -93,16 +95,51 @@ def hosts():
     return named
 
 
+def libraries():
+    """Each vendored library's name to the modules that link it, itself or
+    another that is built with it. One that no module links is left out."""
+    bare = lambda name: name.replace("_", "-").removeprefix("rawframe-")
+    names = {bare(path.stem if path.suffix == ".cmake" else path.name) for path in (ROOT / "third_party").glob("*")}
+
+    def named_in(listing, inside):
+        text = listing.read_text(encoding="utf-8")
+        words = {bare(word) for call in re.findall(inside, text) for word in re.findall(r"[\w-]+", call)}
+        return {name for name in names if any(re.match(rf"{re.escape(name)}(-|$)", word) for word in words)}
+
+    linked = {listing.parent.name: named_in(listing, r"target_link_libraries\(([^)]*)\)")
+              for listing in (ROOT / "modules").glob("*/CMakeLists.txt")}
+    # What a library's own file here names is built with it.
+    beside = {bare(listing.stem): named_in(listing, r"(?m)^[^#\n]*") for listing in (ROOT / "third_party").glob("*.cmake")}
+    used = {}
+    for module, direct in linked.items():
+        for name in reaching_down(direct, beside):
+            used.setdefault(name, set()).add(module)
+    return used
+
+
+def reaching_down(names, uses):
+    """`names` and all that one of them uses, to the bottom."""
+    found, left = set(), list(names)
+    while left:
+        name = left.pop()
+        if name not in found:
+            found.add(name)
+            left.extend(uses.get(name, ()))
+    return found
+
+
 def tests_in(tree, directory):
     listed = run("ctest", "--test-dir", str(tree / directory), "-N")
     return re.findall(r"^\s*Test\s+#\d+: (\S+)", listed, re.MULTILINE)
 
 
-def touched(paths, depends, programs):
+def touched(paths, depends, programs, linked=None):
     """What a change of `paths` is in: modules and hosts by name, the scenarios,
     the games, which tests of several modules compile and play, and `everything`
-    for what the graph cannot place."""
+    for what the graph cannot place. A library of `linked` is in the modules
+    that link it, and a template in the program that makes a game of it."""
     owners = {directory: name for name, directory in programs.items()}
+    linked = linked or {}
     names = set()
     for path in paths:
         parts = path.split("/")
@@ -116,9 +153,18 @@ def touched(paths, depends, programs):
             names.add("scenarios")
         elif parts[0] == "games":
             names.add("games")
+        elif parts[0] == "templates" and "author" in programs:
+            names.add("author")
+        elif parts[0] == "third_party" and library_of(parts[1]) in linked:
+            names |= linked[library_of(parts[1])]
         else:
             names.add("everything")
     return names
+
+
+def library_of(name):
+    """The library that a folder or a file of third_party is of."""
+    return name.removesuffix(".cmake").replace("_", "-")
 
 
 def reaching(names, depends):
@@ -136,9 +182,9 @@ def reaching(names, depends):
     return reached
 
 
-def unplaced(paths, depends, programs):
+def unplaced(paths, depends, programs, linked):
     """The first of `paths` that the graph cannot place, if there is one."""
-    return next((path for path in paths if "everything" in touched([path], depends, programs)), None)
+    return next((path for path in paths if "everything" in touched([path], depends, programs, linked)), None)
 
 
 def meets(ours, theirs, depends):
@@ -161,12 +207,13 @@ def print_meets(head, main_line):
             depends.setdefault(name, set()).update(deps)
     # A host that is not checked out counts as everything.
     programs = hosts()
+    linked = libraries()
     changes = []
     reasons = []
     for side, its in ((head, graphs[1]), (main_line, graphs[2])):
         paths = run("git", "diff", "--name-only", "--no-renames", base, side).split()
-        names = touched(paths, depends, programs)
-        reasons.append(unplaced(paths, depends, programs))
+        names = touched(paths, depends, programs, linked)
+        reasons.append(unplaced(paths, depends, programs, linked))
         # A module whose line changed is changed itself.
         changes.append(names | {name for name in depends if graphs[0].get(name) != its.get(name)})
     ours, theirs = changes
