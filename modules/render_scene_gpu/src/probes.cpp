@@ -201,6 +201,8 @@ std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& fra
         }
         block.extent[3] = 1;
         block.irradiance = kLearned->second;
+        // The mean of its alpha short of one: it has windows.
+        block.light[3] = block.irradiance[0][3] * 0.282095F < 0.9999F ? 1.0F : 0.0F;
         const auto kHeld = std::ranges::find(cubes_, kProbe.environment, &Cube::picture);
         if (joined_ && kHeld != cubes_.end()) {
             block.place[3] = static_cast<float>(kHeld - cubes_.begin());

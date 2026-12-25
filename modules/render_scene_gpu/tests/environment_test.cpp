@@ -210,13 +210,21 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     constexpr std::uint64_t kRoom = 0x3a9e1c75d20b48f6ULL;
     constexpr std::uint64_t kGreen = 0x7c2d5e18a94b03f1ULL;
     constexpr std::uint64_t kMissing = 0x0e6b93d4c1a7582fULL;
+    constexpr std::uint64_t kOpen = 0x41d8f0637eb52c9aULL;
     const std::shared_ptr<const texture::Texture> kCube =
         cubeOf({{{0, 1, 0}, {0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {1, 1, 0}, {1, 0, 0}}});
     const std::shared_ptr<const texture::Texture> kGreenCube =
         cubeOf({{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}});
+    // The green room without its wall behind.
+    texture::Texture open = *kGreenCube;
+    std::fill_n(open.levels[0].bytes.begin() + (std::ptrdiff_t{4} * 4 * 4 * 8), 4 * 4 * 8, std::byte{0});
+    const auto kOpenCube = std::make_shared<const texture::Texture>(std::move(open));
     const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
         if (id == kPicture || id == kRoom) {
             return kCube;
+        }
+        if (id == kOpen) {
+            return kOpenCube;
         }
         return id == kGreen ? kGreenCube : nullptr;
     };
@@ -302,6 +310,20 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     print("away", kAway);
     print("sky in its place", kSky);
     RAWFRAME_EXPECT(kYellow(kAway) && kYellow(kSky));
+    // Where the room's wall behind is open, the sky's yellow is seen through it
+    // over the edge of what stands there, and below the edge dark land; and what
+    // faces the room's walls is green as ever.
+    render_scene::SceneProbe opening = kGreenRoomProbe;
+    opening.environment = kOpen;
+    frame.probes = {opening};
+    kNamed();
+    frame.skyline.assign(render_scene::kSkylineWays, -1.0F);
+    const std::array<int, 3> kOver = kCenter(frame);
+    frame.skyline.assign(render_scene::kSkylineWays, 1.0F);
+    const std::array<int, 3> kUnder = kCenter(frame);
+    print("over the edge", kOver);
+    print("under it", kUnder);
+    RAWFRAME_EXPECT(kYellow(kOver) && kUnder[0] + 60 < kOver[0] && kUnder[1] + 60 < kOver[1]);
 }
 
 RAWFRAME_TEST(WhatTheSkyGivesIsApartFromHowItLooks) {

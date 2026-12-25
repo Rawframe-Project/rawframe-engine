@@ -950,7 +950,7 @@ struct SceneRenderer::State {
                                          .uploadBytes = kParticleBytes,
                                          .timed = &open}));
         unfinished = unfinished || particles->waits();
-        RAWFRAME_TRY(capturing->declare(models->scene(), open.width, open.height, now.block.exposure[0]));
+        RAWFRAME_TRY(capturing->declare({models->scene(), models->solidDepth()}, open.width, open.height, *frame));
         RAWFRAME_TRY(metering->addPasses(models->scene()));
         RAWFRAME_TRY(temporal->addPass(models->scene(), models->motion(), models->depth()));
         // The post chain in the order: the temporal slot, the post
@@ -1179,7 +1179,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(models->recordLit(kDrawing, decalAtlas->drawn() > 0, skyBinding));
         RAWFRAME_TRY(shades->recordKeeping(*pipelines, table));
         RAWFRAME_TRY(particles->record());
-        RAWFRAME_TRY(capturing->record(models->scene()));
+        RAWFRAME_TRY(capturing->record());
         RAWFRAME_TRY(metering->record(*pipelines, models->scene(), now.width, now.height));
         RAWFRAME_TRY(temporal->record(*pipelines, models->scene(), models->motion()));
         RAWFRAME_TRY(post->record(*pipelines, material::Insertion::AfterTemporal));

@@ -20,6 +20,7 @@
 #include "rawframe/world_kest/layouts.h"
 #include "scene_state.h"
 #include "skinning.h"
+#include "skyline.h"
 
 #include <algorithm>
 #include <cmath>
@@ -313,6 +314,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     // The mesh and the material looked for last.
     auto lastMesh = meshes.end();
     auto lastMaterial = materials.end();
+    Skyline skyline{frame.skyline, camera.eye, behind.has_value() ? std::span<const ProbeInstance>{} : probes};
     for (const ModelInstance* instance : order) {
         const Model& kModel = instance->model;
         // A view to come wants what casts into it, though it is not in it.
@@ -492,6 +494,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             if (instance->casts == Casts::Nothing) {
                 casters = {};
             }
+            if (!hidden && !kBounds.ground.has_value()) {
+                skyline.stand(center, radius, half);
+            }
             for (const SceneDraw& kRun : casters) {
                 if (kLightShadows) {
                     candidates.push_back({.draw = kRun, .center = center, .radius = radius, .half = half});
@@ -614,6 +619,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         frame.placed += instance->placed ? 1 : 0;
         frame.tracked += instance->tracked ? 1 : 0;
     }
+    skyline.land(frame.grounds);
+    skyline.wood(frame.stands);
     // The translucent after the opaque, farthest first, so each blends
     // over what is behind it; the opaque keep their order.
     const auto kTranslucent = std::ranges::stable_partition(frame.draws, [this](const SceneDraw& draw) {

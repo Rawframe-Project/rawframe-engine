@@ -17,7 +17,8 @@ namespace rawframe::texture_import {
 namespace {
 
 using Vec = std::array<double, 3>;
-using Rgb = std::array<float, 3>;
+/// Red, green and blue, and how much of what is seen there is the picture's own.
+using Light = std::array<float, 4>;
 
 std::unexpected<result::Error> badSource(std::string_view why) {
     return result::fail(
@@ -251,7 +252,7 @@ namespace {
 
 /// The picture's light in a direction, bilinear, wrapping across and
 /// clamped at the poles: where `pictureDirection` puts it.
-Rgb pictureAt(const LightImage& image, const Vec& direction) noexcept {
+Light pictureAt(const LightImage& image, const Vec& direction) noexcept {
     const double kU = 0.5 + (base::atan2(direction[0], -direction[2]) / (2 * std::numbers::pi));
     const double kV = 0.5 - (base::asin(std::clamp(direction[1], -1.0, 1.0)) / std::numbers::pi);
     const double kX = (kU * image.width) - 0.5;
@@ -268,31 +269,34 @@ Rgb pictureAt(const LightImage& image, const Vec& direction) noexcept {
                                             kColumn(static_cast<std::int64_t>(kLeft) + 1)};
     const std::array<std::size_t, 2> kYs = {
         static_cast<std::size_t>(kTop), std::min(static_cast<std::size_t>(kTop) + 1, std::size_t{image.height} - 1)};
-    Rgb light{};
+    Light light{};
+    double own = 0;
     for (std::size_t row = 0; row < 2; ++row) {
         for (std::size_t column = 0; column < 2; ++column) {
             const double kWeight = (row == 0 ? 1 - kDown : kDown) * (column == 0 ? 1 - kAcross : kAcross);
-            const float* const kTexel = &image.rgb[((kYs[row] * image.width) + kXs[column]) * 3];
+            const std::size_t kAt = (kYs[row] * image.width) + kXs[column];
             for (std::size_t channel = 0; channel < 3; ++channel) {
-                light[channel] += static_cast<float>(kTexel[channel] * kWeight);
+                light[channel] += static_cast<float>(image.rgb[(kAt * 3) + channel] * kWeight);
             }
+            own += (image.own.empty() ? 1.0 : static_cast<double>(image.own[kAt])) * kWeight;
         }
     }
+    light[3] = static_cast<float>(own);
     return light;
 }
 
 /// A level of a cube in floats, the faces one after another.
 struct CubeLevel {
     std::uint32_t side = 0;
-    std::vector<Rgb> texels;
+    std::vector<Light> texels;
 
-    [[nodiscard]] const Rgb& at(std::uint32_t face, std::uint32_t x, std::uint32_t y) const noexcept {
+    [[nodiscard]] const Light& at(std::uint32_t face, std::uint32_t x, std::uint32_t y) const noexcept {
         return texels[((std::size_t{face} * side + y) * side) + x];
     }
 };
 
 /// The level's light in a direction, bilinear within the face it meets.
-Rgb levelAt(const CubeLevel& level, const Vec& direction) noexcept {
+Light levelAt(const CubeLevel& level, const Vec& direction) noexcept {
     const FacePoint kPoint = faceOf(direction);
     const double kLast = level.side - 1;
     const double kX = std::clamp((kPoint.u * level.side) - 0.5, 0.0, kLast);
@@ -303,8 +307,8 @@ Rgb levelAt(const CubeLevel& level, const Vec& direction) noexcept {
     const std::uint32_t kBottom = std::min(kTop + 1, level.side - 1);
     const double kAcross = kX - kLeft;
     const double kDown = kY - kTop;
-    Rgb light{};
-    for (std::size_t channel = 0; channel < 3; ++channel) {
+    Light light{};
+    for (std::size_t channel = 0; channel < 4; ++channel) {
         const double kUpper = (level.at(kPoint.face, kLeft, kTop)[channel] * (1 - kAcross)) +
                               (level.at(kPoint.face, kRight, kTop)[channel] * kAcross);
         const double kLower = (level.at(kPoint.face, kLeft, kBottom)[channel] * (1 - kAcross)) +
@@ -315,18 +319,18 @@ Rgb levelAt(const CubeLevel& level, const Vec& direction) noexcept {
 }
 
 /// The chain's light in a direction at a fractional level, trilinear.
-Rgb chainAt(const std::vector<CubeLevel>& chain, const Vec& direction, double level) noexcept {
+Light chainAt(const std::vector<CubeLevel>& chain, const Vec& direction, double level) noexcept {
     const double kLevel = std::clamp(level, 0.0, static_cast<double>(chain.size() - 1));
     const auto kLower = static_cast<std::size_t>(kLevel);
     const std::size_t kUpper = std::min(kLower + 1, chain.size() - 1);
     const double kBetween = kLevel - static_cast<double>(kLower);
-    const Rgb kNear = levelAt(chain[kLower], direction);
+    const Light kNear = levelAt(chain[kLower], direction);
     if (kBetween == 0 || kUpper == kLower) {
         return kNear;
     }
-    const Rgb kFar = levelAt(chain[kUpper], direction);
-    Rgb light{};
-    for (std::size_t channel = 0; channel < 3; ++channel) {
+    const Light kFar = levelAt(chain[kUpper], direction);
+    Light light{};
+    for (std::size_t channel = 0; channel < 4; ++channel) {
         light[channel] = static_cast<float>((kNear[channel] * (1 - kBetween)) + (kFar[channel] * kBetween));
     }
     return light;
@@ -339,8 +343,8 @@ CubeLevel halve(const CubeLevel& level) {
     for (std::uint32_t face = 0; face < 6; ++face) {
         for (std::uint32_t y = 0; y < half.side; ++y) {
             for (std::uint32_t x = 0; x < half.side; ++x) {
-                Rgb& out = half.texels[((std::size_t{face} * half.side + y) * half.side) + x];
-                for (std::size_t channel = 0; channel < 3; ++channel) {
+                Light& out = half.texels[((std::size_t{face} * half.side + y) * half.side) + x];
+                for (std::size_t channel = 0; channel < 4; ++channel) {
                     out[channel] =
                         0.25F * (level.at(face, 2 * x, 2 * y)[channel] + level.at(face, (2 * x) + 1, 2 * y)[channel] +
                                  level.at(face, 2 * x, (2 * y) + 1)[channel] +
@@ -394,7 +398,7 @@ CubeLevel prefilter(const std::vector<CubeLevel>& chain, std::uint32_t side, dou
                 const Vec kUp = std::abs(kNormal[2]) < 0.999 ? Vec{0, 0, 1} : Vec{1, 0, 0};
                 const Vec kTangent = normalized(cross(kUp, kNormal));
                 const Vec kBitangent = cross(kNormal, kTangent);
-                std::array<double, 3> sum{};
+                std::array<double, 4> sum{};
                 double weight = 0;
                 for (std::uint32_t sample = 0; sample < samples; ++sample) {
                     const std::array<double, 2> kPoint = hammersley(sample, samples);
@@ -421,14 +425,14 @@ CubeLevel prefilter(const std::vector<CubeLevel>& chain, std::uint32_t side, dou
                     const double kDistribution = kAlpha2 / (std::numbers::pi * kDenominator * kDenominator);
                     const double kSampleAngle = 4 / (samples * kDistribution);
                     const double kLevel = (0.5 * base::log2(kSampleAngle / kTexelAngle)) + 1;
-                    const Rgb kLight = chainAt(chain, normalized(light), kLevel);
-                    for (std::size_t channel = 0; channel < 3; ++channel) {
+                    const Light kLight = chainAt(chain, normalized(light), kLevel);
+                    for (std::size_t channel = 0; channel < 4; ++channel) {
                         sum[channel] += kLight[channel] * kLightCos;
                     }
                     weight += kLightCos;
                 }
-                Rgb& out = level.texels[((std::size_t{face} * side + y) * side) + x];
-                for (std::size_t channel = 0; channel < 3; ++channel) {
+                Light& out = level.texels[((std::size_t{face} * side + y) * side) + x];
+                for (std::size_t channel = 0; channel < 4; ++channel) {
                     out[channel] = weight > 0 ? static_cast<float>(sum[channel] / weight) : 0.0F;
                 }
             }
@@ -437,7 +441,7 @@ CubeLevel prefilter(const std::vector<CubeLevel>& chain, std::uint32_t side, dou
     return level;
 }
 
-/// A level's six faces as RGBA16F, alpha one.
+/// A level's six faces as RGBA16F.
 texture::Level bytesOf(const CubeLevel& level) {
     texture::Level out{.width = level.side, .height = level.side};
     out.bytes.reserve(level.texels.size() * 8);
@@ -446,12 +450,11 @@ texture::Level bytesOf(const CubeLevel& level) {
         out.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
         out.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
     };
-    for (const Rgb& kTexel : level.texels) {
+    for (const Light& kTexel : level.texels) {
         // Light past the half's range is held at its largest.
         for (const float kChannel : kTexel) {
             kPut(std::min(kChannel, 65504.0F));
         }
-        kPut(1.0F);
     }
     return out;
 }
@@ -464,6 +467,7 @@ result::Result<LightImage> decodeRadiance(std::span<const std::byte> source, con
     if (!kMagic.has_value() || (*kMagic != "#?RADIANCE" && *kMagic != "#?RGBE")) {
         return badSource("not a Radiance picture");
     }
+    bool own = false;
     for (;;) {
         const std::optional<std::string_view> kLine = cursor.line();
         if (!kLine.has_value()) {
@@ -475,6 +479,7 @@ result::Result<LightImage> decodeRadiance(std::span<const std::byte> source, con
         if (kLine->starts_with("FORMAT=") && *kLine != "FORMAT=32-bit_rle_rgbe") {
             return badSource("a Radiance picture not in RGBE");
         }
+        own = own || *kLine == "OWN=below";
     }
     const std::optional<std::string_view> kResolution = cursor.line();
     const std::optional<std::array<std::uint32_t, 2>> kSides =
@@ -491,6 +496,9 @@ result::Result<LightImage> decodeRadiance(std::span<const std::byte> source, con
                             texture::kTextureDomain,
                             code(texture::TextureError::OverLimit),
                             "a source image's side is past the limit");
+    }
+    if (own && image.height % 2 != 0) {
+        return badSource("a Radiance picture whose lower half is to say what is its own, without two halves");
     }
     // A file too short for its sides is refused before its texels exist.
     if (cursor.left() / leastScanline(image.width) < image.height) {
@@ -511,11 +519,21 @@ result::Result<LightImage> decodeRadiance(std::span<const std::byte> source, con
             }
         }
     }
+    if (own) {
+        image.height /= 2;
+        const std::size_t kTexels = std::size_t{image.width} * image.height;
+        image.own.reserve(kTexels);
+        for (std::size_t texel = 0; texel < kTexels; ++texel) {
+            image.own.push_back(std::min(image.rgb[(kTexels + texel) * 3], 1.0F));
+        }
+        image.rgb.resize(kTexels * 3);
+    }
     return image;
 }
 
 result::Result<texture::Texture> cookEnvironment(const LightImage& image, const EnvironmentSettings& settings) {
-    if (image.width == 0 || image.height == 0 || image.rgb.size() != std::size_t{image.width} * image.height * 3) {
+    const std::size_t kTexels = std::size_t{image.width} * image.height;
+    if (kTexels == 0 || image.rgb.size() != kTexels * 3 || (!image.own.empty() && image.own.size() != kTexels)) {
         return bad("a picture's light does not fill its sides");
     }
     if (settings.side < 4 || settings.side > 2048 || !std::has_single_bit(settings.side)) {
@@ -538,19 +556,19 @@ result::Result<texture::Texture> cookEnvironment(const LightImage& image, const 
     for (std::uint32_t face = 0; face < 6; ++face) {
         for (std::uint32_t y = 0; y < top.side; ++y) {
             for (std::uint32_t x = 0; x < top.side; ++x) {
-                std::array<double, 3> sum{};
+                std::array<double, 4> sum{};
                 for (std::uint32_t down = 0; down < kGrid; ++down) {
                     for (std::uint32_t across = 0; across < kGrid; ++across) {
                         const double kS = (2.0 * (x + ((across + 0.5) / kGrid)) / top.side) - 1;
                         const double kT = (2.0 * (y + ((down + 0.5) / kGrid)) / top.side) - 1;
-                        const Rgb kLight = pictureAt(image, directionOf(face, kS, kT));
-                        for (std::size_t channel = 0; channel < 3; ++channel) {
+                        const Light kLight = pictureAt(image, directionOf(face, kS, kT));
+                        for (std::size_t channel = 0; channel < 4; ++channel) {
                             sum[channel] += kLight[channel];
                         }
                     }
                 }
-                Rgb& out = top.texels[((std::size_t{face} * top.side + y) * top.side) + x];
-                for (std::size_t channel = 0; channel < 3; ++channel) {
+                Light& out = top.texels[((std::size_t{face} * top.side + y) * top.side) + x];
+                for (std::size_t channel = 0; channel < 4; ++channel) {
                     out[channel] = static_cast<float>(sum[channel] / (kGrid * kGrid));
                 }
             }

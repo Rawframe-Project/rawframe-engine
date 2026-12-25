@@ -177,3 +177,57 @@ RAWFRAME_TEST(AFrameListsTheGroundsItShowsWithTheirTextures) {
     RAWFRAME_EXPECT(rig.scene->texture(0) == nullptr && rig.scene->texture(kLand) == nullptr &&
                     rig.scene->texture(kListed.weights[1] + 1) == nullptr);
 }
+
+RAWFRAME_TEST(WhatStandsAboutARoomIsItsSkyline) {
+    // A room of 2 by 2 by 2 meters on a plain, a ridge 40 meters to the north
+    // of it, 20 high, and a tower to the east, 30 meters off and 24 high.
+    terrain::Ground made;
+    made.terrain.columns = 193;
+    made.terrain.rows = 193;
+    for (std::uint32_t row = 0; row < 193; ++row) {
+        const double kHigh = std::max(0.0, 20 - std::abs(56.0 - row));
+        made.terrain.heights.insert(
+            made.terrain.heights.end(), 193, static_cast<std::int32_t>(std::lround(kHigh * 1000)));
+    }
+    const auto kGround = std::make_shared<const terrain::Ground>(std::move(made));
+    Rig rig;
+    rig.scene = *Scene::create(*rig.schema,
+                               {.models = {kModelId},
+                                .probes = {kProbeId},
+                                .meshes = {{.id = kLand,
+                                            .mesh = std::make_shared<const mesh::Mesh>(*terrain::meshOf(*kGround)),
+                                            .ground = kGround}}});
+    rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = -96, .z = -96});
+    rig.spawn(Model{.mesh = kBox, .scaleX = 4, .scaleY = 12, .scaleZ = 4}, physics3d::Pose3D{.x = 34, .y = 12});
+    // Its own walls, and what stands in it, are none of what is outside.
+    rig.spawn(Model{.mesh = kBox, .scaleX = 1.1F, .scaleY = 1.1F, .scaleZ = 1.1F}, physics3d::Pose3D{.y = 1});
+    SceneCamera camera{.eye = {0, 1, 0}, .fovY = 1, .aspect = 1};
+    RAWFRAME_EXPECT(rig.frame(camera).skyline.empty());
+    const world::EntityHandle kRoom = *rig.world.create();
+    ReflectionProbe probe{.halfX = 1, .halfY = 1, .halfZ = 1, .intensity = 1, .environment = 0x77};
+    RAWFRAME_EXPECT(rig.world.insertErased(kRoom, *rig.schema->find(kProbeId), &probe).has_value() &&
+                    rig.world.insert(kRoom, *rig.schema->key<physics3d::Pose3D>(), {.y = 1, .qw = 1}).has_value());
+    std::vector<float> last;
+    float most = 0;
+    for (int step = 0; step <= 100; ++step) {
+        camera.eye[0] = -0.01 * step;
+        const std::vector<float> kNow = rig.frame(camera).skyline;
+        RAWFRAME_EXPECT(kNow.size() == kSkylineWays);
+        if (kNow.size() != kSkylineWays) {
+            return;
+        }
+        if (step == 0) {
+            // North is the middle way, east a quarter on; behind there is nothing.
+            std::printf("skyline: north %.3f, east %.3f, south %.3f\n", kNow[32], kNow[16], kNow[0]);
+            RAWFRAME_EXPECT(std::abs(kNow[32] - (19.0F / 40)) < 0.06F && std::abs(kNow[16] - (23.0F / 34)) < 0.1F &&
+                            kNow[0] == 0 && kNow[8] < 0.01F);
+        }
+        for (std::size_t way = 0; way < kNow.size() && !last.empty(); ++way) {
+            most = std::max(most, std::abs(kNow[way] - last[way]));
+        }
+        last = kNow;
+    }
+    // A centimeter on, it is a little other: no way jumps.
+    std::printf("skyline: at the most %.4f in a centimeter\n", most);
+    RAWFRAME_EXPECT(most < 0.01F);
+}

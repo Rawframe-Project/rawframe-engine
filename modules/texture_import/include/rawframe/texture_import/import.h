@@ -70,20 +70,27 @@ struct LightImage {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::vector<float> rgb;
+    /// A room's picture: how much of what each texel shows is the room's own,
+    /// from nought to one, a float a texel, `rgb` that part's light alone. The
+    /// rest is seen past its windows. Empty where all of it is the picture's.
+    std::vector<float> own;
 };
 
 /// Decodes a Radiance picture (`.hdr`): RGBE texels, flat or run-length
 /// encoded by scanline, rows top first and left to right (`-Y` then `+X`).
 /// Refuses (`BadSource`) another pixel format, orientation, or an old
 /// run-length scanline, and a broken or short file; and (`OverLimit`) a
-/// side past the limit, before its texels are allocated.
+/// side past the limit, before its texels are allocated. A header line
+/// `OWN=below` says that the lower half of the rows is `own`, in grey: the
+/// picture is the upper half.
 [[nodiscard]] result::Result<LightImage> decodeRadiance(std::span<const std::byte> source,
                                                         const DecodeLimits& limits = {});
 
 /// A picture of light as a Radiance file: RGBE texels, each
 /// scanline run-length encoded where its width allows (8 to 32767), flat
 /// otherwise; rows top first. Light below nought, and not a number, is
-/// black; past what RGBE holds, the most it does.
+/// black; past what RGBE holds, the most it does. `own`, where the picture
+/// has it, follows below as `decodeRadiance` reads it.
 [[nodiscard]] std::vector<std::byte> encodeRadiance(const LightImage& image);
 
 /// The direction the point (`u` across, `v` down, each from 0 to 1) of an
@@ -107,7 +114,8 @@ struct EnvironmentSettings {
 /// nought is the picture resampled; each next level is the one before's
 /// light reflected by GGX at its roughness, taken by importance sampling
 /// from ever smaller levels (filtered importance sampling). Texels are
-/// RGBA16F, alpha one. Refuses (`BadTexture`) an empty or short picture,
+/// RGBA16F, alpha what the picture has as its `own` and one without. Refuses
+/// (`BadTexture`) an empty or short picture,
 /// or settings outside their ranges: a side from 4 to 2048, levels no more
 /// than its halvings to one texel, samples from 1 to 4096.
 [[nodiscard]] result::Result<texture::Texture> cookEnvironment(const LightImage& image,

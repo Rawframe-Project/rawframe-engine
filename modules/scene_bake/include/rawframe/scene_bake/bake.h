@@ -23,7 +23,7 @@ namespace rawframe::scene_bake {
 faceCameras(const std::array<double, 3>& eye, float aspect, float exposure) noexcept;
 
 /// One way the scene was seen: the view and projection it was drawn
-/// through, and its light.
+/// through, and its light and how far off it lies.
 struct BakedFace {
     render_scene::Matrix view{};
     render_scene::Matrix projection{};
@@ -39,7 +39,13 @@ struct BakedFace {
 /// The equirectangular picture, `width` by half of it, of what `faces`
 /// saw: each direction taken from the face it is most ahead of, bilinear
 /// between its pixels. None without a face whose light fills its sides.
-[[nodiscard]] std::optional<texture_import::LightImage> pictureOf(std::span<const BakedFace> faces,
-                                                                  std::uint32_t width);
+/// With the `half` sizes of the probe's box, which the faces look along the
+/// axes of, only what stands in the room is the picture's own: what is seen
+/// farther off than the box's wall that way, through a window or a door, fades
+/// out from a quarter past it to twice as far, and is not in its light.
+[[nodiscard]] std::optional<texture_import::LightImage>
+pictureOf(std::span<const BakedFace> faces,
+          std::uint32_t width,
+          const std::optional<std::array<float, 3>>& half = std::nullopt);
 
 } // namespace rawframe::scene_bake

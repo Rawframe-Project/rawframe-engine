@@ -302,6 +302,16 @@ RAWFRAME_TEST(EnvironmentSettingsOutsideTheirRangesAreRefused) {
     RAWFRAME_EXPECT(cookEnvironment(kSky, {.side = 16, .levels = 5, .samples = 4}).has_value());
     RAWFRAME_EXPECT(
         refusedWith(cookEnvironment(kSky, {.side = 16, .levels = 5, .samples = 0}), TextureError::BadTexture));
+    // What is not the picture's own goes into every level's alpha.
+    LightImage open = kSky;
+    open.own.assign(std::size_t{8} * 4, 0.25F);
+    const auto kOpen = cookEnvironment(open, {.side = 16, .levels = 5, .samples = 4});
+    RAWFRAME_EXPECT(kOpen.has_value() && std::ranges::all_of(kOpen->levels, [](const texture::Level& level) {
+        // A quarter as a half float, its low byte first.
+        return level.bytes[6] == std::byte{0} && level.bytes[7] == std::byte{0x34};
+    }));
+    open.own.pop_back();
+    RAWFRAME_EXPECT(refusedWith(cookEnvironment(open, {.side = 16, .levels = 5}), TextureError::BadTexture));
     LightImage shortSky = kSky;
     shortSky.rgb.pop_back();
     RAWFRAME_EXPECT(refusedWith(cookEnvironment(shortSky, {.side = 16, .levels = 5}), TextureError::BadTexture));
@@ -322,8 +332,13 @@ RAWFRAME_TEST(APictureOfLightEncodesToRadianceAndBack) {
                 image.rgb.insert(image.rgb.end(), kLight.begin(), kLight.end());
             }
         }
+        // How much of it is its own, in quarters.
+        for (std::size_t texel = 0; texel < image.rgb.size() / 3; ++texel) {
+            image.own.push_back(static_cast<float>((texel / 100) % 5) / 4);
+        }
         const std::vector<std::byte> kEncoded = encodeRadiance(image);
         const auto kDecoded = decodeRadiance(kEncoded);
+        RAWFRAME_EXPECT(kDecoded.has_value() && kDecoded->own == image.own);
         RAWFRAME_EXPECT(kDecoded.has_value() && kDecoded->width == kWidth && kDecoded->height == 3 &&
                         kDecoded->rgb.size() == image.rgb.size());
         if (!kDecoded.has_value() || kDecoded->rgb.size() != image.rgb.size()) {

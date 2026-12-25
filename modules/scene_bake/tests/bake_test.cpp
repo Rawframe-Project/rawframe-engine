@@ -68,6 +68,22 @@ RAWFRAME_TEST(EachDirectionIsTakenFromTheFaceThatLooksItsWay) {
     }
     const auto kTurned = pictureOf(turned, 64);
     RAWFRAME_EXPECT(kTurned.has_value() && at(*kTurned, 0.75, 0.5)[0] == 6 && at(*kTurned, 0.4, 0.01)[0] == 3);
+    // In a box of 2 by 1 by 4 meters, with walls all about but past +X, where
+    // what is seen lies 5 meters off, and at -X, a little outside its box.
+    std::vector<BakedFace> room = kFaces;
+    for (std::size_t face = 0; face < room.size(); ++face) {
+        const std::array<float, 6> kAhead = {5, 1.1F, 0.5F, 0.5F, 2, 2};
+        room[face].light.ahead.assign(room[face].light.light.size() / 3, kAhead[face]);
+    }
+    const auto kRoom = pictureOf(room, 64, std::array<float, 3>{1, 0.5F, 2});
+    RAWFRAME_EXPECT(kRoom.has_value() && kRoom->own.size() * 3 == kRoom->rgb.size());
+    if (kRoom.has_value() && kRoom->own.size() == std::size_t{64} * 32) {
+        const auto kOwn = [&kRoom](std::size_t x, std::size_t y) {
+            return kRoom->own[(y * 64) + x];
+        };
+        RAWFRAME_EXPECT(kOwn(48, 16) == 0 && at(*kRoom, 0.75, 0.5)[0] == 0 && kOwn(16, 16) == 1 &&
+                        at(*kRoom, 0.25, 0.5)[0] == 2 && kOwn(32, 16) == 1 && kOwn(25, 0) == 1);
+    }
     // None without a face that fills its sides.
     std::vector<BakedFace> empty(1);
     RAWFRAME_EXPECT(!pictureOf(empty, 64).has_value());

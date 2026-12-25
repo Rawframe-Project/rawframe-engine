@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
+#include <tuple>
 #include <vector>
 
 namespace rawframe::scene_bake {
@@ -93,12 +95,35 @@ render_scene::Matrix along(const render_scene::Matrix& view, const std::array<fl
     return product(view, kTurn);
 }
 
-std::optional<texture_import::LightImage> pictureOf(std::span<const BakedFace> faces, std::uint32_t width) {
+namespace {
+
+/// How far past its box's wall, in parts of the way to it, what a probe sees is
+/// still its room's: a wall may stand a little outside a box drawn by hand.
+constexpr double kStillRoom = 1.25;
+/// And from where on it is none of it.
+constexpr double kNoRoom = 2;
+
+/// How far the middle of a box of the sizes `half` is from its wall along the
+/// unit vector `way`.
+double wallAlong(const std::array<float, 3>& half, const std::array<double, 3>& way) noexcept {
+    double wall = std::numeric_limits<double>::infinity();
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const double kAlong = std::abs(way[axis]);
+        wall = kAlong > 1e-9 ? std::min(wall, half[axis] / kAlong) : wall;
+    }
+    return wall;
+}
+
+} // namespace
+
+std::optional<texture_import::LightImage>
+pictureOf(std::span<const BakedFace> faces, std::uint32_t width, const std::optional<std::array<float, 3>>& half) {
     std::vector<const BakedFace*> usable;
     std::vector<render_scene::Matrix> seen;
     for (const BakedFace& face : faces) {
         if (face.light.width > 0 && face.light.height > 0 &&
-            face.light.light.size() == std::size_t{face.light.width} * face.light.height * 3) {
+            face.light.light.size() == std::size_t{face.light.width} * face.light.height * 3 &&
+            (!half.has_value() || face.light.ahead.size() * 3 == face.light.light.size())) {
             usable.push_back(&face);
             seen.push_back(product(face.projection, face.view));
         }
@@ -135,15 +160,32 @@ std::optional<texture_import::LightImage> pictureOf(std::span<const BakedFace> f
             const std::uint32_t kBottom = std::min(kTop + 1, kLight.height - 1);
             const double kAcross = kX - kLeft;
             const double kDown = kY - kTop;
-            const auto kAt = [&kLight](std::uint32_t column, std::uint32_t line, std::size_t channel) {
-                return static_cast<double>(kLight.light[((std::size_t{line} * kLight.width + column) * 3) + channel]);
-            };
+            // The way's place is as far along it as its pixel lies ahead, over how
+            // much of the way goes ahead.
+            const double kWall = half.has_value() ? wallAlong(*half, kWay) * kW : 0;
+            std::array<double, 4> sum{};
+            for (const auto& [kColumn, kLine, kShare] : {std::tuple{kLeft, kTop, (1 - kAcross) * (1 - kDown)},
+                                                         std::tuple{kRight, kTop, kAcross * (1 - kDown)},
+                                                         std::tuple{kLeft, kBottom, (1 - kAcross) * kDown},
+                                                         std::tuple{kRight, kBottom, kAcross * kDown}}) {
+                const std::size_t kAt = (std::size_t{kLine} * kLight.width) + kColumn;
+                const double kOwn =
+                    half.has_value()
+                        ? kShare * std::clamp((kNoRoom - (static_cast<double>(kLight.ahead[kAt]) / kWall)) /
+                                                  (kNoRoom - kStillRoom),
+                                              0.0,
+                                              1.0)
+                        : kShare;
+                for (std::size_t channel = 0; channel < 3; ++channel) {
+                    sum[channel] += kOwn * static_cast<double>(kLight.light[(kAt * 3) + channel]);
+                }
+                sum[3] += kOwn;
+            }
             for (std::size_t channel = 0; channel < 3; ++channel) {
-                const double kUpper =
-                    (kAt(kLeft, kTop, channel) * (1 - kAcross)) + (kAt(kRight, kTop, channel) * kAcross);
-                const double kLower =
-                    (kAt(kLeft, kBottom, channel) * (1 - kAcross)) + (kAt(kRight, kBottom, channel) * kAcross);
-                picture.rgb.push_back(static_cast<float>((kUpper * (1 - kDown)) + (kLower * kDown)));
+                picture.rgb.push_back(static_cast<float>(sum[channel]));
+            }
+            if (half.has_value()) {
+                picture.own.push_back(static_cast<float>(sum[3]));
             }
         }
     }

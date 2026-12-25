@@ -71,7 +71,8 @@ struct Level {
 /// unit of its light: nine coefficients a channel, over the real spherical
 /// harmonics to the second band (y, z, x; xy, yz, 3z² - 1, xz, x² - y²),
 /// each already times its band's share of the cosine lobe (Ramamoorthi and
-/// Hanrahan).
+/// Hanrahan). Last in each, the same of the cube's alpha: how much of what the
+/// surface faces the cube has light for.
 using Irradiance = std::array<std::array<float, 4>, 9>;
 
 /// Level nought is the image; each next one halves both sides, rounding
