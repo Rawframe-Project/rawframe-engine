@@ -119,8 +119,7 @@ RAWFRAME_TEST(AHeldGameRefusesWhatIsNotHeldOrTooLarge) {
     RAWFRAME_EXPECT(world_kest::GameFiles::fromHeld("wide.game", files).has_value());
     files.back().second.resize((std::size_t{16} << 20U) + 1, ' ');
     const auto kRefused = world_kest::GameFiles::fromHeld("wide.game", files);
-    RAWFRAME_EXPECT(!kRefused.has_value() &&
-                    kRefused.error().description() == "a game file is larger than it may be");
+    RAWFRAME_EXPECT(!kRefused.has_value() && kRefused.error().description() == "a game file is larger than it may be");
     // A Kest file over 1 MiB, as from a directory.
     files.emplace_back("large.kest", std::string((std::size_t{1} << 20U) + 1, ' '));
     RAWFRAME_EXPECT(!world_kest::GameFiles::fromHeld("movers.game", files).has_value());
