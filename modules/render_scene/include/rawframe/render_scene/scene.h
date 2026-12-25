@@ -885,8 +885,8 @@ struct SceneFrame {
     std::size_t volumesOverLimit = 0;
     /// The edge of what stands about the eye against the sky, land, stands and
     /// models: how high over the eye it rises, over how far off it is, at
-    /// `kSkylineWays` ways evenly round from +Z toward +X. Empty where no room
-    /// has a picture, past whose windows alone it is seen.
+    /// `kSkylineWays` ways evenly round from +Z toward +X. Empty without a
+    /// room near that has a picture, past whose windows alone it is seen.
     std::vector<float> skyline;
     /// The decals that reach the view, in their entities' order, at most
     /// the limit; those out of view or not sound, and those past the limit.

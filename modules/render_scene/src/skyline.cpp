@@ -20,11 +20,13 @@ constexpr float kWaysARadian = kWays / (2 * std::numbers::pi_v<float>);
 constexpr float kReach = 2000;
 constexpr float kFades = 1500;
 /// A thing that looks smaller than this, its radius over its distance, raises
-/// nothing: some two degrees across.
+/// nothing, and a room so small asks for nothing: some two degrees across.
 constexpr float kSmallest = 0.015F;
 /// How far past its box a room with a picture still takes what stands there for
 /// its own.
 constexpr float kRoomTakes = 1.25F;
+/// And from how far off, in its half sides too, a thing is all outside.
+constexpr float kRoomLeaves = 2;
 /// Within this many meters each plant of a stand counts by itself, past it a
 /// chunk of them as one; between the two both do.
 constexpr float kPlants = 60;
@@ -49,12 +51,18 @@ Skyline::Skyline(std::vector<float>& rises, const std::array<double, 3>& eye, st
     : rises_(&rises), eye_(eye) {
     rises.clear();
     for (const ProbeInstance& kEach : probes) {
-        if (kEach.probe.environment == 0) {
+        if (kEach.probe.environment == 0 || !(kEach.probe.halfX > 0) || !(kEach.probe.halfY > 0) ||
+            !(kEach.probe.halfZ > 0)) {
             continue;
         }
         Room room{.half = {kEach.probe.halfX, kEach.probe.halfY, kEach.probe.halfZ}};
         for (std::size_t axis = 0; axis < 3; ++axis) {
             room.center[axis] = static_cast<float>(kEach.position[axis] - eye[axis]);
+        }
+        // One that is small from here shows nothing past its windows.
+        const float kLarge = std::sqrt(dot(room.half, room.half));
+        if (!(kLarge > kSmallest * std::sqrt(dot(room.center, room.center)))) {
+            continue;
         }
         room.axes = axesOf(SceneProbe{.turn = unitOf(kEach.rotation)});
         rooms_.push_back(room);
@@ -90,18 +98,22 @@ void Skyline::stand(const Vector& center, float radius, const std::array<Vector,
     if (rooms_.empty() || !(center[1] + kHigh > 0) || !(radius > kSmallest * kFar)) {
         return;
     }
+    // What a room is in or has in it is the room's; as the two part it comes in.
+    float share = 1;
     for (const Room& kRoom : rooms_) {
         const Vector kTo{center[0] - kRoom.center[0], center[1] - kRoom.center[1], center[2] - kRoom.center[2]};
-        bool apart = false;
+        float apart = 0;
         for (std::size_t axis = 0; axis < 3; ++axis) {
             const Vector& kAlong = kRoom.axes[axis];
             const float kReaches =
                 std::abs(dot(half[0], kAlong)) + std::abs(dot(half[1], kAlong)) + std::abs(dot(half[2], kAlong));
-            apart = apart || std::abs(dot(kTo, kAlong)) > (kRoomTakes * kRoom.half[axis]) + kReaches;
+            const float kGap = (std::abs(dot(kTo, kAlong)) - kReaches) / kRoom.half[axis];
+            apart = std::max(apart, 1 - faded(kGap, kRoomTakes, kRoomLeaves));
         }
-        if (!apart) {
-            return;
-        }
+        share = std::min(share, apart);
+    }
+    if (!(share > 0)) {
+        return;
     }
     // The two axes that lie most level carry it along the ground; a long wall
     // goes past the eye, so it stands in pieces no wider than it is near.
@@ -121,7 +133,7 @@ void Skyline::stand(const Vector& center, float radius, const std::array<Vector,
     const float kWide =
         std::max(kLong(axes[0]) / static_cast<float>(kAcross), kLong(axes[1]) / static_cast<float>(kDown));
     // As the thing grows out of what is too small to see.
-    const float kSeen = 1 - faded(radius, kSmallest * kFar, 2 * kSmallest * kFar);
+    const float kSeen = share * (1 - faded(radius, kSmallest * kFar, 2 * kSmallest * kFar));
     for (int across = 0; across < kAcross; ++across) {
         const float kU = ((2 * static_cast<float>(across)) + 1) / static_cast<float>(kAcross) - 1;
         for (int down = 0; down < kDown; ++down) {

@@ -19,13 +19,13 @@ namespace rawframe::render_scene {
 /// beside it.
 class Skyline {
 public:
-    /// The edge of a frame seen from `eye`, for `probes`' rooms. Of none with a
-    /// picture there is nothing to ask, and nothing is raised.
+    /// The edge of a frame seen from `eye`, for `probes`' rooms. Without one near
+    /// that has a picture there is nothing to ask, and nothing is raised.
     Skyline(std::vector<float>& rises, const std::array<double, 3>& eye, std::span<const ProbeInstance> probes);
 
     /// A thing about `center`, `radius` large, with the half axes `half`, all
-    /// relative to the eye; none that is small from here, nor one that a room
-    /// with a picture is in or has in it.
+    /// relative to the eye; none that is small from here, nor what a room with a
+    /// picture is in or has in it.
     void stand(const Vector& center, float radius, const std::array<Vector, 3>& half) noexcept;
     /// The hills of `grounds`.
     void land(std::span<const SceneGround> grounds) noexcept;
