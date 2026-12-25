@@ -134,6 +134,7 @@ base::Bits128 programScene() noexcept {
 
 bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled) {
     const auto kBegan = std::chrono::steady_clock::now();
+    const std::chrono::milliseconds kLongest = device->compilesWide() ? kLongestAskingCovered : kLongestAsking;
     bool full = false;
     bool all = true;
     // A cover's and a stand's plants are never seen through, and what several of
@@ -245,10 +246,8 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
             }
         }
         // Where each is compiled as it is asked for, all are: such a run's
-        // pictures hold the same whatever a compiler took. And while a loading
-        // covers the picture, whose frames a slow card takes long for.
-        full = full || (made && device->builds() != nullptr && !device->compilesWide() &&
-                        std::chrono::steady_clock::now() - kBegan >= kLongestAsking);
+        // pictures hold the same whatever a compiler took.
+        full = full || (made && device->builds() != nullptr && std::chrono::steady_clock::now() - kBegan >= kLongest);
     }
     // Those of a material that changed meanwhile too, which nothing names now:
     // one never answered would be held, and waited for, for good.
