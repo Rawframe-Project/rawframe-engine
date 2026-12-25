@@ -5,13 +5,20 @@
 # The branch is to be pushed as it stands: what is not pushed is not built.
 #
 #   tools/remote_build.sh rawframe_host_arena rawframe_render_scene_gpu_tests
+#   tools/remote_build.sh --vulkan rawframe_host_arena
+#
+# --vulkan builds programs that draw through Vulkan in place of Direct3D 12 and
+# puts them into out/windows-remote-vulkan.
 #
 # Run the programs from the worktree's root: the tests read the engine's files
-# from where they are run. out/windows-remote/built.txt names the commit and
-# the compiler; compare times only with those of a build made the same way.
+# from where they are run. out/windows-remote/built.txt names the commit,
+# the driver and the compiler; compare times only with those of a build made the
+# same way.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ $# -gt 0 ] || { sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2; }
+vulkan=false
+[ "${1:-}" != --vulkan ] || { vulkan=true; shift; }
+[ $# -gt 0 ] || { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 2; }
 workflow="${RAWFRAME_REMOTE_WORKFLOW:-windows-programs.yml}"
 branch="$(git branch --show-current)"
 head="$(git rev-parse HEAD)"
@@ -22,7 +29,7 @@ head="$(git rev-parse HEAD)"
     echo "remote_build: what is changed here and not committed is not built" >&2
 
 id="${head:0:9}-$$-$(date +%s)"
-gh workflow run "$workflow" --ref "$branch" -f targets="$*" -f id="$id" >/dev/null
+gh workflow run "$workflow" --ref "$branch" -f targets="$*" -f vulkan="$vulkan" -f id="$id" >/dev/null
 run=""
 for _ in $(seq 30); do
     run="$(gh run list --workflow "$workflow" --branch "$branch" --limit 20 --json databaseId,displayTitle \
@@ -53,6 +60,7 @@ fi
 # deleted before the new one stands in its place. What a running program still
 # holds is deleted by the next build.
 into="out/windows-remote"
+[ "$vulkan" = false ] || into="$into-vulkan"
 rm -rf "$into.new"
 mkdir -p "$into.new"
 gh run download "$run" --name programs --dir "$into.new"

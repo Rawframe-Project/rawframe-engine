@@ -113,12 +113,14 @@ jobs:
           key: sccache-windows-development-${{ github.run_id }}
         continue-on-error: true
       - name: Gather the programs
+        env:
+          DRIVER: ${{ inputs.vulkan && 'vulkan' || 'd3d12' }}
         run: |
           cd out/windows-development
           mkdir ../programs
           find . \( -name '*.exe' -o -name '*.dll' -o -path '*/shader-tools/*' \) -type f \
             -not -path './CMakeFiles/*' -not -path './_deps/*' -print0 | xargs -0 cp --parents -t ../programs
-          { echo "commit $GITHUB_SHA"; echo "preset windows-development"; clang-cl --version | head -1; } >../programs/built.txt
+          { echo "commit $GITHUB_SHA"; echo "preset windows-development"; echo "driver $DRIVER"; clang-cl --version | head -1; } >../programs/built.txt
           du -sh ../programs
       - name: Keep the programs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
