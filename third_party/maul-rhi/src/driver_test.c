@@ -56,15 +56,15 @@ static void GetSurfaceCaps(const void* self, uint64_t surface, uint64_t adapter,
     mrhiTestSurfaceCaps(&driver->surfaces, surface, adapter, capsOut);
 }
 
-static mrhiResult RequestAdapters(void* self, uint64_t tag)
+static mrhiResult RequestAdapters(void* self, const mrhiDriverSearch* search, uint64_t tag)
 {
+    (void)search;
     TestDriver* driver = self;
     if (driver->pendingCount == driver->pendingLimit)
     {
         return mrhi_errorCapacity;
     }
-    driver->pending[driver->pendingCount++] =
-        (mrhiDriverEvent){.tag = tag, .outcome = mrhi_success};
+    driver->pending[driver->pendingCount++] = (mrhiDriverEvent){tag, mrhi_success};
     return mrhi_success;
 }
 

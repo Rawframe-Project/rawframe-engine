@@ -47,8 +47,9 @@ typedef struct VulkanDriver
     bool described;
 } VulkanDriver;
 
-static mrhiResult RequestAdapters(void* self, uint64_t tag)
+static mrhiResult RequestAdapters(void* self, const mrhiDriverSearch* search, uint64_t tag)
 {
+    (void)search;
     VulkanDriver* driver = self;
     if (driver->pendingCount == driver->pendingLimit)
     {

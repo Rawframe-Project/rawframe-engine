@@ -87,10 +87,10 @@ MRHI_NODISCARD static bool Answer(Layer* layer, uint64_t tag)
     return false;
 }
 
-static mrhiResult RequestAdapters(void* self, uint64_t tag)
+static mrhiResult RequestAdapters(void* self, const mrhiDriverSearch* search, uint64_t tag)
 {
     Layer* layer = self;
-    mrhiResult status = layer->inner.vtable->requestAdapters(layer->inner.self, tag);
+    mrhiResult status = layer->inner.vtable->requestAdapters(layer->inner.self, search, tag);
     if (status == mrhi_success)
     {
         Ask(layer, tag);
