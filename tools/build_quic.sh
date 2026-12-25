@@ -67,12 +67,14 @@ mkdir -p "$work/openssl" "$work/msquic"
 # A program that links them holds the name of every source file and of the
 # folders OpenSSL is told it is installed in, and is given to players: neither
 # may tell whose machine built it. So OpenSSL is configured for a folder there
-# is none of, reads no configuration from it, and is moved to the prefix; and
-# its sources are copied beside where it builds, which it then names them from.
+# is none of and that only an administrator can make, so nobody puts a
+# configuration or a provider there for a game to load; it reads no
+# configuration by itself, and is moved to the prefix. Its sources are copied
+# beside where it builds, which it then names them from.
 # Windows' two folders may lie on two drives, so there and for MsQuic the
 # compiler leaves the tree's root out.
 nowhere=/nonexistent
-[ "$windows" = 0 ] || nowhere="C:/nonexistent"
+[ "$windows" = 0 ] || nowhere="C:/Windows/nonexistent"
 neutral=(--prefix="$nowhere" --openssldir="$nowhere/ssl" --libdir=lib no-autoload-config)
 sources="$root/openssl"
 if [ "$windows" = 0 ]; then
@@ -121,7 +123,7 @@ else
     ) || { tail -30 "$work/openssl.log"; exit 1; }
 fi
 mkdir -p "$prefix"
-mv "$work/installed/nonexistent/include" "$work/installed/nonexistent/lib" "$prefix/"
+mv "$work/installed${nowhere#C:}/include" "$work/installed${nowhere#C:}/lib" "$prefix/"
 
 # MsQuic with OpenSSL as its TLS library, logging compiled out. Its warning
 # flags are chosen by the C++ compiler, so that is named too. It builds with
