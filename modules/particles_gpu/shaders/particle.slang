@@ -341,7 +341,7 @@ static const float kFromAll = 0.8;
 // particle's opacity comes with it, for its body to be shaded by.
 float wornTo(float wear)
 {
-    return pow(max(1.0 - pow(wear, 1.62), 0.0), 1.75);
+    return pow(max(1.0 - wear * wear, 0.0), 1.8);
 }
 
 // What the air does to what is seen at `placed`, as `Corner` holds it.
@@ -706,7 +706,9 @@ static const float kWornPuff = 2.7;
 // What the air has left of a puff that covers `alpha` here, in thicknesses of a
 // whole one: its own less what the billows' noise takes of it. The rim goes
 // first, and where the noise is thin; every particle asks the same noise at the
-// same place, so a tear runs through the whole plume.
+// same place, so a tear runs through the whole plume. What is left is a smaller
+// ball and not a flatter one: from its new rim inward the way through it grows
+// as the root again, so a worn puff keeps a firm edge.
 float leftOf(Corner corner, float alpha, float wide)
 {
     if (alpha <= 0.0)
@@ -722,7 +724,8 @@ float leftOf(Corner corner, float alpha, float wide)
     const float thin = 1.0 - clamp(noise * 1.7 + 0.5, 0.0, 1.0);
     const float wear = corner.worn.w;
     const float thick = alpha * thickness(corner);
-    return max(thick - (0.18 + 1.15 * wear) * thin - 0.4 * wear * wear, 0.0);
+    const float taken = (0.18 + 1.15 * wear) * thin + 0.4 * wear * wear;
+    return sqrt(max(thick * thick - taken * taken, 0.0));
 }
 
 // A particle's or a ribbon's color times its material's color, a

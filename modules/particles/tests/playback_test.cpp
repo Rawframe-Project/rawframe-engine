@@ -974,7 +974,7 @@ RAWFRAME_TEST(WhatIsBornOfWornSmokeHasTheColorItWasGiven) {
         for (const ParticleRecord& kRecord : std::span{rig.frame.records}.subspan(kDraw.first, kDraw.count)) {
             // The worn one's own opacity says what is left of it.
             const float kLeft =
-                kDraw.wear ? std::pow(1 - std::pow(kDraw.wear->wear.at(kRecord.through), 1.62F), 1.75F) : 1;
+                kDraw.wear ? std::pow(1 - std::pow(kDraw.wear->wear.at(kRecord.through), 2.0F), 1.8F) : 1;
             RAWFRAME_EXPECT(near(kRecord.color[3], kLeft, 1e-2F) && near(kRecord.color[1], 0));
         }
     }

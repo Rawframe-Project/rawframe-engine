@@ -343,7 +343,7 @@ mvfxEmitterDef emitterOf(const vfx::Emitter& emitter, bool apart, bool sorted, H
 } // namespace
 
 float wornTo(float wear) noexcept {
-    return std::pow(std::max(1 - std::pow(wear, 1.62F), 0.0F), 1.75F);
+    return std::pow(std::max(1 - (wear * wear), 0.0F), 1.8F);
 }
 
 bool wearsApart(const vfx::Vfx& effect, std::size_t emitter) noexcept {

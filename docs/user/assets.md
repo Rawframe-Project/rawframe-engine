@@ -284,7 +284,7 @@ An effect has up to 13 parameters and 16 emitters, whose capacities together are
 | `subsurfaceWeight` | The share of the light on one side of a leaf that comes out of the other (0), so it glows against the sun; as a material's `subsurface_weight` with a `subsurface_scatter_anisotropy` of 1. For a material with an alpha cutoff; steam and smoke take none of it |
 | `thickness` | How thick a whole puff of smoke or steam is: how often light is turned on its way through its middle, 0.1 to 100 (5.3). A puff hides as much as that much of it does, and is lit by the same number: the thicker, the darker its heart against the sun, the brighter with the sun behind you, and the firmer its rim ([below](#how-thick-a-puff-is)) |
 
-Smoke that ends by `colorOverLife` alone thins evenly and keeps its texture's hard rim, so the last puffs of a trail hang in the air as lumps. With `wear` the rim and the thin places go first, neighbours tear together, and the trail comes apart; `colorOverLife` then keeps its opacity to the end. Without `after` the air eats from birth on, and a dense plume is thin and pale long before its end: give it a `from` of about 0.3 for soft rims and let the rest begin after a third of its life. A `scale` far above the size of a puff wears it away evenly, and one far below it leaves crumbs. A `from` above `to` goes the other way: torn at birth, a puff closes as it ages. The body of the effect is shaded for what is left, so a worn trail casts a fainter shadow; an emitter that hands its color on (`from` with `"color": true` in another) is shaded as if nothing were worn.
+Smoke that ends by `colorOverLife` alone thins evenly and keeps its texture's hard rim, so the last puffs of a trail hang in the air as lumps. With `wear` the rim and the thin places go first, neighbours tear together, and the trail comes apart; `colorOverLife` then keeps its opacity to the end. Without `after` the air eats from birth on, and a dense plume is thin and pale long before its end: give it a `from` of about 0.3, with which a puff is born a little smaller and with an uneven outline, its rim still firm, and let the rest begin after a third of its life. A `scale` far above the size of a puff wears it away evenly, and one far below it leaves crumbs. A `from` above `to` goes the other way: torn at birth, a puff closes as it ages. The body of the effect is shaded for what is left, so a worn trail casts a fainter shadow; an emitter that hands its color on (`from` with `"color": true` in another) is shaded as if nothing were worn.
 
 ### How thick a puff is
 
@@ -295,7 +295,7 @@ Smoke that ends by `colorOverLife` alone thins evenly and keeps its texture's ha
 - **For smoke that is thin from the start,** write a smaller `thickness` and leave the opacity at 1.
 - **A fade that looks even** falls fast first and slowly then, the more so the thicker the puff is ([below](#an-even-fade)). Better still, let `wear` eat it.
 - **Puffs before each other add up.** The numbers below are for all of the smoke the eye looks through. Where it goes through four puffs, each has a quarter.
-- **With `wear`** a thick young puff has a firm rim, and grows soft as the air eats it.
+- **With `wear`** a thick puff keeps a firm rim while the air eats it smaller, and grows thin only toward its end.
 
 Of drops of water, the thickness is 1.5 times the grams of water in a cubic meter, times the width of the smoke in meters, over the drops' radius in micrometers. The numbers here are reckoned from the amounts beside them, which are assumed and not measured:
 

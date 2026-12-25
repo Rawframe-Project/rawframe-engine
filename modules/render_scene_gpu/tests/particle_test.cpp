@@ -1119,6 +1119,24 @@ RAWFRAME_TEST(AWornParticleTearsUntilItIsGone) {
     const int kThin = kHalfway(1);
     std::printf("halfway to its rim, a thick one hides %d, a thin one %d\n", kThick, kThin);
     RAWFRAME_EXPECT(kThin > 0 && kThick > kThin + 20);
+    // Half worn it is a smaller puff and not a flatter one: more of it hides
+    // most of what is behind it than a part.
+    frame.particles.emitters[0].thickness = 12;
+    const auto kFull = drawn(**framer, **made, frame, kMeshes);
+    frame.particles.records[0].through = 0.4F;
+    const auto kHalfWorn = drawn(**framer, **made, frame, kMeshes);
+    int firm = 0;
+    int soft = 0;
+    for (std::uint32_t pixel = 0; kFull.has_value() && kHalfWorn.has_value() && pixel < 64 * 64; ++pixel) {
+        const std::uint32_t kX = pixel % 64;
+        const std::uint32_t kY = pixel / 64;
+        const float kHides = static_cast<float>(at(*kHalfWorn, kX, kY)[1] - at(*kEmpty, kX, kY)[1]) /
+                             static_cast<float>(at(*kFull, 32, 32)[1] - at(*kEmpty, 32, 32)[1]);
+        firm += kHides >= 0.8F ? 1 : 0;
+        soft += kHides > 0.2F && kHides < 0.8F ? 1 : 0;
+    }
+    std::printf("half worn, %d pixels hide most of what is behind, %d some of it\n", firm, soft);
+    RAWFRAME_EXPECT(firm > soft);
     std::printf("whole %d uneven %d, worn %d uneven %d, gone %d\n",
                 kWhole.first,
                 kWhole.second,
