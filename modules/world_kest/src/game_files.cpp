@@ -10,6 +10,7 @@
 #include "rawframe/content/sidecar.h"
 #include "rawframe/document/json.h"
 #include "rawframe/document/source_text.h"
+#include "rawframe/execution/job_scope.h"
 #include "rawframe/kest_library/library.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/scene/scene.h"
@@ -24,6 +25,8 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 
@@ -390,6 +393,31 @@ void GameFiles::seal() {
 }
 
 namespace {
+
+/// Each of the scenes `texts` hold as a worker read it, none where none did,
+/// and `meanwhile` done on this thread: what waits for the disk, since a worker
+/// that waited would run the disk's other tasks.
+std::vector<std::optional<result::Result<scene::Scene>>>
+scenesBeside(std::ranges::random_access_range auto&& texts, const execution::Helpers& helpers, const auto& meanwhile) {
+    std::vector<std::optional<result::Result<scene::Scene>>> made(std::ranges::size(texts));
+    if (helpers.executor == nullptr) {
+        meanwhile();
+        return made;
+    }
+    // Waits for its jobs as it goes, whatever comes of the rest.
+    auto jobs = execution::JobScope::create(*helpers.executor, helpers.owner, *helpers.scope);
+    for (std::size_t at = 0; jobs.has_value() && at < made.size(); ++at) {
+        jobs->run([&into = made[at], &text = texts[at]](execution::CancellationToken) {
+            into = scene::readScene(text);
+            return result::Status{};
+        });
+    }
+    meanwhile();
+    if (jobs.has_value()) {
+        static_cast<void>(jobs->join());
+    }
+    return made;
+}
 
 /// The bytes of meshes decoded together: more hold more of them in memory twice.
 constexpr std::size_t kDecodedTogether = 32ULL << 20U;
@@ -1093,20 +1121,20 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
         }
         meshes.push_back(kMesh->mesh);
     }
-    // The scenes' texts, which can be large, beside the meshes, which wait for
-    // the disk.
-    std::vector<scene::Scene> scenes(game.scenes_.size());
-    RAWFRAME_TRY(execution::share(helpers, scenes.size() + 1, [&](std::size_t at) -> result::Status {
-        if (at == scenes.size()) {
-            return game.readMeshes(&content, meshes, helpers);
-        }
-        RAWFRAME_TRY_ASSIGN(scenes[at], scene::readScene(game.scenes_[at].text));
-        return {};
-    }));
+    result::Status meshesRead;
+    std::vector<std::optional<result::Result<scene::Scene>>> scenes =
+        scenesBeside(game.scenes_ | std::views::transform(&Named::text), helpers, [&] {
+            meshesRead = game.readMeshes(&content, meshes, helpers);
+        });
     game.made_ = std::make_shared<Made>();
     for (std::size_t at = 0; at < scenes.size(); ++at) {
-        game.made_->scenes.emplace(game.scenes_[at].name, std::move(scenes[at]));
+        // Those no worker read are read below.
+        if (scenes[at].has_value()) {
+            RAWFRAME_TRY_ASSIGN(scene::Scene scene, std::move(*scenes[at]));
+            game.made_->scenes.emplace(game.scenes_[at].name, std::move(scene));
+        }
     }
+    RAWFRAME_TRY(std::move(meshesRead));
     RAWFRAME_TRY(game.readInstanced([&content, &kSceneType](base::Bits128 scene) {
         return readResource(content.store(),
                             content::ResourceRef{.id = content::ResourceId{scene}, .type = kSceneType});
@@ -1411,7 +1439,7 @@ result::Result<std::string_view> GameFiles::animationDocument(base::Bits128 id) 
 }
 
 result::Result<std::shared_ptr<const kest::Program>>
-GameFiles::compile(std::string_view name, const kest::CompileSettings& settings, std::string* report) const {
+GameFiles::compileAlone(std::string_view name, const kest::CompileSettings& settings, std::string* report) const {
     const auto kProgram = std::ranges::find(programs_, name, &Program::name);
     if (kProgram == programs_.end()) {
         return unreadable("the description names no such program", name);
@@ -1432,14 +1460,26 @@ GameFiles::compile(std::string_view name, const kest::CompileSettings& settings,
         return kest_library::compile(kProgram->entry, kNow, settings, report);
     }
 #endif
+    return kest_library::compile(kProgram->entry, sources_[kProgram->sources], settings, report);
+}
+
+result::Result<std::shared_ptr<const kest::Program>>
+GameFiles::compile(std::string_view name, const kest::CompileSettings& settings, std::string* report) const {
+#if RAWFRAME_FILE_SYSTEM
+    if (directory_) {
+        return compileAlone(name, settings, report);
+    }
+#endif
+    if (made_ == nullptr) {
+        return unreadable("the description names no such program", name);
+    }
     const std::lock_guard kLock{made_->mutex};
     for (const Made::Compiled& each : made_->compiled) {
         if (each.name == name && each.settings == settings) {
             return each.program;
         }
     }
-    RAWFRAME_TRY_ASSIGN(auto program,
-                        kest_library::compile(kProgram->entry, sources_[kProgram->sources], settings, report));
+    RAWFRAME_TRY_ASSIGN(auto program, compileAlone(name, settings, report));
     made_->compiled.push_back({.name = std::string{name}, .settings = settings, .program = program});
     return program;
 }

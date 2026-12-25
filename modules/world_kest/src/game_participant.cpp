@@ -155,7 +155,7 @@ public:
             sourcesWritten_ = newestSource(*files.directory());
         }
 #endif
-        auto program = files.compile(game_.program, {});
+        auto program = files.compileAlone(game_.program);
         if (!program.has_value()) {
             // The compiler's first diagnostic is on the error already.
             return std::unexpected<result::Error>{std::move(program).error().withContext("program", game_.program)};

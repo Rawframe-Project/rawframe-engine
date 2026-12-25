@@ -399,6 +399,10 @@ public:
     /// who ask with the same settings; `report` is empty then. From any thread.
     [[nodiscard]] result::Result<std::shared_ptr<const kest::Program>>
     compile(std::string_view name, const kest::CompileSettings& settings = {}, std::string* report = nullptr) const;
+    /// The same, and nobody else gets it: for a machine that is debugged, whose
+    /// breakpoints are written into its program where no other stands on it.
+    [[nodiscard]] result::Result<std::shared_ptr<const kest::Program>> compileAlone(
+        std::string_view name, const kest::CompileSettings& settings = {}, std::string* report = nullptr) const;
     /// Everything the game is, as one digest: the description, each
     /// document, each scene, each scene instanced, each mesh, each
     /// animation document, each text document's identity, and each Kest
