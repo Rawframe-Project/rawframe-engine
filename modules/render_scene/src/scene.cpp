@@ -491,7 +491,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                                                           (behind->normal[2] * center[2]) + behind->offset <
                                                       -radius);
             if (behind.has_value()) {
-                outside = outside || (behind->reach > 0 && kAway - radius > behind->reach) ||
+                // From the eye, or for a pane from the pane.
+                const float kFrom = behind->pane ? (behind->normal[0] * center[0]) + (behind->normal[1] * center[1]) +
+                                                       (behind->normal[2] * center[2]) + behind->offset
+                                                 : kAway;
+                outside = outside || (behind->reach > 0 && kFrom - radius > behind->reach) ||
                           radius < behind->smallest * kTall * kAway;
             }
             for (const Vector& kPlane : kPlanes) {
@@ -628,6 +632,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     temporal(camera, kSees);
     frame.metering.snap = frame.metering.enabled && (!before.metered || !continuous);
     latest.metered = frame.metering.enabled;
+    // After a cut, or for a picture that follows none, as a light bake's are,
+    // nothing is as it is because of the frame before.
+    if (!continuous || !(camera.elapsed > 0)) {
+        shadowed.clear();
+        mirrorBefore.reset();
+        mirrorsResting.clear();
+        shadowedAlone = false;
+    }
     // The lights and the decals in one clustered structure.
     named.clear();
     clusterLights(frame,

@@ -552,18 +552,27 @@ struct Fog {
 // one, and the model's material reflects that, bent by its
 // normals and blurred by its roughness, in place of the sky's picture, a
 // probe's, or what the screen-space reflections find. The model is one that
-// is flat along its own up axis, seen from above, and solid or masked: a
-// translucent one mirrors nothing. A view has one mirror a frame, the
-// surface that fills most of its picture; the others reflect as any model
-// does. The sun's shadows are in it: a surface that lies shows the view's
+// is flat along its own up axis, seen from above. A view has one mirror a
+// frame: of those in view the one of the highest `priority`, then the
+// surface that fills most of the picture; the others reflect as any model
+// does. Where it goes from one to another in view, or a game sets a
+// resolution to nought or back, it eases over in half a second at most. The sun's shadows are in it: a surface that lies shows the view's
 // own, and one that stands, such as a glass on a wall, has the scene cast
 // once more for what lies behind the eye, at half as many texels a side.
 // It shows the sky as it is seen, with its clouds and stars and whatever
 // `SkyLight` has it light, but
 // not the sun's disc and glow, which are the surface's own highlight.
-// Particles, decals, what grows on the grounds, and the lamps' shadows are
-// not in it. A resolution not above nought is no mirror, and neither is a
-// surface that fills less than a thousandth of the picture.
+// Particles, decals, and what grows on the grounds are not in it, and a lamp
+// casts in it what it casts in the view. A resolution not above nought is no
+// mirror, and neither is a surface that fills less than a thousandth of the
+// picture.
+//
+// A pane, a model one sees through but no water, shows by night the lit room
+// before it. It shows what lies within `reach` of it, fading into the dark over
+// the last tenth; with a reach of nought all there is, and the sky where nothing
+// stands. The lamps' highlights are not on it, since the lamps themselves are in
+// it. Lay one flat model over all the panes of a side, its up toward the eye,
+// and rest it by day with a resolution of nought.
 //
 // The scene is drawn once more, and what that costs is mostly its triangles
 // and not the picture's size: start with a `resolution` of one, and save time by
@@ -591,6 +600,7 @@ struct Mirror {
     smallest: f32
     withoutLayer: u32
     waves: f32
+    priority: u32
 }
 
 // A reflection probe, on any entity, at its pose: a box `halfX`, `halfY`,

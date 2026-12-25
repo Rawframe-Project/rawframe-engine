@@ -57,6 +57,7 @@ result::Status ReflectionPass::declare(const render_scene::SceneFrame& frame,
         if (frame.temporal.enabled) {
             block_.turned = {frame.temporal.jitter[0] + 0.5F, 1, 0, 0};
         }
+        block_.turned[2] = mirror->share;
     }
     mrhiTextureDef def = mrhiDefaultTextureDef();
     def.format = kReflectionFormat;

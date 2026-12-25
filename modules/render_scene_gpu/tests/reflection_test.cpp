@@ -10,6 +10,10 @@
 #include "generated/coated_graph_shadow_container.h"
 #include "generated/satin_scene_container.h"
 #include "generated/satin_shadow_container.h"
+#include "generated/tinted_graph_scene_container.h"
+#include "generated/tinted_graph_shadow_container.h"
+#include "generated/water_graph_scene_container.h"
+#include "generated/water_graph_shadow_container.h"
 #include "programs.h"
 #include "rawframe/light_volume/volume.h"
 #include "rawframe/render/frame.h"
@@ -271,6 +275,89 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
                     kMirrored[2]);
         RAWFRAME_EXPECT(kFound[0] < kFound[1] + 10 && kFound[1] > 40 && red(kMirrored));
     }
+    // One sees through the floor, now a sheet, and it is the mirror: it shows
+    // the block, but not where that is past the mirror's reach. The block's
+    // color is its own program's, and water stands aside in the picture, whose
+    // depth nothing reads there.
+    SceneFrame pane = once;
+    pane.samples = 1;
+    std::swap(pane.draws[0], pane.draws[1]);
+    pane.draws[1].mesh = render_scene::kGrid;
+    pane.draws[1].model[5] = 1;
+    pane.draws[1].model[13] = -2;
+    pane.draws[1].color[3] = 0.9F;
+    pane.materials[1][render_scene::kFlagsAt] = static_cast<float>(render_scene::kBlendsFlag);
+    pane.translucent = 1;
+    pane.mirror->pane = true;
+    SceneFrame wet = *pane.mirror->frame;
+    wet.materials.resize(2);
+    render_scene::SceneDraw& block = wet.draws.back();
+    block.material = 2;
+    std::ranges::copy(block.color,
+                      wet.materials.emplace_back(render_scene::noMaterial()).begin() + material::kBlobFloats);
+    block.color = {1, 1, 1, 1};
+    render_scene::SceneDraw pool = block;
+    pool.model[12] += 6;
+    pool.material = 3;
+    wet.materials.push_back(render_scene::noMaterial());
+    wet.draws.push_back(pool);
+    wet.translucent = 1;
+    auto water = std::make_shared<material::ProgramMaterial>(
+        *programOf(kWaterGraphScene, kWaterGraphShadow, material::Shading::Lit));
+    water->transmits = water->reachesBehind = true;
+    wet.programs = {
+        nullptr, nullptr, programOf(kTintedGraphScene, kTintedGraphShadow, material::Shading::Lit), std::move(water)};
+    pane.programs = wet.programs;
+    pane.mirror->frame = &wet;
+    std::array<std::array<int, 3>, 2> glazed{};
+    for (const std::size_t kNear : {0U, 1U}) {
+        pane.mirror->reach = kNear == 1 ? 0.05F : 0.0F;
+        std::optional<std::vector<std::byte>> through;
+        for (int index = 0; index < 8; ++index) {
+            through = drawn(**framer, **made, pane, kMeshes);
+        }
+        RAWFRAME_EXPECT(through.has_value());
+        glazed.at(kNear) = through.has_value() ? at(*through, kSide / 2, foot + 4) : std::array<int, 3>{};
+    }
+    std::printf("a pane below the block %d %d %d, reaching five centimeters %d %d %d\n",
+                glazed[0][0],
+                glazed[0][1],
+                glazed[0][2],
+                glazed[1][0],
+                glazed[1][1],
+                glazed[1][2]);
+    RAWFRAME_EXPECT(red(glazed[0]) && !red(glazed[1]));
+    // A block of the sheet's own shining, blending stuff, solid here, stands
+    // where the pane shows the red one: neither the screen's reflections nor the
+    // pane's picture are its own, so with the pane and without it looks the same.
+    pane.mirror->reach = 0;
+    render_scene::SceneDraw& label = pane.draws.emplace_back(pane.draws[0]);
+    label.mesh = render_scene::kBox;
+    label.model = {0.25F, 0, 0, 0, 0, 0.25F, 0, 0, 0, 0, 0.25F, 0, 0, -1.2F, -2.1F, 1};
+    label.previous = label.model;
+    label.material = 1;
+    label.color = {1, 1, 1, 1};
+    pane.translucent = 2;
+    pane.reflections = {.enabled = true, .distance = 20};
+    pane.temporal.enabled = true;
+    const auto kLabelled = kDrawn(pane);
+    pane.mirror.reset();
+    const auto kUnglazed = kDrawn(pane);
+    RAWFRAME_EXPECT(kLabelled.has_value() && kUnglazed.has_value());
+    if (!kLabelled.has_value() || !kUnglazed.has_value()) {
+        return;
+    }
+    const std::array<int, 3> kByPane = at(*kLabelled, kSide / 2, foot + 4);
+    const std::array<int, 3> kPaneless = at(*kUnglazed, kSide / 2, foot + 4);
+    std::printf("a solid block that blends, by the pane %d %d %d, without it %d %d %d\n",
+                kByPane[0],
+                kByPane[1],
+                kByPane[2],
+                kPaneless[0],
+                kPaneless[1],
+                kPaneless[2]);
+    RAWFRAME_EXPECT(std::abs(kByPane[0] - kPaneless[0]) < 4 && std::abs(kByPane[1] - kPaneless[1]) < 4 &&
+                    std::abs(kByPane[2] - kPaneless[2]) < 4);
     // Moved off the mirror's plane by its material, as waves are, the floor
     // shows it only where the mirror says how far they go.
     once.draws[0].model[13] -= 0.2F;

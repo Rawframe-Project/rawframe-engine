@@ -416,7 +416,8 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
                            {"reach", offsetof(Mirror, reach)},
                            {"smallest", offsetof(Mirror, smallest)},
                            {"withoutLayer", offsetof(Mirror, withoutLayer)},
-                           {"waves", offsetof(Mirror, waves)}}));
+                           {"waves", offsetof(Mirror, waves)},
+                           {"priority", offsetof(Mirror, priority)}}));
     RAWFRAME_TRY(kLaidOut(!loaded.probes.empty(),
                           "rawframe.model.ReflectionProbe",
                           sizeof(ReflectionProbe),
