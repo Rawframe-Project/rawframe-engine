@@ -777,16 +777,16 @@ struct Host::State {
         const execution::MonotonicInstant kChecked = clock.now();
         const std::pair<StallWatch*, execution::Executor*> kWatched[] = {{&cpuWatch, &*cpu}, {&ioWatch, &*io}};
         for (const auto& [watch, executor] : kWatched) {
-            const composition::Health kStall = watch->check(executor->progress(), kChecked, settings.stall);
-            if (kStall > report.health) {
-                report = composition::HealthReport{
-                    .health = kStall,
-                    .reason = "executor_stalled",
-                    .participant = executor->kind() == execution::ExecutorKind::Cpu ? "host.cpu" : "host.blocking_io"};
+            const composition::HealthReport kStall{
+                .health = watch->check(executor->progress(), kChecked, settings.stall),
+                .reason = "executor_stalled",
+                .participant = executor->kind() == execution::ExecutorKind::Cpu ? "host.cpu" : "host.blocking_io"};
+            if (composition::worse(kStall, report)) {
+                report = kStall;
             }
         }
         bool changed = false;
-        if (report.health != health.health) {
+        if (report.health != health.health || report.reason != health.reason) {
             health = report;
             lifecycle.judge(health.health);
             status.health = health.health;

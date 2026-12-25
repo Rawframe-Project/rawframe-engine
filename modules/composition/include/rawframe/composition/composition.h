@@ -61,6 +61,15 @@ struct HealthReport {
     std::string_view participant;
 };
 
+/// Whether `report` is worse than `other`. A failure is worse than an
+/// overload, though both are unhealthy.
+[[nodiscard]] constexpr bool worse(const HealthReport& report, const HealthReport& other) noexcept {
+    if (report.health != other.health) {
+        return report.health > other.health;
+    }
+    return report.health == Health::Unhealthy && other.reason == kOverloaded && report.reason != kOverloaded;
+}
+
 /// Who has not done all it was asked for, and the reason it gave.
 struct Undone {
     std::string_view reason;

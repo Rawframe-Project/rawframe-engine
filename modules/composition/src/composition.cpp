@@ -447,9 +447,10 @@ void Composition::memory(std::vector<MemoryReport>& into) const {
 HealthReport Composition::health() const noexcept {
     HealthReport worst;
     for (const Slot& slot : run()) {
-        if (slot.health > worst.health) {
-            worst =
-                HealthReport{.health = slot.health, .reason = slot.healthReason, .participant = slot.planned->identity};
+        const HealthReport kReport{
+            .health = slot.health, .reason = slot.healthReason, .participant = slot.planned->identity};
+        if (worse(kReport, worst)) {
+            worst = kReport;
         }
     }
     return worst;
