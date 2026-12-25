@@ -152,8 +152,9 @@ void MeshBlocks::expect(std::span<const std::array<std::uint64_t, kKept>> meshes
             if (!make(kThis, kUnits, false).has_value()) {
                 return;
             }
+            // What a small block has beyond that takes none of another's share.
+            may -= std::min(left, kUnits);
             left -= std::min(left, kUnits);
-            may -= std::min(may, kUnits);
         }
         for (const std::uint64_t kUnits : its.alone) {
             if (kUnits > may) {
