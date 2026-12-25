@@ -132,6 +132,9 @@ struct WorldUi::State {
     std::unordered_map<std::uint64_t, std::vector<ui::Node>> attached;
     std::uint32_t held = 0;
     ui::DrawList drawn;
+    /// The window's logical pixels in one of the tree's, in which all here
+    /// is kept.
+    float zoom = 1;
     UiStatistics statistics;
     /// The last frame's time, which wheel steps ease by.
     double seconds = 0;

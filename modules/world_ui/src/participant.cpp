@@ -106,14 +106,15 @@ struct WantedFont {
 /// Where a hand points on a headset's panel: a light dot, 14 logical
 /// pixels across, ringed dark so it shows on any UI, linear and
 /// premultiplied as a list's colors are.
-ui::Box cursorAt(std::array<float, 2> at) noexcept {
-    constexpr float kSide = 14;
+ui::Box cursorAt(std::array<float, 2> at, float zoom) noexcept {
+    const float kSide = 14 / zoom;
     constexpr std::array<float, 4> kRing = {0.01F, 0.01F, 0.01F, 0.9F};
-    return ui::Box{.rect = {.x = at[0] - kSide / 2, .y = at[1] - kSide / 2, .width = kSide, .height = kSide},
-                   .radii = {kSide / 2, kSide / 2, kSide / 2, kSide / 2},
-                   .fill = {0.85F, 0.85F, 0.85F, 0.9F},
-                   .borderWidths = {2, 2, 2, 2},
-                   .borderColors = {kRing, kRing, kRing, kRing}};
+    return ui::Box{
+        .rect = {.x = at[0] / zoom - kSide / 2, .y = at[1] / zoom - kSide / 2, .width = kSide, .height = kSide},
+        .radii = {kSide / 2, kSide / 2, kSide / 2, kSide / 2},
+        .fill = {0.85F, 0.85F, 0.85F, 0.9F},
+        .borderWidths = {2 / zoom, 2 / zoom, 2 / zoom, 2 / zoom},
+        .borderColors = {kRing, kRing, kRing, kRing}};
 }
 
 /// Lays out each local player's UI in its view in `presentation_extract`
@@ -488,13 +489,16 @@ public:
             return;
         }
         drawn_ = &ui_->drawn();
+        if (seat_ != nullptr && std::exchange(zoom_, ui_->zoom()) != ui_->zoom()) {
+            static_cast<void>(seat_->setTreeScale(ui_->zoom()));
+        }
         keepSettings();
         // On a headset's panel, where a hand points is drawn over all of
         // the UI: no window's cursor shows there.
         if (panel_ && pointing_ != nullptr) {
             if (const std::optional<std::array<float, 2>> kAt = pointing_->pointer(); kAt.has_value()) {
                 cursored_ = *drawn_;
-                cursored_.boxes.push_back(cursorAt(*kAt));
+                cursored_.boxes.push_back(cursorAt(*kAt, ui_->zoom()));
                 cursored_.commands.push_back(
                     ui::DrawCommand{.kind = ui::DrawCommand::Kind::Box,
                                     .index = static_cast<std::uint32_t>(cursored_.boxes.size() - 1)});
@@ -872,6 +876,8 @@ private:
     /// the press code of a node a screen reader pressed, not yet taken by
     /// the players' input.
     ui::AccessSeat* seat_ = nullptr;
+    /// The UI's zoom as the seat was last told it.
+    float zoom_ = 1;
     /// That assistive technology reads the UI has been said.
     bool readSaid_ = false;
     std::optional<std::int64_t> spoken_;

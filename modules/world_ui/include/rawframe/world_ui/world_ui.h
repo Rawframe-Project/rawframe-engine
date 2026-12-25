@@ -47,6 +47,15 @@ struct Typed {
 using Words = std::function<std::optional<std::string>(
     std::size_t player, std::uint64_t label, std::array<std::int64_t, 2> values)>;
 
+/// The view the UI is designed for, in logical pixels: it is laid out as if
+/// the smallest of the views were as large as this one way and no smaller the
+/// other, and drawn to fit, never less than `least` times its size.
+struct UiDesign {
+    float width = 0;
+    float height = 0;
+    float least = 0;
+};
+
 /// The game's node components, in declaration order, and the one each is
 /// inside by its UI document, an index of them; none for a root of
 /// its view.
@@ -76,6 +85,8 @@ struct UiSettings {
     /// The most nodes held at once, every view's together; a node past them
     /// is left out and counted.
     std::uint32_t maximumNodes = 4096;
+    /// None draws the UI at its size in every view.
+    std::optional<UiDesign> design;
 };
 
 /// A local player's view as the UI lays it out: the World its client
@@ -159,6 +170,8 @@ public:
     /// `order` and then by entity, each its own size, an absolute one where
     /// it says; children likewise in their parent.
     /// Classes' transitions move to `seconds` on a monotonic clock.
+    /// Everything given and answered in logical pixels is in the window's,
+    /// whatever the settings' design makes of the nodes' own.
     [[nodiscard]] result::Status
     update(std::span<const UiView> views, float width, float height, float scale, double seconds = 0);
 
@@ -268,6 +281,10 @@ public:
     void dismiss();
     /// Whether a node holds focus, by navigation or a field's keyboard.
     [[nodiscard]] bool navigating() const noexcept;
+
+    /// How many of the window's logical pixels one of the nodes' is, by the
+    /// settings' design and the views of the last update.
+    [[nodiscard]] float zoom() const noexcept;
 
     /// What the last update drew.
     [[nodiscard]] const ui::DrawList& drawn() const noexcept;

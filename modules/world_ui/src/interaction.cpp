@@ -16,6 +16,10 @@ namespace rawframe::world_ui {
 
 namespace {
 
+[[nodiscard]] view::UiTyping::Caret scaled(const view::UiTyping::Caret& of, float by) noexcept {
+    return {of[0] * by, of[1] * by, of[2] * by, of[3] * by};
+}
+
 /// Whether `node` goes the way of `move` from `from`, and how far: along
 /// it, the distance across it counted twice, so the nearest in line wins.
 std::optional<float> distanceOf(const ui::Rect& from, const ui::Rect& node, view::NavigationMove move) noexcept {
@@ -267,7 +271,7 @@ bool WorldUi::State::moveFocus(view::NavigationMove move, bool fields) {
 
 std::optional<std::int64_t> WorldUi::press(float x, float y) const {
     const State& state = *state_;
-    const auto kHit = state.tree->hit(state.window, x, y);
+    const auto kHit = state.tree->hit(state.window, x / state.zoom, y / state.zoom);
     if (!kHit.has_value() || !kHit->node.has_value() || kHit->passThrough) {
         return std::nullopt;
     }
@@ -286,13 +290,16 @@ std::optional<std::int64_t> WorldUi::press(float x, float y) const {
 void WorldUi::wheelAt(float x, float y, float deltaX, float deltaY) {
     State& state = *state_;
     if (state.tree->contains(state.window) &&
-        state.tree->wheel(state.window, x, y, deltaX, deltaY, state.seconds).value_or(false)) {
+        state.tree->wheel(state.window, x / state.zoom, y / state.zoom, deltaX, deltaY, state.seconds)
+            .value_or(false)) {
         ++state.statistics.wheeled;
     }
 }
 
 void WorldUi::pressAt(float x, float y) {
     State& state = *state_;
+    x /= state.zoom;
+    y /= state.zoom;
     const auto kHit = state.tree->hit(state.window, x, y);
     Entry* entry = kHit.has_value() && kHit->node.has_value() ? state.entryOf(*kHit->node) : nullptr;
     // A disabled node takes it and does nothing with it, nor does
@@ -359,6 +366,9 @@ void WorldUi::release() {
 
 void WorldUi::hoverAt(std::optional<std::array<float, 2>> pointer) {
     State& state = *state_;
+    if (pointer.has_value()) {
+        pointer = std::array{(*pointer)[0] / state.zoom, (*pointer)[1] / state.zoom};
+    }
     if (state.ranging && pointer.has_value() && pointer != state.pointer) {
         state.point(ui::PointerEvent::Action::Move, (*pointer)[0], (*pointer)[1], true);
     }
@@ -576,7 +586,7 @@ bool WorldUi::navigating() const noexcept {
 }
 
 std::optional<view::UiTyping::Caret> WorldUi::caret() const noexcept {
-    return state_->caret;
+    return state_->caret.has_value() ? std::optional{scaled(*state_->caret, state_->zoom)} : std::nullopt;
 }
 
 view::KeyboardKind WorldUi::keyboard() const noexcept {
@@ -600,7 +610,7 @@ view::KeyboardKind WorldUi::keyboard() const noexcept {
 }
 
 void WorldUi::keepClearOf(std::optional<view::UiTyping::Caret> covered) noexcept {
-    state_->covered = covered;
+    state_->covered = covered.has_value() ? std::optional{scaled(*covered, 1 / state_->zoom)} : std::nullopt;
 }
 
 std::vector<view::Submitted> WorldUi::takeSubmitted() {

@@ -711,10 +711,26 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             }
             (kKeyword == "present" ? game.presented : game.framed).push_back(std::move(system));
         } else if (kKeyword == "ui") {
-            if (!game.ui.empty() || kWords.size() != 2) {
-                return badLine(number, WorldKestError::BadGameLine, "a game names one UI document, `ui <file>`");
+            // ui <file> [designed <width> <height> [least <times>]]
+            const bool kDesigned = (kWords.size() == 5 || kWords.size() == 7) && kWords[2] == "designed";
+            const auto kWidth = kDesigned ? parseReal(kWords[3], 1, 10000) : std::nullopt;
+            const auto kHeight = kDesigned ? parseReal(kWords[4], 1, 10000) : std::nullopt;
+            const auto kLeast =
+                kWords.size() != 7 ? 0.0 : (kWords[5] == "least" ? parseReal(kWords[6], 0.01, 1) : std::nullopt);
+            const bool kSized = kWidth.has_value() && kHeight.has_value() && kLeast.has_value() &&
+                                std::floor(*kWidth) == *kWidth && std::floor(*kHeight) == *kHeight;
+            if (!game.ui.empty() || (kWords.size() != 2 && !kSized)) {
+                return badLine(number,
+                               WorldKestError::BadGameLine,
+                               "a game names one UI document, `ui <file> [designed <width> <height> [least <times>]]`, "
+                               "the sizes whole numbers from 1 to 10000 and the times from 0.01 to 1");
             }
             game.ui = kWords[1];
+            if (kSized) {
+                game.uiDesign = GameUiDesign{.width = static_cast<std::uint32_t>(*kWidth),
+                                             .height = static_cast<std::uint32_t>(*kHeight),
+                                             .least = static_cast<float>(*kLeast)};
+            }
         } else if (kKeyword == "presentation") {
             const auto kOn = std::ranges::find(kWords, std::string_view{"on"});
             if (kWords.size() < 4 || kOn != kWords.end() - 2 || kOn == kWords.begin() + 1) {

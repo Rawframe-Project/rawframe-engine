@@ -461,6 +461,23 @@ RAWFRAME_TEST(SplitScreenLayoutsAreDeclaredByLine) {
     }
 }
 
+RAWFRAME_TEST(AUiSaysTheViewItIsDesignedFor) {
+    const std::string kHead = "program demo.kest\n";
+    const auto kPlain = parseGame(kHead + "ui game.ui\n");
+    RAWFRAME_EXPECT(kPlain.has_value() && kPlain->ui == "game.ui" && !kPlain->uiDesign.has_value());
+    const auto kDesigned = parseGame(kHead + "ui game.ui designed 1920 1080 least 0.5\n");
+    RAWFRAME_EXPECT(kDesigned.has_value() && kDesigned->uiDesign.has_value() && kDesigned->uiDesign->width == 1920 &&
+                    kDesigned->uiDesign->height == 1080 && kDesigned->uiDesign->least == 0.5F);
+    for (const std::string_view kLine : {"ui game.ui designed 1920\n",
+                                         "ui game.ui designed 0 1080\n",
+                                         "ui game.ui designed 1920.5 1080\n",
+                                         "ui game.ui designed 1920 1080 least 0\n",
+                                         "ui game.ui designed 1920 1080 most 2\n",
+                                         "ui game.ui sized 1920 1080\n"}) {
+        RAWFRAME_EXPECT(!parseGame(kHead + std::string{kLine}).has_value());
+    }
+}
+
 RAWFRAME_TEST(AConstrainedAspectIsDeclaredByLine) {
     const std::string kHead = "program p.kest\ncomponent 5b1d8f0e-2a44-4c1f-9d0e-7a6c3b2e1f91 g.look Model\n";
     const auto kGame = parseGame(kHead + "aspect 4 3\n");

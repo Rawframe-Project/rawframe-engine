@@ -506,6 +506,34 @@ RAWFRAME_TEST(AViewIsLaidOutInsideWhatThePlatformLeavesClear) {
     RAWFRAME_EXPECT(kUntold.y == 0 && kUntold.width == 640 && kUntold.height == 360);
 }
 
+RAWFRAME_TEST(ADesignedUiIsDrawnAsLargeAsItsViewLets) {
+    // Designed for half the view's width: a view of 400 by 300 fits it twice
+    // across and three times down, so it is drawn twice as large.
+    Rig rig;
+    rig.ui = *WorldUi::create({.nodes = {kHudId, kMeterId, kRowId},
+                               .parents = {std::nullopt, 0, 0},
+                               .design = UiDesign{.width = 200, .height = 100, .least = 0.5F}});
+    ui::NodeFields button = panel();
+    button.widthOffset = 100;
+    button.hit = 1;
+    button.press = 7;
+    rig.put(rig.player, kHudId, button);
+    RAWFRAME_EXPECT(rig.frame(2) && rig.ui->zoom() == 2 && rig.ui->drawn().scale == 4);
+    RAWFRAME_EXPECT(!rig.ui->drawn().boxes.empty() && at(rig.ui->drawn().boxes[0], 50, 25, 100, 40));
+    // A press is told where it is in the window: to its right end at 300.
+    RAWFRAME_EXPECT(rig.ui->press(290, 120) == 7 && !rig.ui->press(310, 120).has_value());
+    // What is covered of the view counts to its size, and is told as given.
+    UiView small{.world = &rig.world, .player = rig.player, .width = 40, .height = 30, .covered = {0, 0, 0, 10}};
+    RAWFRAME_EXPECT(rig.ui->update(std::array{small}, 50, 30, 1, 0).has_value());
+    // A quarter would fit, which is under the least.
+    RAWFRAME_EXPECT(rig.ui->zoom() == 0.5F && rig.ui->safeAreaOf(0)[3] == 10);
+    // Of two views the smaller decides, and none leaves it as it is.
+    UiView large{.x = 50, .width = 400, .height = 400};
+    small.width = 150;
+    small.height = 100;
+    RAWFRAME_EXPECT(rig.ui->update(std::array{large, small}, 450, 400, 1, 0).has_value() && rig.ui->zoom() == 0.8F);
+}
+
 RAWFRAME_TEST(ARootNamingSafeAreaEdgesReachesThem) {
     // A bar along the bottom of a phone's view: its box reaches the
     // window's edge under the home indicator, its content padded clear of

@@ -17,6 +17,7 @@ label f1182d0420cc09a0 tycoon.strings hud.coins coins goal
 ```
 
 - The **UI document** (`ui` line, `ui.document`) nests nodes inside others, says what each starts as, and which words it shows.
+- **The size it is designed for:** `ui tycoon.ui designed 1920 1080` draws the whole UI larger or smaller with the player's view, words and edges sharp at each size: twice as large in one of 3840 by 2160, and two thirds in one of 1280 by 720. It takes the largest size at which the UI still fits both ways, so a wider view shows more room and never cuts anything off. `least 0.6` behind it keeps the UI from being drawn smaller than that, where words could not be read. Views count in logical pixels, so a system set to draw everything twice as large is not counted twice. Players who share a window have one size, that of the smallest view. Without `designed` a pixel of a node is always one of the window's logical ones.
 - **Style classes** (`styles` line, `ui.styles`) each give a look for a node's base and its hovered, pressed, focused and disabled states, only the parts given, with timed or spring transitions. A node names its class by `style` and keeps from it every part of its look it leaves at zero.
 - **Words** come from string tables by key (`label` lines), with up to two arguments a node's `textValue` and `textSecond` give, so every word can be translated ([localization](localization.md)).
 
