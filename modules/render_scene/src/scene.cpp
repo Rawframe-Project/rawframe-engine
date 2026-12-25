@@ -1,3 +1,4 @@
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/render_scene/scene.h"
 
 #include "bounded.h"
@@ -185,6 +186,7 @@ void Scene::State::lights() {
 }
 
 const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes& eyes) {
+    base::RfPart part{"choosing"};
     frame.eye = camera.eye;
     frame.headset = camera.head.has_value();
     frame.air = airOf(fogNow, camera.eye[1]);
@@ -627,6 +629,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         frame.placed += instance->placed ? 1 : 0;
         frame.tracked += instance->tracked ? 1 : 0;
     }
+    part.next("skyline and sorting");
     skyline.land(frame.grounds);
     skyline.wood(frame.stands);
     // The translucent after the opaque, farthest first, so each blends
@@ -671,6 +674,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         mirrorsResting.clear();
         shadowedAlone = false;
     }
+    part.next("lights, decals, probes");
     // The lights and the decals in one clustered structure.
     named.clear();
     clusterLights(frame,
@@ -698,7 +702,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   named);
     packClusters(frame, named, settings.limits);
     shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits);
+    part.next("particles");
     playParticles(camera, eyes);
+    part.next("lines");
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
     // The gizmo over the picture, at its size on the screen.
@@ -1294,14 +1300,22 @@ void Scene::beginAnew() noexcept {
 
 const SceneFrame& Scene::queue(const SceneCamera& camera) {
     const SceneFrame& kFrame = state_->queue(camera);
-    state_->reflect(camera);
+    {
+        const base::RfLap kLap{"mirror's view"};
+        state_->reflect(camera);
+    }
+    const base::RfLap kLap{"casters into cascades"};
     state_->castIntoCascades(camera);
     return kFrame;
 }
 
 const SceneFrame& Scene::queueEye(const SceneCamera& camera, const HeadsEyes& eyes) {
     const SceneFrame& kFrame = state_->queue(camera, eyes);
-    state_->reflect(camera);
+    {
+        const base::RfLap kLap{"mirror's view"};
+        state_->reflect(camera);
+    }
+    const base::RfLap kLap{"casters into cascades"};
     state_->castIntoCascades(camera);
     return kFrame;
 }

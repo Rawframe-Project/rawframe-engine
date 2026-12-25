@@ -1,3 +1,4 @@
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 
 #include "ahead.h"
@@ -499,8 +500,14 @@ struct SceneRenderer::State {
     void plan(render::UploadBudget& uploads, std::uint32_t height) {
         needed = 0;
         if (frame != nullptr) {
-            clumps->plan(*frame, limits.maximumCoverGrounds, limits.maximumClumps);
-            stood->plan(*frame, limits.maximumPlants);
+            {
+                const base::RfLap kLap{"covers"};
+                clumps->plan(*frame, limits.maximumCoverGrounds, limits.maximumClumps);
+            }
+            {
+                const base::RfLap kLap{"stands"};
+                stood->plan(*frame, limits.maximumPlants);
+            }
             needed = writtenBytesOf(*frame) + clumps->uploads() + stood->uploads();
         }
         planHeld(height);
