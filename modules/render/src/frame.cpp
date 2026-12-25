@@ -1,5 +1,6 @@
 #include "rawframe/render/frame.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/render/display.h"
 #include "rawframe/render/errors.h"
 #include "rawframe/render/timing.h"
@@ -274,6 +275,7 @@ struct Framer::State {
         // What every recorder writes is known before any takes a share.
         uploads.begin(device->frameTransferBytes());
         for (FrameRecorder* recorder : recorders) {
+            const base::RfLap kLap{"plan"};
             recorder->plan(uploads, target.height);
         }
         Frame open{.device = device,
@@ -355,6 +357,7 @@ struct Framer::State {
                                                .height = kAside.height});
         }
         for (std::size_t at = 0; at < recorders.size(); ++at) {
+            const base::RfLap kLap{"declare"};
             if (auto declared = recorders[at]->declare(open); !declared.has_value()) {
                 return drop(recorders.first(at + 1), std::move(declared).error());
             }
@@ -537,7 +540,12 @@ struct Framer::State {
             }
             reading = made;
         }
-        if (const mrhiResult kCompiled = mrhiDevice_CompileFrame(native); kCompiled != mrhi_success) {
+        if (const mrhiResult kCompiled =
+                [&] {
+                    const base::RfLap kLap{"compile frame"};
+                    return mrhiDevice_CompileFrame(native);
+                }();
+            kCompiled != mrhi_success) {
             return drop(recorders, failed("the frame could not be compiled", kCompiled).error());
         }
         if (mrhiResult outcome = mrhi_success;
@@ -557,6 +565,7 @@ struct Framer::State {
             }
         }
         for (FrameRecorder* recorder : recorders) {
+            const base::RfLap kLap{"record"};
             if (auto recorded = recorder->record(open); !recorded.has_value()) {
                 return drop(recorders, std::move(recorded).error());
             }
@@ -617,19 +626,31 @@ struct Framer::State {
                         .notPlaced = target.images.size() - placing.size()};
         if (taken && target.images.empty()) {
             device->beside([this, told = std::move(taken)] {
+                const base::RfOther kOther{base::rfSubmitted};
                 handed->outcome = mrhiDevice_SubmitFrame(native, &handed->token);
                 told();
             });
+            base::rfLaps().handed = true;
             return true;
         }
-        handed->outcome = mrhiDevice_SubmitFrame(native, &handed->token);
+        {
+            const base::RfLap kLap{"submit in place"};
+            handed->outcome = mrhiDevice_SubmitFrame(native, &handed->token);
+        }
+        base::rfLaps().handed = true;
         RAWFRAME_TRY(settle());
         return true;
     }
 
     /// Ends the frame handed over, whether the device took it or not.
     result::Status settle() {
-        device->settle();
+        {
+            std::optional<base::RfLap> lap;
+            if (handed.has_value()) {
+                lap.emplace("wait for the submission");
+            }
+            device->settle();
+        }
         if (!handed.has_value()) {
             return {};
         }

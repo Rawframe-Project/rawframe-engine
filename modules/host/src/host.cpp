@@ -1,6 +1,7 @@
 #include "rawframe/host/host.h"
 
 #include "phase_times.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/base/usage.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/plan.h"
@@ -645,7 +646,10 @@ struct Host::State {
                 // The one place where the two threads meet: the picture before
                 // is made, and what the next is made of may be written.
                 const execution::MonotonicInstant kMeeting = clock.now();
-                extracts = meet(kLongestWaitForPicture, presentedAfter);
+                {
+                    const base::RfOther kOther{base::rfMeeting};
+                    extracts = meet(kLongestWaitForPicture, presentedAfter);
+                }
                 waited = clock.now() - kMeeting;
                 iterationsWithoutPicture += extracts ? 0 : 1;
             }
@@ -660,7 +664,13 @@ struct Host::State {
                 drawer->begin();
                 continue;
             }
-            composition->runHostPhase(kPhase, kFrame);
+            {
+                std::optional<base::RfOther> other;
+                if (kPhase == composition::HostPhase::PresentationExtract) {
+                    other.emplace(base::rfExtracting);
+                }
+                composition->runHostPhase(kPhase, kFrame);
+            }
             if (kPhase == composition::HostPhase::Present) {
                 presentedAfter = clock.now() - kFrame.now;
             } else if (kPhase == composition::HostPhase::Maintenance) {

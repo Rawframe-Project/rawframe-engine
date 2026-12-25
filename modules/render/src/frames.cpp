@@ -1,6 +1,7 @@
 #include "frames.h"
 
 #include "rawframe/base/platform.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/execution/parallelism.h"
@@ -16,6 +17,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <set>
@@ -611,6 +613,7 @@ public:
         if (*kMade) {
             lost_ = false;
             ++submitted_;
+            inputs_.push_back(now_);
             tellFrames();
             lastShared_ = sharing_ && framer_->statistics().imagesPlaced > kPlacedBefore;
             shared_ += lastShared_ ? 1U : 0U;
@@ -627,6 +630,7 @@ public:
             if (!framer_->settling()) {
                 refusedInRow_ = 0;
                 pace_.submitted(clock_.now());
+                noteSubmitted(clock_.now());
             }
             lastWidth_ = target_.width;
             lastHeight_ = target_.height;
@@ -642,6 +646,14 @@ private:
     /// where no more are made. One the device had no room for was taken for
     /// shown since, so the next one's motion is measured from it; it had to be
     /// said before that one's scene was chosen.
+    void noteSubmitted(execution::MonotonicInstant at) {
+        base::rfInputSubmitted = static_cast<double>((at - inputs_.back()).nanoseconds) / 1e6;
+        base::rfInterval = static_cast<double>((at - submittedBefore_).nanoseconds) / 1e6;
+        submittedBefore_ = at;
+    }
+    std::deque<execution::MonotonicInstant> inputs_;
+    execution::MonotonicInstant submittedBefore_{};
+
     bool settled() noexcept {
         if (framer_ == nullptr || !framer_->settling()) {
             return true;
@@ -650,6 +662,7 @@ private:
         if (kTaken.has_value()) {
             refusedInRow_ = 0;
             pace_.submitted(takenAt_);
+            noteSubmitted(takenAt_);
             return true;
         }
         --submitted_;
@@ -740,6 +753,7 @@ private:
     /// The frames submitted, found running or done: from their
     /// submission on the clock, not the iteration's start, so what the
     /// iteration did before it is not counted as the device's.
+    std::uint64_t doneSeen_ = 0;
     void watchPace() noexcept {
         if (framer_ == nullptr || pace_.pace().done == submitted_) {
             return;
@@ -749,6 +763,11 @@ private:
             return;
         }
         pace_.looked(clock_.now(), framer_->statistics().framesDone, framePeriod_.value_or(kSixtieth));
+        while (pace_.pace().done > doneSeen_ && !inputs_.empty()) {
+            base::rfInputDone = static_cast<double>((clock_.now() - inputs_.front()).nanoseconds) / 1e6;
+            inputs_.pop_front();
+            ++doneSeen_;
+        }
     }
 
     void takePixels() {
