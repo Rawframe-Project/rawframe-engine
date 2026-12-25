@@ -972,10 +972,14 @@ bool Device::lost() const noexcept {
 }
 
 void Device::reserve(std::uint64_t bytes) noexcept {
-    // Short of it a texture asks the system as it comes, as without.
-    if (state_->phase == Phase::Ready) {
-        static_cast<void>(mrhiDevice_ReserveMemory(state_->device, 0, bytes));
+    mrhiDeviceMemory now{};
+    if (state_->phase != Phase::Ready || mrhiDevice_GetMemory(state_->device, &now) != mrhi_success ||
+        bytes <= now.textureBlockBytes) {
+        return;
     }
+    // Short of it a texture asks the system as it comes, as without.
+    const std::uint64_t kMore = reservable(bytes - now.textureBlockBytes, now.budgetBytes, now.usedBytes);
+    static_cast<void>(mrhiDevice_ReserveMemory(state_->device, 0, now.textureBlockBytes + kMore));
 }
 
 DeviceMemory Device::memory() const noexcept {
