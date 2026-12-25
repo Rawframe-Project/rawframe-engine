@@ -967,6 +967,96 @@ RAWFRAME_TEST(APredictorCountsTimersAsTheServerDoes) {
     RAWFRAME_EXPECT((*predictor)->set(kLife, std::as_bytes(std::span{&kTwoTicks, 1})).has_value());
 }
 
+RAWFRAME_TEST(APredictorRunsItsSystemsInTheServersOrder) {
+    // On the server `yard.a` waits for `yard.m`, which a client does not run,
+    // and `yard.m` for `yard.z`; `yard.b` waits for none, so it is first of them.
+    // `yard.go` then sets off at the sum, before the physics step, which would
+    // be the first of all by its name. A client that left `yard.m` out with its
+    // order would not start, or would run `yard.a` too early; one that ordered
+    // its own systems by themselves would step before `yard.go`.
+    const std::string kGame = "program yard.kest\n"
+                              "physics2d gravity 0 0\n"
+                              "component 3d7a5c10-6b2e-4f98-8a41-c5e90d1b7f27 yard.keys Keys\n"
+                              "component 3d7a5c10-6b2e-4f98-8a41-c5e90d1b7f28 yard.sum Sum\n"
+                              "replicate yard.keys yard.sum rawframe.physics2d.body rawframe.physics2d.pose "
+                              "rawframe.physics2d.velocity\n"
+                              "player yard.keys yard.sum rawframe.physics2d.body rawframe.physics2d.pose "
+                              "rawframe.physics2d.velocity\n"
+                              "input yard.keys\n"
+                              "predict yard.sum rawframe.physics2d.pose rawframe.physics2d.velocity\n"
+                              "system yard.a simulation triple write yard.sum after yard.m predicted\n"
+                              "system yard.m simulation keep read yard.keys after yard.z\n"
+                              "system yard.b simulation double write yard.sum predicted\n"
+                              "system yard.z simulation five write yard.sum predicted\n"
+                              "system yard.go simulation go read yard.sum write rawframe.physics2d.velocity "
+                              "after yard.a before rawframe.physics2d.step predicted\n";
+    const std::string kProgram =
+        "module yard\n\nimport rawframe.physics2d\n\nstruct Keys {\n    down: u32\n}\n\nstruct Sum {\n    of: "
+        "u32\n}\n\n"
+        "fn triple(count: i32, sums: [Sum]) {\n    sums[0].of = sums[0].of * u32(3)\n}\n\n"
+        "fn keep(count: i32, keys: [Keys]) {\n}\n\n"
+        "fn double(count: i32, sums: [Sum]) {\n    sums[0].of = sums[0].of * u32(2)\n}\n\n"
+        "fn five(count: i32, sums: [Sum]) {\n    sums[0].of = sums[0].of + u32(5)\n}\n\n"
+        "fn go(count: i32, sums: [Sum], goes: [physics2d.Velocity2D]) {\n    goes[0].x = f32(sums[0].of)\n}\n";
+    const auto kFiles = world_kest::GameFiles::fromHeld("yard.game", {{"yard.game", kGame}, {"yard.kest", kProgram}});
+    RAWFRAME_EXPECT(kFiles.has_value());
+    if (!kFiles.has_value()) {
+        return;
+    }
+    const auto kCompiled = kFiles->compile("yard.kest", {});
+    RAWFRAME_EXPECT(kCompiled.has_value());
+    if (!kCompiled.has_value()) {
+        return;
+    }
+    const world_kest::GameDescription& game = kFiles->description();
+    std::vector<schema::ComponentDescriptor> descriptors;
+    for (const world_kest::GameComponent& component : game.components) {
+        const auto kLayout = world_kest::componentLayout(game, **kCompiled, component);
+        RAWFRAME_EXPECT(kLayout.has_value());
+        if (!kLayout.has_value()) {
+            return;
+        }
+        descriptors.push_back({.id = component.id,
+                               .name = component.name,
+                               .size = kLayout->size,
+                               .alignment = kLayout->alignment,
+                               .plainData = true});
+    }
+    world_kest::PredictorSettings settings{.program = *kCompiled,
+                                           .game = &game,
+                                           .descriptors = descriptors,
+                                           .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000}};
+    settings.physics = world_kest::physics2dSettingsOf(game, kFiles->tilemaps());
+    auto predictor = world_kest::makePredictor(settings);
+    RAWFRAME_EXPECT(predictor.has_value());
+    if (!predictor.has_value()) {
+        return;
+    }
+    const auto kPut = [&](schema::ComponentTypeId id, const auto& value) {
+        RAWFRAME_EXPECT((*predictor)->set(id, std::as_bytes(std::span{&value, 1})).has_value());
+    };
+    const auto kGet = [&](schema::ComponentTypeId id, auto& value) {
+        const std::span<const std::byte> kHeld = (*predictor)->get(id);
+        RAWFRAME_EXPECT(kHeld.size() == sizeof value);
+        if (kHeld.size() == sizeof value) {
+            std::memcpy(&value, kHeld.data(), sizeof value);
+        }
+    };
+    const auto kSum = schema::ComponentTypeId::fromText("3d7a5c10-6b2e-4f98-8a41-c5e90d1b7f28");
+    std::uint32_t sum = 1;
+    kPut(kSum, sum);
+    kPut(physics2d::Body2D::kComponentTypeId,
+         physics2d::Body2D{.motion = 2, .shape = 1, .width = 0.5F, .height = 0.5F, .density = 1});
+    kPut(physics2d::Pose2D::kComponentTypeId, physics2d::Pose2D{});
+    const std::array<std::byte, 4> kNoPress{};
+    RAWFRAME_EXPECT((*predictor)->step(kNoPress, world::TickIndex{1}).has_value());
+    kGet(kSum, sum);
+    RAWFRAME_EXPECT(sum == ((1 * 2) + 5) * 3);
+    physics2d::Pose2D pose;
+    kGet(physics2d::Pose2D::kComponentTypeId, pose);
+    RAWFRAME_EXPECT(pose.x > 0.1F);
+}
+
 RAWFRAME_TEST(APredictedJumpWithoutItsCountPredictedIsRefused) {
     // The player's pose would jump at once and its count come a round trip
     // later.

@@ -42,6 +42,77 @@ namespace {
 constexpr diagnostics::EventIdentity kPredictedFailed{"world_kest", "predicted_failed"};
 constexpr diagnostics::EventIdentity kPredictedRunsAgain{"world_kest", "predicted_runs_again"};
 
+/// A system that is only put in order.
+class Placeholder final : public world::System {
+public:
+    [[nodiscard]] result::Status run(world::SystemContext& /*context*/) noexcept override {
+        return {};
+    }
+};
+
+/// `scheduled`, what a client runs of `game`, a game's systems and the engine's
+/// alike, compiled to run as the server runs them: what a client leaves out has
+/// its place among them there, by its own order's words or by its name, and is
+/// only left out here.
+result::Result<world::Schedule> scheduleOfTheServer(const GameDescription& game,
+                                                    const schema::SchemaRegistry& registry,
+                                                    std::vector<world::SystemDeclaration> scheduled) {
+    Placeholder placeholder;
+    std::vector<world::SystemDeclaration> all = scheduled;
+    const auto kLacks = [&all](std::string_view identity) {
+        return !std::ranges::contains(all, identity, &world::SystemDeclaration::identity);
+    };
+    std::vector<std::vector<std::string_view>> named;
+    named.reserve(2 * game.systems.size());
+    for (const GameSystem& system : game.systems) {
+        if (kLacks(system.identity)) {
+            const std::vector<std::string_view>& after = named.emplace_back(system.after.begin(), system.after.end());
+            const std::vector<std::string_view>& before =
+                named.emplace_back(system.before.begin(), system.before.end());
+            all.push_back({.identity = system.identity,
+                           .phase = system.phase,
+                           .after = after,
+                           .before = before,
+                           .system = &placeholder});
+        }
+    }
+    if (game.navigation.has_value()) {
+        for (world::SystemDeclaration& each : navigationOrder()) {
+            each.system = &placeholder;
+            all.push_back(each);
+        }
+    }
+    // The engine's other systems a client leaves out say no order of their own,
+    // so each counts only where one of these names it.
+    for (std::size_t at = 0; at < all.size(); ++at) {
+        const world::SystemDeclaration kEach = all[at];
+        for (const std::span<const std::string_view> kNames : {kEach.after, kEach.before}) {
+            for (const std::string_view kName : kNames) {
+                if (kLacks(kName)) {
+                    all.push_back({.identity = kName, .phase = kEach.phase, .system = &placeholder});
+                }
+            }
+        }
+    }
+    RAWFRAME_TRY_ASSIGN(const world::Schedule kServers, world::Schedule::compile(all, registry));
+    // Each after the one before it in its phase.
+    std::vector<world::SystemDeclaration*> ordered;
+    for (const std::string& identity : kServers.order()) {
+        const auto kHere = std::ranges::find(scheduled, identity, &world::SystemDeclaration::identity);
+        if (kHere != scheduled.end()) {
+            ordered.push_back(&*kHere);
+        }
+    }
+    for (std::size_t at = 0; at < ordered.size(); ++at) {
+        world::SystemDeclaration& system = *ordered[at];
+        const bool kFollows = at > 0 && ordered[at - 1]->phase == system.phase;
+        system.after = kFollows ? std::span{&ordered[at - 1]->identity, 1} : std::span<const std::string_view>{};
+        system.before = {};
+        system.first = false;
+    }
+    return world::Schedule::compile(scheduled, registry);
+}
+
 class KestPredictor final : public world_replication::Predictor {
 public:
     KestPredictor() = default;
@@ -216,7 +287,7 @@ public:
                 }
             }
         }
-        RAWFRAME_TRY_ASSIGN(world::Schedule schedule, world::Schedule::compile(scheduled, *registry_));
+        RAWFRAME_TRY_ASSIGN(world::Schedule schedule, scheduleOfTheServer(game, *registry_, std::move(scheduled)));
         schedule_.emplace(std::move(schedule));
         return {};
     }
