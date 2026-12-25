@@ -16,6 +16,7 @@
 
 #include "contact_kernel.h"
 
+#include "body_rows.h"
 #include "simd.h"
 #include "world_internal.h"
 
@@ -64,25 +65,17 @@ static Arms LoadArms(const m2LanePoint* p)
 
 static Pair GatherPair(const m2World* world, const m2ContactBlock* b)
 {
-    float lanes[6][M2_LANES];
-    for (int32_t lane = 0; lane < M2_LANES; ++lane)
-    {
-        m2Vec2 vA = world->bodies.linearVelocities[b->bodyA[lane]];
-        m2Vec2 vB = world->bodies.linearVelocities[b->bodyB[lane]];
-        lanes[0][lane] = vA.x;
-        lanes[1][lane] = vA.y;
-        lanes[2][lane] = world->bodies.angularVelocities[b->bodyA[lane]];
-        lanes[3][lane] = vB.x;
-        lanes[4][lane] = vB.y;
-        lanes[5][lane] = world->bodies.angularVelocities[b->bodyB[lane]];
-    }
+    m2f8 a[4];
+    m2f8 c[4];
+    m2LoadBodyRows(world->solver.bodyStates, b->bodyA, M2_ROW_VELOCITY, a);
+    m2LoadBodyRows(world->solver.bodyStates, b->bodyB, M2_ROW_VELOCITY, c);
     Pair p;
-    p.vAx = m2F8Load(lanes[0]);
-    p.vAy = m2F8Load(lanes[1]);
-    p.wA = m2F8Load(lanes[2]);
-    p.vBx = m2F8Load(lanes[3]);
-    p.vBy = m2F8Load(lanes[4]);
-    p.wB = m2F8Load(lanes[5]);
+    p.vAx = a[0];
+    p.vAy = a[1];
+    p.wA = a[2];
+    p.vBx = c[0];
+    p.vBy = c[1];
+    p.wB = c[2];
     p.mA = m2F8Load(b->invMassA);
     p.iA = m2F8Load(b->invIA);
     p.mB = m2F8Load(b->invMassB);
@@ -92,52 +85,20 @@ static Pair GatherPair(const m2World* world, const m2ContactBlock* b)
     return p;
 }
 
-// Only dynamic bodies are written: a static or kinematic body appears in
-// many blocks of one color, and even an unchanged write would race.
 static void ScatterPair(m2World* world, const m2ContactBlock* b, const Pair* p)
 {
-    float lanes[6][M2_LANES];
-    m2F8Store(lanes[0], p->vAx);
-    m2F8Store(lanes[1], p->vAy);
-    m2F8Store(lanes[2], p->wA);
-    m2F8Store(lanes[3], p->vBx);
-    m2F8Store(lanes[4], p->vBy);
-    m2F8Store(lanes[5], p->wB);
-    for (int32_t lane = 0; lane < M2_LANES; ++lane)
-    {
-        int32_t bodyA = b->bodyA[lane];
-        int32_t bodyB = b->bodyB[lane];
-        if (world->bodies.types[bodyA] == (uint8_t)m2_dynamicBody)
-        {
-            world->bodies.linearVelocities[bodyA] = (m2Vec2){lanes[0][lane], lanes[1][lane]};
-            world->bodies.angularVelocities[bodyA] = lanes[2][lane];
-        }
-        if (world->bodies.types[bodyB] == (uint8_t)m2_dynamicBody)
-        {
-            world->bodies.linearVelocities[bodyB] = (m2Vec2){lanes[3][lane], lanes[4][lane]};
-            world->bodies.angularVelocities[bodyB] = lanes[5][lane];
-        }
-    }
+    m2BodyState* states = world->solver.bodyStates;
+    m2StoreBodyVelocities(states, b->bodyA, b->writeA, p->vAx, p->vAy, p->wA);
+    m2StoreBodyVelocities(states, b->bodyB, b->writeB, p->vBx, p->vBy, p->wB);
 }
 
 static Drift GatherDrift(const m2World* world, const m2ContactBlock* b)
 {
-    float lanes[6][M2_LANES];
-    for (int32_t lane = 0; lane < M2_LANES; ++lane)
-    {
-        int32_t bodyA = b->bodyA[lane];
-        int32_t bodyB = b->bodyB[lane];
-        m2Vec2 dA = world->solver.deltaPositions[bodyA];
-        m2Vec2 dB = world->solver.deltaPositions[bodyB];
-        lanes[0][lane] = dB.x - dA.x;
-        lanes[1][lane] = dB.y - dA.y;
-        lanes[2][lane] = world->solver.deltaRotations[bodyA].c;
-        lanes[3][lane] = world->solver.deltaRotations[bodyA].s;
-        lanes[4][lane] = world->solver.deltaRotations[bodyB].c;
-        lanes[5][lane] = world->solver.deltaRotations[bodyB].s;
-    }
-    Drift d = {m2F8Load(lanes[0]), m2F8Load(lanes[1]), m2F8Load(lanes[2]),
-               m2F8Load(lanes[3]), m2F8Load(lanes[4]), m2F8Load(lanes[5])};
+    m2f8 a[4];
+    m2f8 c[4];
+    m2LoadBodyRows(world->solver.bodyStates, b->bodyA, M2_ROW_MOTION, a);
+    m2LoadBodyRows(world->solver.bodyStates, b->bodyB, M2_ROW_MOTION, c);
+    Drift d = {m2F8Sub(c[0], a[0]), m2F8Sub(c[1], a[1]), a[2], a[3], c[2], c[3]};
     return d;
 }
 
@@ -360,10 +321,13 @@ void m2RunContactBlock(m2World* world, m2ContactBlock* block, m2ContactStage sta
     ScatterPair(world, block, &p);
 }
 
-void m2PackContactLane(m2ContactBlock* block, int32_t lane, const m2ContactConstraint* c)
+void m2PackContactLane(const m2World* world, m2ContactBlock* block, int32_t lane,
+                       const m2ContactConstraint* c)
 {
     block->bodyA[lane] = c->bodyA;
     block->bodyB[lane] = c->bodyB;
+    block->writeA[lane] = world->bodies.types[c->bodyA] == (uint8_t)m2_dynamicBody ? 1 : 0;
+    block->writeB[lane] = world->bodies.types[c->bodyB] == (uint8_t)m2_dynamicBody ? 1 : 0;
     block->pairIndex[lane] = c->pairIndex;
     block->invMassA[lane] = c->invMassA;
     block->invIA[lane] = c->invIA;
@@ -377,9 +341,9 @@ void m2PackContactLane(m2ContactBlock* block, int32_t lane, const m2ContactConst
     block->rollingResistance[lane] = c->rollingResistance;
     block->rollingMass[lane] = c->rollingMass;
     block->rollingImpulse[lane] = c->rollingImpulse;
-    block->pushRate[lane] = c->softness.massScale * c->softness.biasRate;
-    block->massScale[lane] = c->softness.massScale;
-    block->impulseScale[lane] = c->softness.impulseScale;
+    block->pushRate[lane] = c->pushRate;
+    block->massScale[lane] = c->massScale;
+    block->impulseScale[lane] = c->impulseScale;
     for (int32_t k = 0; k < c->pointCount; ++k)
     {
         const m2ContactPoint* cp = &c->points[k];
@@ -397,7 +361,7 @@ void m2PackContactLane(m2ContactBlock* block, int32_t lane, const m2ContactConst
     }
 }
 
-void m2PadContactLane(m2ContactBlock* block, int32_t lane, int32_t dummyBody)
+void m2PadContactLane(const m2World* world, m2ContactBlock* block, int32_t lane, int32_t dummyBody)
 {
     m2ContactConstraint inert = {0};
     inert.pairIndex = -1;
@@ -407,7 +371,7 @@ void m2PadContactLane(m2ContactBlock* block, int32_t lane, int32_t dummyBody)
     inert.pointCount = 2;
     inert.points[0].gap = 1.0f; // separated: the row never acts
     inert.points[1].gap = 1.0f;
-    m2PackContactLane(block, lane, &inert);
+    m2PackContactLane(world, block, lane, &inert);
 }
 
 void m2UnpackContactLane(const m2ContactBlock* block, int32_t lane, m2ContactConstraint* c)
@@ -417,5 +381,32 @@ void m2UnpackContactLane(const m2ContactBlock* block, int32_t lane, m2ContactCon
     {
         c->points[k].normalImpulse = block->points[k].normalImpulse[lane];
         c->points[k].tangentImpulse = block->points[k].tangentImpulse[lane];
+    }
+}
+
+void m2ReadContactLane(const m2ContactBlock* block, int32_t lane, m2ContactConstraint* c)
+{
+    c->normal = (m2Vec2){block->normalX[lane], block->normalY[lane]};
+    c->friction = block->friction[lane];
+    c->restitution = block->restitution[lane];
+    c->beltSpeed = block->beltSpeed[lane];
+    c->rollingResistance = block->rollingResistance[lane];
+    c->rollingMass = block->rollingMass[lane];
+    c->rollingImpulse = block->rollingImpulse[lane];
+    c->pushRate = block->pushRate[lane];
+    c->massScale = block->massScale[lane];
+    c->impulseScale = block->impulseScale[lane];
+    for (int32_t k = 0; k < c->pointCount; ++k)
+    {
+        const m2LanePoint* point = &block->points[k];
+        m2ContactPoint* cp = &c->points[k];
+        cp->armA = (m2Vec2){point->armAX[lane], point->armAY[lane]};
+        cp->armB = (m2Vec2){point->armBX[lane], point->armBY[lane]};
+        cp->gap = point->gap[lane];
+        cp->approach = point->approach[lane];
+        cp->normalMass = point->normalMass[lane];
+        cp->tangentMass = point->tangentMass[lane];
+        cp->normalImpulse = point->normalImpulse[lane];
+        cp->tangentImpulse = point->tangentImpulse[lane];
     }
 }

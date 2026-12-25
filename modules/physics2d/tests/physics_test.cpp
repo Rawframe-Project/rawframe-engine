@@ -539,6 +539,8 @@ RAWFRAME_TEST(ASensorIsToldWhatPassesThroughIt) {
     RAWFRAME_EXPECT(entered == 1 && exited == 1 && mostInside == 1 && visitor == kBallEntity);
     RAWFRAME_EXPECT(scene.pose(kBallEntity).y < 0);
     RAWFRAME_EXPECT(scene.physics->statistics().overlapsBegun == 1 && scene.physics->statistics().contactsBegun == 0);
+    // A ray stops at it.
+    RAWFRAME_EXPECT(scene.physics->castRay(5, 8, 0, -4, physics::kEveryClass).entity == kZone);
 }
 
 RAWFRAME_TEST(ASensorEnteredByTwoInOneStepKeepsTheFirstInShapeOrder) {

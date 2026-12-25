@@ -313,7 +313,8 @@ RAWFRAME_TEST(ASensorIsEnteredAndLeftOnce) {
     RAWFRAME_EXPECT(entered == 1 && exited == 1 && visitor == kBallEntity);
     // Through a zone two meters across at 6 m/s: about twenty ticks inside.
     RAWFRAME_EXPECT(inside > 15 && inside < 30);
-    // A sensor pushes nothing.
+    // A sensor pushes nothing, and a ray stops at it.
+    RAWFRAME_EXPECT(scene.physics->castRay(0, 3, 0, 0, -4, 0, physics::kEveryClass).entity == kZone);
     RAWFRAME_EXPECT(std::abs(scene.velocity(kBallEntity).x - 6) < 0.001F);
     // A lift that stands in it is inside and touches nothing.
     const world::EntityHandle kLift = scene.body(Body3D{.motion = static_cast<std::uint8_t>(Motion::Kinematic),

@@ -306,25 +306,47 @@ typedef struct m2Contacts
 } m2Contacts;
 
 // A dynamic body's velocity change for each substep, the same in every
-// substep of a step: forces and gravity, and the damping factors.
+// substep of a step: forces and gravity, and the damping factors. It also
+// carries what else the integrator's lanes read, in two rows of four
+// floats.
 typedef struct m2BodyKick
 {
     m2Vec2 linear;        // h (F / m + s g)
     float angular;        // h T / I
     float linearDamping;  // 1 / (1 + h d)
     float angularDamping; // 1 / (1 + h d)
+    m2Vec2 center;        // the local center of mass
+    float plain;          // 1 for a dynamic body with no locked axis, else 0
 } m2BodyKick;
+
+_Static_assert(sizeof(m2BodyKick) == 32, "m2BodyKick must be two rows of four floats");
+
+// A body's motion while the solver runs, packed so a lane block loads
+// a body's velocity, or its motion since the step began, as one row of
+// four floats. The solver works on these and writes the velocities back
+// to the bodies when it is done.
+typedef struct m2BodyState
+{
+    m2Vec2 v;  // linear velocity
+    float w;   // angular velocity
+    float pad; // unused; keeps the second row on a 16-byte boundary
+    m2Vec2 dp; // f32 translation since the step began
+    m2Rot dq;  // rotation since the step began
+} m2BodyState;
+
+_Static_assert(sizeof(m2BodyState) == 32, "m2BodyState must be two rows of four floats");
 
 // Solver scratch: step-transient, zeroed at prepare, plus the last
 // step's coloring diagnostics.
 typedef struct m2SolverScratch
 {
-    m2Vec2* deltaPositions; // f32 position deltas within the step
-    m2Rot* deltaRotations;
+    // Per body slot, and the padding lanes' dummy after them.
+    m2BodyState* bodyStates;
     int32_t* movingBodies;     // the bodies the integrator moves, ascending (step-transient)
     m2BodyKick* bodyKicks;     // per moving body, by its place in movingBodies (step-transient)
-    void* constraintScratch;   // m2ContactConstraint[pairCapacity]
+    void* constraintScratch;   // a contact constraint per pair, then a joint one per joint
     void* contactBlocks;       // wide SoA blocks (step-transient)
+    void* jointBlocks;         // wide SoA blocks of plain joints (step-transient)
     int32_t* islandParent;     // union-find scratch (step-transient)
     uint8_t* islandDisturbed;  // island flags scratch (step-transient)
     m2Pos2* ccdPrevPositions;  // bullet substep origins (step-transient)

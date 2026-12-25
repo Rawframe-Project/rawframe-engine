@@ -399,7 +399,7 @@ struct Physics2D::State {
     /// The query filter that sees the shapes of the class `among`, its
     /// solids and sensors by its two bits, or all.
     [[nodiscard]] std::optional<m2QueryFilter> amongFilter(std::uint64_t among) const noexcept {
-        m2QueryFilter filter{~std::uint64_t{0}, ~std::uint64_t{0}};
+        m2QueryFilter filter{.categoryBits = ~std::uint64_t{0}, .maskBits = ~std::uint64_t{0}, .sensorsBlock = true};
         if (among == physics::kEveryClass) {
             return filter;
         }
