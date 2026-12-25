@@ -12,7 +12,12 @@
 #   WGSL binding's kind, and a texture's dimension, match it.
 # A module may leave out a binding it does not use. It also refuses an
 # entry that reads a texture of a sample type other than float through a
-# filtering sampler, as WebGPU refuses its pipeline (tools/shader_pairs.py).
+# filtering sampler, as WebGPU refuses its pipeline (tools/shader_pairs.py),
+# and one that uses a binding whose stages leave out its own, which a driver
+# may crash on (tools/shader_stages.py). And it refuses SPIR-V that declares
+# a capability no device of the library has on, or one whose feature the
+# reflection does not ask for (tools/shader_capabilities.py). A cook for a
+# program that turns on more names it with --device-has, once for each.
 #
 # An entry may read the pass's heap, listing its "heap_uses"
 # ("sampled_textures", "storage_textures", "storage_buffers", "samplers",
@@ -89,6 +94,7 @@
 #
 # usage: mrhi_container.py --tools
 #        mrhi_container.py [--msl DIR] [--metallib FILE] [--dxil DIR]
+#                          [--device-has CAPABILITY]...
 #                          SPIRV WGSL|- REFLECTION OUTPUT
 # Standard library only; exits 1 naming the first problem.
 
@@ -541,6 +547,31 @@ def check_spirv(code, reflection, bindings):
              f"SPIR-V binds {key[0]}.{key[1]}, which the reflection does not")
 
 
+def check_stages(language, code, reflection, bindings):
+    """Refuses an entry of a module, SPIR-V or WGSL without its comments,
+    that uses a binding its stage is not named for."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import shader_stages
+    uses = (shader_stages.spirv_uses if language == "SPIR-V" else shader_stages.wgsl_uses)(code)
+    wrong = shader_stages.problem(uses, reflection["entries"], bindings,
+                                  shader_stages.HARMS[language])
+    need(wrong is None, f"{language}: {wrong}")
+
+
+def check_capabilities(code, reflection, device_has):
+    """Refuses SPIR-V that asks more of the device than it has on."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import shader_capabilities
+    turned_on = set()
+    for text in device_has:
+        number = shader_capabilities.number_of(text)
+        need(number is not None, f"--device-has {text}: no capability known here by that name; "
+             "give its number")
+        turned_on.add(number)
+    wrong = shader_capabilities.problem(capabilities(code), reflection, turned_on)
+    need(wrong is None, f"SPIR-V: {wrong}")
+
+
 def check_pairs(language, code, bindings):
     """Refuses an entry of a module, SPIR-V or WGSL without its comments,
     that reads a texture through a sampler as WebGPU does not allow."""
@@ -815,7 +846,7 @@ def pad8(data):
     return data + bytes(-len(data) % 8)
 
 
-def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None):
+def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, device_has=()):
     keys(reflection, ("root_block_bytes", "entries", "bindings", "constants"), "the reflection")
     root = number(reflection.get("root_block_bytes", 0), "the root block's bytes", 0,
                   MAX_ROOT_BLOCK)
@@ -837,6 +868,8 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None):
     need(len(binding_records) <= MAX_RECORDS and len(constants) <= MAX_RECORDS,
          "too many records")
     check_spirv(spirv, reflection, bindings)
+    check_stages("SPIR-V", spirv, reflection, bindings)
+    check_capabilities(spirv, reflection, device_has)
     check_pairs("SPIR-V", spirv, bindings)
     heaps = any(e.get("heap_uses") for e in reflection["entries"])
     views = any("view_index" in e.get("builtins", []) for e in reflection["entries"])
@@ -854,7 +887,9 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None):
             raise ContainerError(f"WGSL: not UTF-8 ({error})") from error
         need(wgsl and "\0" not in text, "WGSL: empty, or holds NUL")
         check_wgsl(text, reflection, bindings)
-        check_pairs("WGSL", strip_comments(text), bindings)
+        text = strip_comments(text)
+        check_stages("WGSL", text, reflection, bindings)
+        check_pairs("WGSL", text, bindings)
     sections = [
         (1, struct.pack("<I12x", root)),
         (2, bytes(strings)),
@@ -911,6 +946,9 @@ def main(argv=None):
     parser.add_argument("--msl", metavar="DIR", help="each entry's MSL, in DIR/NAME.metal")
     parser.add_argument("--metallib", metavar="FILE", help="a Metal library of every entry")
     parser.add_argument("--dxil", metavar="DIR", help="each entry's DXIL, in DIR/NAME.dxil")
+    parser.add_argument("--device-has", metavar="CAPABILITY", action="append", default=[],
+                        help="a SPIR-V capability, by name or number, whose feature the program "
+                             "turns on itself; may be given more than once")
     parser.add_argument("spirv", metavar="SPIRV")
     parser.add_argument("wgsl", metavar="WGSL|-")
     parser.add_argument("reflection", metavar="REFLECTION")
@@ -935,9 +973,10 @@ def main(argv=None):
         if args.metallib is not None:
             with open(args.metallib, "rb") as f:
                 metallib = f.read()
-        container = build(spirv, wgsl, reflection, enums, msl, metallib, dxil)
+        container = build(spirv, wgsl, reflection, enums, msl, metallib, dxil,
+                          args.device_has)
     except (OSError, ValueError, ContainerError) as error:
-        print(f"mrhi_container: {error}", file=sys.stderr)
+        print(f"mrhi_container: {output_path}: {error}", file=sys.stderr)
         return 1
     with open(output_path, "wb") as f:
         f.write(container)

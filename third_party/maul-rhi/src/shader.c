@@ -8,6 +8,7 @@
 #include "device_core.h"
 #include "label.h"
 #include "outputs.h"
+#include "spirv_caps.h"
 
 #include "generated/out_copies.h"
 
@@ -148,6 +149,7 @@ MRHI_NODISCARD static bool HasFeatures(const mrhiDevice* device, const mrhiConta
     return (!container->float16 || features->shaderF16) &&
            (!container->subgroups || features->subgroups) &&
            (!container->int64 || features->shaderInt64) &&
+           !mrhiHasSpirvClusters(container->spirv, container->spirvBytes) &&
            (container->builtins & mrhi_builtinPrimitiveIndex) == 0 &&
            (container->heapUses == 0 || features->bindlessSampling) &&
            ((container->builtins & mrhi_builtinViewIndex) == 0 || features->multiview) &&

@@ -7,6 +7,8 @@
 #ifndef MAUL_RHI_SRC_SPIRV_CAPS_H
 #define MAUL_RHI_SRC_SPIRV_CAPS_H
 
+#include "maul-rhi/base.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -18,5 +20,10 @@
 // does the module's end.
 void mrhiReadSpirvCapabilities(const uint8_t* spirv, uint64_t bytes, bool* float16, bool* subgroups,
                                bool* int64);
+
+// Whether a module, given the same way, declares subgroup operations over
+// clusters: an adapter grants subgroups without them, so no device takes
+// its code.
+MRHI_NODISCARD bool mrhiHasSpirvClusters(const uint8_t* spirv, uint64_t bytes);
 
 #endif // MAUL_RHI_SRC_SPIRV_CAPS_H

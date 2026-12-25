@@ -20,8 +20,10 @@
 void mrhiD3d12ExpandPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass);
 
 // Where in the scratch buffer the arguments of the pass's next such draw
-// lie: asked once for each, in the pass's order.
-uint64_t mrhiD3d12TakeExpanded(mrhiD3d12Recorder* recorder, const mrhiCommand* command);
+// lie, or of the next draws of one type, one after another: asked once for
+// each, in the pass's order.
+uint64_t mrhiD3d12TakeExpanded(mrhiD3d12Recorder* recorder, const mrhiCommand* command,
+                               uint32_t draws);
 
 // Copies the counts of every indirect dispatch in the pass, before the
 // pass sets anything, or zeros where one passes workgroupsPerDimension,

@@ -289,11 +289,12 @@ void mrhiD3d12ExpandPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass
     MoveScratch(recorder, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
 }
 
-uint64_t mrhiD3d12TakeExpanded(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
+uint64_t mrhiD3d12TakeExpanded(mrhiD3d12Recorder* recorder, const mrhiCommand* command,
+                               uint32_t draws)
 {
     MRHI_ASSERT(recorder->scratchState == D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     uint64_t at = recorder->argumentsAt;
-    recorder->argumentsAt += BytesOf(command);
+    recorder->argumentsAt += draws * BytesOf(command);
     return at;
 }
 

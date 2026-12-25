@@ -29,6 +29,7 @@
     X(vkGetPhysicalDeviceFeatures2)                                                                \
     X(vkGetPhysicalDeviceQueueFamilyProperties)                                                    \
     X(vkGetPhysicalDeviceFormatProperties)                                                         \
+    X(vkGetPhysicalDeviceFormatProperties2)                                                        \
     X(vkGetPhysicalDeviceImageFormatProperties)                                                    \
     X(vkGetPhysicalDeviceImageFormatProperties2)                                                   \
     X(vkGetPhysicalDeviceExternalSemaphoreProperties)                                              \

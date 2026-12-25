@@ -5,17 +5,39 @@
 // blocks, the message padded with a one bit, zeros and its length in
 // bits. A game loads tens of megabytes of containers at its start, so the
 // blocks go through the processor's own SHA-256 instructions where it has
-// them, on x86-64 asked for at run time, on ARM by the build's target.
+// them: asked for at run time on x86-64 and on little-endian 64-bit ARM with
+// Linux or Android, whose compilers build for processors without them, and
+// given by the build's target on Apple's.
 
 #include "sha256.h"
 
 #include <string.h>
 
+// ARM's instructions, given by the build's target or asked of the kernel.
+// Big-endian ARM keeps the portable code, since nothing has run it there.
+#if defined(__ARM_BIG_ENDIAN)
+#define SHA_GIVEN 0
+#define SHA_ASKED 0
+#elif defined(__ARM_FEATURE_SHA2)
+#define SHA_GIVEN 1
+#define SHA_ASKED 0
+#elif defined(__aarch64__) && defined(__linux__)
+#define SHA_GIVEN 0
+#define SHA_ASKED 1
+#else
+#define SHA_GIVEN 0
+#define SHA_ASKED 0
+#endif
+
 #if defined(__x86_64__)
 #include <cpuid.h>
 #include <immintrin.h>
-#elif defined(__ARM_FEATURE_SHA2)
+#elif SHA_GIVEN
 #include <arm_neon.h>
+#elif SHA_ASKED
+#include <arm_neon.h>
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
 #endif
 
 static const uint32_t kRounds[64] = {
@@ -154,16 +176,26 @@ __attribute__((target("sha,ssse3,sse4.1"))) static void Hardware(uint32_t state[
     _mm_storeu_si128((__m128i*)(state + 4), _mm_alignr_epi8(high, low, 8));
 }
 
-#elif defined(__ARM_FEATURE_SHA2)
+#elif SHA_GIVEN || SHA_ASKED
+
+#if SHA_GIVEN
+#define SHA_TARGET
+#else
+#define SHA_TARGET __attribute__((target("+sha2")))
+#endif
 
 bool mrhiSha256HasInstructions(void)
 {
+#if SHA_GIVEN
     return true;
+#else
+    return (getauxval(AT_HWCAP) & HWCAP_SHA2) != 0;
+#endif
 }
 
 // The same with the processor's SHA instructions, which make four rounds
 // each.
-static void Hardware(uint32_t state[8], const uint8_t* data, size_t blocks)
+SHA_TARGET static void Hardware(uint32_t state[8], const uint8_t* data, size_t blocks)
 {
     uint32x4_t abcd = vld1q_u32(state);
     uint32x4_t efgh = vld1q_u32(state + 4);

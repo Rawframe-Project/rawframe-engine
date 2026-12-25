@@ -157,6 +157,19 @@ static VkFormatFeatureFlags OptimalFeatures(const mrhiVulkan* vulkan, VkPhysical
     return properties.optimalTilingFeatures;
 }
 
+// Whether a shader may write a storage image of the format without naming
+// it, which it must for a format SPIR-V has no name for.
+MRHI_NODISCARD static bool WritesUnnamed(const mrhiVulkan* vulkan, VkPhysicalDevice device,
+                                         VkFormat format)
+{
+    VkFormatProperties3 features = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3};
+    VkFormatProperties2 properties = {.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2,
+                                      .pNext = &features};
+    vulkan->vkGetPhysicalDeviceFormatProperties2(device, format, &properties);
+    return (features.optimalTilingFeatures &
+            VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT) != 0;
+}
+
 static mrhiAdapterKind KindOf(VkPhysicalDeviceType type)
 {
     switch (type)
@@ -337,7 +350,9 @@ void mrhiGetVulkanFormatCaps(const mrhiVulkan* vulkan, VkPhysicalDevice device, 
     capsOut->filtering = (features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
     capsOut->rendering = color || depth;
     capsOut->blending = (features & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) != 0;
-    capsOut->storage = (features & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+    capsOut->storage =
+        (features & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0 &&
+        (format != mrhi_formatBgra8Unorm || WritesUnnamed(vulkan, device, vulkanFormat));
     VkImageUsageFlags usage = capsOut->sampling ? VK_IMAGE_USAGE_SAMPLED_BIT : 0;
     usage |= color ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0;
     usage |= depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0;

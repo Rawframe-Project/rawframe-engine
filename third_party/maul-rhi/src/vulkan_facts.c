@@ -36,38 +36,50 @@ MRHI_NODISCARD static bool HasFloorFeatures(const VkPhysicalDeviceFeatures* core
            core->samplerAnisotropy && core->shaderStorageImageExtendedFormats;
 }
 
+// Whether a device has the shader features that every device enables.
+// Vulkan 1.3 requires them, and a driver that claims it may lack one.
+MRHI_NODISCARD static bool HasFloorShaders(const VkPhysicalDeviceVulkan13Features* shaders)
+{
+    return shaders->shaderDemoteToHelperInvocation && shaders->shaderTerminateInvocation &&
+           shaders->shaderIntegerDotProduct && shaders->shaderZeroInitializeWorkgroupMemory;
+}
+
 // Whether a device meets the driver's floor beyond its version.
 bool mrhiVulkanMeetsFloor(const mrhiVulkanFacts* facts)
 {
     return facts->family != UINT32_MAX && HasFloorFeatures(&facts->features.features) &&
-           facts->features13.dynamicRendering && facts->features13.synchronization2 &&
-           facts->features12.timelineSemaphore && facts->features12.bufferDeviceAddress &&
-           facts->features12.descriptorIndexing && facts->features12.separateDepthStencilLayouts;
+           HasFloorShaders(&facts->features13) && facts->features13.dynamicRendering &&
+           facts->features13.synchronization2 && facts->features12.timelineSemaphore &&
+           facts->features12.bufferDeviceAddress && facts->features12.descriptorIndexing &&
+           facts->features12.separateDepthStencilLayouts;
 }
 
 // Whether a device has what a heap of sampled images and samplers
 // needs: runtime arrays, partially bound and update after bind bindings
-// updatable while pending, non-uniform indexing, and a set after the
-// four tables.
+// updatable while pending, an index that is no constant or not uniform,
+// and a set after the four tables.
 MRHI_NODISCARD static bool HasBindlessSampling(const mrhiVulkanFacts* facts)
 {
     const VkPhysicalDeviceVulkan12Features* indexing = &facts->features12;
     return indexing->runtimeDescriptorArray && indexing->descriptorBindingPartiallyBound &&
            indexing->descriptorBindingUpdateUnusedWhilePending &&
            indexing->descriptorBindingSampledImageUpdateAfterBind &&
+           facts->features.features.shaderSampledImageArrayDynamicIndexing &&
            indexing->shaderSampledImageArrayNonUniformIndexing &&
            facts->properties.properties.limits.maxBoundDescriptorSets >= 5;
 }
 
 // Whether a device can also hold storage images and buffers in the
-// resource heap: their update after bind and non-uniform indexing,
-// storage images without a format, and mutable descriptors.
+// resource heap: their update after bind and indexing, storage images
+// without a format, and mutable descriptors.
 MRHI_NODISCARD static bool HasBindlessHeterogeneous(const mrhiVulkanFacts* facts)
 {
     const VkPhysicalDeviceVulkan12Features* indexing = &facts->features12;
     const VkPhysicalDeviceFeatures* core = &facts->features.features;
     return HasBindlessSampling(facts) && indexing->descriptorBindingStorageImageUpdateAfterBind &&
            indexing->descriptorBindingStorageBufferUpdateAfterBind &&
+           core->shaderStorageImageArrayDynamicIndexing &&
+           core->shaderStorageBufferArrayDynamicIndexing &&
            indexing->shaderStorageImageArrayNonUniformIndexing &&
            indexing->shaderStorageBufferArrayNonUniformIndexing &&
            core->shaderStorageImageReadWithoutFormat &&

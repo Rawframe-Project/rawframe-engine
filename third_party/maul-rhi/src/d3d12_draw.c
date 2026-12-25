@@ -75,12 +75,36 @@ static void SetVertexInfo(const mrhiD3d12Recorder* recorder, int32_t baseVertex,
     }
 }
 
-// An indirect draw or dispatch reading its one record in place, or for a
-// pipeline reading the vertex information where the pass wrote it again
-// before its first draw.
-static void Indirect(mrhiD3d12Recorder* recorder, const mrhiCommand* command,
-                     mrhiD3d12Indirect kind, bool info)
+uint32_t mrhiD3d12RunOf(const mrhiD3d12Recorder* recorder, const mrhiCommand* command,
+                        uint32_t count)
 {
+    bool indexed = command->type == mrhiCommandDrawIndexedIndirect;
+    if (!indexed && command->type != mrhiCommandDrawIndirect)
+    {
+        return 0;
+    }
+    // Written again, a pass's records follow one another in its order.
+    bool info = recorder->pipeline != nullptr && recorder->pipeline->vertexInfo;
+    uint64_t bytes = indexed ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : sizeof(D3D12_DRAW_ARGUMENTS);
+    uint32_t draws = 1;
+    while (draws < count && command[draws].type == command->type &&
+           (info ||
+            (command[draws].a == command->a && command[draws].c == command->c + draws * bytes)))
+    {
+        ++draws;
+    }
+    return draws;
+}
+
+// Indirect draws reading their records in place, or for a pipeline
+// reading the vertex information where the pass wrote them again before
+// its first draw.
+void mrhiD3d12DrawRun(mrhiD3d12Recorder* recorder, const mrhiCommand* command, uint32_t draws)
+{
+    bool info = recorder->pipeline != nullptr && recorder->pipeline->vertexInfo;
+    mrhiD3d12Indirect kind = command->type == mrhiCommandDrawIndexedIndirect
+                                 ? mrhiD3d12IndirectDrawIndexed
+                                 : mrhiD3d12IndirectDraw;
     const mrhiD3d12Pipeline* pipeline = recorder->pipeline;
     ID3D12CommandSignature* signature = recorder->signatures[kind];
     ID3D12Resource* arguments = recorder->table[command->a - 1].resource;
@@ -89,14 +113,14 @@ static void Indirect(mrhiD3d12Recorder* recorder, const mrhiCommand* command,
     {
         signature = kind == mrhiD3d12IndirectDrawIndexed ? pipeline->drawIndexed : pipeline->draw;
         arguments = *recorder->scratch;
-        offset = mrhiD3d12TakeExpanded(recorder, command);
+        offset = mrhiD3d12TakeExpanded(recorder, command, draws);
     }
     else
     {
         mrhiD3d12Use(recorder, command->a, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     }
     mrhiD3d12Ready(recorder);
-    ID3D12GraphicsCommandList_ExecuteIndirect(recorder->list, signature, 1, arguments, offset,
+    ID3D12GraphicsCommandList_ExecuteIndirect(recorder->list, signature, draws, arguments, offset,
                                               nullptr, 0);
 }
 
@@ -116,7 +140,7 @@ static void Counted(mrhiD3d12Recorder* recorder, const mrhiCommand* command, boo
     {
         signature = indexed ? pipeline->drawIndexed : pipeline->draw;
         records = *recorder->scratch;
-        offset = mrhiD3d12TakeExpanded(recorder, command);
+        offset = mrhiD3d12TakeExpanded(recorder, command, 1);
     }
     else
     {
@@ -159,13 +183,6 @@ void mrhiD3d12Draw(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
         mrhiD3d12OrderDispatch(recorder, command);
         mrhiD3d12Ready(recorder);
         ID3D12GraphicsCommandList_Dispatch(list, command->a, (UINT)command->b, (UINT)command->c);
-        break;
-    case mrhiCommandDrawIndirect:
-    case mrhiCommandDrawIndexedIndirect:
-        Indirect(recorder, command,
-                 command->type == mrhiCommandDrawIndexedIndirect ? mrhiD3d12IndirectDrawIndexed
-                                                                 : mrhiD3d12IndirectDraw,
-                 info);
         break;
     case mrhiCommandDrawIndirectCount:
     case mrhiCommandDrawIndexedIndirectCount:
