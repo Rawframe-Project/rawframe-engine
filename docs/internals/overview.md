@@ -42,7 +42,7 @@ Code lives in modules under `modules/<name>/`, each with `include/rawframe/<name
 | The World | `world` (entities, queries, the schedule, time and random streams), `world_runtime`, `world_snapshot`, `world_save` |
 | Kest | `kest`, `kest_library`, `world_kest`, `input_kest` |
 | Networking | `network`, `network_loopback`, `network_quic`, `network_web`, `world_replication`, `world_tooling` |
-| Simulation | `physics`, `physics2d`, `physics3d`, `navigation`, `animation`, `world_animation`, `particles` |
+| Simulation | `physics`, `physics2d`, `physics3d`, `wind`, `navigation`, `animation`, `world_animation`, `particles` |
 | Content | `content`, `assets`, `game_content`, `game_textures`, `cook` and the importers (`*_import`), `build`, `release`, `install`, `process` |
 | Presentation | `view`, `render`, `render_canvas`, `render_canvas_gpu`, `render_scene`, `render_scene_gpu`, `particles_gpu`, `cover_gpu`, `material`, `mesh`, `texture`, `ui`, `world_ui`, `window`, `window_host`, `input`, `input_window`, `audio`, `world_audio`, `localization`, `world_localization`, `xr` |
 | Authored worlds | `scene`, `scene_bake`, `blockout`, `terrain`, `tilemap`, `scatter`, `cover`, `spline`, `sequence`, `vfx` |

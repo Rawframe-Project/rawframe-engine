@@ -1,0 +1,16 @@
+# A breeze along X and a fan that blows down -Z, carried up at a meter a
+# second, and what a rule is told of the air at the very start of a tick. A
+# second fan has a carry and no velocity.
+program breeze.kest
+physics3d gravity 0 -10 0
+
+component 41d0c5b2-7a3e-4f18-9b6c-2e85d1f7a904 breeze.wind rawframe.model.Wind
+component 9e27f8a1-3c54-4d0b-8a71-6b1fe2c9d350 breeze.fan rawframe.model.WindSource
+component c83b16d4-50f9-47e2-a1d8-f4092e7b6c15 breeze.felt breeze.Felt
+
+system breeze.feel begin_tick feel write breeze.felt
+
+spawn 1 breeze.wind velocityX=3
+spawn 1 breeze.fan radius=1 reach=6 along=8 carry=0.5 settle=1 rawframe.physics3d.pose x=10 y=1 qw=1 rawframe.physics3d.velocity y=1
+spawn 1 breeze.fan radius=1 reach=1 carry=1 rawframe.physics3d.pose x=-90 qw=1
+spawn 1 breeze.felt

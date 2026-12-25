@@ -33,6 +33,8 @@ struct PlacedSource {
     std::array<double, 3> position{};
     /// A unit quaternion (x, y, z, w); its forward is -Z turned by it.
     std::array<float, 4> rotation{0, 0, 0, 1};
+    /// How fast it goes, as the World says: a rule and a body take the same.
+    std::array<float, 3> velocity{};
     /// How often it was put somewhere instead of going there (world::Jumps).
     std::uint32_t jumps = 0;
 };
@@ -97,7 +99,6 @@ private:
     struct Known {
         Left now;
         std::uint32_t jumps = 0;
-        std::array<double, 3> position{};
         std::array<float, 3> velocity{};
         bool there = false;
     };

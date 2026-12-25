@@ -2,7 +2,6 @@
 
 #include "gusts.h"
 #include "rawframe/render_scene/wind.h"
-#include "space.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,26 +22,6 @@ constexpr double kGridReach = 256;
 constexpr std::size_t kPieceRows = 5;
 /// The points of its life a wake is kept by.
 constexpr std::size_t kWakePoints = 7;
-/// Faster than any train, and slower than what a wake of this kind is of.
-constexpr float kMostSpeed = 150;
-
-float held(float value, float least, float most) noexcept {
-    return std::isfinite(value) ? std::clamp(value, least, most) : least;
-}
-
-/// A source held to what one may be.
-WindSource heldTo(const WindSource& named) noexcept {
-    return {.radius = held(named.radius, 0.01F, 100),
-            .length = held(named.length, 0, 1000),
-            .reach = held(named.reach, 0.1F, 100),
-            .along = std::isfinite(named.along) ? std::clamp(named.along, -kMostSpeed, kMostSpeed) : 0,
-            .outward = std::isfinite(named.outward) ? std::clamp(named.outward, -kMostSpeed, kMostSpeed) : 0,
-            .around = std::isfinite(named.around) ? std::clamp(named.around, -kMostSpeed, kMostSpeed) : 0,
-            .carry = held(named.carry, 0, 1),
-            .settle = held(named.settle, 0.05F, 30),
-            .spread = held(named.spread, 0, 100),
-            .rough = held(named.rough, 0, 1)};
-}
 
 /// The seconds a source's air takes until it is still: down to a third within
 /// `settle`, and to nothing after this.
@@ -60,10 +39,6 @@ float lengthOf(const Vec& a) noexcept {
 
 Vec plus(const Vec& a, const Vec& b, float by) noexcept {
     return {a[0] + (b[0] * by), a[1] + (b[1] * by), a[2] + (b[2] * by)};
-}
-
-std::array<double, 3> moved(const std::array<double, 3>& from, const Vec& way, float by) noexcept {
-    return {from[0] + (way[0] * by), from[1] + (way[1] * by), from[2] + (way[2] * by)};
 }
 
 /// The most a piece gives the air anywhere.
@@ -85,35 +60,25 @@ void MovedAir::follow(Known& known, const PlacedSource& placed, double seconds) 
         // Eased over some frames, so one that came late does not show.
         const float kStill = std::exp(-kPast / 0.05F);
         for (std::size_t axis = 0; axis < 3; ++axis) {
-            // Past the fastest by far, so what is no number of a float is none
-            // here.
-            const auto kNow =
-                static_cast<float>(std::clamp((placed.position.at(axis) - known.position.at(axis)) / kPast, -1e4, 1e4));
+            const float kNow = std::isfinite(placed.velocity.at(axis)) ? placed.velocity.at(axis) : 0;
             known.velocity.at(axis) = kNow + ((known.velocity.at(axis) - kNow) * kStill);
         }
     }
-    known.position = placed.position;
     known.there = true;
-    const WindSource kSource = heldTo(placed.source);
-    const std::array<Vector, 3> kTurn = turnOf(placed.rotation);
-    const Vec kForward = {-kTurn[2][0], -kTurn[2][1], -kTurn[2][2]};
-    const float kGoes = lengthOf(known.velocity);
-    const float kSpeed = std::min(kGoes, kMostSpeed);
-    const Vec kDragged = kGoes > 0 ? plus({}, known.velocity, kSource.carry * kSpeed / kGoes) : Vec{};
-    const float kHalf = std::max(kSource.length / 2, 0.01F);
+    const WindSource kSource = wind::heldTo(placed.source);
+    const Vec kDragged = wind::draggedBy(kSource, known.velocity);
+    const wind::Stretch kOwn = wind::stretchOf(kSource, placed.position, placed.rotation, kDragged);
     known.now.source = kSource;
     known.now.last = {.at = placed.position, .flow = kDragged, .seconds = seconds};
-    known.now.own = {.from = moved(placed.position, kForward, -kHalf),
-                     .to = moved(placed.position, kForward, kHalf),
-                     .radius = kSource.radius,
-                     .reach = {kSource.reach, kSource.reach},
+    known.now.own = {.from = kOwn.from,
+                     .to = kOwn.to,
+                     .radius = kOwn.radius,
+                     .reach = kOwn.reach,
                      .life = lifeOf(kSource),
-                     .flow = plus(kDragged, kForward, kSource.along),
-                     .outward = kSource.outward,
-                     .around = kSource.around,
-                     // By how fast it goes along itself: nothing changes ends
-                     // as it turns back or goes sideways.
-                     .ends = dotOf(kDragged, kForward),
+                     .flow = kOwn.flow,
+                     .outward = kOwn.outward,
+                     .around = kOwn.around,
+                     .ends = kOwn.ends,
                      .rough = kSource.rough};
     // By the time and not by the way, so where it stands its wake ends too.
     constexpr float kStill = 1e-3F;
@@ -198,7 +163,6 @@ const std::vector<AirPiece>& MovedAir::at(std::span<const PlacedSource> sources,
         }
         if (fresh || known.jumps != kPlaced.jumps) {
             known.jumps = kPlaced.jumps;
-            known.position = kPlaced.position;
             known.now.last.seconds = at_;
         }
         follow(known, kPlaced, at_);
@@ -369,6 +333,7 @@ std::array<float, 3> airAt(std::span<const AirRow> packed, const std::array<doub
     if (packed.empty()) {
         return {};
     }
+    // As the device has it, in floats.
     const Vec kPlace = {static_cast<float>(place[0]), static_cast<float>(place[1]), static_cast<float>(place[2])};
     const AirRow& kHead = packed[0];
     const float kX = std::floor((kPlace[0] - kHead[0]) / kCell);
@@ -379,44 +344,25 @@ std::array<float, 3> airAt(std::span<const AirRow> packed, const std::array<doub
     const AirRow& kList = packed[1 + static_cast<std::size_t>((kZ * kHead[2]) + kX)];
     const auto kEntries = static_cast<std::size_t>(kList[0]);
     const auto kPieces = static_cast<std::size_t>(kList[2]);
-    Vec total{};
-    float strongest = 0;
+    wind::Joined joined;
     for (std::size_t at = 0; at < static_cast<std::size_t>(kList[1]); ++at) {
         const float kEntry = packed[kEntries + (at / 4)].at(at % 4);
         const float kWhich = std::floor(kEntry);
         const std::span<const AirRow> kPiece =
             packed.subspan(kPieces + (static_cast<std::size_t>(kWhich) * kPieceRows), kPieceRows);
-        const Vec kFrom = {kPiece[0][0], kPiece[0][1], kPiece[0][2]};
-        const Vec kTo = {kPiece[1][0], kPiece[1][1], kPiece[1][2]};
         const Vec kFlow = {kPiece[2][0], kPiece[2][1], kPiece[2][2]};
         const float kRadius = kPiece[2][3];
-        const Vec kWay = plus(kTo, kFrom, -1);
-        const float kShare =
-            std::clamp(dotOf(plus(kPlace, kFrom, -1), kWay) / std::max(dotOf(kWay, kWay), 1e-6F), 0.0F, 1.0F);
-        const Vec kOff = plus(kPlace, plus(kFrom, kWay, kShare), -1);
-        const float kAway = lengthOf(kOff);
-        const float kReach = std::lerp(kPiece[0][3], kPiece[1][3], kShare);
-        const float kAge = std::lerp(kPiece[3][0], kPiece[3][1], kShare);
-        const float kLeft = (1 - kAge) * (1 - kAge) * (kEntry - kWhich) * 2;
-        const auto kFelt = [&](float away) {
-            return cubed(std::max(1 - (std::max(away - kRadius, 0.0F) / kReach), 0.0F)) * kLeft;
-        };
-        const float kNear = kFelt(kAway);
-        const Vec kOut = plus({}, kOff, 1 / std::max(kAway, kRadius));
-        const Vec kAxis = plus({}, kWay, 1 / std::max(lengthOf(kWay), 1e-3F));
-        const Vec kRound = {(kAxis[1] * kOut[2]) - (kAxis[2] * kOut[1]),
-                            (kAxis[2] * kOut[0]) - (kAxis[0] * kOut[2]),
-                            (kAxis[0] * kOut[1]) - (kAxis[1] * kOut[0])};
-        Vec given = plus({}, kFlow, kNear);
-        given = plus(given, kOut, kPiece[3][2] * kNear);
-        given = plus(given, kRound, kPiece[3][3] * kNear);
-        // Pushed away before one end, and drawn in behind the other.
-        const Vec kBefore = plus(kPlace, kTo, -1);
-        const float kToNose = lengthOf(kBefore);
-        given = plus(given, kBefore, kPiece[4][0] * kFelt(kToNose) / std::max(kToNose, kRadius));
-        const Vec kBehind = plus(kFrom, kPlace, -1);
-        const float kToTail = lengthOf(kBehind);
-        given = plus(given, kBehind, kPiece[4][0] * kFelt(kToTail) / std::max(kToTail, kRadius));
+        const auto [kAir, kAlong] = wind::givenAt({.from = {kPiece[0][0], kPiece[0][1], kPiece[0][2]},
+                                                   .to = {kPiece[1][0], kPiece[1][1], kPiece[1][2]},
+                                                   .radius = kRadius,
+                                                   .reach = {kPiece[0][3], kPiece[1][3]},
+                                                   .flow = kFlow,
+                                                   .outward = kPiece[3][2],
+                                                   .around = kPiece[3][3],
+                                                   .ends = kPiece[4][0]},
+                                                  {kPlace[0], kPlace[1], kPlace[2]});
+        const float kAge = std::lerp(kPiece[3][0], kPiece[3][1], kAlong);
+        Vec given = plus({}, kAir, (1 - kAge) * (1 - kAge) * (kEntry - kWhich) * 2);
         // Its eddies go as far as its air has gone since, and stop with it.
         const float kGone = kPiece[4][2] * kAge * (1 - kAge + (kAge * kAge / 3));
         const float kSize = std::max(kRadius, 0.5F);
@@ -427,12 +373,9 @@ std::array<float, 3> airAt(std::span<const AirRow> packed, const std::array<doub
         given = {(given[0] * (1 + (0.5F * kSwing))) - (given[2] * kSwing),
                  given[1] * (1 + (0.5F * kSwing)),
                  (given[2] * (1 + (0.5F * kSwing))) + (given[0] * kSwing)};
-        total = plus(total, given, 1);
-        strongest = std::max(strongest, lengthOf(given));
+        joined.add(given);
     }
-    // Pieces that lie over one another blow as the strongest and not as all.
-    const float kAll = lengthOf(total);
-    return kAll > strongest ? plus({}, total, strongest / kAll) : total;
+    return joined.air();
 }
 
 } // namespace rawframe::render_scene

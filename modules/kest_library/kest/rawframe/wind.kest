@@ -1,0 +1,26 @@
+module rawframe.wind
+
+// The air at a place, for a game's rules: whether a sail draws here, a
+// parachute drifts, a torch goes out before a fan.
+
+// How the air moves, in meters a second along the World's axes.
+struct Air {
+    x: f32
+    y: f32
+    z: f32
+}
+
+extern fn Wind.at(x: f64, y: f64, z: f64) -> Air
+
+// The air at a place in meters: the World's wind (rawframe.model's Wind) and
+// what its sources (WindSource) blow there or drag along, as they stood when
+// the tick began. A source goes as fast as its rawframe.physics3d.velocity
+// says: physics writes a body's, and a system that moves a source by its pose
+// writes it too. A client that predicts hears of what blows through its
+// `nearby` components, late by its way to the server: right for what stands
+// still, and set right by the server for what moves or changes. It knows no
+// gusts and nothing of what a source left behind it: those are each screen's
+// own. Nought in a game without wind.
+fn at(x: f64, y: f64, z: f64) -> Air {
+    return Wind.at(x, y, z)
+}

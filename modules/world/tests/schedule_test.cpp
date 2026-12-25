@@ -57,7 +57,8 @@ bool refusedWith(const auto& outcome, WorldError error) {
 
 RAWFRAME_TEST(SystemsRunByPhaseThenEdgesThenIdentity) {
     std::vector<std::string> log;
-    Logging zeta{"zeta", log}, alpha{"alpha", log}, beta{"beta", log}, early{"early", log}, sealing{"sealing", log};
+    Logging zeta{"zeta", log}, alpha{"alpha", log}, beta{"beta", log}, early{"early", log}, sealing{"sealing", log},
+        gather{"gather", log};
     constexpr std::string_view kAfterZeta[] = {"zeta"};
     const SystemDeclaration kDeclarations[] = {
         {.identity = "zeta", .phase = Phase::Simulation, .system = &zeta},
@@ -65,6 +66,7 @@ RAWFRAME_TEST(SystemsRunByPhaseThenEdgesThenIdentity) {
         {.identity = "sealing", .phase = Phase::Commit, .system = &sealing},
         {.identity = "beta", .phase = Phase::Simulation, .system = &beta},
         {.identity = "early", .phase = Phase::BeginTick, .system = &early},
+        {.identity = "gather", .phase = Phase::BeginTick, .first = true, .system = &gather},
     };
     const auto kRegistry = makeRegistry();
     auto schedule = Schedule::compile(kDeclarations, *kRegistry);
@@ -72,7 +74,7 @@ RAWFRAME_TEST(SystemsRunByPhaseThenEdgesThenIdentity) {
     if (!schedule.has_value()) {
         return;
     }
-    const std::vector<std::string> kExpected = {"early", "beta", "zeta", "alpha", "sealing"};
+    const std::vector<std::string> kExpected = {"gather", "early", "beta", "zeta", "alpha", "sealing"};
     RAWFRAME_EXPECT(schedule->order() == kExpected);
     World world{kRegistry};
     TickIndex tick;

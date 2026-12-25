@@ -1149,6 +1149,9 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     if (const auto kPose = registry.find(physics3d::Pose3D::kComponentTypeId)) {
         state->pose = *kPose;
     }
+    if (const auto kVelocity = registry.find(physics3d::Velocity3D::kComponentTypeId)) {
+        state->velocity = *kVelocity;
+    }
     if (const auto kJumps = registry.find(world::Jumps::kComponentTypeId)) {
         state->jumps = *kJumps;
     }

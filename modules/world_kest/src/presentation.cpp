@@ -26,6 +26,7 @@
 #include "splines.h"
 #include "ui_doors.h"
 #include "waypoints.h"
+#include "winds.h"
 
 #include <algorithm>
 #include <array>
@@ -77,6 +78,7 @@ struct ClientPresentation::State {
     OncePerTickDoors once;
     const PresentationStarts* starts = nullptr;
     PhysicsDoorContext physicsDoors;
+    std::unique_ptr<GameWinds> winds;
     std::unique_ptr<ModServices> services;
     std::unique_ptr<EffectDoors> effects;
     std::unique_ptr<MessageDoors> messages;
@@ -178,6 +180,8 @@ struct ClientPresentation::State {
                 addNavigationDoors(doors, nullptr, game.navigation.has_value() ? &game.navigation->areas : nullptr));
             RAWFRAME_TRY(addGridDoors(doors, nullptr));
             RAWFRAME_TRY(addWaypointDoors(doors, nullptr));
+            winds = GameWinds::of(game);
+            RAWFRAME_TRY(addWindDoors(doors, winds.get()));
             RAWFRAME_TRY(addSplineDoors(doors, nullptr));
             RAWFRAME_TRY(addSequenceDoors(doors, nullptr));
             RAWFRAME_TRY_ASSIGN(systems,
@@ -188,6 +192,9 @@ struct ClientPresentation::State {
                                                                         .systems = declarations,
                                                                         .staging = kStaging}));
             RAWFRAME_TRY(systems->declareSystems(registry, scheduled));
+            if (winds != nullptr) {
+                RAWFRAME_TRY(winds->declareSystems(registry, scheduled));
+            }
         }
         // Each kind in an order of its own, over the one machine.
         const auto kFramed = std::ranges::stable_partition(scheduled, [&game](const world::SystemDeclaration& each) {

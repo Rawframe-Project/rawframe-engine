@@ -20,11 +20,7 @@ float finite(float value) noexcept {
 
 /// What the World names, held to what a wind may be, its drift nought.
 SceneWind named(const Wind& now) noexcept {
-    // Faster than any storm by far, and a drift a double holds well.
-    constexpr float kMostSpeed = 1000;
-    SceneWind made{.velocity = {std::clamp(finite(now.velocityX), -kMostSpeed, kMostSpeed),
-                                std::clamp(finite(now.velocityZ), -kMostSpeed, kMostSpeed)},
-                   .gust = std::clamp(finite(now.gust), 0.0F, 1.0F)};
+    SceneWind made{.velocity = wind::velocityOf(now), .gust = std::clamp(finite(now.gust), 0.0F, 1.0F)};
     const float kSize = std::isfinite(now.gustSize) && now.gustSize > 0 ? now.gustSize : kWindWrap;
     made.gustSize = kWindWrap / static_cast<float>(cellsOf(std::clamp(kSize, 1.0F, kWindWrap)));
     return made;

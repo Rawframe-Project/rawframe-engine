@@ -1,0 +1,25 @@
+module breeze
+
+// A breeze and one fan in it: what a rule is told of the air before the fan,
+// behind it, and far from it.
+
+import rawframe.model
+import rawframe.wind
+
+struct Felt {
+    before: wind.Air
+    behind: wind.Air
+    far: wind.Air
+}
+
+fn feel(count: i32, felt: [Felt]) {
+    let i = 0
+    while i < count {
+        felt[i] = Felt(wind.at(10.0, 1.0, -3.0), wind.at(10.0, 1.0, 20.0), wind.at(500.0, 1.0, 0.0))
+        i = i + 1
+    }
+}
+
+// The types the engine reads; a program lays out only those it names.
+fn blow(winds: [model.Wind], sources: [model.WindSource]) {
+}

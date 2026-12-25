@@ -101,6 +101,7 @@ struct Scene::State {
     bool ground = false;
     std::vector<LightInstance> punctual;
     std::optional<schema::ComponentRuntimeId> pose;
+    std::optional<schema::ComponentRuntimeId> velocity;
     /// Each entity's layer, and the layers whose models are left out.
     std::optional<schema::ComponentRuntimeId> layer;
     std::vector<std::uint32_t> hiddenLayers;

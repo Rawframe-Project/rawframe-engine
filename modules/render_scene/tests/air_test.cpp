@@ -52,6 +52,7 @@ RAWFRAME_TEST(WhatGoesByDragsTheAirAndLeavesItToSettle) {
             coaches.push_back({.entity = each + 1,
                                .source = kCoach,
                                .position = {kGone ? 200.0 : 0.0, 1, 60 - (18 * kSeconds) + (19.6 * each)},
+                               .velocity = {0, 0, -18},
                                .jumps = kGone ? 1U : 0U});
         }
         const std::vector<AirRow> kPacked = packedAir(air.at(coaches, kSeconds, false), {5, 2, 0}, leftOut);
@@ -151,15 +152,17 @@ RAWFRAME_TEST(ASourceLedAnywhereChangesTheAirNoFasterThanItGoes) {
                 goes.at(axis) += std::clamp(kWants.at(axis) - goes.at(axis), -kMostGain / aSecond, kMostGain / aSecond);
                 at.at(axis) += goes.at(axis) / aSecond;
             }
-            std::vector<PlacedSource> sources = {{.entity = 9,
-                                                  .source = {.radius = 1.4F,
-                                                             .length = 10,
-                                                             .reach = 6,
-                                                             .carry = 0.4F,
-                                                             .settle = 1,
-                                                             .spread = 0.5F,
-                                                             .rough = 0.5F},
-                                                  .position = {at[0], 1, at[1]}}};
+            std::vector<PlacedSource> sources = {
+                {.entity = 9,
+                 .source = {.radius = 1.4F,
+                            .length = 10,
+                            .reach = 6,
+                            .carry = 0.4F,
+                            .settle = 1,
+                            .spread = 0.5F,
+                            .rough = 0.5F},
+                 .position = {at[0], 1, at[1]},
+                 .velocity = {static_cast<float>(goes[0]), 0, static_cast<float>(goes[1])}}};
             for (std::uint64_t each = 0; each < 8; ++each) {
                 sources.push_back({.entity = each + 1,
                                    .source = {.radius = 0.4F, .reach = 6, .along = 3, .settle = 1},

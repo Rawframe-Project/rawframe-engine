@@ -126,6 +126,13 @@ result::Result<Schedule> Schedule::compile(std::span<const SystemDeclaration> de
         for (const std::string_view kLater : declaration.before) {
             RAWFRAME_TRY(kLink(declaration.identity, kLater, declaration.identity));
         }
+        if (declaration.first) {
+            for (const SystemDeclaration& other : declarations) {
+                if (other.phase == declaration.phase && !other.first) {
+                    RAWFRAME_TRY(kLink(declaration.identity, other.identity, declaration.identity));
+                }
+            }
+        }
     }
 
     // Kahn's algorithm per phase, drained in ascending identity order.
