@@ -383,11 +383,17 @@ void boundCache(const std::filesystem::path& cache, std::uintmax_t most) {
     }
 }
 
-/// Deletes the artifacts of `output` that neither of two manifests names. Only
-/// files named as a cook names them: another's are not for it to delete.
+/// Deletes the artifacts of `output` that neither of two manifests names and no
+/// cook has written or found there for an hour: another cook into the same
+/// output may be about to name them. Only files named as a cook names them, and
+/// none where `objects` is a link or the cache's: others may use those.
 void boundOutput(const std::filesystem::path& output,
                  std::span<const content::ManifestEntry> before,
                  std::span<const content::ManifestEntry> now) {
+    std::error_code unread;
+    if (std::filesystem::symlink_status(output / "objects", unread).type() != std::filesystem::file_type::directory) {
+        return;
+    }
     std::set<std::string, std::less<>> named;
     for (const auto& kEntries : {before, now}) {
         for (const content::ManifestEntry& kEntry : kEntries) {
@@ -403,7 +409,8 @@ void boundOutput(const std::filesystem::path& output,
         const bool kDigest = kName.size() == 2 * sizeof(base::Sha256Digest) &&
                              kName.find_first_not_of("0123456789abcdef") == std::string::npos;
         std::error_code unknown;
-        if (kDigest && !named.contains("objects/" + kName) && each->is_regular_file(unknown)) {
+        if (kDigest && !named.contains("objects/" + kName) && each->is_regular_file(unknown) &&
+            abandoned(each->path())) {
             left.push_back(each->path());
         }
     }
@@ -866,7 +873,9 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
             const auto kExisting = readFile(kOutput / kLocator);
             const bool kPresent =
                 kExisting.has_value() && content::sameDigest(content::ContentDigest::of(*kExisting), kDigest);
-            if (!kPresent && !put(kOutput / kLocator, {bytes})) {
+            if (kPresent) {
+                markUsed(kOutput / kLocator);
+            } else if (!put(kOutput / kLocator, {bytes})) {
                 kRefuse(failure(CookError::WriteFailed, "an artifact cannot be written", kLocator));
                 return false;
             }
@@ -996,7 +1005,8 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     }
     // What the manifest before this one names stays: a running game may still
     // read it. One that says the same is no other manifest.
-    if (kLast.has_value() && !std::ranges::equal(*kLast, kManifestBytes)) {
+    if (kLast.has_value() && !std::ranges::equal(*kLast, kManifestBytes) &&
+        !(request.cache && std::filesystem::equivalent(kOutput, *request.cache, error))) {
         const auto kBefore =
             content::readManifest(std::string_view{reinterpret_cast<const char*>(kLast->data()), kLast->size()});
         if (kBefore.has_value()) {

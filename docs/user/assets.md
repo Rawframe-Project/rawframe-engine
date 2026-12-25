@@ -232,6 +232,8 @@ Textures, meshes, materials, light volumes and sounds take the most time and com
 
 Each source that fails is one line on the error output, as soon as it is known: `rawframe-cook: <file>: <place>: <why>`. The place is the field in a sidecar (`$.settings.color`), or the entity by its id, the component and the field in a scene (`entities[<id>].game.body.height`), and the reason says what was expected (`write 1, not 1.0`). A game whose program does not compile names the first diagnostic with its file, line and column (`game/` is the directory of the description), and everything the compiler said follows, indented.
 
+A cook that changes something deletes from its output what neither it nor the cook before it made, once it has lain there for an hour. So a server that runs for days from a cook's output (`content.root`) may miss a file after two more cooks into it: give it a copy of its own.
+
 You rarely run the cook yourself: `rawframe-export` cooks, and in development a server or client reads sources directly from the game directory. A recooked texture or sound reaches a running game at its new revision.
 
 ## Visual effects

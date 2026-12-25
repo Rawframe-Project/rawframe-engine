@@ -21,8 +21,12 @@ namespace rawframe::cook {
 /// a cook that is at work.
 void clearParts(const std::filesystem::path& directory);
 
-/// Marks a file of the cache as used now: the cache drops first what was
-/// used longest ago.
+/// Marks a file of the cache or of an output as used now: the cache drops
+/// first what was used longest ago, an output only what is `abandoned`.
 void markUsed(const std::filesystem::path& path) noexcept;
+
+/// Whether nothing has written or marked the file for an hour, so that no cook
+/// at work counts on it.
+[[nodiscard]] bool abandoned(const std::filesystem::path& path) noexcept;
 
 } // namespace rawframe::cook
