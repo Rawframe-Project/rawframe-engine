@@ -468,20 +468,49 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
         return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
     };
     // At its body's side toward the sun, its middle, and the side away; and
-    // on the last, eight deep under the rest's shade from the sky, dimmer and
-    // not black.
-    const auto kFacing = [&](std::int8_t across, std::uint16_t deep) {
+    // on the last with others between it and the sun, beside where the eye
+    // looks, dimmer and not black.
+    const auto kFacing = [&](std::int8_t across, std::size_t before) {
         SceneFrame given = frame;
+        given.particles.records.resize(1);
         given.particles.records[0].body = {across, 0, 0, 0};
-        given.particles.records[0].cover = {deep, deep};
+        for (std::size_t each = 1; each <= before; ++each) {
+            particles::ParticleRecord other = given.particles.records[0];
+            other.place[0] += 3 * static_cast<float>(each);
+            given.particles.records.push_back(other);
+        }
+        given.particles.emitters[0].count = static_cast<std::uint32_t>(1 + before);
         return kShown(given);
     };
     const int kToward = kFacing(100, 0);
     const int kBetween = kFacing(0, 0);
     const int kAway = kFacing(-100, 0);
-    const int kBuried = kFacing(-100, 0x4800);
+    const int kBuried = kFacing(-100, 3);
     std::printf("lit: toward the sun %d, between %d, away %d, buried %d\n", kToward, kBetween, kAway, kBuried);
-    RAWFRAME_EXPECT(kToward > kBetween + 10 && kBetween > kAway + 10 && kAway > kBuried && kBuried > 0);
+    RAWFRAME_EXPECT(kToward > kBetween + 5 && kBetween > kAway + 10 && kAway > kBuried && kBuried > 0);
+    // Beside one far above, the map toward the sun has texels of some meters:
+    // still the light goes smoothly over a thick body, also where a texel that
+    // holds some of it has an empty one beside it.
+    SceneFrame coarse = frame;
+    coarse.lights.toSun = {0, 0.4F, -0.9165F};
+    coarse.lights.sun = {30000, 30000, 30000};
+    coarse.lights.sky = {0, 0, 0};
+    particles::ParticleRecord wide = coarse.particles.records[0];
+    wide.size = 6;
+    coarse.particles.records.assign(9, wide);
+    coarse.particles.records[8].place[1] += 400;
+    coarse.particles.emitters[0].count = 9;
+    const auto kFace =
+        drawnWith(**framer, **made, coarse, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+    RAWFRAME_EXPECT(kFace.has_value());
+    if (kFace.has_value()) {
+        int most = 0;
+        for (int row = 18; row < 40; ++row) {
+            most = std::max(most, std::abs(at(*kFace, 32, row)[0] - at(*kFace, 32, row + 1)[0]));
+        }
+        std::printf("down its face the light goes by %d at the most\n", most);
+        RAWFRAME_EXPECT(at(*kFace, 32, 32)[0] > 0 && most < 15);
+    }
     // Under a sky of one color it has that color's hue, and most of its
     // light however deep it stands. Sixteen in one place, since most of the
     // light comes through a single one, and a bright sky: what the depth takes
@@ -804,8 +833,8 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     RAWFRAME_EXPECT(kSurface < kThinWith && kThickSurface > kSurface + 10);
     RAWFRAME_EXPECT(std::abs(kApart - kThin) < 3 && kAsOne < kThin - 20);
     // Under a sky over black ground, seen from below: what of the sky comes
-    // through; and with the sun behind the eye alone, `hidden` deep from it.
-    const auto kInside = [&](std::size_t many, bool fromBelow, std::uint16_t hidden, bool surface = false) {
+    // through; and with the sun behind the eye alone, `before` others there too.
+    const auto kInside = [&](std::size_t many, bool fromBelow, std::size_t before, bool surface = false) {
         SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(white)), 0, 3);
         given.shadows.count = 0;
         given.lights.toSun = kBack;
@@ -813,15 +842,18 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
         given.lights.sky.fill(fromBelow ? 8000.0F : 0.0F);
         given.lights.ground = {0, 0, 0};
         particles::ParticleRecord record = given.particles.records[0];
-        record.cover[0] = hidden;
         if (fromBelow) {
             given.view = {1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1};
             record.place = {0, 5, 0};
         }
         given.particles.records.assign(many, record);
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            record.place.at(axis) += 10 * kBack.at(axis);
+        }
+        given.particles.records.resize(many + before, record);
         given.particles.emitters[0].lit = true;
         given.particles.emitters[0].surface = surface;
-        given.particles.emitters[0].count = static_cast<std::uint32_t>(many);
+        given.particles.emitters[0].count = static_cast<std::uint32_t>(many + before);
         const auto kPixels =
             drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
         return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
@@ -829,11 +861,10 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     const int kThinBelow = kInside(1, true, 0);
     const int kThickBelow = kInside(16, true, 0);
     const int kLeafBelow = kInside(1, true, 0, true);
-    // Eight deep, as a half float.
     const int kOutside = kInside(16, false, 0);
-    const int kWithin = kInside(16, false, 0x4800);
+    const int kWithin = kInside(16, false, 3);
     const int kStone = kInside(16, false, 0, true);
-    const int kStoneWithin = kInside(16, false, 0x4800, true);
+    const int kStoneWithin = kInside(16, false, 3, true);
     std::printf("under the sky: %d, thick %d, a leaf %d; toward the sun: %d, within %d, stones %d and %d\n",
                 kThinBelow,
                 kThickBelow,

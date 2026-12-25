@@ -9,15 +9,20 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstring>
+#include <limits>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/pipeline.h>
 #include <maul-rhi/resources.h>
 #include <maul-rhi/shader.h>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -101,15 +106,16 @@ constexpr std::uint64_t kBlockStride = 256;
 /// billows' noise a meter (nought where it eats none), and how thick a
 /// whole puff is (nought for a picture, which hides as its opacity says); and
 /// where the eye is in those cubes, and how far the smaller billows have gone
-/// on.
+/// on; and its body as the sun sees it (`Particles::State::placeBodies`).
 struct EmitterBlock {
     std::array<float, 4> acceleration{};
     std::array<float, 4> shown{};
     std::array<float, 4> lit{};
     std::array<float, 4> wear{};
     std::array<float, 4> billows{};
+    std::array<float, 4> sunken{};
 };
-static_assert(sizeof(EmitterBlock) == 80, "the particles' shader reads an emitter as 80 bytes");
+static_assert(sizeof(EmitterBlock) == 96, "the particles' shader reads an emitter as 96 bytes");
 
 /// A ribbon's point as the ribbons' shader reads it (std430): where
 /// it is relative to the eye and its width; its color; and its texture's
@@ -165,8 +171,10 @@ struct Drawn {
     std::uint32_t count = 0;
     std::uint32_t material = 0;
     std::uint32_t corners = 6;
-    /// Whether it is lit by how thick all that are so together are.
+    /// Whether it is lit by how thick all that are so together are, and which
+    /// of them it is.
     bool hazy = false;
+    std::uint32_t channel = 0;
 };
 
 static_assert(particles::kBodyChannels == 4, "a body's thickness is one of a texel's four channels");
@@ -174,6 +182,14 @@ static_assert(particles::kBodyChannels == 4, "a body's thickness is one of a tex
 /// The picture of how thick the lit bodies are, its cells across and down
 /// whatever the view's: the light asks for it softer than this.
 constexpr std::array<std::uint32_t, 2> kThicknessSides = {240, 135};
+
+/// The picture of the lit bodies as the sun sees them: 128 texels a side for
+/// each of four, two by two, as the shader has it.
+constexpr std::uint32_t kSunSide = 2 * 128;
+
+/// Its passes: where each body begins and ends, and how thick it is from its
+/// end nearest the sun on.
+constexpr std::size_t kSunPasses = 2;
 
 /// A streak's corners: eight quads, as the shaders cut it.
 constexpr std::uint32_t kStreakCorners = 8 * 6;
@@ -207,6 +223,9 @@ struct Programs {
     mrhiSamplerId billowsSampler{};
     mrhiGraphicsPipelineId thickness{};
     Asked thicknessAsked{};
+    /// What draws the lit bodies as the sun sees them.
+    std::array<mrhiGraphicsPipelineId, kSunPasses> sun{};
+    std::array<Asked, kSunPasses> sunAsked{};
     bool billowsFilled = false;
 
     Programs() = default;
@@ -224,6 +243,9 @@ struct Programs {
             }
         }
         static_cast<void>(mrhiDestroyGraphicsPipeline(native, thickness));
+        for (const mrhiGraphicsPipelineId kEach : sun) {
+            static_cast<void>(mrhiDestroyGraphicsPipeline(native, kEach));
+        }
         static_cast<void>(mrhiDestroyComputePipeline(native, billowsPipeline));
         static_cast<void>(mrhiDestroyShader(native, billowsShader));
         static_cast<void>(mrhiDestroySampler(native, billowsSampler));
@@ -359,32 +381,43 @@ struct Programs {
         return {};
     }
 
-    /// The pipeline that adds up how thick the lit particles are.
-    result::Status askThickness() {
+    /// A pipeline that draws the lit particles into a picture their light
+    /// reads, their texels put together by `blend`.
+    result::Status askInto(std::string_view label,
+                           std::string_view vertex,
+                           std::string_view fragment,
+                           mrhiBlendOperation blend,
+                           mrhiGraphicsPipelineId& into,
+                           Asked& asked) {
         mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
-        constexpr std::string_view kLabel = "rawframe.particles.thickness";
-        def.label = kLabel.data();
-        def.labelLength = kLabel.size();
+        def.label = label.data();
+        def.labelLength = label.size();
         def.shader = shader;
-        constexpr std::string_view kVertex = "thickVs";
-        constexpr std::string_view kFragment = "thick";
-        def.vertexEntry = kVertex.data();
-        def.vertexEntryLength = kVertex.size();
-        def.fragmentEntry = kFragment.data();
-        def.fragmentEntryLength = kFragment.size();
+        def.vertexEntry = vertex.data();
+        def.vertexEntryLength = vertex.size();
+        def.fragmentEntry = fragment.data();
+        def.fragmentEntryLength = fragment.size();
         def.cullMode = mrhi_cullNone;
         def.colorTargetCount = 1;
         def.colorTargets[0].format = mrhi_formatRgba16Float;
         def.colorTargets[0].blend = true;
-        def.colorTargets[0].color = {
-            .srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOne, .operation = mrhi_blendAdd};
+        def.colorTargets[0].color = {.srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOne, .operation = blend};
         def.colorTargets[0].alpha = def.colorTargets[0].color;
         mrhiRequestId request{};
-        if (const mrhiResult kMade = render::createPipeline(*device, def, thickness, request); kMade != mrhi_success) {
-            return failed("the particles' thickness pipeline could not be asked for", kMade);
+        if (const mrhiResult kMade = render::createPipeline(*device, def, into, request); kMade != mrhi_success) {
+            return failed("a pipeline of the particles' light could not be asked for", kMade);
         }
-        thicknessAsked = Asked{.request = render::requestKey(request.index1, request.generation), .asked = true};
+        asked = Asked{.request = render::requestKey(request.index1, request.generation), .asked = true};
         return {};
+    }
+
+    /// Those that add up how thick the lit particles are along the eye's way,
+    /// and draw them as the sun sees them.
+    result::Status askLight() {
+        RAWFRAME_TRY(
+            askInto("rawframe.particles.thickness", "thickVs", "thick", mrhi_blendAdd, thickness, thicknessAsked));
+        RAWFRAME_TRY(askInto("rawframe.particles.sun.ends", "sunVs", "sunEnds", mrhi_blendMax, sun[0], sunAsked[0]));
+        return askInto("rawframe.particles.sun.quarters", "sunVs", "sunQuarters", mrhi_blendAdd, sun[1], sunAsked[1]);
     }
 
     /// Whether a pipeline asked for is made, looking for its answer.
@@ -405,21 +438,26 @@ struct Programs {
     struct Made {
         std::array<bool, kBlends> particles{};
         std::array<bool, kBlends> ribbons{};
-        bool thickness = false;
+        /// All that lit ones need.
+        bool light = false;
     };
 
     /// The pipelines of the blends `wanted`, asked for the first time one is,
     /// and which of all are made. A scene's first particles ask for the
-    /// thickness too, lit or not, so the first lit ones seldom wait for it.
+    /// light's too, lit or not, so the first lit ones seldom wait for them.
     result::Result<Made> ready(const std::array<bool, kBlends>& wanted) {
         if (!made) {
             RAWFRAME_TRY(makeShader());
         }
         Made now;
         if (target == Target::Light && !thicknessAsked.asked) {
-            RAWFRAME_TRY(askThickness());
+            RAWFRAME_TRY(askLight());
         }
-        RAWFRAME_TRY_ASSIGN(now.thickness, answered(thicknessAsked));
+        RAWFRAME_TRY_ASSIGN(now.light, answered(thicknessAsked));
+        for (Asked& asked : sunAsked) {
+            RAWFRAME_TRY_ASSIGN(const bool kMade, answered(asked));
+            now.light = now.light && kMade;
+        }
         for (std::size_t blend = 0; blend < kBlends; ++blend) {
             if (!wanted.at(blend)) {
                 continue;
@@ -526,6 +564,8 @@ struct Particles::State {
     mrhiResourceId billows{};
     mrhiResourceId thickness{};
     std::optional<mrhiPassId> thicknessPass;
+    std::array<mrhiResourceId, kSunPasses> sunBodies{};
+    std::array<std::optional<mrhiPassId>, kSunPasses> sunPasses{};
     std::optional<mrhiPassId> billowsPass;
     /// Whether the open frame draws what wears; and whether it leaves some
     /// out for what is still being made.
@@ -550,9 +590,9 @@ struct Particles::State {
             particles::EmitterDraw emitter = frame.emitters[at];
             const std::uint32_t kCount = fits.counts[at];
             // Each waits for what it is drawn with alone: its blend's
-            // pipeline, its noise if it wears, the thickness if it is lit.
+            // pipeline, its noise if it wears, its light's if it is lit.
             if (!pipelines.particles.at(static_cast<std::size_t>(materials[placeOf(emitter.material)].blend)) ||
-                (emitter.wear.has_value() && !wearing) || (emitter.lit && !emitter.surface && !pipelines.thickness)) {
+                (emitter.wear.has_value() && !wearing) || (emitter.lit && !emitter.surface && !pipelines.light)) {
                 waits = true;
                 continue;
             }
@@ -575,7 +615,8 @@ struct Particles::State {
                                     .corners = emitter.streak > 0 ? kStreakCorners : 6,
                                     // A streak is lit by nothing, and a surface
                                     // adds to no haze.
-                                    .hazy = emitter.lit && !emitter.surface && emitter.streak <= 0});
+                                    .hazy = emitter.lit && !emitter.surface && emitter.streak <= 0,
+                                    .channel = emitter.channel});
         }
         emitting = !drawing.empty();
     }
@@ -686,6 +727,7 @@ struct Particles::State {
         ribbonCounts.clear();
         ribbonMaterials.clear();
         thicknessPass.reset();
+        sunPasses = {};
         billowsPass.reset();
         uploadPass.reset();
         depthPass.reset();
@@ -722,6 +764,7 @@ struct Particles::State {
         }
         view = seen;
         with = drawingWith;
+        placeBodies();
         materialBlocks.assign(materials.size() * kBlockStride, 0);
         for (std::size_t at = 0; at < materials.size(); ++at) {
             std::memcpy(materialBlocks.data() + (at * kBlockStride), &materials[at].block, sizeof(MaterialBlock));
@@ -808,8 +851,7 @@ struct Particles::State {
                 reads.push_back(wholeOf(resourceOf(kTexture), mrhi_accessSampled));
             }
         }
-        RAWFRAME_TRY(declareThickness(reads));
-        reads.push_back(wholeOf(thickness, mrhi_accessSampled));
+        RAWFRAME_TRY(declareLight(reads));
         mrhiPassDef drawDef = mrhiDefaultPassDef();
         drawDef.colorTargets[0].resource = resourceOf(with.picture);
         drawDef.colorTargets[0].load = mrhi_loadKeep;
@@ -826,38 +868,115 @@ struct Particles::State {
         return addPass(drawDef, drawPass);
     }
 
-    /// The picture of how thick the lit particles are together, one cell of
-    /// nought where none is lit.
-    result::Status declareThickness(const std::vector<mrhiAccess>& reads) {
+    /// Where each lit body lies as the sun sees it, told to its emitters: its
+    /// middle across the way to the sun, over it and along it, and its width.
+    void placeBodies() {
+        const std::array<float, 4>& kSun = view.light.toSun;
+        const double kLong = std::hypot(kSun[0], kSun[1], kSun[2]);
+        if (kLong < 0.5) {
+            return;
+        }
+        const auto kCross = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+            return std::array<double, 3>{
+                (a[1] * b[2]) - (a[2] * b[1]), (a[2] * b[0]) - (a[0] * b[2]), (a[0] * b[1]) - (a[1] * b[0])};
+        };
+        // As sunAcross() in the shader.
+        const std::array<double, 3> kTo = {kSun[0], kSun[1], kSun[2]};
+        std::array<double, 3> beside =
+            kCross(kTo, std::abs(kTo[1]) < 0.9 ? std::array<double, 3>{0, 1, 0} : std::array<double, 3>{1, 0, 0});
+        const double kSide = std::hypot(beside[0], beside[1], beside[2]);
+        for (double& each : beside) {
+            each /= kSide;
+        }
+        const std::array<std::array<double, 3>, 3> kAxes = {beside, kCross(beside, kTo), kTo};
+        constexpr double kFar = std::numeric_limits<double>::max();
+        std::array<std::array<std::array<double, 2>, 3>, particles::kBodyChannels> reach{};
+        for (auto& each : reach) {
+            each.fill({kFar, -kFar});
+        }
+        for (const Drawn& kDrawn : drawing) {
+            for (std::uint32_t at = 0; kDrawn.hazy && at < kDrawn.count; ++at) {
+                const particles::ParticleRecord& kRecord = records[kDrawn.first + at];
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    const std::array<double, 3>& kAxis = kAxes.at(axis);
+                    const double kAt =
+                        (kAxis[0] * kRecord.place[0]) + (kAxis[1] * kRecord.place[1]) + (kAxis[2] * kRecord.place[2]);
+                    std::array<double, 2>& ends = reach.at(kDrawn.channel).at(axis);
+                    ends = {std::min(ends[0], kAt - (kRecord.size / 2)), std::max(ends[1], kAt + (kRecord.size / 2))};
+                }
+            }
+        }
+        for (std::size_t at = 0; at < drawing.size(); ++at) {
+            if (!drawing[at].hazy) {
+                continue;
+            }
+            const auto& [kBeside, kOver, kAlong] = reach.at(drawing[at].channel);
+            // Two texels to spare on every side.
+            const double kWide = std::max({kBeside[1] - kBeside[0], kOver[1] - kOver[0], 0.01}) * 128 / 124;
+            const std::array<float, 4> kSunken = {static_cast<float>((kBeside[0] + kBeside[1]) / 2),
+                                                  static_cast<float>((kOver[0] + kOver[1]) / 2),
+                                                  static_cast<float>((kAlong[0] + kAlong[1]) / 2),
+                                                  static_cast<float>(kWide)};
+            std::memcpy(
+                blocks.data() + (at * kBlockStride) + offsetof(EmitterBlock, sunken), &kSunken, sizeof(kSunken));
+        }
+    }
+
+    /// A picture the lit particles' light reads, one cell of nought where none
+    /// is lit, and the pass that draws it, which may read `reads`.
+    result::Status declareInto(std::array<std::uint32_t, 2> sides,
+                               float clear,
+                               std::string_view label,
+                               const std::vector<mrhiAccess>& reads,
+                               mrhiResourceId& picture,
+                               std::optional<mrhiPassId>& drawn) {
         const bool kHazy = std::ranges::any_of(drawing, &Drawn::hazy);
         mrhiTextureDef def = mrhiDefaultTextureDef();
         def.format = mrhi_formatRgba16Float;
-        def.width = kHazy ? kThicknessSides[0] : 1;
-        def.height = kHazy ? kThicknessSides[1] : 1;
-        if (const mrhiResult kDeclared = mrhiDeclareTexture(native, &def, &thickness); kDeclared != mrhi_success) {
-            return failed("the particles' thickness could not be declared", kDeclared);
+        def.width = kHazy ? sides[0] : 1;
+        def.height = kHazy ? sides[1] : 1;
+        if (const mrhiResult kDeclared = mrhiDeclareTexture(native, &def, &picture); kDeclared != mrhi_success) {
+            return failed("a picture of the particles' light could not be declared", kDeclared);
         }
         mrhiPassDef pass = mrhiDefaultPassDef();
-        pass.colorTargets[0].resource = thickness;
+        pass.colorTargets[0].resource = picture;
         pass.colorTargets[0].load = mrhi_loadClear;
         pass.colorTargets[0].store = mrhi_storeKeep;
+        pass.colorTargets[0].clear = {clear, clear, clear, clear};
         pass.colorTargetCount = 1;
         if (kHazy) {
             pass.accesses = reads.data();
             pass.accessCount = static_cast<std::uint32_t>(reads.size());
             if (with.timed != nullptr) {
-                render::timePass(*with.timed, pass, "particle-thickness");
+                render::timePass(*with.timed, pass, label);
             }
         }
-        return addPass(pass, thicknessPass);
+        return addPass(pass, drawn);
     }
 
-    result::Status recordThickness() {
-        const mrhiPassId kPass = *thicknessPass;
-        if (const mrhiResult kOutcome = mrhiPass_Begin(native, kPass); kOutcome != mrhi_success) {
-            return failed("the particles' thickness could not begin", kOutcome);
+    /// How thick the lit particles are together along the eye's way, and how
+    /// deep toward the sun; read by what draws them.
+    result::Status declareLight(std::vector<mrhiAccess>& reads) {
+        // Farther below its body's middle than any particle reaches.
+        constexpr float kNowhere = -60000;
+        mrhiResourceId& ends = sunBodies[0];
+        mrhiResourceId& quarters = sunBodies[1];
+        RAWFRAME_TRY(declareInto(kThicknessSides, 0, "particle-thickness", reads, thickness, thicknessPass));
+        RAWFRAME_TRY(declareInto({kSunSide, kSunSide}, kNowhere, "particle-sun-ends", reads, ends, sunPasses[0]));
+        reads.push_back(wholeOf(ends, mrhi_accessSampled));
+        RAWFRAME_TRY(declareInto({kSunSide, kSunSide}, 0, "particle-sun-quarters", reads, quarters, sunPasses[1]));
+        reads.push_back(wholeOf(quarters, mrhi_accessSampled));
+        reads.push_back(wholeOf(thickness, mrhi_accessSampled));
+        return {};
+    }
+
+    /// Draws every lit particle into one of those pictures; `ends` is the one
+    /// it may read, where it has one.
+    result::Status recordInto(mrhiPassId pass, mrhiGraphicsPipelineId pipeline, std::optional<mrhiResourceId> ends) {
+        if (const mrhiResult kOutcome = mrhiPass_Begin(native, pass); kOutcome != mrhi_success) {
+            return failed("the particles' light could not begin", kOutcome);
         }
-        std::array<mrhiBinding, 16> table = tableOf();
+        std::array<mrhiBinding, 18> table = tableOf();
         table[1].resource = blocksResource;
         table[2] = bufferAt(2, recordsResource, recordBytes());
         bool begun = false;
@@ -867,9 +986,9 @@ struct Particles::State {
                 continue;
             }
             if (!begun) {
-                if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native, kPass, programs->thickness);
+                if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native, pass, pipeline);
                     kOutcome != mrhi_success) {
-                    return failed("the particles' thickness has no pipeline", kOutcome);
+                    return failed("the particles' light has no pipeline", kOutcome);
                 }
                 begun = true;
             }
@@ -877,15 +996,17 @@ struct Particles::State {
             bindMaterial(table, materials[kDrawn.material], kDrawn.material);
             // It cannot read what it writes: any texture stands there.
             table[15].resource = table[6].resource;
+            table[16].resource = ends.value_or(table[6].resource);
+            table[17].resource = table[6].resource;
             if (mrhiResult outcome = mrhi_success;
-                (outcome = mrhiPass_SetBindings(native, kPass, 0, table.data(), table.size())) != mrhi_success ||
-                (outcome = mrhiPass_Draw(native, kPass, kDrawn.corners, kDrawn.count, 0, kDrawn.first)) !=
+                (outcome = mrhiPass_SetBindings(native, pass, 0, table.data(), table.size())) != mrhi_success ||
+                (outcome = mrhiPass_Draw(native, pass, kDrawn.corners, kDrawn.count, 0, kDrawn.first)) !=
                     mrhi_success) {
-                return failed("the particles' thickness could not be drawn", outcome);
+                return failed("the particles' light could not be drawn", outcome);
             }
         }
-        if (const mrhiResult kOutcome = mrhiPass_End(native, kPass); kOutcome != mrhi_success) {
-            return failed("the particles' thickness could not end", kOutcome);
+        if (const mrhiResult kOutcome = mrhiPass_End(native, pass); kOutcome != mrhi_success) {
+            return failed("the particles' light could not end", kOutcome);
         }
         return {};
     }
@@ -922,8 +1043,8 @@ struct Particles::State {
     }
 
     /// What every draw binds, its emitter or ribbon and its material aside.
-    [[nodiscard]] std::array<mrhiBinding, 16> tableOf() const noexcept {
-        std::array<mrhiBinding, 16> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
+    [[nodiscard]] std::array<mrhiBinding, 18> tableOf() const noexcept {
+        std::array<mrhiBinding, 18> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
                                              bufferAt(1, {}, sizeof(EmitterBlock)),
                                              bufferAt(2, {}, 0),
                                              bufferAt(3, exposure, 16),
@@ -938,7 +1059,9 @@ struct Particles::State {
                                              samplerAt(12),
                                              textureAt(13),
                                              samplerAt(14),
-                                             textureAt(15)};
+                                             textureAt(15),
+                                             textureAt(16),
+                                             textureAt(17)};
         table[13].resource = billows;
         table[13].viewKind = mrhi_texture3d;
         table[14].sampler = programs->billowsSampler;
@@ -946,7 +1069,7 @@ struct Particles::State {
     }
 
     /// A draw's material bound: its block, and its textures.
-    static void bindMaterial(std::array<mrhiBinding, 16>& table, const Material& material, std::uint32_t place) {
+    static void bindMaterial(std::array<mrhiBinding, 18>& table, const Material& material, std::uint32_t place) {
         table[4].offset = place * kBlockStride;
         table[6].resource = resourceOf(material.color.texture);
         table[7].sampler = samplerOf(material.color.sampler);
@@ -976,8 +1099,10 @@ struct Particles::State {
                 return failed("the particles' region could not be set", outcome);
             }
         }
-        std::array<mrhiBinding, 16> table = tableOf();
+        std::array<mrhiBinding, 18> table = tableOf();
         table[15].resource = thickness;
+        table[16].resource = sunBodies[0];
+        table[17].resource = sunBodies[1];
         if (ribboned) {
             table[1].resource = ribbonsResource;
             table[2] = bufferAt(2, pointsResource, points.size() * kPointBytes);
@@ -1047,7 +1172,9 @@ struct Particles::State {
                                       (outcome = mrhiPass_End(native, *depthPass)) != mrhi_success)) {
             return failed("the particles' depth could not be cleared", outcome);
         }
-        RAWFRAME_TRY(recordThickness());
+        RAWFRAME_TRY(recordInto(*thicknessPass, programs->thickness, std::nullopt));
+        RAWFRAME_TRY(recordInto(*sunPasses[0], programs->sun[0], std::nullopt));
+        RAWFRAME_TRY(recordInto(*sunPasses[1], programs->sun[1], sunBodies[0]));
         return recordDraws();
     }
 };
