@@ -28,7 +28,12 @@ std::array<double, 3> directionOf(std::uint32_t face, double s, double t) noexce
     }
 }
 
-/// A texel's light and its alpha; what is no number is nought.
+} // namespace
+
+bool isEnvironment(const Texture& texture) noexcept {
+    return texture.faces == 6 && texture.format == Format::Rgba16Float && !texture.levels.empty();
+}
+
 std::array<float, 4> texelOf(const Level& level, std::uint32_t face, std::uint32_t x, std::uint32_t y) noexcept {
     const std::size_t kAt = ((std::size_t{face} * level.width + y) * level.width + x) * 8;
     std::array<float, 4> texel{};
@@ -39,12 +44,6 @@ std::array<float, 4> texelOf(const Level& level, std::uint32_t face, std::uint32
         texel[channel] = std::isfinite(kValue) ? kValue : 0;
     }
     return texel;
-}
-
-} // namespace
-
-bool isEnvironment(const Texture& texture) noexcept {
-    return texture.faces == 6 && texture.format == Format::Rgba16Float && !texture.levels.empty();
 }
 
 std::array<float, 3> lightOf(const Level& level, std::uint32_t face, std::uint32_t x, std::uint32_t y) noexcept {

@@ -119,6 +119,8 @@ struct Frame
     // The edge of what stands about the eye against the sky: how high it
     // rises over how far off it is, at 64 ways evenly round from +Z toward +X.
     float4 skyline[16];
+    // The light of what stands under that edge.
+    float4 land;
     // The air between the eye and everything it sees.
     Air air;
 }
@@ -133,8 +135,9 @@ struct Exposure
 // The frame's reflection probes: each one's box's middle
 // relative to the eye and its cube of the atlas, below nought for none;
 // its half sides, with one where its picture's light is known; how the box
-// and its picture are turned (a quaternion); its light's scale, and one where
-// its picture has windows; the irradiance over π its picture gives, as the
+// and its picture are turned (a quaternion); its light's scale, how much
+// of what its windows show open lies under the skyline, and last one where its
+// picture has windows; the irradiance over π its picture gives, as the
 // frame has the sky's, and how much of it is the picture's own; and the
 // places in its box, where it is lit by place.
 struct Probe
@@ -149,6 +152,9 @@ struct Probe
     // are along each axis, and where their light begins, in sixteen bytes.
     float4 within;
     uint4 places;
+    // What its picture's windows show: the light of the rooms about it, and the
+    // share of them where none stands.
+    float4 windows;
 }
 
 // The frame's decals: each one's box, tint, and layer of the atlas
@@ -986,7 +992,7 @@ void decalled(uint4 range,
 
 Probe probeAt(uint at)
 {
-    const uint first = (at + uint(frame.decals.y)) * 15u;
+    const uint first = (at + uint(frame.decals.y)) * 16u;
     Probe probe;
     probe.place = asfloat(rooms[first]);
     probe.extent = asfloat(rooms[first + 1u]);
@@ -998,6 +1004,7 @@ Probe probeAt(uint at)
     }
     probe.within = asfloat(rooms[first + 13u]);
     probe.places = rooms[first + 14u];
+    probe.windows = asfloat(rooms[first + 15u]);
     return probe;
 }
 
@@ -1026,6 +1033,19 @@ float heldBy(Probe probe, float3 placed)
 float ownOf(Probe probe, float alpha)
 {
     return probe.light.w > 0.5 ? min(alpha, 1.0) : 1.0;
+}
+
+// What comes around a surface facing `normal` by the windows of the room of
+// `probe`, whose picture has `alpha` of what the surface faces: the light of the
+// rooms about it, and in the open the sky's, but the land's under the skyline.
+float3 byWindows(Probe probe, float alpha, float3 normal)
+{
+    const float seen = 1.0 - ownOf(probe, alpha);
+    if (seen <= 0.0)
+    {
+        return float3(0.0);
+    }
+    return seen * (probe.windows.rgb + probe.windows.w * lerp(givenFrom(normal), frame.land.rgb, probe.light.y));
 }
 
 // The light at `at`, on a surface facing `normal`, both along the axes of
@@ -1116,8 +1136,8 @@ float3 givenAt(uint4 range, float3 placed, float3 normal)
         else
         {
             const float4 seen = ownIrradianceOf(probe.irradiance, facing);
-            around += holds * probe.light.rgb * seen.rgb;
-            open -= holds * ownOf(probe, seen.a);
+            around += holds * (probe.light.x * seen.rgb + byWindows(probe, seen.a, normal));
+            open -= holds;
         }
     }
     return around + open * givenFrom(normal);
@@ -1127,15 +1147,14 @@ float3 givenAt(uint4 range, float3 placed, float3 normal)
 // `mirrored`, the first a point takes first: each its picture's mip
 // for `roughness` (of eight), projected onto its box, over what the ones
 // before left, fading out across a tenth of its size past its box; and in
-// `left` what they leave to what is past them, and how much of that is seen
-// through their windows. A picture without a cube shows its
+// `left` what they leave to the sky, and how much of it is seen besides by their
+// windows. A picture without a cube shows its
 // irradiance, and a room lit by place what the places about the point do: it
 // may be light at its door and dark within. The base's reflection and a
 // coat's each read them along their own.
 //
 // And in `around`, where `aroundToo`, what they show around the surface, over π:
-// both ways ask at one point, whose places are read once for the two. What they
-// leave of that is last in `left`.
+// both ways ask at one point, whose places are read once for the two.
 float3 probedAt(uint4 range,
                 float3 placed,
                 float3 normal,
@@ -1143,15 +1162,13 @@ float3 probedAt(uint4 range,
                 float roughness,
                 bool aroundToo,
                 out float3 around,
-                out float3 left)
+                out float2 left)
 {
     float3 probed = float3(0.0);
     around = float3(0.0);
-    float open = 1.0;
-    float openAround = 1.0;
-    float outside = 1.0;
+    left = float2(1.0, 0.0);
     const uint firstProbe = range.x + range.y + range.z;
-    for (uint each = firstProbe; each < firstProbe + range.w && max(open, openAround) > 0.0; ++each)
+    for (uint each = firstProbe; each < firstProbe + range.w && left.x > 0.0; ++each)
     {
         const Probe probe = probeAt(indices[each]);
         const float holds = heldBy(probe, placed);
@@ -1176,8 +1193,8 @@ float3 probedAt(uint4 range,
         {
             const float4 seen = ownIrradianceOf(probe.irradiance, normalize(toward));
             const float4 seenAbout = ownIrradianceOf(probe.irradiance, facing);
-            shown = probe.light.rgb * seen.rgb;
-            about = probe.light.rgb * seenAbout.rgb;
+            shown = probe.light.x * seen.rgb;
+            about = probe.light.x * seenAbout.rgb;
             own = seen.a;
             ownAbout = seenAbout.a;
         }
@@ -1185,22 +1202,17 @@ float3 probedAt(uint4 range,
         {
             const float4 seen =
                 probeAtlas.SampleLevel(environmentSampler, float4(toward, probe.place.w), roughness * 7.0);
-            shown = probe.light.rgb * seen.rgb;
+            shown = probe.light.x * seen.rgb;
             own = seen.a;
         }
-        around += openAround * holds * about;
-        probed += open * holds * shown;
-        openAround *= 1.0 - holds * ownOf(probe, ownAbout);
-        open *= 1.0 - holds * ownOf(probe, own);
-        outside *= 1.0 - holds;
+        const float byWindow = 1.0 - ownOf(probe, own);
+        around += left.x * holds * (about + byWindows(probe, ownAbout, normal));
+        probed += left.x * holds * (shown + byWindow * probe.windows.rgb);
+        left.y += left.x * holds * byWindow * probe.windows.w;
+        left.x *= 1.0 - holds;
     }
-    left = float3(open, open - outside, openAround);
     return probed;
 }
-
-// What a wood, a town or bare hills send back of the light on them, seen from
-// afar: a tenth.
-static const float kLandColor = 0.1;
 
 // How much of what lies along `way`, seen as a surface of `roughness` mirrors
 // it, is what stands about the eye and not the sky over it.
@@ -1216,14 +1228,12 @@ float landAlong(float3 way, float roughness)
     return 1.0 - smoothstep(rise - soft, rise + soft, way.y / max(length(way.xz), 1e-4));
 }
 
-// What comes along `way` past the windows of a room, where the sky's picture has
-// `sky`: under the edge of what stands there, its light of this hour, as dark
-// ground lying open has it, by what the surface mirrors of it, `by`.
+// What comes along `way` by the open windows of a room, where the sky's picture
+// has `sky`: under the edge of what stands there the land's light, by what the
+// surface mirrors of it, `by`.
 float3 pastWindows(float3 way, float roughness, float3 sky, float3 by)
 {
-    const float3 up = float3(0.0, 1.0, 0.0);
-    const float3 land = kLandColor * (frame.sun.rgb * max(frame.toSun.y, 0.0) / kPi + givenFrom(up));
-    return lerp(sky, by * land, landAlong(way, roughness));
+    return lerp(sky, by * frame.land.rgb, landAlong(way, roughness));
 }
 
 struct Lit
@@ -1703,10 +1713,10 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // along its reflection; what they left of the first is the sky's and the
     // ground's.
     float3 around;
-    float3 remains;
+    float2 remains;
     const float3 probed =
         (1.0 - asPane) * probedAt(range, corner.placed, normal, mirrored, surface.roughness, true, around, remains);
-    around += remains.z * givenFrom(normal);
+    around += remains.x * givenFrom(normal);
     // And what a thin wall scatters through of what is behind it.
     float3 scatteredAround = float3(0.0);
     if (surface.scatters)
@@ -1722,7 +1732,8 @@ Lit shaded(Corner corner, bool decaled, bool front)
     // split sum; with none, the sky above and the ground below, by the
     // sheen.
     float3 alongReflection = split * probed;
-    if (left > 0.0)
+    const float byWindow = (1.0 - asPane) * remains.y;
+    if (left + byWindow > 0.0)
     {
         float3 beyond = sheen * lerp(frame.ground.rgb, frame.sky.rgb, 0.5 + 0.5 * mirrored.y);
         if (frame.environment.w > 0.5)
@@ -1733,10 +1744,9 @@ Lit shaded(Corner corner, bool decaled, bool front)
                          .rgb;
         }
         alongReflection += left * beyond;
-        const float byWindow = (1.0 - asPane) * remains.y;
         if (byWindow > 0.0)
         {
-            alongReflection += byWindow * (pastWindows(mirrored, surface.roughness, beyond, split) - beyond);
+            alongReflection += byWindow * pastWindows(mirrored, surface.roughness, beyond, split);
         }
     }
     // Over it, what the screen-space reflection met, as much as it found,
@@ -1816,7 +1826,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
                           .rgb;
         }
         float3 aroundCoat;
-        float3 coatLeft;
+        float2 coatLeft;
         float3 inCoat = probedAt(range,
                                  corner.placed,
                                  surface.coatNormal,
@@ -1828,7 +1838,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
         inCoat += coatLeft.x * coatSky;
         if (coatLeft.y > 0.0)
         {
-            inCoat += coatLeft.y * (pastWindows(coatMirrored, surface.coatRoughness, coatSky, float3(1.0)) - coatSky);
+            inCoat += coatLeft.y * pastWindows(coatMirrored, surface.coatRoughness, coatSky, float3(1.0));
         }
         coatSky = lerp(inCoat, open * coatSky, asPane);
         coatSky = lerp(coatSky, shown, foundInCoat);

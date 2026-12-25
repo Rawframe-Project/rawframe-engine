@@ -36,16 +36,29 @@ struct BakedFace {
 [[nodiscard]] render_scene::Matrix along(const render_scene::Matrix& view,
                                          const std::array<float, 4>& rotation) noexcept;
 
+/// A room a probe stands in, as the probe's picture sees it: where in the box
+/// the probe is and half the box's sides, along the box's axes, and those axes
+/// along the picture's.
+struct BakedRoom {
+    std::array<double, 3> from{};
+    std::array<double, 3> half{};
+    std::array<std::array<double, 3>, 3> axes{};
+};
+
+/// The boxes of `probes` that hold `position`, for a picture turned by
+/// `rotation`: a table's stands in its coach, and both are the picture's.
+[[nodiscard]] std::vector<BakedRoom> roomsAbout(std::span<const render_scene::ProbeInstance> probes,
+                                                const std::array<double, 3>& position,
+                                                const std::array<float, 4>& rotation);
+
 /// The equirectangular picture, `width` by half of it, of what `faces`
 /// saw: each direction taken from the face it is most ahead of, bilinear
 /// between its pixels. None without a face whose light fills its sides.
-/// With the `half` sizes of the probe's box, which the faces look along the
-/// axes of, only what stands in the room is the picture's own: what is seen
-/// farther off than the box's wall that way, through a window or a door, fades
-/// out from a quarter past it to twice as far, and is not in its light.
+/// With the `rooms` the probe stands in, only what stands in them is the
+/// picture's own: what is seen farther off than the farthest of their walls that
+/// way, through a window or a door, fades out from a quarter past it to twice as
+/// far, and is not in its light.
 [[nodiscard]] std::optional<texture_import::LightImage>
-pictureOf(std::span<const BakedFace> faces,
-          std::uint32_t width,
-          const std::optional<std::array<float, 3>>& half = std::nullopt);
+pictureOf(std::span<const BakedFace> faces, std::uint32_t width, std::span<const BakedRoom> rooms = {});
 
 } // namespace rawframe::scene_bake

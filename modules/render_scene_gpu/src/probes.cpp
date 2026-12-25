@@ -6,6 +6,7 @@
 #include "tables.h"
 
 #include <algorithm>
+#include <cmath>
 #include <maul-rhi/encoder.h>
 
 namespace rawframe::render_scene_gpu {
@@ -18,6 +19,25 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
         .kind = kind,
         .range = {
             .baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = MRHI_REMAINING, .aspect = {}}};
+}
+
+/// What the first of an irradiance's terms is the mean of all ways by.
+constexpr float kEven = 0.282095F;
+
+/// The light of all ways that comes into the room of `probe` by its windows, on
+/// the mean.
+std::array<float, 3> throughWindows(const ProbeBlock& probe, const FrameBlock& block) noexcept {
+    std::array<float, 3> made{};
+    if (probe.light[3] < 0.5F) {
+        return made;
+    }
+    const float kSeen = 1 - std::min(probe.irradiance[0][3] * kEven, 1.0F);
+    const std::array<float, 3> kOpen = openMeanOf(block);
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        made[channel] = kSeen * (probe.windows[channel] +
+                                 (probe.windows[3] * std::lerp(kOpen[channel], block.land[channel], probe.light[1])));
+    }
+    return made;
 }
 
 } // namespace
@@ -53,6 +73,7 @@ bool ProbeAtlas::knows(std::uint64_t picture) const noexcept {
 
 void ProbeAtlas::learn(std::uint64_t picture, const texture::Texture& texture) {
     learned_[picture] = texture.irradiance.has_value() ? *texture.irradiance : texture::irradianceOf(texture);
+    outlooks_[picture] = outlookOf(texture);
 }
 
 std::vector<std::uint64_t> ProbeAtlas::nearest(const render_scene::SceneFrame& frame) const {
@@ -138,6 +159,9 @@ ProbeAtlas::declare(const render_scene::SceneFrame& frame, bool made, const rend
             return std::ranges::find(frame.probes, each.first, &render_scene::SceneProbe::environment) ==
                    frame.probes.end();
         });
+        std::erase_if(outlooks_, [this](const auto& each) {
+            return !learned_.contains(each.first);
+        });
     }
     return {};
 }
@@ -194,7 +218,7 @@ std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& fra
             made.emplace_back(ProbeBlock{.place = {kProbe.position[0], kProbe.position[1], kProbe.position[2], -1},
                                          .extent = {kProbe.half[0], kProbe.half[1], kProbe.half[2], 0},
                                          .turn = kProbe.turn,
-                                         .light = {kProbe.intensity, kProbe.intensity, kProbe.intensity, 0}});
+                                         .light = {kProbe.intensity, 0, 0, 0}});
         const auto kLearned = learned_.find(kProbe.environment);
         if (kLearned == learned_.end()) {
             continue;
@@ -202,7 +226,13 @@ std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& fra
         block.extent[3] = 1;
         block.irradiance = kLearned->second;
         // The mean of its alpha short of one: it has windows.
-        block.light[3] = block.irradiance[0][3] * 0.282095F < 0.9999F ? 1.0F : 0.0F;
+        if (block.irradiance[0][3] * kEven < 0.9999F) {
+            const PastWindows kPast =
+                pastWindows(frame, static_cast<std::size_t>(&kProbe - frame.probes.data()), outlooks_);
+            block.light[1] = kPast.under;
+            block.light[3] = 1;
+            block.windows = {kPast.light[0], kPast.light[1], kPast.light[2], kPast.open};
+        }
         const auto kHeld = std::ranges::find(cubes_, kProbe.environment, &Cube::picture);
         if (joined_ && kHeld != cubes_.end()) {
             block.place[3] = static_cast<float>(kHeld - cubes_.begin());
@@ -228,7 +258,7 @@ std::uint64_t ProbeAtlas::blockBytes() const noexcept {
 
 void ProbeAtlas::giveRooms(render::AirBlock& air,
                            const render_scene::SceneFrame& frame,
-                           const std::array<float, 3>& albedo) const {
+                           const FrameBlock& block) const {
     if (air.around[3] < 0.5F) {
         return;
     }
@@ -245,11 +275,13 @@ void ProbeAtlas::giveRooms(render::AirBlock& air,
         }
         const std::array<float, 3> kEye = render_scene::eyeIn(frame.probes[at]);
         render::AirRoom room{.eye = {kEye[0], kEye[1], kEye[2], 0}, .extent = kProbe.extent, .turn = kProbe.turn};
+        const std::array<float, 3> kThrough = throughWindows(kProbe, block);
         for (std::size_t channel = 0; channel < 3; ++channel) {
             // The irradiance's first term is the mean of all ways.
-            constexpr float kEven = 0.282095F;
             room.light[channel] =
-                std::max(albedo[channel] * kProbe.light[channel] * kProbe.irradiance[0][channel] * kEven, 0.0F);
+                std::max(frame.air.albedo[channel] *
+                             ((kProbe.light[0] * kProbe.irradiance[0][channel] * kEven) + kThrough[channel]),
+                         0.0F);
         }
         if (!given.empty()) {
             const render::AirRoom& kBefore = given.back().room;
@@ -275,7 +307,9 @@ void ProbeAtlas::giveRooms(render::AirBlock& air,
     air.eye[1] = static_cast<float>(given.size());
 }
 
-void ProbeAtlas::giveRooms(particles_gpu::LightBlock& light, const render_scene::SceneFrame& frame) const {
+void ProbeAtlas::giveRooms(particles_gpu::LightBlock& light,
+                           const render_scene::SceneFrame& frame,
+                           const FrameBlock& block) const {
     std::size_t given = 0;
     for (std::size_t at = 0; at < frame.probes.size() && given < light.rooms.size(); ++at) {
         const ProbeBlock& kProbe = blocks_[at];
@@ -286,7 +320,11 @@ void ProbeAtlas::giveRooms(particles_gpu::LightBlock& light, const render_scene:
         room.place = {kProbe.place[0], kProbe.place[1], kProbe.place[2], 0};
         room.extent = kProbe.extent;
         room.turn = kProbe.turn;
-        room.around = aroundOf(kProbe.irradiance, {kProbe.light[0], kProbe.light[1], kProbe.light[2]});
+        room.around = aroundOf(kProbe.irradiance, {kProbe.light[0], kProbe.light[0], kProbe.light[0]});
+        const std::array<float, 3> kThrough = throughWindows(kProbe, block);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            room.around[0][channel] += kThrough[channel];
+        }
         // What comes from one side turns with the room.
         const std::array<std::array<float, 3>, 3> kAxes = render_scene::axesOf(frame.probes[at]);
         const std::array<std::array<float, 4>, 4> kOwn = room.around;

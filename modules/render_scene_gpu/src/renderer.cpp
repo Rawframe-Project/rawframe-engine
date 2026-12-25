@@ -724,7 +724,8 @@ struct SceneRenderer::State {
             places->declare(*frame, kPlacing, now.block, probeAtlas->rooms(), probeAtlas->blockBytes(), writes));
         probeAtlas->shareRooms(*frame);
         RAWFRAME_TRY(probeAtlas->declareBlocks(places->litBytes(), writes));
-        probeAtlas->giveRooms(now.block.air, *frame, frame->air.albedo);
+        now.block.land = landOf(now.block);
+        probeAtlas->giveRooms(now.block.air, *frame, now.block);
         now.sky.air = skyAirOf(now.block.air, now.block.environment[3] > 0.5F);
         RAWFRAME_TRY(occlusion->declare(*frame, kSurfaces && kOccluding, now.block, open.width, open.height, writes));
         // The mirror's picture, whose levels the bloom's halving makes.
@@ -939,7 +940,7 @@ struct SceneRenderer::State {
             return render::requestKey(resource.index1, resource.generation);
         };
         particles_gpu::ViewBlock particleView = particleViewOf(*frame, now.block);
-        probeAtlas->giveRooms(particleView.light, *frame);
+        probeAtlas->giveRooms(particleView.light, *frame, now.block);
         RAWFRAME_TRY(particles->declare(frame->particles,
                                         particleMaterialsOf(now.materials, frame->textures, *textures, *pipelines),
                                         particleView,

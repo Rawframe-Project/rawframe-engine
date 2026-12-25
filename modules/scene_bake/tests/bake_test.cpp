@@ -75,7 +75,17 @@ RAWFRAME_TEST(EachDirectionIsTakenFromTheFaceThatLooksItsWay) {
         const std::array<float, 6> kAhead = {5, 1.1F, 0.5F, 0.5F, 2, 2};
         room[face].light.ahead.assign(room[face].light.light.size() / 3, kAhead[face]);
     }
-    const auto kRoom = pictureOf(room, 64, std::array<float, 3>{1, 0.5F, 2});
+    // And in a hall about it, eight meters long past +X, turned by a half turn.
+    const std::array<double, 3> kMiddle = {10, 0, 0};
+    std::vector<render_scene::ProbeInstance> probes(2);
+    probes[0].probe = {.halfX = 1, .halfY = 0.5F, .halfZ = 2, .environment = 1};
+    probes[0].position = kMiddle;
+    probes[1].probe = {.halfX = 5, .halfY = 5, .halfZ = 5, .environment = 2};
+    probes[1].position = {13, 0, 0};
+    probes[1].rotation = {0, 1, 0, 0};
+    const auto kRoom = pictureOf(room, 64, roomsAbout(std::span{probes}.first(1), kMiddle, {0, 0, 0, 1}));
+    const auto kInHall = pictureOf(room, 64, roomsAbout(probes, kMiddle, {0, 0, 0, 1}));
+    RAWFRAME_EXPECT(kInHall.has_value() && std::ranges::min(kInHall->own) == 1 && at(*kInHall, 0.75, 0.5)[0] == 1);
     RAWFRAME_EXPECT(kRoom.has_value() && kRoom->own.size() * 3 == kRoom->rgb.size());
     if (kRoom.has_value() && kRoom->own.size() == std::size_t{64} * 32) {
         const auto kOwn = [&kRoom](std::size_t x, std::size_t y) {

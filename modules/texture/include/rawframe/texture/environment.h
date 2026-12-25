@@ -15,8 +15,12 @@ namespace rawframe::texture {
 /// Whether a texture is an environment: a half-float cube.
 [[nodiscard]] bool isEnvironment(const Texture& texture) noexcept;
 
-/// A texel's three channels in a level of an environment, nought for one
-/// that is not a finite light.
+/// A texel's four channels in a level of an environment, nought for one that is
+/// no finite number.
+[[nodiscard]] std::array<float, 4>
+texelOf(const Level& level, std::uint32_t face, std::uint32_t x, std::uint32_t y) noexcept;
+
+/// Its light alone.
 [[nodiscard]] std::array<float, 3>
 lightOf(const Level& level, std::uint32_t face, std::uint32_t x, std::uint32_t y) noexcept;
 

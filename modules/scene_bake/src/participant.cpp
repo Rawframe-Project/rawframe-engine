@@ -39,12 +39,12 @@ std::unexpected<result::Error> badConfiguration(std::string_view why) {
                                               .error()};
 }
 
-/// A probe to bake: where its box's middle is, how the box is turned and how
-/// large its halves are, and the texture its picture is.
+/// A probe to bake: where its box's middle is and how the box is turned, the
+/// rooms it stands in, its own among them, and the texture its picture is.
 struct Wanted {
     std::array<double, 3> position{};
     std::array<float, 4> rotation{0, 0, 0, 1};
-    std::array<float, 3> half{};
+    std::vector<BakedRoom> rooms;
     std::uint64_t environment = 0;
     std::string path;
     /// The turns taken, or given up: its light with one bounce more each.
@@ -250,7 +250,7 @@ private:
             }
             wanted_.push_back(Wanted{.position = kProbe.position,
                                      .rotation = kProbe.rotation,
-                                     .half = {kProbe.probe.halfX, kProbe.probe.halfY, kProbe.probe.halfZ},
+                                     .rooms = roomsAbout(scene_->probes(), kProbe.position, kProbe.rotation),
                                      .environment = kId,
                                      .path = kDeclared->path});
         }
@@ -281,7 +281,7 @@ private:
         // windows.
         const bool kLast = probe.turns + 1 == bounces_;
         const std::optional<texture_import::LightImage> kPicture =
-            pictureOf(faces_, width_, kLast ? std::optional{probe.half} : std::nullopt);
+            pictureOf(faces_, width_, kLast ? std::span<const BakedRoom>{probe.rooms} : std::span<const BakedRoom>{});
         if (!kPicture.has_value()) {
             missed(probe, "a reflection probe's sides hold no light: it is not baked");
             return;
