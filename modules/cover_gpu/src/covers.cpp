@@ -5,7 +5,10 @@
 #include "rawframe/render/uploads.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -58,8 +61,49 @@ struct Covers::State {
     mrhiPassId growPass{};
     mrhiPassId limitPass{};
 
+    // MEASURING: what the card counted into each draw, read back.
+    render::Device* asking = nullptr;
+    std::optional<mrhiPassId> countPass;
+    std::optional<std::pair<std::uint64_t, std::vector<std::uint32_t>>> counting;
+    std::uint64_t counted = 0;
+    void tellCount() {
+        if (!counting.has_value()) {
+            return;
+        }
+        const auto kAnswer = asking->answer(counting->first);
+        if (!kAnswer.has_value()) {
+            return;
+        }
+        std::vector<std::uint32_t>& into = counting->second;
+        std::size_t taken = 0;
+        const mrhiRequestId kRequest{.index1 = static_cast<std::uint32_t>(counting->first >> 32U),
+                                     .generation = static_cast<std::uint32_t>(counting->first)};
+        if (kAnswer->has_value() &&
+            mrhiRequest_TakeReadback(native, kRequest, into.data(), into.size() * 4, &taken) == mrhi_success) {
+            std::uint64_t clumps = 0;
+            std::uint64_t indices = 0;
+            for (std::size_t at = 0; at + kArguments <= into.size(); at += kArguments) {
+                if (into[at + 1] > 0 && into[at] > 0) {
+                    std::fprintf(stderr,
+                                 "COVER range %zu: %u triangles x %u clumps\n",
+                                 at / kArguments,
+                                 into[at] / 3,
+                                 into[at + 1]);
+                }
+                clumps += into[at + 1];
+                indices += std::uint64_t{into[at]} * into[at + 1];
+            }
+            std::fprintf(stderr,
+                         "COVER all: %llu clumps, %llu triangles\n",
+                         static_cast<unsigned long long>(clumps),
+                         static_cast<unsigned long long>(indices / 3));
+        }
+        counting.reset();
+    }
+
     explicit State(render::Device& device)
-        : native(device.native()), pipelines(device, std::span<const std::uint8_t>{kGrowContainer}, kEntries) {
+        : asking(&device), native(device.native()),
+          pipelines(device, std::span<const std::uint8_t>{kGrowContainer}, kEntries) {
     }
 
     /// The bindings both passes read: the growing's textures stand in for
@@ -149,6 +193,19 @@ struct Covers::State {
         }
         RAWFRAME_TRY(addPass(native, frame, "covers", accesses, false, growPass));
         RAWFRAME_TRY(addPass(native, frame, "covers limit", accesses, false, limitPass));
+        countPass.reset();
+        tellCount();
+        static const bool kCounts = std::getenv("RF_COVER_COUNT") != nullptr;
+        if (kCounts && !counting.has_value() && ++counted % 100 == 0) {
+            const std::array<mrhiAccess, 1> kRead = {wholeOf(argumentsResource, mrhi_accessCopySource)};
+            mrhiPassDef def = mrhiDefaultPassDef();
+            def.accesses = kRead.data();
+            def.accessCount = 1;
+            def.neverCull = true;
+            if (mrhiPassId made{}; mrhiAddPass(native, &def, &made) == mrhi_success) {
+                countPass = made;
+            }
+        }
         return {};
     }
 
@@ -194,6 +251,16 @@ struct Covers::State {
             (outcome = mrhiPass_Dispatch(native, limitPass, (kRanges + kGroup - 1) / kGroup, 1, 1)) != mrhi_success ||
             (outcome = mrhiPass_End(native, limitPass)) != mrhi_success) {
             return failed("the covers' draws could not be held to their room", outcome);
+        }
+        if (countPass.has_value()) {
+            mrhiRequestId request{};
+            if (mrhiPass_Begin(native, *countPass) == mrhi_success &&
+                mrhiPass_ReadBuffer(native, *countPass, argumentsResource, 0, arguments.size() * 4, &request) ==
+                    mrhi_success) {
+                counting = std::pair{render::requestKey(request.index1, request.generation),
+                                     std::vector<std::uint32_t>(arguments.size())};
+            }
+            static_cast<void>(mrhiPass_End(native, *countPass));
         }
         return {};
     }
