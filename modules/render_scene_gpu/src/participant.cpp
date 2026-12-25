@@ -2,6 +2,7 @@
 #include "rawframe/base/files.h"
 #include "rawframe/base/mark_measuring.h"
 #include "rawframe/base/platform.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/render/frame.h"
@@ -231,7 +232,7 @@ public:
         }
         // What the frames so far wanted, for the next run.
         {
-            const base::Mark kMark{"   keep states"};
+            const base::RfLap kMark{"keep states"};
             keepStates();
         }
         // The render scale follows how the frames keep up.
@@ -362,7 +363,7 @@ public:
         // shows.
         scene_->taken();
         if (!capturing_.has_value() && !kSplit && eyes_.empty() && kQueued != nullptr && [&] {
-                const base::Mark kMark{"   stillness"};
+                const base::RfLap kMark{"stillness"};
                 return stillness_.still(*kQueued, renderer_->settled());
             }()) {
             frames_->unchanged(*renderer_);

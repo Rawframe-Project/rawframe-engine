@@ -1,6 +1,7 @@
 #include "occlusion.h"
 
 #include "environment.h"
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <maul-rhi/encoder.h>
@@ -133,8 +134,15 @@ result::Status OcclusionPass::record(const Pipelines& pipelines, mrhiResourceId 
                                                       textureAt(3, kFound)};
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, kPass)) != mrhi_success ||
-            (outcome = mrhiPass_SetGraphicsPipeline(native_, kPass, kPipeline)) != mrhi_success ||
-            (outcome = mrhiPass_SetBindings(native_, kPass, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Pipelines,
+                                    [&] {
+                                        return mrhiPass_SetGraphicsPipeline(native_, kPass, kPipeline);
+                                    })) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Tables,
+                                    [&] {
+                                        return mrhiPass_SetBindings(
+                                            native_, kPass, 0, kBindings.data(), kBindings.size());
+                                    })) != mrhi_success ||
             (outcome = mrhiPass_Draw(native_, kPass, 3, 1, 0, 0)) != mrhi_success ||
             (outcome = mrhiPass_End(native_, kPass)) != mrhi_success) {
             return failed("the ambient occlusion could not be drawn", outcome);

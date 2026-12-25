@@ -1,5 +1,6 @@
 #include "metering.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -154,8 +155,11 @@ Metering::record(const Pipelines& pipelines, mrhiResourceId scene, std::uint32_t
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, histogramPass_)) != mrhi_success ||
         (outcome = mrhiPass_SetComputePipeline(native_, histogramPass_, pipelines.histogram.compute)) != mrhi_success ||
-        (outcome = mrhiPass_SetBindings(native_, histogramPass_, 0, kBindings.data(), kBindings.size())) !=
-            mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Tables,
+                                [&] {
+                                    return mrhiPass_SetBindings(
+                                        native_, histogramPass_, 0, kBindings.data(), kBindings.size());
+                                })) != mrhi_success ||
         (outcome = mrhiPass_Dispatch(native_, histogramPass_, kAcross, kDown, 1)) != mrhi_success ||
         (outcome = mrhiPass_End(native_, histogramPass_)) != mrhi_success) {
         return failed("the metering's histogram could not be recorded", outcome);
@@ -163,7 +167,11 @@ Metering::record(const Pipelines& pipelines, mrhiResourceId scene, std::uint32_t
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, adaptPass_)) != mrhi_success ||
         (outcome = mrhiPass_SetComputePipeline(native_, adaptPass_, pipelines.adapt.compute)) != mrhi_success ||
-        (outcome = mrhiPass_SetBindings(native_, adaptPass_, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Tables,
+                                [&] {
+                                    return mrhiPass_SetBindings(
+                                        native_, adaptPass_, 0, kBindings.data(), kBindings.size());
+                                })) != mrhi_success ||
         (outcome = mrhiPass_Dispatch(native_, adaptPass_, 1, 1, 1)) != mrhi_success ||
         (outcome = mrhiPass_End(native_, adaptPass_)) != mrhi_success) {
         return failed("the metering's adaptation could not be recorded", outcome);
@@ -174,8 +182,15 @@ Metering::record(const Pipelines& pipelines, mrhiResourceId scene, std::uint32_t
     const mrhiBinding kExposure = bufferAt(0, exposure_, sizeof(ExposureBlock));
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, reexposePass_)) != mrhi_success ||
-        (outcome = mrhiPass_SetGraphicsPipeline(native_, reexposePass_, pipelines.reexpose.pipeline)) != mrhi_success ||
-        (outcome = mrhiPass_SetBindings(native_, reexposePass_, 0, &kExposure, 1)) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Pipelines,
+                                [&] {
+                                    return mrhiPass_SetGraphicsPipeline(
+                                        native_, reexposePass_, pipelines.reexpose.pipeline);
+                                })) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Tables,
+                                [&] {
+                                    return mrhiPass_SetBindings(native_, reexposePass_, 0, &kExposure, 1);
+                                })) != mrhi_success ||
         (outcome = mrhiPass_Draw(native_, reexposePass_, 3, 1, 0, 0)) != mrhi_success ||
         (outcome = mrhiPass_End(native_, reexposePass_)) != mrhi_success) {
         return failed("a cut's exposure could not be recorded", outcome);

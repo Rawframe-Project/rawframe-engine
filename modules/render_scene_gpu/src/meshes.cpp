@@ -2,6 +2,7 @@
 
 #include "blocks.h"
 #include "pipelines.h"
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -543,18 +544,25 @@ DeviceMeshes::bindAt(mrhiPassId pass, const HeldMesh& mesh, const VerticesAt& ve
     if (!bound.vertices.has_value() || !same(bound.vertices->buffer, vertices.buffer) ||
         bound.vertices->positions != vertices.positions || bound.vertices->shading != vertices.shading) {
         if (mrhiResult outcome = mrhi_success;
-            (outcome = mrhiPass_SetVertexBuffer(
-                 native_, pass, 0, vertices.buffer, vertices.positions, MRHI_WHOLE_SIZE)) != mrhi_success ||
-            (outcome = mrhiPass_SetVertexBuffer(
-                 native_, pass, 2, vertices.buffer, vertices.shading, MRHI_WHOLE_SIZE)) != mrhi_success) {
+            (outcome = base::rfCall(base::RfCount::Buffers,
+                                    [&] {
+                                        return mrhiPass_SetVertexBuffer(
+                                            native_, pass, 0, vertices.buffer, vertices.positions, MRHI_WHOLE_SIZE);
+                                    })) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Buffers, [&] {
+                 return mrhiPass_SetVertexBuffer(native_, pass, 2, vertices.buffer, vertices.shading, MRHI_WHOLE_SIZE);
+             })) != mrhi_success) {
             return failed("a mesh could not be set to draw from", outcome);
         }
         bound.vertices = vertices;
     }
     if (const mrhiResourceId kIndices = streamOf(mesh, Stream::Indices).buffer;
         !bound.indices.has_value() || !same(*bound.indices, kIndices)) {
-        if (const mrhiResult kOutcome =
-                mrhiPass_SetIndexBuffer(native_, pass, kIndices, mrhi_indexUint32, 0, MRHI_WHOLE_SIZE);
+        if (const mrhiResult kOutcome = base::rfCall(
+                base::RfCount::Buffers,
+                [&] {
+                    return mrhiPass_SetIndexBuffer(native_, pass, kIndices, mrhi_indexUint32, 0, MRHI_WHOLE_SIZE);
+                });
             kOutcome != mrhi_success) {
             return failed("a mesh could not be set to draw from", kOutcome);
         }
@@ -583,8 +591,11 @@ result::Status DeviceMeshes::bindMoving(mrhiPassId pass,
         bound.before->offset == kThen.positions) {
         return {};
     }
-    if (const mrhiResult kOutcome =
-            mrhiPass_SetVertexBuffer(native_, pass, 3, kThen.buffer, kThen.positions, MRHI_WHOLE_SIZE);
+    if (const mrhiResult kOutcome = base::rfCall(
+            base::RfCount::Buffers,
+            [&] {
+                return mrhiPass_SetVertexBuffer(native_, pass, 3, kThen.buffer, kThen.positions, MRHI_WHOLE_SIZE);
+            });
         kOutcome != mrhi_success) {
         return failed("a mesh could not be set to draw from", kOutcome);
     }

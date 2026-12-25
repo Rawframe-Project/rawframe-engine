@@ -1,5 +1,6 @@
 #include "local.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -161,10 +162,16 @@ result::Status LocalExposurePass::record(const Pipelines& pipelines) {
         bindings[10] = bufferAt(10, blockResource_, sizeof(LocalBlock));
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, kStep.pass)) != mrhi_success ||
-            (outcome = mrhiPass_SetGraphicsPipeline(native_, kStep.pass, (pipelines.*kStep.pipeline).pipeline)) !=
-                mrhi_success ||
-            (outcome = mrhiPass_SetBindings(native_, kStep.pass, 0, bindings.data(), bindings.size())) !=
-                mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Pipelines,
+                                    [&] {
+                                        return mrhiPass_SetGraphicsPipeline(
+                                            native_, kStep.pass, (pipelines.*kStep.pipeline).pipeline);
+                                    })) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Tables,
+                                    [&] {
+                                        return mrhiPass_SetBindings(
+                                            native_, kStep.pass, 0, bindings.data(), bindings.size());
+                                    })) != mrhi_success ||
             (outcome = mrhiPass_Draw(native_, kStep.pass, 3, 1, 0, 0)) != mrhi_success ||
             (outcome = mrhiPass_End(native_, kStep.pass)) != mrhi_success) {
             return failed("the local exposure could not be drawn", outcome);

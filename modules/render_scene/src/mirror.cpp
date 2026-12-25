@@ -1,6 +1,7 @@
 #include "mirror.h"
 
 #include "camera.h"
+#include "rawframe/base/rf_lap.h"
 #include "scene_state.h"
 
 #include <algorithm>
@@ -422,6 +423,7 @@ void Scene::State::reflect(const SceneCamera& camera) {
                                                    : kSmallest,
                           .withoutLayer = chosen->mirror.withoutLayer};
     kLend();
+    const base::RfLap kLap{"the mirror's view"};
     static_cast<void>(shown.queue(shownFrom));
     shown.castIntoCascades(shownFrom);
     if (!shadowedAlone) {

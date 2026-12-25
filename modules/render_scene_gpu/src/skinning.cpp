@@ -1,6 +1,7 @@
 #include "skinning.h"
 
 #include "blocks.h"
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <maul-rhi/encoder.h>
@@ -203,7 +204,11 @@ result::Status DeviceSkinning::record(const Pipelines& pipelines, const DeviceMe
             bufferAt(5, tableResource_, table_.size() * 4),
             kStreamAt(6, Stream::Shading, kShadingBytes)};
         if (mrhiResult outcome = mrhi_success;
-            (outcome = mrhiPass_SetBindings(native_, pass_, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Tables,
+                                    [&] {
+                                        return mrhiPass_SetBindings(
+                                            native_, pass_, 0, kBindings.data(), kBindings.size());
+                                    })) != mrhi_success ||
             (outcome = mrhiPass_Dispatch(
                  native_, pass_, static_cast<std::uint32_t>((kVertices + kGroup - 1) / kGroup), kMeshed.jobs, 1)) !=
                 mrhi_success) {

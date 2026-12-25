@@ -1,5 +1,6 @@
 #include "post.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -170,9 +171,15 @@ result::Status PostProcessPass::record(const Pipelines& pipelines, material::Ins
             linear(insertion) ? pipelines.postLinear.pipeline : pipelines.postDisplay.pipeline;
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, kStep.pass)) != mrhi_success ||
-            (outcome = mrhiPass_SetGraphicsPipeline(native_, kStep.pass, kPipeline)) != mrhi_success ||
-            (outcome = mrhiPass_SetBindings(native_, kStep.pass, 0, kBinding.data(), kBinding.size())) !=
-                mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Pipelines,
+                                    [&] {
+                                        return mrhiPass_SetGraphicsPipeline(native_, kStep.pass, kPipeline);
+                                    })) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Tables,
+                                    [&] {
+                                        return mrhiPass_SetBindings(
+                                            native_, kStep.pass, 0, kBinding.data(), kBinding.size());
+                                    })) != mrhi_success ||
             (outcome = mrhiPass_Draw(native_, kStep.pass, 3, 1, 0, 0)) != mrhi_success ||
             (outcome = mrhiPass_End(native_, kStep.pass)) != mrhi_success) {
             return failed("a post process could not be drawn", outcome);
@@ -187,8 +194,16 @@ result::Status PostProcessPass::record(const Pipelines& pipelines, material::Ins
                                                  samplerAt(3, pipelines.materialSamplers[0])};
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, copy_.pass)) != mrhi_success ||
-        (outcome = mrhiPass_SetGraphicsPipeline(native_, copy_.pass, pipelines.postDisplay.pipeline)) != mrhi_success ||
-        (outcome = mrhiPass_SetBindings(native_, copy_.pass, 0, kBinding.data(), kBinding.size())) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Pipelines,
+                                [&] {
+                                    return mrhiPass_SetGraphicsPipeline(
+                                        native_, copy_.pass, pipelines.postDisplay.pipeline);
+                                })) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Tables,
+                                [&] {
+                                    return mrhiPass_SetBindings(
+                                        native_, copy_.pass, 0, kBinding.data(), kBinding.size());
+                                })) != mrhi_success ||
         (outcome = mrhiPass_Draw(native_, copy_.pass, 3, 1, 0, 0)) != mrhi_success ||
         (outcome = mrhiPass_End(native_, copy_.pass)) != mrhi_success) {
         return failed("the composed picture could not be copied back", outcome);

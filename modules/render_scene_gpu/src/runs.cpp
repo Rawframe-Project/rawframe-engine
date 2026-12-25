@@ -1,5 +1,6 @@
 #include "runs.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -124,26 +125,34 @@ result::Status drawRun(mrhiDevice* native,
                        const BoundMesh& bound,
                        mrhiResourceId shared,
                        std::optional<BufferFrom>& placed) {
+    base::rfCount(base::RfCount::Instances, run.count);
+    base::rfCount(base::RfCount::Triangles, std::uint64_t{run.indexCount} / 3 * run.count);
     const BufferFrom kFrom = run.instances.value_or(BufferFrom{.buffer = shared});
     if (!placed.has_value() || placed->offset != kFrom.offset || placed->buffer.index1 != kFrom.buffer.index1 ||
         placed->buffer.generation != kFrom.buffer.generation) {
-        if (const mrhiResult kOutcome =
-                mrhiPass_SetVertexBuffer(native, pass, 1, kFrom.buffer, kFrom.offset, MRHI_WHOLE_SIZE);
+        if (const mrhiResult kOutcome = base::rfCall(
+                base::RfCount::Buffers,
+                [&] {
+                    return mrhiPass_SetVertexBuffer(native, pass, 1, kFrom.buffer, kFrom.offset, MRHI_WHOLE_SIZE);
+                });
             kOutcome != mrhi_success) {
             return failed("a model's placements could not be bound", kOutcome);
         }
         placed = kFrom;
     }
-    if (const mrhiResult kOutcome =
-            run.arguments.has_value()
-                ? mrhiPass_DrawIndexedIndirect(native, pass, run.arguments->buffer, run.arguments->offset)
-                : mrhiPass_DrawIndexed(native,
-                                       pass,
-                                       run.indexCount,
-                                       run.count,
-                                       run.mesh->firstIndex() + run.firstIndex,
-                                       static_cast<std::int32_t>(bound.firstVertex),
-                                       run.first);
+    if (const mrhiResult kOutcome = base::rfCall(
+            base::RfCount::Draws,
+            [&] {
+                return run.arguments.has_value()
+                           ? mrhiPass_DrawIndexedIndirect(native, pass, run.arguments->buffer, run.arguments->offset)
+                           : mrhiPass_DrawIndexed(native,
+                                                  pass,
+                                                  run.indexCount,
+                                                  run.count,
+                                                  run.mesh->firstIndex() + run.firstIndex,
+                                                  static_cast<std::int32_t>(bound.firstVertex),
+                                                  run.first);
+            });
         kOutcome != mrhi_success) {
         return failed("a model could not be drawn", kOutcome);
     }

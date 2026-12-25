@@ -1,5 +1,6 @@
 #include "bloom.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -157,8 +158,14 @@ result::Status BloomPass::record(const Pipelines& pipelines, mrhiResourceId scen
         const std::uint32_t kBound = &pipeline == &pipelines.bloomFirst ? 3 : 2;
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, pass)) != mrhi_success ||
-            (outcome = mrhiPass_SetGraphicsPipeline(native_, pass, pipeline.pipeline)) != mrhi_success ||
-            (outcome = mrhiPass_SetBindings(native_, pass, 0, kBindings.data(), kBound)) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Pipelines,
+                                    [&] {
+                                        return mrhiPass_SetGraphicsPipeline(native_, pass, pipeline.pipeline);
+                                    })) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Tables,
+                                    [&] {
+                                        return mrhiPass_SetBindings(native_, pass, 0, kBindings.data(), kBound);
+                                    })) != mrhi_success ||
             (outcome = mrhiPass_Draw(native_, pass, 3, 1, 0, 0)) != mrhi_success ||
             (outcome = mrhiPass_End(native_, pass)) != mrhi_success) {
             return failed("the bloom could not be drawn", outcome);

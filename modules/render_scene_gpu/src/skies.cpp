@@ -1,5 +1,6 @@
 #include "skies.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <array>
@@ -107,8 +108,16 @@ result::Status SkyMix::record(const Pipelines& pipelines) {
         const std::uint32_t kInstance = (asked_.share * 256) + (at / 6 * 8) + (at % 6);
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, kPass)) != mrhi_success ||
-            (outcome = mrhiPass_SetGraphicsPipeline(native_, kPass, pipelines.skyBlend.pipeline)) != mrhi_success ||
-            (outcome = mrhiPass_SetBindings(native_, kPass, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Pipelines,
+                                    [&] {
+                                        return mrhiPass_SetGraphicsPipeline(
+                                            native_, kPass, pipelines.skyBlend.pipeline);
+                                    })) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Tables,
+                                    [&] {
+                                        return mrhiPass_SetBindings(
+                                            native_, kPass, 0, kBindings.data(), kBindings.size());
+                                    })) != mrhi_success ||
             (outcome = mrhiPass_Draw(native_, kPass, 3, 1, 0, kInstance)) != mrhi_success ||
             (outcome = mrhiPass_End(native_, kPass)) != mrhi_success) {
             return failed("the sky between two pictures could not be drawn", outcome);

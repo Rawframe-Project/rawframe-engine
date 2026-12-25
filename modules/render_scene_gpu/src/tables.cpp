@@ -1,5 +1,7 @@
 #include "tables.h"
 
+#include "rawframe/base/rf_lap.h"
+
 #include <array>
 #include <cstddef>
 
@@ -102,7 +104,9 @@ mrhiResult bindOwnTable(mrhiDevice* native,
             table.at(count++) = filter;
         }
     }
-    return count == 0 ? mrhi_success : mrhiPass_SetBindings(native, pass, 1, table.data(), count);
+    return count == 0 ? mrhi_success : base::rfCall(base::RfCount::Tables, [&] {
+        return mrhiPass_SetBindings(native, pass, 1, table.data(), count);
+    });
 }
 
 } // namespace rawframe::render_scene_gpu

@@ -25,6 +25,7 @@
 #include "places.h"
 #include "post.h"
 #include "probes.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/cover_gpu/covers.h"
 #include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render/textures.h"
@@ -269,8 +270,6 @@ struct SceneRenderer::State {
                 });
             }
         }
-        // A radius over its distance, in pixels: a small screen's camera may
-        // stand close to what it shows.
         const float kPixels = std::abs(frame->projection[5]) * static_cast<float>(height) / 2;
         const auto kSized = [kPixels](const std::vector<std::uint64_t>& ids, const std::map<std::uint64_t, float>& of) {
             std::vector<render::Wanted> wanted;
@@ -282,7 +281,6 @@ struct SceneRenderer::State {
             return wanted;
         };
         held->plan(kSized(wantedMeshes, sizes), meshes);
-        // The sky and the grading table color the whole picture.
         std::vector<render::Wanted> sampledAll = kSized(sampledIds, textureSizes);
         for (const std::uint64_t kId : {frame->grading.table,
                                         frame->lights.environment,
@@ -304,7 +302,6 @@ struct SceneRenderer::State {
             lists.push_back(&scene.mirror->frame->shadows.casters);
         }
         for (const std::vector<render_scene::SceneDraw>* kList : lists) {
-            // Those of one mesh follow each other.
             for (const render_scene::SceneDraw& kDraw : *kList) {
                 if (wantedMeshes.empty() || wantedMeshes.back() != kDraw.mesh) {
                     wantedMeshes.push_back(kDraw.mesh);
@@ -356,8 +353,6 @@ struct SceneRenderer::State {
             return;
         }
         static_cast<void>(textures->choose(id, kGiven));
-        // What the device draws it from, which another image may still be on
-        // its way to replace: the light goes with the picture seen.
         const std::shared_ptr<const texture::Texture> kPicture = textures->image(id);
         if (kPicture == nullptr || !texture::isEnvironment(*kPicture)) {
             return;
@@ -409,21 +404,16 @@ struct SceneRenderer::State {
         const std::uint64_t kDeferred = textures->statistics().uploadsDeferred;
         textures->settle(share);
         textures->begin(share);
-        // A few bytes each, which every frame samples.
         static_cast<void>(textures->chooseAlways(0, together->white));
         static_cast<void>(textures->chooseAlways(kNoEnvironment, together->dark));
         static_cast<void>(textures->chooseAlways(kNoTable, together->plain));
-        // The grading table, if the grade has one.
         if (const std::uint64_t kTable = scene.grading.table; kTable != 0 && sampled) {
             static_cast<void>(textures->choose(kTable, textureGiven(kTable)));
         }
-        // The sky's picture, if it is one, and the one it changes to.
         skyPictureOf(scene.lights.environment, scene.lights.nextEnvironment);
         if (scene.lights.nextShare > 0) {
             skyPictureOf(scene.lights.nextEnvironment, scene.lights.environment);
         }
-        // The light of each reflection probe's picture, if it is one, and the
-        // pictures the atlas is to draw and does not hold already.
         const auto kLearn = [this](const std::vector<render_scene::SceneProbe>& probes) {
             for (const render_scene::SceneProbe& kProbe : probes) {
                 if (kProbe.environment == 0 || probeAtlas->knows(kProbe.environment)) {
@@ -442,12 +432,9 @@ struct SceneRenderer::State {
         for (const std::uint64_t kId : probeAtlas->lacks(scene)) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
-        // The terrains' heights and holes, until the land's shadow has its own.
         for (const std::uint64_t kId : land->needs(scene)) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
-        // What the frame's emitters, ribbons, post processes, decals, and
-        // draws sample.
         for (const std::uint64_t kId : sampledIds) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
@@ -858,28 +845,29 @@ struct SceneRenderer::State {
             return failed("the upload pass could not be added", kAdded);
         }
         // New decals' textures into the atlas, after their upload.
-        RAWFRAME_TRY(decalAtlas->addPasses());
+        RF_LAP_TRY("declare decalAtlas.addPasses", decalAtlas->addPasses());
         // New probes' pictures into the atlas, and the sky's two into one.
-        RAWFRAME_TRY(probeAtlas->addPasses());
-        RAWFRAME_TRY(skyMix->addPasses());
-        RAWFRAME_TRY(land->addPasses());
+        RF_LAP_TRY("declare probeAtlas.addPasses", probeAtlas->addPasses());
+        RF_LAP_TRY("declare skyMix.addPasses", skyMix->addPasses());
+        RF_LAP_TRY("declare land.addPasses", land->addPasses());
         // The rooms' places, lit by both.
-        RAWFRAME_TRY(places->addPass(now.environment,
-                                     probeAtlas->atlas().index1 != 0 ? probeAtlas->atlas()
-                                                                     : resourceOf(textures->resource(kNoEnvironment)),
-                                     probeAtlas->blocks()));
-        RAWFRAME_TRY(stood->addPasses(open, meshReads));
+        RF_LAP_TRY("declare places.addPass",
+                   places->addPass(now.environment,
+                                   probeAtlas->atlas().index1 != 0 ? probeAtlas->atlas()
+                                                                   : resourceOf(textures->resource(kNoEnvironment)),
+                                   probeAtlas->blocks()));
+        RF_LAP_TRY("declare stood.addPasses", stood->addPasses(open, meshReads));
         // Every pass drawing models reads the meshes and the materials'
         // textures: the shadow passes to cut masked casters.
         for (const std::uint64_t kTexture : textures->chosen()) {
             meshReads.push_back(wholeOf(resourceOf(kTexture), mrhi_accessSampled));
         }
         std::vector<mrhiAccess> ownReads = meshReads;
-        RAWFRAME_TRY(skinning->addPass(*held, ownReads));
-        RAWFRAME_TRY(clumps->addPasses(open, *textures, ownReads));
+        RF_LAP_TRY("declare skinning.addPass", skinning->addPass(*held, ownReads));
+        RF_LAP_TRY("declare clumps.addPasses", clumps->addPasses(open, *textures, ownReads));
         now.drawnBy(ownReads);
         // The shadow map first: its casters from each cascade's view.
-        RAWFRAME_TRY(shadows->addPasses(ownReads));
+        RF_LAP_TRY("declare shadows.addPasses", shadows->addPasses(ownReads));
         // What the models' passes read besides, the view's and its mirror's:
         // the shadow map too, which the scene's table holds for both.
         std::vector<mrhiAccess> shared;
@@ -903,14 +891,20 @@ struct SceneRenderer::State {
         now.litBy(reads);
         reads.insert(reads.end(), shared.begin(), shared.end());
         meshReads.insert(meshReads.end(), shared.begin(), shared.end());
-        RAWFRAME_TRY(mirroring->addPasses(*held, meshReads));
-        RAWFRAME_TRY(models->addPrepass(reads));
-        RAWFRAME_TRY(occlusion->addPasses(models->solidDepth(), models->surfaces()));
-        RAWFRAME_TRY(contact->addPasses(
-            models->solidDepth(), models->surfaces(), models->surfaced(), *land, resourceOf(textures->resource(0))));
-        RAWFRAME_TRY(models->addWaterPrepass(reads));
-        RAWFRAME_TRY(reflecting->addPasses(
-            models->depth(), models->solidDepth(), models->surfaces(), models->bent(), metering->exposure()));
+        RF_LAP_TRY("declare mirroring.addPasses", mirroring->addPasses(*held, meshReads));
+        RF_LAP_TRY("declare models.addPrepass", models->addPrepass(reads));
+        RF_LAP_TRY("declare occlusion.addPasses", occlusion->addPasses(models->solidDepth(), models->surfaces()));
+        RF_LAP_TRY("declare contact.addPasses",
+                   contact->addPasses(models->solidDepth(),
+                                      models->surfaces(),
+                                      models->surfaced(),
+                                      *land,
+                                      resourceOf(textures->resource(0))));
+        RF_LAP_TRY("declare models.addWaterPrepass", models->addWaterPrepass(reads));
+        RF_LAP_TRY(
+            "declare reflecting.addPasses",
+            reflecting->addPasses(
+                models->depth(), models->solidDepth(), models->surfaces(), models->bent(), metering->exposure()));
         // The models, then the sky where none lies, drawn with the exposure
         // the device holds, reading what the occlusion found and
         // what the reflections met.
@@ -927,7 +921,7 @@ struct SceneRenderer::State {
         if (const MirrorSeen* const kPane = mirroring->pane(); kPane != nullptr) {
             litReads.push_back(wholeOf(kPane->picture, mrhi_accessSampled));
         }
-        RAWFRAME_TRY(models->addLitPass(litReads));
+        RF_LAP_TRY("declare models.addLitPass", models->addLitPass(litReads));
         // The trails and beams, then the particles, over the models' light,
         // before anything reads it, through the device half the
         // canvas's share.
@@ -947,8 +941,8 @@ struct SceneRenderer::State {
                                          .timed = &open}));
         unfinished = unfinished || particles->waits();
         RAWFRAME_TRY(capturing->declare(models->scene(), open.width, open.height, now.block.exposure[0]));
-        RAWFRAME_TRY(metering->addPasses(models->scene()));
-        RAWFRAME_TRY(temporal->addPass(models->scene(), models->motion(), models->depth()));
+        RF_LAP_TRY("declare metering.addPasses", metering->addPasses(models->scene()));
+        RF_LAP_TRY("declare temporal.addPass", temporal->addPass(models->scene(), models->motion(), models->depth()));
         // The post chain in the order: the temporal slot, the post
         // processes after it, the motion blur, the depth of field, the
         // bloom, the local exposure, then the picture.
@@ -959,13 +953,13 @@ struct SceneRenderer::State {
                                            open.height,
                                            {},
                                            false));
-        RAWFRAME_TRY(motionBlur->addPasses(kSteady, models->motion(), models->depth()));
-        RAWFRAME_TRY(focus->addPasses(motionBlur->shown(kSteady), models->depth()));
+        RF_LAP_TRY("declare motionBlur.addPasses", motionBlur->addPasses(kSteady, models->motion(), models->depth()));
+        RF_LAP_TRY("declare focus.addPasses", focus->addPasses(motionBlur->shown(kSteady), models->depth()));
         now.shown = focus->shown(motionBlur->shown(kSteady));
-        RAWFRAME_TRY(bloom->addPasses(now.shown));
-        RAWFRAME_TRY(local->addPasses(now.shown));
+        RF_LAP_TRY("declare bloom.addPasses", bloom->addPasses(now.shown));
+        RF_LAP_TRY("declare local.addPasses", local->addPasses(now.shown));
         RAWFRAME_TRY(addPicture(open, now.shown));
-        RAWFRAME_TRY(overlay->addPasses(models->depth(), resourceOf(open.picture)));
+        RF_LAP_TRY("declare overlay.addPasses", overlay->addPasses(models->depth(), resourceOf(open.picture)));
         declared = std::move(now);
         if (together->ahead != nullptr) {
             together->ahead->loads(*frame, meshes, sampled);
@@ -1005,7 +999,7 @@ struct SceneRenderer::State {
             return made;
         };
         RAWFRAME_TRY_ASSIGN(const mrhiResourceId kToned, kInto(kAfter == 0 && !kSmoothed && kOutput == 0));
-        RAWFRAME_TRY(picture->addTonemap(kLight, kSpread, local->lifts(), kToned, kClears));
+        RF_LAP_TRY("declare picture.addTonemap", picture->addTonemap(kLight, kSpread, local->lifts(), kToned, kClears));
         RAWFRAME_TRY_ASSIGN(mrhiResourceId done,
                             post->addStage(material::Insertion::AfterTonemap,
                                            kToned,
@@ -1035,7 +1029,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(
             const mrhiResourceId kLast,
             post->addStage(material::Insertion::FinalOutput, kPicture, open.width, open.height, {}, false));
-        RAWFRAME_TRY(post->addCopy(kLast, kPicture));
+        RF_LAP_TRY("declare post.addCopy", post->addCopy(kLast, kPicture));
         composing = true;
         return {};
     }
@@ -1055,40 +1049,40 @@ struct SceneRenderer::State {
         if (const mrhiResult kOutcome = mrhiPass_Begin(native, now.upload); kOutcome != mrhi_success) {
             return failed("the upload pass could not begin", kOutcome);
         }
-        RAWFRAME_TRY(now.write(native, now.upload));
-        RAWFRAME_TRY(picture->write(now.upload));
-        RAWFRAME_TRY(overlay->write(now.upload));
-        RAWFRAME_TRY(metering->write(now.upload));
-        RAWFRAME_TRY(temporal->write(now.upload));
-        RAWFRAME_TRY(occlusion->write(now.upload));
-        RAWFRAME_TRY(mirroring->write(now.upload));
-        RAWFRAME_TRY(reflecting->write(now.upload));
-        RAWFRAME_TRY(land->write(now.upload));
-        RAWFRAME_TRY(contact->write(now.upload));
-        RAWFRAME_TRY(decalAtlas->write(now.upload));
-        RAWFRAME_TRY(probeAtlas->write(now.upload));
-        RAWFRAME_TRY(places->write(now.upload));
-        RAWFRAME_TRY(motionBlur->write(now.upload));
-        RAWFRAME_TRY(bloom->write(now.upload));
-        RAWFRAME_TRY(local->write(now.upload));
-        RAWFRAME_TRY(focus->write(now.upload));
-        RAWFRAME_TRY(post->write(now.upload));
-        RAWFRAME_TRY(shadows->write(now.upload));
-        RAWFRAME_TRY(held->write(now.upload));
-        RAWFRAME_TRY(skinning->write(now.upload));
-        RAWFRAME_TRY(textures->write(render::requestKey(now.upload.index1, now.upload.generation)));
+        RF_LAP_TRY("write now", now.write(native, now.upload));
+        RF_LAP_TRY("write picture", picture->write(now.upload));
+        RF_LAP_TRY("write overlay", overlay->write(now.upload));
+        RF_LAP_TRY("write metering", metering->write(now.upload));
+        RF_LAP_TRY("write temporal", temporal->write(now.upload));
+        RF_LAP_TRY("write occlusion", occlusion->write(now.upload));
+        RF_LAP_TRY("write mirroring", mirroring->write(now.upload));
+        RF_LAP_TRY("write reflecting", reflecting->write(now.upload));
+        RF_LAP_TRY("write land", land->write(now.upload));
+        RF_LAP_TRY("write contact", contact->write(now.upload));
+        RF_LAP_TRY("write decalAtlas", decalAtlas->write(now.upload));
+        RF_LAP_TRY("write probeAtlas", probeAtlas->write(now.upload));
+        RF_LAP_TRY("write places", places->write(now.upload));
+        RF_LAP_TRY("write motionBlur", motionBlur->write(now.upload));
+        RF_LAP_TRY("write bloom", bloom->write(now.upload));
+        RF_LAP_TRY("write local", local->write(now.upload));
+        RF_LAP_TRY("write focus", focus->write(now.upload));
+        RF_LAP_TRY("write post", post->write(now.upload));
+        RF_LAP_TRY("write shadows", shadows->write(now.upload));
+        RF_LAP_TRY("write held", held->write(now.upload));
+        RF_LAP_TRY("write skinning", skinning->write(now.upload));
+        RF_LAP_TRY("write textures", textures->write(render::requestKey(now.upload.index1, now.upload.generation)));
         if (const mrhiResult kOutcome = mrhiPass_End(native, now.upload); kOutcome != mrhi_success) {
             return failed("the upload pass could not end", kOutcome);
         }
-        RAWFRAME_TRY(decalAtlas->record(*pipelines));
-        RAWFRAME_TRY(probeAtlas->record(*pipelines));
-        RAWFRAME_TRY(skyMix->record(*pipelines));
-        RAWFRAME_TRY(places->record(*pipelines, probeAtlas->blockBytes()));
-        RAWFRAME_TRY(land->record(*pipelines));
-        RAWFRAME_TRY(skinning->record(*pipelines, *held));
-        RAWFRAME_TRY(clumps->record());
-        RAWFRAME_TRY(stood->record());
-        RAWFRAME_TRY(shadows->record(castingOf(now), now.placed));
+        RF_LAP_TRY("record decalAtlas.record", decalAtlas->record(*pipelines));
+        RF_LAP_TRY("record probeAtlas.record", probeAtlas->record(*pipelines));
+        RF_LAP_TRY("record skyMix.record", skyMix->record(*pipelines));
+        RF_LAP_TRY("record places.record", places->record(*pipelines, probeAtlas->blockBytes()));
+        RF_LAP_TRY("record land.record", land->record(*pipelines));
+        RF_LAP_TRY("record skinning.record", skinning->record(*pipelines, *held));
+        RF_LAP_TRY("record clumps.record", clumps->record());
+        RF_LAP_TRY("record stood.record", stood->record());
+        RF_LAP_TRY("record shadows.record", shadows->record(castingOf(now), now.placed));
         // The scene's table: slots 10 to 17 are each run's textures; 18 and
         // 19 the sky's picture; 20 the reflection probes; 21
         // what the ambient occlusion found, or white; 22 what the
@@ -1163,28 +1157,28 @@ struct SceneRenderer::State {
         for (const std::uint32_t kSlot : {21U, 22U, 23U}) {
             mirrored.table[kSlot] = textureAt(kSlot, resourceOf(textures->resource(0)));
         }
-        RAWFRAME_TRY(mirroring->record(mirrored, skyBinding));
-        RAWFRAME_TRY(models->recordPrepass(kDrawing));
-        RAWFRAME_TRY(occlusion->record(*pipelines, models->solidDepth()));
-        RAWFRAME_TRY(contact->record(*pipelines));
-        RAWFRAME_TRY(models->recordWaterPrepass(kDrawing));
-        RAWFRAME_TRY(reflecting->record(*pipelines));
-        RAWFRAME_TRY(models->recordLit(kDrawing, decalAtlas->drawn() > 0, skyBinding));
-        RAWFRAME_TRY(particles->record());
-        RAWFRAME_TRY(capturing->record(models->scene()));
-        RAWFRAME_TRY(metering->record(*pipelines, models->scene(), now.width, now.height));
-        RAWFRAME_TRY(temporal->record(*pipelines, models->scene(), models->motion()));
-        RAWFRAME_TRY(post->record(*pipelines, material::Insertion::AfterTemporal));
-        RAWFRAME_TRY(motionBlur->record(*pipelines));
-        RAWFRAME_TRY(focus->record(*pipelines));
-        RAWFRAME_TRY(bloom->record(*pipelines, now.shown));
-        RAWFRAME_TRY(local->record(*pipelines));
-        RAWFRAME_TRY(picture->recordGrade(*pipelines));
-        RAWFRAME_TRY(post->record(*pipelines, material::Insertion::BeforeTonemap));
-        RAWFRAME_TRY(picture->recordTonemap(*pipelines));
-        RAWFRAME_TRY(post->record(*pipelines, material::Insertion::AfterTonemap));
-        RAWFRAME_TRY(picture->recordFxaa(*pipelines));
-        RAWFRAME_TRY(post->record(*pipelines, material::Insertion::SceneOutput));
+        RF_LAP_TRY("record mirroring.record", mirroring->record(mirrored, skyBinding));
+        RF_LAP_TRY("record models.recordPrepass", models->recordPrepass(kDrawing));
+        RF_LAP_TRY("record occlusion.record", occlusion->record(*pipelines, models->solidDepth()));
+        RF_LAP_TRY("record contact.record", contact->record(*pipelines));
+        RF_LAP_TRY("record models.recordWaterPrepass", models->recordWaterPrepass(kDrawing));
+        RF_LAP_TRY("record reflecting.record", reflecting->record(*pipelines));
+        RF_LAP_TRY("record models.recordLit", models->recordLit(kDrawing, decalAtlas->drawn() > 0, skyBinding));
+        RF_LAP_TRY("record particles.record", particles->record());
+        RF_LAP_TRY("record capturing.record", capturing->record(models->scene()));
+        RF_LAP_TRY("record metering.record", metering->record(*pipelines, models->scene(), now.width, now.height));
+        RF_LAP_TRY("record temporal.record", temporal->record(*pipelines, models->scene(), models->motion()));
+        RF_LAP_TRY("record post.record", post->record(*pipelines, material::Insertion::AfterTemporal));
+        RF_LAP_TRY("record motionBlur.record", motionBlur->record(*pipelines));
+        RF_LAP_TRY("record focus.record", focus->record(*pipelines));
+        RF_LAP_TRY("record bloom.record", bloom->record(*pipelines, now.shown));
+        RF_LAP_TRY("record local.record", local->record(*pipelines));
+        RF_LAP_TRY("record picture.recordGrade", picture->recordGrade(*pipelines));
+        RF_LAP_TRY("record post.record", post->record(*pipelines, material::Insertion::BeforeTonemap));
+        RF_LAP_TRY("record picture.recordTonemap", picture->recordTonemap(*pipelines));
+        RF_LAP_TRY("record post.record", post->record(*pipelines, material::Insertion::AfterTonemap));
+        RF_LAP_TRY("record picture.recordFxaa", picture->recordFxaa(*pipelines));
+        RF_LAP_TRY("record post.record", post->record(*pipelines, material::Insertion::SceneOutput));
         return overlay->record(*pipelines);
     }
 

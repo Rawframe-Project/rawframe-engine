@@ -2,6 +2,7 @@
 
 #include "bloom.h"
 #include "rawframe/base/half.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/texture/texture.h"
 #include "tables.h"
 
@@ -222,8 +223,14 @@ result::Status drawPicture(mrhiDevice* native,
     binding[4].viewKind = mrhi_texture3d;
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native, pass)) != mrhi_success ||
-        (outcome = mrhiPass_SetGraphicsPipeline(native, pass, pipeline)) != mrhi_success ||
-        (outcome = mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size())) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Pipelines,
+                                [&] {
+                                    return mrhiPass_SetGraphicsPipeline(native, pass, pipeline);
+                                })) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Tables,
+                                [&] {
+                                    return mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size());
+                                })) != mrhi_success ||
         (outcome = mrhiPass_Draw(native, pass, 3, 1, 0, 0)) != mrhi_success ||
         (outcome = mrhiPass_End(native, pass)) != mrhi_success) {
         return failed("the picture could not be drawn", outcome);
@@ -260,9 +267,15 @@ result::Status PicturePass::recordFxaa(const Pipelines& pipelines) {
                                                         samplerAt(1, pipelines.filteredSampler)};
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, fxaaPass_)) != mrhi_success ||
-        (outcome = mrhiPass_SetGraphicsPipeline(native_, fxaaPass_, pipelines.fxaa.pipeline)) != mrhi_success ||
-        (outcome = mrhiPass_SetBindings(native_, fxaaPass_, 0, kDisplayBinding.data(), kDisplayBinding.size())) !=
-            mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Pipelines,
+                                [&] {
+                                    return mrhiPass_SetGraphicsPipeline(native_, fxaaPass_, pipelines.fxaa.pipeline);
+                                })) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Tables,
+                                [&] {
+                                    return mrhiPass_SetBindings(
+                                        native_, fxaaPass_, 0, kDisplayBinding.data(), kDisplayBinding.size());
+                                })) != mrhi_success ||
         (outcome = mrhiPass_Draw(native_, fxaaPass_, 3, 1, 0, 0)) != mrhi_success ||
         (outcome = mrhiPass_End(native_, fxaaPass_)) != mrhi_success) {
         return failed("the picture could not be antialiased", outcome);

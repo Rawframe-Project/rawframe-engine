@@ -1,5 +1,6 @@
 #include "decals.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -198,9 +199,15 @@ result::Status DecalAtlas::record(const Layers& layers, const Asked& fill, const
         for (const mrhiPassId kPass : kFill.passes) {
             if (mrhiResult outcome = mrhi_success;
                 (outcome = mrhiPass_Begin(native_, kPass)) != mrhi_success ||
-                (outcome = mrhiPass_SetGraphicsPipeline(native_, kPass, fill.pipeline)) != mrhi_success ||
-                (outcome = mrhiPass_SetBindings(native_, kPass, 0, kBindings.data(), kBindings.size())) !=
-                    mrhi_success ||
+                (outcome = base::rfCall(base::RfCount::Pipelines,
+                                        [&] {
+                                            return mrhiPass_SetGraphicsPipeline(native_, kPass, fill.pipeline);
+                                        })) != mrhi_success ||
+                (outcome = base::rfCall(base::RfCount::Tables,
+                                        [&] {
+                                            return mrhiPass_SetBindings(
+                                                native_, kPass, 0, kBindings.data(), kBindings.size());
+                                        })) != mrhi_success ||
                 (outcome = mrhiPass_Draw(native_, kPass, 3, 1, 0, 0)) != mrhi_success ||
                 (outcome = mrhiPass_End(native_, kPass)) != mrhi_success) {
                 return failed("a decal's texture could not be drawn into the atlas", outcome);

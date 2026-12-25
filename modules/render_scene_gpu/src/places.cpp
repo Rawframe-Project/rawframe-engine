@@ -1,6 +1,7 @@
 #include "places.h"
 
 #include "rawframe/base/half.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/light_volume/sharing.h"
 #include "tables.h"
 
@@ -564,7 +565,11 @@ result::Status DevicePlaces::record(const Pipelines& pipelines, std::uint64_t bl
             bufferAt(5, blocks_, blockBytes),
             bufferAt(6, aroundResource_, around_.size() * sizeof(around_[0]))};
         if (mrhiResult outcome = mrhi_success;
-            (outcome = mrhiPass_SetBindings(native_, pass_, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Tables,
+                                    [&] {
+                                        return mrhiPass_SetBindings(
+                                            native_, pass_, 0, kBindings.data(), kBindings.size());
+                                    })) != mrhi_success ||
             (outcome = mrhiPass_Dispatch(native_, pass_, (rooms_[at].places + kGroup - 1) / kGroup, 1, 1)) !=
                 mrhi_success) {
             return failed("a light volume could not be lit", outcome);

@@ -1,9 +1,11 @@
 #include "rawframe/composition/composition.h"
 
 #include "rawframe/base/assert.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/base/rf_start.h"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace rawframe::composition {
@@ -366,13 +368,22 @@ void Composition::runHostPhase(HostPhase phase, const HostFrame& frame) noexcept
     execution::MonotonicInstant begun = services_.clock->now();
     for (Slot& slot : std::span{slots_}.first(started_)) {
         if ((slot.planned->hostPhases & kBit) != 0) {
-            slot.object->runHostPhase(phase, frame);
+            {
+                std::optional<base::RfLap> lap;
+                if (phase == HostPhase::Present && slot.planned != nullptr) {
+                    lap.emplace(slot.planned->identity.c_str());
+                }
+                slot.object->runHostPhase(phase, frame);
+            }
             const execution::MonotonicInstant kEnded = services_.clock->now();
             (reportsBeside(slot) && phase == HostPhase::Present ? slot.besideTook
                                                                 : slot.took[static_cast<std::size_t>(phase)]) =
                 kEnded - begun;
             begun = kEnded;
         }
+    }
+    if (phase == HostPhase::Present) {
+        base::rfPicture();
     }
 }
 

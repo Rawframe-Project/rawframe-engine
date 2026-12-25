@@ -1,5 +1,6 @@
 #include "casting.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -48,8 +49,13 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
             mrhiGraphicsPipelineId set = pipelines.casting.pipeline;
             with.held->bindPaint(*kSquare.casters->solid.front().mesh, paint);
             if (mrhiResult outcome = mrhi_success;
-                (outcome = mrhiPass_SetGraphicsPipeline(native, pass, set)) != mrhi_success ||
-                (outcome = mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size())) != mrhi_success) {
+                (outcome = base::rfCall(base::RfCount::Pipelines,
+                                        [&] {
+                                            return mrhiPass_SetGraphicsPipeline(native, pass, set);
+                                        })) != mrhi_success ||
+                (outcome = base::rfCall(base::RfCount::Tables, [&] {
+                     return mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size());
+                 })) != mrhi_success) {
                 return failed("the casters could not be set up", outcome);
             }
             // A caster whose material moves its vertices is moved by its
@@ -71,9 +77,13 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                 const bool kPainted = kOwned && with.held->bindPaint(*run.mesh, paint);
                 if (kPainted || wanted.index1 != set.index1 || wanted.generation != set.generation) {
                     if (mrhiResult outcome = mrhi_success;
-                        (outcome = mrhiPass_SetGraphicsPipeline(native, pass, wanted)) != mrhi_success ||
-                        (outcome = mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size())) !=
-                            mrhi_success) {
+                        (outcome = base::rfCall(base::RfCount::Pipelines,
+                                                [&] {
+                                                    return mrhiPass_SetGraphicsPipeline(native, pass, wanted);
+                                                })) != mrhi_success ||
+                        (outcome = base::rfCall(base::RfCount::Tables, [&] {
+                             return mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size());
+                         })) != mrhi_success) {
                         return failed("a material's program could not be set", outcome);
                     }
                     set = wanted;
@@ -94,7 +104,11 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
             continue;
         }
         mrhiGraphicsPipelineId set = pipelines.cutCasting.pipeline;
-        if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native, pass, set); kOutcome != mrhi_success) {
+        if (const mrhiResult kOutcome = base::rfCall(base::RfCount::Pipelines,
+                                                     [&] {
+                                                         return mrhiPass_SetGraphicsPipeline(native, pass, set);
+                                                     });
+            kOutcome != mrhi_success) {
             return failed("the masked casters could not be set up", kOutcome);
         }
         // A caster whose material has its own program is cut by it, once
@@ -109,7 +123,11 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                 wanted = kOwn->pipeline;
             }
             if (wanted.index1 != set.index1 || wanted.generation != set.generation) {
-                if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native, pass, wanted);
+                if (const mrhiResult kOutcome =
+                        base::rfCall(base::RfCount::Pipelines,
+                                     [&] {
+                                         return mrhiPass_SetGraphicsPipeline(native, pass, wanted);
+                                     });
                     kOutcome != mrhi_success) {
                     return failed("a material's program could not be set", kOutcome);
                 }
@@ -124,7 +142,11 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                 bindTexture(*with.textures, pipelines, binding[4], binding[5], run.texture.packed);
                 bindTexture(*with.textures, pipelines, binding[6], binding[7], run.texture.emission);
                 bindTexture(*with.textures, pipelines, binding[8], binding[9], run.texture.normal);
-                if (const mrhiResult kOutcome = mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size());
+                if (const mrhiResult kOutcome =
+                        base::rfCall(base::RfCount::Tables,
+                                     [&] {
+                                         return mrhiPass_SetBindings(native, pass, 0, binding.data(), binding.size());
+                                     });
                     kOutcome != mrhi_success) {
                     return failed("a masked caster's texture could not be bound", kOutcome);
                 }

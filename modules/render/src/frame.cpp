@@ -1,6 +1,7 @@
 #include "rawframe/render/frame.h"
 
 #include "rawframe/base/mark_measuring.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/render/display.h"
 #include "rawframe/render/errors.h"
 #include "rawframe/render/timing.h"
@@ -239,7 +240,12 @@ struct Framer::State {
         // so the queue has room for this frame's and names nothing older.
         static_cast<void>(takeLimit());
         const mrhiFrameDef kFrameDef = mrhiDefaultFrameDef();
-        if (const mrhiResult kBegun = mrhiDevice_BeginFrame(native, &kFrameDef); kBegun != mrhi_success) {
+        if (const mrhiResult kBegun =
+                [&] {
+                    const base::RfLap kLap{"begin the frame"};
+                    return mrhiDevice_BeginFrame(native, &kFrameDef);
+                }();
+            kBegun != mrhi_success) {
             return std::unexpected<result::Error>{named(failed("a frame could not begin", kBegun).error())};
         }
         mrhiTextureDef pictureDef = mrhiDefaultTextureDef();
@@ -255,6 +261,7 @@ struct Framer::State {
         // What every recorder writes is known before any takes a share.
         uploads.begin(device->frameTransferBytes());
         for (FrameRecorder* recorder : recorders) {
+            const base::RfLap kLap{"plan"};
             recorder->plan(uploads, target.height);
         }
         Frame open{.device = device,
@@ -336,6 +343,7 @@ struct Framer::State {
                                                .height = kAside.height});
         }
         for (std::size_t at = 0; at < recorders.size(); ++at) {
+            const base::RfLap kLap{"declare"};
             if (auto declared = recorders[at]->declare(open); !declared.has_value()) {
                 return drop(recorders.first(at + 1), std::move(declared).error());
             }
@@ -520,7 +528,7 @@ struct Framer::State {
         }
         if (const mrhiResult kCompiled =
                 [&] {
-                    const base::Mark kMark{"    compile frame"};
+                    const base::RfLap kMark{"compile frame"};
                     return mrhiDevice_CompileFrame(native);
                 }();
             kCompiled != mrhi_success) {
@@ -543,7 +551,7 @@ struct Framer::State {
             }
         }
         for (FrameRecorder* recorder : recorders) {
-            const base::Mark kMark{"    recorders record"};
+            const base::RfLap kMark{"recorders record"};
             if (auto recorded = recorder->record(open); !recorded.has_value()) {
                 return drop(recorders, std::move(recorded).error());
             }
@@ -599,13 +607,14 @@ struct Framer::State {
         mrhiRequestId token{};
         if (const mrhiResult kSubmitted =
                 [&] {
-                    const base::Mark kMark{"    submit frame"};
+                    const base::RfLap kMark{"submit frame"};
                     return mrhiDevice_SubmitFrame(native, &token);
                 }();
             kSubmitted != mrhi_success) {
             // Some limits leave it open, and none could begin after it.
             return drop(recorders, failed("the frame could not be submitted", kSubmitted).error());
         }
+        base::rfLaps().handed = true;
         statistics.mostUnnamedBytes = std::max(statistics.mostUnnamedBytes, uploads.unnamed(measure()));
         device->handedOver(kHanding);
         for (FrameRecorder* recorder : recorders) {

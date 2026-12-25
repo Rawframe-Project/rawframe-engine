@@ -1,5 +1,6 @@
 #include "focus.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -144,8 +145,15 @@ result::Status DepthOfFieldPass::record(const Pipelines& pipelines) {
                                                       textureAt(5, kCircles)};
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, kPass)) != mrhi_success ||
-            (outcome = mrhiPass_SetGraphicsPipeline(native_, kPass, kPipeline)) != mrhi_success ||
-            (outcome = mrhiPass_SetBindings(native_, kPass, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Pipelines,
+                                    [&] {
+                                        return mrhiPass_SetGraphicsPipeline(native_, kPass, kPipeline);
+                                    })) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Tables,
+                                    [&] {
+                                        return mrhiPass_SetBindings(
+                                            native_, kPass, 0, kBindings.data(), kBindings.size());
+                                    })) != mrhi_success ||
             (outcome = mrhiPass_Draw(native_, kPass, 3, 1, 0, 0)) != mrhi_success ||
             (outcome = mrhiPass_End(native_, kPass)) != mrhi_success) {
             return failed("the depth of field could not be drawn", outcome);

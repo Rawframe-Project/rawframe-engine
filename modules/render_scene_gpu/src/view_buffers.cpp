@@ -1,5 +1,6 @@
 #include "view_buffers.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/render_scene_gpu/errors.h"
 #include "tables.h"
 
@@ -27,7 +28,10 @@ void ViewBuffers::take(const render_scene::SceneFrame& frame,
                        std::uint32_t width,
                        std::uint32_t height,
                        std::uint64_t& modelsLeftOut) {
-    placed = placeDraws(frame, usable, modelsLeftOut);
+    {
+        const base::RfLap kLap{"place draws"};
+        placed = placeDraws(frame, usable, modelsLeftOut);
+    }
     block = blockOf(frame, width, height);
     lights = lightsOf(frame);
     // The clusters, where the lights or the decals are clustered.

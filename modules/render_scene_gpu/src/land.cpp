@@ -1,5 +1,6 @@
 #include "land.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -340,13 +341,19 @@ result::Status LandShadow::record(const Pipelines& pipelines) {
     if (lays_) {
         mrhiResult outcome = mrhi_success;
         if ((outcome = mrhiPass_Begin(native_, laying_)) != mrhi_success ||
-            (outcome = mrhiPass_SetGraphicsPipeline(native_, laying_, pipelines.landSeed.pipeline)) != mrhi_success) {
+            (outcome = base::rfCall(base::RfCount::Pipelines, [&] {
+                 return mrhiPass_SetGraphicsPipeline(native_, laying_, pipelines.landSeed.pipeline);
+             })) != mrhi_success) {
             return failed("the land's heights could not be laid", outcome);
         }
         for (const Source& source : sources_) {
             table[2] = textureAt(2, source.heights);
             table[3] = textureAt(3, source.holes.index1 != 0 ? source.holes : source.heights);
-            if ((outcome = mrhiPass_SetBindings(native_, laying_, 0, table.data(), table.size())) != mrhi_success ||
+            if ((outcome = base::rfCall(base::RfCount::Tables,
+                                        [&] {
+                                            return mrhiPass_SetBindings(
+                                                native_, laying_, 0, table.data(), table.size());
+                                        })) != mrhi_success ||
                 (outcome = mrhiPass_Draw(native_, laying_, 3, 1, 0, source.ground)) != mrhi_success) {
                 return failed("a terrain's heights could not be laid", outcome);
             }
@@ -361,8 +368,14 @@ result::Status LandShadow::record(const Pipelines& pipelines) {
         const Asked& kPipeline = step.begins ? pipelines.landBegin : pipelines.landReach;
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, step.pass)) != mrhi_success ||
-            (outcome = mrhiPass_SetGraphicsPipeline(native_, step.pass, kPipeline.pipeline)) != mrhi_success ||
-            (outcome = mrhiPass_SetBindings(native_, step.pass, 0, table.data(), table.size())) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Pipelines,
+                                    [&] {
+                                        return mrhiPass_SetGraphicsPipeline(native_, step.pass, kPipeline.pipeline);
+                                    })) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Tables,
+                                    [&] {
+                                        return mrhiPass_SetBindings(native_, step.pass, 0, table.data(), table.size());
+                                    })) != mrhi_success ||
             (outcome = mrhiPass_Draw(native_, step.pass, 3, 1, 0, step.instance)) != mrhi_success ||
             (outcome = mrhiPass_End(native_, step.pass)) != mrhi_success) {
             return failed("the land's shadow could not be drawn", outcome);

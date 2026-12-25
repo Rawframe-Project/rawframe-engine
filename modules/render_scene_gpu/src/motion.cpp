@@ -1,5 +1,6 @@
 #include "motion.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -131,8 +132,15 @@ result::Status MotionBlurPass::record(const Pipelines& pipelines) {
                                                       bufferAt(4, blockResource_, sizeof(MotionBlock))};
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, kPass)) != mrhi_success ||
-            (outcome = mrhiPass_SetGraphicsPipeline(native_, kPass, kPipeline)) != mrhi_success ||
-            (outcome = mrhiPass_SetBindings(native_, kPass, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Pipelines,
+                                    [&] {
+                                        return mrhiPass_SetGraphicsPipeline(native_, kPass, kPipeline);
+                                    })) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Tables,
+                                    [&] {
+                                        return mrhiPass_SetBindings(
+                                            native_, kPass, 0, kBindings.data(), kBindings.size());
+                                    })) != mrhi_success ||
             (outcome = mrhiPass_Draw(native_, kPass, 3, 1, 0, 0)) != mrhi_success ||
             (outcome = mrhiPass_End(native_, kPass)) != mrhi_success) {
             return failed("the motion blur could not be drawn", outcome);

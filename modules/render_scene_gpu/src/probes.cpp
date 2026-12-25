@@ -2,6 +2,7 @@
 
 #include "environment.h"
 #include "particles.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/texture/environment.h"
 #include "tables.h"
 
@@ -346,10 +347,16 @@ result::Status ProbeAtlas::record(const Pipelines& pipelines) {
             const mrhiPassId kPass = kFill.passes[at];
             if (mrhiResult outcome = mrhi_success;
                 (outcome = mrhiPass_Begin(native_, kPass)) != mrhi_success ||
-                (outcome = mrhiPass_SetGraphicsPipeline(native_, kPass, pipelines.probeFill.pipeline)) !=
-                    mrhi_success ||
-                (outcome = mrhiPass_SetBindings(native_, kPass, 0, kBindings.data(), kBindings.size())) !=
-                    mrhi_success ||
+                (outcome = base::rfCall(base::RfCount::Pipelines,
+                                        [&] {
+                                            return mrhiPass_SetGraphicsPipeline(
+                                                native_, kPass, pipelines.probeFill.pipeline);
+                                        })) != mrhi_success ||
+                (outcome = base::rfCall(base::RfCount::Tables,
+                                        [&] {
+                                            return mrhiPass_SetBindings(
+                                                native_, kPass, 0, kBindings.data(), kBindings.size());
+                                        })) != mrhi_success ||
                 (outcome = mrhiPass_Draw(native_, kPass, 3, 1, 0, at)) != mrhi_success ||
                 (outcome = mrhiPass_End(native_, kPass)) != mrhi_success) {
                 return failed("a reflection probe's picture could not be drawn into the atlas", outcome);

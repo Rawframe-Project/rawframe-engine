@@ -1,6 +1,7 @@
 #include "overlay.h"
 
 #include "environment.h"
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -202,16 +203,29 @@ result::Status OverlayPass::record(const Pipelines& pipelines) {
     const auto kVertices = static_cast<std::uint32_t>(pieces_.size() * 6);
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, drawPass_)) != mrhi_success ||
-        (outcome = mrhiPass_SetGraphicsPipeline(native_, drawPass_, pipelines.overlay.pipeline)) != mrhi_success ||
-        (outcome = mrhiPass_SetBindings(native_, drawPass_, 0, kPieces.data(), kPieces.size())) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Pipelines,
+                                [&] {
+                                    return mrhiPass_SetGraphicsPipeline(native_, drawPass_, pipelines.overlay.pipeline);
+                                })) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Tables,
+                                [&] {
+                                    return mrhiPass_SetBindings(native_, drawPass_, 0, kPieces.data(), kPieces.size());
+                                })) != mrhi_success ||
         (kVertices > 0 && (outcome = mrhiPass_Draw(native_, drawPass_, kVertices, 1, 0, 0)) != mrhi_success) ||
         (outcome = mrhiPass_End(native_, drawPass_)) != mrhi_success) {
         return failed("the overlay's pieces could not be drawn", outcome);
     }
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, overPass_)) != mrhi_success ||
-        (outcome = mrhiPass_SetGraphicsPipeline(native_, overPass_, pipelines.overlaid.pipeline)) != mrhi_success ||
-        (outcome = mrhiPass_SetBindings(native_, overPass_, 0, kOver.data(), kOver.size())) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Pipelines,
+                                [&] {
+                                    return mrhiPass_SetGraphicsPipeline(
+                                        native_, overPass_, pipelines.overlaid.pipeline);
+                                })) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Tables,
+                                [&] {
+                                    return mrhiPass_SetBindings(native_, overPass_, 0, kOver.data(), kOver.size());
+                                })) != mrhi_success ||
         (outcome = mrhiPass_Draw(native_, overPass_, 3, 1, 0, 0)) != mrhi_success ||
         (outcome = mrhiPass_End(native_, overPass_)) != mrhi_success) {
         return failed("the overlay could not be laid over the picture", outcome);

@@ -1,6 +1,7 @@
 #include "mirror.h"
 
 #include "environment.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/render_scene_gpu/errors.h"
 #include "tables.h"
 
@@ -260,10 +261,16 @@ result::Status MirrorPass::record(const Drawing& view, std::array<mrhiBinding, 4
         const std::array<mrhiBinding, 2> kBindings = {before, samplerAt(1, view.pipelines->filteredSampler)};
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native_, halving_[at])) != mrhi_success ||
-            (outcome = mrhiPass_SetGraphicsPipeline(native_, halving_[at], view.pipelines->mirrorDown.pipeline)) !=
-                mrhi_success ||
-            (outcome = mrhiPass_SetBindings(native_, halving_[at], 0, kBindings.data(), kBindings.size())) !=
-                mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Pipelines,
+                                    [&] {
+                                        return mrhiPass_SetGraphicsPipeline(
+                                            native_, halving_[at], view.pipelines->mirrorDown.pipeline);
+                                    })) != mrhi_success ||
+            (outcome = base::rfCall(base::RfCount::Tables,
+                                    [&] {
+                                        return mrhiPass_SetBindings(
+                                            native_, halving_[at], 0, kBindings.data(), kBindings.size());
+                                    })) != mrhi_success ||
             (outcome = mrhiPass_Draw(native_, halving_[at], 3, 1, 0, 0)) != mrhi_success ||
             (outcome = mrhiPass_End(native_, halving_[at])) != mrhi_success) {
             return failed("a mirror's picture could not be halved", outcome);

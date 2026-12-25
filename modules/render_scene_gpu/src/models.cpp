@@ -1,5 +1,6 @@
 #include "models.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <maul-rhi/encoder.h>
@@ -302,8 +303,9 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
     // Multisampled, every pipeline's twin taking the frame's samples.
     const mrhiGraphicsPipelineId kEngine = (samples_ > 1 ? many : single).pipeline;
     mrhiGraphicsPipelineId set = kEngine;
-    if (mrhiResult outcome = mrhi_success;
-        (outcome = mrhiPass_SetGraphicsPipeline(native_, pass, set)) != mrhi_success) {
+    if (mrhiResult outcome = mrhi_success; (outcome = base::rfCall(base::RfCount::Pipelines, [&] {
+                                                return mrhiPass_SetGraphicsPipeline(native_, pass, set);
+                                            })) != mrhi_success) {
         return failed("the models could not be set up", outcome);
     }
     // The instances bound again where a run's are elsewhere than those of
@@ -324,7 +326,10 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
             wanted = kOwn->pipeline;
         }
         if (wanted.index1 != set.index1 || wanted.generation != set.generation) {
-            if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native_, pass, wanted);
+            if (const mrhiResult kOutcome = base::rfCall(base::RfCount::Pipelines,
+                                                         [&] {
+                                                             return mrhiPass_SetGraphicsPipeline(native_, pass, wanted);
+                                                         });
                 kOutcome != mrhi_success) {
                 return failed("a material's program could not be set", kOutcome);
             }
@@ -340,7 +345,11 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
             bindTexture(*with.textures, *with.pipelines, table[12], table[13], run.texture.packed);
             bindTexture(*with.textures, *with.pipelines, table[14], table[15], run.texture.emission);
             bindTexture(*with.textures, *with.pipelines, table[16], table[17], run.texture.normal);
-            if (const mrhiResult kOutcome = mrhiPass_SetBindings(native_, pass, 0, table.data(), table.size());
+            if (const mrhiResult kOutcome =
+                    base::rfCall(base::RfCount::Tables,
+                                 [&] {
+                                     return mrhiPass_SetBindings(native_, pass, 0, table.data(), table.size());
+                                 });
                 kOutcome != mrhi_success) {
                 return failed("a material's texture could not be bound", kOutcome);
             }
@@ -418,8 +427,14 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
     const std::array<mrhiBinding, 1> kSamples = {depthAt(0, sampledDepth_)};
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, resolve_)) != mrhi_success ||
-        (outcome = mrhiPass_SetGraphicsPipeline(native_, resolve_, kMany.resolveDepth.pipeline)) != mrhi_success ||
-        (outcome = mrhiPass_SetBindings(native_, resolve_, 0, kSamples.data(), kSamples.size())) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Pipelines,
+                                [&] {
+                                    return mrhiPass_SetGraphicsPipeline(native_, resolve_, kMany.resolveDepth.pipeline);
+                                })) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Tables,
+                                [&] {
+                                    return mrhiPass_SetBindings(native_, resolve_, 0, kSamples.data(), kSamples.size());
+                                })) != mrhi_success ||
         (outcome = mrhiPass_Draw(native_, resolve_, 3, 1, 0, 0)) != mrhi_success ||
         (outcome = mrhiPass_End(native_, resolve_)) != mrhi_success) {
         return failed("the depth could not be resolved", outcome);
@@ -498,10 +513,17 @@ result::Status ModelPasses::recordLit(const Drawing& with, bool decaled, std::sp
                            kMasked)
                 : drawRuns(with, table, lit_, pipelines.maskedLit, kMany.maskedLit, with.placed->maskedRuns, kMasked));
     if (mrhiResult outcome = mrhi_success;
-        !sky.empty() && ((outcome = mrhiPass_SetGraphicsPipeline(
-                              native_, lit_, (samples_ > 1 ? kMany.sky : pipelines.sky).pipeline)) != mrhi_success ||
-                         (outcome = mrhiPass_SetBindings(native_, lit_, 0, sky.data(), sky.size())) != mrhi_success ||
-                         (outcome = mrhiPass_Draw(native_, lit_, 3, 1, 0, 0)) != mrhi_success)) {
+        !sky.empty() &&
+        ((outcome = base::rfCall(base::RfCount::Pipelines,
+                                 [&] {
+                                     return mrhiPass_SetGraphicsPipeline(
+                                         native_, lit_, (samples_ > 1 ? kMany.sky : pipelines.sky).pipeline);
+                                 })) != mrhi_success ||
+         (outcome = base::rfCall(base::RfCount::Tables,
+                                 [&] {
+                                     return mrhiPass_SetBindings(native_, lit_, 0, sky.data(), sky.size());
+                                 })) != mrhi_success ||
+         (outcome = mrhiPass_Draw(native_, lit_, 3, 1, 0, 0)) != mrhi_success)) {
         return failed("the sky could not be drawn", outcome);
     }
     // Where one sees through a model, it is drawn in a pass of its own over a
@@ -551,10 +573,16 @@ result::Status ModelPasses::recordLit(const Drawing& with, bool decaled, std::sp
             const std::array<mrhiBinding, 2> kBindings = {before, samplerAt(1, pipelines.filteredSampler)};
             if (mrhiResult outcome = mrhi_success;
                 (outcome = mrhiPass_Begin(native_, halving_[at])) != mrhi_success ||
-                (outcome = mrhiPass_SetGraphicsPipeline(native_, halving_[at], pipelines.bloomDown.pipeline)) !=
-                    mrhi_success ||
-                (outcome = mrhiPass_SetBindings(native_, halving_[at], 0, kBindings.data(), kBindings.size())) !=
-                    mrhi_success ||
+                (outcome = base::rfCall(base::RfCount::Pipelines,
+                                        [&] {
+                                            return mrhiPass_SetGraphicsPipeline(
+                                                native_, halving_[at], pipelines.bloomDown.pipeline);
+                                        })) != mrhi_success ||
+                (outcome = base::rfCall(base::RfCount::Tables,
+                                        [&] {
+                                            return mrhiPass_SetBindings(
+                                                native_, halving_[at], 0, kBindings.data(), kBindings.size());
+                                        })) != mrhi_success ||
                 (outcome = mrhiPass_Draw(native_, halving_[at], 3, 1, 0, 0)) != mrhi_success ||
                 (outcome = mrhiPass_End(native_, halving_[at])) != mrhi_success) {
                 return failed("the opaque models' light could not be halved", outcome);

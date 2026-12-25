@@ -9,6 +9,7 @@
 #include "lines.h"
 #include "mirror.h"
 #include "probes.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/base/steps.h"
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"
@@ -164,6 +165,7 @@ void Scene::State::lights() {
 }
 
 const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes& eyes) {
+    const base::RfLap kWhole{"choose what is seen"};
     frame.eye = camera.eye;
     frame.air = airOf(fogNow, camera.eye[1]);
     // The frame queued last is the one before this, unless it was not drawn:
@@ -234,6 +236,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     covers.into(materials, settings.limits, frame);
     stands.into(materials, settings.limits, frame);
     namePlants();
+    std::optional<base::RfLap> lap;
+    lap.emplace("order the models");
     order.clear();
     for (const ModelInstance& instance : extracted) {
         order.push_back(&instance);
@@ -242,6 +246,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         return std::tuple{left->model.mesh, left->entity, left->component} <
                std::tuple{right->model.mesh, right->entity, right->component};
     });
+    lap.reset();
     // A camera that sees nothing culls everything.
     const bool kSees = seesOf(camera);
     const auto [kRight, kUp, kForward] = kSees ? axesOf(camera) : axesOf(0, 0);
@@ -300,6 +305,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     // The mesh and the material looked for last.
     auto lastMesh = meshes.end();
     auto lastMaterial = materials.end();
+    lap.emplace("choose each model");
     for (const ModelInstance* instance : order) {
         const Model& kModel = instance->model;
         // A view to come wants what casts into it, though it is not in it.
@@ -601,6 +607,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         frame.placed += instance->placed ? 1 : 0;
         frame.tracked += instance->tracked ? 1 : 0;
     }
+    lap.reset();
+    lap.emplace("sort the draws");
     // The translucent after the opaque, farthest first, so each blends
     // over what is behind it; the opaque keep their order.
     const auto kTranslucent = std::ranges::stable_partition(frame.draws, [this](const SceneDraw& draw) {
@@ -632,6 +640,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                                  return kLeftProgram != kRightProgram ? kLeftProgram < kRightProgram
                                                                       : kTextureOf(left) < kTextureOf(right);
                              });
+    lap.reset();
     temporal(camera, kSees);
     frame.metering.snap = frame.metering.enabled && (!before.metered || !continuous);
     latest.metered = frame.metering.enabled;
@@ -643,6 +652,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         mirrorsResting.clear();
         shadowedAlone = false;
     }
+    lap.emplace("cluster lamps, decals, rooms");
     // The lights and the decals in one clustered structure.
     named.clear();
     clusterLights(frame,
@@ -669,8 +679,15 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   settings.limits,
                   named);
     packClusters(frame, named, settings.limits);
-    shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits);
-    playParticles(camera, eyes);
+    lap.reset();
+    {
+        const base::RfLap kLamps{"choose the lamps' casters"};
+        shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits);
+    }
+    {
+        const base::RfLap kPlay{"play the particles"};
+        playParticles(camera, eyes);
+    }
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
     // The gizmo over the picture, at its size on the screen.
@@ -917,6 +934,7 @@ std::vector<Scene::State::LitBox> Scene::State::litBoxes(const SceneCamera& came
 }
 
 void Scene::State::castIntoCascades(const SceneCamera& camera) {
+    const base::RfLap kLap{"choose the sun's casters"};
     // The most a surface asks beside itself, in texels: nine across the square's
     // corner where shadows harden at contact, and one and a half off its face.
     constexpr float kBeside = 15;

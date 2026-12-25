@@ -1,5 +1,6 @@
 #include "temporal.h"
 
+#include "rawframe/base/rf_lap.h"
 #include "tables.h"
 
 #include <maul-rhi/encoder.h>
@@ -155,8 +156,14 @@ result::Status TemporalPass::record(const Pipelines& pipelines, mrhiResourceId s
                                                   depthAt(5, depth_)};
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, pass_)) != mrhi_success ||
-        (outcome = mrhiPass_SetGraphicsPipeline(native_, pass_, pipelines.temporal.pipeline)) != mrhi_success ||
-        (outcome = mrhiPass_SetBindings(native_, pass_, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Pipelines,
+                                [&] {
+                                    return mrhiPass_SetGraphicsPipeline(native_, pass_, pipelines.temporal.pipeline);
+                                })) != mrhi_success ||
+        (outcome = base::rfCall(base::RfCount::Tables,
+                                [&] {
+                                    return mrhiPass_SetBindings(native_, pass_, 0, kBindings.data(), kBindings.size());
+                                })) != mrhi_success ||
         (outcome = mrhiPass_Draw(native_, pass_, 3, 1, 0, 0)) != mrhi_success ||
         (outcome = mrhiPass_End(native_, pass_)) != mrhi_success) {
         return failed("the temporal pass could not be drawn", outcome);

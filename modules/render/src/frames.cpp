@@ -2,6 +2,7 @@
 
 #include "rawframe/base/mark_measuring.h"
 #include "rawframe/base/platform.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/base/rf_start.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
@@ -577,7 +578,7 @@ public:
         // What the device idles while this one is made is not counted as the
         // frame's: whether the one before still runs is seen at the last.
         const auto kMade = [&] {
-            const base::Mark kMark{"   framer make"};
+            const base::RfLap kMark{"make the frame"};
             return framer_->make(joined_.recorders(), target_, [this] {
                 watchPace();
             });
