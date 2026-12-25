@@ -30,6 +30,21 @@ struct DynamicBody {
 /// In entity order.
 using DynamicBodies = std::vector<DynamicBody>;
 
+/// One entity's drive: the motor joint pulling its body toward a
+/// kinematic anchor that sits at the target, or nothing while refused.
+struct Aligned {
+    m2BodyId anchor{};
+    m2JointId joint{};
+    m2BodyId body{};
+    Align2D made;
+    bool refused = false;
+};
+
+/// Whether two drives pull alike, wherever they aim, and whether they aim
+/// alike.
+[[nodiscard]] bool sameSpring(const Align2D& left, const Align2D& right) noexcept;
+[[nodiscard]] bool sameAim(const Align2D& left, const Align2D& right) noexcept;
+
 class Drives {
 public:
     [[nodiscard]] static result::Result<Drives> resolve(const schema::SchemaRegistry& registry);
@@ -48,17 +63,15 @@ public:
                float seconds,
                Physics2DStatistics& statistics);
 
-private:
-    /// One entity's drive: the motor joint pulling its body toward a
-    /// kinematic anchor that sits at the target, or nothing while refused.
-    struct Aligned {
-        m2BodyId anchor{};
-        m2JointId joint{};
-        m2BodyId body{};
-        Align2D made;
-        bool refused = false;
-    };
+    /// The align drives made so far, by their entities.
+    [[nodiscard]] const std::map<world::EntityHandle, Aligned>& aligned() const noexcept {
+        return aligned_;
+    }
+    void restore(std::map<world::EntityHandle, Aligned>&& aligned) noexcept {
+        aligned_ = std::move(aligned);
+    }
 
+private:
     void push(world::World& world, m2World* physics, const DynamicBodies& bodies, Physics2DStatistics& statistics);
     void drag(world::World& world,
               m2World* physics,

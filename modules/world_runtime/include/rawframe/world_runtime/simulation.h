@@ -7,10 +7,12 @@
 #include "rawframe/world/schedule.h"
 #include "rawframe/world/time.h"
 #include "rawframe/world/world.h"
+#include "rawframe/world_snapshot/part.h"
 
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -59,6 +61,12 @@ public:
     /// Before start only; `failed_precondition` afterwards.
     [[nodiscard]] virtual result::Status addComponent(const schema::ComponentDescriptor& descriptor) = 0;
     [[nodiscard]] virtual result::Status addSystems(SystemContributor& contributor) = 0;
+
+    /// Something that steps with the World and has state its components do not
+    /// say: its checkpoints hold it too. It must stay valid until the World
+    /// stops.
+    [[nodiscard]] virtual result::Status addCheckpointPart(world_snapshot::StatePart& part) = 0;
+    [[nodiscard]] virtual std::span<world_snapshot::StatePart* const> checkpointParts() const noexcept = 0;
 
     template <schema::Component T> [[nodiscard]] result::Status addComponent() {
         return addComponent(schema::describeComponent<T>());

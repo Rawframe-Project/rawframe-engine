@@ -1,9 +1,11 @@
 #include "rawframe/physics2d/physics.h"
 
 #include "attachments.h"
+#include "bodies.h"
 #include "characters.h"
 #include "drives.h"
 #include "joints.h"
+#include "kept.h"
 #include "rawframe/base/assert.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/rewind.h"
@@ -30,152 +32,6 @@ namespace {
 
 std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Physics2DError error, std::string_view why) {
     return result::fail(errorClass, kPhysics2DDomain, code(error), why);
-}
-
-/// Bit for bit, so a value written back is told from any other, NaNs and
-/// signed noughts included. Only for the components without padding:
-/// Pose2D, Velocity2D, and Impulse2D.
-template <typename T> [[nodiscard]] bool same(const T& left, const T& right) noexcept {
-    return std::memcmp(&left, &right, sizeof(T)) == 0;
-}
-
-/// Field by field: a Body2D has padding, which holds whatever it holds.
-[[nodiscard]] bool same(const Body2D& left, const Body2D& right) noexcept {
-    const auto kBits = [](float value) {
-        return std::bit_cast<std::uint32_t>(value);
-    };
-    return left.motion == right.motion && left.shape == right.shape && left.fixedRotation == right.fixedRotation &&
-           left.bullet == right.bullet && left.sensor == right.sensor && left.dominance == right.dominance &&
-           left.collisionClass == right.collisionClass && kBits(left.width) == kBits(right.width) &&
-           kBits(left.height) == kBits(right.height) && kBits(left.density) == kBits(right.density) &&
-           kBits(left.friction) == kBits(right.friction) && kBits(left.restitution) == kBits(right.restitution) &&
-           kBits(left.linearDamping) == kBits(right.linearDamping) &&
-           kBits(left.angularDamping) == kBits(right.angularDamping);
-}
-
-[[nodiscard]] bool finite(float value) noexcept {
-    return std::isfinite(value);
-}
-
-/// Whether a body can be made of these: sizes positive, the rest finite and
-/// in range. Tiles have no sizes of their own, no mass, and no inside: a
-/// tiles body is static and not a sensor.
-[[nodiscard]] bool makeable(const Body2D& body, const Pose2D& pose, const Velocity2D& velocity) noexcept {
-    const bool kTiles = body.shape == static_cast<std::uint8_t>(Shape::Tiles);
-    const bool kShape = body.shape == static_cast<std::uint8_t>(Shape::Circle) ||
-                        body.shape == static_cast<std::uint8_t>(Shape::Box) ||
-                        body.shape == static_cast<std::uint8_t>(Shape::Capsule);
-    const bool kHeight = body.shape == static_cast<std::uint8_t>(Shape::Circle) ||
-                         (body.shape == static_cast<std::uint8_t>(Shape::Box) && body.height > 0) ||
-                         (body.shape == static_cast<std::uint8_t>(Shape::Capsule) && body.height >= 0);
-    const bool kSized = kTiles ? body.motion == static_cast<std::uint8_t>(physics::Motion::Static) && !body.sensor
-                               : kShape && body.width > 0 && kHeight && finite(body.width) && finite(body.height);
-    return body.motion <= static_cast<std::uint8_t>(physics::Motion::Dynamic) && kSized && body.density >= 0 &&
-           finite(body.density) && body.friction >= 0 && finite(body.friction) && body.restitution >= 0 &&
-           body.restitution <= 1 && body.linearDamping >= 0 && finite(body.linearDamping) && body.angularDamping >= 0 &&
-           finite(body.angularDamping) && std::isfinite(pose.x) && std::isfinite(pose.y) && finite(pose.c) &&
-           finite(pose.s) && finite(velocity.x) && finite(velocity.y) && finite(velocity.angular);
-}
-
-[[nodiscard]] m2Rot rotationOf(const Pose2D& pose) noexcept {
-    return pose.c == 0 && pose.s == 0 ? m2Rot{1, 0} : m2Rot{pose.c, pose.s};
-}
-
-/// One entity's body, and what the last step wrote, to tell gameplay's
-/// writes from its own.
-struct Mapped {
-    m2BodyId body{};
-    m2ShapeId shape{};
-    /// The sensor twin of a body whose class triggers with another.
-    m2ShapeId trigger{};
-    /// A tiles body's shapes past its first, and the tilemap it was made
-    /// of.
-    std::vector<m2ShapeId> pieces;
-    std::uint64_t tilemap = 0;
-    /// How far from its origin any of its shapes reaches.
-    double reach = 0;
-    /// Its pose after each of the last steps, by tick modulo the history's
-    /// length, and the first tick of its unbroken trail.
-    std::vector<Pose2D> history;
-    std::optional<std::uint64_t> since;
-    physics::JumpsKept jumps;
-    bool refused = false;
-    /// Made as a character's, which character queries do not see.
-    bool character = false;
-    /// A capsule's half length as made: its Body2D's height, or a
-    /// character's stance.
-    float halfHeight = 0;
-    /// What a character stands on as it moves this tick, and the point it
-    /// will stand at in that body's frame and in the world.
-    m2BodyId riding{};
-    m2Vec2 ridingAt{0, 0};
-    m2Pos2 ridden{0, 0};
-    Body2D made;
-    Pose2D pose;
-    Velocity2D velocity;
-    /// How the air sped it up in the last step it was awake in, in meters a
-    /// second squared (AirDrag2D).
-    wind::Vec air{};
-};
-
-struct Row {
-    world::EntityHandle entity;
-    const Body2D* body = nullptr;
-    world::Cell<Pose2D> pose;
-    world::Cell<Velocity2D> velocity;
-    Character2D* character = nullptr;
-    const Tiles2D* tiles = nullptr;
-};
-
-/// The half length a row's capsule is made with: a character's stance
-/// while it is below its Body2D's height, else that height.
-[[nodiscard]] float halfHeightOf(const Row& row) noexcept {
-    const float kHeight = row.body->height;
-    if (row.character != nullptr && row.character->stanceHeight > 0 && row.character->stanceHeight < kHeight) {
-        return row.character->stanceHeight;
-    }
-    return kHeight;
-}
-
-/// The tilemap a row's Tiles2D names, nought for none.
-[[nodiscard]] std::uint64_t tilemapOf(const Row& row) noexcept {
-    return row.tiles != nullptr ? row.tiles->tilemap : 0;
-}
-
-[[nodiscard]] bool sameBody(m2BodyId left, m2BodyId right) noexcept {
-    return left.index1 == right.index1 && left.generation == right.generation;
-}
-
-/// How far from its origin any of a body's shape reaches, for a shape with
-/// sizes of its own.
-[[nodiscard]] double reachOf(const Body2D& body) noexcept {
-    const double kWidth = body.width;
-    const double kHeight = body.height;
-    switch (static_cast<Shape>(body.shape)) {
-    case Shape::Circle:
-        return kWidth;
-    case Shape::Box:
-        return std::sqrt((kWidth * kWidth) + (kHeight * kHeight));
-    case Shape::Capsule:
-        return kWidth + kHeight;
-    case Shape::Tiles:
-        break;
-    }
-    return 0;
-}
-
-/// How far from the map's top-left, a tiles body's origin, any of its runs
-/// reaches.
-[[nodiscard]] double reachOf(const std::vector<tilemap::SolidRun>& runs) noexcept {
-    double most = 0;
-    for (const tilemap::SolidRun& kRun : runs) {
-        for (const double kX : {kRun.left, kRun.left + kRun.width}) {
-            for (const double kY : {kRun.top, kRun.top - kRun.height}) {
-                most = std::max(most, std::sqrt((kX * kX) + (kY * kY)));
-            }
-        }
-    }
-    return most;
 }
 
 } // namespace
@@ -208,6 +64,10 @@ struct Physics2D::State {
     std::optional<schema::ComponentRuntimeId> tilesShape;
     /// Each settings tilemap's solid runs, by its identity.
     std::map<std::uint64_t, std::vector<tilemap::SolidRun>> tilemaps;
+    /// What the physics world was made with, and what a snapshot of it is
+    /// taken under (`setupOf`), worked out when first asked.
+    m2WorldDef madeAs{};
+    mutable std::optional<base::Sha256Digest> setup;
     std::optional<world::Query<world::Write<Joint2D>>> jointQuery;
     std::optional<Attachments> attachments;
     std::optional<Drives> drives;
@@ -216,7 +76,7 @@ struct Physics2D::State {
     std::vector<std::pair<world::EntityHandle, Joint2D*>> jointRows;
     /// Whose each live shape is, by its index; the generation tells a
     /// reused index from the shape an event names.
-    std::map<std::uint32_t, std::pair<std::uint32_t, world::EntityHandle>> owners;
+    ShapeOwners owners;
     /// Live sensor shapes, in entity order.
     std::vector<m2ShapeId> sensors;
     std::vector<m2ShapeId> overlaps;
@@ -273,7 +133,6 @@ struct Physics2D::State {
         definition.motionLocks.angularZ = body.fixedRotation;
         definition.enableBullet = body.bullet;
         definition.dominance = body.dominance;
-        definition.userData = (std::uint64_t{row.entity.slot} << 32U) | row.entity.generation;
         m2BodyId kBody{};
         if (m2CreateBody(physics, &definition, &kBody) != m2_success) {
             into.refused = true;
@@ -1000,6 +859,7 @@ result::Result<std::unique_ptr<Physics2D>> Physics2D::create(const Physics2DSett
     definition.shapeCapacity = static_cast<std::int32_t>(settings.shapeCapacity);
     definition.jointCapacity = static_cast<std::int32_t>(settings.jointCapacity);
     definition.enableSleep = settings.sleeping;
+    state->madeAs = definition;
     if (m2CreateWorld(&definition, &state->physics) != m2_success) {
         return refuse(result::ErrorClass::ResourceExhausted,
                       Physics2DError::Capacity,
@@ -1241,6 +1101,56 @@ Physics2DStatistics Physics2D::statistics() const noexcept {
     statistics.raysRewound = state_->raysRewound;
     statistics.rewindsClamped = state_->rewindsClamped;
     return statistics;
+}
+
+base::Bits128 Physics2D::partIdentity() const noexcept {
+    return base::parseBits128Hex("2f7ac3e81b6d4950a4e7093c5d18b62e").value;
+}
+
+std::string_view Physics2D::partName() const noexcept {
+    return "rawframe.physics2d";
+}
+
+result::Status Physics2D::capturePart(const world::World& world, world_snapshot::PartWriter& into) const {
+    const State& kState = *state_;
+    // Nothing the components do not say, before the first step.
+    if (!kState.stepped) {
+        return {};
+    }
+    if (!kState.setup.has_value()) {
+        kState.setup = setupOf(kState.settings, kState.tilemaps);
+    }
+    return keep(world,
+                KeptView{.physics = kState.physics,
+                         .mapped = kState.mapped,
+                         .joints = kState.joints,
+                         .aligned = kState.drives->aligned(),
+                         .lastTick = kState.lastTick},
+                kState.madeAs,
+                *kState.setup,
+                into);
+}
+
+result::Result<bool> Physics2D::restorePart(const world::World& world, world_snapshot::PartReader& from) {
+    State& state = *state_;
+    if (!state.setup.has_value()) {
+        state.setup = setupOf(state.settings, state.tilemaps);
+    }
+    RAWFRAME_TRY_ASSIGN(std::optional<Kept> kept,
+                        takeBack(world, state.madeAs, *state.setup, state.tilemaps, state.filters, from));
+    if (!kept.has_value()) {
+        return false;
+    }
+    m2DestroyWorld(state.physics);
+    state.physics = kept->physics;
+    state.mapped = std::move(kept->mapped);
+    state.joints = std::move(kept->joints);
+    state.drives->restore(std::move(kept->aligned));
+    state.owners = std::move(kept->owners);
+    state.lastTick = kept->lastTick;
+    state.stepped = true;
+    ++state.reachVersion;
+    return true;
 }
 
 std::uint64_t Physics2D::digest() const noexcept {

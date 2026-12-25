@@ -8,6 +8,7 @@
 #include "drives.h"
 #include "geometry.h"
 #include "joints.h"
+#include "kept.h"
 #include "meshes.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/rewind.h"
@@ -77,6 +78,10 @@ struct Physics3D::State {
     std::optional<schema::ComponentRuntimeId> jumps;
     std::optional<schema::ComponentRuntimeId> meshShape;
     std::map<std::uint64_t, PreparedMesh> meshes;
+    /// What the physics world was made with, and what a snapshot of it is
+    /// taken under (`setupOf`), worked out when first asked.
+    m3WorldDef madeAs{};
+    mutable std::optional<base::Sha256Digest> setup;
     std::optional<world::Query<world::Write<Joint3D>>> jointQuery;
     std::optional<Attachments> attachments;
     std::optional<Drives> drives;
@@ -145,7 +150,6 @@ struct Physics3D::State {
             definition.motionLocks.angularY = true;
             definition.motionLocks.angularZ = true;
         }
-        definition.userData = (std::uint64_t{row.entity.slot} << 32U) | row.entity.generation;
         m3BodyId kBody{};
         if (const m3Result kOutcome = m3CreateBody(physics, &definition, &kBody); kOutcome != m3_success) {
             return refuseBody(row.entity, into, reasonOf(kOutcome));
@@ -953,6 +957,7 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
     definition.enableSleep = settings.sleeping;
     // Every hit is told, however slow: Contact3D says how hard.
     definition.hitEventThreshold = 0;
+    state->madeAs = definition;
     if (const m3Result kMade = m3CreateWorld(&definition, &state->physics); kMade == m3_errorCapacity) {
         // Maul3D answers the same for capacities whose snapshot could pass
         // 2 GiB, well inside the 2^20 each the settings allow on their own,
@@ -1251,6 +1256,59 @@ Physics3DStatistics Physics3D::statistics() const noexcept {
     statistics.raysRewound = state_->raysRewound;
     statistics.rewindsClamped = state_->rewindsClamped;
     return statistics;
+}
+
+base::Bits128 Physics3D::partIdentity() const noexcept {
+    return base::parseBits128Hex("8d1f6b0c95e24a37b1c4d27f3e60a859").value;
+}
+
+std::string_view Physics3D::partName() const noexcept {
+    return "rawframe.physics3d";
+}
+
+result::Status Physics3D::capturePart(const world::World& world, world_snapshot::PartWriter& into) const {
+    const State& kState = *state_;
+    // Nothing the components do not say, before the first step.
+    if (!kState.stepped) {
+        return {};
+    }
+    if (!kState.setup.has_value()) {
+        kState.setup = setupOf(kState.settings, kState.meshes);
+    }
+    return keep(world,
+                KeptView{.physics = kState.physics,
+                         .mapped = kState.mapped,
+                         .joints = kState.joints,
+                         .aligned = kState.drives->aligned(),
+                         .overlapping = kState.overlapping,
+                         .lastTick = kState.lastTick},
+                kState.madeAs,
+                *kState.setup,
+                into);
+}
+
+result::Result<bool> Physics3D::restorePart(const world::World& world, world_snapshot::PartReader& from) {
+    State& state = *state_;
+    if (!state.setup.has_value()) {
+        state.setup = setupOf(state.settings, state.meshes);
+    }
+    RAWFRAME_TRY_ASSIGN(std::optional<Kept> kept,
+                        takeBack(world, state.madeAs, *state.setup, state.meshes, state.filters, from));
+    if (!kept.has_value()) {
+        return false;
+    }
+    m3DestroyWorld(state.physics);
+    state.physics = kept->physics;
+    state.mapped = std::move(kept->mapped);
+    state.joints = std::move(kept->joints);
+    state.drives->restore(std::move(kept->aligned));
+    state.overlapping = std::move(kept->overlapping);
+    state.owners = std::move(kept->owners);
+    state.lastTick = kept->lastTick;
+    state.stepped = true;
+    ++state.reachVersion;
+    ++state.staticRevision;
+    return true;
 }
 
 std::uint64_t Physics3D::digest() const noexcept {

@@ -15,6 +15,7 @@ namespace rawframe::world_snapshot::detail {
 /// A component's identity as a chunk's subject: its 128 bits, most
 /// significant first, as a UUID is written.
 [[nodiscard]] Subject subjectOf(schema::ComponentTypeId id) noexcept;
+[[nodiscard]] Subject subjectOf(base::Bits128 id) noexcept;
 
 /// The world header, and the totals the manifest repeats.
 struct Totals {
