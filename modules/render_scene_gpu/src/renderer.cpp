@@ -43,6 +43,8 @@
 #include "view_buffers.h"
 #include "writes.h"
 
+#include "rawframe/base/texel_measuring.h"
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -568,7 +570,9 @@ struct SceneRenderer::State {
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(meshes, share);
         texturesOf(*frame, share);
         // The lamps' squares stay while what stands still in them does.
-        RAWFRAME_TRY_ASSIGN(const bool kKeeping, made(!frame->lightShadows.slots.empty(), Effect::KeptShadows));
+        RAWFRAME_TRY_ASSIGN(const bool kKeepingMade, made(!frame->lightShadows.slots.empty(), Effect::KeptShadows));
+        static const char* const kKeep = std::getenv("RF_KEEP"); // MEASURING
+        const bool kKeeping = kKeepingMade && (kKeep == nullptr || std::atoi(kKeep) != 0) && (!base::texel.on || base::texelTurn() == 1);
         shadows->plan(*frame,
                       kUsable,
                       kKeeping ? looksOf(*frame, *textures, *pipelines, statistics.frames)
