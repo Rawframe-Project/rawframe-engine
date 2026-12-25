@@ -717,6 +717,15 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    // Whoever plays it plays through its controls: without them its client ends
+    // as it starts.
+    if (const std::string kText = "\n" + readText(kGame / gameFile).value_or(std::string{});
+        kText.find("\nactions ") == std::string::npos) {
+        std::fprintf(stderr,
+                     "rawframe-export: %s has no `actions` line, so nobody could play what is exported\n",
+                     (kGame / gameFile).string().c_str());
+        return 1;
+    }
     // The game's own icon on its window, checked before anything is
     // made, as what the target needs is.
     if (!icon.has_value() && target == Target::Native && fs::is_regular_file(kGame / "icon.png", error)) {
