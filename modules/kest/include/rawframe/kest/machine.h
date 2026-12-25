@@ -177,8 +177,6 @@ public:
 
     [[nodiscard]] std::uint64_t fuelLeft() const noexcept;
     [[nodiscard]] std::size_t heapUsed() const noexcept;
-    /// What the machine has said since last asked.
-    [[nodiscard]] std::string takeReport();
 
 private:
     std::unique_ptr<State> state_;

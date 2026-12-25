@@ -3,6 +3,7 @@
 #include "rawframe/world_kest/errors.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace rawframe::world_kest {
 
@@ -46,16 +47,16 @@ result::Result<std::unique_ptr<KestAdmission>> KestAdmission::create(std::shared
                             "an admission rule takes a session and a ticket, each [u8], and answers a u32");
     }
     std::unique_ptr<KestAdmission> made{new KestAdmission(std::move(machine), kEntry)};
-    if (!made->ask({}, {}).has_value()) {
+    if (const auto kAsked = made->ask({}, {}); !kAsked.has_value()) {
         return result::fail(result::ErrorClass::InvalidArgument,
                             kWorldKestDomain,
                             code(WorldKestError::EntryMismatch),
-                            made->machine_->takeReport());
+                            kAsked.error().description());
     }
     return made;
 }
 
-std::optional<std::int64_t> KestAdmission::ask(std::span<const std::byte> session, std::span<const std::byte> ticket) {
+result::Result<std::int64_t> KestAdmission::ask(std::span<const std::byte> session, std::span<const std::byte> ticket) {
     // A lend needs somewhere to point even when there is nothing to lend.
     session_.assign(1, 0);
     ticket_.assign(1, 0);
@@ -67,32 +68,36 @@ std::optional<std::int64_t> KestAdmission::ask(std::span<const std::byte> sessio
     std::ranges::transform(ticket, ticket_.begin(), [](std::byte value) {
         return std::to_integer<std::uint8_t>(value);
     });
-    auto lentSession =
-        machine_->lend(session_.data(), static_cast<std::uint32_t>(session.size()), "u8", sizeof(std::uint8_t));
-    if (!lentSession.has_value()) {
-        return std::nullopt;
-    }
+    RAWFRAME_TRY_ASSIGN(
+        const kest::Value kLentSession,
+        machine_->lend(session_.data(), static_cast<std::uint32_t>(session.size()), "u8", sizeof(std::uint8_t)));
     auto lentTicket =
         machine_->lend(ticket_.data(), static_cast<std::uint32_t>(ticket.size()), "u8", sizeof(std::uint8_t));
     if (!lentTicket.has_value()) {
-        machine_->endLend(*lentSession);
-        return std::nullopt;
+        machine_->endLend(kLentSession);
+        return std::unexpected{std::move(lentTicket).error()};
     }
     std::ranges::fill(frame_, kest::Value{});
-    frame_[0] = *lentSession;
+    frame_[0] = kLentSession;
     frame_[1] = *lentTicket;
     auto outcome = machine_->call(entry_, frame_);
     machine_->endLend(*lentTicket);
-    machine_->endLend(*lentSession);
-    if (outcome.isCancelled() || outcome.isError()) {
-        return std::nullopt;
+    machine_->endLend(kLentSession);
+    if (outcome.isError()) {
+        return std::unexpected{std::move(outcome).takeError()};
+    }
+    if (outcome.isCancelled()) {
+        return result::fail(result::ErrorClass::FailedPrecondition,
+                            kWorldKestDomain,
+                            code(WorldKestError::Cancelled),
+                            "the admission rule was stopped");
     }
     return frame_[0].integer;
 }
 
 std::optional<network::Reject> KestAdmission::admit(const network::Hello& hello) noexcept {
     const auto kAnswer = ask(hello.requestedSession, hello.ticket);
-    if (kAnswer == kAdmitted) {
+    if (kAnswer.has_value() && *kAnswer == kAdmitted) {
         return std::nullopt;
     }
     if (kAnswer.has_value()) {
@@ -101,7 +106,8 @@ std::optional<network::Reject> KestAdmission::admit(const network::Hello& hello)
         }
     }
     ++failures_;
-    report_ = kAnswer.has_value() ? "the rule answered what rawframe.admission does not name" : machine_->takeReport();
+    report_ = kAnswer.has_value() ? std::string_view{"the rule answered what rawframe.admission does not name"}
+                                  : kAnswer.error().description();
     return network::Reject{.reason = network::RejectReason::Unavailable, .message = {}};
 }
 

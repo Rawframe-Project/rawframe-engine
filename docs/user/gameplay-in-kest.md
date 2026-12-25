@@ -37,7 +37,7 @@ fn move(count: i32, sticks: [controls.Stick], movers: [Mover]) {
 system starter.move simulation move read starter.stick write starter.mover
 ```
 
-It runs once for each group of entities that hold the same components. A `read` column is the World's value; a `write` column is a copy that replaces the World's only when the system succeeds that tick, so a system that fails or runs out of fuel changes nothing. Systems order themselves with `before` and `after`; gameplay that moves physics bodies runs `before rawframe.physics2d.step` (or `physics3d`), and gameplay that reads where they went runs after.
+It runs once for each group of entities that hold the same components. A `read` column is the World's value; a `write` column is a copy that replaces the World's only when the system succeeds that tick, so a system that fails or runs out of fuel changes nothing. It is run again in the next tick, for as long as the game runs, and [the log says so](troubleshooting.md#something-in-the-game-never-happens). Systems order themselves with `before` and `after`; gameplay that moves physics bodies runs `before rawframe.physics2d.step` (or `physics3d`), and gameplay that reads where they went runs after.
 
 ## Doors
 

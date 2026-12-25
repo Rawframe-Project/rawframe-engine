@@ -25,6 +25,14 @@ The client mispredicted: its predicted systems gave a result other than the serv
 
 The server's `tick_summary` gives its tick durations. A World that falls behind catches up a few ticks an iteration, then closes admission (degraded) and finally reports itself overloaded. Systems that run out of fuel are named in the log; Studio's Profiler shows each system's time.
 
+## Something in the game never happens
+
+A system that is refused changes nothing in that tick and is run again in the next, so a game goes on without it and nothing stops. The log names it, in the server's as `system_failed`, in the client's as `present_failed`, `frame_system_failed` or `predicted_failed`: once at the first failure, then once a minute with the number since. `error` has the reason and the line of the script. When it runs again the log says `system_runs_again` or `present_runs_again`.
+
+The most common reason is a component the script reads and the system's line in the game description does not name: add it as `read`, `scan` or `lookup`.
+
+A game's admission rule that fails keeps the client out. The server's log has the reason in `admission_rule_failed`.
+
 ## Nothing is drawn or heard
 
 - **No device.** A client with no GPU and no software rasterizer logs `device_unavailable`. On Linux, Mesa's lavapipe (`mesa-vulkan-drivers`) is enough to play.

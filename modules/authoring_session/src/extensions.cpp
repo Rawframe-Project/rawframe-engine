@@ -402,15 +402,11 @@ result::Status called(kest::Machine& machine, std::string_view function) {
     std::vector<kest::Value> frame(std::max<std::size_t>(1, entry->frameSlots));
     const execution::TaskOutcome<void> kCalled = machine.call(*entry, frame);
     if (!kCalled.hasValue()) {
-        // A door's refusal is the call's error; the machine's own, its
-        // report.
-        std::string why = machine.takeReport();
-        if (why.empty()) {
-            why = kCalled.isError() ? std::string{kCalled.error().description()} : std::string{"it was stopped"};
-        }
+        const std::string kWhy =
+            kCalled.isError() ? std::string{kCalled.error().description()} : std::string{"it was stopped"};
         return std::unexpected{refused(authoring::AuthoringError::ValidationFailed,
                                        result::ErrorClass::InvalidArgument,
-                                       "the extension's " + std::string{function} + " was refused: " + why)};
+                                       "the extension's " + std::string{function} + " was refused: " + kWhy)};
     }
     return {};
 }

@@ -9,8 +9,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace rawframe::kest {
@@ -101,27 +101,23 @@ struct DoorCall::Shape {
 /// How a value of a layout `crossesByValue` crosses.
 [[nodiscard]] Crossing crossingOf(const KestLayout* layout);
 
-/// A FILE Kest writes a report into, read back as text. In memory where the
-/// platform offers it; a temporary file elsewhere.
-class ReportFile {
+/// What Kest says, taken as text. Kest hands it over a piece at a time, in
+/// memory: a refused system may say something in every tick.
+class Report {
 public:
-    ReportFile() noexcept;
-    ReportFile(const ReportFile&) = delete;
-    ReportFile& operator=(const ReportFile&) = delete;
-    ~ReportFile();
-
-    /// Null when no file could be made: Kest then writes nowhere.
-    [[nodiscard]] std::FILE* file() noexcept {
-        return file_;
+    /// For Kest to call with the `Report` as its `own`.
+    static void write(void* own, const char* bytes, std::size_t length) noexcept {
+        static_cast<Report*>(own)->text_.append(bytes, length);
     }
-    /// Everything written so far, trailing newlines removed.
-    [[nodiscard]] std::string text();
+
+    /// Everything taken so far, trailing newlines removed.
+    [[nodiscard]] std::string_view text() const noexcept {
+        const std::size_t kLast = text_.find_last_not_of('\n');
+        return std::string_view{text_}.substr(0, kLast == std::string::npos ? 0 : kLast + 1);
+    }
 
 private:
-    std::FILE* file_ = nullptr;
-    char* buffer_ = nullptr;
-    // Written by open_memstream, which Windows has not.
-    [[maybe_unused]] std::size_t size_ = 0;
+    std::string text_;
 };
 
 } // namespace rawframe::kest
