@@ -1,11 +1,9 @@
 // A join over QUIC in view of the most entities a connection may hold, and
 // the removal of all of them at once after: the server declares them
 // within the count a publish declares and retires them as one run, so
-// neither its
-// transport's sending bound nor the client's 256 KiB unread ever fills,
-// whether MsQuic buffers sends or not, and the client mirrors every one,
-// then none. The transport and session bounds are replication's own
-// (profiles.h).
+// neither its transport's sending bound nor the client's 256 KiB unread ever
+// fills, and the client mirrors every one, then none. The transport and
+// session bounds are replication's own (profiles.h).
 
 #include "rawframe/network_quic/certificate.h"
 #include "rawframe/network_quic/quic.h"

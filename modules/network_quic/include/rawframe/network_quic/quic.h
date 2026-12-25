@@ -52,9 +52,10 @@ struct QuicSettings {
     std::size_t maximumQueuedBytesInAll = std::size_t{16} << 20U;
     /// Whether a stream's bytes wait with the peer that sends them where the
     /// queue has no room, held by QUIC's own flow control until the Runtime has
-    /// read on. MsQuic holds as much again of each connection meanwhile. Off, they end the connection: a game's server
-    /// lets a peer go that sends more than it is to. On for peers that are trusted with long records. A browser's
-    /// connection ends either way.
+    /// read on. MsQuic holds as much again of each connection meanwhile.
+    /// Off, they end the connection: a game's server lets a peer go that
+    /// sends more than it is to. On for peers that are trusted with long
+    /// records. A browser's connection ends either way.
     bool receivingWaits = false;
 };
 
