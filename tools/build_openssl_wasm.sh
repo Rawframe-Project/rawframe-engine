@@ -26,13 +26,18 @@ trap 'rm -rf "$work"' EXIT
 
 rm -rf "$prefix"
 mkdir -p "$work/openssl"
+# A page's program holds the names of its sources and of OpenSSL's own folders:
+# those of a copy, and none there is (tools/build_quic.sh).
+cp -R "$root/third_party/openssl" "$work/source"
+cp "$root/cmake/openssl_wasi_shim.h" "$work/"
 (
     cd "$work/openssl"
-    CC="$compiler --target=wasm32-wasi" AR=llvm-ar-20 RANLIB=llvm-ranlib-20 perl "$root/third_party/openssl/Configure" \
+    CC="$compiler --target=wasm32-wasi" AR=llvm-ar-20 RANLIB=llvm-ranlib-20 perl "$work/source/Configure" \
         linux-generic32 no-asm no-threads no-shared no-sock no-dso no-ui-console no-afalgeng no-apps no-tests \
         no-engine no-async no-secure-memory no-dgram no-http no-ocsp no-cmp no-ct no-srp no-docs no-legacy \
         -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_MMAN \
-        -include"$root/cmake/openssl_wasi_shim.h" --prefix="$prefix" --libdir=lib >"$work/openssl.log" 2>&1
+        -include"$work/openssl_wasi_shim.h" --prefix=/nonexistent --openssldir=/nonexistent/ssl --libdir=lib \
+        no-autoload-config >"$work/openssl.log" 2>&1
     make -j"$jobs" build_generated >>"$work/openssl.log" 2>&1
     make -j"$jobs" libcrypto.a >>"$work/openssl.log" 2>&1
     mkdir -p "$prefix/lib" "$prefix/include"
