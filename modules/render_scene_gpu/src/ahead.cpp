@@ -1,5 +1,6 @@
 #include "ahead.h"
 
+#include "rawframe/render/timing.h"
 #include "tables.h"
 
 #include <array>
@@ -206,7 +207,7 @@ result::Status Ahead::declare(render::Frame& open) {
         return {};
     }
     mrhiPassDef def = mrhiDefaultPassDef();
-    def.passClass = mrhi_passTransfer;
+    def.passClass = rawframe::render::transferClass();
     def.accesses = taken.data();
     def.accessCount = static_cast<std::uint32_t>(taken.size());
     def.neverCull = true;

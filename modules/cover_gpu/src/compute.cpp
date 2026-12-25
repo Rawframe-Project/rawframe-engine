@@ -56,7 +56,7 @@ result::Status addPass(mrhiDevice* native,
     mrhiPassDef def = mrhiDefaultPassDef();
     render::timePass(frame, def, name);
     if (transfer) {
-        def.passClass = mrhi_passTransfer;
+        def.passClass = rawframe::render::transferClass();
     }
     def.accesses = accesses.data();
     def.accessCount = static_cast<std::uint32_t>(accesses.size());

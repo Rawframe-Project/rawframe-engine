@@ -2,6 +2,7 @@
 
 #include "pipelines.h"
 #include "rawframe/base/half.h"
+#include "rawframe/render/timing.h"
 #include "rawframe/render_scene_gpu/errors.h"
 #include "rawframe/texture/texture.h"
 
@@ -44,7 +45,7 @@ LightCapturing::declare(mrhiResourceId scene, std::uint32_t width, std::uint32_t
         .kind = mrhi_accessCopySource,
         .range = {.baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = 1, .aspect = {}}};
     mrhiPassDef def = mrhiDefaultPassDef();
-    def.passClass = mrhi_passTransfer;
+    def.passClass = rawframe::render::transferClass();
     def.accesses = &kRead;
     def.accessCount = 1;
     def.neverCull = true;

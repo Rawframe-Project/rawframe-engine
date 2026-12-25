@@ -28,6 +28,7 @@
 #include "rawframe/cover_gpu/covers.h"
 #include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render/textures.h"
+#include "rawframe/render/timing.h"
 #include "rawframe/render_scene_gpu/errors.h"
 #include "rawframe/texture/environment.h"
 #include "reflection.h"
@@ -836,7 +837,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(metering->declare(*frame, writes));
         writes.insert(writes.end(), meshWrites.begin(), meshWrites.end());
         mrhiPassDef uploadDef = mrhiDefaultPassDef();
-        uploadDef.passClass = mrhi_passTransfer;
+        uploadDef.passClass = rawframe::render::transferClass();
         uploadDef.accesses = writes.data();
         uploadDef.accessCount = static_cast<std::uint32_t>(writes.size());
         if (const mrhiResult kAdded = mrhiAddPass(native, &uploadDef, &now.upload); kAdded != mrhi_success) {

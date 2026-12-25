@@ -1,5 +1,6 @@
 #include "models.h"
 
+#include "rawframe/render/timing.h"
 #include "tables.h"
 
 #include <maul-rhi/encoder.h>
@@ -165,7 +166,7 @@ result::Status ModelPasses::addWaterPrepass(const std::vector<mrhiAccess>& reads
     const std::array<mrhiAccess, 2> kCopied = {depthOf(solidDepth_, mrhi_accessCopySource),
                                                depthOf(depth_, mrhi_accessCopyDestination)};
     mrhiPassDef copy = mrhiDefaultPassDef();
-    copy.passClass = mrhi_passTransfer;
+    copy.passClass = rawframe::render::transferClass();
     copy.accesses = kCopied.data();
     copy.accessCount = static_cast<std::uint32_t>(kCopied.size());
     if (const mrhiResult kAdded = mrhiAddPass(native_, &copy, &depthCopying_); kAdded != mrhi_success) {
@@ -198,7 +199,7 @@ result::Status ModelPasses::addBehindCopy(mrhiPassId& pass) {
     const std::array<mrhiAccess, 2> kCopied = {lightOf(scene_, mrhi_accessCopySource),
                                                lightOf(behind_, mrhi_accessCopyDestination)};
     mrhiPassDef copy = mrhiDefaultPassDef();
-    copy.passClass = mrhi_passTransfer;
+    copy.passClass = rawframe::render::transferClass();
     copy.accesses = kCopied.data();
     copy.accessCount = static_cast<std::uint32_t>(kCopied.size());
     if (const mrhiResult kAdded = mrhiAddPass(native_, &copy, &pass); kAdded != mrhi_success) {

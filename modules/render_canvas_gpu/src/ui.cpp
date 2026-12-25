@@ -618,7 +618,7 @@ struct UiRenderer::State {
             writes.push_back(wholeOf(resourceOf(kTexture), mrhi_accessCopyDestination));
         }
         mrhiPassDef uploadDef = mrhiDefaultPassDef();
-        uploadDef.passClass = mrhi_passTransfer;
+        uploadDef.passClass = rawframe::render::transferClass();
         uploadDef.accesses = writes.data();
         uploadDef.accessCount = static_cast<std::uint32_t>(writes.size());
         if (const mrhiResult kAdded = mrhiAddPass(native, &uploadDef, &upload); kAdded != mrhi_success) {

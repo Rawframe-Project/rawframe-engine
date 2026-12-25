@@ -1,5 +1,6 @@
 #include "pipelines.h"
 #include "rawframe/render/display.h"
+#include "rawframe/render/timing.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "tables.h"
 
@@ -226,7 +227,7 @@ result::Status TextureView::declare(render::Frame& frame) {
                        .kind = mrhi_accessCopyDestination,
                        .range = {.baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = 1, .aspect = {}}}};
         mrhiPassDef def = mrhiDefaultPassDef();
-        def.passClass = mrhi_passTransfer;
+        def.passClass = rawframe::render::transferClass();
         def.accesses = kAccesses.data();
         def.accessCount = static_cast<std::uint32_t>(kAccesses.size());
         def.neverCull = true;
