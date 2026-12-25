@@ -32,7 +32,7 @@ public:
     [[nodiscard]] std::optional<world_tooling::Clicked> clicked() const override;
     /// What an editor's viewport showing this preview handed it, acted on
     /// as the window's.
-    bool input(const std::vector<world_tooling::WindowInput>& events) override;
+    Input input(const std::vector<world_tooling::WindowInput>& events) override;
     /// The layers an editor hides, left out of what the scene draws.
     bool hide(const std::vector<std::uint32_t>& layers) override;
     /// The entity an editor's drag holds, drawn where the drag has it.

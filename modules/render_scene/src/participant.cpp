@@ -462,6 +462,10 @@ public:
         return queued_;
     }
 
+    bool idle() const noexcept override {
+        return clients_ == nullptr || gone_;
+    }
+
     bool seen() const noexcept override {
         return seen_;
     }
@@ -577,6 +581,7 @@ private:
     void extract() noexcept {
         const std::size_t kClient = client_.value_or(clients_->playerClient().value_or(0));
         const world_replication::ClientView kView = clients_->client(kClient);
+        gone_ = kView.gone;
         if (kView.world == nullptr) {
             return;
         }
@@ -1133,6 +1138,7 @@ private:
     /// Frames seen through the player's own camera.
     std::uint64_t viewed_ = 0;
     bool seen_ = false;
+    bool gone_ = false;
     /// Frames seen through a preview's camera.
     std::uint64_t previewed_ = 0;
     std::unique_ptr<Scene> scene_;

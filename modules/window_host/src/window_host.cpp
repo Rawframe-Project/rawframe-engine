@@ -448,6 +448,48 @@ bool WindowHost::forwarded(const window::Event& event) {
     }
 }
 
+bool WindowHost::coveredFrom(const window::Event& event) {
+    const auto kSame = [&event](const window::Event& held) {
+        return held.kind == event.kind && held.gamepad == event.gamepad &&
+               held.gamepadInput.control == event.gamepadInput.control &&
+               held.gamepadInput.raw == event.gamepadInput.raw;
+    };
+    switch (event.kind) {
+    case window::EventKind::CursorMoved:
+    case window::EventKind::GamepadAxisMoved:
+        std::erase_if(heldCovered_, kSame);
+        heldCovered_.push_back(event);
+        return true;
+    case window::EventKind::CursorLeft:
+        std::erase_if(heldCovered_, [](const window::Event& held) {
+            return held.kind == window::EventKind::CursorMoved;
+        });
+        return false;
+    case window::EventKind::FocusLost:
+    case window::EventKind::InputStateReset:
+        // All of it is let go of; what is held still is told again.
+        heldCovered_.clear();
+        return false;
+    case window::EventKind::GamepadRemoved:
+        std::erase_if(heldCovered_, [&event](const window::Event& held) {
+            return held.kind == window::EventKind::GamepadAxisMoved && held.gamepad == event.gamepad;
+        });
+        return false;
+    case window::EventKind::KeyDown:
+    case window::EventKind::TextInput:
+    case window::EventKind::ImePreedit:
+    case window::EventKind::ButtonDown:
+    case window::EventKind::Wheel:
+    case window::EventKind::RawPointerDelta:
+    case window::EventKind::TouchDown:
+    case window::EventKind::TouchMoved:
+    case window::EventKind::GamepadButtonDown:
+        return true;
+    default:
+        return false;
+    }
+}
+
 WindowHost::WindowHost(const host::HostRequest& request, WindowHostSettings settings)
     : request_(request), settings_(std::move(settings)) {
     lent_.push_back(composition::LentCapability{input_kest::kFeed.name, composition::provideAs(feed_)});
@@ -459,6 +501,7 @@ WindowHost::WindowHost(const host::HostRequest& request, WindowHostSettings sett
     lent_.push_back(composition::LentCapability{view::kUiNavigation.name, composition::provideAs(navigation_)});
     lent_.push_back(composition::LentCapability{ui::kAccessSeat.name, composition::provideAs(access_)});
     lent_.push_back(composition::LentCapability{view::kHeadsetAway.name, composition::provideAs(away_)});
+    lent_.push_back(composition::LentCapability{view::kCovering.name, composition::provideAs(covering_)});
     lent_.push_back(composition::LentCapability{view::kFilesDropped.name, composition::provideAs(dropped_)});
     lent_.push_back(composition::LentCapability{view::kFileDialogs.name, composition::provideAs(dialogs_)});
     lent_.push_back(composition::LentCapability{view::kClipboard.name, composition::provideAs(clipboard_)});
@@ -467,6 +510,11 @@ WindowHost::WindowHost(const host::HostRequest& request, WindowHostSettings sett
     lent_.push_back(composition::LentCapability{view::kWindowAsides.name, composition::provideAs(asides_)});
     lent_.push_back(composition::LentCapability{view::kCursor.name, composition::provideAs(cursor_)});
     lent_.insert(lent_.end(), settings_.lent.begin(), settings_.lent.end());
+    if (settings_.injection != nullptr) {
+        settings_.injection->refuseWhile([this] {
+            return covering_.covers();
+        });
+    }
     request_.lent = lent_;
     request_.suspended = &suspended_;
 }
@@ -629,6 +677,12 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
             }
         }
     }
+    // Where the pointer and the gamepads' sticks and triggers are once the game
+    // is no longer covered: the platform tells them only as they change.
+    if (!covering_.covers()) {
+        injected_.insert(injected_.begin(), heldCovered_.begin(), heldCovered_.end());
+        heldCovered_.clear();
+    }
     while (!awaitingRead_) {
         std::optional<window::Event> event;
         if (!injected_.empty()) {
@@ -690,6 +744,9 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
                               view::ViewSize{.width = views_.window().width, .height = views_.window().height})) {
                 continue;
             }
+        }
+        if (covering_.covers() && coveredFrom(*event)) {
+            continue;
         }
         bridge_->take(*event);
         takeCursor(windows, *event);

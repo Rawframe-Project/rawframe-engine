@@ -11,12 +11,14 @@
 #include "rawframe/render/device.h"
 #include "rawframe/render/errors.h"
 #include "rawframe/render/frame.h"
+#include "rawframe/render/loading.h"
 #include "rawframe/render/pace.h"
 #include "rawframe/render/timing.h"
 #include "rawframe/test/device.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <maul-rhi/encoder.h>
@@ -24,6 +26,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #if RAWFRAME_FILE_SYSTEM
@@ -206,6 +209,96 @@ std::array<int, 4> first(const std::vector<std::byte>& pixels) {
 }
 
 } // namespace
+
+RAWFRAME_TEST(ALoadingEndsWithEveryViewWholeOrWhenNothingMoreComes) {
+    using Said = std::vector<render::Lacking>;
+    struct Case {
+        std::string_view name;
+        /// What is said in the iteration at so many tenths of a second.
+        Said (*said)(int tenth);
+        /// The one it is over at.
+        int over;
+        int apart = 1;
+        /// What never came.
+        std::uint32_t never = 0;
+    };
+    constexpr auto kThree = [](int tenth) {
+        return tenth < 30 ? Said{{.things = 9, .come = static_cast<std::uint64_t>(tenth)}} : Said{{.come = 30}};
+    };
+    const std::array<Case, 9> kCases = {
+        Case{"nothing to draw but a UI",
+             [](int) {
+                 return Said{};
+             },
+             0},
+        Case{"a scene, or a canvas, whole after three seconds", kThree, 30},
+        Case{"a mesh missing for good",
+             [](int tenth) {
+                 return Said{{.things = 2, .come = static_cast<std::uint64_t>(std::min(tenth, 20))}};
+             },
+             70,
+             1,
+             2},
+        Case{"more found while it comes, for longer than is waited for nothing",
+             [](int tenth) {
+                 return tenth < 90 ? Said{{.things = static_cast<std::uint32_t>(1 + tenth),
+                                           .come = static_cast<std::uint64_t>(tenth / 40)}}
+                                   : Said{{}};
+             },
+             90},
+        Case{"fewer in view, none of it come",
+             [](int tenth) {
+                 return Said{{.things = static_cast<std::uint32_t>(100 - tenth)}};
+             },
+             50,
+             1,
+             50},
+        Case{"a server that never answers, and a UI",
+             [](int) {
+                 return Said{{.things = 1}};
+             },
+             50,
+             1,
+             1},
+        Case{"a server that refuses, or is lost",
+             [](int tenth) {
+                 return tenth < 7 ? Said{{.things = 1}} : Said{};
+             },
+             7},
+        Case{"two views, one whole before the other",
+             [](int tenth) {
+                 return Said{{.things = tenth < 10 ? 3U : 0U}, {.things = tenth < 25 ? 3U : 0U}};
+             },
+             25},
+        Case{"iterations held up for two seconds each, which are not two of waiting",
+             [](int tenth) {
+                 return tenth < 200 ? Said{{.things = 1}} : Said{};
+             },
+             200,
+             20},
+    };
+    for (const Case& each : kCases) {
+        render::Loading loading;
+        int over = -1;
+        for (int tenth = 0; tenth < 300 && over < 0; tenth += each.apart) {
+            RAWFRAME_EXPECT(loading.left() > 0);
+            for (const render::Lacking& kEach : each.said(tenth)) {
+                loading.lacks(kEach);
+            }
+            loading.judge({.nanoseconds = tenth * 100'000'000LL});
+            over = loading.over() ? tenth : -1;
+        }
+        if (over != each.over) {
+            std::printf(
+                "%.*s: over at %d, not %d\n", static_cast<int>(each.name.size()), each.name.data(), over, each.over);
+        }
+        RAWFRAME_EXPECT(over == each.over);
+        // For good, whatever is lacked later.
+        loading.lacks({.things = 5, .come = 1000});
+        loading.judge({.nanoseconds = 100'000'000'000LL});
+        RAWFRAME_EXPECT(loading.over() && loading.left() == each.never);
+    }
+}
 
 RAWFRAME_TEST(FramesAreMadeOfTheirRecordersInOrder) {
     const auto kDevice = opened();

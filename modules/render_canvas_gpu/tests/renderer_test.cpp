@@ -280,8 +280,9 @@ RAWFRAME_TEST(TheCanvasDrawsByItsMaterials) {
         return;
     }
     const auto kWhiteTexel = image(1, {255, 255, 255, 255});
+    bool given = false;
     const render_canvas_gpu::TextureSource kTextures = [&](std::uint64_t id) {
-        return id == kWhite ? kWhiteTexel : nullptr;
+        return id == kWhite && given ? kWhiteTexel : nullptr;
     };
     // None; blue added; red multiplied; green; and a red glow over nothing.
     const std::array<material::CanvasMaterial, 5> kMaterials = {
@@ -299,14 +300,17 @@ RAWFRAME_TEST(TheCanvasDrawsByItsMaterials) {
     quad(frame, 0, -1, 0, 0, -1, 0xFFFFFFFF, 3);
     quad(frame, kWhite, 0, 0, 1, -1, 0xFFFFFFFF, 4);
     const std::array<render::FrameRecorder*, 1> kRecorders = {&**made};
-    for (int attempt = 0; attempt < 1000 && (*made)->statistics().frames == 0; ++attempt) {
+    // The first frame is drawn without its texture, and is not whole.
+    for (int attempt = 0; attempt < 1000 && (*made)->lacking().things > 0; ++attempt) {
+        given = (*made)->statistics().frames > 0;
+        RAWFRAME_EXPECT(!given || (*made)->lacking().things > 0);
         (*made)->prepare(&frame, kTextures);
         RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
         RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true}).has_value());
     }
     RAWFRAME_EXPECT((*framer)->finish(10'000'000'000ULL).has_value());
     const auto kPixels = (*framer)->pixels();
-    RAWFRAME_EXPECT(kPixels.has_value() && (*made)->statistics().draws == 5);
+    RAWFRAME_EXPECT(kPixels.has_value() && (*made)->statistics().draws == 6 && (*made)->statistics().frames == 2);
     if (kPixels.has_value()) {
         // Grey is 0.216 in linear light: 0.716 with the glow is 218.
         RAWFRAME_EXPECT(near(*kPixels, 16, 16, {128, 128, 255, 255}) && near(*kPixels, 48, 16, {128, 0, 0, 255}) &&

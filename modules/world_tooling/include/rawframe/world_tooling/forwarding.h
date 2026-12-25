@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -100,9 +101,18 @@ public:
     Injection(const Injection&) = delete;
     Injection& operator=(const Injection&) = delete;
 
-    /// The tooling's side: `events`, to be the window's input next.
-    void inject(const std::vector<WindowInput>& events) {
+    /// The tooling's side: `events`, to be the window's input next; false, and
+    /// none of them, while the window host refuses any.
+    [[nodiscard]] bool inject(const std::vector<WindowInput>& events) {
+        if (refused_ && refused_()) {
+            return false;
+        }
         held_.insert(held_.end(), events.begin(), events.end());
+        return true;
+    }
+    /// The window host's side: input is refused while `refused` says so.
+    void refuseWhile(std::function<bool()> refused) {
+        refused_ = std::move(refused);
     }
     /// The window host's side: what to act on, oldest first.
     [[nodiscard]] std::vector<WindowInput> take() {
@@ -111,6 +121,7 @@ public:
 
 private:
     std::vector<WindowInput> held_;
+    std::function<bool()> refused_;
 };
 
 inline constexpr composition::Capability<Forwarding> kForwarding{"rawframe.tooling.forwarding"};

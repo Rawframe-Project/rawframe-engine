@@ -9,6 +9,9 @@
 #include "rawframe/composition/configuration.h"
 #include "rawframe/execution/time.h"
 #include "rawframe/host/host.h"
+#include "rawframe/input/feed.h"
+#include "rawframe/input/mapper.h"
+#include "rawframe/input_kest/sources.h"
 #include "rawframe/test/test.h"
 #include "rawframe/view/cursor.h"
 #include "rawframe/view/dialogs.h"
@@ -21,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -291,6 +295,143 @@ void registerShowing(composition::ParticipantRegistrar& registrar) noexcept {
 const std::array<composition::RegistrarEntry, 1> kShowing = {composition::RegistrarEntry{
     "window_host_test", &registerShowing, composition::scopeBit(composition::LifetimeScope::Runtime)}};
 
+/// Where the pointer was first seen, and then each press.
+std::vector<std::array<float, 2>> pressedAt;
+/// How often the game below ran.
+int iterationsRun = 0;
+/// What its player's stick and trigger read then.
+std::array<float, 3> held{};
+
+/// A stick and a trigger, as they are.
+input::ActionSet stickAndTrigger() {
+    input::ActionSet set;
+    for (const std::string_view kName : {"stick_left", "trigger_right"}) {
+        input::Binding binding;
+        binding.controls[0] = *input::controlNamed(input::DeviceClass::Gamepad, kName);
+        binding.device = input::DeviceClass::Gamepad;
+        binding.deadzoneLower = 0;
+        set.actions.push_back({.id = set.actions.size() + 1,
+                               .name = std::string{kName},
+                               .type = kName == "stick_left" ? input::ValueType::Axis2D : input::ValueType::Axis1D,
+                               .bindings = {binding}});
+    }
+    set.contexts.push_back({.id = 1, .name = "playing", .actions = {0, 1}});
+    return set;
+}
+
+/// A game covered for its first iterations.
+class Covering final : public composition::Participant {
+public:
+    result::Status start(composition::ParticipantContext& context) noexcept override {
+        RAWFRAME_TRY_ASSIGN(covering_, context.capability(view::kCovering));
+        RAWFRAME_TRY_ASSIGN(pointing_, context.capability(view::kUiPointing));
+        RAWFRAME_TRY_ASSIGN(feed_, context.capability(input_kest::kFeed));
+        RAWFRAME_TRY_ASSIGN(mapper_, input::Mapper::create(stickAndTrigger(), {.players = 1}));
+        RAWFRAME_TRY(mapper_->activate(input::PlayerSlot{0}, 0));
+        covering_->tell(true);
+        pointing_->onPress([](float x, float y) {
+            pressedAt.push_back({x, y});
+        });
+        return {};
+    }
+    void stop() noexcept override {
+        pointing_->onPress({});
+    }
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+        covering_->tell(++iterationsRun < 6);
+        feed_->deliver(*mapper_, input::PlayerSlot{0});
+        mapper_->update();
+        const input::ActionState& kStick = mapper_->current(input::PlayerSlot{0}, 0);
+        held = {kStick.x, kStick.y, mapper_->current(input::PlayerSlot{0}, 1).x};
+        if (const auto kAt = pointing_->pointer(); kAt.has_value() && pressedAt.empty()) {
+            pressedAt.push_back(*kAt);
+        }
+    }
+
+private:
+    view::Covering* covering_ = nullptr;
+    view::UiPointing* pointing_ = nullptr;
+    input::Feed* feed_ = nullptr;
+    std::unique_ptr<input::Mapper> mapper_;
+};
+
+result::Result<composition::ParticipantOwner> makeCovering(composition::ParticipantContext&) noexcept {
+    return composition::ParticipantOwner{new Covering};
+}
+
+constexpr std::array<std::string_view, 3> kCovers = {
+    view::kCovering.name, view::kUiPointing.name, input_kest::kFeed.name};
+
+void registerCovering(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.covering",
+        .factory = &makeCovering,
+        .scope = composition::LifetimeScope::Runtime,
+        .requiredCapabilities = kCovers,
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+        .hostPhases = composition::hostPhaseBit(composition::HostPhase::RunWorlds),
+    });
+}
+
+const std::array<composition::RegistrarEntry, 1> kCovering = {composition::RegistrarEntry{
+    "window_host_test", &registerCovering, composition::scopeBit(composition::LifetimeScope::Runtime)}};
+
+/// The window host, its platform reporting a press, the pointer moved, a stick
+/// pushed to the right and a trigger held while the game is covered, and another
+/// press and the stick a little further up once it no longer is; and a tool's
+/// press at both times.
+struct Covered final : window::Program {
+    window_host::WindowHost& host;
+    world_tooling::Injection& injection;
+    int frames = 0;
+    bool pressedAgain = false;
+    window::GamepadId pad;
+    std::vector<bool> injected;
+
+    Covered(window_host::WindowHost& player, world_tooling::Injection& tool) : host(player), injection(tool) {
+    }
+
+    void inject() {
+        injected.push_back(injection.inject({{.kind = world_tooling::WindowInput::Kind::Press, .x = 80, .y = 90}}));
+    }
+
+    void push(window::Windows& windows, window::GamepadAxis axis, float value) {
+        RAWFRAME_EXPECT(window::testing::moveGamepad(windows, pad, axis, value).has_value());
+    }
+
+    result::Status start(window::Windows& windows) override {
+        return host.start(windows);
+    }
+    window::FrameOutcome frame(window::Windows& windows) override {
+        ++frames;
+        window::Event event{.window = host.window()};
+        event.pointer = {.position = {.x = 10, .y = 10}, .buttons = 1, .button = window::MouseButton::Left};
+        if (frames == 3) {
+            event.kind = window::EventKind::ButtonDown;
+            pad = window::testing::addGamepad(windows).value_or(window::GamepadId{});
+            inject();
+        } else if (frames == 4) {
+            event.kind = window::EventKind::CursorMoved;
+            event.pointer.position = {.x = 30, .y = 40};
+            push(windows, window::GamepadAxis::StickLeftX, 0.5F);
+            push(windows, window::GamepadAxis::StickLeftX, 0.75F);
+            push(windows, window::GamepadAxis::TriggerRight, 1);
+        } else if (iterationsRun >= 9 && !std::exchange(pressedAgain, true)) {
+            event.kind = window::EventKind::ButtonDown;
+            event.pointer.position = {.x = 60, .y = 70};
+            push(windows, window::GamepadAxis::StickLeftY, 0.25F);
+            inject();
+        }
+        if (event.kind != window::EventKind::None && host.window().valid()) {
+            RAWFRAME_EXPECT(window::testing::post(windows, event).has_value());
+        }
+        return host.frame(windows);
+    }
+    void stop(window::Windows& windows, const result::Status& status) override {
+        host.stop(windows, status);
+    }
+};
+
 /// The window host, its platform reporting a press over the viewport,
 /// then the window's focus lost, then the pointer moved, a frame or two
 /// apart, as a platform does when another window takes the pointer
@@ -465,6 +606,28 @@ RAWFRAME_TEST(a_press_handed_to_a_viewport_is_called_off_when_the_window_loses_f
     // moved outside it after is no longer its, as no press is held.
     using Kind = world_tooling::WindowInput::Kind;
     RAWFRAME_EXPECT((handed == std::vector<Kind>{Kind::Press, Kind::Leave}));
+}
+
+RAWFRAME_TEST(a_press_while_the_game_is_covered_reaches_nobody) {
+    auto configuration = composition::Configuration::parse("host.maximum_iterations = 16\n");
+    RAWFRAME_EXPECT(configuration.has_value());
+    if (!configuration.has_value()) {
+        return;
+    }
+    pressedAt.clear();
+    iterationsRun = 0;
+    world_tooling::Injection injection;
+    window_host::WindowHost player{host::HostRequest{.role = composition::TargetRole::Client,
+                                                     .registrars = kCovering,
+                                                     .configuration = &*configuration},
+                                   window_host::WindowHostSettings{.injection = &injection}};
+    Covered covered{player, injection};
+    RAWFRAME_EXPECT(window::testing::run(covered, window::RunSettings{}).has_value());
+    // The pointer is where it went meanwhile, once the cover is off, and what is
+    // held since then counts. A tool is told that its press was refused.
+    RAWFRAME_EXPECT((covered.injected == std::vector<bool>{false, true}));
+    RAWFRAME_EXPECT((pressedAt == std::vector<std::array<float, 2>>{{30, 40}, {80, 90}, {60, 70}}));
+    RAWFRAME_EXPECT(std::abs(held[0] - 0.75F) < 0.001F && std::abs(held[1] + 0.25F) < 0.001F && held[2] == 1);
 }
 
 RAWFRAME_TEST(a_press_outlives_the_pointer_leaving_a_previews_window_but_not_its_focus) {

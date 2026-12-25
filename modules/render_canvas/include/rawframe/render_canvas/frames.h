@@ -38,9 +38,11 @@ public:
     /// none, and while the canvas is idle.
     [[nodiscard]] virtual const CanvasFrame* queued() const noexcept = 0;
     /// Whether the last World copied out had where it is seen from: its
-    /// player, or an editor's look. Until then a frame is empty. An idle
-    /// canvas waits for none.
+    /// player, or an editor's look. Until then a frame is empty.
     [[nodiscard]] virtual bool seen() const noexcept = 0;
+    /// Whether nothing is to be waited for: a game without a canvas, or a World
+    /// whose server refused this client or was lost.
+    [[nodiscard]] virtual bool idle() const noexcept = 0;
     /// In split-screen, each local player's region and frame, the
     /// first's the frame `queued` gives, in the players' order; none while
     /// one player fills the window. Kept as `queued` is.

@@ -28,6 +28,7 @@
 #include "rawframe/view/clipboard.h"
 #include "rawframe/view/closing.h"
 #include "rawframe/view/control.h"
+#include "rawframe/view/covering.h"
 #include "rawframe/view/cursor.h"
 #include "rawframe/view/dialogs.h"
 #include "rawframe/view/dropping.h"
@@ -126,6 +127,13 @@ private:
     bool forwardedOver_ = false;
     /// Whether `event` was handed over, in place of acted on.
     bool forwarded(const window::Event& event);
+    /// Told while a loading's screen covers the game, and the last record of
+    /// where the pointer and each stick and trigger went meanwhile, at most one
+    /// of each. What a player lets go of still arrives.
+    view::Covering covering_;
+    std::vector<window::Event> heldCovered_;
+    /// Whether `event` is withheld while the game is covered.
+    bool coveredFrom(const window::Event& event);
     view::UiTyping typing_;
     view::UiNavigation navigation_;
     /// Where the window's UI is read for assistive technology, and

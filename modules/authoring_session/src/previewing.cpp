@@ -142,6 +142,7 @@ void Preview::letGo() {
     clickedAsked_ = false;
     inputsWaiting_ = 0;
     inputTaken_ = false;
+    inputRefusal_.clear();
 }
 
 /// Hands the preview the scene's view where it previews that scene and
@@ -387,6 +388,9 @@ void Preview::hear() {
             inputsWaiting_ -= inputsWaiting_ > 0 ? 1 : 0;
             const Value* kTaken = kAnswer != nullptr ? kAnswer->find("taken") : nullptr;
             inputTaken_ = kTaken != nullptr && kTaken->truth().value_or(false);
+            const Value* kError = kParsed->find("error");
+            const Value* kWhy = kError != nullptr ? kError->find("message") : nullptr;
+            inputRefusal_ = kWhy != nullptr && kWhy->text() != nullptr ? *kWhy->text() : std::string{};
         }
     }
 }
@@ -663,6 +667,9 @@ result::Result<Value> Preview::inputted(const authoring::SessionRecord& record) 
     Value made = Value::object();
     made.add("kind", Value::string("authoring.preview_inputted"));
     made.add("taken", Value::boolean(inputTaken_));
+    if (!inputRefusal_.empty()) {
+        made.add("refused", Value::string(inputRefusal_));
+    }
     return made;
 }
 

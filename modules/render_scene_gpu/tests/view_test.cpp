@@ -90,6 +90,11 @@ RAWFRAME_TEST(AViewsTextureIsSampledByTheSceneItShows) {
         pixels = kDraw(nullptr);
     }
     RAWFRAME_EXPECT(pixels.has_value() && !(**view).picture().has_value());
+    // Nobody gives the render texture: the view that shows it is whole without.
+    for (int attempt = 0; attempt < 1000 && (**scene).lacking().things > 0; ++attempt) {
+        pixels = kDraw(nullptr);
+    }
+    RAWFRAME_EXPECT((**scene).lacking().things == 0);
     if (pixels.has_value()) {
         const std::array<int, 3> kWhite = at(*pixels, 32, 32);
         RAWFRAME_EXPECT(kWhite[0] > 200 && kWhite[1] > 200 && kWhite[2] > 200);

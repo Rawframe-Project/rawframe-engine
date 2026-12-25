@@ -158,9 +158,17 @@ struct Bot {
     /// Admitted on the connection it has now: one that ends without the
     /// server's word after it was lost, and is asked again.
     bool admitted = false;
+    /// Lost once admitted, until it is again.
+    bool lost = false;
     /// Rollback alarms already reported.
     std::uint64_t alarms = 0;
 };
+
+/// Ended without the server's word.
+bool wordless(const ReplicationClient& client) noexcept {
+    return client.ended() && !client.rejection().has_value() && !client.termination().has_value() &&
+           !client.serverStopping();
+}
 
 class BotsParticipant final : public composition::Participant, public ClientWorlds {
 public:
@@ -194,7 +202,9 @@ public:
                           .owned = kClient.owned(),
                           .seconds = seconds,
                           .moment = kClient.shownMoment(),
-                          .tick = tick};
+                          .tick = tick,
+                          .gone = bots_[index].lost ||
+                                  ((kClient.ended() || kClient.rejection().has_value()) && !asksAgain(bots_[index]))};
     }
 
     std::uint64_t readEffects(std::size_t index, std::uint64_t seen, std::vector<EffectEvent>& into) noexcept override {
@@ -413,22 +423,22 @@ public:
                 // admitted, lost; a program its platform suspended past the
                 // connection's idle time comes back to one. Asked
                 // again, its World is mirrored from nothing in a new epoch.
-                const bool kWordless = bot.client->ended() && !bot.client->rejection().has_value() &&
-                                       !bot.client->termination().has_value() && !bot.client->serverStopping();
+                const bool kWordless = wordless(*bot.client);
                 if (bot.client->admitted()) {
                     // Its retries are counted afresh for each loss.
                     bot.admitted = true;
+                    bot.lost = false;
                     bot.retries = 0;
                 } else if (bot.admitted && kWordless) {
                     bot.admitted = false;
+                    bot.lost = true;
                     bot.pace.restart();
                     emitter_.log(diagnostics::Severity::Warning,
                                  kConnectionLost,
                                  "a bot's connection ended without the server's word; it asks again",
                                  {diagnostics::field("bot", static_cast<std::uint64_t>(&bot - bots_.data()))});
                 }
-                if (bot.connecting && (bot.client->rejection() == network::RejectReason::Unavailable || kWordless) &&
-                    bot.retries < retries_) {
+                if (bot.connecting && asksAgain(bot)) {
                     if (!bot.retryAt) {
                         bot.retryAt = frame.now + retryAfter_;
                     } else if (frame.now >= *bot.retryAt) {
@@ -663,6 +673,12 @@ private:
                 std::memcpy(bot.input.data() + field.offset, &kValue, sizeof kValue);
             }
         }
+    }
+
+    /// Whether it asks its server again after what it answered, or did not.
+    [[nodiscard]] bool asksAgain(const Bot& bot) const noexcept {
+        return (bot.client->rejection() == network::RejectReason::Unavailable || wordless(*bot.client)) &&
+               bot.retries < retries_;
     }
 
     const ReplicationPlan* plan_ = nullptr;

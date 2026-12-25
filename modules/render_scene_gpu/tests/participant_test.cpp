@@ -80,8 +80,12 @@ public:
     void unchanged(render::FrameRecorder& /*recorder*/) noexcept override {
         ++stood;
     }
-    void waiting() noexcept override {
-        ++waited;
+    void lacks(const render::Lacking& lacking) noexcept override {
+        waited += lacking.things > 0 ? 1 : 0;
+        views += 1;
+    }
+    const render::Loading& loading() const noexcept override {
+        return loading_;
     }
     render::FramePace pace() const noexcept override {
         return {};
@@ -98,8 +102,10 @@ public:
     bool plans = true;
     std::uint64_t stood = 0;
     std::uint64_t waited = 0;
+    std::uint64_t views = 0;
 
 private:
+    render::Loading loading_;
     render::Device* device_;
     std::unique_ptr<render::Framer> framer_;
     render::RecorderOrder joined_;
@@ -149,7 +155,10 @@ public:
     }
 
     const render_scene::SceneFrame* queued() const noexcept override {
-        return &still_;
+        return queues ? &still_ : nullptr;
+    }
+    bool idle() const noexcept override {
+        return hasNoModels;
     }
     bool seen() const noexcept override {
         return hasPlayer;
@@ -233,6 +242,8 @@ public:
 
     std::vector<particles::EmitterInstance> emitters;
     bool hasPlayer = true;
+    bool queues = true;
+    bool hasNoModels = false;
     /// Whether this iteration's frames were taken.
     bool took = false;
 
@@ -368,6 +379,16 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
         }
         return std::pair{scene.held(), took};
     };
+    // An iteration that queues no frame is waited for as well, for want of a
+    // device or while it is busy; a game that never queues one is not.
+    planned.plans = scene.queues = false;
+    static_cast<void>(kRun(1));
+    RAWFRAME_EXPECT(planned.waited == 1);
+    scene.hasNoModels = true;
+    static_cast<void>(kRun(1));
+    RAWFRAME_EXPECT(planned.waited == 1);
+    scene.hasNoModels = false;
+    planned.plans = scene.queues = true;
     // Drawn until its pipelines are made, the view's picture stands: taken
     // all the same.
     for (int frame = 0; frame < 1000 && planned.stood == 0; ++frame) {
@@ -396,8 +417,11 @@ RAWFRAME_TEST(AStandingViewsFramesAreTakenSoATexturesBurstSpawnsOnce) {
     RAWFRAME_EXPECT(kRun(8) == (std::pair{std::size_t{20}, true}) && refusals.told == "00000000000000a1 ");
     scene.refuse(0xA2);
     static_cast<void>(kRun(8));
+    // A split's views are judged in place of the window's own.
     scene.refuse(0xA3, true);
+    const std::uint64_t kViews = planned.views;
     static_cast<void>(kRun(8));
+    RAWFRAME_EXPECT(planned.views == kViews + 8);
     RAWFRAME_EXPECT(refusals.told == "00000000000000a1 00000000000000a2 00000000000000a3 ");
     // Two linked with another engine's scene, one frame after the other: told
     // once, together, as what they are.

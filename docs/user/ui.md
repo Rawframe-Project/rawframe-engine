@@ -26,6 +26,18 @@ Nodes are laid out by flex rules with Scale+Offset sizes, kept within their leas
 
 On a phone, a notch, rounded corners and the home indicator cover part of the screen. The UI is laid out inside what they leave clear. A node of the UI document may name edges in its `safeArea` (`["bottom", "left", "right"]`, in the order top, right, bottom, left): its padding on those edges is at least what is covered there, and a root naming any is laid out in the whole view, so a bar's or background's box reaches the screen's edge while its content stays clear. Present systems read what is covered of the player's view, in logical pixels on each side, with `ui.safeArea()`, to keep what matters of the scene in sight; it is zero in simulations and where nothing is covered.
 
+## While the game loads
+
+From the first frame of its window until the first whole picture, a player sees a plain dark ground instead of a half-made scene, and past half a second a thin bar with how far the loading is. Whole means that every pipeline the picture needs is compiled, and every mesh and texture in view is there. The screen then fades in a quarter of a second. With several players on one screen it waits for the view of each.
+
+It covers joining a server too, until the server refuses, the connection is lost, or nothing comes for five seconds. From then on the game's own UI can say what it knows of the connection.
+
+While the screen is up, neither the game nor its UI gets the player's keys, presses or pointer: nobody can press what cannot be seen. They begin as it fades, a stick or a trigger held by then included. Input that a tool or an editor sends into a preview is refused with the error `loading` meanwhile.
+
+- The bar never goes back. When more turns out to be needed, it goes slower.
+- A picture that lacks something for good, such as a mesh that cannot be read, is shown once nothing more has come for five seconds. A render texture is not waited for: it fills in as it is drawn.
+- `render.loading_screen = false` leaves the screen out. A run with `render.capture` never has it, nor has a headset, nor a preview while an editor looks into it.
+
 ## Presses and text
 
 - A node whose `hit` is `HIT_SELF` takes the mouse or touch presses that land on it; no game action sees them. The sample function reads which node was pressed with `input.uiPressed()`, and present systems read the node under the mouse with `ui.hovered()`, to light it.

@@ -98,6 +98,9 @@ public:
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;
 
+    /// What its last frame lacked: its pipelines, textures not there, and the
+    /// picture itself. Nothing once one was drawn whole.
+    [[nodiscard]] render::Lacking lacking() const noexcept;
     [[nodiscard]] const RendererStatistics& statistics() const noexcept;
 
     struct State;

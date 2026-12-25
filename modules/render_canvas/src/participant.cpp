@@ -405,7 +405,11 @@ public:
     }
 
     bool seen() const noexcept override {
-        return clients_ == nullptr || seen_;
+        return seen_;
+    }
+
+    bool idle() const noexcept override {
+        return clients_ == nullptr || gone_;
     }
 
     void taken() noexcept override {
@@ -448,6 +452,7 @@ private:
         const std::size_t kClient = client_.value_or(clients_->playerClient().value_or(0));
         const world_replication::ClientView kView = clients_->client(kClient);
         seen_ = false;
+        gone_ = kView.gone;
         if (kView.world == nullptr) {
             return;
         }
@@ -703,6 +708,7 @@ private:
     /// Frames seen through the player's own camera.
     std::uint64_t viewed_ = 0;
     bool seen_ = false;
+    bool gone_ = false;
     std::uint64_t reloaded_ = 0;
     std::unique_ptr<Canvas> canvas_;
     std::unique_ptr<game_textures::GameTextures> textures_;

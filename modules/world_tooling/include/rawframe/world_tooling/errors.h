@@ -28,6 +28,8 @@ enum class ToolingError : std::uint32_t {
     NotFound = 7,
     /// The game is stopped at a breakpoint, or not, as the verb needs.
     Stopped = 8,
+    /// The game is loading: it takes no input before its first whole picture.
+    Loading = 9,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(ToolingError error) noexcept {

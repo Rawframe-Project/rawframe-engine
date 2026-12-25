@@ -194,6 +194,8 @@ private:
     bool clickedAsked_ = false;
     std::size_t inputsWaiting_ = 0;
     bool inputTaken_ = false;
+    /// Why it refused the last it answered for, if it did.
+    std::string inputRefusal_;
     static constexpr std::size_t kMostInputsWaiting = 64;
     /// The newest press, while it is held, when it met an authored entity:
     /// which press, what it met, and where.

@@ -100,9 +100,8 @@ std::optional<world_tooling::Clicked> PreviewTooling::clicked() const {
     return made;
 }
 
-bool PreviewTooling::input(const std::vector<world_tooling::WindowInput>& events) {
-    injection.inject(events);
-    return true;
+world_tooling::Previewer::Input PreviewTooling::input(const std::vector<world_tooling::WindowInput>& events) {
+    return injection.inject(events) ? Input::Taken : Input::Loading;
 }
 
 bool PreviewTooling::hide(const std::vector<std::uint32_t>& layers) {

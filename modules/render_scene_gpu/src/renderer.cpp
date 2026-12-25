@@ -201,11 +201,26 @@ struct SceneRenderer::State {
         return made;
     }
 
+    /// Whether the sky it turns into is not mixed in yet, which nobody is kept
+    /// waiting for: its pipeline takes the longest, and that a sky turns a little
+    /// later is not seen.
+    bool skyWaits = false;
+
+    /// The meshes and textures this frame asked for and was not given, but for
+    /// the render textures, which the views before it draw.
+    [[nodiscard]] std::uint32_t missing() const {
+        const auto kOpen = [this](const Given& each) {
+            return each.none && !std::ranges::contains(views, each.id, &TextureView::id);
+        };
+        return static_cast<std::uint32_t>(std::ranges::count_if(givenMeshes, kOpen) +
+                                          std::ranges::count_if(givenTextures, kOpen));
+    }
+
     [[nodiscard]] bool settled() const {
         const auto kSame = [](const Given& each, const std::shared_ptr<const void>& now) {
             return each.none == (now == nullptr) && !each.what.owner_before(now) && !now.owner_before(each.what);
         };
-        return !unfinished && std::ranges::all_of(givenMeshes, [&](const Given& each) {
+        return !unfinished && !skyWaits && std::ranges::all_of(givenMeshes, [&](const Given& each) {
             return kSame(each, meshes ? meshes(each.id) : nullptr);
         }) && std::ranges::all_of(givenTextures, [&](const Given& each) {
             return kSame(each, sampled ? sampled(each.id) : nullptr);
@@ -566,10 +581,13 @@ struct SceneRenderer::State {
         // taken from it; and with both, what lies between them.
         const SkyPicture* kNext = frame->lights.nextShare > 0 ? skyHeld(frame->lights.nextEnvironment) : nullptr;
         const SkyPicture* kFirst = skyHeld(frame->lights.environment);
+        const bool kLacked = unfinished;
         RAWFRAME_TRY_ASSIGN(
             const bool kMixing,
             made(kFirst != nullptr && kNext != nullptr && kFirst != kNext && frame->lights.nextShare < 1,
                  Effect::Skies));
+        skyWaits = unfinished && !kLacked;
+        unfinished = kLacked;
         const SkyPicture* kSky =
             kFirst == nullptr || (kNext != nullptr && frame->lights.nextShare >= 1) ? kNext : kFirst;
         // In 256ths: a finer step than the eye tells, so an evening's sky is
@@ -1369,6 +1387,14 @@ render::FrameRecorder& SceneRenderer::composed() noexcept {
 
 bool SceneRenderer::settled() const {
     return state_->settled();
+}
+
+render::Lacking SceneRenderer::lacking() const {
+    const std::uint32_t kMissing = state_->missing();
+    const bool kWhole = !state_->unfinished && kMissing == 0;
+    // Its pipelines alone hold nothing up: some are of what is not in view.
+    return {.things = kWhole ? 0 : 1 + kMissing + state_->device->pipelinesOpen(),
+            .come = state_->device->pipelinesCome() + state_->statistics.uploadBytes + state_->statistics.textureBytes};
 }
 
 const RendererStatistics& SceneRenderer::statistics() const noexcept {
