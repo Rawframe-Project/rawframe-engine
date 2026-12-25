@@ -83,9 +83,9 @@ RAWFRAME_TEST(EachDirectionIsTakenFromTheFaceThatLooksItsWay) {
     probes[1].probe = {.halfX = 5, .halfY = 5, .halfZ = 5, .environment = 2};
     probes[1].position = {13, 0, 0};
     probes[1].rotation = {0, 1, 0, 0};
-    const auto kRoom = pictureOf(room, 64, roomsAbout(std::span{probes}.first(1), kMiddle, {0, 0, 0, 1}));
-    const auto kInHall = pictureOf(room, 64, roomsAbout(probes, kMiddle, {0, 0, 0, 1}));
-    RAWFRAME_EXPECT(kInHall.has_value() && std::ranges::min(kInHall->own) == 1 && at(*kInHall, 0.75, 0.5)[0] == 1);
+    const auto kRoom = pictureOf(room, 64, roomsAbout(std::span{probes}.first(1), probes[0]));
+    const auto kInHall = pictureOf(room, 64, roomsAbout(probes, probes[0]));
+    RAWFRAME_EXPECT(kInHall.has_value() && std::ranges::min(kInHall->own) == 2 && at(*kInHall, 0.75, 0.5)[0] == 1);
     RAWFRAME_EXPECT(kRoom.has_value() && kRoom->own.size() * 3 == kRoom->rgb.size());
     if (kRoom.has_value() && kRoom->own.size() == std::size_t{64} * 32) {
         const auto kOwn = [&kRoom](std::size_t x, std::size_t y) {

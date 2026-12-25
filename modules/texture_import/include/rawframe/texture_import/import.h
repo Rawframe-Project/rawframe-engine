@@ -70,9 +70,11 @@ struct LightImage {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::vector<float> rgb;
-    /// A room's picture: how much of what each texel shows is the room's own,
-    /// from nought to one, a float a texel, `rgb` that part's light alone. The
-    /// rest is seen past its windows. Empty where all of it is the picture's.
+    /// A room's picture: how much of what each texel shows is the room's own, a
+    /// float a texel, `rgb` that part's light alone. The rest is seen past its
+    /// windows. It goes from nought to one, times how many rooms the picture was
+    /// taken in, up to eight: a table's stands in its coach, whose walls are in it
+    /// too. Empty where all of it is the picture's.
     std::vector<float> own;
 };
 

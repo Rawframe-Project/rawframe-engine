@@ -16,10 +16,16 @@
 
 namespace rawframe::render_scene_gpu {
 
-/// A room's picture in few: `kOutlookSide` squared ways a face, its light and
-/// last how much of it is its own.
 inline constexpr std::size_t kOutlookSide = 8;
-using Outlook = std::array<std::array<float, 4>, 6 * kOutlookSide * kOutlookSide>;
+
+/// A room's picture in few.
+struct Outlook {
+    /// `kOutlookSide` squared ways a face: light, and how much of it is its own.
+    std::array<std::array<float, 4>, 6 * kOutlookSide * kOutlookSide> ways{};
+    /// How many rooms it was taken in (`texture_import::LightImage::own`), which
+    /// it shows with its own: what is seen past its windows is past them all.
+    std::uint32_t rooms = 1;
+};
 
 [[nodiscard]] Outlook outlookOf(const texture::Texture& cube) noexcept;
 
@@ -33,7 +39,8 @@ struct PastWindows {
 };
 
 /// Of the probe at `at` of `frame`. The rooms after it whose boxes hold its
-/// middle are about it; `known` has the outlooks by their pictures.
+/// middle are about it, but for as many of the first as its picture was taken in;
+/// `known` has the outlooks by their pictures.
 [[nodiscard]] PastWindows pastWindows(const render_scene::SceneFrame& frame,
                                       std::size_t at,
                                       const std::map<std::uint64_t, Outlook>& known) noexcept;

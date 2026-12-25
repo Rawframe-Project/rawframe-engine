@@ -22,8 +22,10 @@ namespace rawframe::render_scene_gpu {
 /// A reflection probe as the lit pass reads it (std430): its
 /// box's middle relative to the eye and its cube of the atlas, below nought
 /// for none this frame; its half sides, with one where its picture's light
-/// is known; its turn; its light's scale; the irradiance over π its picture
-/// gives, as the frame's block has the sky's; and, where it is lit by place,
+/// is known; its turn; its light's scale, how much of what its windows show open
+/// lies under the skyline, what its cube's alpha is told in, and one where it has
+/// windows; the irradiance over π its picture gives, as the frame's block has the
+/// sky's, and last how much of it is the picture's own; and, where it is lit by place,
 /// the half sides of the box its places stand in and what their light is told
 /// in, how many there are along each axis, and where their light begins, in
 /// sixteen bytes.

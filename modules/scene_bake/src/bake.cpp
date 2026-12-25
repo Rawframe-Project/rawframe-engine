@@ -133,16 +133,22 @@ double wallAlong(const BakedRoom& room, const std::array<double, 3>& way) noexce
 } // namespace
 
 std::vector<BakedRoom> roomsAbout(std::span<const render_scene::ProbeInstance> probes,
-                                  const std::array<double, 3>& position,
-                                  const std::array<float, 4>& rotation) {
-    const std::array<std::array<double, 3>, 3> kPicture = axesOf(rotation);
+                                  const render_scene::ProbeInstance& probe) {
+    const std::array<std::array<double, 3>, 3> kPicture = axesOf(probe.rotation);
+    // As a frame ranks them (`ProbeInstance` in render_scene).
+    const auto kRank = [](const render_scene::ProbeInstance& each) {
+        return std::tuple{-static_cast<std::int64_t>(each.probe.priority),
+                          each.probe.halfX * each.probe.halfY * each.probe.halfZ,
+                          each.entity};
+    };
     std::vector<BakedRoom> made;
     for (const render_scene::ProbeInstance& kEach : probes) {
         BakedRoom room{.half = {kEach.probe.halfX, kEach.probe.halfY, kEach.probe.halfZ}};
-        const std::array<double, 3> kTo = {
-            position[0] - kEach.position[0], position[1] - kEach.position[1], position[2] - kEach.position[2]};
+        const std::array<double, 3> kTo = {probe.position[0] - kEach.position[0],
+                                           probe.position[1] - kEach.position[1],
+                                           probe.position[2] - kEach.position[2]};
         const std::array<std::array<double, 3>, 3> kAxes = axesOf(kEach.rotation);
-        bool within = kEach.probe.environment != 0;
+        bool within = kEach.probe.environment != 0 && !(kRank(kEach) < kRank(probe));
         for (std::size_t axis = 0; axis < 3; ++axis) {
             room.from[axis] = dot(kTo, kAxes[axis]);
             // Neither one of no size nor one of no number holds anything.
@@ -155,6 +161,8 @@ std::vector<BakedRoom> roomsAbout(std::span<const render_scene::ProbeInstance> p
             made.push_back(room);
         }
     }
+    // As many as a picture tells.
+    made.resize(std::min<std::size_t>(made.size(), 8));
     return made;
 }
 
@@ -229,7 +237,7 @@ pictureOf(std::span<const BakedFace> faces, std::uint32_t width, std::span<const
                 picture.rgb.push_back(static_cast<float>(sum[channel]));
             }
             if (!rooms.empty()) {
-                picture.own.push_back(static_cast<float>(sum[3]));
+                picture.own.push_back(static_cast<float>(sum[3] * static_cast<double>(rooms.size())));
             }
         }
     }

@@ -414,7 +414,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
         PlacingBlock placing{
             .turn = room.turn,
             .extent = {kVolume.half[0], kVolume.half[1], kVolume.half[2], 0},
-            .walls = {kProbe.environment != 0 ? room.place[3] : -1, room.light[0], 0, 0},
+            .walls = {kProbe.environment != 0 ? room.place[3] : -1, room.light[0], room.light[2], 0},
             .sky = {view.sky[0], view.sky[1], view.sky[2], view.environment[3]},
             .ground = view.ground,
             .above = view.above,

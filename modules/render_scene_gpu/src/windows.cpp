@@ -42,8 +42,8 @@ Way wayOf(std::size_t face, std::size_t column, std::size_t row, std::size_t sid
     }
 }
 
-/// The cell of an outlook that `way` goes through.
-std::size_t cellOf(const Way& way) noexcept {
+/// What `outlook` shows along `way`, evenly between the cells of a face.
+std::array<float, 4> along(const Outlook& outlook, const Way& way) noexcept {
     const Way kFar = {std::abs(way[0]), std::abs(way[1]), std::abs(way[2])};
     const std::size_t kAxis = kFar[0] >= kFar[1] && kFar[0] >= kFar[2] ? 0 : (kFar[1] >= kFar[2] ? 1 : 2);
     const float kMost = std::max(kFar[kAxis], 1e-12F);
@@ -51,11 +51,27 @@ std::size_t cellOf(const Way& way) noexcept {
     const float kSign = kBack ? -1.0F : 1.0F;
     const float kS = (kAxis == 0 ? -kSign * way[2] : kAxis == 1 ? way[0] : kSign * way[0]) / kMost;
     const float kT = (kAxis == 1 ? kSign * way[2] : -way[1]) / kMost;
-    const auto kCell = [](float value) {
+    const auto kPlace = [](float value) {
         constexpr auto kLast = static_cast<float>(kOutlookSide - 1);
-        return static_cast<std::size_t>(std::clamp((value + 1) / 2 * static_cast<float>(kOutlookSide), 0.0F, kLast));
+        return std::clamp(((value + 1) / 2 * static_cast<float>(kOutlookSide)) - 0.5F, 0.0F, kLast);
     };
-    return ((((kAxis * 2) + (kBack ? 1 : 0)) * kOutlookSide) + kCell(kT)) * kOutlookSide + kCell(kS);
+    const std::size_t kFirst = ((kAxis * 2) + (kBack ? 1 : 0)) * kOutlookSide * kOutlookSide;
+    const float kAcross = kPlace(kS);
+    const float kDown = kPlace(kT);
+    const auto kColumn = static_cast<std::size_t>(kAcross);
+    const auto kRow = static_cast<std::size_t>(kDown);
+    std::array<float, 4> made{};
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        const std::size_t kRight = std::min(kColumn + (corner % 2), kOutlookSide - 1);
+        const std::size_t kLower = std::min(kRow + (corner / 2), kOutlookSide - 1);
+        const float kX = kAcross - static_cast<float>(kColumn);
+        const float kY = kDown - static_cast<float>(kRow);
+        const float kShare = (corner % 2 == 0 ? 1 - kX : kX) * (corner / 2 == 0 ? 1 - kY : kY);
+        for (std::size_t channel = 0; channel < 4; ++channel) {
+            made[channel] += kShare * outlook.ways[kFirst + (kLower * kOutlookSide) + kRight][channel];
+        }
+    }
+    return made;
 }
 
 float dot(const Way& a, const Way& b) noexcept {
@@ -90,7 +106,7 @@ float edgeAlong(const render_scene::SceneFrame& frame, const Way& way) noexcept 
 } // namespace
 
 Outlook outlookOf(const texture::Texture& cube) noexcept {
-    Outlook made{};
+    Outlook made;
     if (!texture::isEnvironment(cube)) {
         return made;
     }
@@ -105,6 +121,7 @@ Outlook outlookOf(const texture::Texture& cube) noexcept {
         return made;
     }
     std::array<float, 6 * kOutlookSide * kOutlookSide> whole{};
+    float most = 0;
     for (std::uint32_t face = 0; face < 6; ++face) {
         // A picture of fewer texels than cells has each of them in several.
         const std::uint32_t kSteps = std::max(kSide, static_cast<std::uint32_t>(kOutlookSide));
@@ -115,16 +132,20 @@ Outlook outlookOf(const texture::Texture& cube) noexcept {
                 const std::size_t kCell =
                     ((face * kOutlookSide) + (y * kOutlookSide / kSteps)) * kOutlookSide + (x * kOutlookSide / kSteps);
                 for (std::size_t channel = 0; channel < 4; ++channel) {
-                    made[kCell][channel] += kTexel[channel];
+                    made.ways[kCell][channel] += kTexel[channel];
                 }
+                most = std::max(most, kTexel[3]);
                 whole[kCell] += 1;
             }
         }
     }
-    for (std::size_t cell = 0; cell < made.size(); ++cell) {
-        for (float& value : made[cell]) {
+    // Some way ends at a wall, so the most is all of one.
+    made.rooms = static_cast<std::uint32_t>(std::clamp(std::round(most), 1.0F, 8.0F));
+    for (std::size_t cell = 0; cell < made.ways.size(); ++cell) {
+        for (float& value : made.ways[cell]) {
             value /= std::max(whole[cell], 1.0F);
         }
+        made.ways[cell][3] /= static_cast<float>(made.rooms);
     }
     return made;
 }
@@ -141,6 +162,8 @@ PastWindows pastWindows(const render_scene::SceneFrame& frame,
     // The few rooms that hold its middle; a fifth is not looked for.
     std::array<About, 4> about{};
     std::size_t count = 0;
+    // The first that hold it wholly were there when its picture was taken.
+    std::uint32_t inPicture = kOwn->second.rooms - 1;
     for (std::size_t next = at + 1; next < frame.probes.size() && count < about.size(); ++next) {
         const render_scene::SceneProbe& kNext = frame.probes[next];
         const auto kKnown = known.find(kNext.environment);
@@ -161,6 +184,10 @@ PastWindows pastWindows(const render_scene::SceneFrame& frame,
             room.at[axis] = std::clamp(room.at[axis], -room.half[axis], room.half[axis]);
         }
         room.holds = std::clamp(1 - past, 0.0F, 1.0F);
+        if (inPicture > 0 && room.holds >= 1) {
+            --inPicture;
+            continue;
+        }
         if (room.holds > 0) {
             about[count++] = room;
         }
@@ -179,9 +206,10 @@ PastWindows pastWindows(const render_scene::SceneFrame& frame,
                 float seen = 0;
                 for (std::size_t cell = 0; cell < 4; ++cell) {
                     seen +=
-                        1 - std::min(kOwn->second[((((face * kOutlookSide) + (row * 2) + (cell / 2)) * kOutlookSide) +
-                                                   (column * 2) + (cell % 2))][3],
-                                     1.0F);
+                        1 -
+                        std::min(kOwn->second.ways[((((face * kOutlookSide) + (row * 2) + (cell / 2)) * kOutlookSide) +
+                                                    (column * 2) + (cell % 2))][3],
+                                 1.0F);
                 }
                 // By the angle the cell has.
                 const float kWeight = seen / (kLong * std::sqrt(kLong));
@@ -205,9 +233,10 @@ PastWindows pastWindows(const render_scene::SceneFrame& frame,
                         wall =
                             std::abs(along[axis]) > 1e-5F ? std::min(wall, (kTo - kNext.at[axis]) / along[axis]) : wall;
                     }
-                    const std::array<float, 4>& kSeen = (*kNext.outlook)[cellOf({kNext.at[0] + (along[0] * wall),
-                                                                                 kNext.at[1] + (along[1] * wall),
-                                                                                 kNext.at[2] + (along[2] * wall)})];
+                    const std::array<float, 4> kSeen = along(*kNext.outlook,
+                                                             {kNext.at[0] + (along[0] * wall),
+                                                              kNext.at[1] + (along[1] * wall),
+                                                              kNext.at[2] + (along[2] * wall)});
                     for (std::size_t channel = 0; channel < 3; ++channel) {
                         made.light[channel] += left * kNext.holds * kNext.intensity * kSeen[channel];
                     }

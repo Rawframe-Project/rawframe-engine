@@ -212,6 +212,7 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     constexpr std::uint64_t kMissing = 0x0e6b93d4c1a7582fULL;
     constexpr std::uint64_t kOpen = 0x41d8f0637eb52c9aULL;
     constexpr std::uint64_t kBlue = 0x5be20c91f4a76d38ULL;
+    constexpr std::uint64_t kBothOpen = 0x1c84a7e05d3bf962ULL;
     const std::shared_ptr<const texture::Texture> kCube =
         cubeOf({{{0, 1, 0}, {0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {1, 1, 0}, {1, 0, 0}}});
     const std::shared_ptr<const texture::Texture> kGreenCube =
@@ -219,7 +220,15 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     // The green room without its wall behind.
     texture::Texture open = *kGreenCube;
     std::fill_n(open.levels[0].bytes.begin() + (std::ptrdiff_t{4} * 4 * 4 * 8), 4 * 4 * 8, std::byte{0});
+    // And one of a room within another that was in its picture, open there too:
+    // its share told in two.
+    texture::Texture bothOpen = open;
+    for (std::size_t texel = 0; texel < std::size_t{4} * 4 * 4; ++texel) {
+        bothOpen.levels[0].bytes[(texel * 8) + 6] = std::byte{0x00};
+        bothOpen.levels[0].bytes[(texel * 8) + 7] = std::byte{0x40};
+    }
     const auto kOpenCube = std::make_shared<const texture::Texture>(std::move(open));
+    const auto kBothOpenCube = std::make_shared<const texture::Texture>(std::move(bothOpen));
     const std::shared_ptr<const texture::Texture> kBlueCube =
         cubeOf({{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}});
     const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
@@ -231,6 +240,9 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
         }
         if (id == kBlue) {
             return kBlueCube;
+        }
+        if (id == kBothOpen) {
+            return kBothOpenCube;
         }
         return id == kGreen ? kGreenCube : nullptr;
     };
@@ -318,7 +330,7 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     RAWFRAME_EXPECT(kYellow(kAway) && kYellow(kSky));
     // Where the room's wall behind is open, the sky's yellow is seen through it
     // over the edge of what stands there, and below the edge dark land; in a blue
-    // hall, the hall.
+    // hall, the hall, unless that was about it when its picture was taken.
     render_scene::SceneProbe opening = kGreenRoomProbe;
     opening.environment = kOpen;
     frame.probes = {opening};
@@ -333,10 +345,18 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     frame.probes = {opening, hall};
     kNamed();
     const std::array<int, 3> kInHall = kCenter(frame);
+    opening.environment = kBothOpen;
+    frame.probes = {opening, hall};
+    kNamed();
+    const std::array<int, 3> kFromBoth = kCenter(frame);
     print("in the hall", kInHall);
+    print("out of both", kFromBoth);
     print("over the edge", kOver);
     print("under it", kUnder);
-    RAWFRAME_EXPECT(kYellow(kOver) && kUnder[0] + 60 < kOver[0] && kUnder[1] + 60 < kOver[1] && mostly(kInHall, 2));
+    RAWFRAME_EXPECT(kYellow(kOver) && kUnder[0] + 60 < kOver[0] && kUnder[1] + 60 < kOver[1] && mostly(kInHall, 2) &&
+                    std::ranges::equal(kFromBoth, kUnder, [](int left, int right) {
+                        return std::abs(left - right) <= 2;
+                    }));
 }
 
 RAWFRAME_TEST(WhatTheSkyGivesIsApartFromHowItLooks) {

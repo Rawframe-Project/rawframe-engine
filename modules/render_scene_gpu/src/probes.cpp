@@ -225,6 +225,14 @@ std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& fra
         }
         block.extent[3] = 1;
         block.irradiance = kLearned->second;
+        // Its alpha counts the rooms it was taken in.
+        const auto kOutlook = outlooks_.find(kProbe.environment);
+        const float kOwn =
+            1 / static_cast<float>(kOutlook != outlooks_.end() ? kOutlook->second.rooms : std::uint32_t{1});
+        for (std::array<float, 4>& term : block.irradiance) {
+            term[3] *= kOwn;
+        }
+        block.light[2] = kOwn;
         // The mean of its alpha short of one: it has windows.
         if (block.irradiance[0][3] * kEven < 0.9999F) {
             const PastWindows kPast =

@@ -17,6 +17,9 @@ namespace rawframe::texture_import {
 namespace {
 
 using Vec = std::array<double, 3>;
+/// How many rooms one picture may be taken in.
+constexpr float kMostRooms = 8;
+
 /// Red, green and blue, and how much of what is seen there is the picture's own.
 using Light = std::array<float, 4>;
 
@@ -524,7 +527,7 @@ result::Result<LightImage> decodeRadiance(std::span<const std::byte> source, con
         const std::size_t kTexels = std::size_t{image.width} * image.height;
         image.own.reserve(kTexels);
         for (std::size_t texel = 0; texel < kTexels; ++texel) {
-            image.own.push_back(std::min(image.rgb[(kTexels + texel) * 3], 1.0F));
+            image.own.push_back(std::min(image.rgb[(kTexels + texel) * 3], kMostRooms));
         }
         image.rgb.resize(kTexels * 3);
     }

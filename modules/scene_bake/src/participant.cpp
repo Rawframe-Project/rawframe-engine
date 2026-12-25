@@ -250,7 +250,7 @@ private:
             }
             wanted_.push_back(Wanted{.position = kProbe.position,
                                      .rotation = kProbe.rotation,
-                                     .rooms = roomsAbout(scene_->probes(), kProbe.position, kProbe.rotation),
+                                     .rooms = roomsAbout(scene_->probes(), kProbe),
                                      .environment = kId,
                                      .path = kDeclared->path});
         }

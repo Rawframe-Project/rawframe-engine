@@ -136,8 +136,8 @@ struct Exposure
 // relative to the eye and its cube of the atlas, below nought for none;
 // its half sides, with one where its picture's light is known; how the box
 // and its picture are turned (a quaternion); its light's scale, how much
-// of what its windows show open lies under the skyline, and last one where its
-// picture has windows; the irradiance over π its picture gives, as the
+// of what its windows show open lies under the skyline, what its cube's alpha is
+// told in, and one where its picture has windows; the irradiance over π its picture gives, as the
 // frame has the sky's, and how much of it is the picture's own; and the
 // places in its box, where it is lit by place.
 struct Probe
@@ -1203,7 +1203,7 @@ float3 probedAt(uint4 range,
             const float4 seen =
                 probeAtlas.SampleLevel(environmentSampler, float4(toward, probe.place.w), roughness * 7.0);
             shown = probe.light.x * seen.rgb;
-            own = seen.a;
+            own = seen.a * probe.light.z;
         }
         const float byWindow = 1.0 - ownOf(probe, own);
         around += left.x * holds * (about + byWindows(probe, ownAbout, normal));

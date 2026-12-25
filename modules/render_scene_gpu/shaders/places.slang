@@ -13,7 +13,8 @@ import ways;
 struct Placing
 {
     // How its box is turned, and the probe's picture that shows its walls:
-    // its cube of the atlas, below nought for none, and its light's scale.
+    // its cube of the atlas, below nought for none, its light's scale, and what
+    // its alpha is told in.
     float4 turn;
     float4 extent;
     float4 walls;
@@ -106,7 +107,7 @@ float3 wallsAlong(float3 at, float3 way)
     const float3 far = (extent - at * sign(way)) / max(abs(way), float3(1e-5));
     const float3 meets = at + way * min(min(far.x, far.y), far.z);
     const float4 seen = pictures.SampleLevel(blended, float4(meets, placing.walls.x), 2.0);
-    return seen.rgb / clamp(seen.a, 0.1, 1.0) * placing.walls.y;
+    return seen.rgb / clamp(seen.a * placing.walls.z, 0.1, 1.0) * placing.walls.y;
 }
 
 [shader("compute")]
