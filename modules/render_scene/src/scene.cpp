@@ -23,6 +23,7 @@
 #include "skyline.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -1007,9 +1008,12 @@ void Scene::State::castIntoCascades(const SceneCamera& camera) {
         cascade.casterCount = static_cast<std::uint32_t>(shadows.casters.size()) - cascade.firstCaster;
     }
     // The models are chosen; the plants are by what asks cell by cell.
-    shadows.beside = litPieces(camera);
+    // MEASURING: RF_BESIDE 1 leaves the lit particles out of what asks, 2 the glass and water.
+    static const char* const kLeft = std::getenv("RF_BESIDE");
+    static const int kMask = kLeft != nullptr ? std::atoi(kLeft) : 0;
+    shadows.beside = (kMask & 1) != 0 ? std::vector<ShadowAsking>{} : litPieces(camera);
     const Vector kForward = axesOf(camera)[2];
-    for (ShadowAsking box : glass) {
+    for (ShadowAsking box : (kMask & 2) != 0 ? std::vector<ShadowAsking>{} : glass) {
         float middle = 0;
         float reach = 0;
         for (std::size_t axis = 0; axis < 3; ++axis) {
