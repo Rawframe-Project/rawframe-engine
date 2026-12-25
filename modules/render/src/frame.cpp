@@ -178,6 +178,21 @@ struct Framer::State {
                             PassTime{.pass = kDone.timesNamed[at],
                                      .nanoseconds = static_cast<std::uint64_t>(static_cast<double>(kTicks) * period)});
                     }
+                    // MEASURING: from the first pass's begin to the last one's end, and what
+                    // lies between the last end of the frame before and this first begin.
+                    static std::uint64_t endedBefore = 0;
+                    if (!ticks.empty()) {
+                        const auto [kLeast, kMost] = std::ranges::minmax(ticks);
+                        const auto kSpan = [&](std::uint64_t many) {
+                            return static_cast<std::uint64_t>(static_cast<double>(many) * period);
+                        };
+                        passTimes.push_back(
+                            PassTime{.pass = "(whole on the card)", .nanoseconds = kSpan(kMost - kLeast)});
+                        passTimes.push_back(PassTime{
+                            .pass = "(card idle before)",
+                            .nanoseconds = endedBefore != 0 && kLeast > endedBefore ? kSpan(kLeast - endedBefore) : 0});
+                        endedBefore = kMost;
+                    }
                 }
             }
         }
