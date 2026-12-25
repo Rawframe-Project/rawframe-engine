@@ -45,6 +45,17 @@ foreach(line IN LISTS rawframe_module_lines)
     set(RAWFRAME_KNOWN_MODULE_${CMAKE_MATCH_1} TRUE)
 endforeach()
 
+# Source locations, in diagnostics and in vendored code's own reports, name
+# paths in the repository and never the folders of the machine that built it: a
+# program is given to players. tools/build_paths.py looks for what is left.
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    cmake_path(NATIVE_PATH PROJECT_SOURCE_DIR rawframe_native_root)
+    add_compile_options("/clang:-fmacro-prefix-map=${PROJECT_SOURCE_DIR}/="
+                        "/clang:-fmacro-prefix-map=${rawframe_native_root}\\=")
+elseif(NOT MSVC)
+    add_compile_options("-fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=")
+endif()
+
 add_library(rawframe_policy INTERFACE)
 # What the address sanitizer tree compiles every module with, beside the
 # warnings: the sanitizers, their optimization and the fuzz coverage.
@@ -110,9 +121,6 @@ else()
         -Wno-missing-field-initializers
         -fno-exceptions -fno-rtti
         -ffp-contract=off  # no fused multiply-add behind our back: deterministic simulation
-        # Source locations in diagnostics name repository paths, never the
-        # build machine's directories.
-        -fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=
     )
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         # GCC 14's optimizer warns of these inside the standard library (an

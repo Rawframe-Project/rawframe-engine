@@ -82,8 +82,11 @@ if [ ! -f "$out/client.log" ]; then
     echo "the client never started; the launcher ended $status; the server's log ends:"
     tail -n 20 "$out/server.log" 2>/dev/null | cut -c1-400
 fi
+# Nothing in it, the logs of the run among it, tells whose machine built it.
+clean=no
+python3 "$(dirname "$0")/../../../tools/build_paths.py" "$out" && clean=yes
 echo "export: keys $(ls "$out/library/keys" | tr '\n' ' ')fonts read $(field client.log fontsRead)," \
     "admitted $(field client.log admitted), frames shown $(field client.log framesShown)," \
     "titled: $titled, icons: ${icons:-none}," \
     "client stopped $(stopped client.log exit), server stopped $(stopped server.log exit)," \
-    "the launcher's code the client's: $same, controls readable: $readable"
+    "the launcher's code the client's: $same, controls readable: $readable, tells no build folder: $clean"

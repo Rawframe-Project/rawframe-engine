@@ -63,15 +63,33 @@ mkdir -p "$work/openssl" "$work/msquic"
 
 # OpenSSL builds out of tree. No shared objects, tests, docs, or programs:
 # MsQuic links the two libraries and nothing else.
+#
+# A program that links them holds the name of every source file and of the
+# folders OpenSSL is told it is installed in, and is given to players: neither
+# may tell whose machine built it. So OpenSSL is configured for a folder there
+# is none of, reads no configuration from it, and is moved to the prefix; and
+# its sources are copied beside where it builds, which it then names them from.
+# Windows' two folders may lie on two drives, so there and for MsQuic the
+# compiler leaves the tree's root out.
+nowhere=/nonexistent
+[ "$windows" = 0 ] || nowhere="C:/nonexistent"
+neutral=(--prefix="$nowhere" --openssldir="$nowhere/ssl" --libdir=lib no-autoload-config)
+sources="$root/openssl"
+if [ "$windows" = 0 ]; then
+    cp -R "$root/openssl" "$work/source"
+    sources="$work/source"
+fi
 if [ "$windows" = 1 ]; then
+    rooted="$(cygpath -w "$PWD")"
     (
         cd "$work/openssl"
+        export _CL_="-d1trimfile:\"$rooted\\\\\""
         CC=cl "${RAWFRAME_PERL:-perl}" "$(cygpath -m "$root/openssl/Configure")" "$openssl_target" \
             no-shared no-tests no-docs no-apps no-asm \
-            --prefix="$(cygpath -m "$prefix")" --openssldir="$(cygpath -m "$prefix/ssl")" --libdir=lib \
+            "${neutral[@]}" \
             >"$work/openssl.log" 2>&1
         nmake -nologo build_libs >>"$work/openssl.log" 2>&1
-        nmake -nologo install_dev >>"$work/openssl.log" 2>&1
+        nmake -nologo install_dev "DESTDIR=$(cygpath -w "$work/installed")" >>"$work/openssl.log" 2>&1
     ) || { tail -30 "$work/openssl.log"; exit 1; }
 elif [ -n "$android_ndk" ]; then
     # OpenSSL finds the NDK's clang on the path and names its target itself.
@@ -79,29 +97,31 @@ elif [ -n "$android_ndk" ]; then
         cd "$work/openssl"
         export ANDROID_NDK_ROOT="$android_ndk"
         PATH="$android_ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-        CC=clang perl "$root/openssl/Configure" "$openssl_target" no-shared no-tests no-docs no-apps \
-            -D__ANDROID_API__="$android_api" --prefix="$prefix" --libdir=lib -fPIC >"$work/openssl.log" 2>&1
+        CC=clang perl "$sources/Configure" "$openssl_target" no-shared no-tests no-docs no-apps \
+            -D__ANDROID_API__="$android_api" "${neutral[@]}" -fPIC >"$work/openssl.log" 2>&1
         make -j"$jobs" build_libs >>"$work/openssl.log" 2>&1
-        make install_dev >>"$work/openssl.log" 2>&1
+        make install_dev DESTDIR="$work/installed" >>"$work/openssl.log" 2>&1
     ) || { tail -30 "$work/openssl.log"; exit 1; }
 elif [ -n "$ios" ]; then
     # OpenSSL's xcrun targets find the SDK's clang and sysroot themselves.
     (
         cd "$work/openssl"
-        perl "$root/openssl/Configure" "$openssl_target" no-shared no-tests no-docs no-apps \
-            -mios-simulator-version-min="$ios" --prefix="$prefix" --libdir=lib >"$work/openssl.log" 2>&1
+        perl "$sources/Configure" "$openssl_target" no-shared no-tests no-docs no-apps \
+            -mios-simulator-version-min="$ios" "${neutral[@]}" >"$work/openssl.log" 2>&1
         make -j"$jobs" build_libs >>"$work/openssl.log" 2>&1
-        make install_dev >>"$work/openssl.log" 2>&1
+        make install_dev DESTDIR="$work/installed" >>"$work/openssl.log" 2>&1
     ) || { tail -30 "$work/openssl.log"; exit 1; }
 else
     (
         cd "$work/openssl"
-        CC="$compiler" perl "$root/openssl/Configure" "$openssl_target" no-shared no-tests no-docs no-apps \
-            --prefix="$prefix" --libdir=lib -fPIC >"$work/openssl.log" 2>&1
+        CC="$compiler" perl "$sources/Configure" "$openssl_target" no-shared no-tests no-docs no-apps \
+            "${neutral[@]}" -fPIC >"$work/openssl.log" 2>&1
         make -j"$jobs" build_libs >>"$work/openssl.log" 2>&1
-        make install_dev >>"$work/openssl.log" 2>&1
+        make install_dev DESTDIR="$work/installed" >>"$work/openssl.log" 2>&1
     ) || { tail -30 "$work/openssl.log"; exit 1; }
 fi
+mkdir -p "$prefix"
+mv "$work/installed/nonexistent/include" "$work/installed/nonexistent/lib" "$prefix/"
 
 # MsQuic with OpenSSL as its TLS library, logging compiled out. Its warning
 # flags are chosen by the C++ compiler, so that is named too. It builds with
@@ -113,7 +133,7 @@ fi
 # programs.
 (
     if [ "$windows" = 1 ]; then
-        export _CL_="-WX- -GL-"
+        export _CL_="-WX- -GL- -d1trimfile:\"$rooted\\\\\""
     fi
     compilers=(-DCMAKE_C_COMPILER="$compiler" -DCMAKE_CXX_COMPILER="$cxx_compiler")
     if [ -n "$android_ndk" ]; then
@@ -128,6 +148,9 @@ fi
                    -DCMAKE_OSX_DEPLOYMENT_TARGET="$ios" -DCMAKE_C_COMPILER="$(xcrun -f clang)"
                    -DCMAKE_CXX_COMPILER="$(xcrun -f clang++)" -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH
                    -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH)
+    fi
+    if [ "$windows" = 0 ]; then
+        compilers+=(-DCMAKE_C_FLAGS="-ffile-prefix-map=$PWD/=" -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$PWD/=")
     fi
     cmake -S "$root/msquic" -B "$work/msquic" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         "${compilers[@]}" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \

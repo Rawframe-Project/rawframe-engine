@@ -671,12 +671,14 @@ int main(int argc, char** argv) {
         return kNamed != tools.end() ? fs::absolute(kNamed->second)
                                      : toolDirectory / (std::string{"rawframe-"} + name + kSuffix);
     };
-    // What goes to a player: from the shipping programs under
-    // `<tools>/player/`, where the tools came with them.
+    // What goes to a player: all of it the shipping programs under
+    // `<tools>/player/`, where the tools came with such a folder, and never some
+    // of those beside development ones.
+    const fs::path kPlayer = toolDirectory / "player";
+    std::error_code none;
+    const bool kShips = fs::exists(kPlayer, none);
     const auto kPlayers = [&](const char* name) {
-        std::error_code missing;
-        const fs::path kShipping = toolDirectory / "player" / (std::string{"rawframe-"} + name + kSuffix);
-        return !tools.contains(name) && fs::exists(kShipping, missing) ? kShipping : kTool(name);
+        return kShips && !tools.contains(name) ? kPlayer / (std::string{"rawframe-"} + name + kSuffix) : kTool(name);
     };
     // What a web export takes from the web build, under `<tools>/web/`.
     const auto kWebFile = [&](const char* name, const char* file) {
@@ -693,6 +695,9 @@ int main(int argc, char** argv) {
     std::vector<std::pair<std::string, fs::path>> needed = {{"the cook tool", kTool("cook")},
                                                             {"the build tool", kTool("build")},
                                                             {"the dedicated server", kPlayers("server")}};
+    if (kShips) {
+        needed.emplace_back("the version of the player's programs", kPlayer / "version.txt");
+    }
     if (target == Target::Native) {
         needed.emplace_back("the client", kPlayers("client"));
         needed.emplace_back("the launcher", kPlayers("play"));
@@ -721,6 +726,22 @@ int main(int argc, char** argv) {
     for (const auto& [kWhat, kPath] : needed) {
         if (!fs::exists(kPath, error)) {
             std::fprintf(stderr, "rawframe-export: %s is not at %s\n", kWhat.c_str(), kPath.string().c_str());
+            return 1;
+        }
+    }
+    if (kShips) {
+        std::string version = readText(kPlayer / "version.txt").value_or(std::string{});
+        version.erase(std::ranges::find_if(version,
+                                           [](char each) {
+                                               return each == '\r' || each == '\n';
+                                           }),
+                      version.end());
+        if (version != RAWFRAME_ENGINE_VERSION) {
+            std::fprintf(stderr,
+                         "rawframe-export: the programs in %s are of version %s and these tools of %s\n",
+                         kPlayer.string().c_str(),
+                         version.c_str(),
+                         RAWFRAME_ENGINE_VERSION);
             return 1;
         }
     }
