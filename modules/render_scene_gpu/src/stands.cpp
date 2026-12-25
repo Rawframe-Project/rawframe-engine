@@ -1,6 +1,7 @@
 #include "stands.h"
 
 #include "clumps.h"
+#include "environment.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -12,6 +13,7 @@ namespace rawframe::render_scene_gpu {
 result::Result<Stood> Stood::create(render::Device& device) {
     Stood made;
     RAWFRAME_TRY_ASSIGN(made.stands_, cover_gpu::Stands::create(device));
+    RAWFRAME_TRY_ASSIGN(made.asked_, cover_gpu::Asked::create(device));
     return made;
 }
 
@@ -60,6 +62,17 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
             return kPlace == places.end() ? 0U : kPlace->second;
         },
         mostPlants);
+    // A headset's eyes share their cascades, and so may a mirror and its view;
+    // the depth of several samples has one of them alone.
+    askable_ = !frame.headset && frame.samples == 1 &&
+               (!frame.mirror.has_value() || frame.mirror->frame->shadows.count > 0) &&
+               std::ranges::any_of(plan_.batches, [this](const cover_gpu::StandBatch& batch) {
+                   return batch.view > 0 && batch.view < mirror_;
+               });
+}
+
+std::uint64_t Stood::askedBytes() const noexcept {
+    return askable_ ? cover_gpu::Asked::uploads() : 0;
 }
 
 result::Status Stood::hold(const render_scene::SceneFrame& frame, render::UploadShare& share) {
@@ -82,6 +95,9 @@ std::vector<std::uint64_t> Stood::meshes() const {
 
 result::Status Stood::declare(const render_scene::SceneFrame& frame,
                               const std::map<std::uint64_t, const HeldMesh*>& usable,
+                              const FrameBlock& block,
+                              std::uint32_t width,
+                              std::uint32_t height,
                               Placed& placed) {
     std::vector<cover_gpu::Indices> indices;
     for (const cover_gpu::StandRange& kRange : plan_.ranges) {
@@ -92,7 +108,31 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
                                                                      .first = kMesh->second->firstIndex(),
                                                                      .vertex = kMesh->second->firstVertex()});
     }
-    RAWFRAME_TRY(stands_->declare(plan_, indices));
+    const render_scene::SceneShadows& kShadows = frame.shadows;
+    cover_gpu::AskingView view;
+    std::vector<cover_gpu::AskingBox> boxes;
+    if (askable_) {
+        view = {.toPoint = inverseOf(block.viewProjection),
+                .maps = block.cascades,
+                .count = static_cast<std::uint32_t>(kShadows.count),
+                .forward = frame.forward,
+                .ends = block.cascadeFar,
+                .distance = kShadows.distance,
+                .width = width,
+                .height = height};
+        for (const render_scene::ShadowAsking& kBox : kShadows.beside) {
+            boxes.push_back({.map = kBox.cascade, .least = kBox.least, .most = kBox.most});
+        }
+    }
+    RAWFRAME_TRY(asked_->declare(view, boxes));
+    std::vector<cover_gpu::AskedMap> maps;
+    for (std::uint32_t at = 0; asked_->enabled() && at < kShadows.count; ++at) {
+        maps.push_back({.view = at + 1,
+                        .map = at,
+                        .beside = kShadows.cascades.at(at).texel * render_scene::kTexelsAskedBeside,
+                        .toMap = block.cascades.at(at)});
+    }
+    RAWFRAME_TRY(stands_->declare(plan_, indices, maps));
     if (!stands_->enabled()) {
         return {};
     }
@@ -152,6 +192,22 @@ result::Status Stood::addPasses(render::Frame& open, std::vector<mrhiAccess>& re
             .range = {.baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = 1, .aspect = {}}});
     }
     return {};
+}
+
+result::Status Stood::addAsked(render::Frame& open, mrhiResourceId depth) {
+    if (!asks()) {
+        return {};
+    }
+    RAWFRAME_TRY(asked_->addPasses(open, render::requestKey(depth.index1, depth.generation)));
+    return stands_->addAsked(open, asked_->grids());
+}
+
+result::Status Stood::recordAsked() {
+    if (!asks()) {
+        return {};
+    }
+    RAWFRAME_TRY(asked_->record());
+    return stands_->recordAsked();
 }
 
 result::Status Stood::record() {

@@ -14,6 +14,7 @@
 #include "rawframe/render/uploads.h"
 #include "rawframe/result/result.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -23,6 +24,17 @@ namespace rawframe::cover_gpu {
 
 /// The bytes a frame uploads to choose from `plan`, but for the plants.
 [[nodiscard]] std::uint64_t uploadedBy(const StandPlan& plan) noexcept;
+
+/// A view of a plan that is one of the maps visible places ask (asked.h), by its
+/// place among them: its plants are chosen once the asking is done.
+struct AskedMap {
+    std::uint32_t view = 0;
+    std::uint32_t map = 0;
+    /// How far beside itself a place asks, in meters.
+    float beside = 0;
+    /// The World about the eye to the map's clip space, column by column.
+    std::array<float, 16> toMap{};
+};
 
 class Stands {
 public:
@@ -45,14 +57,22 @@ public:
     /// Joins the open frame where `plan`, of the stands `hold` was given,
     /// draws any or a stand's plants are to be written, and the pipelines
     /// are made (asked for here the first time): its buffers declared.
-    /// `indices` are the plan's ranges'.
-    result::Status declare(const StandPlan& plan, std::span<const Indices> indices);
+    /// `indices` are the plan's ranges'; the plants of the views `asked` has are
+    /// chosen by `addAsked`'s pass.
+    result::Status
+    declare(const StandPlan& plan, std::span<const Indices> indices, std::span<const AskedMap> asked = {});
 
     /// Its passes added, where it joined: an upload and the choosing.
     result::Status addPasses(render::Frame& frame);
 
-    /// Its passes recorded, in the order they were added.
+    /// The asked views' choosing added, where it joined and has any: after the
+    /// asking, whose `grids` it reads, and before those views are drawn.
+    result::Status addAsked(render::Frame& frame, std::uint64_t grids);
+
+    /// Its passes recorded, in the order they were added, and then the asked
+    /// views' choosing.
     result::Status record();
+    result::Status recordAsked();
 
     /// The frame ended: what it wrote counts only if it was submitted.
     void ended(bool submitted) noexcept;

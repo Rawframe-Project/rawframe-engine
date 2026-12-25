@@ -538,6 +538,24 @@ enum class ShadowFilter : std::uint8_t {
     ContactHardening
 };
 
+/// A box about the eye that something stands in and asks a cascade for its
+/// shadow.
+struct ShadowAsking {
+    std::size_t cascade = 0;
+    std::array<float, 3> least{};
+    std::array<float, 3> most{};
+
+    friend bool operator==(const ShadowAsking&, const ShadowAsking&) = default;
+};
+
+/// The most a place asks beside itself, in a map's texels: nine across the
+/// square's corner where shadows harden at contact, and one and a half off its
+/// face.
+inline constexpr float kTexelsAskedBeside = 15;
+/// The cells a side of the grid in which a device keeps what is asked of a
+/// cascade (cover_gpu/asked.h).
+inline constexpr float kCellsAsked = 32;
+
 /// The sun's shadows as the view stage derives them (the cascaded
 /// shadow maps): up to four cascades, nearest first, and the models that
 /// cast into each, cascade by cascade, in draw order. None without
@@ -555,6 +573,9 @@ struct SceneShadows {
     std::vector<SceneDraw> casters;
     /// Casters left out past the models' limit, once for each cascade.
     std::size_t overLimit = 0;
+    /// What asks the map and is not in the view's depth: its glass, its water, and
+    /// the lit particles, whose corners ask past the view's edge too.
+    std::vector<ShadowAsking> beside;
 
     friend bool operator==(const SceneShadows&, const SceneShadows&) = default;
 };

@@ -249,6 +249,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     lights();
     candidates.clear();
     sunCandidates.clear();
+    frame.shadows.beside.clear();
+    glass.clear();
     const bool kLightShadows =
         settings.lightShadows.side > 0 && std::ranges::any_of(punctual, [](const LightInstance& light) {
             return light.light.shadows && light.light.lumens > 0;
@@ -536,6 +538,17 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                         : std::pair{NamedFor::View, sizeAt(kAway, radius, kNear)};
             for (const SceneDraw& kRun : std::span{seen}.subspan(kFirst)) {
                 name(kRun.mesh, kRun.material, kWanted.second, kWanted.first);
+            }
+            if (!outside && frame.shadows.count > 0 &&
+                std::ranges::any_of(std::span{seen}.subspan(kFirst), [this](const SceneDraw& run) {
+                    return run.material < translucent.size() && translucent[run.material];
+                })) {
+                ShadowAsking& box = glass.emplace_back(ShadowAsking{.least = center, .most = center});
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    const float kReach = std::abs(half[0][axis]) + std::abs(half[1][axis]) + std::abs(half[2][axis]);
+                    box.least[axis] -= kReach;
+                    box.most[axis] += kReach;
+                }
             }
             if (outside) {
                 seen.resize(kFirst);
@@ -906,16 +919,16 @@ void Scene::State::namePlants() {
     }
 }
 
-std::vector<Scene::State::LitBox> Scene::State::litBoxes(const SceneCamera& camera) const {
+std::vector<ShadowAsking> Scene::State::litBoxes(const SceneCamera& camera) const {
     const Vector kForward = axesOf(camera)[2];
     const SceneShadows& kShadows = frame.shadows;
-    std::vector<LitBox> boxes;
+    std::vector<ShadowAsking> boxes;
     for (const particles::EmitterDraw& emitter : frame.particles.emitters) {
         // A streak shines and takes no light.
         if (!emitter.lit || emitter.streak > 0) {
             continue;
         }
-        std::array<std::optional<LitBox>, std::tuple_size_v<decltype(kShadows.cascades)>> about;
+        std::array<std::optional<ShadowAsking>, std::tuple_size_v<decltype(kShadows.cascades)>> about;
         for (const particles::ParticleRecord& record :
              std::span{frame.particles.records}.subspan(emitter.first, emitter.count)) {
             const float kAbout = particles::asksAbout(record);
@@ -926,17 +939,17 @@ std::vector<Scene::State::LitBox> Scene::State::litBoxes(const SceneCamera& came
                     kAhead - kAbout > kShadows.cascades[at].far) {
                     continue;
                 }
-                LitBox& box =
+                ShadowAsking& box =
                     about[at].has_value()
                         ? *about[at]
-                        : about[at].emplace(LitBox{.cascade = at, .least = record.place, .most = record.place});
+                        : about[at].emplace(ShadowAsking{.cascade = at, .least = record.place, .most = record.place});
                 for (std::size_t axis = 0; axis < 3; ++axis) {
                     box.least[axis] = std::min(box.least[axis], record.place[axis] - kAbout);
                     box.most[axis] = std::max(box.most[axis], record.place[axis] + kAbout);
                 }
             }
         }
-        for (const std::optional<LitBox>& each : about) {
+        for (const std::optional<ShadowAsking>& each : about) {
             if (each.has_value()) {
                 boxes.push_back(*each);
             }
@@ -946,25 +959,23 @@ std::vector<Scene::State::LitBox> Scene::State::litBoxes(const SceneCamera& came
 }
 
 void Scene::State::castIntoCascades(const SceneCamera& camera) {
-    // The most a surface asks beside itself, in texels: nine across the square's
-    // corner where shadows harden at contact, and one and a half off its face.
-    constexpr float kBeside = 15;
     SceneShadows& shadows = frame.shadows;
-    const std::vector<LitBox> kLit = litBoxes(camera);
+    const std::vector<ShadowAsking> kLit = litBoxes(camera);
     std::vector<ShadowedSlice> parts;
     float from = camera.near;
     for (std::size_t at = 0; at < shadows.count; ++at) {
         ShadowCascade& cascade = shadows.cascades[at];
         const auto kPartOf = [&](const SceneCamera& of) {
-            return ShadowedSlice(frame.lights.toSun, of, camera.eye, from, cascade.far, cascade.texel * kBeside);
+            return ShadowedSlice(
+                frame.lights.toSun, of, camera.eye, from, cascade.far, cascade.texel * kTexelsAskedBeside);
         };
         parts.assign(1, kPartOf(camera));
         if (shadowedAlike.has_value()) {
             parts.push_back(kPartOf(*shadowedAlike));
         }
-        for (const LitBox& box : kLit) {
+        for (const ShadowAsking& box : kLit) {
             if (box.cascade == at) {
-                parts.emplace_back(frame.lights.toSun, box.least, box.most, cascade.texel * kBeside);
+                parts.emplace_back(frame.lights.toSun, box.least, box.most, cascade.texel * kTexelsAskedBeside);
             }
         }
         from = cascade.far;
@@ -991,6 +1002,66 @@ void Scene::State::castIntoCascades(const SceneCamera& camera) {
         }
         cascade.casterCount = static_cast<std::uint32_t>(shadows.casters.size()) - cascade.firstCaster;
     }
+    // The models are chosen; the plants are by what asks cell by cell.
+    shadows.beside = litPieces(camera);
+    const Vector kForward = axesOf(camera)[2];
+    for (ShadowAsking box : glass) {
+        float middle = 0;
+        float reach = 0;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            middle += kForward[axis] * (box.least[axis] + box.most[axis]) / 2;
+            reach += std::abs(kForward[axis]) * (box.most[axis] - box.least[axis]) / 2;
+        }
+        for (box.cascade = 0; box.cascade < shadows.count; ++box.cascade) {
+            if ((box.cascade == 0 || middle + reach >= shadows.cascades[box.cascade - 1].far) &&
+                middle - reach <= shadows.cascades[box.cascade].far) {
+                shadows.beside.push_back(box);
+            }
+        }
+    }
+}
+
+std::vector<ShadowAsking> Scene::State::litPieces(const SceneCamera& camera) const {
+    const Vector kForward = axesOf(camera)[2];
+    const SceneShadows& kShadows = frame.shadows;
+    std::vector<ShadowAsking> pieces;
+    for (const particles::EmitterDraw& emitter : frame.particles.emitters) {
+        if (!emitter.lit || emitter.streak > 0) {
+            continue;
+        }
+        for (std::size_t at = 0; at < kShadows.count; ++at) {
+            const float kCell = kShadows.cascades[at].texel * static_cast<float>(kShadows.side) / kCellsAsked;
+            bool begun = false;
+            for (const particles::ParticleRecord& record :
+                 std::span{frame.particles.records}.subspan(emitter.first, emitter.count)) {
+                const float kAbout = particles::asksAbout(record);
+                const float kAhead = dotOf(kForward, record.place);
+                if ((at > 0 && kAhead + kAbout < kShadows.cascades[at - 1].far) ||
+                    kAhead - kAbout > kShadows.cascades[at].far) {
+                    continue;
+                }
+                ShadowAsking own{.cascade = at, .least = record.place, .most = record.place};
+                bool joins = begun;
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    own.least[axis] -= kAbout;
+                    own.most[axis] += kAbout;
+                    joins = joins && std::max(own.most[axis], pieces.back().most[axis]) -
+                                             std::min(own.least[axis], pieces.back().least[axis]) <=
+                                         std::max(kCell, 3 * kAbout);
+                }
+                if (!joins) {
+                    pieces.push_back(own);
+                    begun = true;
+                    continue;
+                }
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    pieces.back().least[axis] = std::min(pieces.back().least[axis], own.least[axis]);
+                    pieces.back().most[axis] = std::max(pieces.back().most[axis], own.most[axis]);
+                }
+            }
+        }
+    }
+    return pieces;
 }
 
 void Scene::State::temporal(const SceneCamera& camera, bool sees) {

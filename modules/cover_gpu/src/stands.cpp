@@ -2,9 +2,11 @@
 
 #include "compute.h"
 #include "generated/choose_container.h"
+#include "rawframe/cover_gpu/asked.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <map>
 #include <string_view>
@@ -55,6 +57,10 @@ struct Stands::State {
     mrhiResourceId instancesResource{};
     mrhiPassId uploadPass{};
     mrhiPassId choosePass{};
+    /// The views whose plants are chosen by what is asked, in a pass of their own.
+    std::vector<AskedMap> asked;
+    mrhiResourceId gridsResource{};
+    mrhiPassId askedPass{};
 
     explicit State(render::Device& device)
         : native(device.native()), pipelines(device, std::span<const std::uint8_t>{kChooseContainer}, kEntries) {
@@ -120,7 +126,7 @@ struct Stands::State {
         return {};
     }
 
-    result::Status declare(const StandPlan& plan, std::span<const Indices> indices) {
+    result::Status declare(const StandPlan& plan, std::span<const Indices> indices, std::span<const AskedMap> maps) {
         bool chooses = !plan.batches.empty() && plan.instances > 0;
         waiting = false;
         if (chooses) {
@@ -148,6 +154,20 @@ struct Stands::State {
             arguments[(at * kArguments) + 3] = indices[at].vertex;
         }
         blocks.assign(batches.size() * kBlockStride, 0);
+        asked.assign(maps.begin(), maps.end());
+        for (StandBatch& batch : batches) {
+            const auto kMap = std::ranges::find(asked, batch.view, &AskedMap::view);
+            if (kMap == asked.end()) {
+                continue;
+            }
+            batch.choosing.where[1] = 1 + (kMap->map * kGridWords);
+            batch.choosing.where[2] = std::bit_cast<std::uint32_t>(kMap->beside);
+            for (std::size_t row = 0; row < 3; ++row) {
+                for (std::size_t column = 0; column < 4; ++column) {
+                    batch.choosing.toMap.at(row).at(column) = kMap->toMap.at((column * 4) + row);
+                }
+            }
+        }
         for (std::size_t at = 0; at < batches.size(); ++at) {
             std::memcpy(blocks.data() + (at * kBlockStride), &batches[at].choosing, sizeof(ChoosingBlock));
         }
@@ -179,18 +199,30 @@ struct Stands::State {
         if (!enabled) {
             return {};
         }
+        return addChoosing(frame, "stands", false, choosePass);
+    }
+
+    /// Whether a batch is of a view that is asked.
+    [[nodiscard]] static bool isAsked(const StandBatch& batch) noexcept {
+        return batch.choosing.where[1] != 0;
+    }
+
+    result::Status addChoosing(render::Frame& frame, std::string_view name, bool late, mrhiPassId& made) {
         std::vector<mrhiAccess> accesses = {wholeOf(blocksResource, mrhi_accessUniform),
                                             wholeOf(wordsResource, mrhi_accessStorageRead),
                                             wholeOf(instancesResource, mrhi_accessStorageWrite),
                                             wholeOf(argumentsResource, mrhi_accessStorageReadWrite)};
+        if (late) {
+            accesses.push_back(wholeOf(gridsResource, mrhi_accessStorageRead));
+        }
         std::vector<const stand::Packed*> read;
         for (const StandBatch& kBatch : batches) {
-            if (!std::ranges::contains(read, stands[kBatch.stand])) {
+            if (isAsked(kBatch) == late && !std::ranges::contains(read, stands[kBatch.stand])) {
                 read.push_back(stands[kBatch.stand]);
                 accesses.push_back(wholeOf(held.at(read.back()).resource, mrhi_accessStorageRead));
             }
         }
-        return addPass(native, frame, "stands", accesses, false, choosePass);
+        return addPass(native, frame, name, accesses, false, made);
     }
 
     result::Status write() {
@@ -224,31 +256,37 @@ struct Stands::State {
             return {};
         }
         RAWFRAME_TRY(write());
-        if (!enabled) {
-            return {};
-        }
+        return enabled ? choose(choosePass, false) : result::Status{};
+    }
+
+    result::Status choose(mrhiPassId pass, bool late) {
         if (mrhiResult outcome = mrhi_success;
-            (outcome = mrhiPass_Begin(native, choosePass)) != mrhi_success ||
-            (outcome = mrhiPass_SetComputePipeline(native, choosePass, pipelines.of(0))) != mrhi_success) {
+            (outcome = mrhiPass_Begin(native, pass)) != mrhi_success ||
+            (outcome = mrhiPass_SetComputePipeline(native, pass, pipelines.of(0))) != mrhi_success) {
             return failed("the stands' choosing could not begin", outcome);
         }
         for (std::size_t at = 0; at < batches.size(); ++at) {
+            if (isAsked(batches[at]) != late) {
+                continue;
+            }
             const Held& kHeld = held.at(stands[batches[at].stand]);
-            const std::array<mrhiBinding, 5> kBindings = {
+            // Every slot bound: what is asked is read by an asked view's alone.
+            const std::array<mrhiBinding, 6> kBindings = {
                 bufferAt(0, blocksResource, at * kBlockStride, sizeof(ChoosingBlock)),
                 bufferAt(1, wordsResource, 0, words.size() * 4),
                 bufferAt(2, kHeld.resource, 0, kHeld.bytes()),
                 bufferAt(3, instancesResource, 0, instanceBytes),
                 bufferAt(4, argumentsResource, 0, arguments.size() * 4),
+                late ? bufferAt(5, gridsResource, 0, std::uint64_t{kGridsWords} * 4)
+                     : bufferAt(5, wordsResource, 0, words.size() * 4),
             };
             if (mrhiResult outcome = mrhi_success;
-                (outcome = mrhiPass_SetBindings(native, choosePass, 0, kBindings.data(), kBindings.size())) !=
-                    mrhi_success ||
-                (outcome = mrhiPass_Dispatch(native, choosePass, batches[at].chunks, 1, 1)) != mrhi_success) {
+                (outcome = mrhiPass_SetBindings(native, pass, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
+                (outcome = mrhiPass_Dispatch(native, pass, batches[at].chunks, 1, 1)) != mrhi_success) {
                 return failed("a stand's plants could not be chosen", outcome);
             }
         }
-        if (const mrhiResult kEnded = mrhiPass_End(native, choosePass); kEnded != mrhi_success) {
+        if (const mrhiResult kEnded = mrhiPass_End(native, pass); kEnded != mrhi_success) {
             return failed("the stands' choosing could not end", kEnded);
         }
         return {};
@@ -280,16 +318,32 @@ result::Status Stands::hold(std::span<const std::shared_ptr<const stand::Packed>
     return state_->hold(shown, share);
 }
 
-result::Status Stands::declare(const StandPlan& plan, std::span<const Indices> indices) {
-    return state_->declare(plan, indices);
+result::Status
+Stands::declare(const StandPlan& plan, std::span<const Indices> indices, std::span<const AskedMap> asked) {
+    return state_->declare(plan, indices, asked);
 }
 
 result::Status Stands::addPasses(render::Frame& frame) {
     return state_->addPasses(frame);
 }
 
+result::Status Stands::addAsked(render::Frame& frame, std::uint64_t grids) {
+    if (!state_->enabled || std::ranges::none_of(state_->batches, State::isAsked)) {
+        return {};
+    }
+    state_->gridsResource = resourceOf(grids);
+    return state_->addChoosing(frame, "stands asked", true, state_->askedPass);
+}
+
 result::Status Stands::record() {
     return state_->record();
+}
+
+result::Status Stands::recordAsked() {
+    if (!state_->enabled || std::ranges::none_of(state_->batches, State::isAsked)) {
+        return {};
+    }
+    return state_->choose(state_->askedPass, true);
 }
 
 void Stands::ended(bool submitted) noexcept {

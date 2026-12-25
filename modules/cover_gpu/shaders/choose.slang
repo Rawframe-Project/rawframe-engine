@@ -9,6 +9,7 @@
 // that draw's arguments. Over the level's margin the next one is left too,
 // in the ranges after theirs, and each says which pixels are its own.
 
+import asks;
 import instance;
 
 static const uint kChunkPlants = 64;
@@ -19,11 +20,16 @@ struct Choosing
     // The first chunk's place among the words, the kinds', and how
     // many planes hide what is past them.
     uint4 what;
-    // The ranges' place among the words.
+    // The ranges' place among the words; for a shadow map whose plants are
+    // chosen by what is asked of it, one more than its grid's first word,
+    // nought for any other; and how far beside itself a place asks, in meters,
+    // as a float.
     uint4 where;
     // What is in view is on the inside of each: a direction, and how far
     // the eye is inside.
     float4 planes[6];
+    // The World about the eye to that map's clip space, a row each.
+    float4 toMap[3];
 }
 
 [[vk::binding(0, 0)]] ConstantBuffer<Choosing> choosing;
@@ -33,6 +39,8 @@ struct Choosing
 [[vk::binding(2, 0)]] StructuredBuffer<uint> plants;
 [[vk::binding(3, 0)]] RWStructuredBuffer<float> instances;
 [[vk::binding(4, 0)]] RWStructuredBuffer<Atomic<uint>> arguments;
+// What visible places ask of the shadow maps (ask.slang).
+[[vk::binding(5, 0)]] StructuredBuffer<uint> asked;
 
 float real(uint at)
 {
@@ -53,6 +61,42 @@ void leave(uint range, Placed placed, uint pixels)
     }
     placed.material = real(into + 2) + (float(pixels) / 128.0);
     place(instances, words[into] + taken, placed);
+}
+
+// Whether a visible place may lie in the shadow of what a sphere holds: one that
+// asks a cell the sphere covers, and stands no nearer the light than its near
+// side.
+bool shades(float3 middle, float bound)
+{
+    const float wide = bound + asfloat(choosing.where.z);
+    const float4 about = float4(middle, 1.0);
+    const float2 clip = float2(dot(choosing.toMap[0], about), dot(choosing.toMap[1], about));
+    const float2 inMap = float2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
+    const float2 reach = 0.5 * wide * float2(length(choosing.toMap[0].xyz), length(choosing.toMap[1].xyz));
+    const uint near = farOf(dot(choosing.toMap[2], about) + wide * length(choosing.toMap[2].xyz));
+    const float2 least = clamp(inMap - reach, float2(0.0), float2(0.99999));
+    const float2 most = clamp(inMap + reach, float2(0.0), float2(0.99999));
+    // The finest size of which it covers no more than four cells either way.
+    uint size = 0u;
+    while (size < kSizes - 1u && any(uint2(most * float(kSides[size])) - uint2(least * float(kSides[size])) > uint2(3u)))
+    {
+        size += 1u;
+    }
+    const uint2 from = uint2(least * float(kSides[size]));
+    const uint2 to = uint2(most * float(kSides[size]));
+    const uint first = choosing.where.y - 1u + kFirsts[size];
+    for (uint y = from.y; y <= to.y; ++y)
+    {
+        for (uint x = from.x; x <= to.x; ++x)
+        {
+            // Nought where nobody asks, which is less than any `near`.
+            if (asked[first + y * kSides[size] + x] >= near)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 [shader("compute")]
@@ -97,6 +141,10 @@ void choose(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
         {
             return;
         }
+    }
+    if (choosing.where.y != 0u && !shades(middle, bound))
+    {
+        return;
     }
     const float turn = float(plant.y >> 16u) * (6.28318530717958647692 / 65536.0);
     Placed placed;

@@ -570,7 +570,7 @@ struct SceneRenderer::State {
         now.take(*frame, kUsable, open.width, open.height, statistics.modelsLeftOut);
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || clumps->waiting();
-        RAWFRAME_TRY(stood->declare(*frame, kUsable, now.placed));
+        RAWFRAME_TRY(stood->declare(*frame, kUsable, now.block, open.width, open.height, now.placed));
         unfinished = unfinished || stood->waits();
         // Everything this frame uses: the meshes it draws, imported; its
         // placements and view; and its targets.
@@ -857,8 +857,8 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(skinning->addPass(*held, ownReads));
         RAWFRAME_TRY(clumps->addPasses(open, *textures, ownReads));
         now.drawnBy(ownReads);
-        // The shadow map first: its casters from each cascade's view.
-        RAWFRAME_TRY(shadows->addPasses(ownReads));
+        // The shadow maps first, but for a sun's whose plants the depth chooses.
+        RAWFRAME_TRY(shadows->addPasses(ownReads, stood->asks()));
         // What the models' passes read besides, the view's and its mirror's:
         // the shadow map too, which the scene's table holds for both.
         std::vector<mrhiAccess> shared;
@@ -876,6 +876,8 @@ struct SceneRenderer::State {
         meshReads.insert(meshReads.end(), shared.begin(), shared.end());
         RAWFRAME_TRY(mirroring->addPasses(*held, meshReads));
         RAWFRAME_TRY(models->addPrepass(reads));
+        RAWFRAME_TRY(stood->addAsked(open, models->solidDepth()));
+        RAWFRAME_TRY(shadows->addLate(ownReads, reads));
         RAWFRAME_TRY(occlusion->addPasses(models->solidDepth(), models->surfaces()));
         RAWFRAME_TRY(contact->addPasses(
             models->solidDepth(), models->surfaces(), models->surfaced(), *land, resourceOf(textures->resource(0))));
@@ -895,9 +897,8 @@ struct SceneRenderer::State {
         sample(litReads, shades->left(), shades->enabled());
         RAWFRAME_TRY(models->addLitPass(litReads));
         RAWFRAME_TRY(shades->addKeeping(models->motion()));
-        // The trails and beams, then the particles, over the models' light,
-        // before anything reads it, through the device half the
-        // canvas's share.
+        // The trails and beams, then the particles, over the models' light before
+        // anything reads it, through the device half the canvas's share.
         const auto kKey = [](mrhiResourceId resource) {
             return render::requestKey(resource.index1, resource.generation);
         };
@@ -916,9 +917,8 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(capturing->declare({models->scene(), models->solidDepth()}, open.width, open.height, *frame));
         RAWFRAME_TRY(metering->addPasses(models->scene()));
         RAWFRAME_TRY(temporal->addPass(models->scene(), models->motion(), models->depth()));
-        // The post chain in the order: the temporal slot, the post
-        // processes after it, the motion blur, the depth of field, the
-        // bloom, the local exposure, then the picture.
+        // The post chain in order: the temporal slot, the post processes after it, the
+        // motion blur, the depth of field, the bloom, the local exposure, the picture.
         RAWFRAME_TRY_ASSIGN(const mrhiResourceId kSteady,
                             post->addStage(material::Insertion::AfterTemporal,
                                            temporal->shown(models->scene()),
@@ -1115,8 +1115,7 @@ struct SceneRenderer::State {
         skyBinding[3].slot = 3;
         // The opaque models, their depth first, the masked cut there;
         // then, lit, the sky where none lies; then the translucent
-        // over both. The occlusion, the reflections, and the contact
-        // shadows are found between the two.
+        // over both. What is found of the depth is found between the two.
         const MirrorSeen* const kPane = mirroring->pane();
         const Drawing kDrawing{.pipelines = pipelines.get(),
                                .held = &*held,
@@ -1134,6 +1133,8 @@ struct SceneRenderer::State {
         }
         RAWFRAME_TRY(mirroring->record(mirrored, skyBinding));
         RAWFRAME_TRY(models->recordPrepass(kDrawing));
+        RAWFRAME_TRY(stood->recordAsked());
+        RAWFRAME_TRY(shadows->recordLate(castingOf(now), now.placed));
         RAWFRAME_TRY(occlusion->record(*pipelines, models->solidDepth()));
         RAWFRAME_TRY(contact->record(*pipelines));
         RAWFRAME_TRY(shades->record(*pipelines, table, resourceOf(textures->resource(0))));
