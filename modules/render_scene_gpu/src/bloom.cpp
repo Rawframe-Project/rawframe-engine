@@ -9,9 +9,6 @@ namespace rawframe::render_scene_gpu {
 
 namespace {
 
-/// The most levels the chain halves into.
-constexpr std::size_t kMostLevels = 6;
-
 mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
     return mrhiAccess{
         .resource = resource,
@@ -37,10 +34,11 @@ result::Status BloomPass::declare(const render_scene::SceneFrame& frame,
         return {};
     }
     // The first level a quarter of the target's sides, then halved while
-    // both sides stay at least two texels.
+    // both sides stay at least two texels, so that the glow goes on as far as
+    // the picture does.
     std::uint32_t across = (width + 1) / 2;
     std::uint32_t down = (height + 1) / 2;
-    while (levels_.size() < kMostLevels && across >= 4 && down >= 4) {
+    while (across >= 4 && down >= 4) {
         across = (across + 1) / 2;
         down = (down + 1) / 2;
         mrhiTextureDef def = mrhiDefaultTextureDef();
@@ -81,11 +79,15 @@ bool BloomPass::enabled() const noexcept {
 }
 
 mrhiResourceId BloomPass::spread() const noexcept {
-    return levels_.empty() ? mrhiResourceId{} : levels_.front();
+    return levels_.empty() ? mrhiResourceId{} : levels_[finest()];
 }
 
 std::size_t BloomPass::levels() const noexcept {
-    return levels_.size();
+    return levels_.size() - finest();
+}
+
+std::size_t BloomPass::finest() const noexcept {
+    return levels_.size() > kBloomLevels ? levels_.size() - kBloomLevels : 0;
 }
 
 result::Status BloomPass::addPasses(mrhiResourceId scene) {
@@ -119,7 +121,7 @@ result::Status BloomPass::addPasses(mrhiResourceId scene) {
     for (std::size_t at = 0; at < levels_.size(); ++at) {
         RAWFRAME_TRY(kAdd(at == 0 ? scene : levels_[at - 1], levels_[at], false, down_));
     }
-    for (std::size_t at = levels_.size() - 1; at > 0; --at) {
+    for (std::size_t at = levels_.size() - 1; at > finest(); --at) {
         RAWFRAME_TRY(kAdd(levels_[at], levels_[at - 1], true, up_));
     }
     return {};

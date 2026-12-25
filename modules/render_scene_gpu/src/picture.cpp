@@ -1,5 +1,6 @@
 #include "picture.h"
 
+#include "bloom.h"
 #include "rawframe/base/half.h"
 #include "rawframe/texture/texture.h"
 #include "tables.h"
@@ -58,8 +59,13 @@ result::Status PicturePass::declare(const render_scene::SceneFrame& frame,
     gradedFirst_ = gradedFirst;
     block_.display[1] = tabled && frame.grading.enabled ? 1.0F : 0.0F;
     if (bloomLevels > 0) {
-        block_.bloom = {
-            frame.bloom.intensity, 1.0F / static_cast<float>(bloomLevels), frame.bloom.threshold > 0 ? 1.0F : 0.0F, 0};
+        // Each level has the same part of the intensity in every picture, so a
+        // glow is as strong at the same angle whatever the lines.
+        const auto kLevels = static_cast<float>(bloomLevels);
+        block_.bloom = {frame.bloom.intensity * kLevels / static_cast<float>(kBloomLevels),
+                        1.0F / kLevels,
+                        frame.bloom.threshold > 0 ? 1.0F : 0.0F,
+                        0};
     }
     block_.local[0] = local ? 1.0F : 0.0F;
     graded_ = {};

@@ -20,14 +20,20 @@ struct GatherBlock {
 };
 static_assert(sizeof(GatherBlock) == 16, "the bloom's first shader reads its block as 16 bytes");
 
+/// How many levels of the chain carry the glow, from the smallest up, each with
+/// the same part of the bloom's intensity: those of a picture of some 1,080
+/// lines. Of a finer picture the levels above them only lead down to them. So a
+/// glow has the same light in all and the same width in degrees over any lines;
+/// a picture of few lines has fewer levels, and spreads that much less.
+inline constexpr std::size_t kBloomLevels = 8;
+
 /// The bloom, when the view asks: the scene's light, after
-/// the temporal slot, halved level by level into a chain (at most six, the
-/// first at a quarter of the target's sides) by Jimenez's thirteen taps,
-/// the first level through Karis's average; then each level doubled by a
-/// tent and added to the one above, so the first holds every level's
-/// light. The picture's pass mixes it with the scene's light before the
-/// grade, or adds it where only light over a threshold is spread. Its levels
-/// are the frame's own.
+/// the temporal slot, halved level by level into a chain (the first at a
+/// quarter of the target's sides, the last a few texels) by Jimenez's
+/// thirteen taps, the first level through Karis's average; then each level
+/// doubled by a tent and added to the one above, up to the finest that
+/// carries the glow, which then holds every level's light. The picture's pass mixes it with the scene's light before
+/// the grade, or adds it where only light over a threshold is spread. Its levels are the frame's own.
 class BloomPass {
 public:
     explicit BloomPass(mrhiDevice* native) noexcept;
@@ -44,8 +50,8 @@ public:
     result::Status write(mrhiPassId upload);
 
     [[nodiscard]] bool enabled() const noexcept;
-    /// The first level, holding every level's light, and how many there
-    /// are.
+    /// The finest level that carries the glow, holding every level's light,
+    /// and how many carry it.
     [[nodiscard]] mrhiResourceId spread() const noexcept;
     [[nodiscard]] std::size_t levels() const noexcept;
 
@@ -61,6 +67,9 @@ public:
     }
 
 private:
+    /// Which of the chain is the finest that carries the glow.
+    [[nodiscard]] std::size_t finest() const noexcept;
+
     const PassTimer* timer_ = nullptr;
     mrhiDevice* native_ = nullptr;
     bool enabled_ = false;
