@@ -104,7 +104,9 @@ extern "C"
         // finds more keeps the pairs of the lowest shape indexes and
         // drops the rest for that step: the shapes of a dropped pair get
         // no contact and pass through each other. m3Counters.pairsDropped
-        // counts them; raise this when it grows.
+        // counts them; raise this when it grows. A pair takes 1.5 KB, so
+        // the default is 12 KB for each shape: set it lower for a world
+        // whose shapes mostly stand and never meet, as the trees of a wood.
         int32_t pairCapacity;
         m3EnqueueTaskFunction* enqueueTask; // both null = serial (the default)
         m3FinishTaskFunction* finishTask;
@@ -139,6 +141,15 @@ extern "C"
         // shape slots have theirs, the others keep their first manifold as
         // in 1.9, and m3Counters.furtherDropped counts what was left out.
         int32_t furtherCapacity;
+        // Hull slots that take their memory with the world, 5.8 KB each, up
+        // to shapeCapacity; 0, the default, takes a slot's with its first
+        // hull. Equal hulls, a box's among them, share a slot, and what a
+        // destroyed one leaves serves the next. A create of a box asks the
+        // allocator only beyond the most slots the world has held so far and
+        // this reserve: with shapeCapacity here it never does. A create of a
+        // hull, a cylinder, a mesh, a height field or a voxel chunk asks for
+        // more than that, and so do a restore and a replay.
+        int32_t hullReserve;
     } m3WorldDef;
 
     /// The library's world defaults: gravity (0, -10, 0), 1024 bodies,
@@ -179,8 +190,8 @@ extern "C"
     ///         library's SIMD backend; m3_errorInvalid for a null def or
     ///         worldOut, a def m3DefaultWorldDef did not make, a body, shape,
     ///         mesh, joint, voxel, character, vehicle or soft body capacity of
-    ///         0 or less, a negative pairCapacity or furtherCapacity, only one
-    ///         of enqueueTask and finishTask, an allocator with only one of
+    ///         0 or less, a negative pairCapacity, furtherCapacity or
+    ///         hullReserve, only one of enqueueTask and finishTask, an allocator with only one of
     ///         alloc and free, a restitution or hit event threshold that is
     ///         negative or not
     ///         finite, a NaN gravity component, or a contact hertz, damping
@@ -188,7 +199,8 @@ extern "C"
     ///         positive or is NaN; m3_errorVersion for a def version other than
     ///         M3_ABI_VERSION; m3_errorLimit for a shapeCapacity past
     ///         M3_MAX_SHAPE_CAPACITY, a pairCapacity or furtherCapacity past
-    ///         M3_MAX_PAIR_CAPACITY, a voxelCapacity past M3_MAX_VOXEL_CAPACITY, a gravity
+    ///         M3_MAX_PAIR_CAPACITY, a hullReserve past shapeCapacity, a
+    ///         voxelCapacity past M3_MAX_VOXEL_CAPACITY, a gravity
     ///         component past M3_ACCEL_LIMIT, a contact hertz past M3_HERTZ_LIMIT, a damping ratio
     ///         past M3_RATIO_LIMIT, or a push speed or speed cap past M3_SPEED_LIMIT, infinities
     ///         included; m3_errorCapacity for a step scratch past 2 GiB or an allocator that
@@ -546,9 +558,11 @@ extern "C"
     /// portable and versioned: field blocks in little-endian order, laid
     /// out the same on every target, after a header carrying the state
     /// prefix (the writing release's M3_ABI_VERSION and the format's
-    /// number), a config hash (solver revision, precision, FP policy)
-    /// and the world's capacities. Only the releases of the minor
-    /// version that wrote a snapshot read it: restore refuses another
+    /// number), a config hash (solver revision, precision, FP policy),
+    /// the world's capacities and how much of them is in use, which is
+    /// what the blocks hold. Only the releases of the minor
+    /// version that wrote a snapshot read it, and 1.13 one of 1.12.1:
+    /// restore refuses another
     /// minor version, format or config with m3_errorVersion and another
     /// world shape with m3_errorFormat, restores in place, and the restored world
     /// resimulates bit-exactly. Before any byte lands, every block is
@@ -568,18 +582,26 @@ extern "C"
     /// extents are not stored; restore rebuilds them from each body's
     /// type and shapes. A world restore accepts steps, queries and
     /// snapshots like one the API built.
-    /// Snapshot writes m3World_GetSnapshotSize bytes and sets *bytesOut;
-    /// a smaller buffer returns m3_errorCapacity. Any failure, a null
-    /// world's included, leaves *bytesOut zero and zeroes the buffer over
+    /// Snapshot writes what is in use into any buffer it fits in, and sets
+    /// *bytesOut to its length, which is what to keep and send. It zeroes the
+    /// rest of the buffer up to the capacity of the call or to
+    /// m3World_GetSnapshotSize, whichever is less, so name a capacity near
+    /// what the world takes where time counts.
+    /// m3World_GetSnapshotSize is the most a snapshot takes with the
+    /// world's meshes, hulls and height fields as they are, however many
+    /// bodies, pairs and tree nodes come into use, so a buffer of that size
+    /// always fits. A capacity of 0, the buffer null or not, asks for the
+    /// exact length: it returns m3_errorCapacity and sets *bytesOut, the one
+    /// failure that does. Every other, a null world's included, leaves
+    /// *bytesOut zero and zeroes the buffer over
     /// its whole capacity, so no part of a refused snapshot reads as a
-    /// valid one; a host that rings snapshot buffers sizes each with
-    /// m3World_GetSnapshotSize first. Sizes are 64-bit and
+    /// valid one. Sizes are 64-bit and
     /// have no cap of their own: a world that fits memory snapshots. On a
     /// 32-bit target Restore refuses a size past SIZE_MAX with
     /// m3_errorInvalid before it forms a pointer.
     ///
     /// @param world  The world.
-    /// @return The snapshot's size in bytes; -1 for a null world.
+    /// @return The most bytes a snapshot of it takes; -1 for a null world.
     /// @par Thread safety
     /// Safe from any thread; a world is used by one thread at a time, or by
     /// several readers at once.
@@ -588,13 +610,15 @@ extern "C"
     /// Writes the world's snapshot, as described above.
     ///
     /// @param world     The world.
-    /// @param buffer    Receives the snapshot.
+    /// @param buffer    Receives the snapshot, and zeros behind it. May be null
+    ///                  with a capacity of 0 to measure.
     /// @param capacity  buffer's length in bytes.
-    /// @param bytesOut  Receives the snapshot's length.
-    /// @return m3_success; m3_errorInvalid for a null world, buffer or
-    ///         bytesOut; m3_errorCapacity for a buffer smaller than
-    ///         m3World_GetSnapshotSize. Each refusal but a null world's counts
-    ///         one misuse.
+    /// @param bytesOut  Receives the snapshot's length, also with a capacity
+    ///                  of 0.
+    /// @return m3_success; m3_errorInvalid for a null world or bytesOut, or a
+    ///         null buffer with a capacity other than 0; m3_errorCapacity for a buffer the snapshot
+    ///         does not fit in, which counts no misuse but for a negative capacity. The invalid
+    ///         refusals count one misuse but a null world's.
     /// @par Thread safety
     /// Safe from any thread; a world is used by one thread at a time, or by
     /// several readers at once.
@@ -605,7 +629,8 @@ extern "C"
     ///
     /// @param world  The world.
     /// @param data   The snapshot, as m3World_Snapshot wrote it.
-    /// @param size   The snapshot's length in bytes.
+    /// @param size   data's length in bytes, at least the snapshot's own; what
+    ///               lies behind that is not read.
     /// @return m3_success; m3_errorInvalid for a null world, a negative size,
     ///         one this target cannot address, or null data with a positive
     ///         size; m3_errorVersion or m3_errorFormat as above, which count no
@@ -878,6 +903,16 @@ extern "C"
         /// so a hit can tell grass from rock on one terrain; 0 on any
         /// other shape.
         int32_t material;
+        /// Which triangle of a mesh was struck, counted as the create was
+        /// given them (its corners are indices[3 * element] and the two
+        /// after it), or which cell of a height field, x fastest, as
+        /// m3HeightFieldShape_SetMaterials counts them (cell x, z is
+        /// z * (nx - 1) + x); -1 on any other shape. Of several met at the
+        /// same fraction it is the lowest, on every target. Where a shape
+        /// cast begins in overlap it is the lowest one overlapped. A mesh that
+        /// m3CreateHeightFieldMeshShape made has two triangles for each
+        /// cell, 2 * cell and the next.
+        int32_t element;
     } m3CastHit;
 
     /// The mover toolkit: pure queries and a pure plane
@@ -1051,6 +1086,8 @@ extern "C"
     /// earliest touch in [0, 1], start-overlapped reports fraction
     /// zero with a zero normal, hostile inputs miss. A single point
     /// is a ray: use the ray casts.
+    /// The answers hold for a cast shape up to 600 km across; a larger
+    /// one can hit what it only passes.
     ///
     /// @param world        The world.
     /// @param center       The box's center.
@@ -1497,7 +1534,9 @@ extern "C"
     /// snapshot-walked array), contentBytes is the live
     /// count-derived payload (mesh vertices/indices/flags, mesh BVH
     /// nodes, heightfield samples, the surface tree each voxel slot
-    /// takes with its first chunk), and the scratch numbers are the
+    /// takes with its first chunk, 5.8 KB for each slot that has held a
+    /// hull, which equal hulls share, or that m3WorldDef.hullReserve took),
+    /// and the scratch numbers are the
     /// step arena's capacity and last high-water mark. The step
     /// itself allocates nothing else.
     typedef struct m3MemoryUsage
@@ -1598,11 +1637,11 @@ extern "C"
     /// allocator refuses what the replay or one of its ops needs.
     /// The back-out is taken before the first op so that it cannot
     /// fail: for the whole call the replay holds a snapshot of the
-    /// world (m3World_GetSnapshotSize bytes) and a second copy of its
+    /// world (at most m3World_GetSnapshotSize bytes) and a second copy of its
     /// mesh and height field content and mesh trees (about
     /// contentBytes of m3World_GetMemoryUsage) and arrays sized by the
-    /// mesh, shape and voxel capacities. A tape that fits a tight allocator without that
-    /// headroom is refused with m3_errorCapacity before any op runs.
+    /// mesh, hull, height field and voxel slots in use. A tape that fits a tight allocator without
+    /// that headroom is refused with m3_errorCapacity before any op runs.
     ///
     /// @param world  The world.
     /// @param data   The tape.

@@ -73,6 +73,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/motor_joint_params.c
     src/mover.c
     src/narrowphase.c
+    src/pair_search.c
     src/parallel.c
     src/query.c
     src/query_proxy.c
@@ -90,6 +91,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/shape_state.c
     src/snapshot.c
     src/snapshot_bounds.c
+    src/snapshot_header.c
     src/snapshot_links.c
     src/snapshot_mass.c
     src/snapshot_values.c
@@ -101,7 +103,9 @@ add_library(rawframe_maul3d_vendor STATIC
     src/solver.c
     src/solver_math.c
     src/spherical_joint_params.c
+    src/state_check.c
     src/state_prefix.c
+    src/state_table.c
     src/step_scratch.c
     src/submerged.c
     src/tree_rebuild.c

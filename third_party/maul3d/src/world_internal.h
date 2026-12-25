@@ -678,7 +678,10 @@ typedef struct m3Hulls
 {
     // The interned hull pool (immutable content, refcounted).
     m3IdPool hullPool;
-    m3HullData* hullData;
+    // A slot takes its 5.8 KB with its first hull and keeps them for the next
+    // one; NULL until then. Free slots are taken first, so a world holds as
+    // many as it had different hulls at one time.
+    m3HullData** hullData;
     int32_t* hullRefCounts;
 } m3Hulls;
 
@@ -739,6 +742,17 @@ typedef struct m3Voxels
     uint64_t voxelEditsRefused;  // edits whose surface would pass the limit
     uint64_t voxelCarvesDropped; // explosion carves skipped for the same reason
 } m3Voxels;
+
+// A proxy's kind bits in the tree: its body's type, and whether it is a
+// static surface (mesh or voxel chunk) that sweeps must always see.
+#define M3_PROXY_STATIC    1u
+#define M3_PROXY_KINEMATIC 2u
+#define M3_PROXY_DYNAMIC   4u
+#define M3_PROXY_SURFACE   8u
+
+// The room of the candidate list, in pairs of the pair table: its boxes are fat,
+// so in a dense heap it is over twice as long.
+#define M3_CANDIDATES_PER_PAIR 4
 
 // Broadphase: the fat-AABB tree and each shape's proxy.
 typedef struct m3Broadphase
@@ -1242,6 +1256,12 @@ M3_NODISCARD static inline bool m3CharacterOwnsBody(const m3World* world, int32_
         }
     }
     return false;
+}
+
+// The hull of a shape that holds one.
+static inline const m3HullData* m3ShapeHull(const m3World* world, int32_t shape)
+{
+    return world->hulls.hullData[world->shapes.shapeHullIndex[shape]];
 }
 
 #endif // MAUL3D_SRC_WORLD_INTERNAL_H
