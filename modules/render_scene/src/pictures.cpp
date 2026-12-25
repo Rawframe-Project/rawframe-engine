@@ -1,13 +1,11 @@
 #include "pictures.h"
 
+#include "bounded.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/graph/graph.h"
-#include "rawframe/physics3d/physics.h"
-#include "rawframe/terrain/pictures.h"
 
 #include <algorithm>
-#include <map>
 #include <set>
 #include <string_view>
 
@@ -29,6 +27,7 @@ constexpr diagnostics::EventIdentity kTextureFollowed{"scene", "texture_followed
 
 result::Status ScenePictures::read(composition::ParticipantContext& context,
                                    const world_kest::GameFiles& files,
+                                   std::span<const SceneMesh> meshes,
                                    std::uint64_t budgetBytes,
                                    std::vector<SceneMaterial>& materials,
                                    std::vector<ScenePostProcessMaterial>& postProcesses) {
@@ -63,24 +62,15 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
         }
         sampled.insert(texture->id);
     }
-    // Each ground's made whether a material samples it yet or not, so one
-    // read again may; a terrain's all at once, however many lines name it.
-    std::map<std::string_view, terrain::Pictures> terrains;
+    // Each ground's held whether a material samples it yet or not, so one
+    // read again may; they were made as it was cut.
     for (const world_kest::GameGroundTexture& each : files.description().groundTextures) {
-        const auto [kTerrain, kFirst] = terrains.try_emplace(each.path);
-        if (kFirst) {
-            const auto kNamed = std::ranges::find(files.description().meshes, each.path, &world_kest::GameMesh::path);
-            const auto kMesh = kNamed == files.description().meshes.end()
-                                   ? files.meshes().end()
-                                   : std::ranges::find(files.meshes(), kNamed->id, &physics3d::BodyMesh::id);
-            if (kMesh != files.meshes().end() && kMesh->ground != nullptr) {
-                kTerrain->second = terrain::picturesOf(*kMesh->ground);
-            }
-        }
-        // No two lines name the same four of a terrain.
-        std::vector<texture::Texture>& weights = kTerrain->second.weights;
-        if (each.four < weights.size()) {
-            grounds_.emplace(each.id, std::make_shared<const texture::Texture>(std::move(weights[each.four])));
+        const auto kNamed = std::ranges::find(files.description().meshes, each.path, &world_kest::GameMesh::path);
+        const auto kMesh = kNamed == files.description().meshes.end()
+                               ? meshes.end()
+                               : std::ranges::find(meshes, kNamed->id, &SceneMesh::id);
+        if (kMesh != meshes.end() && kMesh->cut != nullptr && each.four < kMesh->cut->weights.size()) {
+            grounds_.emplace(each.id, kMesh->cut->weights[each.four]);
         } else {
             bareGrounds_.emplace_back(each.path, graph::nodeIdText(each.id));
         }
