@@ -87,6 +87,42 @@ void mrhiVulkanDestroyBuffer(mrhiVulkanObjects* objects, uint64_t handle)
     mrhiVulkanGiveSlot(&objects->bufferSlots, handle);
 }
 
+void mrhiVulkanReadKept(const mrhiVulkanObjects* objects, const mrhiVulkan* vulkan,
+                        const mrhiAllocator* allocator, VkPhysicalDevice physical)
+{
+    static const char* const budget = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
+    mrhiVulkanMemory* memory = objects->memory;
+    memory->physical = physical;
+    memory->readBudget = mrhiVulkanExtensions(vulkan, allocator, physical, &budget, 1) != 0
+                             ? vulkan->vkGetPhysicalDeviceMemoryProperties2
+                             : nullptr;
+    mrhiBufferDef bufferDef = mrhiDefaultBufferDef();
+    bufferDef.size = 65536;
+    bufferDef.usage = mrhi_bufferVertex | mrhi_bufferIndex | mrhi_bufferStorage |
+                      mrhi_bufferUniform | mrhi_bufferCopyDestination;
+    const VkBufferCreateInfo bufferInfo = mrhiVulkanBufferOf(&bufferDef, objects->sharing);
+    const VkDeviceBufferMemoryRequirements buffer = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS,
+        .pCreateInfo = &bufferInfo,
+    };
+    VkMemoryRequirements2 needs = {.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    objects->api->vkGetDeviceBufferMemoryRequirements(objects->device, &buffer, &needs);
+    memory->keptTypes[mrhiVulkanBuffers] = needs.memoryRequirements.memoryTypeBits;
+    mrhiTextureDef textureDef = mrhiDefaultTextureDef();
+    textureDef.format = mrhi_formatRgba8Unorm;
+    textureDef.width = 256;
+    textureDef.height = 256;
+    textureDef.usage = mrhi_textureSampled | mrhi_textureCopyDestination;
+    mrhiVulkanImage image;
+    mrhiVulkanImageOf(&textureDef, objects->depthStencil, objects->sharing, &image);
+    const VkDeviceImageMemoryRequirements texture = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS,
+        .pCreateInfo = &image.info,
+    };
+    objects->api->vkGetDeviceImageMemoryRequirements(objects->device, &texture, &needs);
+    memory->keptTypes[mrhiVulkanTextures] = needs.memoryRequirements.memoryTypeBits;
+}
+
 mrhiResult mrhiVulkanCreateTexture(mrhiVulkanObjects* objects, const mrhiTextureDef* def,
                                    uint64_t* handleOut)
 {

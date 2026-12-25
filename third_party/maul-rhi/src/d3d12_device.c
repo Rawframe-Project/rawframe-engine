@@ -266,6 +266,22 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     mrhiD3d12BufferMemory(&device->objects, def, bytesOut, alignmentOut);
 }
 
+static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
+{
+    D3d12Device* device = self;
+    const uint64_t bytes[mrhiD3d12PoolCount] = {
+        [mrhiD3d12PoolBuffers] = bufferBytes,
+        [mrhiD3d12PoolTextures] = textureBytes,
+    };
+    return mrhiD3d12KeepHeaps(&device->objects.memory, bytes);
+}
+
+static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
+{
+    const D3d12Device* device = self;
+    mrhiD3d12ReportMemory(&device->objects.memory, memoryOut);
+}
+
 static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t tag,
                               mrhiDiagnosticCode* budgetOut)
 {
@@ -357,6 +373,8 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .reserveMemory = ReserveMemory,
+    .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = Poll,
     .waitFrame = WaitFrame,
@@ -425,8 +443,8 @@ static void Lay(D3d12Device* made, const Room* room, const mrhiDeviceDef* def)
     mrhiD3d12LayTiming(&made->timing, block, &room->timing, limits, def->features.presentTiming);
 }
 
-// The PCI vendor of a device's adapter, 0 where DXGI does not tell it.
-static uint32_t VendorOf(IDXGIFactory4* factory, ID3D12Device* device)
+// What DXGI tells of a device's adapter, zeros where it tells nothing.
+static DXGI_ADAPTER_DESC1 AdapterOf(IDXGIFactory4* factory, ID3D12Device* device)
 {
     LUID luid = {0};
     (void)ID3D12Device_GetAdapterLuid(device, &luid);
@@ -438,7 +456,31 @@ static uint32_t VendorOf(IDXGIFactory4* factory, ID3D12Device* device)
         (void)IDXGIAdapter1_GetDesc1(adapter, &desc);
         IDXGIAdapter1_Release(adapter);
     }
-    return desc.VendorId;
+    return desc;
+}
+
+// The device's adapter as the interface that tells its memory's budget,
+// nullptr where DXGI has none.
+static IDXGIAdapter3* BudgetAdapterOf(IDXGIFactory4* factory, ID3D12Device* device)
+{
+    LUID luid = {0};
+    (void)ID3D12Device_GetAdapterLuid(device, &luid);
+    IDXGIAdapter3* adapter = nullptr;
+    return SUCCEEDED(
+               IDXGIFactory4_EnumAdapterByLuid(factory, luid, &IID_IDXGIAdapter3, (void**)&adapter))
+               ? adapter
+               : nullptr;
+}
+
+// The memory a device's resources lie in: the card's own, with the
+// system's for a graphics processor that shares it.
+static uint64_t MemoryOf(ID3D12Device* device, const DXGI_ADAPTER_DESC1* adapter)
+{
+    D3D12_FEATURE_DATA_ARCHITECTURE architecture = {0};
+    (void)ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_ARCHITECTURE, &architecture,
+                                           sizeof(architecture));
+    return (uint64_t)adapter->DedicatedVideoMemory +
+           (architecture.UMA ? adapter->SharedSystemMemory : 0);
 }
 
 mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12Api* api,
@@ -480,8 +522,11 @@ mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12
         .swapchains = {.factory = factory, .queue = queue},
     };
     Lay(made, &room, def);
+    const DXGI_ADAPTER_DESC1 adapter = AdapterOf(factory, device);
+    mrhiD3d12SizeHeaps(&made->objects.memory, MemoryOf(device, &adapter));
+    made->objects.memory.adapter = BudgetAdapterOf(factory, device);
     // A view's size has 32 bits.
-    made->objects.vertexRoom = mrhiVertexRoomOf(VendorOf(factory, device), UINT32_MAX);
+    made->objects.vertexRoom = mrhiVertexRoomOf(adapter.VendorId, UINT32_MAX);
     made->pipelines.vertexRoom = made->objects.vertexRoom;
     made->frames.fills = def->fillTransients;
     if (mrhiD3d12OpenObjects(&made->objects) != mrhi_success ||

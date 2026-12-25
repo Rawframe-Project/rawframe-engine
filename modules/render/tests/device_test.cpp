@@ -141,6 +141,11 @@ RAWFRAME_TEST(ADeviceClearsATargetAndReadsItBack) {
     RAWFRAME_EXPECT(kAgain.has_value() && *kAgain);
     mrhiDevice* device = kDevice->native();
     RAWFRAME_EXPECT(device != nullptr);
+    // Room asked for ahead is there, where the driver shares memory out itself.
+    constexpr std::uint64_t kAhead = 48ULL << 20U;
+    kDevice->reserve(kAhead);
+    const std::uint64_t kHeld = kDevice->memory().textureBlockBytes;
+    RAWFRAME_EXPECT(kHeld >= kAhead || (kHeld == 0 && !kDevice->vulkan().has_value()));
 
     constexpr std::uint32_t kSide = 8;
     const mrhiFrameDef kFrame = mrhiDefaultFrameDef();

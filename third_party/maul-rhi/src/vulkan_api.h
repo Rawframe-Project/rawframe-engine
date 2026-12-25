@@ -33,6 +33,7 @@
     X(vkGetPhysicalDeviceImageFormatProperties2)                                                   \
     X(vkGetPhysicalDeviceExternalSemaphoreProperties)                                              \
     X(vkGetPhysicalDeviceMemoryProperties)                                                         \
+    X(vkGetPhysicalDeviceMemoryProperties2)                                                        \
     X(vkCreateDevice)                                                                              \
     X(vkGetDeviceProcAddr)
 

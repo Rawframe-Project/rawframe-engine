@@ -174,6 +174,15 @@ struct VulkanObjects {
 /// of its letters; none for an empty `part`.
 [[nodiscard]] std::optional<std::size_t> adapterNamed(std::span<const std::string> names, std::string_view part);
 
+/// What a device holds of the system's memory in blocks, for what is small, and
+/// how much of it buffers and textures take. Large ones have memory of their own.
+struct DeviceMemory {
+    std::uint64_t bufferBlockBytes = 0;
+    std::uint64_t bufferBytes = 0;
+    std::uint64_t textureBlockBytes = 0;
+    std::uint64_t textureBytes = 0;
+};
+
 /// What the device was opened on.
 struct AdapterDescription {
     std::string name;
@@ -384,6 +393,15 @@ public:
     /// Whether the device was lost: the terminal failure of
     /// presentation in generation 1.
     [[nodiscard]] bool lost() const noexcept;
+
+    /// Asks the system for room for textures of `bytes` in all, those there
+    /// counted, before they come: it takes tens of milliseconds at once, so
+    /// before the first picture. Whatever finds no room there has some made as it
+    /// comes, so a device that has less gives what it has. Meshes ask for theirs
+    /// themselves.
+    void reserve(std::uint64_t bytes) noexcept;
+    /// How the memory it holds in blocks stands now.
+    [[nodiscard]] DeviceMemory memory() const noexcept;
 
     /// The bytes one frame may upload, as its settings asked.
     [[nodiscard]] std::uint32_t frameTransferBytes() const noexcept;
