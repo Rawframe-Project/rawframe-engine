@@ -23,7 +23,10 @@
 #include "skyline.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <numbers>
@@ -177,7 +180,30 @@ void Scene::State::lights() {
     }
 }
 
+namespace measured {
+std::size_t turn = 0;
+std::array<std::vector<double>, 2> took;
+struct Took {
+    std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+    bool on = false;
+    ~Took() {
+        if (!on) {
+            return;
+        }
+        took[(turn / 64) % 2].push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        if (++turn % 512 == 0) {
+            for (std::size_t side = 0; side < 2; ++side) {
+                std::ranges::sort(took[side]);
+                std::fprintf(stderr, "queue %s: median %.4f ms, a tenth over %.4f, of %zu\n", side == 0 ? "with the skyline" : "without", took[side][took[side].size() / 2], took[side][took[side].size() * 9 / 10], took[side].size());
+                took[side].clear();
+            }
+        }
+    }
+};
+} // namespace measured
+
 const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes& eyes) {
+    const measured::Took kTook{.on = std::getenv("RF_SKY") != nullptr && !behind.has_value()};
     frame.eye = camera.eye;
     frame.air = airOf(fogNow, camera.eye[1]);
     // The frame queued last is the one before this, unless it was not drawn:
@@ -314,7 +340,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     // The mesh and the material looked for last.
     auto lastMesh = meshes.end();
     auto lastMaterial = materials.end();
-    Skyline skyline{frame.skyline, camera.eye, behind.has_value() ? std::span<const ProbeInstance>{} : probes};
+    static const bool kTimedSky = std::getenv("RF_SKY") != nullptr;
+    const bool kNoSky = kTimedSky && !behind.has_value() && (measured::turn / 64) % 2 == 1;
+    Skyline skyline{frame.skyline, camera.eye, behind.has_value() || kNoSky ? std::span<const ProbeInstance>{} : probes};
     for (const ModelInstance* instance : order) {
         const Model& kModel = instance->model;
         // A view to come wants what casts into it, though it is not in it.
