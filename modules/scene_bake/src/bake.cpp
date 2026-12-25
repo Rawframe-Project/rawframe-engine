@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
+#include <tuple>
 #include <vector>
 
 namespace rawframe::scene_bake {
@@ -93,12 +95,85 @@ render_scene::Matrix along(const render_scene::Matrix& view, const std::array<fl
     return product(view, kTurn);
 }
 
-std::optional<texture_import::LightImage> pictureOf(std::span<const BakedFace> faces, std::uint32_t width) {
+namespace {
+
+double dot(const std::array<double, 3>& a, const std::array<double, 3>& b) noexcept {
+    return (a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]);
+}
+
+/// The axes of a box turned by `rotation`, the World's for one that is no turn.
+std::array<std::array<double, 3>, 3> axesOf(const std::array<float, 4>& rotation) noexcept {
+    const render_scene::Matrix kTurn = along({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, rotation);
+    std::array<std::array<double, 3>, 3> made{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        made[axis] = {kTurn[axis * 4], kTurn[(axis * 4) + 1], kTurn[(axis * 4) + 2]};
+    }
+    return made;
+}
+
+/// How far past its box's wall, in parts of the way to it, what a probe sees is
+/// still its room's: a wall may stand a little outside a box drawn by hand.
+constexpr double kStillRoom = 1.25;
+/// And from where on it is none of it.
+constexpr double kNoRoom = 2;
+
+/// How far `room`'s wall is from where the probe stands in it along the unit
+/// vector `way`.
+double wallAlong(const BakedRoom& room, const std::array<double, 3>& way) noexcept {
+    double wall = std::numeric_limits<double>::infinity();
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const double kAlong = dot(room.axes[axis], way);
+        if (std::abs(kAlong) > 1e-9) {
+            wall = std::min(wall, ((kAlong < 0 ? -room.half[axis] : room.half[axis]) - room.from[axis]) / kAlong);
+        }
+    }
+    return std::max(wall, 1e-6);
+}
+
+} // namespace
+
+std::vector<BakedRoom> roomsAbout(std::span<const render_scene::ProbeInstance> probes,
+                                  const render_scene::ProbeInstance& probe) {
+    const std::array<std::array<double, 3>, 3> kPicture = axesOf(probe.rotation);
+    // As a frame ranks them (`ProbeInstance` in render_scene).
+    const auto kRank = [](const render_scene::ProbeInstance& each) {
+        return std::tuple{-static_cast<std::int64_t>(each.probe.priority),
+                          each.probe.halfX * each.probe.halfY * each.probe.halfZ,
+                          each.entity};
+    };
+    std::vector<BakedRoom> made;
+    for (const render_scene::ProbeInstance& kEach : probes) {
+        BakedRoom room{.half = {kEach.probe.halfX, kEach.probe.halfY, kEach.probe.halfZ}};
+        const std::array<double, 3> kTo = {probe.position[0] - kEach.position[0],
+                                           probe.position[1] - kEach.position[1],
+                                           probe.position[2] - kEach.position[2]};
+        const std::array<std::array<double, 3>, 3> kAxes = axesOf(kEach.rotation);
+        bool within = kEach.probe.environment != 0 && !(kRank(kEach) < kRank(probe));
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            room.from[axis] = dot(kTo, kAxes[axis]);
+            // Neither one of no size nor one of no number holds anything.
+            within = within && std::abs(room.from[axis]) < room.half[axis];
+            for (std::size_t of = 0; of < 3; ++of) {
+                room.axes[axis][of] = dot(kAxes[axis], kPicture[of]);
+            }
+        }
+        if (within) {
+            made.push_back(room);
+        }
+    }
+    // As many as a picture tells.
+    made.resize(std::min<std::size_t>(made.size(), 8));
+    return made;
+}
+
+std::optional<texture_import::LightImage>
+pictureOf(std::span<const BakedFace> faces, std::uint32_t width, std::span<const BakedRoom> rooms) {
     std::vector<const BakedFace*> usable;
     std::vector<render_scene::Matrix> seen;
     for (const BakedFace& face : faces) {
         if (face.light.width > 0 && face.light.height > 0 &&
-            face.light.light.size() == std::size_t{face.light.width} * face.light.height * 3) {
+            face.light.light.size() == std::size_t{face.light.width} * face.light.height * 3 &&
+            (rooms.empty() || face.light.ahead.size() * 3 == face.light.light.size())) {
             usable.push_back(&face);
             seen.push_back(product(face.projection, face.view));
         }
@@ -135,15 +210,34 @@ std::optional<texture_import::LightImage> pictureOf(std::span<const BakedFace> f
             const std::uint32_t kBottom = std::min(kTop + 1, kLight.height - 1);
             const double kAcross = kX - kLeft;
             const double kDown = kY - kTop;
-            const auto kAt = [&kLight](std::uint32_t column, std::uint32_t line, std::size_t channel) {
-                return static_cast<double>(kLight.light[((std::size_t{line} * kLight.width + column) * 3) + channel]);
-            };
+            // The way's place is as far along it as its pixel lies ahead, over how
+            // much of the way goes ahead.
+            double wall = 0;
+            for (const BakedRoom& kRoom : rooms) {
+                wall = std::max(wall, wallAlong(kRoom, kWay) * kW);
+            }
+            std::array<double, 4> sum{};
+            for (const auto& [kColumn, kLine, kShare] : {std::tuple{kLeft, kTop, (1 - kAcross) * (1 - kDown)},
+                                                         std::tuple{kRight, kTop, kAcross * (1 - kDown)},
+                                                         std::tuple{kLeft, kBottom, (1 - kAcross) * kDown},
+                                                         std::tuple{kRight, kBottom, kAcross * kDown}}) {
+                const std::size_t kAt = (std::size_t{kLine} * kLight.width) + kColumn;
+                const double kOwn =
+                    !rooms.empty() ? kShare * std::clamp((kNoRoom - (static_cast<double>(kLight.ahead[kAt]) / wall)) /
+                                                             (kNoRoom - kStillRoom),
+                                                         0.0,
+                                                         1.0)
+                                   : kShare;
+                for (std::size_t channel = 0; channel < 3; ++channel) {
+                    sum[channel] += kOwn * static_cast<double>(kLight.light[(kAt * 3) + channel]);
+                }
+                sum[3] += kOwn;
+            }
             for (std::size_t channel = 0; channel < 3; ++channel) {
-                const double kUpper =
-                    (kAt(kLeft, kTop, channel) * (1 - kAcross)) + (kAt(kRight, kTop, channel) * kAcross);
-                const double kLower =
-                    (kAt(kLeft, kBottom, channel) * (1 - kAcross)) + (kAt(kRight, kBottom, channel) * kAcross);
-                picture.rgb.push_back(static_cast<float>((kUpper * (1 - kDown)) + (kLower * kDown)));
+                picture.rgb.push_back(static_cast<float>(sum[channel]));
+            }
+            if (!rooms.empty()) {
+                picture.own.push_back(static_cast<float>(sum[3] * static_cast<double>(rooms.size())));
             }
         }
     }

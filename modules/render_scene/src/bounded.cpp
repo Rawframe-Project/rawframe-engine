@@ -72,6 +72,24 @@ Round roundOf(std::span<const mesh::Vector3> positions) {
     return {.center = kCenter, .radius = radius, .low = low, .high = high};
 }
 
+/// `Bounded::fills` of `mesh`, within `round`: its triangles as they are seen
+/// along the two level axes, over the box's sides.
+float fillsOf(const mesh::Mesh& mesh, const Round& round) {
+    double shown = 0;
+    for (std::size_t at = 0; at + 2 < mesh.indices.size(); at += 3) {
+        const mesh::Vector3& kA = mesh.positions[mesh.indices[at]];
+        const mesh::Vector3& kB = mesh.positions[mesh.indices[at + 1]];
+        const mesh::Vector3& kC = mesh.positions[mesh.indices[at + 2]];
+        const auto kAcross = [&](std::size_t axis) {
+            return std::abs(((kB[1] - kA[1]) * (kC[axis] - kA[axis])) - ((kC[1] - kA[1]) * (kB[axis] - kA[axis])));
+        };
+        shown += static_cast<double>(kAcross(0) + kAcross(2)) / 2;
+    }
+    const double kBox = static_cast<double>(round.high[1] - round.low[1]) *
+                        static_cast<double>((round.high[0] - round.low[0]) + (round.high[2] - round.low[2]));
+    return kBox > 0 ? static_cast<float>(std::min(shown / kBox, 1.0)) : 1.0F;
+}
+
 } // namespace
 
 std::vector<Run> runsOf(std::span<const mesh::Part> parts) {
@@ -80,6 +98,7 @@ std::vector<Run> runsOf(std::span<const mesh::Part> parts) {
 
 Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
     const Round kRound = roundOf(made->positions);
+    const float kFills = fillsOf(*made, kRound);
     std::vector<DrawnLevel> levels = {{.runs = runsOf(made->parts), .casts = {}}};
     auto first = static_cast<std::uint32_t>(made->indices.size());
     for (const mesh::Level& kLevel : made->levels) {
@@ -95,6 +114,7 @@ Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
                    .radius = kRound.radius,
                    .low = kRound.low,
                    .high = kRound.high,
+                   .fills = kFills,
                    .levels = std::move(levels)};
 }
 

@@ -7,10 +7,6 @@
 
 namespace rawframe::render_scene {
 
-namespace {
-
-/// `rotation` as a turn; one that is none leaves a box along the World's
-/// axes.
 std::array<float, 4> unitOf(std::array<float, 4> rotation) noexcept {
     const float kLong = std::sqrt((rotation[0] * rotation[0]) + (rotation[1] * rotation[1]) +
                                   (rotation[2] * rotation[2]) + (rotation[3] * rotation[3]));
@@ -22,8 +18,6 @@ std::array<float, 4> unitOf(std::array<float, 4> rotation) noexcept {
     }
     return rotation;
 }
-
-} // namespace
 
 std::array<std::array<float, 3>, 3> axesOf(const SceneProbe& probe) noexcept {
     return turnOf(probe.turn);

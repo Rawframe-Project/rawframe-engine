@@ -4,6 +4,7 @@
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/result/result.h"
 
+#include <array>
 #include <cstdint>
 #include <maul-rhi/frame.h>
 #include <optional>
@@ -13,7 +14,7 @@ namespace rawframe::render_scene_gpu {
 /// A frame's light read back from its scene target, when asked: a
 /// pass after the models' copies the target out, and once the device has
 /// finished the frame its half floats are taken, divided by the exposure
-/// the frame was drawn at. A frame not submitted keeps the ask for the
+/// the frame was drawn at; and the solid depth beside it. A frame not submitted keeps the ask for the
 /// next.
 class LightCapturing {
 public:
@@ -21,14 +22,16 @@ public:
 
     void ask() noexcept;
 
-    /// Joins the open frame if asked, reading `scene`, `width` by `height`,
-    /// drawn at `exposure` (the factor light was scaled by); a target past
-    /// what the device reads back at once is not read, and the ask is
-    /// refused.
-    result::Status declare(mrhiResourceId scene, std::uint32_t width, std::uint32_t height, float exposure);
+    /// Joins the open frame if asked, reading `targets`, the scene and its
+    /// depth, `width` by `height`, that show `frame`; targets past what the
+    /// device reads back at once are not read, and the ask is refused.
+    result::Status declare(const std::array<mrhiResourceId, 2>& targets,
+                           std::uint32_t width,
+                           std::uint32_t height,
+                           const render_scene::SceneFrame& frame);
 
     /// Its pass recorded, if it joined.
-    result::Status record(mrhiResourceId scene);
+    result::Status record();
 
     void ended(bool submitted) noexcept;
 
@@ -42,14 +45,21 @@ private:
     /// Why the last ask is not answered, until it is told.
     std::optional<result::Error> refused_;
     std::optional<mrhiPassId> pass_;
-    std::optional<mrhiRequestId> reading_;
-    std::uint32_t width_ = 0;
-    std::uint32_t height_ = 0;
-    float exposure_ = 1;
-    /// The frame's, for the reading it submits.
-    std::uint32_t frameWidth_ = 0;
-    std::uint32_t frameHeight_ = 0;
-    float frameExposure_ = 1;
+    /// The light's and the depth's.
+    std::optional<std::array<mrhiRequestId, 2>> reading_;
+    std::array<bool, 2> answered_{};
+    /// A frame's targets and how they are read.
+    struct Reading {
+        std::array<mrhiResourceId, 2> targets{};
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        float exposure = 1;
+        float near = 0;
+    };
+    /// The one being read, and the open frame's, which it becomes as that is
+    /// submitted.
+    Reading now_;
+    Reading frame_;
 };
 
 } // namespace rawframe::render_scene_gpu

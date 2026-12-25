@@ -105,6 +105,12 @@ FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, s
     block.ground = {kLights.ground[0] * kShare, kLights.ground[1] * kShare, kLights.ground[2] * kShare, 0};
     block.above = {kLights.above[0], kLights.above[1], kLights.above[2], 0};
     block.below = {kLights.below[0], kLights.below[1], kLights.below[2], 0};
+    for (std::array<float, 4>& ways : block.skyline) {
+        ways.fill(render_scene::kNothingStands);
+    }
+    for (std::size_t way = 0; way < frame.skyline.size() && way < render_scene::kSkylineWays; ++way) {
+        block.skyline[way / 4][way % 4] = frame.skyline[way];
+    }
     block.exposure = {factorOf(frame.exposure), 0, 0, 0};
     // By an eighth of the noise's range a frame, all eight in turn as the
     // jitter goes, in another order than its own, so that a pixel's level does

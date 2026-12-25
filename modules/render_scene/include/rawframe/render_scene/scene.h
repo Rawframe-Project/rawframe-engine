@@ -808,6 +808,11 @@ struct SceneNamed {
     friend bool operator==(const SceneNamed&, const SceneNamed&) = default;
 };
 
+/// The ways a frame's skyline is told at.
+inline constexpr std::size_t kSkylineWays = 64;
+/// How high the edge is where nothing stands: under every way there is.
+inline constexpr float kNothingStands = -1000;
+
 struct SceneFrame {
     /// World axes to the eye's, and the eye's to clip space (reversed-Z,
     /// infinite far).
@@ -882,6 +887,12 @@ struct SceneFrame {
     std::size_t uncookedVolumes = 0;
     /// The rooms lit as without their volume, past the places a frame lights.
     std::size_t volumesOverLimit = 0;
+    /// The edge of what stands about the eye against the sky, land, stands and
+    /// models: how high over the eye it rises, over how far off it is, at
+    /// `kSkylineWays` ways evenly round from +Z toward +X; a terrain hides all
+    /// that lies under the horizon. Empty without a room near that has a
+    /// picture, past whose windows alone it is seen.
+    std::vector<float> skyline;
     /// The decals that reach the view, in their entities' order, at most
     /// the limit; those out of view or not sound, and those past the limit.
     std::vector<SceneDecal> decals;

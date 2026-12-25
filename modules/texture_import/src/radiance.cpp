@@ -78,22 +78,31 @@ void encodePlane(const std::vector<std::uint8_t>& plane, std::vector<std::byte>&
 } // namespace
 
 std::vector<std::byte> encodeRadiance(const LightImage& image) {
-    const std::string kHeader = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y " + std::to_string(image.height) + " +X " +
-                                std::to_string(image.width) + "\n";
+    const std::size_t kTexels = std::size_t{image.width} * image.height;
+    const bool kOwn = !image.own.empty();
+    const std::uint32_t kRows = image.height * (kOwn ? 2 : 1);
+    const std::string kHeader = std::string{"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n"} + (kOwn ? "OWN=below\n" : "") +
+                                "\n-Y " + std::to_string(kRows) + " +X " + std::to_string(image.width) + "\n";
+    const auto kTexelAt = [&image, kTexels](std::size_t at) {
+        if (at >= kTexels) {
+            const float kGrey = at - kTexels < image.own.size() ? image.own[at - kTexels] : 0.0F;
+            const std::array<float, 3> kShare{kGrey, kGrey, kGrey};
+            return rgbeOf(kShare.data());
+        }
+        return (at + 1) * 3 <= image.rgb.size() ? rgbeOf(&image.rgb[at * 3]) : std::array<std::uint8_t, 4>{};
+    };
     std::vector<std::byte> out;
     for (const char kByte : kHeader) {
         out.push_back(static_cast<std::byte>(kByte));
     }
     const bool kEncoded = image.width >= 8 && image.width <= 32767;
     std::array<std::vector<std::uint8_t>, 4> planes;
-    for (std::uint32_t row = 0; row < image.height; ++row) {
+    for (std::uint32_t row = 0; row < kRows; ++row) {
         for (std::vector<std::uint8_t>& plane : planes) {
             plane.clear();
         }
         for (std::uint32_t x = 0; x < image.width; ++x) {
-            const std::size_t kAt = ((std::size_t{row} * image.width) + x) * 3;
-            const std::array<std::uint8_t, 4> kTexel =
-                kAt + 3 <= image.rgb.size() ? rgbeOf(&image.rgb[kAt]) : std::array<std::uint8_t, 4>{};
+            const std::array<std::uint8_t, 4> kTexel = kTexelAt((std::size_t{row} * image.width) + x);
             for (std::size_t channel = 0; channel < 4; ++channel) {
                 planes[channel].push_back(kTexel[channel]);
             }

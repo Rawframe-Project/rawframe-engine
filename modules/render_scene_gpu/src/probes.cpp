@@ -6,6 +6,7 @@
 #include "tables.h"
 
 #include <algorithm>
+#include <cmath>
 #include <maul-rhi/encoder.h>
 
 namespace rawframe::render_scene_gpu {
@@ -18,6 +19,16 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
         .kind = kind,
         .range = {
             .baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = MRHI_REMAINING, .aspect = {}}};
+}
+
+/// What the first of an irradiance's terms is the mean of all ways by.
+constexpr float kEven = 0.282095F;
+
+/// The light of all ways that comes into the room of `probe` by its windows, on
+/// the mean.
+std::array<float, 3> throughWindows(const ProbeBlock& probe) noexcept {
+    const float kSeen = probe.light[2] > 0.5F ? 1 - std::min(probe.irradiance[0][3] * kEven, 1.0F) : 0.0F;
+    return {kSeen * probe.through[0], kSeen * probe.through[1], kSeen * probe.through[2]};
 }
 
 } // namespace
@@ -53,6 +64,7 @@ bool ProbeAtlas::knows(std::uint64_t picture) const noexcept {
 
 void ProbeAtlas::learn(std::uint64_t picture, const texture::Texture& texture) {
     learned_[picture] = texture.irradiance.has_value() ? *texture.irradiance : texture::irradianceOf(texture);
+    outlooks_[picture] = outlookOf(texture);
 }
 
 std::vector<std::uint64_t> ProbeAtlas::nearest(const render_scene::SceneFrame& frame) const {
@@ -82,8 +94,10 @@ std::vector<std::uint64_t> ProbeAtlas::lacks(const render_scene::SceneFrame& fra
     return pictures;
 }
 
-result::Status
-ProbeAtlas::declare(const render_scene::SceneFrame& frame, bool made, const render::DeviceTextures& textures) {
+result::Status ProbeAtlas::declare(const render_scene::SceneFrame& frame,
+                                   bool made,
+                                   const render::DeviceTextures& textures,
+                                   const FrameBlock& sky) {
     ++frame_;
     fills_.clear();
     waits_ = false;
@@ -121,14 +135,14 @@ ProbeAtlas::declare(const render_scene::SceneFrame& frame, bool made, const rend
         }
     }
     joined_ = atlas_.index1 != 0;
-    blocks_ = blocksOf(frame);
+    blocks_ = blocksOf(frame, sky);
     const auto kHasCube = [](const ProbeBlock& block) {
         return block.place[3] >= 0;
     };
     drawn_ = static_cast<std::size_t>(std::ranges::count_if(blocks_, kHasCube));
     own_ = blocks_.size();
     if (frame.mirror.has_value() && frame.mirror->frame != nullptr) {
-        const std::vector<ProbeBlock> kShown = blocksOf(*frame.mirror->frame);
+        const std::vector<ProbeBlock> kShown = blocksOf(*frame.mirror->frame, sky);
         blocks_.insert(blocks_.end(), kShown.begin(), kShown.end());
     }
     // Without a cube to read its faces may never have been drawn into.
@@ -137,6 +151,9 @@ ProbeAtlas::declare(const render_scene::SceneFrame& frame, bool made, const rend
         std::erase_if(learned_, [&frame](const auto& each) {
             return std::ranges::find(frame.probes, each.first, &render_scene::SceneProbe::environment) ==
                    frame.probes.end();
+        });
+        std::erase_if(outlooks_, [this](const auto& each) {
+            return !learned_.contains(each.first);
         });
     }
     return {};
@@ -187,20 +204,36 @@ result::Status ProbeAtlas::declareBlocks(std::uint64_t behind, std::vector<mrhiA
     return {};
 }
 
-std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& frame) const {
+std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& frame, const FrameBlock& sky) const {
     std::vector<ProbeBlock> made;
     for (const render_scene::SceneProbe& kProbe : frame.probes) {
         ProbeBlock& block =
             made.emplace_back(ProbeBlock{.place = {kProbe.position[0], kProbe.position[1], kProbe.position[2], -1},
                                          .extent = {kProbe.half[0], kProbe.half[1], kProbe.half[2], 0},
                                          .turn = kProbe.turn,
-                                         .light = {kProbe.intensity, kProbe.intensity, kProbe.intensity, 0}});
+                                         .light = {kProbe.intensity, 0, 0, 0}});
         const auto kLearned = learned_.find(kProbe.environment);
         if (kLearned == learned_.end()) {
             continue;
         }
         block.extent[3] = 1;
         block.irradiance = kLearned->second;
+        // Its alpha counts the rooms it was taken in.
+        const auto kOutlook = outlooks_.find(kProbe.environment);
+        const float kOwn =
+            1 / static_cast<float>(kOutlook != outlooks_.end() ? kOutlook->second.rooms : std::uint32_t{1});
+        for (std::array<float, 4>& term : block.irradiance) {
+            term[3] *= kOwn;
+        }
+        block.light[1] = kOwn;
+        // The mean of its alpha short of one: it has windows.
+        if (block.irradiance[0][3] * kEven < 0.9999F) {
+            const PastWindows kPast =
+                pastWindows(frame, static_cast<std::size_t>(&kProbe - frame.probes.data()), outlooks_, sky);
+            block.light[2] = 1;
+            block.windows = {kPast.rooms[0], kPast.rooms[1], kPast.rooms[2], kPast.open};
+            block.through = {kPast.all[0], kPast.all[1], kPast.all[2], 0};
+        }
         const auto kHeld = std::ranges::find(cubes_, kProbe.environment, &Cube::picture);
         if (joined_ && kHeld != cubes_.end()) {
             block.place[3] = static_cast<float>(kHeld - cubes_.begin());
@@ -224,9 +257,7 @@ std::uint64_t ProbeAtlas::blockBytes() const noexcept {
     return (blocks_.size() * sizeof(ProbeBlock)) + behind_;
 }
 
-void ProbeAtlas::giveRooms(render::AirBlock& air,
-                           const render_scene::SceneFrame& frame,
-                           const std::array<float, 3>& albedo) const {
+void ProbeAtlas::giveRooms(render::AirBlock& air, const render_scene::SceneFrame& frame) const {
     if (air.around[3] < 0.5F) {
         return;
     }
@@ -243,11 +274,13 @@ void ProbeAtlas::giveRooms(render::AirBlock& air,
         }
         const std::array<float, 3> kEye = render_scene::eyeIn(frame.probes[at]);
         render::AirRoom room{.eye = {kEye[0], kEye[1], kEye[2], 0}, .extent = kProbe.extent, .turn = kProbe.turn};
+        const std::array<float, 3> kThrough = throughWindows(kProbe);
         for (std::size_t channel = 0; channel < 3; ++channel) {
             // The irradiance's first term is the mean of all ways.
-            constexpr float kEven = 0.282095F;
             room.light[channel] =
-                std::max(albedo[channel] * kProbe.light[channel] * kProbe.irradiance[0][channel] * kEven, 0.0F);
+                std::max(frame.air.albedo[channel] *
+                             ((kProbe.light[0] * kProbe.irradiance[0][channel] * kEven) + kThrough[channel]),
+                         0.0F);
         }
         if (!given.empty()) {
             const render::AirRoom& kBefore = given.back().room;
@@ -284,7 +317,11 @@ void ProbeAtlas::giveRooms(particles_gpu::LightBlock& light, const render_scene:
         room.place = {kProbe.place[0], kProbe.place[1], kProbe.place[2], 0};
         room.extent = kProbe.extent;
         room.turn = kProbe.turn;
-        room.around = aroundOf(kProbe.irradiance, {kProbe.light[0], kProbe.light[1], kProbe.light[2]});
+        room.around = aroundOf(kProbe.irradiance, {kProbe.light[0], kProbe.light[0], kProbe.light[0]});
+        const std::array<float, 3> kThrough = throughWindows(kProbe);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            room.around[0][channel] += kThrough[channel];
+        }
         // What comes from one side turns with the room.
         const std::array<std::array<float, 3>, 3> kAxes = render_scene::axesOf(frame.probes[at]);
         const std::array<std::array<float, 4>, 4> kOwn = room.around;

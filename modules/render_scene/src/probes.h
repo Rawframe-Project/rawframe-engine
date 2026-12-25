@@ -16,6 +16,10 @@
 
 namespace rawframe::render_scene {
 
+/// `rotation` as a turn; one that is none leaves a box along the World's
+/// axes.
+[[nodiscard]] std::array<float, 4> unitOf(std::array<float, 4> rotation) noexcept;
+
 /// Keeps the usable probes (a positive, finite box and an environment, or a
 /// light volume, whose box it has where the probe is none)
 /// whose boxes reach the view, the nearest to the eye first, at most the

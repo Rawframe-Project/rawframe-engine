@@ -39,11 +39,12 @@ std::unexpected<result::Error> badConfiguration(std::string_view why) {
                                               .error()};
 }
 
-/// A probe to bake: where its box's middle is, how the box is turned, and
-/// the texture its picture is.
+/// A probe to bake: where its box's middle is and how the box is turned, the
+/// rooms it stands in, its own among them, and the texture its picture is.
 struct Wanted {
     std::array<double, 3> position{};
     std::array<float, 4> rotation{0, 0, 0, 1};
+    std::vector<BakedRoom> rooms;
     std::uint64_t environment = 0;
     std::string path;
     /// The turns taken, or given up: its light with one bounce more each.
@@ -247,8 +248,11 @@ private:
                              {diagnostics::field("texture", graph::nodeIdText(kId))});
                 continue;
             }
-            wanted_.push_back(Wanted{
-                .position = kProbe.position, .rotation = kProbe.rotation, .environment = kId, .path = kDeclared->path});
+            wanted_.push_back(Wanted{.position = kProbe.position,
+                                     .rotation = kProbe.rotation,
+                                     .rooms = roomsAbout(scene_->probes(), kProbe),
+                                     .environment = kId,
+                                     .path = kDeclared->path});
         }
     }
 
@@ -272,7 +276,12 @@ private:
     /// the next turn, and written as Radiance where its texture is after the
     /// last.
     void write(Wanted& probe) {
-        const std::optional<texture_import::LightImage> kPicture = pictureOf(faces_, width_);
+        // The turns light one another by all a probe sees; the picture a game
+        // has keeps the room alone, and the hour's own light comes through its
+        // windows.
+        const bool kLast = probe.turns + 1 == bounces_;
+        const std::optional<texture_import::LightImage> kPicture =
+            pictureOf(faces_, width_, kLast ? std::span<const BakedRoom>{probe.rooms} : std::span<const BakedRoom>{});
         if (!kPicture.has_value()) {
             missed(probe, "a reflection probe's sides hold no light: it is not baked");
             return;

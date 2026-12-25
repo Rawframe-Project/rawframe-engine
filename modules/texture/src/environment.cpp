@@ -34,20 +34,25 @@ bool isEnvironment(const Texture& texture) noexcept {
     return texture.faces == 6 && texture.format == Format::Rgba16Float && !texture.levels.empty();
 }
 
-std::array<float, 3> lightOf(const Level& level, std::uint32_t face, std::uint32_t x, std::uint32_t y) noexcept {
+std::array<float, 4> texelOf(const Level& level, std::uint32_t face, std::uint32_t x, std::uint32_t y) noexcept {
     const std::size_t kAt = ((std::size_t{face} * level.width + y) * level.width + x) * 8;
-    std::array<float, 3> light{};
-    for (std::size_t channel = 0; channel < 3; ++channel) {
+    std::array<float, 4> texel{};
+    for (std::size_t channel = 0; channel < 4; ++channel) {
         const auto kLow = std::to_integer<std::uint16_t>(level.bytes[kAt + (channel * 2)]);
         const auto kHigh = std::to_integer<std::uint16_t>(level.bytes[kAt + (channel * 2) + 1]);
-        const float kLight = base::floatOf(static_cast<std::uint16_t>(kLow | (kHigh << 8U)));
-        light[channel] = std::isfinite(kLight) ? kLight : 0;
+        const float kValue = base::floatOf(static_cast<std::uint16_t>(kLow | (kHigh << 8U)));
+        texel[channel] = std::isfinite(kValue) ? kValue : 0;
     }
-    return light;
+    return texel;
+}
+
+std::array<float, 3> lightOf(const Level& level, std::uint32_t face, std::uint32_t x, std::uint32_t y) noexcept {
+    const std::array<float, 4> kTexel = texelOf(level, face, x, y);
+    return {kTexel[0], kTexel[1], kTexel[2]};
 }
 
 Irradiance irradianceOf(const Texture& cube) noexcept {
-    std::array<std::array<double, 3>, 9> sums{};
+    std::array<std::array<double, 4>, 9> sums{};
     double angles = 0;
     if (!isEnvironment(cube)) {
         return {};
@@ -80,8 +85,8 @@ Irradiance irradianceOf(const Texture& cube) noexcept {
                                                       0.315392 * ((3 * kZ * kZ) - 1),
                                                       1.092548 * kX * kZ,
                                                       0.546274 * ((kX * kX) - (kY * kY))};
-                const std::array<float, 3> kLight = lightOf(kLevel, face, x, y);
-                for (std::size_t channel = 0; channel < 3; ++channel) {
+                const std::array<float, 4> kLight = texelOf(kLevel, face, x, y);
+                for (std::size_t channel = 0; channel < 4; ++channel) {
                     for (std::size_t term = 0; term < 9; ++term) {
                         sums[term][channel] += kLight[channel] * kBasis[term] * kAngle;
                     }
@@ -96,7 +101,7 @@ Irradiance irradianceOf(const Texture& cube) noexcept {
     Irradiance made{};
     for (std::size_t term = 0; term < 9; ++term) {
         const double kBand = term == 0 ? 1.0 : (term < 4 ? 2.0 / 3.0 : 0.25);
-        for (std::size_t channel = 0; channel < 3; ++channel) {
+        for (std::size_t channel = 0; channel < 4; ++channel) {
             made[term][channel] = static_cast<float>(sums[term][channel] * kCover * kBand);
         }
     }

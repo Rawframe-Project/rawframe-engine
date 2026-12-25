@@ -710,7 +710,8 @@ struct SceneRenderer::State {
         now.block.decals = {decalAtlas->drawn() > 0 ? 1.0F : 0.0F, 0, 0, 0};
         now.block.mode = {static_cast<float>(frame->mode), 0, 0, 0};
         RAWFRAME_TRY_ASSIGN(const bool kProbing, made(!frame->probes.empty(), Effect::Probes));
-        RAWFRAME_TRY(probeAtlas->declare(*frame, kProbing, *textures));
+        landInto(now.block);
+        RAWFRAME_TRY(probeAtlas->declare(*frame, kProbing, *textures, now.block));
         unfinished = unfinished || probeAtlas->waits();
         // The rooms lit by place, told in the probes' blocks before anything
         // reads those.
@@ -724,7 +725,7 @@ struct SceneRenderer::State {
             places->declare(*frame, kPlacing, now.block, probeAtlas->rooms(), probeAtlas->blockBytes(), writes));
         probeAtlas->shareRooms(*frame);
         RAWFRAME_TRY(probeAtlas->declareBlocks(places->litBytes(), writes));
-        probeAtlas->giveRooms(now.block.air, *frame, frame->air.albedo);
+        probeAtlas->giveRooms(now.block.air, *frame);
         now.sky.air = skyAirOf(now.block.air, now.block.environment[3] > 0.5F);
         RAWFRAME_TRY(occlusion->declare(*frame, kSurfaces && kOccluding, now.block, open.width, open.height, writes));
         // The mirror's picture, whose levels the bloom's halving makes.
@@ -919,9 +920,8 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(models->addWaterPrepass(reads));
         RAWFRAME_TRY(reflecting->addPasses(
             models->depth(), models->solidDepth(), models->surfaces(), models->bent(), metering->exposure()));
-        // The models, then the sky where none lies, drawn with the exposure
-        // the device holds, reading what the occlusion found and
-        // what the reflections met.
+        // The models, then the sky where none lies, drawn with the exposure the device
+        // holds, reading what the occlusion found and what the reflections met.
         std::vector<mrhiAccess> litReads = reads;
         sample(litReads, occlusion->reaching(), occlusion->enabled());
         sample(litReads, reflecting->reflected(), reflecting->enabled());
@@ -950,7 +950,7 @@ struct SceneRenderer::State {
                                          .uploadBytes = kParticleBytes,
                                          .timed = &open}));
         unfinished = unfinished || particles->waits();
-        RAWFRAME_TRY(capturing->declare(models->scene(), open.width, open.height, now.block.exposure[0]));
+        RAWFRAME_TRY(capturing->declare({models->scene(), models->solidDepth()}, open.width, open.height, *frame));
         RAWFRAME_TRY(metering->addPasses(models->scene()));
         RAWFRAME_TRY(temporal->addPass(models->scene(), models->motion(), models->depth()));
         // The post chain in the order: the temporal slot, the post
@@ -1179,7 +1179,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(models->recordLit(kDrawing, decalAtlas->drawn() > 0, skyBinding));
         RAWFRAME_TRY(shades->recordKeeping(*pipelines, table));
         RAWFRAME_TRY(particles->record());
-        RAWFRAME_TRY(capturing->record(models->scene()));
+        RAWFRAME_TRY(capturing->record());
         RAWFRAME_TRY(metering->record(*pipelines, models->scene(), now.width, now.height));
         RAWFRAME_TRY(temporal->record(*pipelines, models->scene(), models->motion()));
         RAWFRAME_TRY(post->record(*pipelines, material::Insertion::AfterTemporal));
