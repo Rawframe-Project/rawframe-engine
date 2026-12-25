@@ -56,8 +56,9 @@ result::Status BloomPass::declare(const render_scene::SceneFrame& frame,
         return {};
     };
     // The levels that carry the glow have as many lines in every picture, so it
-    // is as wide in all of them, with no step from one size to the next. From a picture too fine for one step to the
-    // first of them, a quarter of it and halvings lead down.
+    // is as wide in all of them, with no step from one size to the next. From a
+    // picture too fine for one step to the first of them, a quarter of it and
+    // halvings lead down.
     if (static_cast<float>(height) > static_cast<float>(kBloomLines) * kMostAtOnce) {
         std::uint32_t across = (width + 3) / 4;
         std::uint32_t down = (height + 3) / 4;
