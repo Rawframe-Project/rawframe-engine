@@ -348,7 +348,7 @@ std::array<float, 3> sailed(const Body& body, const Pose& pose, const Drag& drag
         settings.physics = world_kest::physics2dSettingsOf(game, kFiles->tilemaps());
         settings.physics->air = kElsewhere;
     } else {
-        settings.physics3d = world_kest::physics3dSettingsOf(game, kFiles->meshes());
+        settings.physics3d = world_kest::physics3dSettingsOf(game, *kFiles);
         settings.physics3d->air = kElsewhere;
     }
     auto predictor = world_kest::makePredictor(settings);
