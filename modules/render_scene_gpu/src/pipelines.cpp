@@ -7,6 +7,7 @@
 #include "generated/focus_container.h"
 #include "generated/fxaa_container.h"
 #include "generated/gather_container.h"
+#include "generated/kept_container.h"
 #include "generated/land_container.h"
 #include "generated/local_container.h"
 #include "generated/meter_container.h"
@@ -90,6 +91,8 @@ Pipelines::~Pipelines() {
                          &landSeed,
                          &landBegin,
                          &landReach,
+                         &keptEmpty,
+                         &keptRestore,
                          &decalNormalFill,
                          &lit,
                          &maskedLit,
@@ -140,7 +143,7 @@ Pipelines::~Pipelines() {
          {sceneShader,   tonemapShader,   shadowShader, temporalShader, skyShader,     meterShader,   skinShader,
           fxaaShader,    occlusionShader, bloomShader,  gatherShader,   reflectShader, motionShader,  focusShader,
           contactShader, shadesShader,    decalShader,  probeShader,    skiesShader,   resolveShader, postShader,
-          overlayShader, overlaidShader,  placesShader, reexposeShader, localShader,   landShader}) {
+          overlayShader, overlaidShader,  placesShader, reexposeShader, localShader,   landShader,    keptShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     const auto kDestroy = [this](const ProgramShading& shading) {
@@ -850,6 +853,28 @@ result::Status Pipelines::askFor(Effect effect) {
         }
         return {};
     }
+    case Effect::KeptShadows: {
+        RAWFRAME_TRY(makeShader(kKeptContainer, keptShader));
+        mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
+        constexpr std::string_view kEmptyLabel = "rawframe.scene.shadows.empty";
+        def.label = kEmptyLabel.data();
+        def.labelLength = kEmptyLabel.size();
+        def.shader = keptShader;
+        def.vertexEntry = "vs";
+        def.vertexEntryLength = 2;
+        def.cullMode = mrhi_cullNone;
+        def.depthStencilFormat = kShadowFormat;
+        def.depthWrite = true;
+        def.depthCompare = mrhi_compareAlways;
+        def.colorTargetCount = 0;
+        RAWFRAME_TRY(ask(def, keptEmpty));
+        constexpr std::string_view kRestoreLabel = "rawframe.scene.shadows.restore";
+        def.label = kRestoreLabel.data();
+        def.labelLength = kRestoreLabel.size();
+        def.fragmentEntry = "restore";
+        def.fragmentEntryLength = 7;
+        return ask(def, keptRestore);
+    }
     case Effect::PostProcess: {
         RAWFRAME_TRY(makeShader(kPostContainer, postShader));
         // A post process over the chain's light, or over the picture;
@@ -994,6 +1019,8 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
         return answered({&multisampled.bentSurfaces, &multisampled.cutBentSurfaces});
     case Effect::Land:
         return answered({&landSeed, &landBegin, &landReach});
+    case Effect::KeptShadows:
+        return answered({&keptEmpty, &keptRestore});
     case Effect::Multisampled: {
         Multisampled& sampled = multisampled;
         return answered({&sampled.depth,

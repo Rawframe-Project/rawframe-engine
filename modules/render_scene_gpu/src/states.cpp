@@ -14,8 +14,8 @@ constexpr std::array<std::string_view, kEffects> kNames{
     "surfaces", "occlusion",       "reflections", "motion_blur", "depth_of_field",      "bloom",
     "fxaa",     "contact_shadows", "decals",      "probes",      "multisampled",        "post_process",
     "skinning", "overlay",         "skies",       "places",      "multisampled_mirror", "local_exposure",
-    "land",     "lamp_shades"};
-static_assert(static_cast<std::size_t>(Effect::LampShades) + 1 == kEffects);
+    "land",     "lamp_shades",     "kept_shadows"};
+static_assert(static_cast<std::size_t>(Effect::KeptShadows) + 1 == kEffects);
 
 constexpr std::uint32_t kMultisampled = 1U << static_cast<std::uint32_t>(Effect::Multisampled);
 

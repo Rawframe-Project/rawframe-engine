@@ -430,6 +430,9 @@ struct SceneLight {
     /// what burns.
     float shine = 1;
     std::array<float, 3> direction{0, 0, -1};
+    /// How a point's shadow squares are turned: as its entity is, so that they
+    /// keep to what rides with it.
+    std::array<float, 4> turn{0, 0, 0, 1};
     /// Nought and minus one for a point: every way is inside.
     float cosInner = -1;
     float cosOuter = -1;
@@ -459,6 +462,11 @@ struct ShadowSlot {
     std::uint32_t side = 0;
     std::uint32_t firstCaster = 0;
     std::uint32_t casterCount = 0;
+    /// The first of its casters, so many, stand still to the light, and what
+    /// they are known by: as long as that is the same, so is what they throw
+    /// into a square of this side. Never nought for one of a scene.
+    std::uint32_t stillCount = 0;
+    std::uint64_t still = 0;
 
     friend bool operator==(const ShadowSlot&, const ShadowSlot&) = default;
 };
@@ -466,7 +474,7 @@ struct ShadowSlot {
 /// A punctual light's square of the shadows' atlas as seen from it, not yet
 /// placed in the atlas nor given casters: a spot's along its
 /// direction, as wide as its cone; a point's `face` along +X, -X, +Y, -Y,
-/// +Z, or -Z, a quarter turn wide.
+/// +Z, or -Z of its `turn`, a quarter turn wide.
 [[nodiscard]] ShadowSlot shadowSlotOf(const SceneLight& light, std::uint32_t face) noexcept;
 
 /// The punctual lights' shadows for a frame: the atlas's side (none

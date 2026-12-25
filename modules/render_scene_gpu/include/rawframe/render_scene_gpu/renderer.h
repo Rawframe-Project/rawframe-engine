@@ -111,6 +111,10 @@ struct RendererStatistics {
     /// shadow's square; and the plants there was no room for.
     std::uint64_t plantDraws = 0;
     std::uint64_t plantsLeftOut = 0;
+    /// The squares of the lamps' shadow atlas, summed over frames, and those of
+    /// them whose still casters were drawn anew.
+    std::uint64_t lightSquares = 0;
+    std::uint64_t lightSquaresAnew = 0;
     /// Effects whose pipelines a prewarm asked for before a frame did.
     std::uint64_t effectsPrewarmed = 0;
     std::uint64_t meshesUploaded = 0;

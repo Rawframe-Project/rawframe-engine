@@ -514,6 +514,46 @@ struct SceneRenderer::State {
 
     /// Whether an effect a frame `wants` can be drawn: its pipelines asked
     /// for the first time it is wanted, and made.
+    /// A number for each material as a caster is cut by it now: what it says of
+    /// itself, the pictures it has on the device, and whether its program is
+    /// there. One that a view draws is another one each frame.
+    [[nodiscard]] std::vector<std::uint64_t> looksOf(const render_scene::SceneFrame& scene) {
+        std::vector<std::uint64_t> looks;
+        looks.reserve(scene.materials.size());
+        for (std::size_t at = 0; at < scene.materials.size(); ++at) {
+            std::uint64_t look = 0;
+            for (const float kEach : scene.materials[at]) {
+                look = mixed(look, std::bit_cast<std::uint32_t>(kEach));
+            }
+            const auto kSampled = [&](const render_scene::SceneTexture& texture) {
+                if (texture.id == 0) {
+                    return;
+                }
+                const std::shared_ptr<const texture::Texture> kImage = textures->image(texture.id);
+                look = mixed(look, reinterpret_cast<std::uintptr_t>(kImage.get()));
+                look = kImage == nullptr && textures->resource(texture.id) != 0 ? mixed(look, statistics.frames) : look;
+            };
+            if (at < scene.textures.size()) {
+                const render_scene::SceneTextures& kTextures = scene.textures[at];
+                for (const render_scene::SceneTexture* const kEach :
+                     {&kTextures.base, &kTextures.packed, &kTextures.emission, &kTextures.normal}) {
+                    kSampled(*kEach);
+                }
+                std::ranges::for_each(kTextures.own, kSampled);
+            }
+            const material::ProgramMaterial* const kProgram =
+                at < scene.programs.size() ? scene.programs[at].get() : nullptr;
+            look = mixed(look, reinterpret_cast<std::uintptr_t>(kProgram));
+            look = mixed(look,
+                         kProgram != nullptr && pipelines->programPipeline(
+                                                    kProgram, Shade::CutCasting, Side::Both, false, false) != nullptr
+                             ? 1
+                             : 0);
+            looks.push_back(look);
+        }
+        return looks;
+    }
+
     result::Result<bool> made(bool wants, Effect effect) {
         if (!wants) {
             return false;
@@ -567,7 +607,13 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(stood->hold(*frame, share));
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(meshes, share);
         texturesOf(*frame, share);
-        now.take(*frame, kUsable, open.width, open.height, statistics.modelsLeftOut);
+        // The lamps' squares stay while what stands still in them does.
+        RAWFRAME_TRY_ASSIGN(const bool kKeeping, made(!frame->lightShadows.slots.empty(), Effect::KeptShadows));
+        shadows->plan(*frame, kUsable, kKeeping ? looksOf(*frame) : std::vector<std::uint64_t>{}, kKeeping);
+        statistics.lightSquares += frame->lightShadows.slots.size();
+        statistics.lightSquaresAnew += kKeeping ? static_cast<std::uint64_t>(std::ranges::count(shadows->anew(), 1))
+                                                : frame->lightShadows.slots.size();
+        now.take(*frame, kUsable, open.width, open.height, statistics.modelsLeftOut, shadows->anew());
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || clumps->waiting();
         RAWFRAME_TRY(stood->declare(*frame, kUsable, now.placed));
@@ -1167,6 +1213,7 @@ struct SceneRenderer::State {
         unfinished = unfinished || !submitted;
         held->ended(submitted, statistics);
         stood->ended(submitted);
+        shadows->ended(submitted);
         const std::uint64_t kUploaded = textures->statistics().texturesUploaded;
         const std::uint64_t kBytes = textures->statistics().uploadBytes;
         textures->ended(submitted);

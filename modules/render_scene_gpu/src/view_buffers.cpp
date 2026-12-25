@@ -26,8 +26,9 @@ void ViewBuffers::take(const render_scene::SceneFrame& frame,
                        const std::map<std::uint64_t, const HeldMesh*>& usable,
                        std::uint32_t width,
                        std::uint32_t height,
-                       std::uint64_t& modelsLeftOut) {
-    placed = placeDraws(frame, usable, modelsLeftOut);
+                       std::uint64_t& modelsLeftOut,
+                       std::span<const std::uint8_t> anew) {
+    placed = placeDraws(frame, usable, modelsLeftOut, anew);
     block = blockOf(frame, width, height);
     lights = lightsOf(frame);
     // The clusters, where the lights or the decals are clustered.

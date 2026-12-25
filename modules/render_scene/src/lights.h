@@ -10,6 +10,8 @@
 
 namespace rawframe::render_scene {
 
+class RestingCasters;
+
 /// A model a shadow may take: its draw, and what holds it relative to the eye,
 /// a sphere and a box about the same middle. Along a wide flat model the sphere
 /// reaches far past it, and into every lamp above it.
@@ -19,6 +21,8 @@ struct ShadowCandidate {
     float radius = 0;
     /// The box's half sides, at right angles to each other.
     std::array<Vector, 3> half{};
+    /// Whether it may change where it stands: posed, or by its material.
+    bool moves = false;
 
     /// How far it reaches from its middle along `way`, times as long as that is.
     [[nodiscard]] float along(const Vector& way) const noexcept;
@@ -56,13 +60,16 @@ void clusterLights(SceneFrame& frame,
 /// as the cover halves. What a light had, `shadowed` says, and it keeps that:
 /// it counts a quarter more, and its cover must pass what earns another side by
 /// a quarter. What is free goes to those that count most. The squares are
-/// placed largest first, each at the next free place in the atlas's Morton
-/// order, which leaves nothing between them; each takes the candidates within
-/// its view. What is granted is written into `shadowed`.
+/// placed largest first, those of one side by their lights' order, each at the
+/// next free place in the atlas's Morton order, which leaves nothing between
+/// them; so a square stays where it is until a side changes. Each takes the
+/// candidates within its view, those that stand still by `resting` first. What
+/// is granted is written into `shadowed`.
 void shadowLights(SceneFrame& frame,
                   std::vector<ShadowAsker>& shadowed,
                   std::span<const ShadowCandidate> candidates,
                   const LightShadowSettings& atlas,
-                  const SceneLimits& limits);
+                  const SceneLimits& limits,
+                  RestingCasters& resting);
 
 } // namespace rawframe::render_scene
