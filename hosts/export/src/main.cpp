@@ -730,17 +730,17 @@ int main(int argc, char** argv) {
         }
     }
     if (kShips) {
-        std::string version = readText(kPlayer / "version.txt").value_or(std::string{});
-        version.erase(std::ranges::find_if(version,
-                                           [](char each) {
-                                               return each == '\r' || each == '\n';
-                                           }),
-                      version.end());
-        if (version != RAWFRAME_ENGINE_VERSION) {
+        std::string theirs = readText(kPlayer / "version.txt").value_or(std::string{});
+        theirs.erase(std::ranges::find_if(theirs,
+                                          [](char each) {
+                                              return each == '\r' || each == '\n';
+                                          }),
+                     theirs.end());
+        if (theirs != RAWFRAME_ENGINE_VERSION) {
             std::fprintf(stderr,
                          "rawframe-export: the programs in %s are of version %s and these tools of %s\n",
                          kPlayer.string().c_str(),
-                         version.c_str(),
+                         theirs.c_str(),
                          RAWFRAME_ENGINE_VERSION);
             return 1;
         }
