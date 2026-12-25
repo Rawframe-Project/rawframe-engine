@@ -23,6 +23,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -334,6 +335,14 @@ public:
     [[nodiscard]] bool compilesWide() const noexcept;
     /// Its Vulkan objects, once ready on a Vulkan adapter; none otherwise.
     [[nodiscard]] std::optional<VulkanObjects> vulkan() const noexcept;
+
+    /// Does `work`, the submission of a frame, on a thread of the device's own
+    /// and returns at once; where there are no threads, after it. Every call
+    /// that reaches the graphics library waits until it is done, so it gains the
+    /// time of what follows that needs none. For the framer only.
+    void beside(std::function<void()> work);
+    /// Waits for the work given to `beside`, if it is not done.
+    void settle() const noexcept;
 
     /// Whether an image made elsewhere in `vulkanFormat`, a `VkFormat`, may
     /// be adopted: 8-bit RGBA sRGB (`VK_FORMAT_R8G8B8A8_SRGB`), what the
