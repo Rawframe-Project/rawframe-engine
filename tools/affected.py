@@ -19,9 +19,10 @@ the full check after the push running everything.
 
 With --meets it says instead where <head> and what <main> (origin/main unless
 named) has taken since <head> left it can break each other, each being right
-alone: the modules, hosts and scenarios that one of the two changed and the
-other's change reaches, one per line, or nothing. `everything` stands for a
-change the graph cannot place. Where it prints nothing, no build of the two
+alone: the modules and hosts, `scenarios` and `games` that one of the two
+changed and the other's change reaches, one per line, or nothing. `everything`
+stands for a change the graph cannot place. The graph is that of both sides
+together, whatever is checked out. Where it prints nothing, no build of the two
 together can fail that did not fail for one of them; the rules that count
 lines or read documents still can.
 """
@@ -69,10 +70,11 @@ def changed(base):
     return sorted(path for path in paths if path)
 
 
-def graph():
-    """Each module's and host's direct dependencies, by name."""
+def graph(text=None):
+    """Each module's and host's direct dependencies, by name: of the working
+    tree, or of a modules.txt's `text`."""
     depends = {}
-    for line in (ROOT / "tools/modules.txt").read_text().splitlines():
+    for line in ((ROOT / "tools/modules.txt").read_text() if text is None else text).splitlines():
         line = line.split("#", 1)[0].strip()
         if ":" in line:
             name, _, deps = line.partition(":")
@@ -96,12 +98,13 @@ def tests_in(tree, directory):
 
 def touched(paths, depends, programs):
     """What a change of `paths` is in: modules and hosts by name, the scenarios,
-    and `everything` for what the graph cannot place."""
+    the games, which tests of several modules compile and play, and `everything`
+    for what the graph cannot place."""
     owners = {directory: name for name, directory in programs.items()}
     names = set()
     for path in paths:
         parts = path.split("/")
-        if UNREAD.match(path) or parts[0] in ("docs", "games", "tools"):
+        if UNREAD.match(path) or path == "tools/modules.txt":
             continue
         if parts[0] == "modules" and len(parts) > 1 and parts[1] in depends:
             names.add(parts[1])
@@ -109,6 +112,8 @@ def touched(paths, depends, programs):
             names.add(owners["/".join(parts[:2])])
         elif path.startswith("tests/scenarios/"):
             names.add("scenarios")
+        elif parts[0] == "games":
+            names.add("games")
         else:
             names.add("everything")
     return names
@@ -125,7 +130,7 @@ def reaching(names, depends):
                 reached.add(name)
                 grown = True
     if reached:
-        reached.add("scenarios")
+        reached |= {"scenarios", "games"}
     return reached
 
 
@@ -142,10 +147,19 @@ def print_meets(head, main_line):
     base = run("git", "merge-base", head, main_line).strip()
     if not base:
         sys.exit(f"affected.py: {head} and {main_line} have nothing in common")
-    depends = graph()
+    graphs = [graph(run("git", "show", f"{side}:tools/modules.txt")) for side in (base, head, main_line)]
+    depends = {}
+    for each in graphs:
+        for name, deps in each.items():
+            depends.setdefault(name, set()).update(deps)
+    # A host that is not checked out counts as everything.
     programs = hosts()
-    ours, theirs = (touched(run("git", "diff", "--name-only", base, side).split(), depends, programs)
-                    for side in (head, main_line))
+    changes = []
+    for side, its in ((head, graphs[1]), (main_line, graphs[2])):
+        names = touched(run("git", "diff", "--name-only", "--no-renames", base, side).split(), depends, programs)
+        # A module whose line changed is changed itself.
+        changes.append(names | {name for name in depends if graphs[0].get(name) != its.get(name)})
+    ours, theirs = changes
     for name in sorted(meets(ours, theirs, depends)):
         print(name)
 

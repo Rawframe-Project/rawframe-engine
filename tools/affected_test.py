@@ -3,7 +3,13 @@
 together are named whichever of the two changed what the other uses, and two
 that cannot are let through."""
 
+import io
+import subprocess
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
 
 import affected
 
@@ -18,6 +24,36 @@ class Meets(unittest.TestCase):
         self.assertEqual(affected.meets({"audio"}, {"physics"}, DEPENDS), set())
         self.assertEqual(affected.meets({"audio"}, {"everything"}, DEPENDS), {"everything"})
         self.assertEqual(affected.meets(set(), {"everything"}, DEPENDS), set())
+        self.assertEqual(affected.meets({"physics"}, {"games"}, DEPENDS), {"games"})
+
+    def test_a_module_left_by_a_move_and_a_new_dependency_count(self):
+        # The request makes audio use physics; main moves a file out of physics.
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+
+            def commit(files, *removed):
+                for name, text in files.items():
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text(text)
+                git("rm", "-q", *removed) if removed else None
+                git("add", "-A")
+                git("-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "-m", "a")
+
+            def git(*arguments):
+                subprocess.run(["git", "-c", "core.hooksPath=", *arguments], cwd=root, check=True)
+
+            body = "int force(int mass, int speed);\n" * 20
+            graph = "base:\nphysics: base\nnetwork: base\naudio: base\n"
+            git("init", "-q", "-b", "line")
+            commit({"tools/modules.txt": graph, "modules/physics/a.h": body, "modules/audio/b.cpp": "\n"})
+            git("switch", "-q", "-c", "request")
+            commit({"tools/modules.txt": graph.replace("audio: base", "audio: base physics"),
+                    "modules/audio/b.cpp": "force(1, 2);\n"})
+            git("switch", "-q", "line")
+            commit({"modules/network/a.h": body}, "modules/physics/a.h")
+            with mock.patch.object(affected, "ROOT", root), redirect_stdout(io.StringIO()) as said:
+                affected.print_meets("request", "line")
+            self.assertIn("audio", said.getvalue().split())
 
 
 if __name__ == "__main__":
