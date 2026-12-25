@@ -388,4 +388,8 @@ RAWFRAME_TEST(PastTheMostAFrameHoldsTheFarthestPlantsAreLeftOut) {
     // Far from it all, nothing is asked for.
     const std::array<StandView, 1> kFar = {StandView{.view = {.eye = {20'000, 38, -7'600}}}};
     RAWFRAME_EXPECT(standsPlanned(kAt, kFar, {}, 1U << 20U).batches.empty());
+    // Of two eyes in one plan each has its own chunks.
+    const std::array<StandView, 2> kBoth = {kFar[0], kViews[0]};
+    const StandPlan kTwo = standsPlanned(kAt, kBoth, {}, 1U << 20U);
+    RAWFRAME_EXPECT(kTwo.batches.size() == 1 && kTwo.batches.at(0).chunks == kFull.chunks);
 }
