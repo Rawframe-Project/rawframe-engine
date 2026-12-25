@@ -20,16 +20,17 @@ struct GatherBlock {
 };
 static_assert(sizeof(GatherBlock) == 16, "the bloom's first shader reads its block as 16 bytes");
 
-/// How many levels of the chain carry the glow, from the smallest up, each with
-/// the same part of the bloom's intensity: those of a picture of some 1,080
-/// lines. Of a finer picture the levels above them only lead down to them. So a
-/// glow has the same light in all and the same width in degrees over any lines;
-/// a picture of few lines has fewer levels, and spreads that much less.
+/// How many levels of the chain carry the glow, each half as many lines as the
+/// one before and with the same part of the bloom's intensity. They are the same
+/// in every picture, and in a finer one the levels before them only lead down to
+/// them. So a glow has the same light at any number of lines, and is as wide a
+/// part of the picture's height, upright or level; a picture of few lines lacks
+/// the first of them, and spreads that much less.
 inline constexpr std::size_t kBloomLevels = 8;
 
 /// The bloom, when the view asks: the scene's light, after
-/// the temporal slot, halved level by level into a chain (the first at a
-/// quarter of the target's sides, the last a few texels) by Jimenez's
+/// the temporal slot, halved level by level into a chain (the last of
+/// two lines) by Jimenez's
 /// thirteen taps, the first level through Karis's average; then each level
 /// doubled by a tent and added to the one above, up to the finest that
 /// carries the glow, which then holds every level's light. The picture's pass mixes it with the scene's light before

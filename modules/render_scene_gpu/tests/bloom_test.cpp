@@ -123,8 +123,8 @@ RAWFRAME_TEST(AGlowIsAsWideInAPictureOfMoreLines) {
     };
     // The box's glow an eighth, a quarter and three eighths of the picture beside
     // its middle.
-    std::array<std::array<float, 3>, 2> glow{};
-    const std::array<std::uint32_t, 2> kSides = {1024, 2048};
+    std::array<std::array<float, 3>, 3> glow{};
+    const std::array<std::uint32_t, 3> kSides = {1024, 1440, 2048};
     for (std::size_t which = 0; which < kSides.size(); ++which) {
         const std::uint32_t kLines = kSides[which];
         const std::uint64_t kBefore = (*made)->statistics().framesBloomed;
@@ -147,7 +147,8 @@ RAWFRAME_TEST(AGlowIsAsWideInAPictureOfMoreLines) {
                     static_cast<double>(glow[which][2]));
     }
     for (std::size_t eighth = 0; eighth < 3; ++eighth) {
-        RAWFRAME_EXPECT(glow[0][eighth] > 10 && std::abs(glow[0][eighth] - glow[1][eighth]) < 4);
+        RAWFRAME_EXPECT(glow[0][eighth] > 10 && std::abs(glow[0][eighth] - glow[1][eighth]) < 4 &&
+                        std::abs(glow[0][eighth] - glow[2][eighth]) < 4);
     }
 }
 

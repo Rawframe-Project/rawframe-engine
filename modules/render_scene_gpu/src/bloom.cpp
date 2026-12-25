@@ -2,12 +2,20 @@
 
 #include "tables.h"
 
+#include <algorithm>
 #include <array>
 #include <maul-rhi/encoder.h>
 
 namespace rawframe::render_scene_gpu {
 
 namespace {
+
+/// How many lines the finest level that carries the glow has: a quarter of a
+/// picture of some 1,080.
+constexpr std::uint32_t kBloomLines = 256;
+/// How many times finer the picture may be than the first level it is gathered
+/// into: past that the thirteen taps, four texels apart, leave texels out.
+constexpr float kMostAtOnce = 4.5F;
 
 mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
     return mrhiAccess{
@@ -33,14 +41,7 @@ result::Status BloomPass::declare(const render_scene::SceneFrame& frame,
     if (!enabled_) {
         return {};
     }
-    // The first level a quarter of the target's sides, then halved while
-    // both sides stay at least two texels, so that the glow goes on as far as
-    // the picture does.
-    std::uint32_t across = (width + 1) / 2;
-    std::uint32_t down = (height + 1) / 2;
-    while (across >= 4 && down >= 4) {
-        across = (across + 1) / 2;
-        down = (down + 1) / 2;
+    const auto kLevel = [this](std::uint32_t across, std::uint32_t down) -> result::Status {
         mrhiTextureDef def = mrhiDefaultTextureDef();
         def.format = kSceneFormat;
         def.width = across;
@@ -50,6 +51,28 @@ result::Status BloomPass::declare(const render_scene::SceneFrame& frame,
             return failed("the bloom's levels could not be declared", kDeclared);
         }
         levels_.push_back(level);
+        return {};
+    };
+    // The levels that carry the glow have as many lines in every picture, so it
+    // is as wide in all of them, with no step from one size to the next.
+    std::uint32_t lines = kBloomLines;
+    while (lines * 2 > height) {
+        lines /= 2;
+    }
+    // From a picture too fine for one step to the first of them, a quarter of it
+    // and halvings lead down.
+    if (static_cast<float>(height) > static_cast<float>(lines) * kMostAtOnce) {
+        std::uint32_t across = (width + 3) / 4;
+        std::uint32_t down = (height + 3) / 4;
+        RAWFRAME_TRY(kLevel(across, down));
+        while (down > lines * 2) {
+            across = (across + 1) / 2;
+            down = (down + 1) / 2;
+            RAWFRAME_TRY(kLevel(across, down));
+        }
+    }
+    for (; lines >= 2; lines /= 2) {
+        RAWFRAME_TRY(kLevel(std::max<std::uint32_t>(((width * lines) + (height / 2)) / height, 1), lines));
     }
     enabled_ = !levels_.empty();
     if (!enabled_) {
