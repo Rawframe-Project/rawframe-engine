@@ -206,6 +206,10 @@ result::Status Ahead::declare(render::Frame& open) {
         return {};
     }
     mrhiPassDef def = mrhiDefaultPassDef();
+    // On a queue of its own, since no pass of this frame waits for it. A copy
+    // some pass does wait for goes with the others: a card that hands work
+    // from one queue to another stands still in between, and the first copy
+    // of a frame would wait for the whole frame before.
     def.passClass = mrhi_passTransfer;
     def.accesses = taken.data();
     def.accessCount = static_cast<std::uint32_t>(taken.size());

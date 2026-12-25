@@ -830,7 +830,6 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(metering->declare(*frame, writes));
         writes.insert(writes.end(), meshWrites.begin(), meshWrites.end());
         mrhiPassDef uploadDef = mrhiDefaultPassDef();
-        uploadDef.passClass = mrhi_passTransfer;
         uploadDef.accesses = writes.data();
         uploadDef.accessCount = static_cast<std::uint32_t>(writes.size());
         if (const mrhiResult kAdded = mrhiAddPass(native, &uploadDef, &now.upload); kAdded != mrhi_success) {

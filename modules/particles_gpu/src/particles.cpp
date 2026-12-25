@@ -891,7 +891,6 @@ struct Particles::State {
         }
         sunMap = with.sunMap.has_value() ? resourceOf(*with.sunMap) : depth;
         mrhiPassDef uploadDef = mrhiDefaultPassDef();
-        uploadDef.passClass = mrhi_passTransfer;
         uploadDef.accesses = writes.data();
         uploadDef.accessCount = static_cast<std::uint32_t>(writes.size());
         RAWFRAME_TRY(addPass(uploadDef, uploadPass));

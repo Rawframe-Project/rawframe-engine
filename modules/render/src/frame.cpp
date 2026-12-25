@@ -527,7 +527,6 @@ struct Framer::State {
         std::optional<mrhiPassId> reading;
         if (target.readBack) {
             mrhiPassDef def = mrhiDefaultPassDef();
-            def.passClass = mrhi_passTransfer;
             def.accesses = &kRead;
             def.accessCount = 1;
             def.neverCull = true;

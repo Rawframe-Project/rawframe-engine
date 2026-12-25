@@ -131,7 +131,7 @@ struct Covers::State {
         const std::array<mrhiAccess, 3> kWrites = {wholeOf(wordsResource, mrhi_accessCopyDestination),
                                                    wholeOf(blocksResource, mrhi_accessCopyDestination),
                                                    wholeOf(argumentsResource, mrhi_accessCopyDestination)};
-        RAWFRAME_TRY(addPass(native, frame, "covers upload", kWrites, true, uploadPass));
+        RAWFRAME_TRY(addPass(native, frame, "covers upload", kWrites, uploadPass));
         std::vector<mrhiAccess> accesses = {wholeOf(blocksResource, mrhi_accessUniform),
                                             wholeOf(wordsResource, mrhi_accessStorageRead),
                                             wholeOf(instancesResource, mrhi_accessStorageWrite),
@@ -147,8 +147,8 @@ struct Covers::State {
                 }
             }
         }
-        RAWFRAME_TRY(addPass(native, frame, "covers", accesses, false, growPass));
-        RAWFRAME_TRY(addPass(native, frame, "covers limit", accesses, false, limitPass));
+        RAWFRAME_TRY(addPass(native, frame, "covers", accesses, growPass));
+        RAWFRAME_TRY(addPass(native, frame, "covers limit", accesses, limitPass));
         return {};
     }
 

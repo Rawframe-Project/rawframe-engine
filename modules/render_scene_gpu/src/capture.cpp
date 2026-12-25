@@ -64,7 +64,6 @@ result::Status LightCapturing::declare(const std::array<mrhiResourceId, 2>& targ
                                .aspect = at == 0 ? mrhiTextureAspect{} : mrhi_aspectDepthOnly}};
     }
     mrhiPassDef def = mrhiDefaultPassDef();
-    def.passClass = mrhi_passTransfer;
     def.accesses = reads.data();
     def.accessCount = static_cast<std::uint32_t>(reads.size());
     def.neverCull = true;
