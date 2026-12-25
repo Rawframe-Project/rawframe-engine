@@ -176,7 +176,7 @@ plant oak -3 0.1 -352 90 1.2 1.1 e0ffd0
 
 A view shows at most 8 stands, an entity each; the rest are left out and counted (`stands_over_limit`).
 
-What is `solid` stops nothing until an entity has a body of it: a static `rawframe.physics3d.Body3D` of shape `MESH`, whose `Mesh3D` names the stand's file, beside the `Stand` that shows it. All its plants are then one body, on the server and on a client that predicts. A ray, a character and a contact meet each where it is drawn, and name the entity. The entity's turn is left out, as in the picture. A game's stands may have 65,536 solid plants together, each some 6 KB of memory in every World, within 10 km of the entity. Paths found by navigation do not go round them yet.
+What is `solid` stops nothing until an entity has a body of it: a static `rawframe.physics3d.Body3D` of shape `MESH`, whose `Mesh3D` names the stand's file, beside the `Stand` that shows it. All its plants are then one body, on the server and on a client that predicts. A ray, a character and a contact meet each where it is drawn, and name the entity. The entity's turn is left out, as in the picture. A game's stands may have 65,536 solid plants together, within 10 km of the entity. Each takes some 6 KB of memory in every World, twice where a client predicts beside a server, and 10,000 of them add half a millisecond to a tick. Paths found by navigation do not go round them yet.
 
 ## Light volumes
 
