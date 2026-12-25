@@ -1,7 +1,7 @@
 // The ambient occlusion on lavapipe: under a sky's light alone, the
 // floor at the foot of a block takes less of it with the occlusion than
 // without, the floor far from anything as much, and the block's face well
-// above the floor too.
+// above the floor too. A masked floor takes as little of it.
 
 #include "fixture.h"
 #include "rawframe/render/frame.h"
@@ -10,8 +10,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <utility>
+#include <vector>
 
 using namespace rawframe;
 using namespace rawframe::scene_fixture;
@@ -20,8 +22,9 @@ using render_scene::SceneFrame;
 namespace {
 
 /// A view looking down a little across a white floor at a red block
-/// standing on it, lit by the sky alone.
-SceneFrame yard(bool occluded) {
+/// standing on it, lit by the sky alone. The floor may be masked, its opacity
+/// above where it is cut away and short of whole.
+SceneFrame yard(bool occluded, bool masked = false) {
     const auto kSchema = *schema::RegistryBuilder{}.freeze();
     auto scene = *render_scene::Scene::create(*kSchema, {});
     SceneFrame made = scene->queue({.pitch = -0.7F, .fovY = 1.5707964F, .near = 0.1F, .exposure = 12, .aspect = 1});
@@ -37,6 +40,13 @@ SceneFrame yard(bool occluded) {
     floor.model[13] = -2.5F;
     render_scene::SceneDraw block = box(5, 1, {1, 0, 0, 1});
     block.model[13] = -1;
+    if (masked) {
+        render_scene::MaterialBlob blob = render_scene::noMaterial();
+        blob[render_scene::kCutoffAt] = 0.5F;
+        made.materials = {render_scene::noMaterial(), blob};
+        floor.material = 1;
+        floor.color[3] = 0.99F;
+    }
     made.draws = {floor, block};
     if (occluded) {
         made.occlusion = {.enabled = true, .radius = 1, .intensity = 1};
@@ -66,9 +76,9 @@ RAWFRAME_TEST(TheFloorAtABlocksFootIsDarkerWithAmbientOcclusion) {
     };
     // Each frame's light, read back, so the occlusion is measured
     // in linear light.
-    const auto kLit = [&](bool occluded) {
+    const auto kLit = [&](bool occluded, bool masked = false) {
         (*made)->capture();
-        const auto kPixels = drawn(**framer, **made, yard(occluded), kMeshes);
+        const auto kPixels = drawn(**framer, **made, yard(occluded, masked), kMeshes);
         RAWFRAME_EXPECT(kPixels.has_value());
         return std::pair{kPixels, (*made)->captured().value_or(std::nullopt)};
     };
@@ -77,8 +87,10 @@ RAWFRAME_TEST(TheFloorAtABlocksFootIsDarkerWithAmbientOcclusion) {
     static_cast<void>(
         drawnWith(**framer, **made, yard(true), kMeshes, &render_scene_gpu::RendererStatistics::framesOccluded));
     const auto [kOccluded, kOccludedLight] = kLit(true);
-    RAWFRAME_EXPECT(kPlain.has_value() && kPlainLight.has_value() && kOccludedLight.has_value());
-    if (!kPlain.has_value() || !kPlainLight.has_value() || !kOccludedLight.has_value()) {
+    const auto [kMasked, kMaskedLight] = kLit(true, true);
+    RAWFRAME_EXPECT(kPlain.has_value() && kPlainLight.has_value() && kOccludedLight.has_value() &&
+                    kMaskedLight.has_value());
+    if (!kPlain.has_value() || !kPlainLight.has_value() || !kOccludedLight.has_value() || !kMaskedLight.has_value()) {
         return;
     }
     // The block's foot: the lowest red pixel down the middle.
@@ -90,17 +102,24 @@ RAWFRAME_TEST(TheFloorAtABlocksFootIsDarkerWithAmbientOcclusion) {
     }
     RAWFRAME_EXPECT(foot > 10 && foot + 2 < kSide);
     // What reaches a pixel with the occlusion, of what reaches it without.
-    const auto kReaching = [&](std::uint32_t x, std::uint32_t row) {
+    const auto kOf = [&](const std::vector<float>& light, std::uint32_t x, std::uint32_t row) {
         const std::size_t kAt = ((std::size_t{row} * kSide) + x) * 3;
-        return kOccludedLight->light[kAt] / std::max(kPlainLight->light[kAt], 1e-3F);
+        return light[kAt] / std::max(kPlainLight->light[kAt], 1e-3F);
+    };
+    const auto kReaching = [&](std::uint32_t x, std::uint32_t row) {
+        return kOf(kOccludedLight->light, x, row);
     };
     const float kFoot = kReaching(kSide / 2, foot + 1);
+    const float kMaskedFoot = kOf(kMaskedLight->light, kSide / 2, foot + 1);
     const float kOpen = kReaching(4, kSide - 3);
     const float kFace = kReaching(kSide / 2, foot - 10);
-    std::printf("foot at row %u: %.2f of the light reaches it; open floor %.2f; the block's face %.2f\n",
-                foot,
-                kFoot,
-                kOpen,
-                kFace);
+    std::printf(
+        "foot at row %u: %.2f of the light reaches it; open floor %.2f; the block's face %.2f; a masked foot %.2f\n",
+        foot,
+        kFoot,
+        kOpen,
+        kFace,
+        kMaskedFoot);
+    RAWFRAME_EXPECT(std::abs(kMaskedFoot - kFoot) < 0.02F);
     RAWFRAME_EXPECT(kFoot < 0.8F && kOpen > 0.98F && kFace > 0.97F);
 }
