@@ -717,6 +717,65 @@ RAWFRAME_TEST(ALitEffectKnowsItsBody) {
     RAWFRAME_EXPECT(turned.frame.shadowCells == rig.frame.shadowCells);
 }
 
+RAWFRAME_TEST(ABodyIsWholeToTheSunWhateverTheEyeSees) {
+    vfx::Emitter low = steam();
+    low.gravity = {0, 0, 0};
+    vfx::Emitter high = low;
+    high.name = "high";
+    high.shape.at = {0, 30, 0};
+    Rig rig{effectOf({low, high})};
+    static_cast<void>(rig.place(-5));
+    rig.viewer.sun = Vector{0, 1, 0};
+    rig.viewer.lit = [](std::uint32_t) {
+        return Falls::Haze;
+    };
+    static_cast<void>(rig.run(12, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 2 && rig.frame.unseen.empty());
+    const SunSquare kWhole = rig.frame.emitters[0].sun;
+    // The eye sees the lower alone, no time gone by: the upper is still told,
+    // and the square is the same.
+    rig.viewer.sees = [](const Vector& center, float) {
+        return center[1] < 10;
+    };
+    static_cast<void>(rig.update(0));
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 1 && rig.frame.unseen.size() == 1);
+    if (rig.frame.emitters.size() == 1 && rig.frame.unseen.size() == 1) {
+        RAWFRAME_EXPECT(kWhole.width > 1 && rig.frame.emitters[0].sun == kWhole && rig.frame.unseen[0].sun == kWhole);
+        RAWFRAME_EXPECT(rig.frame.unseen[0].count > 0 && rig.frame.records.at(rig.frame.unseen[0].first).place[1] > 20);
+    }
+    // As the effect goes on its way the square goes by whole texels, and not
+    // off what it shows.
+    rig.viewer.sees = [](const Vector&, float) {
+        return true;
+    };
+    float worst = 0;
+    int steps = 0;
+    float width = kWhole.width;
+    for (int at = 0; at < 60; ++at) {
+        rig.effects[0].position[0] += 0.0371;
+        static_cast<void>(rig.update(1.0F / 60));
+        const SunSquare& kNow = rig.frame.emitters[0].sun;
+        steps += kNow.width != width ? 1 : 0;
+        width = kNow.width;
+        const float kTexels = kNow.middle[0] * static_cast<float>(kSunTexels) / kNow.width;
+        worst = std::max(worst, std::abs(kTexels - std::round(kTexels)));
+    }
+    std::printf(
+        "%.3f m wide and then %.3f in %d steps, off the whole texels by %.4f\n", kWhole.width, width, steps, worst);
+    RAWFRAME_EXPECT(steps < 8 && worst < 0.01F && rig.frame.emitters[0].sun.middle[0] > 0.5F);
+    // Nothing of a body that the eye does not see at all, and none by night.
+    rig.viewer.sees = [](const Vector&, float) {
+        return false;
+    };
+    RAWFRAME_EXPECT(rig.update(0).emitters.empty() && rig.frame.unseen.empty());
+    rig.viewer.sees = [](const Vector&, float) {
+        return true;
+    };
+    rig.viewer.sun = std::nullopt;
+    static_cast<void>(rig.update(0));
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 2 && rig.frame.emitters[0].sun == SunSquare{});
+}
+
 RAWFRAME_TEST(ASurfaceIsNoPartOfAnyBody) {
     vfx::Emitter leaves = steam();
     leaves.name = "leaves";

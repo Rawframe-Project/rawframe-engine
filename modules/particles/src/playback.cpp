@@ -103,6 +103,11 @@ void moveEye(Frame& frame, const std::array<double, 3>& offset) noexcept {
     for (BodyShadow& shadow : frame.shadows) {
         kMove(shadow.corner);
     }
+    for (std::vector<EmitterDraw>* const kList : {&frame.emitters, &frame.unseen}) {
+        for (EmitterDraw& emitter : *kList) {
+            kMove(emitter.sun.middle);
+        }
+    }
     for (EmitterDraw& emitter : frame.emitters) {
         for (std::size_t axis = 0; emitter.wear.has_value() && axis < 3; ++axis) {
             const double kCubes = double{emitter.wear->eye.at(axis)} + (offset.at(axis) / emitter.wear->across);
@@ -573,36 +578,64 @@ void Particles::Playback::draw(Frame& frame,
     std::ranges::copy(kForward, view.forward);
     // Any way across will do: no particle is expanded here.
     view.up[std::abs(kForward[1]) < std::abs(kForward[0]) ? 1 : 0] = 1;
+    // Where an emitter's particles are, as the eye sees it: the middle of
+    // their bounds; nothing where it has none in the air.
+    struct Lies {
+        Vector middle{};
+        std::size_t live = 0;
+        bool seen = false;
+    };
+    const auto kLies = [this, &viewer](const Stage& stage, std::size_t emitter) -> std::optional<Lies> {
+        const auto kPlace = static_cast<std::int32_t>(emitter);
+        mvfxBounds bounds{};
+        mvfxEmitterStats stats{};
+        if (mvfxInstance_GetBounds(context_, stage.instance, kPlace, &bounds) != mvfx_success || bounds.empty ||
+            mvfxInstance_GetEmitterStats(context_, stage.instance, kPlace, &stats) != mvfx_success || stats.live <= 0) {
+            return std::nullopt;
+        }
+        Lies made{.live = static_cast<std::size_t>(stats.live)};
+        std::array<double, 3> half{};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            made.middle.at(axis) =
+                static_cast<float>(((bounds.min[axis] + bounds.max[axis]) / 2) - viewer.eye.at(axis));
+            half.at(axis) = (bounds.max[axis] - bounds.min[axis]) / 2;
+        }
+        made.seen = viewer.sees(made.middle, static_cast<float>(std::hypot(half[0], half[1], half[2])));
+        return made;
+    };
+    const auto kLit = [](const Stage& stage, std::size_t emitter) {
+        return (stage.effect->first.second.lit >> emitter & 1U) != 0;
+    };
     for (const Kept& kKept : kept) {
+        // Of a lit body that reaches the view all is written: what of it does
+        // not still shades the rest.
+        const bool kBody = std::ranges::any_of(kKept.player->stages, [&](const Stage& stage) {
+            for (std::size_t at = 0; at < stage.effect->first.first->emitters.size(); ++at) {
+                const std::optional<Lies> kThere = kLit(stage, at) ? kLies(stage, at) : std::nullopt;
+                if (kThere.has_value() && kThere->seen) {
+                    return true;
+                }
+            }
+            return false;
+        });
         std::array<double, 4> goes{};
         for (const Stage& kStage : kKept.player->stages) {
             const vfx::Vfx& kEffect = *kStage.effect->first.first;
             for (std::size_t at = 0; at < kEffect.emitters.size(); ++at) {
                 const auto kPlace = static_cast<std::int32_t>(at);
-                mvfxBounds bounds{};
-                mvfxEmitterStats stats{};
-                if (mvfxInstance_GetBounds(context_, kStage.instance, kPlace, &bounds) != mvfx_success ||
-                    bounds.empty ||
-                    mvfxInstance_GetEmitterStats(context_, kStage.instance, kPlace, &stats) != mvfx_success ||
-                    stats.live <= 0) {
+                const std::optional<Lies> kThere = kLies(kStage, at);
+                if (!kThere.has_value()) {
                     continue;
-                }
-                Vector middle{};
-                std::array<double, 3> half{};
-                for (std::size_t axis = 0; axis < 3; ++axis) {
-                    middle.at(axis) =
-                        static_cast<float>(((bounds.min[axis] + bounds.max[axis]) / 2) - viewer.eye.at(axis));
-                    half.at(axis) = (bounds.max[axis] - bounds.min[axis]) / 2;
                 }
                 const vfx::Emitter& kEmitter = kEffect.emitters[at];
                 // One that wears moves the effect's noise, seen or not, so
                 // that every view of the effect has the noise at one place.
-                const bool kSeen = viewer.sees(middle, static_cast<float>(std::hypot(half[0], half[1], half[2])));
-                if (!kSeen && !kEmitter.wear.has_value()) {
+                const bool kShades = kBody && kLit(kStage, at);
+                if (!kThere->seen && !kShades && !kEmitter.wear.has_value()) {
                     continue;
                 }
                 const std::size_t kFirst = frame.records.size();
-                const auto kCount = static_cast<std::size_t>(stats.live);
+                const std::size_t kCount = kThere->live;
                 frame.records.resize(kFirst + kCount);
                 scratch_.resize(std::max(scratch_.size(), std::size_t{kEmitter.capacity} * 4));
                 std::int64_t written = 0;
@@ -632,13 +665,14 @@ void Particles::Playback::draw(Frame& frame,
                         record.color[3] *= kApart ? wornTo(kEaten) : 1;
                     }
                 }
-                if (!kSeen) {
+                if (!kThere->seen && !kShades) {
                     frame.records.resize(kFirst);
                     continue;
                 }
                 const auto kMaterial = materials.find(kEmitter.material);
-                drawn.push_back(Placed{.distance = std::hypot(middle[0], middle[1], middle[2]),
+                drawn.push_back(Placed{.distance = std::hypot(kThere->middle[0], kThere->middle[1], kThere->middle[2]),
                                        .body = bodyOf(kKept.instance->entity, kKept.instance->component, true),
+                                       .unseen = !kThere->seen,
                                        .draw = {.material = kMaterial != materials.end() ? kMaterial->second : 0,
                                                 .first = static_cast<std::uint32_t>(kFirst),
                                                 .count = static_cast<std::uint32_t>(kCount),

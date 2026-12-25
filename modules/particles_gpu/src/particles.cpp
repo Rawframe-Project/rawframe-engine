@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -106,7 +105,8 @@ constexpr std::uint64_t kBlockStride = 256;
 /// billows' noise a meter (nought where it eats none), and how thick a
 /// whole puff is (nought for a picture, which hides as its opacity says); and
 /// where the eye is in those cubes, and how far the smaller billows have gone
-/// on; and its body as the sun sees it (`Particles::State::placeBodies`).
+/// on; and its body's
+/// square toward the sun.
 struct EmitterBlock {
     std::array<float, 4> acceleration{};
     std::array<float, 4> shown{};
@@ -140,7 +140,8 @@ EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
                  kWear.wear.to - kWear.wear.from,
                  emitter.wear.has_value() ? 1 / kWear.across : 0.0F,
                  kSmoke ? emitter.thickness : 0.0F},
-        .billows = {kWear.eye[0], kWear.eye[1], kWear.eye[2], kWear.gone}};
+        .billows = {kWear.eye[0], kWear.eye[1], kWear.eye[2], kWear.gone},
+        .sunken = {emitter.sun.middle[0], emitter.sun.middle[1], emitter.sun.middle[2], emitter.sun.width}};
 }
 
 /// A resource or sampler of the open frame from the key the host names it
@@ -175,6 +176,8 @@ struct Drawn {
     /// of them it is.
     bool hazy = false;
     std::uint32_t channel = 0;
+    /// Whether it is a part of a body that the sun shines on.
+    bool sunned = false;
 };
 
 static_assert(particles::kBodyChannels == 4, "a body's thickness is one of a texel's four channels");
@@ -185,7 +188,7 @@ constexpr std::array<std::uint32_t, 2> kThicknessSides = {240, 135};
 
 /// The picture of the lit bodies as the sun sees them: 128 texels a side for
 /// each of four, two by two, as the shader has it.
-constexpr std::uint32_t kSunSide = 2 * 128;
+constexpr std::uint32_t kSunSide = 2 * particles::kSunTexels;
 
 /// Its passes: where each body begins and ends, and how thick it is from its
 /// end nearest the sun on.
@@ -483,12 +486,14 @@ namespace {
 /// uploads.
 struct Fitting {
     std::vector<std::uint32_t> counts;
+    std::vector<std::uint32_t> unseen;
     bool ribbons = false;
     std::uint64_t bytes = 0;
 };
 
 Fitting fittingOf(const particles::Frame& frame, std::uint64_t most) {
-    Fitting made{.counts = std::vector<std::uint32_t>(frame.emitters.size())};
+    Fitting made{.counts = std::vector<std::uint32_t>(frame.emitters.size()),
+                 .unseen = std::vector<std::uint32_t>(frame.unseen.size())};
     if (!frame.ribbons.empty()) {
         const std::uint64_t kRibbons =
             render::bufferUploadBytes(std::uint64_t{frame.ribbonPoints.size()} * kPointBytes) +
@@ -501,22 +506,28 @@ Fitting fittingOf(const particles::Frame& frame, std::uint64_t most) {
     }
     // Every emitter's block, then the records in what whole writes leave.
     const std::uint64_t kBeside =
-        made.bytes + render::bufferUploadBytes(std::uint64_t{frame.emitters.size()} * kBlockStride);
+        made.bytes +
+        render::bufferUploadBytes(std::uint64_t{frame.emitters.size() + frame.unseen.size()} * kBlockStride);
     const std::uint64_t kStep = render::bufferUploadBytes(1);
     const std::uint64_t kLeft = most > kBeside ? (most - kBeside) / kStep * kStep : 0;
     std::uint64_t room = kLeft / sizeof(particles::ParticleRecord);
     std::uint64_t taken = 0;
-    // Drawn farthest first: the last is the nearest.
-    for (std::size_t at = frame.emitters.size(); at-- > 0;) {
-        const particles::EmitterDraw& kEmitter = frame.emitters[at];
-        // What the frame does not hold is not drawn.
-        if (kEmitter.first > frame.records.size() || kEmitter.count > frame.records.size() - kEmitter.first) {
-            continue;
+    // Drawn farthest first: the last is the nearest. What only shades comes
+    // after all that is drawn.
+    const auto kFit = [&](std::span<const particles::EmitterDraw> emitters, std::vector<std::uint32_t>& counts) {
+        for (std::size_t at = emitters.size(); at-- > 0;) {
+            const particles::EmitterDraw& kEmitter = emitters[at];
+            // What the frame does not hold is not drawn.
+            if (kEmitter.first > frame.records.size() || kEmitter.count > frame.records.size() - kEmitter.first) {
+                continue;
+            }
+            counts[at] = static_cast<std::uint32_t>(std::min<std::uint64_t>(kEmitter.count, room));
+            room -= counts[at];
+            taken += counts[at];
         }
-        made.counts[at] = static_cast<std::uint32_t>(std::min<std::uint64_t>(kEmitter.count, room));
-        room -= made.counts[at];
-        taken += made.counts[at];
-    }
+    };
+    kFit(frame.emitters, made.counts);
+    kFit(frame.unseen, made.unseen);
     if (taken > 0) {
         made.bytes = kBeside + render::bufferUploadBytes(taken * sizeof(particles::ParticleRecord));
     }
@@ -542,6 +553,8 @@ struct Particles::State {
     bool ribboned = false;
     std::vector<std::uint8_t> blocks;
     std::vector<Drawn> drawing;
+    /// Those that only shade others, their blocks after the drawn ones'.
+    std::vector<Drawn> shading;
     std::vector<particles::ParticleRecord> records;
     std::uint64_t leftOut = 0;
     std::vector<std::array<float, 12>> points;
@@ -585,9 +598,31 @@ struct Particles::State {
         return material < materials.size() ? material : 0;
     }
 
+    /// An emitter's block and its nearest `count` particles taken into the open
+    /// frame, and how they are drawn.
+    Drawn take(const particles::Frame& frame, const particles::EmitterDraw& emitter, std::uint32_t count) {
+        // Its last are its nearest.
+        const auto kFrom = frame.records.begin() + (emitter.first + (emitter.count - count));
+        const auto kFirst = static_cast<std::uint32_t>(records.size());
+        records.insert(records.end(), kFrom, kFrom + count);
+        const std::size_t kAt = blocks.size();
+        blocks.resize(kAt + kBlockStride);
+        const EmitterBlock kBlock = blockOf(emitter);
+        std::memcpy(blocks.data() + kAt, &kBlock, sizeof(kBlock));
+        // A streak is lit by nothing, and a surface adds to no haze.
+        const bool kHazy = emitter.lit && !emitter.surface && emitter.streak <= 0;
+        return {.first = kFirst,
+                .count = count,
+                .material = placeOf(emitter.material),
+                .corners = emitter.streak > 0 ? kStreakCorners : 6,
+                .hazy = kHazy,
+                .channel = emitter.channel,
+                .sunned = kHazy && emitter.sun.width > 0};
+    }
+
     void declareEmitters(const particles::Frame& frame, const Fitting& fits) {
         for (std::size_t at = 0; at < frame.emitters.size(); ++at) {
-            particles::EmitterDraw emitter = frame.emitters[at];
+            const particles::EmitterDraw& emitter = frame.emitters[at];
             const std::uint32_t kCount = fits.counts[at];
             // Each waits for what it is drawn with alone: its blend's
             // pipeline, its noise if it wears, its light's if it is lit.
@@ -600,25 +635,15 @@ struct Particles::State {
             if (kCount == 0) {
                 continue;
             }
-            // Its last are its nearest.
-            const auto kFrom = frame.records.begin() + (emitter.first + (emitter.count - kCount));
-            emitter.first = static_cast<std::uint32_t>(records.size());
-            emitter.count = kCount;
-            records.insert(records.end(), kFrom, kFrom + kCount);
-            const std::size_t kAt = blocks.size();
-            blocks.resize(kAt + kBlockStride);
-            const EmitterBlock kBlock = blockOf(emitter);
-            std::memcpy(blocks.data() + kAt, &kBlock, sizeof(kBlock));
-            drawing.push_back(Drawn{.first = emitter.first,
-                                    .count = kCount,
-                                    .material = placeOf(emitter.material),
-                                    .corners = emitter.streak > 0 ? kStreakCorners : 6,
-                                    // A streak is lit by nothing, and a surface
-                                    // adds to no haze.
-                                    .hazy = emitter.lit && !emitter.surface && emitter.streak <= 0,
-                                    .channel = emitter.channel});
+            drawing.push_back(take(frame, emitter, kCount));
         }
         emitting = !drawing.empty();
+        const bool kSunned = std::ranges::any_of(drawing, &Drawn::sunned);
+        for (std::size_t at = 0; at < frame.unseen.size(); ++at) {
+            if (kSunned && fits.unseen[at] > 0) {
+                shading.push_back(take(frame, frame.unseen[at], fits.unseen[at]));
+            }
+        }
     }
 
     void declareRibbons(const particles::Frame& frame, const Fitting& fits) {
@@ -718,6 +743,7 @@ struct Particles::State {
         emitting = false;
         ribboned = false;
         drawing.clear();
+        shading.clear();
         records.clear();
         leftOut = 0;
         waits = false;
@@ -764,7 +790,6 @@ struct Particles::State {
         }
         view = seen;
         with = drawingWith;
-        placeBodies();
         materialBlocks.assign(materials.size() * kBlockStride, 0);
         for (std::size_t at = 0; at < materials.size(); ++at) {
             std::memcpy(materialBlocks.data() + (at * kBlockStride), &materials[at].block, sizeof(MaterialBlock));
@@ -868,73 +893,19 @@ struct Particles::State {
         return addPass(drawDef, drawPass);
     }
 
-    /// Where each lit body lies as the sun sees it, told to its emitters: its
-    /// middle across the way to the sun, over it and along it, and its width.
-    void placeBodies() {
-        const std::array<float, 4>& kSun = view.light.toSun;
-        const double kLong = std::hypot(kSun[0], kSun[1], kSun[2]);
-        if (kLong < 0.5) {
-            return;
-        }
-        const auto kCross = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
-            return std::array<double, 3>{
-                (a[1] * b[2]) - (a[2] * b[1]), (a[2] * b[0]) - (a[0] * b[2]), (a[0] * b[1]) - (a[1] * b[0])};
-        };
-        // As sunAcross() in the shader.
-        const std::array<double, 3> kTo = {kSun[0], kSun[1], kSun[2]};
-        std::array<double, 3> beside =
-            kCross(kTo, std::abs(kTo[1]) < 0.9 ? std::array<double, 3>{0, 1, 0} : std::array<double, 3>{1, 0, 0});
-        const double kSide = std::hypot(beside[0], beside[1], beside[2]);
-        for (double& each : beside) {
-            each /= kSide;
-        }
-        const std::array<std::array<double, 3>, 3> kAxes = {beside, kCross(beside, kTo), kTo};
-        constexpr double kFar = std::numeric_limits<double>::max();
-        std::array<std::array<std::array<double, 2>, 3>, particles::kBodyChannels> reach{};
-        for (auto& each : reach) {
-            each.fill({kFar, -kFar});
-        }
-        for (const Drawn& kDrawn : drawing) {
-            for (std::uint32_t at = 0; kDrawn.hazy && at < kDrawn.count; ++at) {
-                const particles::ParticleRecord& kRecord = records[kDrawn.first + at];
-                for (std::size_t axis = 0; axis < 3; ++axis) {
-                    const std::array<double, 3>& kAxis = kAxes.at(axis);
-                    const double kAt =
-                        (kAxis[0] * kRecord.place[0]) + (kAxis[1] * kRecord.place[1]) + (kAxis[2] * kRecord.place[2]);
-                    std::array<double, 2>& ends = reach.at(kDrawn.channel).at(axis);
-                    ends = {std::min(ends[0], kAt - (kRecord.size / 2)), std::max(ends[1], kAt + (kRecord.size / 2))};
-                }
-            }
-        }
-        for (std::size_t at = 0; at < drawing.size(); ++at) {
-            if (!drawing[at].hazy) {
-                continue;
-            }
-            const auto& [kBeside, kOver, kAlong] = reach.at(drawing[at].channel);
-            // Two texels to spare on every side.
-            const double kWide = std::max({kBeside[1] - kBeside[0], kOver[1] - kOver[0], 0.01}) * 128 / 124;
-            const std::array<float, 4> kSunken = {static_cast<float>((kBeside[0] + kBeside[1]) / 2),
-                                                  static_cast<float>((kOver[0] + kOver[1]) / 2),
-                                                  static_cast<float>((kAlong[0] + kAlong[1]) / 2),
-                                                  static_cast<float>(kWide)};
-            std::memcpy(
-                blocks.data() + (at * kBlockStride) + offsetof(EmitterBlock, sunken), &kSunken, sizeof(kSunken));
-        }
-    }
-
-    /// A picture the lit particles' light reads, one cell of nought where none
-    /// is lit, and the pass that draws it, which may read `reads`.
-    result::Status declareInto(std::array<std::uint32_t, 2> sides,
+    /// A picture the lit particles' light reads, one cell unless there is
+    /// `any` for it to show, and the pass that draws it, which may read `reads`.
+    result::Status declareInto(bool any,
+                               std::array<std::uint32_t, 2> sides,
                                float clear,
                                std::string_view label,
                                const std::vector<mrhiAccess>& reads,
                                mrhiResourceId& picture,
                                std::optional<mrhiPassId>& drawn) {
-        const bool kHazy = std::ranges::any_of(drawing, &Drawn::hazy);
         mrhiTextureDef def = mrhiDefaultTextureDef();
         def.format = mrhi_formatRgba16Float;
-        def.width = kHazy ? sides[0] : 1;
-        def.height = kHazy ? sides[1] : 1;
+        def.width = any ? sides[0] : 1;
+        def.height = any ? sides[1] : 1;
         if (const mrhiResult kDeclared = mrhiDeclareTexture(native, &def, &picture); kDeclared != mrhi_success) {
             return failed("a picture of the particles' light could not be declared", kDeclared);
         }
@@ -944,7 +915,7 @@ struct Particles::State {
         pass.colorTargets[0].store = mrhi_storeKeep;
         pass.colorTargets[0].clear = {clear, clear, clear, clear};
         pass.colorTargetCount = 1;
-        if (kHazy) {
+        if (any) {
             pass.accesses = reads.data();
             pass.accessCount = static_cast<std::uint32_t>(reads.size());
             if (with.timed != nullptr) {
@@ -961,39 +932,40 @@ struct Particles::State {
         constexpr float kNowhere = -60000;
         mrhiResourceId& ends = sunBodies[0];
         mrhiResourceId& quarters = sunBodies[1];
-        RAWFRAME_TRY(declareInto(kThicknessSides, 0, "particle-thickness", reads, thickness, thicknessPass));
-        RAWFRAME_TRY(declareInto({kSunSide, kSunSide}, kNowhere, "particle-sun-ends", reads, ends, sunPasses[0]));
+        const bool kHazy = std::ranges::any_of(drawing, &Drawn::hazy);
+        const bool kSunned = std::ranges::any_of(drawing, &Drawn::sunned);
+        RAWFRAME_TRY(declareInto(kHazy, kThicknessSides, 0, "particle-thickness", reads, thickness, thicknessPass));
+        RAWFRAME_TRY(
+            declareInto(kSunned, {kSunSide, kSunSide}, kNowhere, "particle-sun-ends", reads, ends, sunPasses[0]));
         reads.push_back(wholeOf(ends, mrhi_accessSampled));
-        RAWFRAME_TRY(declareInto({kSunSide, kSunSide}, 0, "particle-sun-quarters", reads, quarters, sunPasses[1]));
+        RAWFRAME_TRY(
+            declareInto(kSunned, {kSunSide, kSunSide}, 0, "particle-sun-quarters", reads, quarters, sunPasses[1]));
         reads.push_back(wholeOf(quarters, mrhi_accessSampled));
         reads.push_back(wholeOf(thickness, mrhi_accessSampled));
         return {};
     }
 
-    /// Draws every lit particle into one of those pictures; `ends` is the one
-    /// it may read, where it has one.
-    result::Status recordInto(mrhiPassId pass, mrhiGraphicsPipelineId pipeline, std::optional<mrhiResourceId> ends) {
-        if (const mrhiResult kOutcome = mrhiPass_Begin(native, pass); kOutcome != mrhi_success) {
-            return failed("the particles' light could not begin", kOutcome);
-        }
+    /// Draws `parts` into one of those pictures, what is `wanted` of them, their
+    /// blocks from the `first` on; `ends` is the picture it may read, where it
+    /// has one.
+    result::Status drawInto(mrhiPassId pass,
+                            std::span<const Drawn> parts,
+                            std::size_t first,
+                            bool Drawn::* wanted,
+                            std::optional<mrhiResourceId> ends) {
         std::array<mrhiBinding, 18> table = tableOf();
         table[1].resource = blocksResource;
         table[2] = bufferAt(2, recordsResource, recordBytes());
-        bool begun = false;
-        for (std::size_t at = 0; at < drawing.size(); ++at) {
-            const Drawn& kDrawn = drawing[at];
-            if (!kDrawn.hazy) {
+        for (std::size_t at = 0; at < parts.size(); ++at) {
+            const Drawn& kDrawn = parts[at];
+            if (!(kDrawn.*wanted)) {
                 continue;
             }
-            if (!begun) {
-                if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native, pass, pipeline);
-                    kOutcome != mrhi_success) {
-                    return failed("the particles' light has no pipeline", kOutcome);
-                }
-                begun = true;
-            }
-            table[1].offset = at * kBlockStride;
-            bindMaterial(table, materials[kDrawn.material], kDrawn.material);
+            table[1].offset = (first + at) * kBlockStride;
+            // What is out of the view may have no textures here, and none is
+            // asked of it.
+            const Drawn& kTextured = first == 0 ? kDrawn : drawing.front();
+            bindMaterial(table, materials[kTextured.material], kDrawn.material);
             // It cannot read what it writes: any texture stands there.
             table[15].resource = table[6].resource;
             table[16].resource = ends.value_or(table[6].resource);
@@ -1003,6 +975,28 @@ struct Particles::State {
                 (outcome = mrhiPass_Draw(native, pass, kDrawn.corners, kDrawn.count, 0, kDrawn.first)) !=
                     mrhi_success) {
                 return failed("the particles' light could not be drawn", outcome);
+            }
+        }
+        return {};
+    }
+
+    /// Draws one of those pictures: the lit particles', or those of the bodies
+    /// that the sun shines on, in view or not.
+    result::Status recordInto(mrhiPassId pass,
+                              mrhiGraphicsPipelineId pipeline,
+                              bool Drawn::* wanted,
+                              std::optional<mrhiResourceId> ends) {
+        if (const mrhiResult kOutcome = mrhiPass_Begin(native, pass); kOutcome != mrhi_success) {
+            return failed("the particles' light could not begin", kOutcome);
+        }
+        if (std::ranges::any_of(drawing, wanted)) {
+            if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native, pass, pipeline);
+                kOutcome != mrhi_success) {
+                return failed("the particles' light has no pipeline", kOutcome);
+            }
+            RAWFRAME_TRY(drawInto(pass, drawing, 0, wanted, ends));
+            if (wanted == &Drawn::sunned) {
+                RAWFRAME_TRY(drawInto(pass, shading, drawing.size(), wanted, ends));
             }
         }
         if (const mrhiResult kOutcome = mrhiPass_End(native, pass); kOutcome != mrhi_success) {
@@ -1172,9 +1166,9 @@ struct Particles::State {
                                       (outcome = mrhiPass_End(native, *depthPass)) != mrhi_success)) {
             return failed("the particles' depth could not be cleared", outcome);
         }
-        RAWFRAME_TRY(recordInto(*thicknessPass, programs->thickness, std::nullopt));
-        RAWFRAME_TRY(recordInto(*sunPasses[0], programs->sun[0], std::nullopt));
-        RAWFRAME_TRY(recordInto(*sunPasses[1], programs->sun[1], sunBodies[0]));
+        RAWFRAME_TRY(recordInto(*thicknessPass, programs->thickness, &Drawn::hazy, std::nullopt));
+        RAWFRAME_TRY(recordInto(*sunPasses[0], programs->sun[0], &Drawn::sunned, std::nullopt));
+        RAWFRAME_TRY(recordInto(*sunPasses[1], programs->sun[1], &Drawn::sunned, sunBodies[0]));
         return recordDraws();
     }
 };

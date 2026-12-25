@@ -16,6 +16,8 @@ struct Placed {
     /// What it is a part of: an entity's effect is one body, lit as one,
     /// and an emitter alone another.
     std::uint64_t body = 0;
+    /// Whether it does not reach the view.
+    bool unseen = false;
     EmitterDraw draw;
 };
 

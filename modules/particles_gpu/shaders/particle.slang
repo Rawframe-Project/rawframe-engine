@@ -77,9 +77,8 @@ struct Emitter
     float4 lit;
     float4 wear;
     float4 billows;
-    // Of a lit one's body as the sun sees it: its middle across the way to the
-    // sun, over it and along it, and how wide it is, in meters; nought for the
-    // width where no sun shines.
+    // The square a lit one's body has in its picture toward the sun: its middle
+    // relative to the eye, and its width; nought where no sun shines.
     float4 sunken;
 }
 
@@ -205,7 +204,8 @@ struct Corner
     // and of a lit particle, its body's channel of the thicknesses; and how
     // thick a whole puff of it is, nought for a picture.
     [[vk::location(12)]] nointerpolation float4 gone;
-    // Of a lit particle: its body as the sun sees it, as `Emitter` has it.
+    // Of a lit particle: its body's square toward the sun, the middle by the
+    // sun's three ways (`sunAcross`).
     [[vk::location(13)]] nointerpolation float4 sunken;
     // And where it is itself, relative to the eye, by that body's three ways.
     [[vk::location(14)]] float3 sunward;
@@ -489,7 +489,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
             abs(mul(view.viewProjection, float4(view.up.xyz * size, 0.0)).y) / max(2.0 * corner.position.w, 1e-3);
         const float reached =
             sunAbout(placed, reach, clamp(tall * kPointsATall, 1.0, kSunPoints), here.y - 0.5 * size);
-        corner.sunken = emitter.sunken;
+        corner.sunken = float4(mul(sunAcross(), emitter.sunken.xyz), emitter.sunken.w);
         corner.sunward = mul(sunAcross(), placed);
         corner.lit = float3(reached, exp(-thicker * max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
     }
@@ -962,7 +962,7 @@ SunCorner sunVs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstan
     const Particle particle = particles[instance];
     const uint at = kCorners[vertex % 6];
     const float2 to = float2(float(at & 1u), float(at >> 1u)) * 2.0 - 1.0;
-    const float3 seen = mul(sunAcross(), particle.placeSize.xyz) - emitter.sunken.xyz;
+    const float3 seen = mul(sunAcross(), particle.placeSize.xyz - emitter.sunken.xyz);
     const float radius = max(0.5 * particle.placeSize.w, 1e-4);
     // None is smaller than a texel's half diagonal: it is spread, and thinner.
     const float drawn = max(radius, 0.75 * emitter.sunken.w / kSunSide);
@@ -1001,6 +1001,8 @@ float4 sunQuarters(SunCorner corner) : SV_Target0
     const float reach = corner.ball.y * sqrt(inside);
     const float2 ends = sunBounds.Load(int3(int2(corner.position.xy), 0)).xy;
     const float4 quarters = ends.x - (ends.x + ends.y) * float4(0.25, 0.5, 0.75, 1.0);
-    const float thick = corner.ball.z * (1.0 - smoothstep(0.5, 1.0, length(corner.shape)));
+    // What is seen through by its material holds as much less of the light.
+    const float drawn = clamp(material.color.a + material.colorTexture.a, 0.0, 1.0);
+    const float thick = corner.ball.z * drawn * (1.0 - smoothstep(0.5, 1.0, length(corner.shape)));
     return thick * clamp((corner.ball.x + reach - quarters) / max(2.0 * reach, 1e-3), 0.0, 1.0);
 }

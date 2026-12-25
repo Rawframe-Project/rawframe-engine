@@ -61,6 +61,38 @@ SceneFrame seen(render_scene::MaterialBlob material, float right, float size) {
     return made;
 }
 
+/// `given` drawn as `drawnWith` does, its lit emitters given the square toward
+/// the sun that a player gives them: about all of its particles, in view or not.
+std::optional<std::vector<std::byte>> litWith(render::Framer& framer,
+                                              render_scene_gpu::SceneRenderer& renderer,
+                                              SceneFrame given,
+                                              const render_scene_gpu::MeshSource& meshes,
+                                              std::uint64_t render_scene_gpu::RendererStatistics::* counted,
+                                              const render_scene_gpu::TextureSource& textures = {}) {
+    particles::SunSquare square;
+    float across = 0;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        float least = 0;
+        float most = 0;
+        for (const particles::ParticleRecord& kRecord : given.particles.records) {
+            const bool kFirst = &kRecord == given.particles.records.data();
+            least =
+                kFirst ? kRecord.place.at(axis) - kRecord.size : std::min(least, kRecord.place.at(axis) - kRecord.size);
+            most =
+                kFirst ? kRecord.place.at(axis) + kRecord.size : std::max(most, kRecord.place.at(axis) + kRecord.size);
+        }
+        square.middle.at(axis) = (least + most) / 2;
+        across += (most - least) * (most - least);
+    }
+    square.width = std::sqrt(across);
+    for (std::vector<particles::EmitterDraw>* const kList : {&given.particles.emitters, &given.particles.unseen}) {
+        for (particles::EmitterDraw& emitter : *kList) {
+            emitter.sun = emitter.lit ? square : particles::SunSquare{};
+        }
+    }
+    return drawnWith(framer, renderer, given, meshes, counted, textures);
+}
+
 /// A white picture of twenty-six megabytes, more than a frame uploads.
 std::shared_ptr<const texture::Texture> largePicture() {
     constexpr std::uint32_t kAcross = 2560;
@@ -104,7 +136,7 @@ RAWFRAME_TEST(ParticlesAreDrawnWhereTheyAre) {
 
     // Red in the middle, the sky beside it.
     const auto kMiddle =
-        drawnWith(**framer, **made, seen(red(), 0, 1), kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        litWith(**framer, **made, seen(red(), 0, 1), kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
     RAWFRAME_EXPECT(kMiddle.has_value() && (*made)->statistics().particlesDrawn >= 1);
     if (kMiddle.has_value()) {
         const auto kThere = at(*kMiddle, 32, 32);
@@ -177,7 +209,7 @@ RAWFRAME_TEST(AStreakGoesBackAsDragLetItsParticleCome) {
     streaked.particles.emitters[0].drag = 1;
     // The first, once its pipeline is made.
     const auto kLong =
-        drawnWith(**framer, **made, streaked, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        litWith(**framer, **made, streaked, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
     streaked.particles.emitters[0].lifetime = 1;
     const auto kShort = drawn(**framer, **made, streaked, kMeshes);
     RAWFRAME_EXPECT(kSky.has_value() && kLong.has_value() && kShort.has_value());
@@ -286,8 +318,7 @@ RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
     RAWFRAME_EXPECT(kNow > kMost - kBeside && kNow <= kMost && kNow + kLeft == std::uint64_t{5} * kFull);
     // A view alone draws all of its own.
     const std::uint64_t kBefore = (**scene).statistics().particlesDrawn;
-    static_cast<void>(
-        drawnWith(**framer, **scene, full, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    static_cast<void>(litWith(**framer, **scene, full, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
     RAWFRAME_EXPECT((**scene).statistics().particlesDrawn - kBefore == kFull);
 }
 
@@ -325,7 +356,7 @@ RAWFRAME_TEST(ParticlesFitBesideAViewThatLoads) {
     loads.textures[0].base.id = 0xa1;
     // The particles' pipeline made, then a frame with none.
     RAWFRAME_EXPECT(
-        drawnWith(**framer, **scene, full, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn).has_value());
+        litWith(**framer, **scene, full, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn).has_value());
     const SceneFrame kNone = empty(red());
     RAWFRAME_EXPECT(drawn(**framer, **scene, kNone, kMeshes).has_value());
     const std::array<render::FrameRecorder*, 2> kRecorders = {view->get(), scene->get()};
@@ -374,7 +405,7 @@ RAWFRAME_TEST(ParticlesFitBesideAsManyCastersAsAViewHas) {
     }
     // The particles' pipeline made, then a frame with no more than a box.
     RAWFRAME_EXPECT(
-        drawnWith(
+        litWith(
             **framer, **scene, seen(red(), 0, 0.001F), kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn)
             .has_value());
     SceneFrame quiet = empty(red());
@@ -419,7 +450,7 @@ RAWFRAME_TEST(ARibbonIsDrawnAcrossItsPoints) {
         {.place = {-3, 0, -5}, .width = 1}, {.place = {0, 0, -5}, .width = 1}, {.place = {3, -1, -5}, .width = 1}};
     crossing.particles.ribbons = {{.material = 0, .first = 0, .count = 3}};
     const auto kCrossed =
-        drawnWith(**framer, **made, crossing, kMeshes, &render_scene_gpu::RendererStatistics::ribbonsDrawn);
+        litWith(**framer, **made, crossing, kMeshes, &render_scene_gpu::RendererStatistics::ribbonsDrawn);
     RAWFRAME_EXPECT(kSky.has_value() && kCrossed.has_value());
     if (kSky.has_value() && kCrossed.has_value()) {
         const auto kMiddle = at(*kCrossed, 32, 31);
@@ -464,7 +495,7 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     // Its middle's red, or minus one.
     const auto kShown = [&](const SceneFrame& given) {
         const auto kPixels =
-            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+            litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
         return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
     };
     // At its body's side toward the sun, its middle, and the side away; and
@@ -486,8 +517,22 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     const int kBetween = kFacing(0, 0);
     const int kAway = kFacing(-100, 0);
     const int kBuried = kFacing(-100, 3);
+    // The same where those others do not reach the view, and lie apart.
+    SceneFrame apart = frame;
+    apart.particles.records.resize(1);
+    apart.particles.records[0].body = {-100, 0, 0, 0};
+    for (std::size_t each = 1; each <= 3; ++each) {
+        particles::ParticleRecord other = apart.particles.records[0];
+        other.place[0] += 3 * static_cast<float>(each);
+        apart.particles.records.push_back(other);
+    }
+    apart.particles.unseen = apart.particles.emitters;
+    apart.particles.unseen[0].first = 1;
+    apart.particles.unseen[0].count = 3;
+    const int kByUnseen = kShown(apart);
     std::printf("lit: toward the sun %d, between %d, away %d, buried %d\n", kToward, kBetween, kAway, kBuried);
     RAWFRAME_EXPECT(kToward > kBetween + 5 && kBetween > kAway + 10 && kAway > kBuried && kBuried > 0);
+    RAWFRAME_EXPECT(kByUnseen == kBuried);
     // Beside one far above, the map toward the sun has texels of some meters:
     // still the light goes smoothly over a thick body, also where a texel that
     // holds some of it has an empty one beside it.
@@ -500,8 +545,7 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     coarse.particles.records.assign(9, wide);
     coarse.particles.records[8].place[1] += 400;
     coarse.particles.emitters[0].count = 9;
-    const auto kFace =
-        drawnWith(**framer, **made, coarse, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+    const auto kFace = litWith(**framer, **made, coarse, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
     RAWFRAME_EXPECT(kFace.has_value());
     if (kFace.has_value()) {
         int most = 0;
@@ -525,7 +569,7 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
         given.particles.records.resize(16, given.particles.records[0]);
         given.particles.emitters[0].count = 16;
         const auto kPixels =
-            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+            litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
         return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{-1, -1, -1};
     };
     const auto kHue = kUnder(0);
@@ -570,8 +614,8 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
                 given.probes.front().half = {1, 1, 1};
             }
         }
-        const auto kPixels = drawnWith(
-            **framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn, kTextures);
+        const auto kPixels =
+            litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn, kTextures);
         return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{-1, -1, -1};
     };
     const auto kRight = kIndoors({100, 0, 0, 0}, 0);
@@ -658,7 +702,7 @@ RAWFRAME_TEST(OnlySmokeGoesByHowThickItIs) {
     // The light in the picture's middle, green and blue, of 1000.
     const auto kSeen = [&](const SceneFrame& given, bool any) {
         const auto kPixels =
-            any ? drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn)
+            any ? litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn)
                 : drawn(**framer, **made, given, kMeshes);
         const auto kThere = kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{0, 0, 0};
         const auto kLight = [](int shown) {
@@ -785,7 +829,7 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
             given.particles.emitters.insert(given.particles.emitters.begin(), far);
         }
         const auto kPixels =
-            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+            litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
         return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
     };
     // Ahead of the eye and a little up; and behind it.
@@ -855,7 +899,7 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
         given.particles.emitters[0].surface = surface;
         given.particles.emitters[0].count = static_cast<std::uint32_t>(many + before);
         const auto kPixels =
-            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+            litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
         return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
     };
     const int kThinBelow = kInside(1, true, 0);
@@ -865,6 +909,33 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     const int kWithin = kInside(16, false, 3);
     const int kStone = kInside(16, false, 0, true);
     const int kStoneWithin = kInside(16, false, 3, true);
+    // A fifth as opaque is a fifth as deep, as it is a fifth as thick.
+    const auto kFaint = [&](float opacity, float thickness) {
+        material::Material faint = white;
+        faint.surface.geometryOpacity = opacity;
+        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(faint)), 0, 3);
+        given.shadows.count = 0;
+        given.lights.toSun = kBack;
+        given.lights.sun = {30000, 30000, 30000};
+        given.lights.sky = {0, 0, 0};
+        given.lights.ground = {0, 0, 0};
+        particles::ParticleRecord record = given.particles.records[0];
+        given.particles.records.assign(16, record);
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            record.place.at(axis) += 10 * kBack.at(axis);
+        }
+        given.particles.records.resize(48, record);
+        given.particles.emitters[0].lit = true;
+        given.particles.emitters[0].count = 48;
+        given.particles.emitters[0].thickness = thickness;
+        const auto kPixels =
+            litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
+    };
+    const int kOpaqueFifth = kFaint(1, vfx::kUsualPuff / 5);
+    const int kFifthOpaque = kFaint(0.2F, vfx::kUsualPuff);
+    std::printf("a fifth as thick %d, a fifth as opaque %d\n", kOpaqueFifth, kFifthOpaque);
+    RAWFRAME_EXPECT(kOpaqueFifth > 5 && std::abs(kOpaqueFifth - kFifthOpaque) < 4);
     std::printf("under the sky: %d, thick %d, a leaf %d; toward the sun: %d, within %d, stones %d and %d\n",
                 kThinBelow,
                 kThickBelow,
@@ -894,7 +965,7 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
         }
         const auto kPixels =
             boxed ? drawn(**framer, **made, given, kMeshes)
-                  : drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+                  : litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
         return kPixels.has_value() ? at(*kPixels, 32, 32)[0] : -1;
     };
     const int kStoneWith = kLikeABox(kBack, false);
@@ -922,7 +993,7 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
         given.particles.emitters[0].lit = true;
         given.particles.records[0].color = {brightness, 0.5F * brightness, 0.25F * brightness, 1};
         const auto kPixels =
-            drawnWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+            litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
         return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{-1, -1, -1};
     };
     const auto kPlain = kOrange(1);
@@ -956,8 +1027,7 @@ RAWFRAME_TEST(TheFirstLitParticleHoldsNoOtherBack) {
     // still be being made: the unlit one is in that very picture, and the lit
     // one comes.
     SceneFrame frame = seen(red(), 0, 1);
-    static_cast<void>(
-        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    static_cast<void>(litWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
     particles::EmitterDraw lit = frame.particles.emitters[0];
     lit.lit = true;
     frame.particles.emitters.push_back(lit);
@@ -1019,7 +1089,7 @@ RAWFRAME_TEST(ALitParticlesNormalTextureTurnsWithIt) {
         return kPixels.has_value() ? at(*kPixels, across, 32)[0] : -1;
     };
     static_cast<void>(
-        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn, kTextures));
+        litWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn, kTextures));
     const int kToward = kShown(0);
     const int kUp = kShown(0x3E48);
     const int kAway = kShown(0x4248);
@@ -1125,8 +1195,7 @@ RAWFRAME_TEST(AWornParticleTearsUntilItIsGone) {
         }
         return counted;
     };
-    static_cast<void>(
-        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    static_cast<void>(litWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
     const auto kWhole = kSeen(0.5F);
     frame.particles.emitters[0].wear =
         particles::WearDraw{.wear = {.from = 0, .to = 1, .after = 0, .scale = 1}, .across = 4};
@@ -1200,8 +1269,7 @@ RAWFRAME_TEST(ALineIsDrawnInItsOwnColor) {
     lined.particles.ribbonPoints = {{.place = {-3, 0, -5}, .width = 0.5F, .color = {0, 1, 0, 1}},
                                     {.place = {3, 0, -5}, .width = 0.5F, .color = {0, 1, 0, 1}, .along = 1}};
     lined.particles.ribbons = {{.material = 1, .first = 0, .count = 2}};
-    const auto kLined =
-        drawnWith(**framer, **made, lined, kMeshes, &render_scene_gpu::RendererStatistics::ribbonsDrawn);
+    const auto kLined = litWith(**framer, **made, lined, kMeshes, &render_scene_gpu::RendererStatistics::ribbonsDrawn);
     RAWFRAME_EXPECT(kLined.has_value());
     if (kLined.has_value()) {
         const auto kMiddle = at(*kLined, 32, 31);
@@ -1276,14 +1344,13 @@ RAWFRAME_TEST(LightAddedPastWhatTheTargetHoldsIsWhite) {
                 frame.temporal.previousViewProjection[12] += 0.2F;
             }
             const auto kBorn =
-                drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+                litWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
             RAWFRAME_EXPECT(kBorn.has_value());
             // Drawn again once the pass's pipelines are there.
             const std::array kCounted = {&render_scene_gpu::RendererStatistics::frames,
                                          &render_scene_gpu::RendererStatistics::framesFocused,
                                          &render_scene_gpu::RendererStatistics::framesMotionBlurred};
-            const auto pixels =
-                drawnWith(**framer, **made, frame, kMeshes, kCounted.at(static_cast<std::size_t>(kPass)));
+            const auto pixels = litWith(**framer, **made, frame, kMeshes, kCounted.at(static_cast<std::size_t>(kPass)));
             RAWFRAME_EXPECT(pixels.has_value());
             if (!pixels.has_value()) {
                 return;

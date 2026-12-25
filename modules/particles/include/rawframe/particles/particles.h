@@ -192,6 +192,20 @@ struct WearDraw {
 /// The lit bodies of a view whose thicknesses are told apart.
 inline constexpr std::uint32_t kBodyChannels = 4;
 
+/// The square a body's picture toward the sun covers, facing the sun: its
+/// middle relative to the eye, and its width in meters; nought where no sun
+/// shines on it.
+struct SunSquare {
+    std::array<float, 3> middle{};
+    float width = 0;
+
+    friend bool operator==(const SunSquare&, const SunSquare&) = default;
+};
+
+/// The texels a side of that picture. The square moves by whole ones and its
+/// width goes by steps, so that none slides under what it shows.
+inline constexpr std::uint32_t kSunTexels = 128;
+
 /// An emitter a frame draws: its material's place among the view's
 /// materials; its particles among the frame's, at least one, in the order to
 /// draw; its flipbook's columns and rows, one each for none; and the
@@ -224,6 +238,8 @@ struct EmitterDraw {
     /// same for as long as the body is lit, and shared by two only where more
     /// bodies are lit than there are.
     std::uint32_t channel = 0;
+    /// What its body's picture toward the sun covers, all of the body's.
+    SunSquare sun;
     std::optional<WearDraw> wear;
 
     friend bool operator==(const EmitterDraw&, const EmitterDraw&) = default;
@@ -321,6 +337,9 @@ inline constexpr std::size_t kMostBodyShadows = 8;
 /// or a beam's segments).
 struct Frame {
     std::vector<EmitterDraw> emitters;
+    /// Those of the lit bodies among them that do not reach the view: not
+    /// drawn, and their bodies' others lie in their shade.
+    std::vector<EmitterDraw> unseen;
     std::vector<ParticleRecord> records;
     /// The shadows of the lit bodies that are largest as seen, in view or
     /// not, and their cells.
@@ -455,6 +474,8 @@ private:
     /// Each lit body's channel: a new one takes the one fewest have, and
     /// none changes while it is lit, which would be seen.
     void giveChannels(std::span<Placed> drawn);
+    /// Each channel's square toward the sun, about all of its bodies.
+    void faceSun(const Frame& frame, std::span<Placed> drawn, const Viewer& viewer);
     void makeRibbons(Frame& frame,
                      std::span<const TrailInstance> trails,
                      std::span<const BeamInstance> beams,
@@ -471,6 +492,8 @@ private:
     std::map<Key, std::deque<TrailPoint>> trails_;
     /// The channel of each body that was lit last.
     std::map<std::uint64_t, std::uint32_t> channels_;
+    /// Each channel's step of its square's width in the last frame.
+    std::array<std::optional<int>, kBodyChannels> sunSteps_{};
 };
 
 } // namespace rawframe::particles
