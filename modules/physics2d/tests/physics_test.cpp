@@ -37,7 +37,8 @@ std::shared_ptr<const schema::SchemaRegistry> registry() {
         .add<Attach2D>()
         .add<Tiles2D>()
         .add<Force2D>()
-        .add<Align2D>();
+        .add<Align2D>()
+        .add<AirDrag2D>();
     return *builder.freeze();
 }
 
@@ -1345,6 +1346,29 @@ RAWFRAME_TEST(ASlidersSpringHoldsItsTravelNearWhereItWasMade) {
     const double kSag = 10 / ((2 * std::numbers::pi * 2) * (2 * std::numbers::pi * 2));
     RAWFRAME_EXPECT(std::abs(scene.pose(kSprung).y - (4.5 - kSag)) < 0.02 && std::abs(scene.pose(kSprung).x) < 0.01);
     RAWFRAME_EXPECT(scene.pose(kLoose).y < 3);
+}
+
+RAWFRAME_TEST(TheAirTakesABodyUpToItsSpeedAndLetsItSleep) {
+    // A crate of a kilogram falls until the air holds it. One that friction
+    // holds against a light wind sleeps, and a storm takes it along.
+    const auto kAir = std::make_shared<wind::Field>(wind::Wind{.velocityX = 2}, std::span<const wind::Placed>{});
+    Scene scene{Physics2DSettings{.air = kAir}};
+    static_cast<void>(scene.body(kGround, {.y = -0.5, .c = 1}));
+    const world::EntityHandle kRests = scene.body(kCrate, {.y = 0.5, .c = 1});
+    const world::EntityHandle kFalls = scene.body(kCrate, {.x = 50, .y = 500, .c = 1});
+    for (const world::EntityHandle kEach : {kRests, kFalls}) {
+        RAWFRAME_EXPECT(scene.world.insert(kEach, *scene.schema->key<AirDrag2D>(), AirDrag2D{.area = 1}).has_value());
+    }
+    scene.run(180);
+    RAWFRAME_EXPECT(std::abs(scene.velocity(kFalls).y + std::sqrt(10 / 0.6F)) < 0.1F && scene.velocity(kFalls).x <= 2);
+    RAWFRAME_EXPECT(scene.world.destroy(kFalls).has_value());
+    scene.run(1);
+    const std::uint64_t kPushes = scene.physics->statistics().airPushes;
+    scene.run(60);
+    RAWFRAME_EXPECT(scene.physics->statistics().airPushes == kPushes && std::abs(scene.pose(kRests).x) < 0.01);
+    *kAir = wind::Field{{.velocityX = 12}, {}};
+    scene.run(60);
+    RAWFRAME_EXPECT(scene.physics->statistics().airWoken == 1 && scene.pose(kRests).x > 1);
 }
 
 RAWFRAME_TEST(AConstantForceActsEveryStepInTheFrameItIsGiven) {

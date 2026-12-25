@@ -34,6 +34,7 @@
 #include "rawframe/physics2d/components.h"
 #include "rawframe/result/result.h"
 #include "rawframe/tilemap/tilemap.h"
+#include "rawframe/wind/wind.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world_runtime/simulation.h"
 
@@ -69,6 +70,9 @@ struct Physics2DSettings {
     /// Every tilemap a body may be made of, each identity once.
     std::vector<BodyTilemap> tilemaps;
     physics::CollisionDocument collision;
+    /// The air that bodies with an AirDrag2D feel, as whoever gathers it left
+    /// it before the step; none is air that stands.
+    std::shared_ptr<const wind::Field> air;
 };
 
 struct Physics2DStatistics {
@@ -88,6 +92,10 @@ struct Physics2DStatistics {
     std::uint64_t forcesApplied = 0;
     std::uint64_t alignsMade = 0;
     std::uint64_t alignsRefused = 0;
+    /// Pushes of the air (components.h's AirDrag2D), one a body awake a step,
+    /// and bodies the wind woke.
+    std::uint64_t airPushes = 0;
+    std::uint64_t airWoken = 0;
     /// Character moves made (components.h's Character2D), steps climbed,
     /// bodies pushed, carries by what a character stood on, and stances
     /// that could not grow yet.

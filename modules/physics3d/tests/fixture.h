@@ -34,7 +34,8 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
         .add<Attach3D>()
         .add<world::Jumps>()
         .add<Force3D>()
-        .add<Align3D>();
+        .add<Align3D>()
+        .add<AirDrag3D>();
     return *builder.freeze();
 }
 

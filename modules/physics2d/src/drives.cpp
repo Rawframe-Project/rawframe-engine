@@ -55,9 +55,14 @@ constexpr float kRatioLimit = 1e4F;
 }
 
 /// The made dynamic body of an entity, or the null body.
+[[nodiscard]] const DynamicBody* foundIn(const DynamicBodies& bodies, world::EntityHandle entity) noexcept {
+    const auto kFound = std::ranges::lower_bound(bodies, entity, {}, &DynamicBody::entity);
+    return kFound != bodies.end() && kFound->entity == entity ? &*kFound : nullptr;
+}
+
 [[nodiscard]] m2BodyId bodyOf(const DynamicBodies& bodies, world::EntityHandle entity) noexcept {
-    const auto kFound = std::ranges::lower_bound(bodies, entity, {}, &std::pair<world::EntityHandle, m2BodyId>::first);
-    return kFound != bodies.end() && kFound->first == entity ? kFound->second : m2BodyId{};
+    const DynamicBody* const kFound = foundIn(bodies, entity);
+    return kFound != nullptr ? kFound->body : m2BodyId{};
 }
 
 [[nodiscard]] bool sameBody(m2BodyId left, m2BodyId right) noexcept {
@@ -70,6 +75,7 @@ result::Result<Drives> Drives::resolve(const schema::SchemaRegistry& registry) {
     Drives drives;
     RAWFRAME_TRY_ASSIGN(drives.forces_, (world::Query<world::Read<Force2D>>::resolve(registry)));
     RAWFRAME_TRY_ASSIGN(drives.aligns_, (world::Query<world::Read<Align2D>>::resolve(registry)));
+    RAWFRAME_TRY_ASSIGN(drives.drags_, (world::Query<world::Read<AirDrag2D>>::resolve(registry)));
     return drives;
 }
 
@@ -77,14 +83,19 @@ std::vector<schema::ComponentRuntimeId> Drives::reads() const {
     std::vector<schema::ComponentRuntimeId> reads = forces_->reads();
     const std::vector<schema::ComponentRuntimeId> kAligns = aligns_->reads();
     reads.insert(reads.end(), kAligns.begin(), kAligns.end());
+    const std::vector<schema::ComponentRuntimeId> kDrags = drags_->reads();
+    reads.insert(reads.end(), kDrags.begin(), kDrags.end());
     return reads;
 }
 
 void Drives::apply(world::World& world,
                    m2World* physics,
                    const DynamicBodies& bodies,
+                   const wind::Field* air,
+                   float seconds,
                    Physics2DStatistics& statistics) {
     push(world, physics, bodies, statistics);
+    drag(world, physics, bodies, air, seconds, statistics);
     align(world, physics, bodies, statistics);
 }
 
@@ -119,6 +130,40 @@ void Drives::push(world::World& world, m2World* physics, const DynamicBodies& bo
         }
         ++statistics.forcesApplied;
     }
+}
+
+void Drives::drag(world::World& world,
+                  m2World* physics,
+                  const DynamicBodies& bodies,
+                  const wind::Field* air,
+                  float seconds,
+                  Physics2DStatistics& statistics) {
+    // In no order: what the air does to one body hangs on no other.
+    drags_->forEach(world, [&](world::EntityHandle entity, const AirDrag2D& drag) {
+        const DynamicBody* const kFound = drag.area > 0 && std::isfinite(drag.area) ? foundIn(bodies, entity) : nullptr;
+        const float kMass = kFound != nullptr ? m2Body_GetMass(physics, kFound->body) : 0;
+        if (!(kMass > 0)) {
+            return;
+        }
+        const m2Pos2 kAt = m2Body_GetPosition(physics, kFound->body);
+        const m2Vec2 kGoes = m2Body_GetLinearVelocity(physics, kFound->body);
+        const wind::Vec kAir = air != nullptr ? air->at({kAt.x, kAt.y, 0}) : wind::Vec{};
+        const wind::Vec kGains = wind::speedUp(drag.area, kMass, {kAir[0] - kGoes.x, kAir[1] - kGoes.y, 0}, seconds);
+        const m2Vec2 kForce{kGains[0] * kMass, kGains[1] * kMass};
+        if (!within(kForce.x, kForceLimit) || !within(kForce.y, kForceLimit)) {
+            return;
+        }
+        if (!m2Body_IsAwake(physics, kFound->body)) {
+            if (!wind::wakes(*kFound->air, kGains)) {
+                return;
+            }
+            m2Body_SetAwake(physics, kFound->body, true);
+            ++statistics.airWoken;
+        }
+        m2Body_ApplyForceKeepAsleep(physics, kFound->body, kForce);
+        *kFound->air = kGains;
+        ++statistics.airPushes;
+    });
 }
 
 void Drives::align(world::World& world,

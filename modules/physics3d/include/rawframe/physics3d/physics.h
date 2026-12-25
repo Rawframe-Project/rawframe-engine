@@ -34,6 +34,7 @@
 #include "rawframe/physics3d/components.h"
 #include "rawframe/result/result.h"
 #include "rawframe/terrain/ground.h"
+#include "rawframe/wind/wind.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world_runtime/simulation.h"
 
@@ -78,6 +79,9 @@ struct Physics3DSettings {
     /// nought keeps none.
     std::uint32_t historyTicks = 64;
     physics::CollisionDocument collision;
+    /// The air that bodies with an AirDrag3D feel, as whoever gathers it left
+    /// it before the step; none is air that stands.
+    std::shared_ptr<const wind::Field> air;
 };
 
 struct Physics3DStatistics {
@@ -98,6 +102,10 @@ struct Physics3DStatistics {
     std::uint64_t forcesApplied = 0;
     std::uint64_t alignsMade = 0;
     std::uint64_t alignsRefused = 0;
+    /// Pushes of the air (components.h's AirDrag3D), one a body awake a step,
+    /// and bodies the wind woke.
+    std::uint64_t airPushes = 0;
+    std::uint64_t airWoken = 0;
     /// Character moves made (components.h's Character3D), steps climbed,
     /// bodies pushed, carries by what a character stood on, and stances
     /// that could not grow yet.
@@ -243,7 +251,7 @@ public:
     ~Physics3D() override;
 
     /// Contributes kStepSystem, and kMirrorSystem after it. The registry
-    /// must hold the nine physics components at the engine's sizes.
+    /// must hold the engine's physics components at the engine's sizes.
     [[nodiscard]] result::Status declareSystems(const schema::SchemaRegistry& registry,
                                                 std::vector<world::SystemDeclaration>& systems) noexcept override;
 

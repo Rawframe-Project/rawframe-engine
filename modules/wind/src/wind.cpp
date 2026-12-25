@@ -13,6 +13,11 @@ namespace {
 constexpr float kMostSourceSpeed = 150;
 /// Faster than any storm by far.
 constexpr float kMostWindSpeed = 1000;
+/// Half of what a cubic meter of air weighs near the ground, 1.2 kg.
+constexpr float kHalfDensityOfAir = 0.6F;
+/// How much more or less the air must speed a sleeper up to wake it, in meters
+/// a second squared: a twentieth of its weight on Earth.
+constexpr float kWakes = 0.5F;
 
 float held(float value, float least, float most) noexcept {
     return std::isfinite(value) ? std::clamp(value, least, most) : least;
@@ -177,6 +182,16 @@ Vec Field::at(const Place& place) const noexcept {
     }
     const Vec kMoved = joined.air();
     return {velocity_[0] + kMoved[0], kMoved[1], velocity_[1] + kMoved[2]};
+}
+
+Vec speedUp(float area, float mass, const Vec& past, float seconds) noexcept {
+    // A speed u past the air is u / (1 + k u t) after a time t.
+    const float kRate = kHalfDensityOfAir * area / mass * lengthOf(past);
+    return plus({}, past, kRate / (1 + (kRate * seconds)));
+}
+
+bool wakes(const Vec& asleep, const Vec& now) noexcept {
+    return lengthOf(plus(now, asleep, -1)) > kWakes;
 }
 
 } // namespace rawframe::wind

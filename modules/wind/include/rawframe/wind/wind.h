@@ -131,4 +131,16 @@ private:
     std::vector<Felt> felt_;
 };
 
+/// How the air speeds a body up, in meters a second squared: one of `mass`
+/// kilograms that holds `area` square meters against it (the face it shows
+/// times its shape's drag coefficient), while the air goes past it at `past`.
+/// The drag grows with the square of that speed, and this is what brings the
+/// body to the exact answer `seconds` later, so it never goes past the air's
+/// own speed however light it is.
+[[nodiscard]] Vec speedUp(float area, float mass, const Vec& past, float seconds) noexcept;
+
+/// Whether a body that fell asleep while the air sped it up by `asleep` is to
+/// wake where it would now by `now`.
+[[nodiscard]] bool wakes(const Vec& asleep, const Vec& now) noexcept;
+
 } // namespace rawframe::wind

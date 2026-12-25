@@ -1,12 +1,14 @@
 #pragma once
 
-// Constant forces (components.h's Force2D) and align drives (Align2D):
+// Constant forces (components.h's Force2D), the air's drag (AirDrag2D) and
+// align drives (Align2D):
 // what the step does to bodies every tick before it steps, private to the
 // module, as Maul2D is.
 
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics2d/physics.h"
 #include "rawframe/schema/registry.h"
+#include "rawframe/wind/wind.h"
 #include "rawframe/world/query.h"
 #include "rawframe/world/world.h"
 
@@ -18,9 +20,15 @@
 
 namespace rawframe::physics2d {
 
-/// The entities whose made body is dynamic, with that body, in entity
-/// order.
-using DynamicBodies = std::vector<std::pair<world::EntityHandle, m2BodyId>>;
+/// An entity whose made body is dynamic, that body, and how the air sped it up
+/// in the last step it was awake in.
+struct DynamicBody {
+    world::EntityHandle entity;
+    m2BodyId body{};
+    wind::Vec* air = nullptr;
+};
+/// In entity order.
+using DynamicBodies = std::vector<DynamicBody>;
 
 class Drives {
 public:
@@ -29,10 +37,16 @@ public:
     /// What the step must declare it reads.
     [[nodiscard]] std::vector<schema::ComponentRuntimeId> reads() const;
 
-    /// Every Force2D applied to its entity's body for the next step, and
-    /// every align drive made, aimed, or taken away to match its Align2D,
-    /// in entity order.
-    void apply(world::World& world, m2World* physics, const DynamicBodies& bodies, Physics2DStatistics& statistics);
+    /// Every Force2D applied to its entity's body for the next step of
+    /// `seconds`, the drag of `air` (none where it stands) on every body with
+    /// an AirDrag2D, and every align drive made, aimed, or taken away to match
+    /// its Align2D.
+    void apply(world::World& world,
+               m2World* physics,
+               const DynamicBodies& bodies,
+               const wind::Field* air,
+               float seconds,
+               Physics2DStatistics& statistics);
 
 private:
     /// One entity's drive: the motor joint pulling its body toward a
@@ -46,11 +60,18 @@ private:
     };
 
     void push(world::World& world, m2World* physics, const DynamicBodies& bodies, Physics2DStatistics& statistics);
+    void drag(world::World& world,
+              m2World* physics,
+              const DynamicBodies& bodies,
+              const wind::Field* air,
+              float seconds,
+              Physics2DStatistics& statistics);
     void align(world::World& world, m2World* physics, const DynamicBodies& bodies, Physics2DStatistics& statistics);
     static void remove(m2World* physics, Aligned& aligned) noexcept;
 
     std::optional<world::Query<world::Read<Force2D>>> forces_;
     std::optional<world::Query<world::Read<Align2D>>> aligns_;
+    std::optional<world::Query<world::Read<AirDrag2D>>> drags_;
     std::vector<std::pair<world::EntityHandle, const Force2D*>> forceRows_;
     std::vector<std::pair<world::EntityHandle, const Align2D*>> alignRows_;
     std::map<world::EntityHandle, Aligned> aligned_;

@@ -298,6 +298,93 @@ RAWFRAME_TEST(AWalkerAsksItsWayAcrossTheWaypoints) {
     RAWFRAME_EXPECT(refusals.told == 1);
 }
 
+namespace {
+
+/// What a predicting client's boat of the engine's own components is told of
+/// the wind along x, and how fast it goes along x and y, after one tick in a
+/// wind of 4 m/s and before a fan at `fan`; its game has the physics of
+/// `Body`'s dimensions, whose server has another wind.
+template <typename Body, typename Pose, typename Drag>
+std::array<float, 3> sailed(const Body& body, const Pose& pose, const Drag& drag, const Pose& fan) {
+    constexpr bool kFlat = std::is_same_v<Body, physics2d::Body2D>;
+    const std::string kOf = kFlat ? "rawframe.physics2d." : "rawframe.physics3d.";
+    const std::string kParts = " sail.boat " + kOf + "body " + kOf + "pose " + kOf + "velocity " + kOf + "air_drag\n";
+    const auto kFiles = world_kest::GameFiles::fromHeld(
+        "sail.game",
+        {{"sail.game",
+          "program sail.kest\n" + std::string{kFlat ? "physics2d gravity 0 0\n" : "physics3d gravity 0 0 0\n"} +
+              "component 5b0e93c7-21d6-4a8f-b7e4-0c69f2a18d35 sail.wind rawframe.model.Wind\n"
+              "component d6a3f210-8b47-4e9c-a05d-17c2e84b9f36 sail.fan rawframe.model.WindSource\n"
+              "component e1c47a28-9f50-4b36-8d12-73a5be0f6c94 sail.boat Boat\n"
+              "replicate sail.wind sail.fan" +
+              kParts + "player" + kParts + "nearby sail.wind sail.fan " + kOf +
+              "pose\n"
+              "input sail.boat\n"
+              "system sail.go simulation go write sail.boat predicted\n"},
+         {"sail.kest",
+          "module sail\n\nimport rawframe.model\nimport rawframe.wind\n\nstruct Boat {\n    speed: f32\n}\n\n"
+          "fn go(count: i32, boats: [Boat]) {\n    boats[0].speed = wind.at(90.0, 0.0, 0.0).x\n}\n\n"
+          "fn blow(winds: [model.Wind], fans: [model.WindSource]) {\n}\n"}});
+    RAWFRAME_EXPECT(kFiles.has_value());
+    const auto kCompiled = kFiles->compile("sail.kest", {});
+    RAWFRAME_EXPECT(kCompiled.has_value());
+    const world_kest::GameDescription& game = kFiles->description();
+    std::vector<schema::ComponentDescriptor> descriptors;
+    for (const world_kest::GameComponent& component : game.components) {
+        const auto kLayout = world_kest::componentLayout(game, **kCompiled, component);
+        descriptors.push_back({.id = component.id,
+                               .name = component.name,
+                               .size = kLayout->size,
+                               .alignment = kLayout->alignment,
+                               .plainData = true});
+    }
+    world_kest::PredictorSettings settings{.program = *kCompiled,
+                                           .game = &game,
+                                           .descriptors = descriptors,
+                                           .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000}};
+    const auto kElsewhere =
+        std::make_shared<wind::Field>(wind::Wind{.velocityX = -50}, std::span<const wind::Placed>{});
+    if constexpr (kFlat) {
+        settings.physics = world_kest::physics2dSettingsOf(game, kFiles->tilemaps());
+        settings.physics->air = kElsewhere;
+    } else {
+        settings.physics3d = world_kest::physics3dSettingsOf(game, kFiles->meshes());
+        settings.physics3d->air = kElsewhere;
+    }
+    auto predictor = world_kest::makePredictor(settings);
+    RAWFRAME_EXPECT(predictor.has_value());
+    const auto kPut = [&](const auto& value) {
+        RAWFRAME_EXPECT((*predictor)
+                            ->set(std::decay_t<decltype(value)>::kComponentTypeId, std::as_bytes(std::span{&value, 1}))
+                            .has_value());
+    };
+    kPut(body);
+    kPut(pose);
+    kPut(drag);
+    const wind::Wind kWind{.velocityX = 4};
+    const wind::WindSource kFan{.radius = 1, .reach = 4, .along = 8};
+    const std::array<world_replication::NeighborValue, 3> kSent = {{
+        {.entity = 1,
+         .component = schema::ComponentTypeId::fromText("5b0e93c7-21d6-4a8f-b7e4-0c69f2a18d35"),
+         .value = std::as_bytes(std::span{&kWind, 1})},
+        {.entity = 2,
+         .component = schema::ComponentTypeId::fromText("d6a3f210-8b47-4e9c-a05d-17c2e84b9f36"),
+         .value = std::as_bytes(std::span{&kFan, 1})},
+        {.entity = 2, .component = Pose::kComponentTypeId, .value = std::as_bytes(std::span{&fan, 1})},
+    }};
+    const std::array<float, 1> kStill{};
+    RAWFRAME_EXPECT((*predictor)->place(kSent).has_value());
+    RAWFRAME_EXPECT((*predictor)->step(std::as_bytes(std::span{kStill}), world::TickIndex{1}).has_value());
+    std::array<float, 3> found{};
+    const auto kBoat = schema::ComponentTypeId::fromText("e1c47a28-9f50-4b36-8d12-73a5be0f6c94");
+    const auto kGoes = kFlat ? physics2d::Velocity2D::kComponentTypeId : physics3d::Velocity3D::kComponentTypeId;
+    std::memcpy(found.data(), (*predictor)->get(kBoat).data(), sizeof(float));
+    std::memcpy(&found[1], (*predictor)->get(kGoes).data(), 2 * sizeof(float));
+    return found;
+}
+
+} // namespace
+
 RAWFRAME_TEST(ARuleAsksHowTheAirMoves) {
     // A sink keeping where a source was told of that has no velocity.
     class Unmoved final : public diagnostics::Sink {
@@ -332,55 +419,36 @@ RAWFRAME_TEST(ARuleAsksHowTheAirMoves) {
         // A velocity with no body is what a game says it is: it moves nothing.
         auto poses = world::Query<world::Read<physics3d::Pose3D>>::resolve(world.registry());
         poses->forEach(world, [](world::EntityHandle, const physics3d::Pose3D& pose) {
-            RAWFRAME_EXPECT(pose.y == (pose.x == 10 ? 1 : 0));
+            RAWFRAME_EXPECT(pose.x != 10 || pose.y == 1);
         });
+        // The crate goes along with it.
+        float fastest = 0;
+        auto moves = world::Query<world::Read<physics3d::Velocity3D>>::resolve(world.registry());
+        moves->forEach(world, [&fastest](world::EntityHandle, const physics3d::Velocity3D& velocity) {
+            fastest = std::max(fastest, velocity.x);
+        });
+        RAWFRAME_EXPECT(fastest > 0.05F);
     };
     play("breeze.game", 1, kCheck, router.emitter());
     play("breeze.game", 3, kCheck);
     RAWFRAME_EXPECT(unmoved.told == 1);
-    // A client that predicts feels the wind it was sent as a neighbor.
-    const auto kFiles = world_kest::GameFiles::fromHeld(
-        "sail.game",
-        {{"sail.game",
-          "program sail.kest\n"
-          "component 5b0e93c7-21d6-4a8f-b7e4-0c69f2a18d35 sail.wind rawframe.model.Wind\n"
-          "component e1c47a28-9f50-4b36-8d12-73a5be0f6c94 sail.boat Boat\n"
-          "replicate sail.wind sail.boat\n"
-          "nearby sail.wind\n"
-          "player sail.boat\n"
-          "input sail.boat\n"
-          "system sail.go simulation go write sail.boat predicted\n"},
-         {"sail.kest",
-          "module sail\n\nimport rawframe.model\nimport rawframe.wind\n\nstruct Boat {\n    speed: f32\n}\n\n"
-          "fn go(count: i32, boats: [Boat]) {\n    boats[0].speed = wind.at(0.0, 0.0, 0.0).x\n}\n\n"
-          "fn blow(winds: [model.Wind]) {\n}\n"}});
-    RAWFRAME_EXPECT(kFiles.has_value());
-    const auto kCompiled = kFiles->compile("sail.kest", {});
-    RAWFRAME_EXPECT(kCompiled.has_value());
-    std::vector<schema::ComponentDescriptor> descriptors;
-    for (const world_kest::GameComponent& component : kFiles->description().components) {
-        const auto kLayout = world_kest::componentLayout(kFiles->description(), **kCompiled, component);
-        descriptors.push_back({.id = component.id,
-                               .name = component.name,
-                               .size = kLayout->size,
-                               .alignment = kLayout->alignment,
-                               .plainData = true});
+    // A client that predicts feels what it was sent as neighbors, a wind along
+    // x and a fan that blows up, in its rules and its bodies, and not the
+    // server's own air; in three dimensions and in two.
+    const float kHalf = std::sqrt(0.5F);
+    const std::array<float, 3> kSolid =
+        sailed(physics3d::Body3D{.motion = 2, .shape = 1, .width = 0.5F, .height = 0.5F, .depth = 0.5F, .density = 1},
+               physics3d::Pose3D{.qw = 1},
+               physics3d::AirDrag3D{.area = 1},
+               physics3d::Pose3D{.y = -2, .qx = kHalf, .qw = kHalf});
+    const std::array<float, 3> kFlat =
+        sailed(physics2d::Body2D{.motion = 2, .shape = 1, .width = 0.5F, .height = 0.5F, .density = 1},
+               physics2d::Pose2D{.c = 1},
+               physics2d::AirDrag2D{.area = 1},
+               physics2d::Pose2D{.y = -2, .s = 1});
+    for (const std::array<float, 3>& kBoat : {kSolid, kFlat}) {
+        RAWFRAME_EXPECT(kBoat[0] == 4 && kBoat[1] > 0.1F && kBoat[2] > 0.1F);
     }
-    auto predictor = world_kest::makePredictor(
-        world_kest::PredictorSettings{.program = *kCompiled,
-                                      .game = &kFiles->description(),
-                                      .descriptors = descriptors,
-                                      .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000}});
-    RAWFRAME_EXPECT(predictor.has_value());
-    const std::array<float, 4> kWind = {4, 0, 0, 0};
-    const std::array<world_replication::NeighborValue, 1> kSent = {world_replication::NeighborValue{
-        .entity = 1, .component = descriptors[0].id, .value = std::as_bytes(std::span{kWind})}};
-    const std::array<float, 1> kStill{};
-    float speed = 0;
-    RAWFRAME_EXPECT((*predictor)->place(kSent).has_value());
-    RAWFRAME_EXPECT((*predictor)->step(std::as_bytes(std::span{kStill}), world::TickIndex{1}).has_value());
-    std::memcpy(&speed, (*predictor)->get(descriptors[1].id).data(), sizeof speed);
-    RAWFRAME_EXPECT(speed == 4);
 }
 
 RAWFRAME_TEST(AWaypointGraphOverCapacityIsRefusedAndSaysSo) {

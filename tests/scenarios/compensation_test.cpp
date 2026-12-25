@@ -71,6 +71,7 @@ std::shared_ptr<const schema::SchemaRegistry> registry() {
         .add<physics2d::Attach2D>()
         .add<physics2d::Force2D>()
         .add<physics2d::Align2D>()
+        .add<physics2d::AirDrag2D>()
         .add<physics2d::Tiles2D>()
         .add<Aim>()
         .add<world::Jumps>()
