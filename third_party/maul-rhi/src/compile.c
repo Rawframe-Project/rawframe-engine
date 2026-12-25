@@ -134,10 +134,8 @@ static void RecordClears(mrhiDevice* device)
         {
             uint32_t object = device->frameUses[pass->firstUse + i].resource;
             const mrhiFrameResource* resource = &device->frameResources[object - 1];
-            mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
-            MRHI_ASSERT(record != nullptr);
             bool texture = resource->kind == mrhiImportedTexture;
-            record[0] =
+            const mrhiCommand command =
                 resource->fill != mrhi_transientFillNone
                     ? mrhiFillOf(device, object)
                     : (mrhiCommand){
@@ -145,6 +143,9 @@ static void RecordClears(mrhiDevice* device)
                           .a = object,
                           .d = texture ? 0 : mrhiBufferAllocation(resource->size),
                       };
+            mrhiCommand* record = mrhiTakeCommands(device, pass, (mrhiCommandType)command.type, 1);
+            MRHI_ASSERT(record != nullptr);
+            record[0] = command;
         }
     }
     device->frameChunkLimit = device->frameProgramChunks +

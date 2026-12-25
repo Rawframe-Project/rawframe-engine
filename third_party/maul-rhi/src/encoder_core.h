@@ -36,11 +36,12 @@ mrhiResult mrhiSetNativeCommands(mrhiDevice* device, mrhiPassId id, void* comman
 // the refusal in statusOut otherwise.
 mrhiFramePass* mrhiOpenPass(mrhiDevice* device, mrhiPassId id, mrhiResult* statusOut);
 
-// Takes count records, at most a chunk's, in the pass's last chunk or a
-// new one: the records, or NULL when the arena or the staging was full,
-// recorded as a refusal by that limit. A full arena marks the pass so
-// that its frame is never submitted without the command.
-mrhiCommand* mrhiTakeCommands(mrhiDevice* device, mrhiFramePass* pass, uint32_t count);
+// Takes count records, at most a chunk's, for a command of a type and its
+// payload, in the pass's last chunk or a new one: the records, or NULL when the arena or the
+// staging was full, recorded as a refusal by that limit. A full arena marks the pass so that its
+// frame is never submitted without the command.
+mrhiCommand* mrhiTakeCommands(mrhiDevice* device, mrhiFramePass* pass, mrhiCommandType type,
+                              uint32_t count);
 
 // Write a payload struct into a record the pass took, field by field,
 // so the struct's padding keeps the record's zeros.

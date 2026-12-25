@@ -139,7 +139,8 @@ mrhiFramePass* mrhiRecordingPass(mrhiDevice* device, mrhiPassId id, mrhiResult* 
     return pass;
 }
 
-mrhiCommand* mrhiTakeCommands(mrhiDevice* device, mrhiFramePass* pass, uint32_t count)
+mrhiCommand* mrhiTakeCommands(mrhiDevice* device, mrhiFramePass* pass, mrhiCommandType type,
+                              uint32_t count)
 {
     MRHI_ASSERT(count <= MRHI_CHUNK_COMMANDS);
     if (pass->overflow != 0)
@@ -173,6 +174,7 @@ mrhiCommand* mrhiTakeCommands(mrhiDevice* device, mrhiFramePass* pass, uint32_t 
         pass->lastChunk = index + 1;
         chunk = fresh;
     }
+    pass->commandTypes |= MRHI_COMMAND_BIT(type);
     mrhiCommand* records = &chunk->commands[chunk->count];
     chunk->count += count;
     MRHI_ASSERT(chunk->count <= MRHI_CHUNK_COMMANDS);
@@ -224,7 +226,7 @@ static mrhiResult Record(mrhiDevice* device, mrhiFramePass* pass, mrhiCommand co
                          const void* payload, size_t bytes)
 {
     uint32_t records = (uint32_t)((bytes + sizeof(mrhiCommand) - 1) / sizeof(mrhiCommand));
-    mrhiCommand* at = mrhiTakeCommands(device, pass, 1 + records);
+    mrhiCommand* at = mrhiTakeCommands(device, pass, (mrhiCommandType)command.type, 1 + records);
     if (at == nullptr)
     {
         return mrhi_errorCapacity;

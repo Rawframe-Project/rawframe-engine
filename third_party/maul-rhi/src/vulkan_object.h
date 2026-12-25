@@ -90,8 +90,6 @@ typedef struct mrhiVulkanObjects
     mrhiVulkanSlots samplerSlots;
     mrhiVulkanQuerySet* querySets;
     mrhiVulkanSlots querySetSlots;
-    // How many of the query sets hold pipeline statistics.
-    uint32_t statisticsSets;
 } mrhiVulkanObjects;
 
 // The layout a texture of a format is only sampled in: for one with depth

@@ -47,7 +47,7 @@ mrhiResult mrhiRefuse(mrhiDevice* device, mrhiResult status, mrhiDiagnosticCode 
 mrhiCommand* mrhiTakeCopy(mrhiDevice* device, mrhiFramePass* pass, mrhiCommandType type,
                           uint64_t width, uint64_t height, uint64_t depth)
 {
-    mrhiCommand* records = mrhiTakeCommands(device, pass, 3);
+    mrhiCommand* records = mrhiTakeCommands(device, pass, type, 3);
     if (records != nullptr)
     {
         records[0] = (mrhiCommand){
@@ -94,7 +94,7 @@ mrhiResult mrhiPass_ClearBuffer(mrhiDevice* device, mrhiPassId id, mrhiResourceI
     {
         return mrhi_success;
     }
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommand* record = mrhiTakeCommands(device, pass, mrhiCommandClearBuffer, 1);
     if (record == nullptr)
     {
         return mrhi_errorCapacity;

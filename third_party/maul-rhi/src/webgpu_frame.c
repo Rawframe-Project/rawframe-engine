@@ -684,29 +684,15 @@ static void AddTargets(int state, const mrhiDriverFrame* frame, const mrhiDriver
                          pass->stencilStore == mrhi_storeDiscard, depth->clearStencil);
 }
 
-// Whether a command goes on the command encoder, out of a compute pass.
-MRHI_NODISCARD static bool IsOutside(const mrhiCommand* command)
+// Whether a compute pass has commands that go on the command encoder, out
+// of WebGPU's own: labels, and resolves, copies and clears.
+MRHI_NODISCARD static bool Splits(const mrhiDriverPass* pass)
 {
-    return (command->type >= mrhiCommandPushDebugGroup &&
-            command->type <= mrhiCommandDebugMarker) ||
-           command->type >= mrhiCommandResolveQueries;
-}
-
-// Whether a pass has a command out of a compute pass.
-MRHI_NODISCARD static bool Splits(const mrhiDriverFrame* frame, const mrhiDriverPass* pass)
-{
-    for (uint32_t chunk = pass->firstChunk; chunk != 0; chunk = frame->chunks[chunk - 1].next)
-    {
-        const mrhiCommandChunk* at = &frame->chunks[chunk - 1];
-        for (uint32_t i = 0; i < at->count; i += 1u + at->commands[i].payload)
-        {
-            if (IsOutside(&at->commands[i]))
-            {
-                return true;
-            }
-        }
-    }
-    return false;
+    const uint64_t labels = MRHI_COMMAND_BIT(mrhiCommandPushDebugGroup) |
+                            MRHI_COMMAND_BIT(mrhiCommandPopDebugGroup) |
+                            MRHI_COMMAND_BIT(mrhiCommandDebugMarker);
+    return (pass->commandTypes & labels) != 0 ||
+           pass->commandTypes >= MRHI_COMMAND_BIT(mrhiCommandResolveQueries);
 }
 
 static void Bind(int state, const mrhiCommand* command)
@@ -947,7 +933,7 @@ static void EncodePass(int state, const mrhiDriverFrame* frame, const mrhiDriver
     }
     mrhiJsBeginPass(state, (int)work, pass->label, (int)pass->labelLength, (int)pass->occlusionSet,
                     (int)pass->timestampSet, pass->timestampBegin, pass->timestampEnd,
-                    work == WORK_COMPUTE && Splits(frame, pass));
+                    work == WORK_COMPUTE && Splits(pass));
     for (uint32_t chunk = pass->firstChunk; chunk != 0; chunk = frame->chunks[chunk - 1].next)
     {
         const mrhiCommandChunk* at = &frame->chunks[chunk - 1];

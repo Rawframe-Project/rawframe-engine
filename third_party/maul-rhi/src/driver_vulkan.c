@@ -73,8 +73,10 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
 // Lists the physical devices that meet the floor. A host with more
 // physical devices than the room counts the ones not read, so that the
 // core answers capacity.
-static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t capacity)
+static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
+                          size_t capacity)
 {
+    (void)search;
     const VulkanDriver* driver = self;
     uint32_t present = 0;
     if (driver->vulkan.vkEnumeratePhysicalDevices(driver->instance, &present, nullptr) !=

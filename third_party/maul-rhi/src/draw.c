@@ -62,7 +62,7 @@ MRHI_NODISCARD static bool SetBuffer(mrhiDevice* device, mrhiFramePass* pass,
     {
         return true;
     }
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommand* record = mrhiTakeCommands(device, pass, (mrhiCommandType)wanted->type, 1);
     if (record == nullptr)
     {
         return false;
@@ -314,7 +314,7 @@ mrhiResult mrhiPass_Draw(mrhiDevice* device, mrhiPassId id, uint32_t vertexCount
                    ? mrhiDeviceMisuse(device, mrhi_diagnosticVertexBufferTooSmall)
                    : status;
     }
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommand* record = mrhiTakeCommands(device, pass, mrhiCommandDraw, 1);
     if (record == nullptr)
     {
         return mrhi_errorCapacity;
@@ -360,7 +360,7 @@ mrhiResult mrhiPass_DrawIndexed(mrhiDevice* device, mrhiPassId id, uint32_t inde
                    ? mrhiDeviceMisuse(device, mrhi_diagnosticVertexBufferTooSmall)
                    : status;
     }
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommand* record = mrhiTakeCommands(device, pass, mrhiCommandDrawIndexed, 1);
     if (record == nullptr)
     {
         return mrhi_errorCapacity;
@@ -428,7 +428,7 @@ mrhiResult mrhiPass_Dispatch(mrhiDevice* device, mrhiPassId id, uint32_t x, uint
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticDispatchIndexRange);
     }
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommand* record = mrhiTakeCommands(device, pass, mrhiCommandDispatch, 1);
     if (record == nullptr)
     {
         return mrhi_errorCapacity;
@@ -460,7 +460,7 @@ static mrhiResult RecordIndirect(mrhiDevice* device, mrhiFramePass* pass, mrhiCo
     {
         return status;
     }
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommand* record = mrhiTakeCommands(device, pass, type, 1);
     if (record == nullptr)
     {
         return mrhi_errorCapacity;
@@ -580,13 +580,15 @@ static mrhiResult RecordCounted(mrhiDevice* device, mrhiPassId id, bool indexed,
         }
     } while (!atomic_compare_exchange_weak_explicit(&device->countedTaken, &taken, taken + maxCount,
                                                     memory_order_relaxed, memory_order_relaxed));
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommandType type =
+        indexed ? mrhiCommandDrawIndexedIndirectCount : mrhiCommandDrawIndirectCount;
+    mrhiCommand* record = mrhiTakeCommands(device, pass, type, 1);
     if (record == nullptr)
     {
         return mrhi_errorCapacity;
     }
     *record = (mrhiCommand){
-        .type = indexed ? mrhiCommandDrawIndexedIndirectCount : mrhiCommandDrawIndirectCount,
+        .type = (uint16_t)type,
         .a = object,
         .b = (uint64_t)maxCount << 32 | count,
         .c = offset,

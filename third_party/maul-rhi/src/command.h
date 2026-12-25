@@ -107,6 +107,9 @@ typedef enum mrhiCommandType
     mrhiCommandTypeEnd,
 } mrhiCommandType;
 
+// A type's bit in the set of those a pass holds (mrhiDriverPass).
+#define MRHI_COMMAND_BIT(type) (UINT64_C(1) << (type))
+
 // What a clear writes.
 typedef enum mrhiClearKind
 {
@@ -187,6 +190,7 @@ typedef struct mrhiCommandChunk
 } mrhiCommandChunk;
 
 static_assert(sizeof(mrhiCommand) == MRHI_RECORD_BYTES, "a command is one record");
+static_assert(mrhiCommandTypeEnd <= 64, "a bit for each type");
 // A table's bindings are copied as one array, so a binding fills its
 // record exactly.
 static_assert(sizeof(mrhiCommandBinding) == MRHI_RECORD_BYTES, "a binding is one record");
