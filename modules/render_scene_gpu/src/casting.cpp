@@ -249,30 +249,56 @@ ShadowPasses::declare(const render_scene::SceneFrame& frame, const FrameBlock& b
     return {};
 }
 
-result::Status ShadowPasses::addPasses(const std::vector<mrhiAccess>& reads) {
+namespace {
+
+/// A shadow map drawn anew into `map`.
+mrhiPassDef drawnInto(mrhiResourceId map, const std::vector<mrhiAccess>& reads) noexcept {
+    mrhiPassDef def = mrhiDefaultPassDef();
+    def.accesses = reads.data();
+    def.accessCount = static_cast<std::uint32_t>(reads.size());
+    def.depthTarget = mrhiDepthTarget{.resource = map,
+                                      .mip = 0,
+                                      .layer = 0,
+                                      .depthLoad = mrhi_loadClear,
+                                      .depthStore = mrhi_storeKeep,
+                                      .clearDepth = 0,
+                                      // Depth32Float has no stencil: keep and keep stand for none.
+                                      .stencilLoad = mrhi_loadKeep,
+                                      .stencilStore = mrhi_storeKeep,
+                                      .clearStencil = 0,
+                                      .readOnly = false};
+    return def;
+}
+
+} // namespace
+
+result::Status ShadowPasses::addSun(const std::vector<mrhiAccess>& reads) {
     std::vector<mrhiAccess> sunReads = reads;
     for (std::size_t at = 0; at < cascadeCount_; ++at) {
         sunReads.push_back(wholeOf(cascades_[at], mrhi_accessUniform));
     }
-    mrhiPassDef sunDef = mrhiDefaultPassDef();
-    sunDef.accesses = sunReads.data();
-    sunDef.accessCount = static_cast<std::uint32_t>(sunReads.size());
-    sunDef.depthTarget = mrhiDepthTarget{.resource = sunMap_,
-                                         .mip = 0,
-                                         .layer = 0,
-                                         .depthLoad = mrhi_loadClear,
-                                         .depthStore = mrhi_storeKeep,
-                                         .clearDepth = 0,
-                                         // Depth32Float has no stencil: keep and keep stand for none.
-                                         .stencilLoad = mrhi_loadKeep,
-                                         .stencilStore = mrhi_storeKeep,
-                                         .clearStencil = 0,
-                                         .readOnly = false};
+    mrhiPassDef sunDef = drawnInto(sunMap_, sunReads);
     if (timer_ != nullptr) {
         timer_->time(sunDef, sunName_);
     }
     if (const mrhiResult kAdded = mrhiAddPass(native_, &sunDef, &sunPass_); kAdded != mrhi_success) {
         return failed("the shadow pass could not be added", kAdded);
+    }
+    return {};
+}
+
+result::Status ShadowPasses::addLate(const std::vector<mrhiAccess>& reads, std::vector<mrhiAccess>& after) {
+    if (!late_) {
+        return {};
+    }
+    after.push_back(depthOf(sunMap_));
+    return addSun(reads);
+}
+
+result::Status ShadowPasses::addPasses(const std::vector<mrhiAccess>& reads, bool late) {
+    late_ = late;
+    if (!late_) {
+        RAWFRAME_TRY(addSun(reads));
     }
     if (!lights_) {
         return {};
@@ -281,10 +307,7 @@ result::Status ShadowPasses::addPasses(const std::vector<mrhiAccess>& reads) {
     for (const mrhiResourceId kView : slotViews_) {
         slotReads.push_back(wholeOf(kView, mrhi_accessUniform));
     }
-    mrhiPassDef lightDef = sunDef;
-    lightDef.accesses = slotReads.data();
-    lightDef.accessCount = static_cast<std::uint32_t>(slotReads.size());
-    lightDef.depthTarget.resource = lightMap_;
+    mrhiPassDef lightDef = drawnInto(lightMap_, slotReads);
     if (timer_ != nullptr) {
         timer_->time(lightDef, "light shadows");
     }
@@ -320,9 +343,8 @@ result::Status ShadowPasses::write(mrhiPassId upload) {
     return {};
 }
 
-result::Status ShadowPasses::record(const Casting& with, const Placed& placed) {
-    // The sun's cascades, each its square of the map two by two; and the
-    // punctual lights' squares of their atlas.
+result::Status ShadowPasses::recordSun(const Casting& with, const Placed& placed) {
+    // Each cascade its square of the map, two by two.
     std::vector<Square> squares;
     const auto kSide = static_cast<float>(side_);
     for (std::size_t at = 0; at < cascadeCount_; ++at) {
@@ -335,11 +357,21 @@ result::Status ShadowPasses::record(const Casting& with, const Placed& placed) {
                                         .maxDepth = 1},
                            .casters = &placed.cascadeRuns[at]});
     }
-    RAWFRAME_TRY(cast(with, sunPass_, squares));
+    return cast(with, sunPass_, squares);
+}
+
+result::Status ShadowPasses::recordLate(const Casting& with, const Placed& placed) {
+    return late_ ? recordSun(with, placed) : result::Status{};
+}
+
+result::Status ShadowPasses::record(const Casting& with, const Placed& placed) {
+    if (!late_) {
+        RAWFRAME_TRY(recordSun(with, placed));
+    }
     if (!lights_) {
         return {};
     }
-    squares.clear();
+    std::vector<Square> squares;
     for (std::size_t at = 0; at < slotViews_.size(); ++at) {
         squares.push_back({.view = slotViews_[at], .viewport = slotViewports_[at], .casters = &placed.slotRuns[at]});
     }
@@ -351,7 +383,9 @@ void ShadowPasses::readBy(std::vector<mrhiAccess>& reads) const {
         reads.push_back(wholeOf(slotsResource_, mrhi_accessStorageRead));
         reads.push_back(depthOf(lightMap_));
     }
-    reads.push_back(depthOf(sunMap_));
+    if (!late_) {
+        reads.push_back(depthOf(sunMap_));
+    }
 }
 
 mrhiResourceId ShadowPasses::sunMap() const noexcept {

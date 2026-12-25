@@ -58,12 +58,16 @@ struct ChoosingBlock {
     /// The view's eye in the World.
     std::array<float, 4> eye{};
     Blowing blowing;
+    /// Of a shadow map whose plants are chosen by what is asked of it.
+    std::array<std::array<float, 4>, 3> toMap{};
 };
-static_assert(sizeof(ChoosingBlock) == 208, "the stands' shader reads a stand in a view as 208 bytes");
+static_assert(sizeof(ChoosingBlock) == 256, "the stands' shader reads a stand in a view as 256 bytes");
 
-/// A stand in a view: its place among those given, and the chunks it has.
+/// A stand in a view: both by their place among those given, and the chunks it
+/// has.
 struct StandBatch {
     ChoosingBlock choosing;
+    std::uint32_t view = 0;
     std::uint32_t stand = 0;
     std::uint32_t chunks = 0;
 };

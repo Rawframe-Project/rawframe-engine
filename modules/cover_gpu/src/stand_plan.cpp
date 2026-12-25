@@ -233,7 +233,9 @@ struct Planner {
                                                  .where = {},
                                                  .planes = given.view.planes,
                                                  .eye = given.view.place(),
-                                                 .blowing = {}},
+                                                 .blowing = {},
+                                                 .toMap = {}},
+                                    .view = at,
                                     .stand = stand,
                                     .chunks = static_cast<std::uint32_t>(listed[stand].size() / kChunkWords)});
         }

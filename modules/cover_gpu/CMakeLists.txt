@@ -8,7 +8,7 @@ if(NOT TARGET rawframe_render)
 endif()
 
 rawframe_module(NAME cover_gpu
-    SOURCES src/compute.cpp src/covers.cpp src/plan.cpp src/stand_plan.cpp src/stands.cpp
+    SOURCES src/asked.cpp src/compute.cpp src/covers.cpp src/plan.cpp src/stand_plan.cpp src/stands.cpp
     DEPS render cover stand terrain result base)
-rawframe_shader_containers(TARGET rawframe_cover_gpu NAMES choose grow)
+rawframe_shader_containers(TARGET rawframe_cover_gpu NAMES ask choose grow)
 rawframe_module_tests(NAME cover_gpu SOURCES tests/covers_test.cpp tests/plan_test.cpp tests/stands_test.cpp)

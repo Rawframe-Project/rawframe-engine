@@ -60,17 +60,22 @@ public:
     declare(const render_scene::SceneFrame& frame, const FrameBlock& block, std::vector<mrhiAccess>& writes);
 
     /// The two passes, each reading `reads` (what drawing a model reads)
-    /// and its own views.
-    result::Status addPasses(const std::vector<mrhiAccess>& reads);
+    /// and its own views; the sun's is `late` where its casters are chosen by
+    /// what the view's depth holds: `addLate` adds it then.
+    result::Status addPasses(const std::vector<mrhiAccess>& reads, bool late = false);
+    /// The late sun's pass, whose map those read who come after it: added to
+    /// `after`. Nothing where it was not late.
+    result::Status addLate(const std::vector<mrhiAccess>& reads, std::vector<mrhiAccess>& after);
 
     /// Its writes, in the upload pass.
     result::Status write(mrhiPassId upload);
 
     /// Its passes recorded, the casters those `placed` holds.
     result::Status record(const Casting& with, const Placed& placed);
+    result::Status recordLate(const Casting& with, const Placed& placed);
 
-    /// What the lit passes read of it, added to `reads`: the maps' depths
-    /// and the squares.
+    /// What the lit passes read of it, added to `reads`: the maps' depths,
+    /// but for a late sun's, and the squares.
     void readBy(std::vector<mrhiAccess>& reads) const;
 
     [[nodiscard]] mrhiResourceId sunMap() const noexcept;
@@ -85,6 +90,9 @@ public:
     }
 
 private:
+    result::Status addSun(const std::vector<mrhiAccess>& reads);
+    result::Status recordSun(const Casting& with, const Placed& placed);
+
     const PassTimer* timer_ = nullptr;
     std::string_view sunName_;
     mrhiDevice* native_ = nullptr;
@@ -97,6 +105,7 @@ private:
     std::size_t cascadeCount_ = 0;
     std::uint32_t side_ = 0;
     mrhiPassId sunPass_{};
+    bool late_ = false;
     /// The punctual lights' atlas, its squares as the shaders read them,
     /// each square's view and where it lies, and its pass.
     mrhiResourceId lightMap_{};
