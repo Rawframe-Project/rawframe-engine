@@ -151,6 +151,7 @@ struct MeterBlock {
     std::array<float, 4> bounds{};
     std::array<float, 4> fractions{};
     std::array<float, 4> snap{};
+    std::array<float, 4> dusk{};
 };
 
 /// The frame's metering as its steps read it.

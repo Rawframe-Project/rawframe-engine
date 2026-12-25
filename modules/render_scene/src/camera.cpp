@@ -18,7 +18,10 @@ SceneMetering meteringOf(const SceneCamera& camera, float unmetered) noexcept {
                                         asked.compensation,
                                         asked.low,
                                         asked.high,
-                                        asked.centered},
+                                        asked.centered,
+                                        asked.dark,
+                                        asked.bright,
+                                        asked.darkCompensation},
                              [](float value) {
                                  return std::isfinite(value);
                              })) {

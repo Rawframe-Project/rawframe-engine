@@ -371,7 +371,7 @@ fn frame(count: i32, sticks: [controls.Stick], views: [model.Camera]) {
 fn meter(count: i32, sticks: [controls.Stick], meters: [model.AutoExposure]) {
     let i = 0
     while i < count {
-        meters[i] = model.AutoExposure(5.0, 17.0, 3.0, 1.0, 1.0, 0.1, 0.9, 0.0)
+        meters[i] = model.AutoExposure(5.0, 17.0, 3.0, 1.0, 1.0, 0.1, 0.9, 0.0, 0.0, 0.0, 0.0)
         i = i + 1
     }
 }
