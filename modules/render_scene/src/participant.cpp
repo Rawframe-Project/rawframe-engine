@@ -5,6 +5,7 @@
 #include "overlays.h"
 #include "pictures.h"
 #include "rawframe/composition/composition.h"
+#include "rawframe/execution/parallelism.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/graph/graph.h"
 #include "rawframe/material/material.h"
@@ -619,6 +620,11 @@ private:
             }
             scene_ = std::move(*made);
             scene_->show(lines_);
+            // Beside the Host's thread, the one that draws and the one that
+            // hands a frame to the device there is a fourth.
+            if (execution::effectiveParallelism() >= 4) {
+                scene_->queueBeside();
+            }
         }
         // The camera first: a headset's hands are placed in the World by
         // it before the models that follow them are extracted.

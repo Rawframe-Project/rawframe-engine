@@ -247,6 +247,13 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.lightsOverLimit = 0;
     frame.clusterOverflow = 0;
     lights();
+    // The particles read the lights and the wind, and nothing below, and
+    // nothing below reads them until they are played.
+    if (beside.thread.has_value()) {
+        beside.camera = &camera;
+        beside.eyes = &eyes;
+        beside.thread->begin();
+    }
     candidates.clear();
     sunCandidates.clear();
     frame.shadows.beside.clear();
@@ -711,7 +718,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   named);
     packClusters(frame, named, settings.limits);
     shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits);
-    playParticles(camera, eyes);
+    if (beside.thread.has_value()) {
+        beside.thread->finish();
+    } else {
+        playParticles(camera, eyes);
+    }
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
     // The gizmo over the picture, at its size on the screen.
@@ -1368,6 +1379,14 @@ const SceneFrame& Scene::queue(const SceneCamera& camera) {
     state_->reflect(camera);
     state_->castIntoCascades(camera);
     return kFrame;
+}
+
+void Scene::queueBeside() {
+    if (!state_->beside.thread.has_value()) {
+        state_->beside.thread.emplace([state = state_.get()] {
+            state->playParticles(*state->beside.camera, *state->beside.eyes);
+        });
+    }
 }
 
 const SceneFrame& Scene::queueEye(const SceneCamera& camera, const HeadsEyes& eyes) {
