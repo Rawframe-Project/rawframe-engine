@@ -43,7 +43,7 @@ Way wayOf(std::size_t face, std::size_t column, std::size_t row, std::size_t sid
 }
 
 /// What `outlook` shows along `way`, evenly between the cells of a face.
-std::array<float, 4> along(const Outlook& outlook, const Way& way) noexcept {
+std::array<float, 4> shownAlong(const Outlook& outlook, const Way& way) noexcept {
     const Way kFar = {std::abs(way[0]), std::abs(way[1]), std::abs(way[2])};
     const std::size_t kAxis = kFar[0] >= kFar[1] && kFar[0] >= kFar[2] ? 0 : (kFar[1] >= kFar[2] ? 1 : 2);
     const float kMost = std::max(kFar[kAxis], 1e-12F);
@@ -233,10 +233,10 @@ PastWindows pastWindows(const render_scene::SceneFrame& frame,
                         wall =
                             std::abs(along[axis]) > 1e-5F ? std::min(wall, (kTo - kNext.at[axis]) / along[axis]) : wall;
                     }
-                    const std::array<float, 4> kSeen = along(*kNext.outlook,
-                                                             {kNext.at[0] + (along[0] * wall),
-                                                              kNext.at[1] + (along[1] * wall),
-                                                              kNext.at[2] + (along[2] * wall)});
+                    const std::array<float, 4> kSeen = shownAlong(*kNext.outlook,
+                                                                  {kNext.at[0] + (along[0] * wall),
+                                                                   kNext.at[1] + (along[1] * wall),
+                                                                   kNext.at[2] + (along[2] * wall)});
                     for (std::size_t channel = 0; channel < 3; ++channel) {
                         made.light[channel] += left * kNext.holds * kNext.intensity * kSeen[channel];
                     }
