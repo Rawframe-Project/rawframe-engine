@@ -139,8 +139,8 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
     return {};
 }
 
-result::Status Stood::addPasses(render::Frame& open, std::vector<mrhiAccess>& reads) {
-    RAWFRAME_TRY(stands_->addPasses(open));
+result::Status Stood::addPasses(render::Frame& open, const cover_gpu::Air& air, std::vector<mrhiAccess>& reads) {
+    RAWFRAME_TRY(stands_->addPasses(open, air));
     if (!stands_->enabled()) {
         return {};
     }

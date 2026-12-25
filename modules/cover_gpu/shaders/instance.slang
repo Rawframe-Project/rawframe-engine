@@ -2,9 +2,35 @@
 // pass that places plants (grow.slang, choose.slang).
 module instance;
 
+__exported import wind;
+
 // The words of an instance: the model's rows relative to the eye, the
-// color, the model's rows the frame before (the same: a plant stands), and its material's place among the frame's.
-public static const uint kInstanceWords = 29;
+// color, the model's rows the frame before (the same: a plant stands), its
+// material's place among the frame's, and the wind at its foot, now and the
+// frame before.
+public static const uint kInstanceWords = 33;
+
+// The World's wind as the frame's materials read it: as it is, as it was the
+// frame before, its drift at both, and where the air its sources move begins
+// among the materials' rows at both, with one last where any of it is given.
+public struct Blowing
+{
+    public float4 wind;
+    public float4 before;
+    public float4 drift;
+    public float4 from;
+}
+
+// The wind at `place` in the World, along x and z, now and the frame before.
+public float4 sweptAt(StructuredBuffer<float4> rows, Blowing blowing, float3 place)
+{
+    if (!(blowing.from.w > 0.0))
+    {
+        return float4(kNoWind);
+    }
+    return float4(windAndAirAt(rows, blowing.wind, blowing.drift.xy, uint(blowing.from.x), place),
+                  windAndAirAt(rows, blowing.before, blowing.drift.zw, uint(blowing.from.y), place));
+}
 
 // A plant as it stands: where its foot is from the eye, the cosine and the
 // sine of its turn, how many times as wide and as high as its mesh, and the
@@ -20,6 +46,7 @@ public struct Placed
     public float2 slope;
     public float3 color;
     public float material;
+    public float4 swept;
 }
 
 void write(RWStructuredBuffer<float> instances, uint at, float4 value)
@@ -47,4 +74,5 @@ public void place(RWStructuredBuffer<float> instances, uint slot, Placed placed)
     write(instances, first + 20, row1);
     write(instances, first + 24, row2);
     instances[first + 28] = placed.material;
+    write(instances, first + 29, placed.swept);
 }

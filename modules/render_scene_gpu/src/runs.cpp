@@ -15,7 +15,11 @@ namespace {
 
 /// The numbers of an instance: the rows of its model, its color, the rows of
 /// its model the frame before, and its material's place.
-constexpr std::size_t kInstance = 12 + 4 + 12 + 1;
+constexpr std::size_t kMaterialAt = 12 + 4 + 12;
+constexpr std::size_t kInstance = kMaterialAt + 1 + 4;
+/// In place of the wind at a model's origin: its vertices work it out
+/// (wind.slang's `kNoWind`).
+constexpr float kNoWind = 1e30F;
 
 /// Whether a model placed by `model` is mirrored, its faces winding the other
 /// way.
@@ -94,7 +98,8 @@ std::uint64_t append(Placing& placing,
         }
         std::ranges::copy(draw.color, instance.begin() + 12);
         // Its sign says that it casts nothing, nought's own too (scene.slang).
-        instance.back() = std::copysign(static_cast<float>(draw.material), draw.castsNothing ? -1.0F : 1.0F);
+        instance[kMaterialAt] = std::copysign(static_cast<float>(draw.material), draw.castsNothing ? -1.0F : 1.0F);
+        std::fill(instance.begin() + kMaterialAt + 1, instance.end(), kNoWind);
         placing.placed.instances.insert(placing.placed.instances.end(), instance.begin(), instance.end());
         const auto kIndices = static_cast<std::uint32_t>(kMesh->source->indices.size());
         const std::uint32_t kCount = draw.indexCount != 0 ? draw.indexCount : kIndices - draw.firstIndex;

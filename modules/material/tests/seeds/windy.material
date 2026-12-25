@@ -121,7 +121,7 @@
       "params": {},
       "inputs": {
         "a": {
-          "node": "2f00000000000082",
+          "node": "2f0000000000008f",
           "output": "x"
         },
         "b": 0.1
@@ -150,6 +150,41 @@
         "position_offset": {
           "node": "2f0000000000008b",
           "output": "out"
+        }
+      }
+    },
+    "2f0000000000008d": {
+      "type": "rawframe/transform@1",
+      "params": {
+        "from": "object",
+        "kind": "point",
+        "to": "world"
+      },
+      "inputs": {
+        "in": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "2f0000000000008e": {
+      "type": "rawframe/wind@1",
+      "params": {},
+      "inputs": {
+        "position": {
+          "node": "2f0000000000008d",
+          "output": "out"
+        }
+      }
+    },
+    "2f0000000000008f": {
+      "type": "rawframe/separate2@1",
+      "params": {},
+      "inputs": {
+        "in": {
+          "node": "2f0000000000008e",
+          "output": "velocity"
         }
       }
     }

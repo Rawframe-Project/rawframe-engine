@@ -854,7 +854,7 @@ struct SceneRenderer::State {
                                      probeAtlas->atlas().index1 != 0 ? probeAtlas->atlas()
                                                                      : resourceOf(textures->resource(kNoEnvironment)),
                                      probeAtlas->blocks()));
-        RAWFRAME_TRY(stood->addPasses(open, meshReads));
+        RAWFRAME_TRY(stood->addPasses(open, now.air(), meshReads));
         // Every pass drawing models reads the meshes and the materials'
         // textures: the shadow passes to cut masked casters.
         for (const std::uint64_t kTexture : textures->chosen()) {
@@ -862,7 +862,7 @@ struct SceneRenderer::State {
         }
         std::vector<mrhiAccess> ownReads = meshReads;
         RAWFRAME_TRY(skinning->addPass(*held, ownReads));
-        RAWFRAME_TRY(clumps->addPasses(open, *textures, ownReads));
+        RAWFRAME_TRY(clumps->addPasses(open, *textures, now.air(), ownReads));
         now.drawnBy(ownReads);
         // The shadow map first: its casters from each cascade's view.
         RAWFRAME_TRY(shadows->addPasses(ownReads));

@@ -3,7 +3,7 @@
 // The World's wind as what is drawn takes it: the one formula its gusts
 // follow, which steam, leaves and grass share, so a gust that bends the
 // grass carries the smoke over it. The device's `windAt`
-// (render_scene_gpu's shaders/material.slang) is the same formula,
+// (render's shaders/wind.slang) is the same formula,
 // and a drawn test holds the two together.
 //
 // A gust is a pattern lying on the ground, carried along by the wind. How

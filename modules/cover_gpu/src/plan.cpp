@@ -436,7 +436,9 @@ struct Planner {
                                     static_cast<float>(ground.position[1] - view.eye[1]),
                                     0,
                                     0},
-                         .planes = view.planes},
+                         .planes = view.planes,
+                         .eye = view.place(),
+                         .blowing = {}},
              .ground = groundAt,
              .blocks = static_cast<std::uint32_t>(blocks.size() / kBlockWords)});
     }

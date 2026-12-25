@@ -215,7 +215,7 @@ result::Status Pipelines::make() {
         mrhiVertexBufferLayout{.stride = kShadingBytes, .stepMode = mrhi_stepVertex},
         mrhiVertexBufferLayout{.stride = kPositionBytes, .stepMode = mrhi_stepVertex}};
     // A caster reads all but the last four: where it was the frame before.
-    static constexpr std::array<mrhiVertexAttribute, 12> kAttributes = {
+    static constexpr std::array<mrhiVertexAttribute, 13> kAttributes = {
         mrhiVertexAttribute{.buffer = 0, .location = 0, .format = mrhi_vertexFloat32x3, .offset = 0},
         mrhiVertexAttribute{.buffer = 2, .location = 1, .format = mrhi_vertexUint32x2, .offset = 0},
         mrhiVertexAttribute{.buffer = 2, .location = 13, .format = mrhi_vertexFloat32x2, .offset = 8},
@@ -224,6 +224,7 @@ result::Status Pipelines::make() {
         mrhiVertexAttribute{.buffer = 1, .location = 4, .format = mrhi_vertexFloat32x4, .offset = 32},
         mrhiVertexAttribute{.buffer = 1, .location = 8, .format = mrhi_vertexFloat32x4, .offset = 48},
         mrhiVertexAttribute{.buffer = 1, .location = 12, .format = mrhi_vertexFloat32, .offset = 112},
+        mrhiVertexAttribute{.buffer = 1, .location = 14, .format = mrhi_vertexFloat32x4, .offset = 116},
         mrhiVertexAttribute{.buffer = 1, .location = 9, .format = mrhi_vertexFloat32x4, .offset = 64},
         mrhiVertexAttribute{.buffer = 1, .location = 10, .format = mrhi_vertexFloat32x4, .offset = 80},
         mrhiVertexAttribute{.buffer = 1, .location = 11, .format = mrhi_vertexFloat32x4, .offset = 96},
