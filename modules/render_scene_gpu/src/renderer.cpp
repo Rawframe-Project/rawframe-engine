@@ -501,14 +501,13 @@ struct SceneRenderer::State {
         needed = 0;
         if (frame != nullptr) {
             // MEASURING: grass and trees may be left out.
+            static const render_scene::SceneFrame kNone;
             const auto kWithout = [](std::string_view what) {
                 const char* const kAsked = std::getenv("RF_WITHOUT");
                 return kAsked != nullptr && std::string_view{kAsked}.contains(what);
             };
-            clumps->plan(kWithout("covers") ? render_scene::SceneFrame{} : *frame,
-                         limits.maximumCoverGrounds,
-                         limits.maximumClumps);
-            stood->plan(kWithout("stands") ? render_scene::SceneFrame{} : *frame, limits.maximumPlants);
+            clumps->plan(kWithout("covers") ? kNone : *frame, limits.maximumCoverGrounds, limits.maximumClumps);
+            stood->plan(kWithout("stands") ? kNone : *frame, limits.maximumPlants);
             needed = writtenBytesOf(*frame) + clumps->uploads() + stood->uploads();
         }
         planHeld(height);
