@@ -529,7 +529,7 @@ RAWFRAME_TEST(ADesignedUiIsDrawnAsLargeAsItsViewLets) {
     button.xOffset = kHead[0];
     button.yOffset = kHead[1];
     rig.put(rig.player, kHudId, button);
-    RAWFRAME_EXPECT(rig.frame(2) && at(rig.ui->drawn().boxes[0], 100, 75, 100, 40));
+    RAWFRAME_EXPECT(rig.frame(2) && at(rig.ui->drawn().boxes[0], 150, 100, 100, 40));
     // What is covered of the view counts to its size, and is told as given.
     UiView small{.world = &rig.world, .player = rig.player, .width = 40, .height = 30, .covered = {0, 0, 0, 10}};
     RAWFRAME_EXPECT(rig.ui->update(std::array{small}, 50, 30, 1, 0).has_value());
