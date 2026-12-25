@@ -41,6 +41,7 @@ mrhiBinding textureAt(std::uint32_t slot, mrhiResourceId resource) noexcept {
 } // namespace
 
 struct Covers::State {
+    render::Device* asking = nullptr;
     mrhiDevice* native = nullptr;
     Pipelines pipelines;
     /// The open frame's: whether it grows any, what it writes, the batches
@@ -62,7 +63,6 @@ struct Covers::State {
     mrhiPassId limitPass{};
 
     // MEASURING: what the card counted into each draw, read back.
-    render::Device* asking = nullptr;
     std::optional<mrhiPassId> countPass;
     std::optional<std::pair<std::uint64_t, std::vector<std::uint32_t>>> counting;
     std::uint64_t counted = 0;
