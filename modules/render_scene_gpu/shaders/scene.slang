@@ -829,15 +829,14 @@ float3 litSide(Surface surface, float3 normal, float3 toward)
 
 // What the picture of the lamps' shades has for `placed`, by the four nearest
 // of it that lie in its plane, `up` its normal: what of their light is left, for
-// each channel.
-float3 leftOfLamps(float3 placed, float3 up, float2 pixel)
+// each channel. `across` and `down` are how the way from the eye, a meter ahead
+// long, changes from pixel to pixel.
+float3 leftOfLamps(float3 placed, float3 across, float3 down, float3 up, float2 pixel)
 {
     const float ahead = dot(placed, frame.forward.xyz);
-    // The way from the eye goes on evenly from pixel to pixel, and where it
-    // meets the plane tells how far ahead a neighbor in it would lie.
+    // It goes on evenly, and where it meets the plane tells how far ahead a
+    // neighbor in it would lie.
     const float3 way = placed / ahead;
-    const float3 across = ddx(way);
-    const float3 down = ddy(way);
     uint width;
     uint height;
     behindTexture.GetDimensions(width, height);
@@ -1346,12 +1345,15 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const float2 pixel = corner.position.xy;
     const float3 toEye = normalize(-corner.placed);
     // The coordinates' derivatives, taken before anything branches, so a
-    // texture is sampled only where its material has one; and the place's,
-    // for the decals' textures.
+    // texture is sampled only where its material has one; the place's, for the
+    // decals' textures; and the way's from the eye, for the lamps' shades.
     const float2 dx = ddx(corner.uv);
     const float2 dy = ddy(corner.uv);
     const float3 along = ddx(corner.placed);
     const float3 aside = ddy(corner.placed);
+    const float3 way = corner.placed / dot(corner.placed, frame.forward.xyz);
+    const float3 wayAcross = ddx(way);
+    const float3 wayDown = ddy(way);
     // The cluster's lights, decals, and probes, where any is clustered.
     const uint4 range = frame.clusterDepth.y > 0.0 ? clusterOf(corner.placed) : uint4(0u);
     // The surface the material gives.
@@ -1609,7 +1611,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     byLamps.coat *= 1.0 - inPane;
     // The lamps' soft shades were found for what the prepass saw as well.
     const bool shaded = frame.contact.z > 0.5 && prepassed;
-    const float3 lampsLeft = shaded ? leftOfLamps(corner.placed, point.normal, pixel) : float3(1.0);
+    const float3 lampsLeft = shaded ? leftOfLamps(corner.placed, wayAcross, wayDown, point.normal, pixel) : float3(1.0);
     float3 direct = sun * contact *
                         (reflected(surface, normal, toEye, frame.toSun.xyz) +
                          passed(surface, normal, toEye, frame.toSun.xyz)) +
