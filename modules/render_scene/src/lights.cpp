@@ -306,10 +306,10 @@ void shadowLights(SceneFrame& frame,
                       (kLight.position[2] * kLight.position[2]));
         const float kCover = kLight.range / std::max(kAway, 0.01F);
         // A square with more texels than its lamp's soft edges show is not asked
-        // for, and leaves the atlas to the others. Without the frames before a
-        // view has no soft edges.
+        // for, and leaves the atlas to the others. Not in a view that has no
+        // soft edges.
         std::uint32_t most = atlas.largest;
-        if (kLight.radius > 0 && frame.temporal.enabled) {
+        if (kLight.radius > 0 && shadesSoftly(frame)) {
             const float kWide =
                 2 * std::tan(kLight.spot ? std::acos(std::max(kLight.cosOuter, 0.05F)) : std::numbers::pi_v<float> / 4);
             most = atlas.smallest;

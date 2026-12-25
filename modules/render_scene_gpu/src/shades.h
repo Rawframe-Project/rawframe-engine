@@ -47,7 +47,7 @@ public:
     ~LampShades();
 
     /// Whether `frame` has a lamp to shade softly: one with a size that casts, in
-    /// a view antialiased over time. Any other view draws hard shadows for it.
+    /// a view that has soft shadows. Any other draws hard ones for it.
     [[nodiscard]] static bool wanted(const render_scene::SceneFrame& frame) noexcept;
 
     /// Joins the open frame if it is wanted and `made`, its pipelines and the

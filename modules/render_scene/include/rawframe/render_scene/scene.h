@@ -836,6 +836,8 @@ struct SceneFrame {
     SceneStars stars;
     SceneClouds clouds;
     SceneTemporal temporal;
+    /// Whether it is one of a headset's two eyes (`Scene::queueEye`).
+    bool headset = false;
     SceneLightShadows lightShadows;
     SceneMetering metering;
     SceneGrading grading;
@@ -1192,6 +1194,13 @@ struct SceneLine {
 /// The lines a scene draws at most (a limit point): enough for an
 /// editor's overlays to outline a level's bodies.
 inline constexpr std::size_t kMostSceneLines = 1024;
+
+/// Whether lamps with a size have soft shadows in `frame`: over the frames before
+/// it, whose noise they take to be one. Not for a headset's eye, since each would
+/// have a noise of its own, and what differs between the two is seen to shimmer.
+[[nodiscard]] inline bool shadesSoftly(const SceneFrame& frame) noexcept {
+    return frame.temporal.enabled && !frame.headset;
+}
 
 class Scene;
 
