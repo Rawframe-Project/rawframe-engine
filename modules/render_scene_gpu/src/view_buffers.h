@@ -8,6 +8,7 @@
 #include "blocks.h"
 #include "meshes.h"
 #include "models.h"
+#include "rawframe/cover_gpu/plan.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/result/result.h"
 #include "runs.h"
@@ -56,6 +57,8 @@ struct ViewBuffers {
     /// what the lit passes read besides.
     void drawnBy(std::vector<mrhiAccess>& reads) const;
     void litBy(std::vector<mrhiAccess>& reads) const;
+    /// The World's wind, for the passes that place plants.
+    [[nodiscard]] cover_gpu::Air air() const noexcept;
 
     [[nodiscard]] std::size_t materialsBytes() const noexcept {
         return (materials.size() * sizeof(render_scene::MaterialBlob)) + (moved.size() * sizeof(render_scene::AirRow));

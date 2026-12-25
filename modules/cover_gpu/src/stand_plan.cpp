@@ -231,7 +231,9 @@ struct Planner {
             plan.words.insert(plan.words.end(), listed[stand].begin(), listed[stand].end());
             plan.batches.push_back({.choosing = {.what = {kFirst, kinds[stand], given.view.planeCount, 0},
                                                  .where = {},
-                                                 .planes = given.view.planes},
+                                                 .planes = given.view.planes,
+                                                 .eye = given.view.place(),
+                                                 .blowing = {}},
                                     .stand = stand,
                                     .chunks = static_cast<std::uint32_t>(listed[stand].size() / kChunkWords)});
         }

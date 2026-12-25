@@ -48,8 +48,9 @@ public:
     /// `indices` are the plan's ranges'.
     result::Status declare(const StandPlan& plan, std::span<const Indices> indices);
 
-    /// Its passes added, where it joined: an upload and the choosing.
-    result::Status addPasses(render::Frame& frame);
+    /// Its passes added, where it joined: an upload and the choosing. The
+    /// pass writing `air`'s rows was added before.
+    result::Status addPasses(render::Frame& frame, const Air& air = {});
 
     /// Its passes recorded, in the order they were added.
     result::Status record();

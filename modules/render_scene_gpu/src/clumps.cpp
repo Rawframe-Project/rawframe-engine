@@ -196,8 +196,10 @@ result::Status Clumps::declare(const render_scene::SceneFrame& frame,
     return {};
 }
 
-result::Status
-Clumps::addPasses(render::Frame& open, const render::DeviceTextures& textures, std::vector<mrhiAccess>& reads) {
+result::Status Clumps::addPasses(render::Frame& open,
+                                 const render::DeviceTextures& textures,
+                                 const cover_gpu::Air& air,
+                                 std::vector<mrhiAccess>& reads) {
     if (!covers_->enabled()) {
         return {};
     }
@@ -212,7 +214,7 @@ Clumps::addPasses(render::Frame& open, const render::DeviceTextures& textures, s
             into.weights[each] = grounds_[at]->weights[each] == 0 ? 0 : textures.resource(grounds_[at]->weights[each]);
         }
     }
-    RAWFRAME_TRY(covers_->addPasses(open, grounds));
+    RAWFRAME_TRY(covers_->addPasses(open, grounds, air));
     for (const auto& [kKey, kKind] :
          {std::pair{covers_->instances(), mrhi_accessVertex}, std::pair{covers_->arguments(), mrhi_accessIndirect}}) {
         reads.push_back(mrhiAccess{

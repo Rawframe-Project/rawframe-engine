@@ -24,6 +24,9 @@ struct Choosing
     // What is in view is on the inside of each: a direction, and how far
     // the eye is inside.
     float4 planes[6];
+    // The eye in the World, and the World's wind.
+    float4 eye;
+    Blowing blowing;
 }
 
 [[vk::binding(0, 0)]] ConstantBuffer<Choosing> choosing;
@@ -33,6 +36,8 @@ struct Choosing
 [[vk::binding(2, 0)]] StructuredBuffer<uint> plants;
 [[vk::binding(3, 0)]] RWStructuredBuffer<float> instances;
 [[vk::binding(4, 0)]] RWStructuredBuffer<Atomic<uint>> arguments;
+// The materials' rows, behind which the air the wind's sources move lies.
+[[vk::binding(5, 0)]] StructuredBuffer<float4> rows;
 
 float real(uint at)
 {
@@ -106,6 +111,7 @@ void choose(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
     placed.wide = wide;
     placed.tall = tall;
     placed.slope = float2(0.0);
+    placed.swept = sweptAt(rows, choosing.blowing, foot + choosing.eye.xyz);
     // The color as it is written, brought to linear light.
     const float3 written = float3(float((plant.w >> 16u) & 0xFFu), float((plant.w >> 8u) & 0xFFu), float(plant.w & 0xFFu)) / 255.0;
     placed.color = select(written <= 0.04045, written / 12.92, pow((written + 0.055) / 1.055, 2.4));

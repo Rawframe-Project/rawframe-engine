@@ -54,10 +54,12 @@ public:
     result::Status declare(const render_scene::SceneFrame& frame,
                            const std::map<std::uint64_t, const HeldMesh*>& usable,
                            Placed& placed);
-    /// Its passes added, after the one writing `textures`; what the models'
-    /// passes read of it into `reads`.
-    result::Status
-    addPasses(render::Frame& open, const render::DeviceTextures& textures, std::vector<mrhiAccess>& reads);
+    /// Its passes added, after the one writing `textures` and `air`'s rows;
+    /// what the models' passes read of it into `reads`.
+    result::Status addPasses(render::Frame& open,
+                             const render::DeviceTextures& textures,
+                             const cover_gpu::Air& air,
+                             std::vector<mrhiAccess>& reads);
     result::Status record();
     /// Whether the open frame goes without it only until its pipelines are
     /// made.

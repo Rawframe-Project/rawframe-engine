@@ -11,7 +11,7 @@
 // A point of a picture asks one cell of a grid over the ground which pieces
 // reach it, sixteen at most, and works out those. The processor and the device
 // read the same packed numbers by the same formula: `airAt` here and in
-// render_scene_gpu's shaders/material.slang, held together by a drawn test.
+// render's shaders/wind.slang, held together by a drawn test.
 // The wake is for drawing alone, as the gusts are.
 
 #include "rawframe/render_scene/components.h"

@@ -55,8 +55,11 @@ struct ChoosingBlock {
     std::array<std::uint32_t, 4> what{};
     std::array<std::uint32_t, 4> where{};
     std::array<std::array<float, 4>, 6> planes{};
+    /// The view's eye in the World.
+    std::array<float, 4> eye{};
+    Blowing blowing;
 };
-static_assert(sizeof(ChoosingBlock) == 128, "the stands' shader reads a stand in a view as 128 bytes");
+static_assert(sizeof(ChoosingBlock) == 208, "the stands' shader reads a stand in a view as 208 bytes");
 
 /// A stand in a view: its place among those given, and the chunks it has.
 struct StandBatch {

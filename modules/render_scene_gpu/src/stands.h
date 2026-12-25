@@ -48,8 +48,9 @@ public:
     [[nodiscard]] const MirroredPlants& mirrored() const noexcept {
         return mirrored_;
     }
-    /// Its passes added; what the models' passes read of it into `reads`.
-    result::Status addPasses(render::Frame& open, std::vector<mrhiAccess>& reads);
+    /// Its passes added, after the one writing `air`'s rows; what the models'
+    /// passes read of it into `reads`.
+    result::Status addPasses(render::Frame& open, const cover_gpu::Air& air, std::vector<mrhiAccess>& reads);
     result::Status record();
     /// The frame ended: what it uploaded counts only if it was submitted.
     void ended(bool submitted) noexcept;

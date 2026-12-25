@@ -216,8 +216,9 @@ struct RefusedProgram {
 [[nodiscard]] base::Bits128 programScene() noexcept;
 
 /// The bytes of one draw's placement as the scene pipeline reads it: the
-/// model's rows, the color, the model's rows the frame before, and its material's place among the frame's.
-inline constexpr std::uint32_t kInstanceBytes = 116;
+/// model's rows, the color, the model's rows the frame before, its material's place among the frame's, and the wind
+/// at its origin, now and the frame before, or that it brings none.
+inline constexpr std::uint32_t kInstanceBytes = 132;
 
 /// A frame's light as its scene target held it before the tonemapper:
 /// linear Rec. 709 in candela per square meter, red, green, and

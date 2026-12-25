@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <map>
 #include <string_view>
@@ -53,6 +54,9 @@ struct Stands::State {
     mrhiResourceId blocksResource{};
     mrhiResourceId argumentsResource{};
     mrhiResourceId instancesResource{};
+    /// The frame's materials' rows, or the words where it gives none.
+    mrhiResourceId rowsResource{};
+    std::uint64_t rowsBytes = 0;
     mrhiPassId uploadPass{};
     mrhiPassId choosePass{};
 
@@ -160,7 +164,7 @@ struct Stands::State {
         return {};
     }
 
-    result::Status addPasses(render::Frame& frame) {
+    result::Status addPasses(render::Frame& frame, const Air& air) {
         std::vector<mrhiAccess> writes;
         for (const auto& [kSource, kHeld] : held) {
             if (kHeld.writing > kHeld.written) {
@@ -183,6 +187,16 @@ struct Stands::State {
                                             wholeOf(wordsResource, mrhi_accessStorageRead),
                                             wholeOf(instancesResource, mrhi_accessStorageWrite),
                                             wholeOf(argumentsResource, mrhi_accessStorageReadWrite)};
+        for (std::size_t at = 0; at < batches.size(); ++at) {
+            std::memcpy(blocks.data() + (at * kBlockStride) + offsetof(ChoosingBlock, blowing),
+                        &air.blowing,
+                        sizeof(air.blowing));
+        }
+        rowsResource = air.rows != 0 ? resourceOf(air.rows) : wordsResource;
+        rowsBytes = air.rows != 0 ? air.bytes : words.size() * 4;
+        if (air.rows != 0) {
+            accesses.push_back(wholeOf(rowsResource, mrhi_accessStorageRead));
+        }
         std::vector<const stand::Packed*> read;
         for (const StandBatch& kBatch : batches) {
             if (!std::ranges::contains(read, stands[kBatch.stand])) {
@@ -234,12 +248,13 @@ struct Stands::State {
         }
         for (std::size_t at = 0; at < batches.size(); ++at) {
             const Held& kHeld = held.at(stands[batches[at].stand]);
-            const std::array<mrhiBinding, 5> kBindings = {
+            const std::array<mrhiBinding, 6> kBindings = {
                 bufferAt(0, blocksResource, at * kBlockStride, sizeof(ChoosingBlock)),
                 bufferAt(1, wordsResource, 0, words.size() * 4),
                 bufferAt(2, kHeld.resource, 0, kHeld.bytes()),
                 bufferAt(3, instancesResource, 0, instanceBytes),
                 bufferAt(4, argumentsResource, 0, arguments.size() * 4),
+                bufferAt(5, rowsResource, 0, rowsBytes),
             };
             if (mrhiResult outcome = mrhi_success;
                 (outcome = mrhiPass_SetBindings(native, choosePass, 0, kBindings.data(), kBindings.size())) !=
@@ -284,8 +299,8 @@ result::Status Stands::declare(const StandPlan& plan, std::span<const Indices> i
     return state_->declare(plan, indices);
 }
 
-result::Status Stands::addPasses(render::Frame& frame) {
-    return state_->addPasses(frame);
+result::Status Stands::addPasses(render::Frame& frame, const Air& air) {
+    return state_->addPasses(frame, air);
 }
 
 result::Status Stands::record() {

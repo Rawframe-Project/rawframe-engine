@@ -22,9 +22,9 @@
 namespace rawframe::cover_gpu {
 
 /// The bytes of a clump's instance, as the scene's models are placed: the
-/// model's rows relative to the eye, the color, the model's rows the frame before (the same: a clump stands), and its
-/// material's place among the frame's.
-inline constexpr std::uint32_t kInstanceBytes = 116;
+/// model's rows relative to the eye, the color, the model's rows the frame before (the same: a clump stands), its
+/// material's place among the frame's, and the wind at its foot along x and z, now and the frame before.
+inline constexpr std::uint32_t kInstanceBytes = 132;
 
 /// The bytes of a range's arguments: the indices, the instances, the first
 /// index, the base vertex, and the first instance, always nought.
@@ -65,8 +65,8 @@ public:
 
     /// Its passes added, where it joined: an upload, the growing, and the
     /// draws held to their room. `grounds` are the plan's; the pass writing
-    /// their textures was added before.
-    result::Status addPasses(render::Frame& frame, std::span<const GroundTextures> grounds);
+    /// their textures was added before, as was the one writing `air`'s rows.
+    result::Status addPasses(render::Frame& frame, std::span<const GroundTextures> grounds, const Air& air = {});
 
     /// Its passes recorded, in the order they were added.
     result::Status record();
