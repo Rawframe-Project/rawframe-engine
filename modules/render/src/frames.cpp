@@ -761,7 +761,7 @@ private:
         if (restJudged_ == frame.iteration) {
             return rest_;
         }
-        restJudged_ = kFrame.iteration;
+        restJudged_ = frame.iteration;
         rest_ = Rest::None;
         // Not sooner than the frame limit allows: frames are due a period
         // apart, and one is made within a quarter period of its time. A
