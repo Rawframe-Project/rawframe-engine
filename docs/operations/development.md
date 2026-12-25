@@ -50,6 +50,7 @@ cmake --build out/clang-development
 | `clang-thread` | ThreadSanitizer. |
 | `wasm-development`, `wasm-shipping` | The web build (wasm32-wasi without threads): the modules `tools/web_modules.txt` lists and the web client. Tests run under Node. |
 | `windows-development` | `clang-cl` on Windows, drawing through Direct3D 12. |
+| `windows-shipping` | The programs a player on Windows gets: optimised whole, without what serves development alone, each with its symbols in a `.pdb` beside it, which stays with us. |
 | `android-development` | arm64-v8a at API 29, with `RAWFRAME_ANDROID_NDK` naming NDK r29. |
 | `ios-simulator` | The iOS simulator, against LLVM 20's libc++ built by `tools/build_libcxx_ios.sh`. |
 
