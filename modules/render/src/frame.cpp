@@ -1,5 +1,6 @@
 #include "rawframe/render/frame.h"
 
+#include "rawframe/base/mark_measuring.h"
 #include "rawframe/render/display.h"
 #include "rawframe/render/errors.h"
 #include "rawframe/render/timing.h"
@@ -572,7 +573,12 @@ struct Framer::State {
             }
             reading = made;
         }
-        if (const mrhiResult kCompiled = mrhiDevice_CompileFrame(native); kCompiled != mrhi_success) {
+        if (const mrhiResult kCompiled =
+                [&] {
+                    const base::Mark kMark{"    compile frame"};
+                    return mrhiDevice_CompileFrame(native);
+                }();
+            kCompiled != mrhi_success) {
             return drop(recorders, failed("the frame could not be compiled", kCompiled).error());
         }
         if (mrhiResult outcome = mrhi_success;
@@ -592,6 +598,7 @@ struct Framer::State {
             }
         }
         for (FrameRecorder* recorder : recorders) {
+            const base::Mark kMark{"    recorders record"};
             if (auto recorded = recorder->record(open); !recorded.has_value()) {
                 return drop(recorders, std::move(recorded).error());
             }
