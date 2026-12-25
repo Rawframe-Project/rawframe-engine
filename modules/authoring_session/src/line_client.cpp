@@ -2,14 +2,12 @@
 
 #include "rawframe/authoring_session/link.h"
 #include "rawframe/document/json.h"
-#include "rawframe/network/errors.h"
 
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <span>
 #include <system_error>
 #include <utility>
 
@@ -95,10 +93,15 @@ std::string LineClient::renumbered(const document::Value& line, const document::
 }
 
 std::optional<std::string> LineClient::ask(std::string_view record) {
-    return ask(record, std::chrono::duration_cast<std::chrono::milliseconds>(kReplyWithin));
+    return ask(record, std::chrono::duration_cast<std::chrono::milliseconds>(kReplyWithin), true);
 }
 
 std::optional<std::string> LineClient::ask(std::string_view record, std::chrono::milliseconds within) {
+    return ask(record, within, false);
+}
+
+std::optional<std::string>
+LineClient::ask(std::string_view record, std::chrono::milliseconds within, bool whileItMoves) {
     // Each question numbered afresh, and only the reply with its number
     // taken: one that came after its asker stopped waiting is left behind,
     // not read as the next question's answer.
@@ -106,26 +109,23 @@ std::optional<std::string> LineClient::ask(std::string_view record, std::chrono:
     const bool kNumbered = kParsed.has_value() && kParsed->kind() == document::Value::Kind::Object;
     const std::int64_t kId = ++asked_;
     const std::string kLine = kNumbered ? numbered(*kParsed, kId) : std::string{record} + "\n";
-    const std::span<const std::byte> kBytes{reinterpret_cast<const std::byte*>(kLine.data()), kLine.size()};
-    const auto kUntil = std::chrono::steady_clock::now() + within;
-    if (const auto kSent = provider_.send(connection_, stream_, kBytes); !kSent.has_value()) {
-        // A record too large, or past what waits to be sent, never left for
-        // this side's own reason. Any other refusal is the connection going,
-        // and its close, reported once MsQuic is done with the connection,
-        // says how: closed, or silent by the idle timeout. It is waited for
-        // within the reply's own wait, never longer.
-        const bool kOwn = kSent.error().domain() == network::kNetworkDomain &&
-                          (kSent.error().code() == network::code(network::NetworkError::TooLarge) ||
-                           kSent.error().code() == network::code(network::NetworkError::Exhausted));
-        while (!kOwn && !closed_ && std::chrono::steady_clock::now() < kUntil) {
-            pump();
-            sleeper_.sleep(execution::MonotonicDuration::fromMilliseconds(1));
-        }
+    if (kLine.size() > maximumLine_) {
+        // Longer than the endpoint takes: it never leaves.
         silent_ = quiet_;
         return std::nullopt;
     }
-    while (std::chrono::steady_clock::now() < kUntil) {
+    // Where the connection is going, its close, reported once MsQuic is done with
+    // it, says how: closed, or silent by the idle timeout. It is waited for within
+    // the reply's own wait, never longer.
+    auto until = std::chrono::steady_clock::now() + within;
+    outbox_.push(kLine);
+    while (std::chrono::steady_clock::now() < until) {
+        const std::size_t kWaited = outbox_.bytes();
+        const std::size_t kCame = open_;
         pump();
+        if (whileItMoves && (outbox_.bytes() < kWaited || open_ > kCame)) {
+            until = std::chrono::steady_clock::now() + within;
+        }
         if (auto reply = take(kNumbered ? std::optional{kId} : std::nullopt); reply.has_value()) {
             silent_ = false;
             if (!kNumbered) {
@@ -152,17 +152,17 @@ bool LineClient::tell(std::string_view record, std::chrono::milliseconds within)
         return false;
     }
     const std::string kLine = numbered(*kParsed, ++asked_);
-    const std::span<const std::byte> kBytes{reinterpret_cast<const std::byte*>(kLine.data()), kLine.size()};
-    if (!provider_.send(connection_, stream_, kBytes).has_value()) {
+    if (kLine.size() > maximumLine_) {
         return false;
     }
+    outbox_.push(kLine);
     const auto kUntil = std::chrono::steady_clock::now() + within;
     while (std::chrono::steady_clock::now() < kUntil) {
         pump();
         if (closed_) {
             return false;
         }
-        if (provider_.pendingBytes(connection_, stream_) == 0) {
+        if (outbox_.bytes() == 0 && provider_.pendingBytes(connection_, stream_) == 0) {
             silent_ = false;
             return true;
         }
@@ -179,8 +179,11 @@ bool LineClient::send(std::string_view record) {
     }
     const std::int64_t kId = ++asked_;
     const std::string kLine = numbered(*kParsed, kId);
-    const std::span<const std::byte> kBytes{reinterpret_cast<const std::byte*>(kLine.data()), kLine.size()};
-    if (!provider_.send(connection_, stream_, kBytes).has_value()) {
+    if (kLine.size() > maximumLine_) {
+        return false;
+    }
+    outbox_.push(kLine);
+    if (!outbox_.flush(provider_, connection_, stream_)) {
         return false;
     }
     const document::Value* kAsked = kParsed->find("id");
@@ -252,6 +255,10 @@ void LineClient::keep(std::string line) {
 }
 
 void LineClient::pump() {
+    if (outbox_.bytes() > 0) {
+        // One that takes no more has its close among the events.
+        static_cast<void>(outbox_.flush(provider_, connection_, stream_));
+    }
     events_.clear();
     provider_.poll(events_, 64);
     for (const network::Event& event : events_) {

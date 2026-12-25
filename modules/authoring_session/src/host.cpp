@@ -1,5 +1,6 @@
 #include "rawframe/authoring_session/host.h"
 
+#include "outbox.h"
 #include "rawframe/authoring/errors.h"
 #include "rawframe/authoring/session.h"
 #include "rawframe/base/files.h"
@@ -27,10 +28,12 @@ using document::Value;
 /// A tokens file's bytes at most.
 constexpr std::size_t kMostTokensBytes = std::size_t{1} << 20U;
 /// How long a connection may go without a hello that admits it, how long
-/// a closing one waits for its last line to be read, how often presence
+/// a closing one that has its last line may take to read it, how often presence
 /// is said at most, and how often the tokens file is looked at.
 constexpr auto kHelloWithin = execution::MonotonicDuration::fromSeconds(5);
 constexpr auto kLastLineWithin = execution::MonotonicDuration::fromSeconds(1);
+/// How long a closing one may take to get what was said to it before.
+constexpr auto kLastWordsWithin = execution::MonotonicDuration::fromSeconds(10);
 constexpr auto kPresenceEvery = execution::MonotonicDuration::fromMilliseconds(100);
 constexpr auto kTokensEvery = execution::MonotonicDuration::fromMilliseconds(250);
 
@@ -276,14 +279,33 @@ result::Result<std::vector<Collaborator>> readCollaborators(std::string_view tex
     return read;
 }
 
+/// One of the largest records with its newline, which is all that a side holds
+/// of a line still coming.
+constexpr std::size_t kLargestLine = authoring::kMaximumSessionRecordBytes + 1;
+/// The most that waits for one collaborator before an answer is refused, and how
+/// much more, of what is said unasked, before one who takes nothing is let go.
+constexpr std::size_t kMostWaiting = 2 * kLargestLine;
+constexpr std::size_t kMostUnasked = std::size_t{1} << 20U;
+/// The most memory held for all collaborators together, of what waits for them
+/// and of lines still coming from them.
+constexpr std::size_t kMostInAll = std::size_t{256} << 20U;
+/// A hello with the longest token there may be: what one that is not admitted
+/// yet may send.
+constexpr std::size_t kLongestHello = std::size_t{8} << 10U;
+/// How long what waits for a collaborator may stand still.
+constexpr auto kMovesWithin = execution::MonotonicDuration::fromSeconds(30);
+/// What a connection holds of what came and is not read yet; more waits with
+/// whoever sends it (`QuicSettings::receivingWaits`).
+constexpr std::size_t kMostUnread = std::size_t{1} << 20U;
+
 network::ProviderProfile authoringProfile(std::size_t collaborators) noexcept {
     return network::ProviderProfile{.application = network::kAuthoringApplication,
                                     .maximumConnections = collaborators,
                                     .maximumStreamsPerConnection = 1,
-                                    .maximumStreamSend = authoring::kMaximumSessionRecordBytes + 1,
+                                    .maximumStreamSend = kLargestLine,
                                     .maximumDatagram = 1,
                                     .maximumQueuedEvents = 1024,
-                                    .maximumQueuedBytes = authoring::kMaximumSessionRecordBytes + 1};
+                                    .maximumQueuedBytes = kMostUnread};
 }
 
 struct AuthoringHost::State {
@@ -291,10 +313,20 @@ struct AuthoringHost::State {
         execution::MonotonicInstant since;
         std::optional<network::StreamId> stream;
         std::string pending;
+        /// How much of it holds no end of a line.
+        std::size_t looked = 0;
+        Outbox outbox;
+        /// Who is present, where that is still to be said: only the last of it,
+        /// once nothing else waits.
+        std::shared_ptr<const std::string> presence;
+        /// Since when what waits for it stands still.
+        std::optional<execution::MonotonicInstant> stillSince;
         /// The collaborator its hello named, once admitted.
         std::optional<Collaborator> admitted;
         bool closing = false;
+        /// Since when it closes, and since when it has all that was said to it.
         std::optional<execution::MonotonicInstant> closingSince;
+        std::optional<execution::MonotonicInstant> saidSince;
     };
 
     network::Provider* provider = nullptr;
@@ -313,22 +345,52 @@ struct AuthoringHost::State {
     std::optional<std::uint64_t> cooking;
     Statistics statistics;
 
-    void send(std::uint64_t connection, Connected& client, std::string_view text) {
+    /// Says `text`, lines of its own, to `client`, which gets it as its
+    /// connection takes it. One that takes nothing is let go.
+    static void send(Connected& client, std::string_view text) {
         if (!client.stream.has_value()) {
             return;
         }
-        const std::span<const std::byte> kBytes{reinterpret_cast<const std::byte*>(text.data()), text.size()};
-        if (!provider->send(network::ConnectionId{connection}, *client.stream, kBytes).has_value()) {
+        client.outbox.push(text);
+        if (client.outbox.bytes() > kMostWaiting + kMostUnasked) {
             client.closing = true;
         }
     }
 
-    void refuse(std::uint64_t connection,
-                Connected& client,
-                const Value& id,
-                authoring::AuthoringError error,
-                std::string_view why) {
-        send(connection, client, refusalLine(id, error, why));
+    /// What is held for every collaborator together.
+    [[nodiscard]] std::size_t held() const noexcept {
+        std::size_t bytes = 0;
+        for (const auto& [kConnection, kEach] : connected) {
+            bytes += kEach.outbox.held() + kEach.pending.capacity();
+        }
+        return bytes;
+    }
+
+    /// Hands every connection what it takes now of what was said, and lets go
+    /// of one that has taken no byte for long: a slow line goes on.
+    void flush(execution::MonotonicInstant now) {
+        for (auto& [kConnection, client] : connected) {
+            if (!client.stream.has_value()) {
+                continue;
+            }
+            if (client.outbox.bytes() == 0 && client.presence != nullptr && !client.closing) {
+                client.outbox.push(*std::exchange(client.presence, nullptr));
+            }
+            const std::size_t kWaited = client.outbox.bytes();
+            if (!client.outbox.flush(*provider, network::ConnectionId{kConnection}, *client.stream)) {
+                client.closing = true;
+            }
+            if (client.outbox.bytes() == 0 || client.outbox.bytes() != kWaited) {
+                client.stillSince.reset();
+                continue;
+            }
+            client.stillSince = client.stillSince.value_or(now);
+            client.closing = client.closing || now - *client.stillSince > kMovesWithin;
+        }
+    }
+
+    void refuse(Connected& client, const Value& id, authoring::AuthoringError error, std::string_view why) {
+        send(client, refusalLine(id, error, why));
         client.closing = true;
         ++statistics.refused;
     }
@@ -338,7 +400,7 @@ struct AuthoringHost::State {
     void tellOthers(std::optional<std::uint64_t> from, std::string_view said) {
         for (auto& [kConnection, other] : connected) {
             if (kConnection != from && other.admitted.has_value() && other.admitted->grants.read && !other.closing) {
-                send(kConnection, other, said);
+                send(other, said);
             }
         }
     }
@@ -354,15 +416,14 @@ struct AuthoringHost::State {
         presenceChanged = true;
     }
 
-    void hello(std::uint64_t connection, Connected& client, const Value& record, const Value& id) {
+    void hello(Connected& client, const Value& record, const Value& id) {
         const Value* kKind = record.find("kind");
         const Value* kToken = record.find("token");
         const Value* kGeneration = record.find("surfaceGeneration");
         if (kKind == nullptr || kKind->kind() != Value::Kind::String || *kKind->text() != "authoring.hello" ||
             kToken == nullptr || kToken->kind() != Value::Kind::String || kGeneration == nullptr ||
             kGeneration->integer() != authoring::kSurfaceGeneration) {
-            refuse(connection,
-                   client,
+            refuse(client,
                    id,
                    authoring::AuthoringError::ValidationFailed,
                    "a collaborator's first record is a hello in the host's surface generation with a token");
@@ -372,8 +433,7 @@ struct AuthoringHost::State {
             return base::sameSecret(*kToken->text(), kEach.token);
         });
         if (kFound == collaborators.end()) {
-            refuse(connection,
-                   client,
+            refuse(client,
                    id,
                    authoring::AuthoringError::CapabilityDenied,
                    "the token is not one the host's owner issued");
@@ -386,7 +446,7 @@ struct AuthoringHost::State {
         welcome.add("surfaceGeneration", Value::integer(authoring::kSurfaceGeneration));
         welcome.add("author", Value::string(kFound->name));
         welcome.add("grants", grantNames(kFound->grants));
-        send(connection, client, replyLine(id, "answer", std::move(welcome)));
+        send(client, replyLine(id, "answer", std::move(welcome)));
         presenceChanged = true;
     }
 
@@ -400,8 +460,7 @@ struct AuthoringHost::State {
         // the session, so a verb added later is refused until it is given
         // one here.
         if (!parsed.has_value() || parsed->kind() != Value::Kind::Object) {
-            send(connection,
-                 client,
+            send(client,
                  refusalLine(
                      Value{}, authoring::AuthoringError::ValidationFailed, "a record is one JSON object a line"));
             return;
@@ -413,7 +472,6 @@ struct AuthoringHost::State {
         const auto kNeeds = std::ranges::find(kKinds, kNamed, &KindNeeds::kind);
         if (kNeeds == kKinds.end()) {
             send(
-                connection,
                 client,
                 refusalLine(kAnswerId, authoring::AuthoringError::UnsupportedOperation, "the host has no such record"));
             return;
@@ -421,13 +479,12 @@ struct AuthoringHost::State {
         if (kNamed == "authoring.end") {
             Value ended = Value::object();
             ended.add("kind", Value::string("authoring.ended"));
-            send(connection, client, replyLine(kAnswerId, "answer", std::move(ended)));
+            send(client, replyLine(kAnswerId, "answer", std::move(ended)));
             client.closing = true;
             return;
         }
         if (!granted(kWho.grants, kNeeds->needs)) {
-            send(connection,
-                 client,
+            send(client,
                  refusalLine(kAnswerId,
                              authoring::AuthoringError::CapabilityDenied,
                              kNeeds->needs == Needs::Host ? "a collaborator's record never names the host's files"
@@ -438,9 +495,17 @@ struct AuthoringHost::State {
         // other.
         const Value* kAuthor = parsed->find("author");
         if (kAuthor != nullptr && (kAuthor->kind() != Value::Kind::String || *kAuthor->text() != kWho.name)) {
-            send(connection,
-                 client,
+            send(client,
                  refusalLine(kAnswerId, authoring::AuthoringError::CapabilityDenied, "a record is its sender's own"));
+            return;
+        }
+        // Room for the largest answer is asked for before anything is done, so
+        // that a record refused for want of it may be sent again as it is.
+        if (client.outbox.bytes() > kMostWaiting - kLargestLine || held() > kMostInAll - kLargestLine) {
+            send(client,
+                 refusalLine(kAnswerId,
+                             authoring::AuthoringError::LimitExceeded,
+                             "nothing was done: too many answers wait to be taken, ask again once they are"));
             return;
         }
         std::string asked{text};
@@ -451,8 +516,7 @@ struct AuthoringHost::State {
             // machine; and reads it back by the same name.
             const std::optional<std::string> kCook = cookedUnder(*parsed, kWho.name);
             if (!kCook.has_value()) {
-                send(connection,
-                     client,
+                send(client,
                      refusalLine(kAnswerId,
                                  authoring::AuthoringError::CapabilityDenied,
                                  cooks.has_value() ? "a collaborator's cook names its output and cache by plain names"
@@ -474,7 +538,16 @@ struct AuthoringHost::State {
         if (kNamed == "authoring.cook" && kReply.empty()) {
             cooking = connection;
         }
-        send(connection, client, kReply);
+        // The other side holds no line longer than a record: an answer past that
+        // is refused by itself, and the collaborator goes on.
+        send(client,
+             kReply.size() <= kLargestLine
+                 ? kReply
+                 : refusalLine(kAnswerId,
+                               authoring::AuthoringError::LimitExceeded,
+                               "the answer is " + std::to_string(kReply.size()) +
+                                   " bytes, and a session record is at most 16 MiB: " +
+                                   (kNeeds->changes ? "what was asked for is done" : "ask for less at a time")));
         if (kNeeds->presence) {
             presenceChanged = true;
         }
@@ -514,7 +587,7 @@ struct AuthoringHost::State {
     /// The others told of each document a record changed, by the digest it
     /// now has.
     void told(std::uint64_t from, const std::string& author, const Value& record, std::string_view reply) {
-        const auto kParsed = document::parse(reply);
+        const auto kParsed = document::parse(reply, document::ReadLimits{.maximumBytes = reply.size()});
         const Value* kAnswer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
         if (kAnswer == nullptr) {
             return;
@@ -565,13 +638,12 @@ struct AuthoringHost::State {
             }
             client.stream = event.stream;
         } else if (!(*client.stream == event.stream)) {
-            refuse(
-                connection, client, Value{}, authoring::AuthoringError::ValidationFailed, "one stream a collaborator");
+            refuse(client, Value{}, authoring::AuthoringError::ValidationFailed, "one stream a collaborator");
             return;
         }
         client.pending.append(reinterpret_cast<const char*>(event.bytes.data()), event.bytes.size());
         std::size_t start = 0;
-        for (std::size_t end = client.pending.find('\n'); end != std::string::npos && !client.closing;
+        for (std::size_t end = client.pending.find('\n', client.looked); end != std::string::npos && !client.closing;
              end = client.pending.find('\n', start)) {
             const std::string_view kLine = std::string_view{client.pending}.substr(start, end - start);
             start = end + 1;
@@ -582,18 +654,26 @@ struct AuthoringHost::State {
             const auto kParsed =
                 document::parse(kLine, document::ReadLimits{.maximumBytes = authoring::kMaximumSessionRecordBytes});
             const Value* kId = kParsed.has_value() ? kParsed->find("id") : nullptr;
-            hello(connection,
-                  client,
+            hello(client,
                   kParsed.has_value() && kParsed->kind() == Value::Kind::Object ? *kParsed : Value::object(),
                   kId != nullptr ? *kId : Value{});
         }
         client.pending.erase(0, start);
-        if (!client.closing && client.pending.size() > authoring::kMaximumSessionRecordBytes) {
-            refuse(connection,
-                   client,
+        client.looked = client.pending.size();
+        if (client.pending.empty()) {
+            std::string{}.swap(client.pending);
+        }
+        if (!client.closing && !client.admitted.has_value() && client.pending.size() > kLongestHello) {
+            refuse(client, Value{}, authoring::AuthoringError::LimitExceeded, "a hello is at most 8 KiB");
+        }
+        if (!client.closing && held() > kMostInAll) {
+            refuse(client,
                    Value{},
                    authoring::AuthoringError::LimitExceeded,
-                   "a session record is at most 16 MiB");
+                   "the host holds too much for its collaborators: join again and send it later");
+        }
+        if (!client.closing && client.pending.size() > authoring::kMaximumSessionRecordBytes) {
+            refuse(client, Value{}, authoring::AuthoringError::LimitExceeded, "a session record is at most 16 MiB");
         }
     }
 
@@ -623,7 +703,7 @@ struct AuthoringHost::State {
                 Value revoked = Value::object();
                 revoked.add("kind", Value::string("authoring.revoked"));
                 revoked.add("author", Value::string(client.admitted->name));
-                send(kConnection, client, line(revoked));
+                send(client, line(revoked));
                 client.closing = true;
                 ++statistics.refused;
             } else {
@@ -640,10 +720,15 @@ struct AuthoringHost::State {
         presenceSaid = now;
         bool ended = false;
         const std::string kReply = session->answer(R"({"kind":"authoring.presence","id":null})", ended);
-        const auto kParsed = document::parse(kReply);
+        const auto kParsed = document::parse(kReply, document::ReadLimits{.maximumBytes = kReply.size()});
         const Value* kAnswer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
         if (kAnswer != nullptr) {
-            tellOthers(std::nullopt, line(*kAnswer));
+            const auto kSaid = std::make_shared<const std::string>(line(*kAnswer));
+            for (auto& [kConnection, client] : connected) {
+                if (client.admitted.has_value() && client.admitted->grants.read && !client.closing) {
+                    client.presence = kSaid;
+                }
+            }
         }
     }
 };
@@ -714,19 +799,23 @@ void AuthoringHost::serve(execution::MonotonicInstant now) {
     for (const std::string& kSaid : state.session->poll()) {
         const auto kAsker = state.cooking.has_value() ? state.connected.find(*state.cooking) : state.connected.end();
         if (kAsker != state.connected.end()) {
-            state.send(kAsker->first, kAsker->second, kSaid);
+            state.send(kAsker->second, kSaid);
         }
     }
     for (auto at = state.connected.begin(); at != state.connected.end();) {
         State::Connected& client = at->second;
         if (!client.admitted.has_value() && !client.closing && now - client.since > kHelloWithin) {
-            state.refuse(
-                at->first, client, Value{}, authoring::AuthoringError::ValidationFailed, "no hello came in time");
+            state.refuse(client, Value{}, authoring::AuthoringError::ValidationFailed, "no hello came in time");
         }
-        if (client.closing && !client.closingSince.has_value()) {
-            client.closingSince = now;
+        if (client.closing) {
+            client.closingSince = client.closingSince.value_or(now);
+            if (client.stream.has_value() && client.outbox.bytes() == 0 &&
+                state.provider->pendingBytes(network::ConnectionId{at->first}, *client.stream) == 0) {
+                client.saidSince = client.saidSince.value_or(now);
+            }
         }
-        if (client.closing && (!client.stream.has_value() || now - *client.closingSince > kLastLineWithin)) {
+        if (client.closing && (!client.stream.has_value() || now - client.saidSince.value_or(now) > kLastLineWithin ||
+                               now - *client.closingSince > kLastWordsWithin)) {
             if (client.admitted.has_value()) {
                 state.letGo(*client.admitted);
             }
@@ -737,10 +826,13 @@ void AuthoringHost::serve(execution::MonotonicInstant now) {
         }
     }
     state.sayPresence(now);
+    state.flush(now);
 }
 
 AuthoringHost::Statistics AuthoringHost::statistics() const noexcept {
-    return state_->statistics;
+    Statistics statistics = state_->statistics;
+    statistics.held = state_->held();
+    return statistics;
 }
 
 result::Status hostSession(Session& session, const HostSettings& settings, const std::function<bool()>& stopping) {
@@ -750,11 +842,13 @@ result::Status hostSession(Session& session, const HostSettings& settings, const
     RAWFRAME_TRY_ASSIGN(network_quic::Certificate certificate,
                         network_quic::makeSelfSignedCertificate("rawframe-authoring", 30));
     RAWFRAME_TRY_ASSIGN(const network_quic::Fingerprint kFingerprint, network_quic::fingerprintOf(certificate));
-    // Buffered: its records to collaborators run to megabytes, and it
-    // reads no pending bytes.
+    // Unbuffered, so that what is pending is what the other side does not have
+    // yet: `Outbox` hands over the next piece by it, and a closing connection
+    // waits for its last line. And what comes faster than it is read waits with
+    // who sends it.
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<network_quic::QuicNetwork> network,
                         network_quic::QuicNetwork::create(
-                            network_quic::QuicSettings{.certificate = std::move(certificate), .sendBuffering = true}));
+                            network_quic::QuicSettings{.certificate = std::move(certificate), .receivingWaits = true}));
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<network::Provider> provider,
                         network->provider(authoringProfile(settings.collaborators)));
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<AuthoringHost> host,

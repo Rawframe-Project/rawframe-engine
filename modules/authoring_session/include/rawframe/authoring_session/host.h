@@ -11,6 +11,14 @@
 //   {"kind":"authoring.reply","id":1,"answer":{"kind":"authoring.welcome",
 //    "surfaceGeneration":1,"author":"ada","grants":["read","edit"]}}
 //
+// A record is at most 16 MiB in either direction, and a hello 8 KiB. An answer
+// past that is refused with `limit_exceeded`, and the change it answers, where it
+// is one, is done all the same. A record that comes while more than 16 MiB of
+// answers wait for its sender, or some 240 MiB for all collaborators, is refused
+// the same way before anything is done: it may be sent again. A collaborator
+// for whom something waits is disconnected once half a minute goes by without
+// room for another 64 KiB of it: a slow line stays.
+//
 // A token holds a name and grants, each of a kind of record: `read` (what
 // reads: describe, read, history, assets, presence, and the like, and
 // saying one's own presence), `edit` (what changes the documents or their
@@ -115,6 +123,9 @@ public:
         /// silence past the deadline, or a revoked token.
         std::uint64_t refused = 0;
         std::uint64_t records = 0;
+        /// The memory taken now by what waits for collaborators and by lines
+        /// still coming from them.
+        std::size_t held = 0;
     };
     [[nodiscard]] Statistics statistics() const noexcept;
 

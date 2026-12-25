@@ -417,6 +417,9 @@ public:
             into.push_back(std::move(event));
             ++moved;
         }
+        if (core_->settings->receivingWaits && moved > 0) {
+            receiveOn();
+        }
         return moved;
     }
 
@@ -436,6 +439,23 @@ public:
     }
 
 private:
+    /// Has MsQuic go on with the streams that waited for room, once half the
+    /// queue is free, so that it is not asked for each byte read.
+    void receiveOn() noexcept {
+        for (const auto& [kId, link] : core_->connections) {
+            if (!link->open || link->queuedEvents > core_->profile.maximumQueuedEvents / 2 ||
+                link->queuedBytes > core_->profile.maximumQueuedBytes / 2 || core_->roomToReceive(*link) == 0) {
+                continue;
+            }
+            for (const auto& [kStream, stream] : link->streams) {
+                if (stream->waits) {
+                    stream->waits = false;
+                    static_cast<void>(core_->api->StreamReceiveSetEnabled(stream->handle, TRUE));
+                }
+            }
+        }
+    }
+
     result::Result<Connection*> openConnection(ConnectionId connection) {
         Connection* link = core_->find(connection.value);
         if (link == nullptr || !link->open || link->handle == nullptr) {

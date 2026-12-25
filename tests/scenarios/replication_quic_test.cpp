@@ -1,11 +1,9 @@
 // A join over QUIC in view of the most entities a connection may hold, and
 // the removal of all of them at once after: the server declares them
 // within the count a publish declares and retires them as one run, so
-// neither its
-// transport's sending bound nor the client's 256 KiB unread ever fills,
-// whether MsQuic buffers sends or not, and the client mirrors every one,
-// then none. The transport and session bounds are replication's own
-// (profiles.h).
+// neither its transport's sending bound nor the client's 256 KiB unread ever
+// fills, and the client mirrors every one, then none. The transport and
+// session bounds are replication's own (profiles.h).
 
 #include "rawframe/network_quic/certificate.h"
 #include "rawframe/network_quic/quic.h"
@@ -38,12 +36,11 @@ std::uint16_t listenOnAnyPort(network::Sessions& sessions) {
 /// The time from admission until the client has taken every mapping, or,
 /// with `remove`, from destroying every entity but its player after until
 /// the client has let all of them go; none when that did not complete.
-std::optional<std::chrono::milliseconds> joinInViewOfTheMost(bool buffered, bool remove) {
+std::optional<std::chrono::milliseconds> joinInViewOfTheMost(bool remove) {
     const auto kIdentity = *network_quic::makeSelfSignedCertificate("rawframe-test", 1);
-    auto serverNetwork = network_quic::QuicNetwork::create(
-        network_quic::QuicSettings{.certificate = kIdentity, .sendBuffering = buffered});
-    auto clientNetwork = network_quic::QuicNetwork::create(
-        network_quic::QuicSettings{.pin = *network_quic::fingerprintOf(kIdentity), .sendBuffering = buffered});
+    auto serverNetwork = network_quic::QuicNetwork::create(network_quic::QuicSettings{.certificate = kIdentity});
+    auto clientNetwork =
+        network_quic::QuicNetwork::create(network_quic::QuicSettings{.pin = *network_quic::fingerprintOf(kIdentity)});
     RAWFRAME_EXPECT(serverNetwork.has_value() && clientNetwork.has_value());
     if (!serverNetwork.has_value() || !clientNetwork.has_value()) {
         return std::nullopt;
@@ -132,9 +129,8 @@ std::optional<std::chrono::milliseconds> joinInViewOfTheMost(bool buffered, bool
         std::this_thread::sleep_until(kTickStart + std::chrono::microseconds{16'667});
     }
     std::fprintf(stderr,
-                 "%s %s: ended %d, mirrored %zu of %zu\n",
+                 "%s: ended %d, mirrored %zu of %zu\n",
                  removed.has_value() ? "removal" : "join",
-                 buffered ? "buffered" : "unbuffered",
                  client->ended() ? 1 : 0,
                  kMirrored(),
                  world_replication::kMostMapped);
@@ -143,42 +139,21 @@ std::optional<std::chrono::milliseconds> joinInViewOfTheMost(bool buffered, bool
 
 } // namespace
 
-RAWFRAME_TEST(AJoinInViewOfTheMostEntitiesKeepsItsConnectionUnbuffered) {
-    const auto kTook = joinInViewOfTheMost(false, false);
+RAWFRAME_TEST(AJoinInViewOfTheMostEntitiesKeepsItsConnection) {
+    const auto kTook = joinInViewOfTheMost(false);
     RAWFRAME_EXPECT(kTook.has_value());
     if (kTook.has_value()) {
-        std::fprintf(stderr,
-                     "join unbuffered: every mapping taken %lld ms after admission\n",
-                     static_cast<long long>(kTook->count()));
+        std::fprintf(
+            stderr, "join: every mapping taken %lld ms after admission\n", static_cast<long long>(kTook->count()));
     }
 }
 
-RAWFRAME_TEST(AJoinInViewOfTheMostEntitiesKeepsItsConnectionBuffered) {
-    const auto kTook = joinInViewOfTheMost(true, false);
+RAWFRAME_TEST(AMassRemovalAfterTheFullestJoinKeepsItsConnection) {
+    const auto kTook = joinInViewOfTheMost(true);
     RAWFRAME_EXPECT(kTook.has_value());
     if (kTook.has_value()) {
         std::fprintf(stderr,
-                     "join buffered: every mapping taken %lld ms after admission\n",
-                     static_cast<long long>(kTook->count()));
-    }
-}
-
-RAWFRAME_TEST(AMassRemovalAfterTheFullestJoinKeepsItsConnectionUnbuffered) {
-    const auto kTook = joinInViewOfTheMost(false, true);
-    RAWFRAME_EXPECT(kTook.has_value());
-    if (kTook.has_value()) {
-        std::fprintf(stderr,
-                     "removal unbuffered: every mapping let go %lld ms after the removal\n",
-                     static_cast<long long>(kTook->count()));
-    }
-}
-
-RAWFRAME_TEST(AMassRemovalAfterTheFullestJoinKeepsItsConnectionBuffered) {
-    const auto kTook = joinInViewOfTheMost(true, true);
-    RAWFRAME_EXPECT(kTook.has_value());
-    if (kTook.has_value()) {
-        std::fprintf(stderr,
-                     "removal buffered: every mapping let go %lld ms after the removal\n",
+                     "removal: every mapping let go %lld ms after the removal\n",
                      static_cast<long long>(kTook->count()));
     }
 }

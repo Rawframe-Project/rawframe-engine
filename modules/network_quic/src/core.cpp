@@ -172,12 +172,24 @@ QUIC_STATUS streamCallback(HQUIC, void* context, QUIC_STREAM_EVENT* event) noexc
         if (connection == nullptr || !connection->open) {
             break;
         }
+        auto taken = static_cast<std::size_t>(event->RECEIVE.TotalBufferLength);
+        if (core.settings->receivingWaits && connection->web == nullptr && core.roomToReceive(*connection) < taken) {
+            // Taking less has MsQuic keep the rest, and say nothing more of the
+            // stream until it is asked to.
+            taken = core.roomToReceive(*connection);
+            event->RECEIVE.TotalBufferLength = taken;
+            stream->waits = true;
+            if (taken == 0) {
+                break;
+            }
+        }
         std::vector<std::byte> bytes;
-        bytes.reserve(static_cast<std::size_t>(event->RECEIVE.TotalBufferLength));
-        for (std::uint32_t index = 0; index < event->RECEIVE.BufferCount; ++index) {
+        bytes.reserve(taken);
+        for (std::uint32_t index = 0; index < event->RECEIVE.BufferCount && bytes.size() < taken; ++index) {
             const QUIC_BUFFER& kBuffer = event->RECEIVE.Buffers[index];
             const auto kBytes = std::as_bytes(std::span{kBuffer.Buffer, kBuffer.Length});
-            bytes.insert(bytes.end(), kBytes.begin(), kBytes.end());
+            const auto kWanted = kBytes.first(std::min(kBytes.size(), taken - bytes.size()));
+            bytes.insert(bytes.end(), kWanted.begin(), kWanted.end());
         }
         if (connection->web != nullptr) {
             arrivedOnWeb(core, *connection, *stream, bytes, false);
@@ -368,7 +380,16 @@ HQUIC openConfiguration(const QUIC_API_TABLE& api,
     quic.IsSet.PeerUnidiStreamCount = 1;
     quic.DatagramReceiveEnabled = 1;
     quic.IsSet.DatagramReceiveEnabled = 1;
-    quic.SendBufferingEnabled = settings.sendBuffering ? 1 : 0;
+    if (settings.receivingWaits) {
+        // What MsQuic holds of a connection meanwhile, as much as the queue does.
+        quic.ConnFlowControlWindow = static_cast<std::uint32_t>(
+            std::clamp<std::size_t>(profile.maximumQueuedBytes, std::size_t{64} << 10U, std::size_t{16} << 20U));
+        quic.IsSet.ConnFlowControlWindow = 1;
+    }
+    // A send is released once the peer has acknowledged it, not once MsQuic has
+    // copied it: `pendingBytes` says what the peer has not received, which a
+    // session's event bounds and a link's last records rely on.
+    quic.SendBufferingEnabled = 0;
     quic.IsSet.SendBufferingEnabled = 1;
     // No resumption means no 0-RTT: nothing is accepted before a handshake.
     quic.ServerResumptionLevel = QUIC_SERVER_NO_RESUME;

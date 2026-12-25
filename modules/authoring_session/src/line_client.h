@@ -4,6 +4,7 @@
 // client opens: the client side shared by a link to a
 // running Runtime's tooling endpoint and one to a shared session's host.
 
+#include "outbox.h"
 #include "rawframe/document/json.h"
 #include "rawframe/execution/time.h"
 #include "rawframe/network/provider.h"
@@ -26,8 +27,8 @@ namespace rawframe::authoring_session {
 
 class LineClient {
 public:
-    /// Over `provider`, taking lines of at most `maximumLine` bytes before
-    /// their newline: the most the endpoint sends at once.
+    /// Over `provider`, taking and sending lines of at most `maximumLine` bytes
+    /// before their newline: the longest record of the endpoint's protocol.
     LineClient(network::Provider& provider, std::size_t maximumLine) : provider_(provider), maximumLine_(maximumLine) {
     }
 
@@ -35,7 +36,8 @@ public:
     [[nodiscard]] bool connected(std::string_view endpoint);
 
     /// Sends one record and waits for its reply line; none when the
-    /// endpoint closed or kept silent. A line that is no reply, which the
+    /// endpoint closed or kept silent, which it does not while a long line is on
+    /// its way either way. A line that is no reply, which the
     /// endpoint said unasked meanwhile, is kept for `heard`.
     [[nodiscard]] std::optional<std::string> ask(std::string_view record);
     /// The same, waiting at most `within` for the reply: a last record to an
@@ -50,7 +52,7 @@ public:
 
     /// Sends one record answered later, its reply and what is said of it
     /// meanwhile (a cook's progress) kept for `heard` under the record's own
-    /// id. Whether it was sent.
+    /// id. Whether it is on its way.
     [[nodiscard]] bool send(std::string_view record);
     /// The number a record sent with `send` went out under, by the id it
     /// was given; none for one not waiting for its reply.
@@ -82,6 +84,8 @@ public:
 
 private:
     void pump();
+    [[nodiscard]] std::optional<std::string>
+    ask(std::string_view record, std::chrono::milliseconds within, bool whileItMoves);
     /// `record` numbered `id` in place of its own, as a line.
     static std::string numbered(const document::Value& record, std::int64_t id);
     /// `line` with `id` its id in place of the number it came under.
@@ -101,6 +105,7 @@ private:
     network::StreamId stream_;
     std::vector<network::Event> events_;
     std::string received_;
+    Outbox outbox_;
     /// The bytes of `received_` after its last newline: the line still
     /// coming.
     std::size_t open_ = 0;

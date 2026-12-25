@@ -326,8 +326,7 @@ RAWFRAME_TEST(AnUnbufferedSendIsPendingUntilItsPeerHasIt) {
     // pending means the peer's side holds the bytes, read or not.
     const auto kIdentity = *network_quic::makeSelfSignedCertificate("rawframe-test", 1);
     auto network = QuicNetwork::create(QuicSettings{.certificate = kIdentity});
-    auto clients =
-        QuicNetwork::create(QuicSettings{.pin = *network_quic::fingerprintOf(kIdentity), .sendBuffering = false});
+    auto clients = QuicNetwork::create(QuicSettings{.pin = *network_quic::fingerprintOf(kIdentity)});
     RAWFRAME_EXPECT(network.has_value() && clients.has_value());
     if (!network.has_value() || !clients.has_value()) {
         return;
@@ -555,6 +554,65 @@ RAWFRAME_TEST(WhatWaitsToBeSentIsHeldAcrossConnections) {
         const Event* closed = find(serverEvents, EventKind::Closed);
         return closed != nullptr && closed->reason == CloseReason::QueueExhausted;
     }));
+}
+
+RAWFRAME_TEST(WhatIsNotReadWaitsWithItsSender) {
+    // Sixteen times what the server's queue holds, sent while it reads nothing:
+    // all of it comes, in order, once it does.
+    constexpr std::size_t kSent = std::size_t{1} << 20U;
+    const auto kIdentity = *network_quic::makeSelfSignedCertificate("rawframe-test", 1);
+    auto network = QuicNetwork::create(QuicSettings{.certificate = kIdentity, .receivingWaits = true});
+    auto clients = QuicNetwork::create(
+        QuicSettings{.pin = *network_quic::fingerprintOf(kIdentity), .maximumSendingBytes = 2 * kSent});
+    RAWFRAME_EXPECT(network.has_value() && clients.has_value());
+    if (!network.has_value() || !clients.has_value()) {
+        return;
+    }
+    auto server = *(*network)->provider(kProfile);
+    auto client = *(*clients)->provider(kProfile);
+    const auto kConnection = client->connect({endpointAt(listening(*server))});
+    std::vector<Event> serverEvents;
+    std::vector<Event> clientEvents;
+    RAWFRAME_EXPECT(pumpUntil({{server.get(), &serverEvents}, {client.get(), &clientEvents}}, [&] {
+        return find(serverEvents, EventKind::Accepted) != nullptr &&
+               find(clientEvents, EventKind::Connected) != nullptr;
+    }));
+    const auto kStream = kConnection.has_value() ? client->openStream(*kConnection, false)
+                                                 : result::Result<network::StreamId>{network::StreamId{}};
+    RAWFRAME_EXPECT(kConnection.has_value() && kStream.has_value());
+    if (!kConnection.has_value() || !kStream.has_value()) {
+        return;
+    }
+    const auto kByte = [](std::size_t at) {
+        return static_cast<std::byte>(at % 251);
+    };
+    std::vector<std::byte> piece(4096);
+    for (std::size_t at = 0; at < kSent; at += piece.size()) {
+        for (std::size_t each = 0; each < piece.size(); ++each) {
+            piece[each] = kByte(at + each);
+        }
+        RAWFRAME_EXPECT(client->send(*kConnection, *kStream, piece).has_value());
+    }
+    // Neither side is done meanwhile, and the server's queue is long full.
+    RAWFRAME_EXPECT(!pumpUntil(
+        {{client.get(), &clientEvents}},
+        [&] {
+            return client->pendingBytes(*kConnection, *kStream) == 0;
+        },
+        std::chrono::milliseconds{300}));
+    std::size_t came = 0;
+    bool inOrder = true;
+    serverEvents.clear();
+    RAWFRAME_EXPECT(pumpUntil({{server.get(), &serverEvents}, {client.get(), &clientEvents}}, [&] {
+        for (const Event& kEvent : serverEvents) {
+            for (const std::byte kEach : kEvent.bytes) {
+                inOrder = inOrder && kEach == kByte(came++);
+            }
+        }
+        serverEvents.clear();
+        return came >= kSent;
+    }));
+    RAWFRAME_EXPECT(came == kSent && inOrder && find(clientEvents, EventKind::Closed) == nullptr);
 }
 
 RAWFRAME_TEST(SessionsAdmitOverQuic) {

@@ -4,7 +4,9 @@
 # and stays; Ada renames the ground and claims it; Ben hears that Ada
 # changed the level and who is present, and his rename of the ground is
 # refused naming her; a record of his naming Ada as its author is refused;
-# Cara, who may only read, reads the level and is refused a change; a
+# Cara, who may only read, is refused a file past what one answer holds, gets
+# one of 3 MB whole and has a record of 1 MB read, both past what a connection
+# takes at once, reads the level and is refused a change; a
 # token the host never issued is refused; Ben's token taken out of the
 # tokens file disconnects him at once; and the level holds Ada's change.
 #
@@ -27,6 +29,10 @@ rm -rf "$work"
 mkdir -p "$work/root" "$work/cooks"
 trap 'echo "failed at line $LINENO"; for each in "$work"/*.out "$work"/host.log; do [ -f "$each" ] && { echo "== $each"; tail -20 "$each"; }; done' ERR
 cp "$repository/games/runners/level.scene" "$work/root/level.scene"
+# A document whose answer is past what one record of a host's may be.
+python3 -c 'print("scatter 1\nprefab crate.scene\nseed 11\narea -27 6.5 54 3\nspacing 2\ncount 12\n" + ("#" * 99 + "\n") * 180000, end="")' \
+    >"$work/root/large.scatter"
+head -c 3000000 "$work/root/large.scatter" >"$work/root/longer.scatter"
 game="$(native "$repository")/games/runners/runners.game"
 port=$(python3 "$(dirname "$0")/../../../tools/free_port.py")
 for each in ada ben cara stranger; do
@@ -99,6 +105,9 @@ grep -q '"id":2,.*"code":"conflict",.*"author":"ada"' "$work/ben.out"
 grep -q '"id":3,"error":{"code":"capability_denied",.*"message":"a record is its sender'"'"'s own"' "$work/ben.out"
 
 {
+    echo '{"kind":"authoring.read","id":5,"scene":"large.scatter","queries":{"formatVersion":1,"kind":"authoring.query","queries":[{"operation":"lines.read"}]}}'
+    echo '{"kind":"authoring.read","id":6,"scene":"longer.scatter","queries":{"formatVersion":1,"kind":"authoring.query","queries":[{"operation":"lines.read"}]}}'
+    python3 -c 'print("{\"kind\":\"authoring.unheard_of\",\"id\":7,\"of\":\"" + "x" * 1000000 + "\"}")'
     echo '{"kind":"authoring.read","id":1,"scene":"level.scene","queries":{"formatVersion":1,"kind":"authoring.query","queries":[{"operation":"scene.list_entities"}]}}'
     rename 2 "caras ground" ""
     echo '{"kind":"authoring.cook","id":3,"output":"/tmp/elsewhere","cache":null}'
@@ -107,6 +116,10 @@ grep -q '"id":3,"error":{"code":"capability_denied",.*"message":"a record is its
     echo '{"kind":"authoring.unheard_of","id":4}'
     echo 'not a record'
 } | join cara >"$work/cara.out" 2>&1 || true
+# Too much for one answer is refused, and she goes on.
+grep -q '"id":5,"error":{"code":"limit_exceeded"' "$work/cara.out"
+grep -q '"id":6,"answer":.*seed 11' "$work/cara.out"
+grep -q '"id":7,"error":{"code":"unsupported_operation"' "$work/cara.out"
 grep -q '"id":1,"answer":' "$work/cara.out"
 grep -q '"id":2,"error":{"code":"capability_denied",.*does not grant it' "$work/cara.out"
 grep -q '"id":3,"error":{"code":"capability_denied"' "$work/cara.out"

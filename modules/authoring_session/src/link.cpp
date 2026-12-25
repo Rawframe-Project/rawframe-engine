@@ -244,7 +244,8 @@ HostLink::open(std::string_view endpoint, const char* pinFile, const char* token
         said = "the pin file holds no certificate fingerprint";
         return nullptr;
     }
-    auto network = network_quic::QuicNetwork::create(network_quic::QuicSettings{.pin = *pin, .idleTimeout = kLinkIdle});
+    auto network = network_quic::QuicNetwork::create(
+        network_quic::QuicSettings{.pin = *pin, .idleTimeout = kLinkIdle, .receivingWaits = true});
     if (!network.has_value()) {
         said = "QUIC could not start";
         return nullptr;

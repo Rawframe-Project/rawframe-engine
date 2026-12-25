@@ -4,10 +4,13 @@
 // to its last kMostUnheardBytes. A link over QUIC and one in this process
 // are answered alike, and a session reaches its preview through the
 // opener it is given. The part of a mark's gizmo the pointer lights is
-// the part drawn under it, at every distance and field of view.
+// the part drawn under it, at every distance and field of view. A shared
+// session refuses a collaborator who takes nothing before it does what is
+// asked, and lets them go only once nothing moves.
 
 #include "rawframe/authoring/operations.h"
 #include "rawframe/authoring/session.h"
+#include "rawframe/authoring_session/host.h"
 #include "rawframe/authoring_session/link.h"
 #include "rawframe/authoring_session/session.h"
 #include "rawframe/document/json.h"
@@ -1090,4 +1093,184 @@ RAWFRAME_TEST(ThePartThePointerLightsIsThePartDrawnUnderIt) {
     RAWFRAME_EXPECT(std::ranges::any_of(running.of("tooling.mark"), [](const std::string& record) {
         return record.find(R"("tool":"scale","lit":"scale_z")") != std::string::npos;
     }));
+}
+
+namespace {
+
+/// A host's network with one collaborator on it, who says what the case has
+/// them say. What they are sent is on its way until the next look, where they
+/// take it if `takes`.
+class OneCollaborator final : public network::Provider {
+public:
+    result::Status listen(const network::Endpoint& /*endpoint*/) override {
+        return {};
+    }
+    result::Result<network::ConnectionId> connect(const network::Endpoint& /*endpoint*/) override {
+        return network::ConnectionId{};
+    }
+    result::Result<network::StreamId> openStream(network::ConnectionId /*connection*/, bool /*one*/) override {
+        return network::StreamId{};
+    }
+    result::Status send(network::ConnectionId /*connection*/,
+                        network::StreamId /*stream*/,
+                        std::span<const std::byte> bytes) override {
+        heard.append(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        onItsWay += bytes.size();
+        return {};
+    }
+    std::size_t pendingBytes(network::ConnectionId /*connection*/,
+                             network::StreamId /*stream*/) const noexcept override {
+        return onItsWay;
+    }
+    result::Status sendDatagram(network::ConnectionId /*connection*/, std::span<const std::byte> /*bytes*/) override {
+        return {};
+    }
+    void close(network::ConnectionId /*connection*/) noexcept override {
+        closed = true;
+    }
+    std::size_t poll(std::vector<network::Event>& into, std::size_t /*maximum*/) override {
+        onItsWay = takes ? 0 : onItsWay;
+        into.insert(into.end(), std::make_move_iterator(events.begin()), std::make_move_iterator(events.end()));
+        return std::exchange(events, {}).size();
+    }
+    network::ProviderStatistics statistics() const noexcept override {
+        return {};
+    }
+
+    void say(const std::string& record) {
+        const auto kBytes = std::as_bytes(std::span{record.data(), record.size()});
+        events.push_back({.kind = network::EventKind::StreamBytes,
+                          .connection = {.value = connection},
+                          .stream = network::StreamId{0},
+                          .bytes = {kBytes.begin(), kBytes.end()}});
+        events.back().bytes.push_back(std::byte{'\n'});
+    }
+
+    std::uint64_t connection = 1;
+    bool takes = true;
+    bool closed = false;
+    std::size_t onItsWay = 0;
+    std::string heard;
+    std::vector<network::Event> events = {{.kind = network::EventKind::Accepted, .connection = {.value = 1}}};
+};
+
+} // namespace
+
+RAWFRAME_TEST(ACollaboratorWhoTakesNothingIsRefusedBeforeAnythingIsDone) {
+    const std::filesystem::path kGame = test::scratchDirectory("taking");
+    std::filesystem::create_directories(kGame);
+    const std::string kToken(48, 'a');
+    std::ofstream{kGame / "g.game", std::ios::binary} << "program p.kest\n";
+    std::ofstream{kGame / "p.kest", std::ios::binary} << "module p\n";
+    std::ofstream{kGame / "s.scene", std::ios::binary} << gateScene();
+    std::ofstream{kGame / "tokens", std::ios::binary} << kToken << " ada read edit\n";
+    {
+        std::ofstream large{kGame / "l.scatter", std::ios::binary};
+        large << "scatter 1\nprefab s.scene\nseed 11\narea -27 6.5 54 3\nspacing 2\ncount 12\n";
+        for (int line = 0; line < 90'000; ++line) {
+            large << std::string(99, '#') << '\n';
+        }
+    }
+    OneCollaborator network;
+    Session session{kGame / "g.game", kGame};
+    auto host = AuthoringHost::create(network, session, kGame / "tokens");
+    RAWFRAME_EXPECT(host.has_value());
+    if (!host.has_value()) {
+        return;
+    }
+    const auto kServe = [&](std::int64_t seconds) {
+        (*host)->serve({.nanoseconds = seconds * 1'000'000'000});
+    };
+    const auto kRename = [&](int id, std::size_t padding = 0) {
+        network.say(std::string(padding, ' ') + R"({"kind":"authoring.apply","id":)" + std::to_string(id) +
+                    R"(,"scene":"s.scene","request":{"formatVersion":1,"kind":"authoring.request","batch":"atomic",)"
+                    R"("operations":[{"operation":"scene.rename_entity",)"
+                    R"("entity":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","name":"door"}]}})");
+    };
+    const auto kRead = [&](int id) {
+        network.say(R"({"kind":"authoring.read","id":)" + std::to_string(id) +
+                    R"(,"scene":"l.scatter","queries":{"formatVersion":1,"kind":"authoring.query",)"
+                    R"("queries":[{"operation":"lines.read"}]}})");
+    };
+    const auto kHello = [&] {
+        network.say(R"({"kind":"authoring.hello","id":0,"surfaceGeneration":)" +
+                    std::to_string(authoring::kSurfaceGeneration) + R"(,"token":")" + kToken + "\"}");
+    };
+    const auto kNamed = [&] {
+        std::ifstream scene{kGame / "s.scene", std::ios::binary};
+        const std::string kText{std::istreambuf_iterator<char>{scene}, {}};
+        return kText.find("\"door\"") != std::string::npos;
+    };
+    kHello();
+    kServe(1);
+    RAWFRAME_EXPECT(network.heard.find("authoring.welcome") != std::string::npos);
+    // Two answers of 9 MB wait for one who takes nothing: a change asked for
+    // then is refused and not made.
+    network.takes = false;
+    kRead(1);
+    kRead(2);
+    kRename(3);
+    kServe(2);
+    RAWFRAME_EXPECT(!kNamed() && (*host)->statistics().held > 18'000'000);
+    // Slow is not still: whoever takes a piece now and then stays.
+    kServe(20);
+    network.takes = true;
+    kServe(21);
+    network.takes = false;
+    kServe(22);
+    kServe(51);
+    RAWFRAME_EXPECT(!network.closed);
+    // Taken at last, both came whole, and the refusal after them; asked again,
+    // the change is made.
+    const auto kTakesAll = [&](std::int64_t seconds) {
+        network.takes = true;
+        for (int look = 0; look < 200; ++look) {
+            kServe(seconds);
+        }
+        network.takes = false;
+    };
+    kTakesAll(52);
+    const std::size_t kFirst = network.heard.find(R"("id":1,"answer")");
+    const std::size_t kSecond = network.heard.find(R"("id":2,"answer")");
+    const std::size_t kRefused = network.heard.find(R"("id":3,"error":{"code":"limit_exceeded")");
+    RAWFRAME_EXPECT(kFirst < kSecond && kSecond < kRefused && kRefused != std::string::npos &&
+                    kSecond - kFirst > 9'000'000 && kRefused - kSecond > 9'000'000);
+    kRename(4, 4'000'000);
+    kTakesAll(53);
+    RAWFRAME_EXPECT(kNamed() && network.heard.find(R"("id":4,"answer")") != std::string::npos);
+    // Nor is the memory of what has gone, or was read, kept.
+    RAWFRAME_EXPECT((*host)->statistics().held < 100'000);
+    // One for whom something waits half a minute without a byte of it taken is
+    // let go.
+    kRead(5);
+    kServe(60);
+    kServe(61);
+    kServe(90);
+    RAWFRAME_EXPECT(!network.closed);
+    kServe(92);
+    kServe(93);
+    kServe(104);
+    RAWFRAME_EXPECT(network.closed);
+    // Who leaves is closed to only once the last line has come, however slow.
+    network.closed = false;
+    network.connection = 2;
+    network.onItsWay = 0;
+    network.events.push_back({.kind = network::EventKind::Accepted, .connection = {.value = 2}});
+    kHello();
+    network.say(R"({"kind":"authoring.end","id":6})");
+    kServe(110);
+    kServe(114);
+    kServe(116);
+    RAWFRAME_EXPECT(!network.closed && network.heard.find("authoring.ended") != std::string::npos);
+    network.takes = true;
+    kServe(117);
+    kServe(119);
+    RAWFRAME_EXPECT(network.closed);
+    // One who is not admitted yet has the host hold no long line.
+    network.connection = 3;
+    network.events.push_back({.kind = network::EventKind::Accepted, .connection = {.value = 3}});
+    network.say(std::string(9'000, ' '));
+    network.events.back().bytes.pop_back();
+    kServe(120);
+    RAWFRAME_EXPECT(network.heard.find("a hello is at most 8 KiB") != std::string::npos);
 }
