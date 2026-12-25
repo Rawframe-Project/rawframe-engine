@@ -1,5 +1,7 @@
 #include "rawframe/render/builds.h"
 
+#include "rawframe/execution/yielding.h"
+
 #include <algorithm>
 #include <iterator>
 #include <mutex>
@@ -74,7 +76,12 @@ void Builds::beginLocked() noexcept {
 }
 
 void Builds::run(std::list<Build>::iterator build) noexcept {
-    build->run();
+    {
+        // A first start compiles on most of the processor for seconds, and the
+        // World, a game's own server and the pictures go on meanwhile.
+        const execution::Yielding kYields;
+        build->run();
+    }
     const std::lock_guard kLock{mutex_};
     built_[build->shader] = true;
     running_.erase(build);

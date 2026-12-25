@@ -11,6 +11,7 @@ rawframe_module(NAME execution
         src/parallelism.cpp
         src/share.cpp
         src/time.cpp
+        src/yielding.cpp
     DEPS diagnostics result base
 )
 
