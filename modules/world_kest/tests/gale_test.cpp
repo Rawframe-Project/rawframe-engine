@@ -40,6 +40,7 @@ struct Helm {
     float rudder = 0;
     bool port = false;
     bool starboard = false;
+    bool deck = false;
 };
 
 struct Ship {

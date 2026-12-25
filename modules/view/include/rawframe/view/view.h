@@ -25,8 +25,9 @@ struct Axes {
 
 /// The axes of an eye looking along `yaw` radians about +Y (nought looks
 /// along -Z, a quarter turn along -X) and `pitch` radians above the
-/// ground's plane, kept short of straight up or down.
-[[nodiscard]] Axes axesOf(float yaw, float pitch) noexcept;
+/// ground's plane, kept short of straight up or down, its head leaned `roll`
+/// radians to its right.
+[[nodiscard]] Axes axesOf(float yaw, float pitch, float roll = 0) noexcept;
 
 /// A perspective view: its eye in the World, its aim, its vertical field
 /// of view (radians), and its near plane (meters).
@@ -36,6 +37,7 @@ struct Perspective {
     float pitch = 0;
     float fovY = 1;
     float near = 0.1F;
+    float roll = 0;
 };
 
 /// A perspective view from `eye` looking at `target`, `fovY` radians

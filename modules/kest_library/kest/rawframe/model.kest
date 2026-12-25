@@ -102,12 +102,13 @@ const GRID: u64 = 0x69141af91800441e
 // and `offsetZ` meters from the player's pose, in the World's axes, or
 // from the World's origin where `anchor` is FIXED (a view that stays put
 // wherever the player is: placed back from the pose, it would lurch for a
-// frame as the pose moves between ticks), and
+// frame as the pose moves between ticks), or in the entity's own axes where
+// it is RIDE, and
 // looks along `yaw` radians about +Y (nought looks along -Z, a quarter
 // turn along -X) and `pitch` radians above the ground's plane. `fovY` is
 // the vertical field of view in radians (a wider window sees more,
 // Hor+), and `near` the nearest distance drawn, in meters; the far one is
-// unbounded. `exposure` is the camera's EV100: 15 for a sunny
+// unbounded. `roll` leans its head that many radians to its right. `exposure` is the camera's EV100: 15 for a sunny
 // day, lower for dimmer scenes. `tonemapper` maps its light for display:
 // AGX (nought, the default), PBR_NEUTRAL for
 // colours reproduced as authored, ACES for a film's stronger contrast and
@@ -126,6 +127,7 @@ struct Camera {
     exposure: f32
     tonemapper: u32
     anchor: u32
+    roll: f32
 }
 
 // A view a client is about to turn to, on any entity: a presentation
@@ -133,8 +135,8 @@ struct Camera {
 // draw, and what casts shadows into it, is put on the graphics card before
 // anything else that is out of view, so a cut to it finds it there. A model
 // with a scale or an alpha of nought counts as it would be shown. The place
-// is the entity's pose's or, where `anchor` is FIXED, the World's origin's, as
-// a camera's is. Nothing is drawn for it.
+// is the entity's pose's, the World's origin's or in the entity's axes, by
+// `anchor`, as a camera's is. Nothing is drawn for it.
 //
 // Name it early: at most some 4 MB go ahead in a frame, so a view of 100 MB
 // takes some 25 frames, half a second at 60 frames a second, and longer where
@@ -150,6 +152,7 @@ struct Coming {
     pitch: f32
     fovY: f32
     anchor: u32
+    roll: f32
 }
 
 // A view, on an entity with a camera: what the camera
@@ -175,9 +178,13 @@ const LINEAR: u32 = 2
 const ACES: u32 = 3
 
 // Where a camera's offsets are from: its entity's pose (FOLLOW,
-// nought, the default) or the World's origin (FIXED).
+// nought, the default) or the World's origin (FIXED), both in the World's
+// axes; or its entity's pose in that entity's own axes (RIDE), by which its
+// yaw, pitch and roll are then too, as for a seat in what banks and leans. A
+// headset's own turn is the head's, and a RIDE turns only the way it faces.
 const FOLLOW: u32 = 0
 const FIXED: u32 = 1
+const RIDE: u32 = 2
 
 // A camera's grading, on the same entity as its
 // camera: the scene's light, before it is mapped for display, balanced to

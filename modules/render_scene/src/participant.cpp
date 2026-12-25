@@ -622,6 +622,7 @@ private:
             camera_.eye = kLook.eye;
             camera_.yaw = kLook.yaw;
             camera_.pitch = kLook.pitch;
+            camera_.orientation.reset();
             camera_.fovY = kLook.fovY;
             camera_.mode = preview_->mode();
             ++previewed_;
@@ -876,6 +877,7 @@ private:
             camera.eye = kOther.eye;
             camera.yaw = kOther.yaw;
             camera.pitch = kOther.pitch;
+            camera.orientation.reset();
             camera.fovY = kOther.fovY;
         }
     }

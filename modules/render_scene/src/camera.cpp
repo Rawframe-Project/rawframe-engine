@@ -90,6 +90,31 @@ std::array<Vector, 3> axesOf(const SceneCamera& camera) noexcept {
     return {kRight, kUp, Vector{-kBack[0], -kBack[1], -kBack[2]}};
 }
 
+std::array<float, 4> quaternionOf(const Vector& right, const Vector& up, const Vector& back) noexcept {
+    // From the largest of its four parts, so none is found by dividing by
+    // little.
+    const std::array<float, 4> kSquares = {1 + right[0] - up[1] - back[2],
+                                           1 - right[0] + up[1] - back[2],
+                                           1 - right[0] - up[1] + back[2],
+                                           1 + right[0] + up[1] + back[2]};
+    const auto kMost = static_cast<std::size_t>(std::ranges::max_element(kSquares) - kSquares.begin());
+    const float kRoot = std::sqrt(kSquares.at(kMost));
+    const float kOver = 0.5F / kRoot;
+    const float kX = up[2] - back[1];
+    const float kY = back[0] - right[2];
+    const float kZ = right[1] - up[0];
+    switch (kMost) {
+    case 0:
+        return {kRoot / 2, (up[0] + right[1]) * kOver, (back[0] + right[2]) * kOver, kX * kOver};
+    case 1:
+        return {(up[0] + right[1]) * kOver, kRoot / 2, (back[1] + up[2]) * kOver, kY * kOver};
+    case 2:
+        return {(back[0] + right[2]) * kOver, (back[1] + up[2]) * kOver, kRoot / 2, kZ * kOver};
+    default:
+        return {kX * kOver, kY * kOver, kZ * kOver, kRoot / 2};
+    }
+}
+
 CameraMatrices matricesOf(const SceneCamera& camera) noexcept {
     const auto [kRight, kUp, kForward] = axesOf(camera);
     const float kFocal = 1 / std::tan(camera.fovY / 2);
@@ -184,19 +209,55 @@ std::array<double, 3> inPlaySpace(const SceneCamera& player, const std::array<fl
     return {player.eye[0] + (kCos * kX) + (kSin * kZ), player.eye[1] + kY, player.eye[2] - (kSin * kX) + (kCos * kZ)};
 }
 
-std::optional<std::array<double, 3>> eyeOf(const Camera& camera, const physics3d::Pose3D* pose) noexcept {
+std::optional<CameraPlace> placeOf(const Camera& camera, const physics3d::Pose3D* pose) noexcept {
+    CameraPlace place{
+        .eye = {camera.offsetX, camera.offsetY, camera.offsetZ}, .yaw = camera.yaw, .pitch = camera.pitch};
+    const bool kRides = camera.anchor == kCameraRide;
+    if (camera.roll != 0 || kRides) {
+        const view::Axes kAxes = view::axesOf(camera.yaw, camera.pitch, camera.roll);
+        place.orientation =
+            quaternionOf(kAxes.right, kAxes.up, {-kAxes.forward[0], -kAxes.forward[1], -kAxes.forward[2]});
+    }
     if (camera.anchor == kCameraFixed) {
-        return std::array<double, 3>{camera.offsetX, camera.offsetY, camera.offsetZ};
+        return place;
     }
     if (pose == nullptr) {
         return std::nullopt;
     }
-    return std::array<double, 3>{pose->x + camera.offsetX, pose->y + camera.offsetY, pose->z + camera.offsetZ};
+    if (kRides) {
+        const float kLength =
+            std::sqrt((pose->qx * pose->qx) + (pose->qy * pose->qy) + (pose->qz * pose->qz) + (pose->qw * pose->qw));
+        // A rotation of all noughts, as a pose authored with none has, is none.
+        const std::array<float, 4> kTurn =
+            kLength > 0 ? std::array{pose->qx / kLength, pose->qy / kLength, pose->qz / kLength, pose->qw / kLength}
+                        : std::array{0.0F, 0.0F, 0.0F, 1.0F};
+        const auto [kAcross, kUpward, kBack] = turnOf(kTurn);
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            place.eye.at(axis) = (kAcross.at(axis) * camera.offsetX) + (kUpward.at(axis) * camera.offsetY) +
+                                 (kBack.at(axis) * camera.offsetZ);
+        }
+        place.orientation = multiplied(kTurn, *place.orientation);
+        const Vector kAhead = axesOf(SceneCamera{.orientation = place.orientation})[2];
+        place.yaw = std::atan2(-kAhead[0], -kAhead[2]);
+        place.pitch = std::atan2(kAhead[1], std::hypot(kAhead[0], kAhead[2]));
+    }
+    place.eye = {pose->x + place.eye[0], pose->y + place.eye[1], pose->z + place.eye[2]};
+    return place;
 }
 
 view::Perspective perspectiveOf(const SceneCamera& camera) noexcept {
-    return view::Perspective{
+    view::Perspective seen{
         .eye = camera.eye, .yaw = camera.yaw, .pitch = camera.pitch, .fovY = camera.fovY, .near = camera.near};
+    if (camera.orientation.has_value()) {
+        const std::array<Vector, 3> kAxes = axesOf(camera);
+        const Vector& kUp = kAxes[1];
+        const Vector& kForward = kAxes[2];
+        seen.yaw = std::atan2(-kForward[0], -kForward[2]);
+        seen.pitch = std::atan2(kForward[1], std::hypot(kForward[0], kForward[2]));
+        const view::Axes kLevel = view::axesOf(seen.yaw, seen.pitch);
+        seen.roll = std::atan2(dotOf(kUp, kLevel.right), dotOf(kUp, kLevel.up));
+    }
+    return seen;
 }
 
 } // namespace rawframe::render_scene

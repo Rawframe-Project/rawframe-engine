@@ -66,6 +66,22 @@
           "control": "right"
         }
       ]
+    },
+    {
+      "actionId": "5d1f0a7be3c84296",
+      "name": "deck",
+      "valueType": "bool",
+      "displayName": "Look from the deck",
+      "bindings": [
+        {
+          "device": "keyboard",
+          "physicalKey": "key_c"
+        },
+        {
+          "device": "gamepad",
+          "control": "face_north"
+        }
+      ]
     }
   ],
   "contexts": [
@@ -75,7 +91,8 @@
       "actions": [
         "helm",
         "fire_port",
-        "fire_starboard"
+        "fire_starboard",
+        "deck"
       ]
     }
   ]

@@ -70,8 +70,12 @@ bool GameCameras::read(world::World& world, world::EntityHandle entity, SceneCam
         }
     }
     const auto kPose = world.registry().key<physics3d::Pose3D>();
-    if (const auto kEye = eyeOf(view, kPose ? world.get(entity, *kPose) : nullptr)) {
-        camera.eye = *kEye;
+    camera.orientation.reset();
+    if (const auto kPlace = placeOf(view, kPose ? world.get(entity, *kPose) : nullptr)) {
+        camera.eye = kPlace->eye;
+        camera.yaw = kPlace->yaw;
+        camera.pitch = kPlace->pitch;
+        camera.orientation = kPlace->orientation;
     }
     return found;
 }

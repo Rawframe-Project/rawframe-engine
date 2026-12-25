@@ -4,7 +4,8 @@ module sample
 // made each tick from its actions (gale.actions). The throttle is a lever:
 // held ahead or astern it moves, let go it stays where it was set, built on
 // tick to tick. The rudder is where the stick or the keys hold it,
-// and the guns fire to a side while its key or shoulder is held. On
+// and the guns fire to a side while its key or shoulder is held, as the view
+// is the one from the deck while its own is. On
 // a touch screen the left half is the helm's stick and the right half,
 // touched, fires both sides at once.
 
@@ -14,6 +15,7 @@ import rawframe.input
 const HELM: u64 = 0xf46000be89ef70a1
 const FIRE_PORT: u64 = 0x1006d96677d8f113
 const FIRE_STARBOARD: u64 = 0xb4a6943a3b74d17b
+const DECK: u64 = 0x5d1f0a7be3c84296
 
 // How far the throttle moves in a tick at a full key.
 const LEVER: f32 = 0.02
@@ -30,4 +32,5 @@ fn sample(into: [controls.Helm]) {
     into[0].rudder = input.x(HELM)
     into[0].port = input.on(FIRE_PORT) || input.pressed(FIRE_PORT)
     into[0].starboard = input.on(FIRE_STARBOARD) || input.pressed(FIRE_STARBOARD)
+    into[0].deck = input.on(DECK)
 }

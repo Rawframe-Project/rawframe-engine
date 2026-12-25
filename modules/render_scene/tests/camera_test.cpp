@@ -256,11 +256,54 @@ RAWFRAME_TEST(AFixedCameraStaysPutWhereverItsPlayerIs) {
     // is its offsets in the World, whatever the pose, or none.
     const physics3d::Pose3D kPose{.x = 7, .y = 1, .z = -3};
     Camera camera{.offsetX = 0, .offsetY = 42, .offsetZ = 36};
-    RAWFRAME_EXPECT((eyeOf(camera, &kPose) == std::array<double, 3>{7, 43, 33}));
-    RAWFRAME_EXPECT(!eyeOf(camera, nullptr).has_value());
+    const auto kEyeOf = [&camera](const physics3d::Pose3D* pose) {
+        return placeOf(camera, pose).value_or(CameraPlace{}).eye;
+    };
+    RAWFRAME_EXPECT((kEyeOf(&kPose) == std::array<double, 3>{7, 43, 33}));
+    RAWFRAME_EXPECT(!placeOf(camera, nullptr).has_value());
     camera.anchor = kCameraFixed;
-    RAWFRAME_EXPECT((eyeOf(camera, &kPose) == std::array<double, 3>{0, 42, 36}));
-    RAWFRAME_EXPECT((eyeOf(camera, nullptr) == std::array<double, 3>{0, 42, 36}));
+    RAWFRAME_EXPECT((kEyeOf(&kPose) == std::array<double, 3>{0, 42, 36}));
+    RAWFRAME_EXPECT((kEyeOf(nullptr) == std::array<double, 3>{0, 42, 36}));
+}
+
+RAWFRAME_TEST(ACameraLeansAndRidesInTheTurnOfWhatItIsOn) {
+    const auto kNear = [](double value, double expected) {
+        return std::abs(value - expected) < 1e-5;
+    };
+    const auto kUpOf = [](const CameraPlace& place) {
+        const CameraMatrices kMade =
+            matricesOf(SceneCamera{.yaw = place.yaw, .pitch = place.pitch, .orientation = place.orientation});
+        return std::array<float, 3>{kMade.view[1], kMade.view[5], kMade.view[9]};
+    };
+    constexpr float kQuarter = std::numbers::pi_v<float> / 2;
+    const float kHalf = std::sqrt(0.5F);
+    // Upright it is told by its yaw and pitch alone; its head leans to its
+    // right, here the World's X.
+    Camera camera{.offsetX = 0, .offsetY = 2, .offsetZ = 1, .yaw = 0, .anchor = kCameraFixed};
+    const CameraPlace kUpright = placeOf(camera, nullptr).value_or(CameraPlace{});
+    RAWFRAME_EXPECT(!kUpright.orientation.has_value());
+    camera.roll = kQuarter;
+    const std::array<float, 3> kLeaned = kUpOf(placeOf(camera, nullptr).value_or(CameraPlace{}));
+    RAWFRAME_EXPECT(kNear(kLeaned[0], 1) && kNear(kLeaned[1], 0) && kNear(kLeaned[2], 0));
+    // On a deck that lies on its left side: what is above the deck's middle is
+    // beside it, and the eye lies with it.
+    camera = {.offsetY = 2, .offsetZ = 1, .anchor = kCameraRide};
+    const physics3d::Pose3D kDeck{.x = 7, .y = 1, .z = -3, .qx = 0, .qy = 0, .qz = kHalf, .qw = kHalf};
+    const CameraPlace kLying = placeOf(camera, &kDeck).value_or(CameraPlace{});
+    const std::array<float, 3> kOver = kUpOf(kLying);
+    RAWFRAME_EXPECT(kNear(kLying.eye[0], 5) && kNear(kLying.eye[1], 1) && kNear(kLying.eye[2], -2));
+    RAWFRAME_EXPECT(kNear(kOver[0], -1) && kNear(kOver[1], 0) && kNear(kOver[2], 0));
+    // A turned one turns the way the eye looks, which a headset's play space
+    // goes by: its picture leans no more than the head does.
+    camera.yaw = 0.3F;
+    const physics3d::Pose3D kTurned{.qx = 0, .qy = std::sin(0.5F), .qz = 0, .qw = std::cos(0.5F)};
+    const CameraPlace kAhead = placeOf(camera, &kTurned).value_or(CameraPlace{});
+    RAWFRAME_EXPECT(kNear(kAhead.yaw, 1.3) && kNear(kAhead.pitch, 0));
+    // A pose whose rotation is all noughts has none.
+    const physics3d::Pose3D kUnturned{.x = 7, .qx = 0, .qy = 0, .qz = 0, .qw = 0};
+    const CameraPlace kStill = placeOf(camera, &kUnturned).value_or(CameraPlace{});
+    RAWFRAME_EXPECT(kNear(kStill.eye[0], 7) && kNear(kStill.eye[1], 2) && kNear(kStill.yaw, 0.3));
+    RAWFRAME_EXPECT(!placeOf(camera, nullptr).has_value());
 }
 
 RAWFRAME_TEST(AHeadsetsEyeSeesFromItsPoseInThePlaySpace) {

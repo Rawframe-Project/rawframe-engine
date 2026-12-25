@@ -27,6 +27,8 @@ namespace rawframe::render_scene {
 /// The camera's axes: its orientation's where it has one, else its
 /// yaw's and pitch's.
 [[nodiscard]] std::array<Vector, 3> axesOf(const SceneCamera& camera) noexcept;
+/// The quaternion of a turn whose axes are `right`, `up`, and `back`.
+[[nodiscard]] std::array<float, 4> quaternionOf(const Vector& right, const Vector& up, const Vector& back) noexcept;
 /// Where `local`, a point in a headset's local space, is in the World: the
 /// play space's origin the player's eye and its heading the player's yaw.
 [[nodiscard]] std::array<double, 3> inPlaySpace(const SceneCamera& player, const std::array<float, 3>& local) noexcept;
