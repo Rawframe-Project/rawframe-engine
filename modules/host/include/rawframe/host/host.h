@@ -24,7 +24,8 @@ namespace rawframe::host {
 /// The process exits with `exitCode`, the reason's portable category;
 /// the reason itself, more precise, is logged once as the run ends.
 enum class HostExit : std::uint8_t {
-    /// Stopped on request, or after `host.maximum_iterations`, in order.
+    /// Stopped on request, or after `host.maximum_iterations`, in order, and
+    /// never reported unhealthy, save for an overload while it drained.
     Stopped = 0,
     /// The process was invoked wrongly: an unknown argument, a missing file.
     InvalidInvocation,
@@ -43,8 +44,9 @@ enum class HostExit : std::uint8_t {
     /// The start was refused for any other reason. Nothing ran; everything
     /// that started was rolled back.
     StartupFailure,
-    /// A participant reported the Host unhealthy, or a tool's that it has not
-    /// done all it was asked for: the Host drained and stopped in order, and a
+    /// A participant reported the Host unhealthy, be it in the run's last
+    /// iteration or while it drained, or a tool's that it has not done all it
+    /// was asked for: the Host drained and stopped in order, and a
     /// supervisor should not count the run a success.
     RuntimeFailure,
     /// The run ended in order, but its composition took longer to stop than

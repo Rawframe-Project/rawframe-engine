@@ -618,8 +618,6 @@ struct Host::State {
             if (request.stopRequested != nullptr && request.stopRequested->load(std::memory_order_acquire)) {
                 drainFrom("stop_requested");
             } else if (health.health == composition::Health::Unhealthy) {
-                exit =
-                    health.reason == composition::kOverloaded ? HostExit::ControlledOverload : HostExit::RuntimeFailure;
                 drainFrom("unhealthy");
             }
         }
@@ -794,6 +792,7 @@ struct Host::State {
             status.health = health.health;
             status.reason = health.reason;
             changed = true;
+            noteFailure();
             emitter.log(health.health == composition::Health::Healthy ? Severity::Info : Severity::Warning,
                         kHealth,
                         "host health",
@@ -810,6 +809,20 @@ struct Host::State {
         }
     }
 
+    /// The run's first unhealthy report is why it ends, however late it came.
+    /// An overload while the Host drains says nothing more: the drain is what
+    /// it asks for.
+    void noteFailure() noexcept {
+        if (health.health != composition::Health::Unhealthy || exit != HostExit::Stopped) {
+            return;
+        }
+        if (health.reason != composition::kOverloaded) {
+            exit = HostExit::RuntimeFailure;
+        } else if (lifecycle.state() == composition::HostState::Active) {
+            exit = HostExit::ControlledOverload;
+        }
+    }
+
     /// Drains if still active, for `reason`, then stops the composition,
     /// the executors, and the log, in that order: the iteration bound
     /// reached, or the Host's owner stopping it (a window closed), which a
@@ -820,8 +833,15 @@ struct Host::State {
             // was constructed goes with the rest.
             abandon();
             drainStart = clock.now();
+            settle();
+        } else {
+            // The last picture may have failed since the last iteration ended.
+            // A run that failed before keeps what it said.
+            settle();
+            if (exit == HostExit::Stopped) {
+                watchHealth();
+            }
         }
-        settle();
         if (lifecycle.state() == composition::HostState::Active) {
             drainFrom(reason);
         }

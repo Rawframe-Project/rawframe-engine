@@ -557,11 +557,30 @@ RAWFRAME_TEST(AToolThatLeavesWorkUndoneFailsItsRun) {
     RAWFRAME_EXPECT(run("host.iteration_rate = 1000\nhost.maximum_iterations = 5", log) ==
                     host::HostExit::RuntimeFailure);
     RAWFRAME_EXPECT(mentions(log, "\"reason\":\"not_baked\"") && mentions(log, "\"exitCode\":70"));
-    // An unhealthy report of the run's last iteration, which the Host acts on
-    // no more, leaves its end as it was.
+}
+
+RAWFRAME_TEST(AnUnhealthyReportCountsHoweverLateItComes) {
+    // In the run's last iteration.
     reset();
+    std::string log;
     counts.unhealthyAt = 5;
-    RAWFRAME_EXPECT(run("host.iteration_rate = 1000\nhost.maximum_iterations = 5", log) == host::HostExit::Stopped);
+    RAWFRAME_EXPECT(run("host.iteration_rate = 1000\nhost.maximum_iterations = 5", log) ==
+                    host::HostExit::RuntimeFailure);
+    // While the Host drains, whose stop was asked for in the second iteration;
+    // but an overload is what a drain answers.
+    for (const std::string_view kReason : {std::string_view{"test_failure"}, composition::kOverloaded}) {
+        reset();
+        std::atomic<bool> stop{false};
+        counts.connections = 2;
+        counts.holdConnections = true;
+        counts.stop = &stop;
+        counts.stopAt = 2;
+        counts.unhealthyAt = 4;
+        counts.unhealthyReason = kReason;
+        RAWFRAME_EXPECT(
+            run("host.iteration_rate = 1000\nhost.drain_ms = 100", log, &stop) ==
+            (kReason == composition::kOverloaded ? host::HostExit::Stopped : host::HostExit::RuntimeFailure));
+    }
 }
 
 RAWFRAME_TEST(AStopRequestEndsAnUnboundedRun) {

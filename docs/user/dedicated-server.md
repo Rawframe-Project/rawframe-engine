@@ -39,7 +39,7 @@ The configuration is `key = value` lines; `#` starts a comment, and relative pat
 
 The server logs newline-delimited JSON on standard output: one record a line with a code and fields. At its stop it logs summaries, among them `tick_summary` with its tick count and tick durations (p50, p95, p99 and maximum).
 
-SIGINT or SIGTERM (a console's control events on Windows) starts an orderly stop: the server stops admitting players, drains the connections it serves up to `host.drain_ms`, then stops. Its exit code says why it ended in a portable category: a clean stop, invoked wrongly, a bad setting, content that did not verify, and the others in `rawframe/host/host.h`.
+SIGINT or SIGTERM (a console's control events on Windows) starts an orderly stop: the server stops admitting players, drains the connections it serves up to `host.drain_ms`, then stops. Its exit code says why it ended in a portable category: a clean stop, invoked wrongly, a bad setting, content that did not verify, and the others in `rawframe/host/host.h`. A stop is clean only if nothing failed: a tick that fails while the server drains still ends it with 70.
 
 ## Inspecting a running server
 
