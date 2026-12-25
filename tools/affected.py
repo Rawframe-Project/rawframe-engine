@@ -2,6 +2,7 @@
 """The tests a change can reach, for the check's push tier.
 
     tools/affected.py <build tree> [<base>]
+    tools/affected.py --meets <head> [<main>]
 
 Prints the names of the tests in <build tree> that the change since <base>
 (the merge base with origin/main unless named), together with the working
@@ -15,6 +16,15 @@ adds. A change the graph cannot place (the build's own files otherwise, a
 vendored library, a game, a template, a test harness) reaches every test;
 one that no test reads (the check's own scripts, documents) reaches none,
 the full check after the push running everything.
+
+With --meets it says instead where <head> and what <main> (origin/main unless
+named) has taken since <head> left it can break each other, each being right
+alone: the modules and hosts, `scenarios` and `games` that one of the two
+changed and the other's change reaches, one per line, or nothing. `everything`
+stands for a change the graph cannot place. The graph is that of both sides
+together, whatever is checked out. Where it prints nothing, no build of the two
+together can fail that did not fail for one of them; the rules that count
+lines or read documents still can.
 """
 
 import pathlib
@@ -60,10 +70,11 @@ def changed(base):
     return sorted(path for path in paths if path)
 
 
-def graph():
-    """Each module's and host's direct dependencies, by name."""
+def graph(text=None):
+    """Each module's and host's direct dependencies, by name: of the working
+    tree, or of a modules.txt's `text`."""
     depends = {}
-    for line in (ROOT / "tools/modules.txt").read_text().splitlines():
+    for line in ((ROOT / "tools/modules.txt").read_text() if text is None else text).splitlines():
         line = line.split("#", 1)[0].strip()
         if ":" in line:
             name, _, deps = line.partition(":")
@@ -85,7 +96,78 @@ def tests_in(tree, directory):
     return re.findall(r"^\s*Test\s+#\d+: (\S+)", listed, re.MULTILINE)
 
 
+def touched(paths, depends, programs):
+    """What a change of `paths` is in: modules and hosts by name, the scenarios,
+    the games, which tests of several modules compile and play, and `everything`
+    for what the graph cannot place."""
+    owners = {directory: name for name, directory in programs.items()}
+    names = set()
+    for path in paths:
+        parts = path.split("/")
+        if UNREAD.match(path) or path == "tools/modules.txt":
+            continue
+        if parts[0] == "modules" and len(parts) > 1 and parts[1] in depends:
+            names.add(parts[1])
+        elif "/".join(parts[:2]) in owners:
+            names.add(owners["/".join(parts[:2])])
+        elif path.startswith("tests/scenarios/"):
+            names.add("scenarios")
+        elif parts[0] == "games":
+            names.add("games")
+        else:
+            names.add("everything")
+    return names
+
+
+def reaching(names, depends):
+    """`names` and all that depends on one of them, to the top."""
+    reached = set(names)
+    grown = True
+    while grown:
+        grown = False
+        for name, deps in depends.items():
+            if name not in reached and deps & reached:
+                reached.add(name)
+                grown = True
+    if reached:
+        reached |= {"scenarios", "games"}
+    return reached
+
+
+def meets(ours, theirs, depends):
+    """Where one side's change is in what the other's reaches."""
+    if not ours or not theirs:
+        return set()
+    if "everything" in ours | theirs:
+        return {"everything"}
+    return (reaching(ours, depends) & theirs) | (reaching(theirs, depends) & ours)
+
+
+def print_meets(head, main_line):
+    base = run("git", "merge-base", head, main_line).strip()
+    if not base:
+        sys.exit(f"affected.py: {head} and {main_line} have nothing in common")
+    graphs = [graph(run("git", "show", f"{side}:tools/modules.txt")) for side in (base, head, main_line)]
+    depends = {}
+    for each in graphs:
+        for name, deps in each.items():
+            depends.setdefault(name, set()).update(deps)
+    # A host that is not checked out counts as everything.
+    programs = hosts()
+    changes = []
+    for side, its in ((head, graphs[1]), (main_line, graphs[2])):
+        names = touched(run("git", "diff", "--name-only", "--no-renames", base, side).split(), depends, programs)
+        # A module whose line changed is changed itself.
+        changes.append(names | {name for name in depends if graphs[0].get(name) != its.get(name)})
+    ours, theirs = changes
+    for name in sorted(meets(ours, theirs, depends)):
+        print(name)
+
+
 def main():
+    if sys.argv[1] == "--meets":
+        print_meets(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "origin/main")
+        return
     tree = pathlib.Path(sys.argv[1])
     if not tree.is_absolute():
         tree = ROOT / tree
@@ -119,15 +201,7 @@ def main():
         return
     if not reached and not directories:
         return
-    # Every module and host that depends on a reached module, to the top.
-    grown = True
-    while grown:
-        grown = False
-        for name, deps in depends.items():
-            if name not in reached and deps & reached:
-                reached.add(name)
-                grown = True
-    for name in reached:
+    for name in reaching(reached, depends):
         if (ROOT / "modules" / name).is_dir():
             directories.add(f"modules/{name}")
         if name in programs:
