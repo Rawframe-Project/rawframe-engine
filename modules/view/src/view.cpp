@@ -34,8 +34,8 @@ std::expected<void, Failure> checked(const Perspective& view, ViewSize size) noe
                                              [](double value) {
                                                  return std::isfinite(value);
                                              }) &&
-                         std::isfinite(view.yaw) && std::isfinite(view.pitch) && std::isfinite(view.fovY) &&
-                         std::isfinite(view.near);
+                         std::isfinite(view.yaw) && std::isfinite(view.pitch) && std::isfinite(view.roll) &&
+                         std::isfinite(view.fovY) && std::isfinite(view.near);
     if (!kFinite) {
         return std::unexpected{Failure::NotFinite};
     }
@@ -60,12 +60,23 @@ std::expected<void, Failure> checked(const Orthographic& view, ViewSize size) no
 
 } // namespace
 
-Axes axesOf(float yaw, float pitch) noexcept {
+Axes axesOf(float yaw, float pitch, float roll) noexcept {
     constexpr float kSteepest = (std::numbers::pi_v<float> / 2) - 0.001F;
     const float kPitch = std::clamp(pitch, -kSteepest, kSteepest);
     const Vector kForward = {-std::sin(yaw) * std::cos(kPitch), std::sin(kPitch), -std::cos(yaw) * std::cos(kPitch)};
     const Vector kRight = normalized(cross(kForward, {0, 1, 0}));
-    return {.right = kRight, .up = cross(kRight, kForward), .forward = kForward};
+    const Vector kUp = cross(kRight, kForward);
+    if (roll == 0) {
+        return {.right = kRight, .up = kUp, .forward = kForward};
+    }
+    const float kCos = std::cos(roll);
+    const float kSin = std::sin(roll);
+    const auto kTurned = [](const Vector& one, float share, const Vector& other, float rest) {
+        return Vector{(one[0] * share) + (other[0] * rest),
+                      (one[1] * share) + (other[1] * rest),
+                      (one[2] * share) + (other[2] * rest)};
+    };
+    return {.right = kTurned(kRight, kCos, kUp, -kSin), .up = kTurned(kUp, kCos, kRight, kSin), .forward = kForward};
 }
 
 std::optional<Perspective>
@@ -94,7 +105,7 @@ std::expected<Ray, Failure> pointToRay(const Perspective& view, ViewSize size, f
     if (!std::isfinite(x) || !std::isfinite(y)) {
         return std::unexpected{Failure::NotFinite};
     }
-    const auto [kRight, kUp, kForward] = axesOf(view.yaw, view.pitch);
+    const auto [kRight, kUp, kForward] = axesOf(view.yaw, view.pitch, view.roll);
     const float kSlope = std::tan(view.fovY / 2);
     // The point on the plane one meter ahead, in the eye's axes.
     const float kAcross = ((2 * x / size.width) - 1) * kSlope * (size.width / size.height);
@@ -120,7 +131,7 @@ worldToPoint(const Perspective& view, ViewSize size, const std::array<double, 3>
         })) {
         return std::unexpected{Failure::NotFinite};
     }
-    const auto [kRight, kUp, kForward] = axesOf(view.yaw, view.pitch);
+    const auto [kRight, kUp, kForward] = axesOf(view.yaw, view.pitch, view.roll);
     // Relative to the eye in doubles first, as the scene draws.
     const Vector kFrom = {static_cast<float>(world[0] - view.eye[0]),
                           static_cast<float>(world[1] - view.eye[1]),

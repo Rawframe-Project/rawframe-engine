@@ -366,10 +366,16 @@ fn flood(count: i32, seas: [Sea], waters: [model.Model], swells: [model.Model], 
 }
 
 // A player's view from behind and above its ship, looking along its
-// heading and a little down.
-fn frame(count: i32, ships: [Ship], views: [model.Camera], entities: [world.Entity]) {
+// heading and a little down; or from its deck, by the stern, which rolls and
+// pitches with it: there the ship stands still and the horizon leans.
+fn frame(count: i32, ships: [Ship], helms: [controls.Helm], views: [model.Camera], entities: [world.Entity]) {
     let i = 0
     while i < count {
+        if helms[i].deck {
+            views[i] = model.Camera(0.0, HEIGHT + 1.6, LENGTH * 0.8, 0.0, -0.12, 1.0, 0.1, 15.0, u32(0), model.RIDE, 0.0)
+            i = i + 1
+            continue
+        }
         let ahead = Offset(0.0, 0.0, -1.0)
         if Pose3D.has(entities[i]) {
             ahead = turned(Pose3D.get(entities[i]), Offset(0.0, 0.0, -1.0))
@@ -383,7 +389,7 @@ fn frame(count: i32, ships: [Ship], views: [model.Camera], entities: [world.Enti
         let z = ahead.z / flat
         let yaw = f32(math.atan2(f64(0.0 - x), f64(0.0 - z)))
         views[i] = model.Camera(0.0 - x * BEHIND, ABOVE, 0.0 - z * BEHIND, yaw, -0.35, 1.0, 0.1, 15.0, u32(0),
-                                model.FOLLOW)
+                                model.FOLLOW, 0.0)
         i = i + 1
     }
 }

@@ -97,7 +97,8 @@ interpolate rawframe.physics3d.pose
 # darker for each hole in it; the sea round its own ship, wherever
 # that sails, its waves rolled by their material as the float system
 # floats the ships on them, over a broad still plane out to the
-# horizon; and its view from behind and above its ship, along its heading.
+# horizon; and its view from behind and above its ship, along its heading,
+# or, while its player asks, from the deck, which leans with the ship.
 # The rolling sea is the engine's grid, its material written by
 # tools/make_waves.py; a server reads neither.
 material 04b83dddccb26127 waves.rfmaterial
@@ -117,7 +118,7 @@ presentation gale.swell on gale.sea
 present gale.flood flood read gale.sea write gale.water write gale.swell write gale.waters entities lookup rawframe.physics3d.pose
 presentation gale.view on player
 # In every frame, as the ship it follows is shown, and not once a tick.
-frame gale.frame frame read gale.ship write gale.view entities lookup rawframe.physics3d.pose
+frame gale.frame frame read gale.ship read gale.helm write gale.view entities lookup rawframe.physics3d.pose
 # Every other ship's broadsides heard from it as the server's state counts
 # them; a client's own are its predicted effect.
 presentation gale.report on gale.ship

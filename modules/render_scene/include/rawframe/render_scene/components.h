@@ -70,12 +70,16 @@ struct Camera {
     float near = 0;
     float exposure = 0;
     std::uint32_t tonemapper = 0;
-    /// Whether the offsets are from the World's origin, not the pose.
+    /// What the offsets are from: the pose, the World's origin, or what the
+    /// camera rides on.
     std::uint32_t anchor = 0;
+    float roll = 0;
 };
 
 /// `rawframe.model.FIXED`: a camera placed in the World.
 inline constexpr std::uint32_t kCameraFixed = 1;
+/// `rawframe.model.RIDE`: a camera placed and turned in its entity's axes.
+inline constexpr std::uint32_t kCameraRide = 2;
 
 /// `rawframe.model.Coming` as C++ reads it: a camera's place and lens.
 struct Coming {
@@ -86,6 +90,7 @@ struct Coming {
     float pitch = 0;
     float fovY = 0;
     std::uint32_t anchor = 0;
+    float roll = 0;
 };
 
 /// `rawframe.model.View` as C++ reads it: the render

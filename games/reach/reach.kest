@@ -373,7 +373,7 @@ fn frame(count: i32, seats: [Seat], views: [model.Camera]) {
     let i = 0
     while i < count {
         views[i] = model.Camera(f32(seats[i].x), 1.2, f32(seats[i].z), f32(seats[i].heading), -0.5, 1.1, 0.05,
-                                15.0, u32(0), model.FIXED)
+                                15.0, u32(0), model.FIXED, 0.0)
         i = i + 1
     }
 }

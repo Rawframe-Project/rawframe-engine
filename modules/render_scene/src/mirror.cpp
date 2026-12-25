@@ -44,32 +44,6 @@ template <typename Inside> std::vector<Clip> cut(const std::vector<Clip>& shape,
     return kept;
 }
 
-/// The quaternion of a turn whose axes are `right`, `up`, and `back`.
-std::array<float, 4> quaternionOf(const Vector& right, const Vector& up, const Vector& back) noexcept {
-    // From the largest of its four parts, so none is found by dividing by
-    // little.
-    const std::array<float, 4> kSquares = {1 + right[0] - up[1] - back[2],
-                                           1 - right[0] + up[1] - back[2],
-                                           1 - right[0] - up[1] + back[2],
-                                           1 + right[0] + up[1] + back[2]};
-    const auto kMost = static_cast<std::size_t>(std::ranges::max_element(kSquares) - kSquares.begin());
-    const float kRoot = std::sqrt(kSquares.at(kMost));
-    const float kOver = 0.5F / kRoot;
-    const float kX = up[2] - back[1];
-    const float kY = back[0] - right[2];
-    const float kZ = right[1] - up[0];
-    switch (kMost) {
-    case 0:
-        return {kRoot / 2, (up[0] + right[1]) * kOver, (back[0] + right[2]) * kOver, kX * kOver};
-    case 1:
-        return {(up[0] + right[1]) * kOver, kRoot / 2, (back[1] + up[2]) * kOver, kY * kOver};
-    case 2:
-        return {(back[0] + right[2]) * kOver, (back[1] + up[2]) * kOver, kRoot / 2, kZ * kOver};
-    default:
-        return {kX * kOver, kY * kOver, kZ * kOver, kRoot / 2};
-    }
-}
-
 /// The side a flat mesh shows where `instance` places it: up in its own
 /// axes. None where the mesh is not flat there.
 std::optional<FlatSide> sideOf(const ModelInstance& instance, const Bounded& mesh) noexcept {

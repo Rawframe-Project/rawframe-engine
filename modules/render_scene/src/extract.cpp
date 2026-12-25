@@ -367,22 +367,27 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                     state.pose
                         ? static_cast<const physics3d::Pose3D*>(world.getErased(chunk.entities[row], *state.pose))
                         : nullptr;
-                const auto kEye = eyeOf({.offsetX = coming.offsetX,
-                                         .offsetY = coming.offsetY,
-                                         .offsetZ = coming.offsetZ,
-                                         .anchor = coming.anchor},
-                                        pose);
-                const bool kSound = kEye.has_value() &&
-                                    std::ranges::all_of(*kEye,
-                                                        [](double value) {
-                                                            return std::isfinite(value);
-                                                        }) &&
-                                    std::isfinite(coming.yaw) && std::isfinite(coming.pitch) && coming.fovY > 0 &&
-                                    coming.fovY < std::numbers::pi_v<float>;
-                if (kSound) {
+                const auto kPlace = placeOf({.offsetX = coming.offsetX,
+                                             .offsetY = coming.offsetY,
+                                             .offsetZ = coming.offsetZ,
+                                             .yaw = coming.yaw,
+                                             .pitch = coming.pitch,
+                                             .anchor = coming.anchor,
+                                             .roll = coming.roll},
+                                            pose);
+                // Seen as a camera sees, at any aspect and near plane.
+                const SceneCamera kThere = kPlace.has_value() ? SceneCamera{.eye = kPlace->eye,
+                                                                            .yaw = kPlace->yaw,
+                                                                            .pitch = kPlace->pitch,
+                                                                            .fovY = coming.fovY,
+                                                                            .near = 1,
+                                                                            .aspect = 1,
+                                                                            .orientation = kPlace->orientation}
+                                                              : SceneCamera{.fovY = 0};
+                if (seesOf(kThere)) {
                     state.comings.push_back({.entity = chunk.entities[row],
-                                             .eye = *kEye,
-                                             .axes = axesOf(coming.yaw, coming.pitch),
+                                             .eye = kThere.eye,
+                                             .axes = axesOf(kThere),
                                              .half = coming.fovY / 2});
                 }
             }

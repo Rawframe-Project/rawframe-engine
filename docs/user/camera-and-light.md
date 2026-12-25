@@ -28,7 +28,7 @@ fn lens(count: i32, orbits: [Orbit], hidden: [model.AmbientOcclusion], blooms: [
 
 | Component | Fields | What it does |
 |---|---|---|
-| `Camera` | `offsetX`, `offsetY`, `offsetZ`, `yaw`, `pitch`, `fovY`, `near`, `exposure`, `tonemapper`, `anchor` | Where the eye is and where it looks, in meters and radians. `exposure` is its EV100: 15 for a sunny day, lower for dimmer scenes. `anchor` says what the offsets are from: `model.FOLLOW`, the entity it is on, or `model.FIXED`, the World's origin, for a view that stays put. |
+| `Camera` | `offsetX`, `offsetY`, `offsetZ`, `yaw`, `pitch`, `fovY`, `near`, `exposure`, `tonemapper`, `anchor`, `roll` | Where the eye is and where it looks, in meters and radians. `exposure` is its EV100: 15 for a sunny day, lower for dimmer scenes. `anchor` says what the offsets are from: `model.FOLLOW`, the entity it is on; `model.FIXED`, the World's origin, for a view that stays put; or `model.RIDE`, the entity with its turn, so offsets, `yaw`, `pitch` and `roll` are in its axes: a seat in a coach or a plane then banks with it. `roll` leans the eye's head to its right, in radians. A headset looks where the head does and is never leaned by either: its player only faces the way the seat does, so a `RIDE` that passes through straight up or down, as in a loop, turns the player half round in one picture. |
 | `AutoExposure` | `minimum`, `maximum`, `brighten`, `darken`, `compensation`, `low`, `high`, `centered`, `dark`, `bright`, `darkCompensation` | The exposure measured from the picture and kept between two EV100. It moves by `brighten` and `darken` EV a second. `compensation` makes the picture brighter by that many stops. `low` and `high` are the shares of the darkest and up to the brightest pixels it goes by, as 0.1 and 0.9. `centered`, up to one, lets the middle of the picture count more: at one, sixteen times a corner. A picture measured at EV100 `dark` or less takes `darkCompensation` instead, one at `bright` or more the plain one, and one between them its share of both: so evening stays darker than noon. Keep the two ends at least twice as many EV apart as the compensations differ in stops: closer than they differ, the crossing is nearly a step, and wavering light there moves the picture by the whole difference. With `bright` not above `dark` there is one compensation. |
 | `LocalExposure` | `shadows`, `highlights` | A dim room and the day outside its window, both shown. Places darker than middle grey are lifted toward it by the share `shadows`, and brighter ones lowered by `highlights`, up to 0.9. A half does much, and past that a picture turns flat. What is within a stop of its neighbors keeps its contrast, and an evenly lit picture hardly changes. `AutoExposure` still measures the light as it is, and `Bloom` adds a lamp's glow as strong as without it. |
 | `Grading` | `slopeR` to `slopeB`, `offsetR` to `offsetB`, `powerR` to `powerB`, `saturation`, `contrast`, `temperature`, `tint`, `table` | White balance and color, [below](#white-balance-and-color). |
@@ -51,10 +51,10 @@ component 9f0c5d1e-6a43-4b7e-8f35-2d1c7b90a6e4 mygame.next rawframe.model.Coming
 ```
 
 ```kest
-nexts[i] = model.Coming(120.0, 14.0, -30.0, 1.57, -0.1, 0.9, model.FIXED)
+nexts[i] = model.Coming(120.0, 14.0, -30.0, 1.57, -0.1, 0.9, model.FIXED, 0.0)
 ```
 
-Its fields are those of a `Camera` with the same names: `offsetX`, `offsetY`, `offsetZ`, `yaw`, `pitch`, `fovY`, `anchor`. Nothing is drawn for it. What that camera would show, and what casts shadows into it, is loaded before all else that is out of view.
+Its fields are those of a `Camera` with the same names: `offsetX`, `offsetY`, `offsetZ`, `yaw`, `pitch`, `fovY`, `anchor`, `roll`. Nothing is drawn for it. What that camera would show, and what casts shadows into it, is loaded before all else that is out of view.
 
 - **Name it early.** At most some 4 MB go ahead in a frame, so a view of 100 MB takes half a second at 60 frames a second, and longer while the present view has much to load itself. Two seconds are a good start, and a game that knows its cuts can name them all the time.
 - **A model that is hidden until the cut counts,** by a scale or an alpha of nought. One with no `mesh` yet does not: give it its mesh and hide it by its scale.

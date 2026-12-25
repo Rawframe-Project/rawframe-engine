@@ -62,8 +62,9 @@ struct SceneCamera {
     std::vector<PostProcess> postProcesses;
     float elapsed = 0;
     /// The eye's own turn in the World's axes, a unit quaternion (x, y, z,
-    /// w), rolled as a head is: a headset's eye, for which `yaw` and
-    /// `pitch` say nothing; none for the eye `yaw` and `pitch` aim.
+    /// w), rolled as a head is: a headset's eye, or a camera that leans, for
+    /// which `yaw` and `pitch` say no more than where it looks; none for the
+    /// eye `yaw` and `pitch` aim.
     std::optional<std::array<float, 4>> orientation;
     /// How an editor's preview draws the scene.
     view::ViewMode mode = view::ViewMode::Lit;
@@ -106,9 +107,19 @@ struct EyeView {
 /// and lens; the view's size is the caller's.
 [[nodiscard]] view::Perspective perspectiveOf(const SceneCamera& camera) noexcept;
 
-/// Where a camera puts the eye in the World: its offsets from `pose`, or
-/// from the origin when it is fixed; none when it follows and its
-/// entity has no pose.
-[[nodiscard]] std::optional<std::array<double, 3>> eyeOf(const Camera& camera, const physics3d::Pose3D* pose) noexcept;
+/// Where a camera puts the eye in the World and how it is turned there.
+struct CameraPlace {
+    std::array<double, 3> eye{};
+    float yaw = 0;
+    float pitch = 0;
+    /// None for an eye that stands upright, which `yaw` and `pitch` aim.
+    std::optional<std::array<float, 4>> orientation;
+};
+
+/// A camera's place: its offsets from `pose`, from the origin when it is
+/// fixed, or in `pose`'s own axes when it rides, by which its aim is then too;
+/// none when its entity has no pose and it is not fixed. An eye that leans
+/// has an orientation, and the yaw and pitch it looks along with that.
+[[nodiscard]] std::optional<CameraPlace> placeOf(const Camera& camera, const physics3d::Pose3D* pose) noexcept;
 
 } // namespace rawframe::render_scene

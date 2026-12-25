@@ -234,7 +234,8 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
                            {"near", offsetof(Camera, near)},
                            {"exposure", offsetof(Camera, exposure)},
                            {"tonemapper", offsetof(Camera, tonemapper)},
-                           {"anchor", offsetof(Camera, anchor)}}));
+                           {"anchor", offsetof(Camera, anchor)},
+                           {"roll", offsetof(Camera, roll)}}));
     RAWFRAME_TRY(kLaidOut(
         loaded.view.has_value(),
         "rawframe.model.View",
@@ -284,7 +285,8 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
                            {"yaw", offsetof(Coming, yaw)},
                            {"pitch", offsetof(Coming, pitch)},
                            {"fovY", offsetof(Coming, fovY)},
-                           {"anchor", offsetof(Coming, anchor)}}));
+                           {"anchor", offsetof(Coming, anchor)},
+                           {"roll", offsetof(Coming, roll)}}));
     RAWFRAME_TRY(kLaidOut(loaded.contactShadows.has_value(),
                           "rawframe.model.ContactShadows",
                           sizeof(ContactShadows),
