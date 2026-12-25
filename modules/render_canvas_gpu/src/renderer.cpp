@@ -461,7 +461,6 @@ struct CanvasRenderer::State {
         upload.reset();
         if (!writes.empty()) {
             mrhiPassDef def = mrhiDefaultPassDef();
-            def.passClass = mrhi_passTransfer;
             def.accesses = writes.data();
             def.accessCount = static_cast<std::uint32_t>(writes.size());
             mrhiPassId made{};
@@ -564,7 +563,6 @@ struct CanvasRenderer::State {
         const std::array<mrhiAccess, 2> kAccesses = {wholeOf(ground, mrhi_accessCopySource),
                                                      wholeOf(resourceOf(open.picture), mrhi_accessCopyDestination)};
         mrhiPassDef copyDef = mrhiDefaultPassDef();
-        copyDef.passClass = mrhi_passTransfer;
         copyDef.accesses = kAccesses.data();
         copyDef.accessCount = static_cast<std::uint32_t>(kAccesses.size());
         copyDef.neverCull = true;

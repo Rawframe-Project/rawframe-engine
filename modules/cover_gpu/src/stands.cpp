@@ -175,7 +175,7 @@ struct Stands::State {
         if (writes.empty()) {
             return {};
         }
-        RAWFRAME_TRY(addPass(native, frame, "stands upload", writes, true, uploadPass));
+        RAWFRAME_TRY(addPass(native, frame, "stands upload", writes, uploadPass));
         if (!enabled) {
             return {};
         }
@@ -190,7 +190,7 @@ struct Stands::State {
                 accesses.push_back(wholeOf(held.at(read.back()).resource, mrhi_accessStorageRead));
             }
         }
-        return addPass(native, frame, "stands", accesses, false, choosePass);
+        return addPass(native, frame, "stands", accesses, choosePass);
     }
 
     result::Status write() {

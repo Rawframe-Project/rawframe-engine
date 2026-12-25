@@ -41,7 +41,6 @@ bufferAt(std::uint32_t slot, mrhiResourceId resource, std::uint64_t offset, std:
                                      render::Frame& frame,
                                      std::string_view name,
                                      std::span<const mrhiAccess> accesses,
-                                     bool transfer,
                                      mrhiPassId& made);
 
 /// A shader's compute pipelines, one an entry, asked for when they are

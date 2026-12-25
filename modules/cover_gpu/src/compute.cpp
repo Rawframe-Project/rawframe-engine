@@ -51,13 +51,9 @@ result::Status addPass(mrhiDevice* native,
                        render::Frame& frame,
                        std::string_view name,
                        std::span<const mrhiAccess> accesses,
-                       bool transfer,
                        mrhiPassId& made) {
     mrhiPassDef def = mrhiDefaultPassDef();
     render::timePass(frame, def, name);
-    if (transfer) {
-        def.passClass = mrhi_passTransfer;
-    }
     def.accesses = accesses.data();
     def.accessCount = static_cast<std::uint32_t>(accesses.size());
     if (const mrhiResult kAdded = mrhiAddPass(native, &def, &made); kAdded != mrhi_success) {

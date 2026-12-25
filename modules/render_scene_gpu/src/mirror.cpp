@@ -183,7 +183,6 @@ result::Status MirrorPass::addPasses(const DeviceMeshes& meshes, const std::vect
     const std::array<mrhiAccess, 2> kCopied = {levelsOf(models_.scene(), mrhi_accessCopySource, 0, 1),
                                                levelsOf(seen_.picture, mrhi_accessCopyDestination, 0, 1)};
     mrhiPassDef copy = mrhiDefaultPassDef();
-    copy.passClass = mrhi_passTransfer;
     copy.accesses = kCopied.data();
     copy.accessCount = static_cast<std::uint32_t>(kCopied.size());
     if (const mrhiResult kAdded = mrhiAddPass(native_, &copy, &copying_); kAdded != mrhi_success) {
