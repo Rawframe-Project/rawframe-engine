@@ -108,14 +108,19 @@ RAWFRAME_TEST(AHeldGameRefusesWhatIsNotHeldOrTooLarge) {
     RAWFRAME_EXPECT(kPadded((std::size_t{1} << 20U) + 1) && kPadded(std::size_t{8} << 20U));
     RAWFRAME_EXPECT(!kPadded((std::size_t{8} << 20U) + 1));
     // A scene may be as large as the cook reads one: 16 MiB, and no more.
-    const auto kWide = [&](std::size_t bytes) {
-        Held held = files;
-        held.emplace_back("wide.game", game.substr(0, game.find("spawn 3")) + "scene wide.scene\n");
-        held.emplace_back("wide.scene", std::string{kEmptyScene} + std::string(bytes - kEmptyScene.size(), ' '));
-        return world_kest::GameFiles::fromHeld("wide.game", held).has_value();
-    };
-    RAWFRAME_EXPECT(kWide((std::size_t{1} << 20U) + 1) && kWide(std::size_t{16} << 20U));
-    RAWFRAME_EXPECT(!kWide((std::size_t{16} << 20U) + 1));
+    scene::Scene wide;
+    for (std::uint64_t at = 1; at <= 16384; ++at) {
+        wide.entities.push_back({.id = {0, at}, .name = "one of many", .components = {}});
+    }
+    const std::string kWide = *scene::writeScene(wide);
+    RAWFRAME_EXPECT(kWide.size() > std::size_t{1} << 20U);
+    files.emplace_back("wide.game", game.substr(0, game.find("spawn 3")) + "scene wide.scene\n");
+    files.emplace_back("wide.scene", kWide);
+    RAWFRAME_EXPECT(world_kest::GameFiles::fromHeld("wide.game", files).has_value());
+    files.back().second.resize((std::size_t{16} << 20U) + 1, ' ');
+    const auto kRefused = world_kest::GameFiles::fromHeld("wide.game", files);
+    RAWFRAME_EXPECT(!kRefused.has_value() &&
+                    kRefused.error().description() == "a game file is larger than it may be");
     // A Kest file over 1 MiB, as from a directory.
     files.emplace_back("large.kest", std::string((std::size_t{1} << 20U) + 1, ' '));
     RAWFRAME_EXPECT(!world_kest::GameFiles::fromHeld("movers.game", files).has_value());
