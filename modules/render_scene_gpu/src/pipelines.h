@@ -375,6 +375,8 @@ struct Pipelines {
     /// while a loading covers the picture, `Device::compilesWide`): whether none
     /// is left for the next frame.
     bool wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled);
+    /// The same for a frame that would draw `materials`, before there is one.
+    bool wantPrograms(std::span<const render_scene::SceneMaterial> materials);
 
     /// The pipeline `program` draws `shade` with, made; none before, and
     /// for a program refused.
