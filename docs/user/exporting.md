@@ -6,11 +6,11 @@
 rawframe-export <game directory> <output directory> [options]
 ```
 
-The game is `<directory name>.game` unless `--game` names it. The tools (`rawframe-cook`, `rawframe-build`, `rawframe-server`, `rawframe-client`, `rawframe-play`) are found beside `rawframe-export` unless `--tools <directory>` or `--cook`, `--build`, `--server`, `--client` and `--play` name them. The programs a player gets come from `player/` beside the tools where the package has it: the shipping build, without what serves development alone. The output directory must not exist or be empty.
+The game is `<directory name>.game` unless `--game` names it. The tools (`rawframe-cook`, `rawframe-build`, `rawframe-server`, `rawframe-client`, `rawframe-play`) are found beside `rawframe-export` unless `--tools <directory>` or `--cook`, `--build`, `--server`, `--client` and `--play` name them. The programs a player gets come from `player/` beside the tools where the package has it: the shipping build, without what serves development alone. The output directory must not exist or be empty. A game without an `actions` line is refused: its client has nothing to play it with.
 
 ## A native folder
 
-The default. Running the folder's launcher, named after the game, starts the game's server on this machine's loopback and then a client pinned to the certificate the server makes. The port is taken from the game's identity (20000 to 29999), so two exported games run at once; `--port` names one. `--title` sets the title of the window, or of a web export's page, and `--icon <image>` its icon (else the game's own `icon.png`).
+The default. Running the folder's launcher, named after the game, starts the game's server on this machine's loopback and, beside it, a client that shows its loading screen until the server listens and then joins it, pinned to the certificate the server makes. On Windows a message tells the player when either ends with an error, and where its log is. The port is taken from the game's identity (20000 to 29999), so two exported games run at once; `--port` names one. `--title` sets the title of the window, or of a web export's page, and `--icon <image>` its icon (else the game's own `icon.png`).
 
 ## Signing
 

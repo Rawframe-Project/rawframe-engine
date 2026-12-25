@@ -20,7 +20,7 @@ if(RAWFRAME_BUILD_TESTS)
              WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(export_missing_player PROPERTIES
                          PASS_REGULAR_EXPRESSION
-                         "export: 1\nrawframe-export: the web player's rawframe-web-client.wasm is not at [^\n]*nowhere[^\n]*\nfolder left: no\nwithout a player: 1\nrawframe-export: the tools at [^\n]* came without the web player[^\n]*(\n[^\n]*)*half a player: 1\nrawframe-export: the dedicated server is not at [^\n]*player[^\n]*\nanother player: 1\nrawframe-export: the programs in [^\n]*player are of version 0.0.1 and these tools of")
+                         "export: 1\nrawframe-export: the web player's rawframe-web-client.wasm is not at [^\n]*nowhere[^\n]*\nfolder left: no\nwithout a player: 1\nrawframe-export: the tools at [^\n]* came without the web player[^\n]*(\n[^\n]*)*half a player: 1\nrawframe-export: the dedicated server is not at [^\n]*player[^\n]*\nanother player: 1\nrawframe-export: the programs in [^\n]*player are of version 0.0.1 and these tools of[^\n]*(\n[^\n]*)*without controls: 1\nrawframe-export: [^\n]*arena.game has no `actions` line")
     # Runners exported for Android: its package's configuration pinned
     # to the identity the exported server holds, and that server, started as
     # written, admitting a bot that plays from the package's library.

@@ -35,3 +35,8 @@ cp "$4" "$work/tools/player/rawframe-client$suffix"
 "$1" "$5" "$work/out" --tools "$work/tools" --cook "$2" --build "$3" --play "$1" >"$work/said.txt" 2>&1
 echo "another player: $?"
 cat "$work/said.txt"
+# A game nobody could play, having no controls.
+"$1" "$(dirname "$5")/arena" "$work/out" --cook "$2" --build "$3" --server "$4" --client "$4" --play "$1" \
+    >"$work/said.txt" 2>&1
+echo "without controls: $?"
+cat "$work/said.txt"
