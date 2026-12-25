@@ -4,9 +4,51 @@
 #include "tables.h"
 
 #include <algorithm>
+#include <bit>
 #include <utility>
 
 namespace rawframe::render_scene_gpu {
+
+std::vector<std::uint64_t> looksOf(const render_scene::SceneFrame& scene,
+                                   const render::DeviceTextures& textures,
+                                   const Pipelines& pipelines,
+                                   std::uint64_t picture) {
+    std::vector<std::uint64_t> looks;
+    looks.reserve(scene.materials.size());
+    for (std::size_t at = 0; at < scene.materials.size(); ++at) {
+        std::uint64_t look = 0;
+        for (const float kEach : scene.materials[at]) {
+            look = mixed(look, std::bit_cast<std::uint32_t>(kEach));
+        }
+        const auto kSampled = [&](const render_scene::SceneTexture& texture) {
+            if (texture.id == 0) {
+                return;
+            }
+            const std::shared_ptr<const texture::Texture> kImage = textures.image(texture.id);
+            look = mixed(look, reinterpret_cast<std::uintptr_t>(kImage.get()));
+            look = kImage == nullptr && textures.resource(texture.id) != 0 ? mixed(look, picture) : look;
+        };
+        if (at < scene.textures.size()) {
+            const render_scene::SceneTextures& kTextures = scene.textures[at];
+            for (const render_scene::SceneTexture* const kEach :
+                 {&kTextures.base, &kTextures.packed, &kTextures.emission, &kTextures.normal}) {
+                kSampled(*kEach);
+            }
+            std::ranges::for_each(kTextures.own, kSampled);
+        }
+        const material::ProgramMaterial* const kProgram =
+            at < scene.programs.size() ? scene.programs[at].get() : nullptr;
+        look = mixed(look, reinterpret_cast<std::uintptr_t>(kProgram));
+        // One for each side a caster may be drawn from.
+        for (const Side kSide : {Side::Front, Side::Turned, Side::Both}) {
+            const bool kMade = kProgram != nullptr &&
+                               pipelines.programPipeline(kProgram, Shade::CutCasting, kSide, false, false) != nullptr;
+            look = mixed(look, kMade ? 1 : 0);
+        }
+        looks.push_back(look);
+    }
+    return looks;
+}
 
 KeptSquares::KeptSquares(mrhiDevice* native) noexcept : native_(native) {
 }

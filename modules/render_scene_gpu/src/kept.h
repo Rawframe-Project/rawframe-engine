@@ -5,6 +5,8 @@
 // what moves is drawn over that into the atlas the lit passes read.
 
 #include "meshes.h"
+#include "pipelines.h"
+#include "rawframe/render/textures.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/result/result.h"
 
@@ -24,6 +26,14 @@ namespace rawframe::render_scene_gpu {
     made = (made ^ (made >> 27U)) * 0x94D049BB133111EBU;
     return made ^ (made >> 31U);
 }
+
+/// A number for each of `scene`'s materials as a caster is cut by it now: what it
+/// says of itself, the pictures it has on the device, and which of its program's
+/// pipelines are there. One that a view draws is another one each `picture`.
+[[nodiscard]] std::vector<std::uint64_t> looksOf(const render_scene::SceneFrame& scene,
+                                                 const render::DeviceTextures& textures,
+                                                 const Pipelines& pipelines,
+                                                 std::uint64_t picture);
 
 class KeptSquares {
 public:
