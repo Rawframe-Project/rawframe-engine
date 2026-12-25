@@ -130,6 +130,8 @@ void Skyline::stand(const Vector& center, float radius, const std::array<Vector,
     };
     const int kAcross = kPieces(axes[0]);
     const int kDown = kPieces(axes[1]);
+    // What hangs over the eye, as a wire, hides no more than its own height.
+    const float kTall = std::min(center[1] + kHigh, 2 * kHigh);
     const float kWide =
         std::max(kLong(axes[0]) / static_cast<float>(kAcross), kLong(axes[1]) / static_cast<float>(kDown));
     // As the thing grows out of what is too small to see.
@@ -139,7 +141,7 @@ void Skyline::stand(const Vector& center, float radius, const std::array<Vector,
         for (int down = 0; down < kDown; ++down) {
             const float kV = ((2 * static_cast<float>(down)) + 1) / static_cast<float>(kDown) - 1;
             raise(center[0] + (kU * axes[0][0]) + (kV * axes[1][0]),
-                  center[1] + kHigh,
+                  kTall,
                   center[2] + (kU * axes[0][2]) + (kV * axes[1][2]),
                   kWide,
                   kSeen);

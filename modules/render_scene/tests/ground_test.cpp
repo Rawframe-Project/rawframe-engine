@@ -180,7 +180,8 @@ RAWFRAME_TEST(AFrameListsTheGroundsItShowsWithTheirTextures) {
 
 RAWFRAME_TEST(WhatStandsAboutARoomIsItsSkyline) {
     // A room of 2 by 2 by 2 meters on a plain, a ridge 40 meters to the north
-    // of it, 20 high, and a tower to the east, 30 meters off and 24 high.
+    // of it, 20 high, and a tower to the east, 30 meters off and 24 high; to the
+    // south a wire hangs over the plain.
     terrain::Ground made;
     made.terrain.columns = 193;
     made.terrain.rows = 193;
@@ -199,6 +200,7 @@ RAWFRAME_TEST(WhatStandsAboutARoomIsItsSkyline) {
                                             .ground = kGround}}});
     rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = -96, .z = -96});
     rig.spawn(Model{.mesh = kBox, .scaleX = 4, .scaleY = 12, .scaleZ = 4}, physics3d::Pose3D{.x = 34, .y = 12});
+    rig.spawn(Model{.mesh = kBox, .scaleX = 20, .scaleY = 0.01F, .scaleZ = 0.01F}, physics3d::Pose3D{.y = 8, .z = 10});
     // Its own walls, and what stands in it, are none of what is outside.
     rig.spawn(Model{.mesh = kBox, .scaleX = 1.1F, .scaleY = 1.1F, .scaleZ = 1.1F}, physics3d::Pose3D{.y = 1});
     SceneCamera camera{.eye = {0, 1, 0}, .fovY = 1, .aspect = 1};
@@ -217,10 +219,10 @@ RAWFRAME_TEST(WhatStandsAboutARoomIsItsSkyline) {
             return;
         }
         if (step == 0) {
-            // North is the middle way, east a quarter on; behind there is nothing.
+            // North is the middle way, east a quarter on; behind there is next to nothing.
             std::printf("skyline: north %.3f, east %.3f, south %.3f\n", kNow[32], kNow[16], kNow[0]);
             RAWFRAME_EXPECT(std::abs(kNow[32] - (19.0F / 40)) < 0.06F && std::abs(kNow[16] - (23.0F / 34)) < 0.1F &&
-                            kNow[0] == 0 && kNow[8] < 0.01F);
+                            kNow[0] < 0.01F && kNow[8] < 0.01F);
         }
         for (std::size_t way = 0; way < kNow.size() && !last.empty(); ++way) {
             most = std::max(most, std::abs(kNow[way] - last[way]));
