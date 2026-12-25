@@ -24,8 +24,7 @@ static_assert(sizeof(GatherBlock) == 16, "the bloom's first shader reads its blo
 /// one before and with the same part of the bloom's intensity. They are the same
 /// in every picture, and in a finer one the levels before them only lead down to
 /// them. So a glow has the same light at any number of lines, and is as wide a
-/// part of the picture's height, upright or level; a picture of few lines lacks
-/// the first of them, and spreads that much less.
+/// part of the picture's height, upright or level.
 inline constexpr std::size_t kBloomLevels = 8;
 
 /// The bloom, when the view asks: the scene's light, after

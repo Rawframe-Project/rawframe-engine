@@ -11,11 +11,13 @@ namespace rawframe::render_scene_gpu {
 namespace {
 
 /// How many lines the finest level that carries the glow has: a quarter of a
-/// picture of some 1,080.
-constexpr std::uint32_t kBloomLines = 256;
+/// picture of some 1,080. The last has two.
+constexpr std::uint32_t kBloomLines = 1U << kBloomLevels;
 /// How many times finer the picture may be than the first level it is gathered
 /// into: past that the thirteen taps, four texels apart, leave texels out.
 constexpr float kMostAtOnce = 4.5F;
+/// The widest a level gets, of a picture that is a mere strip.
+constexpr std::uint32_t kWidest = 4096;
 
 mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
     return mrhiAccess{
@@ -54,29 +56,21 @@ result::Status BloomPass::declare(const render_scene::SceneFrame& frame,
         return {};
     };
     // The levels that carry the glow have as many lines in every picture, so it
-    // is as wide in all of them, with no step from one size to the next.
-    std::uint32_t lines = kBloomLines;
-    while (lines * 2 > height) {
-        lines /= 2;
-    }
-    // From a picture too fine for one step to the first of them, a quarter of it
-    // and halvings lead down.
-    if (static_cast<float>(height) > static_cast<float>(lines) * kMostAtOnce) {
+    // is as wide in all of them, with no step from one size to the next. From a picture too fine for one step to the
+    // first of them, a quarter of it and halvings lead down.
+    if (static_cast<float>(height) > static_cast<float>(kBloomLines) * kMostAtOnce) {
         std::uint32_t across = (width + 3) / 4;
         std::uint32_t down = (height + 3) / 4;
         RAWFRAME_TRY(kLevel(across, down));
-        while (down > lines * 2) {
+        while (down > kBloomLines * 2) {
             across = (across + 1) / 2;
             down = (down + 1) / 2;
             RAWFRAME_TRY(kLevel(across, down));
         }
     }
-    for (; lines >= 2; lines /= 2) {
-        RAWFRAME_TRY(kLevel(std::max<std::uint32_t>(((width * lines) + (height / 2)) / height, 1), lines));
-    }
-    enabled_ = !levels_.empty();
-    if (!enabled_) {
-        return {};
+    for (std::uint32_t lines = kBloomLines; lines >= 2; lines /= 2) {
+        const std::uint32_t kAcross = ((width * lines) + (height / 2)) / height;
+        RAWFRAME_TRY(kLevel(std::clamp<std::uint32_t>(kAcross, 1, kWidest), lines));
     }
     block_ = GatherBlock{.threshold = {frame.bloom.threshold, 0, 0, 0}};
     mrhiBufferDef def = mrhiDefaultBufferDef();
