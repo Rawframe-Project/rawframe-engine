@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -70,6 +71,44 @@ std::string refusalOf(const result::Error& error, std::string_view part) {
     return made;
 }
 
+constexpr std::uint32_t bitOf(Shade shade) noexcept {
+    return 1U << static_cast<std::uint32_t>(shade);
+}
+
+/// Which shade each variant is for: `variantOf` read backwards.
+constexpr std::array<Shade, kLabels.size()> kShadeOf = [] {
+    std::array<Shade, kLabels.size()> made{};
+    for (std::uint32_t shade = 0; shade <= static_cast<std::uint32_t>(Shade::Water); ++shade) {
+        for (const bool kDecaled : {false, true}) {
+            for (const bool kMultisampled : {false, true}) {
+                made.at(variantOf(static_cast<Shade>(shade), kDecaled, kMultisampled)) = static_cast<Shade>(shade);
+            }
+        }
+    }
+    return made;
+}();
+
+/// What a pass before the lit one draws of a whole surface.
+constexpr std::uint32_t kBeside = bitOf(Shade::Depth) | bitOf(Shade::Surfaces) | bitOf(Shade::BentSurfaces);
+
+/// The shades a surface is drawn in that nothing shows through, `cut` by its
+/// coverage or whole, and its shadow.
+constexpr std::uint32_t shadesOf(bool cut) noexcept {
+    return cut ? bitOf(Shade::Masked) | bitOf(Shade::Cut) | bitOf(Shade::CutSurfaces) | bitOf(Shade::CutBentSurfaces) |
+                     bitOf(Shade::CutCasting)
+               : bitOf(Shade::Lit) | kBeside | bitOf(Shade::Casting);
+}
+
+/// The shades the models of `program` are drawn in, as `placeDraws` tells them
+/// apart.
+std::uint32_t shadesOf(const material::ProgramMaterial& program, bool cut) noexcept {
+    if (program.blend != material::Blend::Translucent && !program.transmits) {
+        return shadesOf(cut);
+    }
+    return bitOf(Shade::CutCasting) |
+           (program.reachesBehind ? bitOf(Shade::Water) | kBeside : bitOf(Shade::Glass));
+}
+
 std::string textOf(const base::Bits128& digest) {
     std::string text(base::kBits128HexDigits, '0');
     base::formatBits128Hex(digest, std::span<char, base::kBits128HexDigits>{text.data(), text.size()});
@@ -84,12 +123,22 @@ base::Bits128 programScene() noexcept {
     return kDigest;
 }
 
-void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named,
-                             std::span<const std::uint64_t> ids,
-                             bool decaled,
-                             bool sampled) {
-    for (std::size_t place = 0; place < named.size(); ++place) {
-        const std::shared_ptr<const material::ProgramMaterial>& kProgram = named[place];
+void Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled) {
+    // A cover's and a stand's plants are never seen through, and what several of
+    // a stand's materials share is cut whatever each of them says.
+    std::map<std::uint32_t, bool> plants;
+    for (const render_scene::SceneCover& kCover : frame.covers) {
+        for (const auto& [kNamed, kPlace] : kCover.materials) {
+            plants.try_emplace(kPlace, false);
+        }
+    }
+    for (const render_scene::SceneStand& kStand : frame.stands) {
+        for (const auto& [kNamed, kPlace] : kStand.materials) {
+            plants[kPlace] = true;
+        }
+    }
+    for (std::size_t place = 0; place < frame.programs.size(); ++place) {
+        const std::shared_ptr<const material::ProgramMaterial>& kProgram = frame.programs[place];
         if (kProgram == nullptr) {
             continue;
         }
@@ -97,7 +146,7 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
         ProgramShading& shading = at->second;
         if (made) {
             shading.program = kProgram;
-            shading.material = place < ids.size() ? ids[place] : 0;
+            shading.material = place < frame.materialIds.size() ? frame.materialIds[place] : 0;
             // Linked with another scene's shaders, it would read this one's
             // blocks and slots as theirs: drawn wrong, or not at all.
             if (kProgram->scene != programScene()) {
@@ -117,6 +166,13 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
                     shading.refusal = refusalOf(kMade.error(), kBytes == &kProgram->containers ? "scene" : "shadow");
                 }
             }
+        }
+        // Only those its models are drawn in: a shader takes long to compile,
+        // and most of a program's are for models it never has.
+        const bool kCut = place < frame.materials.size() && frame.materials[place][14] > 0;
+        shading.shades |= shadesOf(*kProgram, kCut);
+        if (const auto kPlants = plants.find(static_cast<std::uint32_t>(place)); kPlants != plants.end()) {
+            shading.shades |= shadesOf(kCut) | (kPlants->second ? shadesOf(true) : 0);
         }
         // The prepass's surfaces are wanted once a view wants them.
         const bool kSurfaced = asked_.at(static_cast<std::size_t>(Effect::Surfaces));
@@ -141,7 +197,7 @@ void Pipelines::wantPrograms(std::span<const std::shared_ptr<const material::Pro
                                        : kDepth ? variant == 20
                                        : kBent  ? variant >= 24
                                                 : !kCasting && variant >= 15;
-            if (shading.asked.at(variant) || (kDecaled && !decaled) || (kMultisampled && !sampled) ||
+            if (shading.asked.at(variant) || (shading.shades & bitOf(kShadeOf.at(variant))) == 0 || (kDecaled && !decaled) || (kMultisampled && !sampled) ||
                 (!kLit && variant < 18 && kPrepass > 0 && !kSurfaced) || (kMoving && !kProgram->moves) ||
                 (kWater && !kProgram->reachesBehind) || (kBent && (kMultisampled ? !kMirrorSampled : !kReflecting))) {
                 continue;

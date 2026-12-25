@@ -119,6 +119,8 @@ struct ProgramShading {
     mrhiShaderId shadowShader{};
     std::array<Asked, 30> variants{};
     std::array<bool, 30> asked{};
+    /// The shades its models are drawn in, a bit each.
+    std::uint32_t shades = 0;
     bool refused = false;
     /// What refused it, as the device said, and whether that was told.
     std::string refusal;
@@ -356,15 +358,12 @@ struct Pipelines {
         return framesWanted_.at(static_cast<std::size_t>(effect));
     }
 
-    /// Each of `named`'s programs' lit pipelines a frame draws with asked
-    /// for, plain and, where the frame wants them, under decals and
-    /// multisampled (`sampled`); those asked before polled. A program refused
-    /// is refused for good, and is no frame's failure. `ids` are the materials'
-    /// identities, at the places of `named`.
-    void wantPrograms(std::span<const std::shared_ptr<const material::ProgramMaterial>> named,
-                      std::span<const std::uint64_t> ids,
-                      bool decaled,
-                      bool sampled);
+    /// The pipelines of each of `frame`'s programs asked for, those its models
+    /// and plants are drawn with, whether any is in view yet or not: plain and,
+    /// where the frame wants them, under decals and multisampled (`sampled`);
+    /// those asked before polled. A program refused is refused for good, and is
+    /// no frame's failure.
+    void wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled);
 
     /// The pipeline `program` draws `shade` with, made; none before, and
     /// for a program refused.
