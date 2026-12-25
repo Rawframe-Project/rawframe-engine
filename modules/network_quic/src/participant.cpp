@@ -19,6 +19,7 @@ using diagnostics::EventIdentity;
 
 constexpr EventIdentity kReady{"network_quic", "ready"};
 constexpr EventIdentity kUnwritten{"network_quic", "fingerprint_unwritten"};
+constexpr EventIdentity kUnpinned{"network_quic", "pin_unread"};
 constexpr EventIdentity kRenewed{"network_quic", "identity_renewed"};
 constexpr EventIdentity kUnrenewed{"network_quic", "identity_unrenewed"};
 /// A self-signed identity's days: thirty, or thirteen where browsers
@@ -94,11 +95,12 @@ public:
     QuicTransport(std::unique_ptr<QuicNetwork> network,
                   std::optional<Fingerprint> identity,
                   std::optional<std::string> fingerprintFile,
+                  std::optional<std::string> awaitedPin,
                   std::optional<Renewal> renewal,
                   const network::LinkConditions& conditions,
                   const execution::MonotonicSource& clock)
         : network_(std::move(network)), identity_(identity), fingerprintFile_(std::move(fingerprintFile)),
-          renewal_(renewal), conditions_(conditions), clock_(&clock) {
+          awaitedPin_(std::move(awaitedPin)), renewal_(renewal), conditions_(conditions), clock_(&clock) {
     }
 
     /// Each provider over the conditions set, as a slower link would be:
@@ -151,6 +153,9 @@ public:
         if (frame.iteration % 60 == 0) {
             context_->reportMemory(quicHeapBytes().value_or(0));
         }
+        if (awaitedPin_.has_value()) {
+            lookForPin();
+        }
         if (!written_) {
             written_ = true;
             writeFingerprint();
@@ -166,6 +171,25 @@ public:
     }
 
 private:
+    /// The awaited pin, once its file is there. Its server writes it whole, so
+    /// what holds anything else is no pin, and is waited on no longer.
+    void lookForPin() {
+        const auto kText = readFile(*awaitedPin_);
+        if (!kText.has_value() || trimmed(*kText).empty()) {
+            return;
+        }
+        const auto kParsed = parseFingerprint(trimmed(*kText));
+        if (kParsed.has_value()) {
+            network_->pin(*kParsed);
+        } else {
+            context_->emitter().log(diagnostics::Severity::Error,
+                                    kUnpinned,
+                                    "the awaited pin's file holds no fingerprint: this client connects to no server",
+                                    {diagnostics::field("path", std::string_view{*awaitedPin_})});
+        }
+        awaitedPin_.reset();
+    }
+
     /// The fingerprint file, whole or not at all. Unwritten, it is tried
     /// again twice a second and its error logged once: on Windows the
     /// rename fails while another process, a virus scanner among them,
@@ -217,6 +241,8 @@ private:
     std::optional<Fingerprint> identity_;
     /// Where the fingerprint goes on the first iteration and each renewal.
     std::optional<std::string> fingerprintFile_;
+    /// The file whose fingerprint is to be pinned once it is there.
+    std::optional<std::string> awaitedPin_;
     bool written_ = false;
     /// The last write of the fingerprint file failed.
     bool unwritten_ = false;
@@ -303,7 +329,16 @@ result::Result<composition::ParticipantOwner> makeQuic(composition::ParticipantC
         .webTransport = kBrowsers == "true",
         .processors = static_cast<std::uint32_t>(kProcessors)};
     RAWFRAME_TRY_ASSIGN(settings.certificate, identityOf(configuration, settings.webTransport));
-    RAWFRAME_TRY_ASSIGN(settings.pin, pinOf(configuration));
+    RAWFRAME_TRY_ASSIGN(settings.pinAwaited, configuration.truth("network.quic.pin_awaited", false));
+    std::optional<std::string> awaitedPin;
+    if (settings.pinAwaited) {
+        awaitedPin = configuration.path("network.quic.pin_file");
+        if (!awaitedPin.has_value() || configuration.text("network.quic.pin").has_value()) {
+            return badFile("network.quic.pin_awaited awaits a network.quic.pin_file, beside no network.quic.pin");
+        }
+    } else {
+        RAWFRAME_TRY_ASSIGN(settings.pin, pinOf(configuration));
+    }
     std::optional<Fingerprint> identity;
     if (settings.certificate.has_value()) {
         RAWFRAME_TRY_ASSIGN(identity, fingerprintOf(*settings.certificate));
@@ -328,8 +363,13 @@ result::Result<composition::ParticipantOwner> makeQuic(composition::ParticipantC
     }
     std::optional<std::string> fingerprintFile = configuration.path("network.quic.fingerprint_file");
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<QuicNetwork> network, QuicNetwork::create(std::move(settings)));
-    return composition::ParticipantOwner{new QuicTransport{
-        std::move(network), identity, std::move(fingerprintFile), renewal, kConditions, context.clock()}};
+    return composition::ParticipantOwner{new QuicTransport{std::move(network),
+                                                           identity,
+                                                           std::move(fingerprintFile),
+                                                           std::move(awaitedPin),
+                                                           renewal,
+                                                           kConditions,
+                                                           context.clock()}};
 }
 
 } // namespace

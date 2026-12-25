@@ -1,8 +1,9 @@
 // A standalone game's launcher (the standalone export, which may start a
 // local dedicated-server process). It starts the
-// game's dedicated server, waits for the certificate fingerprint the server
-// writes as it listens, starts the client pinned to that file, and when the
-// client ends, asks the server to stop as a Host stops and kills it if it
+// game's dedicated server and its client side by side, so that both load at
+// once: the client awaits the certificate fingerprint the server writes as it
+// listens (`network.quic.pin_awaited`), and connects then. When the
+// client ends, the launcher asks the server to stop as a Host stops and kills it if it
 // has not within its grace. A stop asked of the launcher (Ctrl+C, SIGTERM,
 // the console closing) is passed on the same way, client first.
 //
@@ -18,6 +19,7 @@
 //   play.client_config   its configuration, which pins the fingerprint
 //   play.client_log      where its output goes (optional)
 //   play.fingerprint     the file the server writes and the client pins
+//   play.title           the game's name, for what is told the player
 //   play.wait_ms         how long the server has to listen (30000)
 //   play.grace_ms        how long it has to stop (10000)
 //
@@ -47,7 +49,8 @@
 //
 // On Windows it is a windowed program, so a player starting it sees no
 // console; started so, with no standard error, its own lines go to
-// `play.log` beside it.
+// `play.log` beside it, and what ended a game that did not end well is told the
+// player in a message.
 
 #include "rawframe/composition/configuration.h"
 #include "rawframe/process/child.h"
@@ -244,6 +247,36 @@ bool followed(const Follow& follow, std::chrono::milliseconds grace) {
     return true;
 }
 
+#if defined(_WIN32)
+/// Whether a player started this with nowhere to read what it writes.
+bool unread = false;
+#endif
+
+/// Says that `who` (the server, the client) ended the game and how, and to a
+/// player who reads no console, in a message.
+void tell(const composition::Configuration& configuration, const std::string& who, const std::string& how) {
+    std::fprintf(stderr, "rawframe-play: the %s %s\n", who.c_str(), how.c_str());
+#if defined(_WIN32)
+    if (unread) {
+        const auto kWide = [](std::string_view text) {
+            std::wstring wide(text.size(), L'\0');
+            wide.resize(static_cast<std::size_t>(::MultiByteToWideChar(
+                CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), static_cast<int>(wide.size()))));
+            return wide;
+        };
+        const std::string kLog = configuration.path("play." + who + "_log").value_or("");
+        const std::string kSaid =
+            "The game stopped: its " + who + " " + how + "." + (kLog.empty() ? "" : "\n\nWhat it said is in\n" + kLog);
+        ::MessageBoxW(nullptr,
+                      kWide(kSaid).c_str(),
+                      kWide(configuration.text("play.title").value_or("Rawframe")).c_str(),
+                      MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    }
+#else
+    static_cast<void>(configuration);
+#endif
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -255,6 +288,7 @@ int main(int argc, char** argv) {
         const std::filesystem::path kLog =
             std::filesystem::canonical(process::ownExecutable(), beside).parent_path() / "play.log";
         static_cast<void>(std::freopen(kLog.string().c_str(), "w", stderr));
+        unread = true;
     }
 #endif
     std::filesystem::path file;
@@ -318,41 +352,44 @@ int main(int argc, char** argv) {
                                          .stopsWithThis = true,
                                          .given = kOwnPlayer});
     if (!server.has_value()) {
-        std::fprintf(stderr, "rawframe-play: %s\n", std::string{server.error().description()}.c_str());
+        tell(configuration, "server", "cannot be started (" + std::string{server.error().description()} + ")");
         return 1;
     }
-    const auto kUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds{*kWait};
-    while (!written(*kFingerprint)) {
-        if (server->exited().has_value() || stopAsked.load(std::memory_order_acquire) ||
-            std::chrono::steady_clock::now() > kUntil) {
-            std::fputs("rawframe-play: the server did not listen\n", stderr);
-            stopWithin(*server, kGraceTime);
-            return 1;
-        }
-        std::this_thread::sleep_for(kPoll);
-    }
-
     auto client = process::Child::start({.program = *kClient,
                                          .arguments = {"--config", *kClientConfig},
                                          .output = configuration.path("play.client_log").value_or(""),
                                          .stopsWithThis = true,
                                          .given = kOwnPlayer});
     if (!client.has_value()) {
-        std::fprintf(stderr, "rawframe-play: %s\n", std::string{client.error().description()}.c_str());
         stopWithin(*server, kGraceTime);
+        tell(configuration, "client", "cannot be started (" + std::string{client.error().description()} + ")");
         return 1;
     }
-    // Until the client ends, the server ends, or a stop is asked.
+    // Until the client ends, the server ends or listens too late, or a stop is
+    // asked.
+    const auto kUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds{*kWait};
+    bool listening = false;
     while (!client->exited().has_value() && !server->exited().has_value() &&
            !stopAsked.load(std::memory_order_acquire)) {
+        listening = listening || written(*kFingerprint);
+        if (!listening && std::chrono::steady_clock::now() > kUntil) {
+            break;
+        }
         std::this_thread::sleep_for(kPoll);
     }
-    const bool kServerFirst = server->exited().has_value() && !client->exited().has_value();
-    const int kClientCode = stopWithin(*client, kGraceTime);
+    const bool kStopped = stopAsked.load(std::memory_order_acquire);
+    const bool kClientFirst = client->exited().has_value();
+    const bool kServerFirst = !kClientFirst && server->exited().has_value();
+    const int kClientCode = stopWithin(*client, kGraceTime, "client");
     const int kServerCode = stopWithin(*server, kGraceTime);
-    if (kServerFirst) {
-        std::fprintf(stderr, "rawframe-play: the server ended first, with %d\n", kServerCode);
+    if (!kStopped && !kClientFirst) {
+        tell(configuration,
+             "server",
+             kServerFirst ? "ended with " + std::to_string(kServerCode) : std::string{"did not listen in time"});
         return 1;
+    }
+    if (!kStopped && kClientCode != 0) {
+        tell(configuration, "client", "ended with " + std::to_string(kClientCode));
     }
     return kClientCode;
 }

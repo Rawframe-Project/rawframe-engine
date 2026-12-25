@@ -36,6 +36,7 @@ host.iteration_rate = 120
 kest.game = $game
 kest.plan_only = true
 network.quic.pin_file = fingerprint
+network.quic.pin_awaited = true
 bots.count = 1
 bots.endpoint = 127.0.0.1:$port
 CONF
