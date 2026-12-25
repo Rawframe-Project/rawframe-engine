@@ -315,6 +315,7 @@ public:
     /// `kWorkersNotCompiling`: while nothing is drawn yet, and nothing else
     /// wants the processor as much. `kMostBuildsAtOnce` otherwise.
     void compileWide(bool wide) noexcept;
+    [[nodiscard]] bool compilesWide() const noexcept;
     /// Its Vulkan objects, once ready on a Vulkan adapter; none otherwise.
     [[nodiscard]] std::optional<VulkanObjects> vulkan() const noexcept;
 

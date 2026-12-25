@@ -753,6 +753,10 @@ void Device::compileWide(bool wide) noexcept {
     state_->builds->allow(wide ? std::max(kNarrow, kWorkers - std::min(kWorkers, kWorkersNotCompiling)) : kNarrow);
 }
 
+bool Device::compilesWide() const noexcept {
+    return state_->wide;
+}
+
 Builds* Device::builds() const noexcept {
     return state_->builds.get();
 }
