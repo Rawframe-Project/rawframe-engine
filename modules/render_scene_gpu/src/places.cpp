@@ -3,6 +3,7 @@
 #include "rawframe/base/half.h"
 #include "rawframe/light_volume/sharing.h"
 #include "tables.h"
+#include "windows.h"
 
 #include <algorithm>
 #include <cmath>
@@ -19,7 +20,7 @@ using light_volume::Vector3;
 
 /// The stride between uniform blocks: no device asks offsets aligned past
 /// 256 bytes.
-constexpr std::uint64_t kStride = 512;
+constexpr std::uint64_t kStride = 768;
 static_assert(kStride >= sizeof(PlacingBlock) && kStride % 256 == 0);
 /// The words a place's sight takes on the device, and the places one
 /// workgroup lights, as the shader's entry says.
@@ -54,6 +55,15 @@ light_volume::Terms termsOf(const std::array<std::array<float, 4>, 9>& given) no
     light_volume::Terms terms{};
     for (std::size_t term = 0; term < 9; ++term) {
         terms[term] = {given[term][0], given[term][1], given[term][2]};
+    }
+    return terms;
+}
+
+/// How much of what is seen each way is a room's own, by its picture's alpha.
+light_volume::Terms ownTermsOf(const std::array<std::array<float, 4>, 9>& given) noexcept {
+    light_volume::Terms terms{};
+    for (std::size_t term = 0; term < 9; ++term) {
+        terms[term] = {given[term][3], 0, 0};
     }
     return terms;
 }
@@ -235,8 +245,12 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
     const light_volume::Box& kThing = thing;
     std::vector<std::size_t> rooms;
     std::vector<light_volume::Box> boxes;
+    // What its places see outside lies past those its picture was taken in too.
+    const float kCounted = blocks[at].light[1];
+    const std::array<std::size_t, kMostTakenIn> kTaken =
+        takenIn(frame, at, kCounted > 0 ? static_cast<std::uint32_t>(std::lround(1 / kCounted)) : 1);
     for (std::size_t room = at + 1; room < kAll; ++room) {
-        if ((blocks[room].extent[3] >= 0.5F || kPlacesOf(room) != nullptr) &&
+        if (!std::ranges::contains(kTaken, room) && (blocks[room].extent[3] >= 0.5F || kPlacesOf(room) != nullptr) &&
             light_volume::shareIn(kThing, kBoxOf(room)) > 0) {
             rooms.push_back(room);
             boxes.push_back(kBoxOf(room));
@@ -248,7 +262,7 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
     const Vector3& kHalf = frame.probes[at].places->half;
     const std::size_t kLong = longestOf(kHalf);
     std::vector<std::size_t> turnOf(kRooms, 0);
-    std::vector<std::array<Vector3, kWays>> shows(kRooms);
+    std::vector<Around> shows(kRooms);
     for (std::size_t each = 0; each < kRooms; ++each) {
         const std::size_t kRoom = rooms[each];
         bool reached = false;
@@ -266,11 +280,21 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
             turns.each.emplace_back(kTurn, turnedWays(kTurn));
         }
         const light_volume::Terms kTerms = light_volume::comingOf(termsOf(blocks[kRoom].irradiance));
+        const ProbeBlock& kBlock = blocks[kRoom];
+        const bool kWindows = kBlock.light[2] > 0.5F;
+        const light_volume::Terms kOwn = light_volume::comingOf(ownTermsOf(kBlock.irradiance));
         for (std::size_t way = 0; way < kWays && frame.probes[kRoom].environment != 0; ++way) {
-            shows[each][way] =
-                light_volume::along(kTerms, into(axes[kRoom], outOf(axes[at], light_volume::ways()[way].toward)));
+            const Vector3 kWay = into(axes[kRoom], outOf(axes[at], light_volume::ways()[way].toward));
+            const Vector3 kPicture = light_volume::along(kTerms, kWay);
+            const float kIsOwn = kWindows ? std::clamp(light_volume::along(kOwn, kWay)[0], 0.0F, 1.0F) : 1.0F;
+            // Its own places say what it sees of the outside, and its picture is
+            // of its walls alone. Without them, the picture's windows say it.
+            const bool kPlaced = kPlacesOf(kRoom) != nullptr;
+            const float kPast = kPlaced ? 0 : 1 - kIsOwn;
+            const float kWalls = kPlaced ? std::max(kIsOwn, 0.1F) : 1.0F;
             for (std::size_t channel = 0; channel < 3; ++channel) {
-                shows[each][way][channel] *= blocks[kRoom].light[channel];
+                shows[each][way][channel] =
+                    (kBlock.light[0] * kPicture[channel] / kWalls) + (kPast * kBlock.through[channel]);
             }
         }
     }
@@ -334,7 +358,7 @@ std::vector<DevicePlaces::Around> DevicePlaces::aroundOf(const render_scene::Sce
                     comes[room][way][channel] =
                         ((1 - through) * shows[room][way][channel]) + (through * kBeyond[way][channel]);
                 }
-                comes[room][way][3] = through * kBeyond[way][3];
+                comes[room][way][3] = ((1 - through) * shows[room][way][3]) + (through * kBeyond[way][3]);
             }
         }
         around[point] = kTogether(
@@ -371,9 +395,12 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
     float unit = 1e-6F;
     for (std::size_t channel = 0; channel < 3; ++channel) {
         const float kSky = view.sky[channel] * std::max(1.0F, view.irradiance[0][channel] * 0.282095F);
-        unit = std::max({unit, kSky + view.above[channel], view.ground[channel] + view.below[channel]});
+        unit = std::max({unit,
+                         kSky + view.above[channel],
+                         view.ground[channel] + view.below[channel],
+                         view.land[channel] + view.landInSun[channel]});
         for (std::size_t at = 0; at < blocks.size(); ++at) {
-            unit = std::max(unit, blocks[at].light[channel] * blocks[at].irradiance[0][channel] * 0.282095F);
+            unit = std::max(unit, blocks[at].light[0] * blocks[at].irradiance[0][channel] * 0.282095F);
         }
     }
     std::vector<std::array<Vector3, 3>> axes;
@@ -392,13 +419,17 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
         PlacingBlock placing{
             .turn = room.turn,
             .extent = {kVolume.half[0], kVolume.half[1], kVolume.half[2], 0},
-            .walls = {kProbe.environment != 0 ? room.place[3] : -1, room.light[0], 0, 0},
+            .walls = {kProbe.environment != 0 ? room.place[3] : -1, room.light[0], room.light[1], 0},
             .sky = {view.sky[0], view.sky[1], view.sky[2], view.environment[3]},
             .ground = view.ground,
             .above = view.above,
             .below = {view.below[0], view.below[1], view.below[2], 1 / unit},
+            .land = view.land,
+            .landInSun = view.landInSun,
+            .toSun = view.toSun,
             .what = {static_cast<std::uint32_t>(kVolume.seen.size()), 0, static_cast<std::uint32_t>(first), 0},
-            .count = {kVolume.count[0], kVolume.count[1], kVolume.count[2], 0}};
+            .count = {kVolume.count[0], kVolume.count[1], kVolume.count[2], 0},
+            .skyline = view.skyline};
         for (std::size_t way = 0; way < kWays; ++way) {
             placing.shares[way / 4][way % 4] = light_volume::ways()[way].share;
         }
@@ -420,11 +451,10 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
                 mean.outside[way] = static_cast<std::uint8_t>(std::lround(kHeld.open[way] * 255));
                 mean.from[way] = 0x88;
             }
-            const light_volume::Terms kSky = light_volume::comingOf(termsOf(view.irradiance));
+            const Outside kOutside{frame, view};
             const light_volume::Terms kMean = light_volume::litBy(mean, [&](const Vector3& way) {
                 const Vector3 kWay = outOf(axes[kAt], way);
-                const float kUp = kWay[1] > 0 ? 1.0F : 0.0F;
-                const Vector3 kPicture = light_volume::along(kSky, kWay);
+                const Vector3 kLooks = kOutside.along(kWay);
                 const std::size_t kIn = light_volume::wayOf(way);
                 Vector3 light{};
                 float leaves = 0;
@@ -435,17 +465,14 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
                     leaves += kPoint[kIn][3] / static_cast<float>(kAround.size());
                 }
                 for (std::size_t channel = 0; channel < 3; ++channel) {
-                    const float kLooks = view.environment[3] > 0.5F
-                                             ? view.sky[channel] * kPicture[channel]
-                                             : std::lerp(view.ground[channel], view.sky[channel], kUp);
-                    light[channel] += leaves * (kLooks + std::lerp(view.below[channel], view.above[channel], kUp));
+                    light[channel] += leaves * kLooks[channel];
                 }
                 return light;
             });
             for (std::size_t term = 0; term < 9; ++term) {
                 room.irradiance[term] = {kMean[term][0], kMean[term][1], kMean[term][2], 0};
             }
-            room.light = {1, 1, 1, 0};
+            room.light = {1, 0, 0, 0};
             room.extent[3] = 1;
         }
         room.within = {kVolume.half[0], kVolume.half[1], kVolume.half[2], unit};

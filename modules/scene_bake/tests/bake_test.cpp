@@ -68,6 +68,32 @@ RAWFRAME_TEST(EachDirectionIsTakenFromTheFaceThatLooksItsWay) {
     }
     const auto kTurned = pictureOf(turned, 64);
     RAWFRAME_EXPECT(kTurned.has_value() && at(*kTurned, 0.75, 0.5)[0] == 6 && at(*kTurned, 0.4, 0.01)[0] == 3);
+    // In a box of 2 by 1 by 4 meters, with walls all about but past +X, where
+    // what is seen lies 5 meters off, and at -X, a little outside its box.
+    std::vector<BakedFace> room = kFaces;
+    for (std::size_t face = 0; face < room.size(); ++face) {
+        const std::array<float, 6> kAhead = {5, 1.1F, 0.5F, 0.5F, 2, 2};
+        room[face].light.ahead.assign(room[face].light.light.size() / 3, kAhead[face]);
+    }
+    // And in a hall about it, eight meters long past +X, turned by a half turn.
+    const std::array<double, 3> kMiddle = {10, 0, 0};
+    std::vector<render_scene::ProbeInstance> probes(2);
+    probes[0].probe = {.halfX = 1, .halfY = 0.5F, .halfZ = 2, .environment = 1};
+    probes[0].position = kMiddle;
+    probes[1].probe = {.halfX = 5, .halfY = 5, .halfZ = 5, .environment = 2};
+    probes[1].position = {13, 0, 0};
+    probes[1].rotation = {0, 1, 0, 0};
+    const auto kRoom = pictureOf(room, 64, roomsAbout(std::span{probes}.first(1), probes[0]));
+    const auto kInHall = pictureOf(room, 64, roomsAbout(probes, probes[0]));
+    RAWFRAME_EXPECT(kInHall.has_value() && std::ranges::min(kInHall->own) == 2 && at(*kInHall, 0.75, 0.5)[0] == 1);
+    RAWFRAME_EXPECT(kRoom.has_value() && kRoom->own.size() * 3 == kRoom->rgb.size());
+    if (kRoom.has_value() && kRoom->own.size() == std::size_t{64} * 32) {
+        const auto kOwn = [&kRoom](std::size_t x, std::size_t y) {
+            return kRoom->own[(y * 64) + x];
+        };
+        RAWFRAME_EXPECT(kOwn(48, 16) == 0 && at(*kRoom, 0.75, 0.5)[0] == 0 && kOwn(16, 16) == 1 &&
+                        at(*kRoom, 0.25, 0.5)[0] == 2 && kOwn(32, 16) == 1 && kOwn(25, 0) == 1);
+    }
     // None without a face that fills its sides.
     std::vector<BakedFace> empty(1);
     RAWFRAME_EXPECT(!pictureOf(empty, 64).has_value());

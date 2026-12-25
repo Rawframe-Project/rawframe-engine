@@ -28,14 +28,18 @@ struct PlacingBlock {
     std::array<float, 4> ground{};
     std::array<float, 4> above{};
     std::array<float, 4> below{};
+    std::array<float, 4> land{};
+    std::array<float, 4> landInSun{};
+    std::array<float, 4> toSun{};
     std::array<std::uint32_t, 4> what{};
     std::array<std::uint32_t, 4> count{};
     /// What comes from the rooms round this one: the first two ways of its
     /// first point in the list, its points, and the axis they lie along.
     std::array<std::uint32_t, 4> round{};
     std::array<std::array<float, 4>, light_volume::kWays / 4> shares{};
+    std::array<std::array<float, 4>, 16> skyline{};
 };
-static_assert(sizeof(PlacingBlock) == 448, "the places' shader reads a volume as 448 bytes");
+static_assert(sizeof(PlacingBlock) == 752, "the places' shader reads a volume as 752 bytes");
 
 /// The rooms lit by place: what each place of their light volumes sees, kept
 /// on the device while a frame shows them, and each frame the light it makes

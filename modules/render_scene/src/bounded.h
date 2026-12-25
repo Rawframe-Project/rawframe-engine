@@ -62,6 +62,9 @@ struct Bounded {
     /// Its least and its greatest along each axis.
     Vector low{};
     Vector high{};
+    /// How much of that box hides what is behind it, seen from its sides, at the
+    /// most: next to nothing of a bundle of wires, all of it of a house.
+    float fills = 1;
     /// Its parts, the next joined to one of the same material, and those of
     /// its coarser levels, whose indices lie behind its own.
     std::vector<DrawnLevel> levels;

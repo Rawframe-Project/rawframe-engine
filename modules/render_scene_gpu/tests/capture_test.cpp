@@ -68,6 +68,9 @@ RAWFRAME_TEST(AFramesLightIsReadBackInPhysicalUnits) {
         RAWFRAME_EXPECT(std::abs(kLight->light[kCenter] - 1000) < 10 &&
                         std::abs(kLight->light[kCenter + 1] - 500) < 5 &&
                         std::abs(kLight->light[kCenter + 2] - 250) < 2.5F && kLight->light[0] < 0.01F);
+        // The box's near side, and nothing beside it.
+        RAWFRAME_EXPECT(kLight->ahead.size() * 3 == kLight->light.size() &&
+                        std::abs(kLight->ahead[kCenter / 3] - 2.5F) < 0.01F && std::isinf(kLight->ahead[0]));
         const auto kAgain = (*made)->captured();
         RAWFRAME_EXPECT(kAgain.has_value() && !kAgain->has_value());
     }
