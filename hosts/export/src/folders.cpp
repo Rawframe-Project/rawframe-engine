@@ -189,6 +189,7 @@ bool writeNative(const Exported& exported, const std::array<fs::path, 4>& progra
         "scene.pipeline_states = pipelines.states\nwindow.title = " +
         exported.title + "\n" + kContent +
         "kest.plan_only = true\nnetwork.quic.pin_file = fingerprint\n"
+        "network.quic.pin_awaited = true\n"
         "bots.endpoint = 127.0.0.1:" +
         exported.port + "\n" +
         (exported.headset ? "# Shown on a headset where the system's OpenXR runtime has one, played\n"
@@ -202,7 +203,8 @@ bool writeNative(const Exported& exported, const std::array<fs::path, 4>& progra
         kSuffix + "\nplay.server_config = server.conf\nplay.server_log = server.log\n" +
         "play.client = rawframe-client" + kSuffix +
         "\nplay.client_config = client.conf\nplay.client_log = client.log\n"
-        "play.fingerprint = fingerprint\n" +
+        "play.fingerprint = fingerprint\nplay.title = " +
+        exported.title + "\n" +
         (exported.follow.has_value()
              ? "# Before each play, the game's channel followed and its Release installed.\n"
                "play.installer = rawframe-install" +

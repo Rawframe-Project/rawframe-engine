@@ -328,6 +328,7 @@ result::Status Play::launch() {
                                      {"world.overload_ms", "0"}},
                                     {{"kest.game", kGame},
                                      {"network.quic.pin_file", (kAt / "server.fingerprint").string()},
+                                     {"network.quic.pin_awaited", "true"},
                                      {"bots.endpoint", "127.0.0.1:" + kPort},
                                      {"network.quic.self_signed", "true"},
                                      {"network.quic.fingerprint_file", (kAt / "client.fingerprint").string()},
@@ -383,6 +384,13 @@ result::Status Play::launch() {
                                                .output = kAt / "server.log",
                                                .stopsWithThis = true,
                                                .given = {{process::kOwnPlayerVariable, ownPlayer_}}}));
+    // Beside it, so both load at once: it awaits the server's fingerprint.
+    RAWFRAME_TRY_ASSIGN(client_,
+                        process::Child::start({.program = settings_.client,
+                                               .arguments = {"--config", (directory_ / "client.conf").string()},
+                                               .output = directory_ / "client.log",
+                                               .stopsWithThis = true,
+                                               .given = {{process::kOwnPlayerVariable, ownPlayer_}}}));
     return {};
 }
 
@@ -398,19 +406,6 @@ result::Status Play::advance() {
     const bool kClientEnded = client_.has_value() && client_->exited().has_value();
     if ((kServerEnded || kClientEnded) && !admitted_ && launches_ < kLaunches) {
         return launch();
-    }
-    std::error_code error;
-    if (client_.has_value() || std::filesystem::file_size(directory_ / "server.fingerprint", error) == 0 || error) {
-        return {};
-    }
-    if (!client_.has_value()) {
-        RAWFRAME_TRY_ASSIGN(client_,
-                            process::Child::start({.program = settings_.client,
-                                                   .arguments = {"--config", (directory_ / "client.conf").string()},
-                                                   .output = directory_ / "client.log",
-                                                   .stopsWithThis = true,
-                                                   .given = {{process::kOwnPlayerVariable, ownPlayer_}}}));
-        return {};
     }
     return {};
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The launcher plays a game as a standalone export does: it starts
-# the dedicated server, waits for its fingerprint, starts the client pinned
-# to it (here a bots process with one bot, which plays for eight seconds and
-# ends), and then asks the server to stop. Prints the client's log, the
+# the dedicated server and the client side by side (here a bots process with one
+# bot, which awaits the server's fingerprint, plays for eight seconds and ends),
+# and then asks the server to stop. Prints the client's log, the
 # server's, and the launcher's exit code. Run from the repository root.
 #
 #   launched.sh <rawframe-play> <rawframe-server> <rawframe-bots> <game>
@@ -38,6 +38,7 @@ host.iteration_rate = 120
 kest.game = $game
 kest.plan_only = true
 network.quic.pin_file = fingerprint
+network.quic.pin_awaited = true
 bots.count = 1
 bots.endpoint = 127.0.0.1:$port
 CONF

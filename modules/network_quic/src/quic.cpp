@@ -236,7 +236,7 @@ public:
     }
 
     result::Result<ConnectionId> connect(const network::Endpoint& endpoint) override {
-        if (core_->clientConfiguration == nullptr) {
+        if (core_->clientConfiguration == nullptr || !core_->settings->pin.has_value()) {
             return fail(result::ErrorClass::FailedPrecondition,
                         QuicError::MissingIdentity,
                         "connecting needs a pinned fingerprint in the QUIC settings");
@@ -605,6 +605,13 @@ result::Status QuicNetwork::renew(const Certificate& certificate) {
     return {};
 }
 
+void QuicNetwork::pin(const Fingerprint& accepted) noexcept {
+    // Read by MsQuic's threads for a connection alone, and none was made yet.
+    if (state_->settings.pinAwaited && !state_->settings.pin.has_value()) {
+        state_->settings.pin = accepted;
+    }
+}
+
 result::Result<std::unique_ptr<network::Provider>> QuicNetwork::provider(const network::ProviderProfile& profile) {
     if (profile.application.empty() || profile.application.size() > 255 || profile.maximumConnections == 0 ||
         profile.maximumStreamsPerConnection == 0 || profile.maximumStreamSend == 0 || profile.maximumDatagram == 0 ||
@@ -641,7 +648,7 @@ result::Result<std::unique_ptr<network::Provider>> QuicNetwork::provider(const n
             return fail(result::ErrorClass::Unavailable, QuicError::BadCertificate, "MsQuic refused the certificate");
         }
     }
-    if (state_->settings.pin.has_value()) {
+    if (state_->settings.pin.has_value() || state_->settings.pinAwaited) {
         // Validation is ours: the certificate must be the pinned one, and
         // nothing about who signed it matters.
         QUIC_CREDENTIAL_CONFIG credential{};
