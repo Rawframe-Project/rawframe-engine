@@ -148,7 +148,8 @@ struct Probe
     float4 extent;
     float4 turn;
     float4 light;
-    float4 irradiance[9];
+    // Its row among the rooms' words, whence its picture's irradiance is read.
+    uint row;
     // The box of the places it is lit by (places.slang), half its sides, and
     // what their light is told in, nought where it has none; how many there
     // are along each axis, and where their light begins, in sixteen bytes.
@@ -620,24 +621,53 @@ Left cutNormal(Corner corner, bool front: SV_IsFrontFace)
     return surfaceOf(corner, evaluated);
 }
 
-// The irradiance over π a picture gives a surface facing `normal`, per unit
-// of the picture's light: its spherical harmonics summed.
-float3 irradianceOf(float4 terms[9], float3 normal)
+// What each of a picture's nine terms weighs in the irradiance over π of a
+// surface facing one way: its spherical harmonics there.
+struct Weights
 {
-    return ownIrradianceOf(terms, normal).rgb;
+    float4 first;
+    float4 second;
+    float ninth;
 }
 
-// The same, and last how much of what `normal` faces the picture has light for.
-float4 ownIrradianceOf(float4 terms[9], float3 normal)
+Weights weightsOf(float3 normal)
 {
+    Weights weights;
+    weights.first = float4(0.282095, 0.488603 * normal.yzx);
+    weights.second = float4(1.092548 * normal.x * normal.y,
+                            1.092548 * normal.y * normal.z,
+                            0.315392 * (3.0 * normal.z * normal.z - 1.0),
+                            1.092548 * normal.x * normal.z);
+    weights.ninth = 0.546274 * (normal.x * normal.x - normal.y * normal.y);
+    return weights;
+}
+
+// The irradiance over π a picture gives a surface facing `normal`, per unit
+// of the picture's light.
+float3 irradianceOf(float4 terms[9], float3 normal)
+{
+    const Weights weights = weightsOf(normal);
+    const float3 sum = terms[0].rgb * weights.first.x + terms[1].rgb * weights.first.y +
+                       terms[2].rgb * weights.first.z + terms[3].rgb * weights.first.w +
+                       terms[4].rgb * weights.second.x + terms[5].rgb * weights.second.y +
+                       terms[6].rgb * weights.second.z + terms[7].rgb * weights.second.w +
+                       terms[8].rgb * weights.ninth;
+    return max(sum, float3(0.0));
+}
+
+// The same of the picture of the room whose row this is, and last how much of
+// what `normal` faces the picture has light for. Its terms are summed as they
+// are read: an array of them costs more than all else here on a device that
+// keeps what does not fit its registers in memory.
+float4 roomGives(uint row, float3 normal)
+{
+    const Weights weights = weightsOf(normal);
     const float4 sum =
-        terms[0] * 0.282095 +
-        (terms[1] * normal.y + terms[2] * normal.z + terms[3] * normal.x) * 0.488603 +
-        (terms[4] * (normal.x * normal.y) + terms[5] * (normal.y * normal.z) +
-         terms[7] * (normal.x * normal.z)) *
-            1.092548 +
-        terms[6] * (0.315392 * (3.0 * normal.z * normal.z - 1.0)) +
-        terms[8] * (0.546274 * (normal.x * normal.x - normal.y * normal.y));
+        asfloat(rooms[row + 4u]) * weights.first.x + asfloat(rooms[row + 5u]) * weights.first.y +
+        asfloat(rooms[row + 6u]) * weights.first.z + asfloat(rooms[row + 7u]) * weights.first.w +
+        asfloat(rooms[row + 8u]) * weights.second.x + asfloat(rooms[row + 9u]) * weights.second.y +
+        asfloat(rooms[row + 10u]) * weights.second.z + asfloat(rooms[row + 11u]) * weights.second.w +
+        asfloat(rooms[row + 12u]) * weights.ninth;
     return max(sum, float4(0.0));
 }
 
@@ -1006,10 +1036,7 @@ Probe probeAt(uint at)
     probe.extent = asfloat(rooms[first + 1u]);
     probe.turn = asfloat(rooms[first + 2u]);
     probe.light = asfloat(rooms[first + 3u]);
-    for (uint term = 0u; term < 9u; ++term)
-    {
-        probe.irradiance[term] = asfloat(rooms[first + 4u + term]);
-    }
+    probe.row = first;
     probe.within = asfloat(rooms[first + 13u]);
     probe.places = rooms[first + 14u];
     probe.windows = asfloat(rooms[first + 15u]);
@@ -1051,10 +1078,27 @@ float3 byWindows(Probe probe, float alpha)
     return (1.0 - ownOf(probe, alpha)) * probe.through.rgb;
 }
 
-// The light at `at`, on a surface facing `normal`, both along the axes of
-// `probe`'s box, as the nine terms of `irradianceOf`: that of the eight places
-// round it, without those that something stands before (light_volume::lightAt).
-void placedAt(Probe probe, float3 at, float3 normal, out float4 terms[9])
+// Nine terms of three halves, laid end to end in four rows, weighed.
+float3 weighed(uint4 a, uint4 b, uint4 c, uint2 d, Weights weights)
+{
+    const float4 v0 = float4(unpackHalf2x16ToFloat(a.x), unpackHalf2x16ToFloat(a.y));
+    const float4 v1 = float4(unpackHalf2x16ToFloat(a.z), unpackHalf2x16ToFloat(a.w));
+    const float4 v2 = float4(unpackHalf2x16ToFloat(b.x), unpackHalf2x16ToFloat(b.y));
+    const float4 v3 = float4(unpackHalf2x16ToFloat(b.z), unpackHalf2x16ToFloat(b.w));
+    const float4 v4 = float4(unpackHalf2x16ToFloat(c.x), unpackHalf2x16ToFloat(c.y));
+    const float4 v5 = float4(unpackHalf2x16ToFloat(c.z), unpackHalf2x16ToFloat(c.w));
+    const float3 v6 = float3(unpackHalf2x16ToFloat(d.x), unpackHalf2x16ToFloat(d.y).x);
+    return v0.xyz * weights.first.x + float3(v0.w, v1.xy) * weights.first.y + float3(v1.zw, v2.x) * weights.first.z +
+           v2.yzw * weights.first.w + v3.xyz * weights.second.x + float3(v3.w, v4.xy) * weights.second.y +
+           float3(v4.zw, v5.x) * weights.second.z + v5.yzw * weights.second.w + v6 * weights.ninth;
+}
+
+// The irradiance over π at `at`, on a surface facing `normal`, toward it, as
+// `about`, and toward `way`, as `shown`, all along the axes of `probe`'s box:
+// that of the eight places round it, without those that something stands before
+// (light_volume::lightAt). Each place's terms are summed toward the two as they
+// are read, as `roomGives` does.
+void placedAt(Probe probe, float3 at, float3 normal, float3 way, out float3 about, out float3 shown)
 {
     const float3 count = float3(probe.places.xyz);
     const float3 apart = 2.0 * probe.within.xyz / (count - 0.8);
@@ -1065,11 +1109,10 @@ void placedAt(Probe probe, float3 at, float3 normal, out float4 terms[9])
     const float3 low = min(floor(along), count - 2.0);
     const float3 between = along - low;
     const float farthest = 2.0 * length(apart);
-    float4 sums[7];
-    for (uint four = 0u; four < 7u; ++four)
-    {
-        sums[four] = float4(0.0);
-    }
+    const Weights toNormal = weightsOf(normal);
+    const Weights toWay = weightsOf(way);
+    about = float3(0.0);
+    shown = float3(0.0);
     float whole = 0.0;
     for (uint corner = 0u; corner < 8u; ++corner)
     {
@@ -1079,37 +1122,24 @@ void placedAt(Probe probe, float3 at, float3 normal, out float4 terms[9])
                            (uint(stands.x) + probe.places.x * (uint(stands.y) + probe.places.y * uint(stands.z))) * 8u;
         const float3 toward = asked - ((stands + 0.1) * apart - probe.within.xyz);
         // The distances begin at the place's fifteenth word.
-        const uint way = 56u + wayOf(toward);
-        const uint seen = (rooms[first + way / 16u][(way / 4u) % 4u] >> ((way % 4u) * 8u)) & 255u;
+        const uint facing = 56u + wayOf(toward);
+        const uint seen = (rooms[first + facing / 16u][(facing / 4u) % 4u] >> ((facing % 4u) * 8u)) & 255u;
         const float sees = float(seen) / 255.0 * farthest;
         const float3 shares = lerp(1.0 - between, between, up);
         const float past = clamp((length(toward) - sees) / max(0.25 * sees, 1e-3), 0.0, 1.0);
-        float share = max(shares.x * shares.y * shares.z, 1e-3) * max((1.0 - past) * (1.0 - past), 1e-7);
         const uint4 last = rooms[first + 3u];
-        share *= unpackHalf2x16ToFloat(last.y).y;
-        for (uint four = 0u; four < 4u; ++four)
-        {
-            const uint4 halves = four == 3u ? last : rooms[first + four];
-            sums[four * 2u] += share * float4(unpackHalf2x16ToFloat(halves.x), unpackHalf2x16ToFloat(halves.y));
-            if (four < 3u)
-            {
-                sums[four * 2u + 1u] +=
-                    share * float4(unpackHalf2x16ToFloat(halves.z), unpackHalf2x16ToFloat(halves.w));
-            }
-        }
+        const float share = max(shares.x * shares.y * shares.z, 1e-3) * max((1.0 - past) * (1.0 - past), 1e-7) *
+                            unpackHalf2x16ToFloat(last.y).y;
+        const uint4 a = rooms[first];
+        const uint4 b = rooms[first + 1u];
+        const uint4 c = rooms[first + 2u];
+        about += share * weighed(a, b, c, last.xy, toNormal);
+        shown += share * weighed(a, b, c, last.xy, toWay);
         whole += share;
     }
-    // Nine terms of three, laid end to end.
     const float each = probe.within.w / max(whole, 1e-20);
-    terms[0] = each * float4(sums[0].xyz, 0.0);
-    terms[1] = each * float4(sums[0].w, sums[1].xy, 0.0);
-    terms[2] = each * float4(sums[1].zw, sums[2].x, 0.0);
-    terms[3] = each * float4(sums[2].yzw, 0.0);
-    terms[4] = each * float4(sums[3].xyz, 0.0);
-    terms[5] = each * float4(sums[3].w, sums[4].xy, 0.0);
-    terms[6] = each * float4(sums[4].zw, sums[5].x, 0.0);
-    terms[7] = each * float4(sums[5].yzw, 0.0);
-    terms[8] = each * float4(sums[6].xyz, 0.0);
+    about = max(each * about, float3(0.0));
+    shown = max(each * shown, float3(0.0));
 }
 
 // The light around a surface at `placed` facing `normal`, over π: indoors what
@@ -1131,14 +1161,15 @@ float3 givenAt(uint4 range, float3 placed, float3 normal)
         const float3 facing = unturned(probe.turn, normal);
         if (probe.within.w > 0.0)
         {
-            float4 terms[9];
-            placedAt(probe, unturned(probe.turn, placed - probe.place.xyz), facing, terms);
-            around += holds * irradianceOf(terms, facing);
+            float3 about;
+            float3 same;
+            placedAt(probe, unturned(probe.turn, placed - probe.place.xyz), facing, facing, about, same);
+            around += holds * about;
             open -= holds;
         }
         else
         {
-            const float4 seen = ownIrradianceOf(probe.irradiance, facing);
+            const float4 seen = roomGives(probe.row, facing);
             around += holds * (probe.light.x * seen.rgb + byWindows(probe, seen.a));
             open -= holds;
         }
@@ -1187,15 +1218,17 @@ float3 probedAt(uint4 range,
         float ownAbout = 1.0;
         if (probe.within.w > 0.0 && (aroundToo || probe.place.w < 0.0))
         {
-            float4 terms[9];
-            placedAt(probe, unturned(probe.turn, placed - probe.place.xyz), facing, terms);
-            shown = irradianceOf(terms, unturned(probe.turn, mirrored));
-            about = irradianceOf(terms, facing);
+            placedAt(probe,
+                     unturned(probe.turn, placed - probe.place.xyz),
+                     facing,
+                     unturned(probe.turn, mirrored),
+                     about,
+                     shown);
         }
         else
         {
-            const float4 seen = ownIrradianceOf(probe.irradiance, normalize(toward));
-            const float4 seenAbout = ownIrradianceOf(probe.irradiance, facing);
+            const float4 seen = roomGives(probe.row, normalize(toward));
+            const float4 seenAbout = roomGives(probe.row, facing);
             shown = probe.light.x * seen.rgb;
             about = probe.light.x * seenAbout.rgb;
             own = seen.a;
