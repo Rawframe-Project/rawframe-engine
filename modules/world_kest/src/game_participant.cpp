@@ -1096,7 +1096,7 @@ private:
         }
         RAWFRAME_TRY(checkPhysicsLayouts(game_, *program_, layouts_));
         if (!planOnly_ && game_.physics->dimensions == 3) {
-            physics3d_ = physics3dSettingsOf(game_, files_->meshes());
+            physics3d_ = physics3dSettingsOf(game_, *files_);
         } else if (!planOnly_) {
             physics2d_ = physics2dSettingsOf(game_, files_->tilemaps());
         }

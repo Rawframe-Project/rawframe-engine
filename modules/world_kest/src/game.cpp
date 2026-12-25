@@ -1294,6 +1294,11 @@ std::string spawnValue(const GameDescription& game, std::string_view component, 
         if (kMesh != game.meshes.end()) {
             return std::to_string(kMesh->id);
         }
+        // A stand's trunks the same way.
+        const auto kStand = std::ranges::find(game.stands, value.value, &GameStand::path);
+        if (kStand != game.stands.end()) {
+            return std::to_string(kStand->id);
+        }
     }
     // A surface's or a volume's area by its name.
     if (value.field == "area" &&

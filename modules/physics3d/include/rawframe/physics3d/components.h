@@ -241,7 +241,7 @@ struct Character3D {
     float stanceHeight = 0;
 };
 
-/// Which of the physics settings' meshes a body of Shape::Mesh is made of,
+/// Which of the physics settings' meshes or stands a body of Shape::Mesh is made of,
 /// by the identity the game gives it. Changing it makes the body again.
 struct Mesh3D {
     static constexpr schema::ComponentTypeId kComponentTypeId =

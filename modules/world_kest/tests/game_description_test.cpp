@@ -607,6 +607,35 @@ RAWFRAME_TEST(AGameReadsItsMeshesCooked) {
     std::filesystem::remove_all(kDirectory);
 }
 
+RAWFRAME_TEST(WhatIsSolidOfAStandIsTheSimulations) {
+    const auto kGame = [](std::string_view mesh, std::string_view stand) {
+        return world_kest::GameFiles::fromHeld(
+            "g.game",
+            {{"g.game", "program p.kest\nphysics3d\n" + std::string{mesh} + "stand 00000000000000e2 wood.stand\n"},
+             {"p.kest", ""},
+             {"wood.stand",
+              "stand 1\nkind oak 14 6.5\nlevel 52 6 b0c3f1a2d4e59687 a1e844c906888b94\n" + std::string{stand}},
+             {"wood.stand.rfmeta",
+              "{\n  \"schema\": 1,\n  \"resourceId\": \"5b0c1f7a4d2e4c6f8a90b1c2d3e4f506\",\n  \"importer\": "
+              "\"rawframe.stand\"\n}\n"}});
+    };
+    // Half as high and twice as wide as its kind, and what a Mesh3D is told
+    // by the file's name.
+    const std::vector<physics3d::Trunk> kTrunk = {{.at = {12.5F, 0.25F, -340}, .radius = 1, .height = 4}};
+    const auto kWood = kGame("", "solid 0.5 8\nplant oak 12.5 0.25 -340 90 0.5 2\n");
+    RAWFRAME_EXPECT(kWood.has_value() && kWood->bodyStands().size() == 1 && kWood->bodyStands()[0].id == 0xE2 &&
+                    *kWood->bodyStands()[0].trunks == kTrunk);
+    RAWFRAME_EXPECT(
+        spawnValue(kWood->description(), "rawframe.physics3d.mesh", {.field = "mesh", .value = "wood.stand"}) == "226");
+    // Two that play together have the same trunks, whatever the leaves' color.
+    const auto kRed = kGame("", "solid 0.5 8\nplant oak 12.5 0.25 -340 90 0.5 2 ff0000\n");
+    const auto kMoved = kGame("", "solid 0.5 8\nplant oak 12.5 0.25 -341 90 0.5 2\n");
+    const auto kSeen = kGame("", "plant oak 12.5 0.25 -340 90 0.5 2\n");
+    RAWFRAME_EXPECT(kRed.has_value() && kRed->digest() == kWood->digest());
+    RAWFRAME_EXPECT(kMoved.has_value() && kMoved->digest() != kWood->digest());
+    RAWFRAME_EXPECT(kSeen.has_value() && kSeen->bodyStands().empty() && kSeen->digest() != kWood->digest());
+}
+
 RAWFRAME_TEST(CollisionIsDeclaredByLine) {
     const std::string kPhysics = "program p.kest\nphysics2d\n";
     auto game = parseGame(kPhysics + "collision class ball 3f1c9a7e52d04b18\ncollision class wall 00000000000000a1\n"

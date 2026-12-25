@@ -115,8 +115,8 @@ inline constexpr base::Bits128 kStandType = base::parseBits128Hex("5e0b7c41d29f4
 inline constexpr std::string_view kStandRepresentation = "rawframe.stand.packed";
 
 /// A stand a `stand` line names, by the identity the line gives it and the
-/// resource it is. The client's scene alone makes a stand of it, the same
-/// from either.
+/// resource it is. The client's scene draws it, and the physics is told what
+/// is solid in it (`bodyStands`), the same from either.
 struct GameStandResource {
     std::uint64_t id = 0;
     std::string path;
@@ -363,6 +363,11 @@ public:
     [[nodiscard]] const std::vector<physics3d::BodyMesh>& meshes() const noexcept {
         return meshes_;
     }
+    /// What is solid in each stand that has any of it, as the physics takes
+    /// it, by the identity the stand's line gives it, in the order of the lines.
+    [[nodiscard]] const std::vector<physics3d::BodyStand>& bodyStands() const noexcept {
+        return bodyStands_;
+    }
     /// The graph of the animator whose line names `path`, its text;
     /// refused (`unreadable_file`) for a path no animator line names.
     [[nodiscard]] result::Result<std::string_view> animatorGraph(std::string_view path) const;
@@ -464,6 +469,8 @@ private:
     /// the game's policy, and reads the scenes they contribute; with none,
     /// checks that the game fills its own required points.
     result::Status readMods(game_content::GameContent* content);
+    /// Takes what is solid out of each stand read.
+    result::Status readBodyStands();
     /// The digest of what has been read, set last.
     void seal();
 
@@ -488,6 +495,7 @@ private:
     std::vector<GameVfxResource> vfx_;
     std::vector<GameCoverResource> covers_;
     std::vector<GameStandResource> stands_;
+    std::vector<physics3d::BodyStand> bodyStands_;
     std::vector<GameVolumeResource> volumes_;
     std::vector<GameFontResource> fonts_;
     std::vector<content::BuildReference> modBuilds_;

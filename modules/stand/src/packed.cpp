@@ -15,7 +15,7 @@ namespace rawframe::stand {
 namespace {
 
 constexpr std::uint32_t kMagic = 0x54534652; // RFST
-constexpr std::uint32_t kGeneration = 1;
+constexpr std::uint32_t kGeneration = 2;
 constexpr std::uint32_t kNoShadow = 0xFFFFFFFF;
 constexpr float kTimes = 4096;
 constexpr double kSteps = 65535;
@@ -165,6 +165,10 @@ Packed packed(const Stand& stand) {
             into.shadowLevel = kind.shadow->level;
             into.shadowTo = static_cast<float>(kind.shadow->to);
         }
+        if (kind.solid.has_value()) {
+            into.solidRadius = static_cast<float>(kind.solid->radius);
+            into.solidHeight = static_cast<float>(kind.solid->height);
+        }
     }
     std::vector<std::uint32_t> order(stand.plants.size());
     std::iota(order.begin(), order.end(), 0U);
@@ -222,6 +226,8 @@ std::vector<std::byte> bytesOf(const Packed& packed) {
         into.put(kind.reach);
         into.put(kind.shadowLevel.value_or(kNoShadow));
         into.put(kind.shadowTo);
+        into.put(kind.solidRadius);
+        into.put(kind.solidHeight);
         into.put(static_cast<std::uint32_t>(kind.levels.size()));
         for (const PackedLevel& level : kind.levels) {
             into.put(level.to);
@@ -263,9 +269,12 @@ result::Result<Packed> packedFrom(std::span<const std::byte> bytes, const StandL
         kind.reach = from.number(0, limits.mostSize);
         const std::uint32_t kShadow = from.word();
         kind.shadowTo = from.number(0, limits.mostMeters);
+        kind.solidRadius = from.number(0, limits.mostSolidRadius);
+        kind.solidHeight = from.number(0, limits.mostSize);
         const std::uint32_t kLevels = from.word();
         if (!from.whole || kLevels == 0 || kLevels > limits.mostLevels ||
-            (kShadow != kNoShadow ? kShadow >= kLevels : kind.shadowTo != 0)) {
+            (kShadow != kNoShadow ? kShadow >= kLevels : kind.shadowTo != 0) ||
+            (kind.solidRadius == 0) != (kind.solidHeight == 0)) {
             return refused("a cooked stand's kind is not one a stand can have");
         }
         kind.shadowLevel = kShadow != kNoShadow ? std::optional{kShadow} : std::nullopt;

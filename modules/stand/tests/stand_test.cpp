@@ -19,6 +19,7 @@ constexpr std::string_view kWood = "stand 1\n"
                                    "level 52 6 b0c3f1a2d4e59687 a1e844c906888b94\n"
                                    "level 174 16 77aa1c02be4d9f35 a1e844c906888b94\n"
                                    "shadow 1 660\n"
+                                   "solid 0.4 9\n"
                                    "kind reed 1.5 0.4\n"
                                    "level 90 30 0c1d2e3f40516273 d42b8d7ca0f22201\n"
                                    "plant oak 12.5 0.25 -340\n"
@@ -46,6 +47,7 @@ RAWFRAME_TEST(AStandSaysWhatStandsWhere) {
                     kOak.levels[1] == (Level{174, 16, 0x77aa1c02be4d9f35, 0xa1e844c906888b94}) &&
                     kOak.shadow == (Shadow{1, 660}));
     RAWFRAME_EXPECT(!kRead->kinds[1].shadow.has_value());
+    RAWFRAME_EXPECT(kOak.solid == (Solid{0.4, 9}) && !kRead->kinds[1].solid.has_value());
     // What a line leaves out is as its mesh is.
     RAWFRAME_EXPECT(kRead->plants[0] == (Plant{0, {12.5, 0.25, -340}, 0, 1, 1, 0xFFFFFF}) &&
                     kRead->plants[1] == (Plant{1, {1, 0, 2}, 90, 1.2, 1.1, 0xE0FFD0}) &&
@@ -80,6 +82,9 @@ RAWFRAME_TEST(AStandThatIsNotOneIsRefusedAtItsLine) {
     RAWFRAME_EXPECT(refusedAt(kHead + kLevel + "shadow 1 90\n", "4") &&
                     refusedAt(kHead + kLevel + "shadow 0 0\n", "4") &&
                     refusedAt(kHead + kLevel + "shadow 0 90\nshadow 0 80\n", "5"));
+    // Solid without a height, of none, too wide, and twice.
+    RAWFRAME_EXPECT(refusedAt(kHead + "solid 0.4\n", "3") && refusedAt(kHead + "solid 0.4 0\n", "3") &&
+                    refusedAt(kHead + "solid 21 9\n", "3") && refusedAt(kHead + "solid 1 9\nsolid 1 9\n", "4"));
     // A plant of no kind, half a place, one too far, a whole turn, no
     // height, no color, and more than a stand may have.
     const std::string kWhole = kHead + kLevel;

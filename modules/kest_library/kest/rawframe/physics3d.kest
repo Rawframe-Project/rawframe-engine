@@ -20,8 +20,9 @@ const DYNAMIC: u8 = 2
 // Body3D.shape: a sphere of radius `width`; a box of half sides `width`,
 // `height`, and `depth`; an upright capsule of radius `width` whose two
 // centers are `height` above and below the origin; an upright cylinder of
-// radius `width` and half height `height`; the triangles of the mesh the
-// entity's Mesh3D names, for a static body only.
+// radius `width` and half height `height`; the triangles of the mesh, or all
+// that is solid in the stand, that the entity's Mesh3D names, for a static
+// body only.
 const SPHERE: u8 = 0
 const BOX: u8 = 1
 const CAPSULE: u8 = 2
@@ -161,8 +162,9 @@ struct Character3D {
     stanceHeight: f32
 }
 
-// Which of the game's meshes a body of shape MESH is, by the identity its
-// `mesh` line gives it; changing it makes the body again.
+// Which of the game's meshes or stands a body of shape MESH is, by the
+// identity its `mesh` or `stand` line gives it; changing it makes the body
+// again. A stand's plants stand upright however the entity is turned.
 struct Mesh3D {
     mesh: u64
 }

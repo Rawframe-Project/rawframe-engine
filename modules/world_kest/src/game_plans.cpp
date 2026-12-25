@@ -38,13 +38,13 @@ physics2d::Physics2DSettings physics2dSettingsOf(const GameDescription& game,
     return settings;
 }
 
-physics3d::Physics3DSettings physics3dSettingsOf(const GameDescription& game,
-                                                 const std::vector<physics3d::BodyMesh>& meshes) {
+physics3d::Physics3DSettings physics3dSettingsOf(const GameDescription& game, const GameFiles& files) {
     return physics3d::Physics3DSettings{.gravityX = game.physics->gravityX,
                                         .gravityY = game.physics->gravityY,
                                         .gravityZ = game.physics->gravityZ,
                                         .substeps = game.physics->substeps,
-                                        .meshes = meshes,
+                                        .meshes = files.meshes(),
+                                        .stands = files.bodyStands(),
                                         .collision = collisionDocumentOf(game)};
 }
 
@@ -162,7 +162,7 @@ result::Result<PredictionPlan> predictionOf(const GameDescription& game,
     // bodies; everything that moves besides it is the server's.
     if (game.physics.has_value()) {
         if (game.physics->dimensions == 3) {
-            plan.physics3d = physics3dSettingsOf(game, files.meshes());
+            plan.physics3d = physics3dSettingsOf(game, files);
         } else {
             plan.physics2d = physics2dSettingsOf(game, files.tilemaps());
         }

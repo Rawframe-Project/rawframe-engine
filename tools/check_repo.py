@@ -133,7 +133,7 @@ NOT_IN_SERVER = {
     "audio", "world_audio", "localization", "world_localization", "authoring",
     "input", "input_kest", "network_loopback", "network_web", "window", "input_window", "window_host",
     "cook", "audio_import", "mesh_import", "animation_import", "texture_import", "font_import", "build", "render_canvas",
-    "render", "render_canvas_gpu", "render_scene", "render_scene_gpu", "cover", "cover_gpu", "stand", "particles", "particles_gpu", "view", "ui", "world_ui",
+    "render", "render_canvas_gpu", "render_scene", "render_scene_gpu", "cover", "cover_gpu", "particles", "particles_gpu", "view", "ui", "world_ui",
     "xr",
 }
 # Source formats are decoded in import tooling only: no process

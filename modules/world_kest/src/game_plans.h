@@ -33,9 +33,8 @@ namespace rawframe::world_kest {
 [[nodiscard]] physics2d::Physics2DSettings physics2dSettingsOf(const GameDescription& game,
                                                                const std::vector<GameTilemapResource>& tilemaps);
 
-/// The same in three dimensions, over the game's meshes.
-[[nodiscard]] physics3d::Physics3DSettings physics3dSettingsOf(const GameDescription& game,
-                                                               const std::vector<physics3d::BodyMesh>& meshes);
+/// The same in three dimensions, over the game's meshes and stands.
+[[nodiscard]] physics3d::Physics3DSettings physics3dSettingsOf(const GameDescription& game, const GameFiles& files);
 
 /// Who is sent what: the interest line's coordinate fields, each a
 /// floating-point number of the position component, `layouts` the game's

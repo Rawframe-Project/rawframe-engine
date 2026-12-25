@@ -495,6 +495,43 @@ Physics3DSettings floorOf(const terrain::Ground& land) {
 
 } // namespace
 
+RAWFRAME_TEST(TheTrunksOfAStandAreMet) {
+    // A post half a meter thick, and a dome wider than it is high.
+    const auto kTrunks = std::make_shared<const std::vector<Trunk>>(std::vector<Trunk>{
+        {.at = {10, 0, 0}, .radius = 0.5F, .height = 9}, {.at = {0, 0, 20}, .radius = 3, .height = 1}});
+    Scene scene{{.gravityY = 0, .shapeCapacity = 2, .stands = {{.id = kFloorMesh, .trunks = kTrunks}}}};
+    // Turned a quarter, which leaves the trunks where they are drawn.
+    const float kHalf = std::sqrt(0.5F);
+    const world::EntityHandle kWood =
+        meshBody(scene, {.x = 1000, .y = 5, .z = -40, .qy = kHalf, .qw = kHalf}, kFloorMesh);
+    const world::EntityHandle kRolling =
+        scene.body({.motion = static_cast<std::uint8_t>(Motion::Dynamic), .width = 0.25F, .density = 1},
+                   {.x = 1006, .y = 5.25, .z = -40});
+    scene.velocity(kRolling) = Velocity3D{.x = 5};
+    scene.run(120);
+    // Against the post's side, as wide near its foot as above.
+    RAWFRAME_EXPECT(std::abs(scene.pose(kRolling).x - 1009.25) < 0.02);
+    const auto kDown = [&scene](double x, double z) {
+        return scene.physics->castRay(x, 20, z, 0, -30, 0, physics::kEveryClass);
+    };
+    const RayHit3D kTop = kDown(1010, -40);
+    RAWFRAME_EXPECT(kTop.hit && kTop.entity == kWood && std::abs(kTop.y - 14) < 0.001);
+    const RayHit3D kDome = kDown(1000, -20);
+    RAWFRAME_EXPECT(kDome.hit && kDome.entity == kWood && std::abs(kDome.y - 6) < 0.001);
+    // More than there may be, one without a size, and one past 10 km.
+    const auto kRefused = [](std::vector<Trunk> trunks) {
+        const auto kMade = Physics3D::create(
+            {.stands = {{.id = 1, .trunks = std::make_shared<const std::vector<Trunk>>(std::move(trunks))}},
+             .trunkCapacity = 1});
+        return kMade.has_value() ? std::optional<result::ErrorCode>{} : std::optional{kMade.error().code()};
+    };
+    const Trunk kOne{.radius = 1, .height = 1};
+    RAWFRAME_EXPECT(!kRefused({kOne}).has_value() && kRefused({kOne, kOne}) == code(Physics3DError::Capacity));
+    RAWFRAME_EXPECT(kRefused({{.radius = 1, .height = 0}}) == code(Physics3DError::InvalidSettings) &&
+                    kRefused({{.at = {10'001, 0, 0}, .radius = 1, .height = 1}}) ==
+                        code(Physics3DError::InvalidSettings));
+}
+
 RAWFRAME_TEST(ATerrainIsMetWhereItIsSampled) {
     // 301 by 151 samples, more along X than one height field takes, so rough
     // that a cell split the other way would be centimeters off in its middle,

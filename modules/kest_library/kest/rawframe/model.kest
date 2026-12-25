@@ -661,7 +661,8 @@ struct LightVolume {
 // Plants at given places, on any entity, from its place on: `stand`, a stand
 // document the game's description names, each of its plants drawn with the
 // mesh for its distance from the camera. Turning the entity does nothing.
-// It is only seen: nothing collides with it, and the server never asks it.
+// It is only seen: what is solid in it stops others where an entity has a
+// static Body3D of shape MESH whose Mesh3D names the same stand.
 struct Stand {
     stand: u64
 }

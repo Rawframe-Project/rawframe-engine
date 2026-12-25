@@ -913,6 +913,7 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
         game.programs_.push_back(Program{.name = name, .entry = name, .sources = 0});
     }
     RAWFRAME_TRY(game.readMods(nullptr));
+    RAWFRAME_TRY(game.readBodyStands());
     game.seal();
     return game;
 }
@@ -1292,6 +1293,7 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
                                          .sources = static_cast<std::size_t>(found - read.begin())});
     }
     RAWFRAME_TRY(game.readMods(&content));
+    RAWFRAME_TRY(game.readBodyStands());
     game.seal();
     return game;
 }
