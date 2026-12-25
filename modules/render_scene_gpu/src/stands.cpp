@@ -42,8 +42,10 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
         for (std::size_t at = 0; at < std::min(shown.shadows.count, shown.shadows.cascades.size()); ++at) {
             // Behind the sun's square nothing it holds is shaded; before it,
             // toward the sun, all of it may be.
-            views.push_back(
-                {.view = viewThrough(shown.shadows.cascades[at].viewProjection, shown.eye, 2), .shadow = true});
+            views.push_back({.view = viewThrough(shown.shadows.cascades[at].viewProjection, shown.eye, 2),
+                             .shadow = true,
+                             .falls = shown.shadows.cascades[at].far,
+                             .toLight = shown.lights.toSun});
         }
     };
     kCast(frame);

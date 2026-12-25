@@ -505,8 +505,8 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
             return std::unexpected<result::Error>{std::move(read).error().withContext("name", kStand.path)};
         }
         for (const stand::PackedKind& kKind : read->kinds) {
-            for (const stand::PackedLevel& kLevel : kKind.levels) {
-                if (!drawable(kLevel.mesh, kLevel.material, game)) {
+            for (const auto& [kMesh, kMaterialId] : stand::drawnBy(kKind)) {
+                if (!drawable(kMesh, kMaterialId, game)) {
                     return std::unexpected<result::Error>{refuse(result::ErrorClass::InvalidArgument,
                                                                  RenderSceneError::BadStand,
                                                                  "a stand draws a mesh and a material the game has")

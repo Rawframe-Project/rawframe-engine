@@ -29,6 +29,10 @@ struct StandAt {
 struct StandView {
     View view;
     bool shadow = false;
+    /// How far from the camera the shadows of a shadow map fall, in meters, by
+    /// which it takes what a kind casts; and the way to its light.
+    float falls = 0;
+    std::array<float, 3> toLight{};
     /// How many times as large the view shows a thing as one 60 degrees high
     /// does, for which a stand's distances are: each level reaches as many
     /// times as far. A shadow's own distance is as it is.
@@ -57,8 +61,11 @@ struct ChoosingBlock {
     std::array<std::array<float, 4>, 6> planes{};
     /// Of a shadow map whose plants are chosen by what is asked of it.
     std::array<std::array<float, 4>, 3> toMap{};
+    /// Of a shadow map: the level way to its light, X and Z, a meter long, or
+    /// nought where it stands straight above.
+    std::array<float, 4> toLight{};
 };
-static_assert(sizeof(ChoosingBlock) == 176, "the stands' shader reads a stand in a view as 176 bytes");
+static_assert(sizeof(ChoosingBlock) == 192, "the stands' shader reads a stand in a view as 192 bytes");
 
 /// A stand in a view: both by their place among those given, and the chunks it
 /// has.

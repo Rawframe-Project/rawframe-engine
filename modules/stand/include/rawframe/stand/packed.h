@@ -48,12 +48,20 @@ struct PackedLevel {
     friend bool operator==(const PackedLevel&, const PackedLevel&) = default;
 };
 
+struct PackedShadow {
+    float to = 0;
+    std::uint64_t mesh = 0;
+    std::uint64_t material = 0;
+    bool outline = false;
+
+    friend bool operator==(const PackedShadow&, const PackedShadow&) = default;
+};
+
 struct PackedKind {
     float height = 1;
     float reach = 1;
     std::vector<PackedLevel> levels;
-    std::optional<std::uint32_t> shadowLevel;
-    float shadowTo = 0;
+    std::vector<PackedShadow> shadows;
     /// What of a plant stops others, both nought where nothing does. A
     /// device is not told.
     float solidRadius = 0;
@@ -84,6 +92,10 @@ struct Packed {
 
     friend bool operator==(const Packed&, const Packed&) = default;
 };
+
+/// Each mesh with its material a kind is drawn by, its levels' and its
+/// shadows'.
+[[nodiscard]] std::vector<std::pair<std::uint64_t, std::uint64_t>> drawnBy(const PackedKind& kind);
 
 /// `stand` packed: its plants gathered by where they stand, the same every
 /// time it is asked.
@@ -122,5 +134,10 @@ struct Shown {
 /// What a plant of `kind` is drawn as so many meters from the camera;
 /// nothing past its last level.
 [[nodiscard]] std::optional<Shown> shownAt(const PackedKind& kind, float meters) noexcept;
+
+/// What a plant of `kind` casts by where its shadow falls up to so many meters
+/// from the camera, the first that reaches so far or the last there is; null
+/// where the kind casts none.
+[[nodiscard]] const PackedShadow* castAt(const PackedKind& kind, float meters) noexcept;
 
 } // namespace rawframe::stand

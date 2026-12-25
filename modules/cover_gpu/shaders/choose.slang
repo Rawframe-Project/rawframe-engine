@@ -30,6 +30,9 @@ struct Choosing
     float4 planes[6];
     // The World about the eye to that map's clip space, a row each.
     float4 toMap[3];
+    // Of a shadow map: the level way to its light, X and Z, a meter long, or
+    // nought where it stands straight above.
+    float4 toLight;
 }
 
 [[vk::binding(0, 0)]] ConstantBuffer<Choosing> choosing;
@@ -116,12 +119,13 @@ void choose(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
     const float3 foot = float3(real(chunk), real(chunk + 1), real(chunk + 2)) + (steps * real(chunk + 3));
     const float tall = float(plant.z & 0xFFFFu) / 4096.0;
     const float wide = float(plant.z >> 16u) / 4096.0;
-    // A kind: its height, how far it reaches, how many levels, and theirs.
+    // A kind: its height, how far it reaches, how many levels, with the highest
+    // bit where its shadow is an outline, and theirs.
     const uint kind = words[choosing.what.y + (plant.w >> 24u)];
     const float high = real(kind) * tall;
     const float reach = real(kind + 1) * wide;
     const float away = length(foot);
-    const uint levels = words[kind + 2];
+    const uint levels = words[kind + 2] & 0x7FFFFFFFu;
     uint level = 0;
     while (level < levels && away >= real(kind + 3 + (level * 3)))
     {
@@ -151,6 +155,12 @@ void choose(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
     placed.at = foot;
     placed.cosine = cos(turn);
     placed.sine = sin(turn);
+    // A flat shape stands square to the light, whatever the plant's own turn.
+    if ((words[kind + 2] >> 31u) != 0u && any(choosing.toLight.xy != 0.0))
+    {
+        placed.cosine = choosing.toLight.y;
+        placed.sine = choosing.toLight.x;
+    }
     placed.wide = wide;
     placed.tall = tall;
     placed.slope = float2(0.0);

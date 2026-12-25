@@ -13,8 +13,8 @@ result::Result<StandFeed> StandFeed::create(const schema::SchemaRegistry& regist
     StandFeed made;
     for (const SceneStandDocument& kDocument : settings.standDocuments) {
         for (const stand::PackedKind& kKind : kDocument.stand->kinds) {
-            for (const stand::PackedLevel& kLevel : kKind.levels) {
-                const auto kMaterial = std::ranges::find(settings.materials, kLevel.material, &SceneMaterial::id);
+            for (const auto& [kMesh, kMaterialId] : stand::drawnBy(kKind)) {
+                const auto kMaterial = std::ranges::find(settings.materials, kMaterialId, &SceneMaterial::id);
                 if (kMaterial != settings.materials.end() && blends(kMaterial->blob)) {
                     return result::fail(result::ErrorClass::InvalidArgument,
                                         kRenderSceneDomain,
@@ -88,8 +88,8 @@ void StandFeed::into(const std::map<std::uint64_t, std::uint32_t>& materials,
         made.stand = kDocument->second;
         made.position = kShown.position;
         for (const stand::PackedKind& kKind : made.stand->kinds) {
-            for (const stand::PackedLevel& kLevel : kKind.levels) {
-                if (const auto kPlace = materials.find(kLevel.material); kPlace != materials.end()) {
+            for (const auto& [kMesh, kMaterialId] : stand::drawnBy(kKind)) {
+                if (const auto kPlace = materials.find(kMaterialId); kPlace != materials.end()) {
                     made.materials.insert(*kPlace);
                 } else {
                     ++frame.unknownMaterials;
