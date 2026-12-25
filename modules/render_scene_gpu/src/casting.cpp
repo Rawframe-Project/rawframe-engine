@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "casting.h"
 
 #include "tables.h"
@@ -90,6 +91,11 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
                 }
                 RAWFRAME_TRY(kDraw(run));
             }
+        }
+        // MEASURING: 1 leaves the cut-out casters out of every square, 2 out of all but the first.
+        static const char* const kCut = std::getenv("RF_NOCUT");
+        if (kCut != nullptr && (kCut[0] == '1' || &kSquare != &*std::begin(squares))) {
+            continue;
         }
         if (kSquare.casters->masked.empty()) {
             continue;
