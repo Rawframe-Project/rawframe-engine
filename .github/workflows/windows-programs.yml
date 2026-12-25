@@ -15,6 +15,11 @@ on:
         description: "Draw through Vulkan in place of Direct3D 12"
         type: boolean
         default: false
+      preset:
+        description: "Development programs, or those a player gets"
+        type: choice
+        options: [windows-development, windows-shipping]
+        default: windows-development
       id:
         description: "What tools/remote_build.sh finds its run by"
         required: false
@@ -32,6 +37,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     env:
+      PRESET: ${{ inputs.preset }}
       SCCACHE_CACHE_SIZE: 600M
       # The compiler runs by itself where sccache's server fails.
       SCCACHE_IGNORE_SERVER_IO_ERROR: 1
@@ -84,7 +90,7 @@ jobs:
           RAWFRAME_PERL: C:/Strawberry/perl/bin/perl.exe
           VULKAN: ${{ inputs.vulkan && 'ON' || 'OFF' }}
         run: >-
-          cmake --preset windows-development "-DRAWFRAME_BASH=C:/Program Files/Git/bin/bash.exe"
+          cmake --preset $env:PRESET "-DRAWFRAME_BASH=C:/Program Files/Git/bin/bash.exe"
           "-DPython3_EXECUTABLE=$((Get-Command python).Source)" "-DRAWFRAME_TEST_FILES:PATH=."
           -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded "-DRAWFRAME_WINDOWS_VULKAN=$env:VULKAN"
@@ -103,7 +109,7 @@ jobs:
           for target in "${targets[@]}"; do
             [[ "$target" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || { echo "not a target: $target"; exit 2; }
           done
-          cmake --build out/windows-development --target "${targets[@]}"
+          cmake --build "out/$PRESET" --target "${targets[@]}"
           sccache --show-stats
       - name: Keep the compiler's cache
         if: github.ref == 'refs/heads/main'
@@ -116,11 +122,11 @@ jobs:
         env:
           DRIVER: ${{ inputs.vulkan && 'vulkan' || 'd3d12' }}
         run: |
-          cd out/windows-development
+          cd "out/$PRESET"
           mkdir ../programs
-          find . \( -name '*.exe' -o -name '*.dll' -o -path '*/shader-tools/*' \) -type f \
+          find . \( -name '*.exe' -o -name 'rawframe-*.pdb' -o -name '*.dll' -o -path '*/shader-tools/*' \) -type f \
             -not -path './CMakeFiles/*' -not -path './_deps/*' -print0 | xargs -0 cp --parents -t ../programs
-          { echo "commit $GITHUB_SHA"; echo "preset windows-development"; echo "driver $DRIVER"; clang-cl --version | head -1; } >../programs/built.txt
+          { echo "commit $GITHUB_SHA"; echo "preset $PRESET"; echo "driver $DRIVER"; clang-cl --version | head -1; } >../programs/built.txt
           du -sh ../programs
       - name: Keep the programs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
