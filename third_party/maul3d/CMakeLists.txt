@@ -37,6 +37,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/heightfield_paint.c
     src/heightfield_window.c
     src/hull.c
+    src/hull_sat.c
     src/integrate.c
     src/island.c
     src/joint.c
