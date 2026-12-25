@@ -319,7 +319,7 @@ input::ActionSet stickAndTrigger() {
     return set;
 }
 
-/// A game covered for its first iterations.
+/// A game covered from its first iteration on, for a few.
 class Covering final : public composition::Participant {
 public:
     result::Status start(composition::ParticipantContext& context) noexcept override {
@@ -328,7 +328,6 @@ public:
         RAWFRAME_TRY_ASSIGN(feed_, context.capability(input_kest::kFeed));
         RAWFRAME_TRY_ASSIGN(mapper_, input::Mapper::create(stickAndTrigger(), {.players = 1}));
         RAWFRAME_TRY(mapper_->activate(input::PlayerSlot{0}, 0));
-        covering_->tell(true);
         pointing_->onPress([](float x, float y) {
             pressedAt.push_back({x, y});
         });
@@ -391,6 +390,8 @@ struct Covered final : window::Program {
     int frames = 0;
     bool pressedAgain = false;
     std::size_t lettingGo = 0;
+    /// What the game read before any of it.
+    std::array<float, 4> uncovered{};
     window::GamepadId pad;
     std::vector<bool> injected;
 
@@ -431,6 +432,7 @@ struct Covered final : window::Program {
             push(windows, window::GamepadAxis::StickLeftY, 0.25F);
             inject();
         } else if (pressedAgain && lettingGo < kLettingGo.size() && iterationsRun >= 11) {
+            uncovered = lettingGo == 0 ? held : uncovered;
             event.kind = kLettingGo[lettingGo++];
         }
         if (event.kind != window::EventKind::None && host.window().valid()) {
@@ -639,7 +641,7 @@ RAWFRAME_TEST(a_press_while_the_game_is_covered_reaches_nobody) {
     // told that its press was refused.
     RAWFRAME_EXPECT((covered.injected == std::vector<bool>{false, true}));
     RAWFRAME_EXPECT((pressedAt == std::vector<std::array<float, 2>>{{30, 40}, {80, 90}, {60, 70}}));
-    RAWFRAME_EXPECT(covered.lettingGo == kLettingGo.size());
+    RAWFRAME_EXPECT(covered.lettingGo == kLettingGo.size() && covered.uncovered == held);
     RAWFRAME_EXPECT(std::abs(held[0] - 0.75F) < 0.001F && std::abs(held[1] + 0.25F) < 0.001F && held[2] == 1 &&
                     held[3] == 0);
 }
