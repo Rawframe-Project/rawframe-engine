@@ -1,6 +1,7 @@
 #include "frames.h"
 
 #include "rawframe/base/platform.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/execution/parallelism.h"
@@ -16,6 +17,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <set>
@@ -618,6 +620,7 @@ public:
         if (*kMade) {
             lost_ = 0;
             ++submitted_;
+            inputs_.push_back(now_);
             lastShared_ = sharing_ && framer_->statistics().imagesPlaced > kPlacedBefore;
             shared_ += lastShared_ ? 1U : 0U;
             if (kLacked || (kDevice != nullptr && kDevice->compiling())) {
@@ -634,6 +637,7 @@ public:
                 refusedInRow_ = 0;
                 pace_.submitted(clock_.now());
                 tellFrames();
+                noteSubmitted(clock_.now());
             }
             lastWidth_ = target_.width;
             lastHeight_ = target_.height;
@@ -645,6 +649,14 @@ public:
     }
 
 private:
+    void noteSubmitted(execution::MonotonicInstant at) {
+        base::rfInputSubmitted = static_cast<double>((at - inputs_.back()).nanoseconds) / 1e6;
+        base::rfInterval = static_cast<double>((at - submittedBefore_).nanoseconds) / 1e6;
+        submittedBefore_ = at;
+    }
+    std::deque<execution::MonotonicInstant> inputs_;
+    execution::MonotonicInstant submittedBefore_{};
+
     enum class Handed : std::uint8_t {
         /// The device has it, or there was none.
         Taken,
@@ -669,6 +681,7 @@ private:
             refusedInRow_ = 0;
             pace_.submitted(takenAt_);
             tellFrames();
+            noteSubmitted(takenAt_);
             return Handed::Taken;
         }
         --submitted_;
@@ -766,6 +779,7 @@ private:
     /// The frames submitted, found running or done: from their
     /// submission on the clock, not the iteration's start, so what the
     /// iteration did before it is not counted as the device's.
+    std::uint64_t doneSeen_ = 0;
     void watchPace() noexcept {
         if (framer_ == nullptr || pace_.pace().done == submitted_) {
             return;
@@ -775,6 +789,11 @@ private:
             return;
         }
         pace_.looked(clock_.now(), framer_->statistics().framesDone, framePeriod_.value_or(kSixtieth));
+        while (pace_.pace().done > doneSeen_ && !inputs_.empty()) {
+            base::rfInputDone = static_cast<double>((clock_.now() - inputs_.front()).nanoseconds) / 1e6;
+            inputs_.pop_front();
+            ++doneSeen_;
+        }
     }
 
     void takePixels() {
