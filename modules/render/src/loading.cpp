@@ -14,6 +14,7 @@ constexpr execution::MonotonicDuration kMostOfAnIteration = execution::Monotonic
 void Loading::lacks(const Lacking& lacking) noexcept {
     said_.things += lacking.things;
     said_.come += lacking.come;
+    said_.making = said_.making || (lacking.making && lacking.things > 0);
 }
 
 void Loading::judge(execution::MonotonicInstant now) noexcept {
@@ -25,7 +26,7 @@ void Loading::judge(execution::MonotonicInstant now) noexcept {
     // An iteration held up for long counts as a short one, as nobody could say
     // meanwhile that something came.
     const execution::MonotonicDuration kPassed = std::min(now - last_.value_or(now), kMostOfAnIteration);
-    waited_ = kSaid.come != come_ ? execution::MonotonicDuration{} : waited_ + kPassed;
+    waited_ = kSaid.making || kSaid.come != come_ ? execution::MonotonicDuration{} : waited_ + kPassed;
     last_ = now;
     come_ = kSaid.come;
     left_ = kSaid.things;

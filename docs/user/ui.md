@@ -35,7 +35,7 @@ It covers joining a server too, until the server refuses, the connection is lost
 While the screen is up, neither the game nor its UI gets the player's keys, presses or pointer: nobody can press what cannot be seen. They begin as it fades, a stick or a trigger held by then included. Input that a tool or an editor sends into a preview is refused with the error `loading` meanwhile.
 
 - The bar never goes back. When more turns out to be needed, it goes slower.
-- A picture that lacks something for good, such as a mesh that cannot be read, is shown once nothing more has come for five seconds. A render texture is not waited for: it fills in as it is drawn.
+- A picture that lacks something for good, such as a mesh that cannot be read, is shown once nothing more has come for five seconds. A pipeline that is still being compiled counts as something coming, however long it takes. A render texture is not waited for: it fills in as it is drawn.
 - `render.loading_screen = false` leaves the screen out. A run with `render.capture` never has it, nor has a headset, nor a preview while an editor looks into it.
 
 ## Presses and text

@@ -340,7 +340,9 @@ public:
         }
         if (!scene_->seen() || renderer_ == nullptr) {
             const render::Device* const kDevice = frames_->device();
-            frames_->lacks({.things = 1, .come = kDevice != nullptr ? kDevice->pipelinesCome() : 0});
+            frames_->lacks({.things = 1,
+                            .come = kDevice != nullptr ? kDevice->pipelinesCome() : 0,
+                            .making = kDevice != nullptr && kDevice->pipelinesOpen() > 0});
             return;
         }
         bool apart = !eyes_.empty();
