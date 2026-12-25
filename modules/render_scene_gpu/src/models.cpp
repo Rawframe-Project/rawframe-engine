@@ -423,8 +423,10 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
     const Pipelines& pipelines = *with.pipelines;
     const Multisampled& kMany = pipelines.multisampled;
     // The prepass, which the occlusion, the reflections, and the contact
-    // shadows come after, reads white for them.
+    // shadows come after, reads white for them, and for the sun's map, which may
+    // come after it too, the lamps'.
     std::array<mrhiBinding, kTableSlots> table = with.table;
+    table[1] = depthAt(1, with.table[6].resource);
     for (const std::uint32_t kSlot : {21U, 22U, 23U, 28U}) {
         table[kSlot] = textureAt(kSlot, resourceOf(with.textures->resource(0)));
     }

@@ -170,7 +170,7 @@ plant oak -3 0.1 -352 90 1.2 1.1 e0ffd0
 
 | Line | Meaning |
 |---|---|
-| `kind <name> <height m> <reach m>` | Begins one kind, at most 64: how high its mesh stands and how far it reaches from its foot, at a plant's size of one. |
+| `kind <name> <height m> <reach m>` | Begins one kind, at most 64: how high its mesh stands and how far it reaches from its foot, at a plant's size of one. A plant is drawn, and casts its shadow, where a sphere of that reach and height about it may be seen or shade what is seen; so where a material bends it further than its mesh reaches, as a strong wind does, say the reach it has when bent. |
 | `level <to m> <margin m> <mesh> <material>` | What a plant of the kind is drawn as up to that distance in a view 60 degrees high, and as much further as a longer lens shows it larger, by the identities of the game's `mesh` and `material` lines. Over the margin before it, the next level takes over in a pattern of pixels. The game must have both, and the material must not blend. Near to far, at most 4 a kind, and 192 for all kinds together; past the last, the plant is not drawn. |
 | `shadow <level> <to m>` | The kind casts the sun's shadow up to that distance from the camera, with one of its levels, counted from nought. Without it the kind casts none. |
 | `solid <radius m> <height m>` | What of a plant stops others, at its size of one: an upright post with a round top, or a dome where it is lower than its radius, as a boulder is. A radius to 20 meters. Without it one passes through the kind. |

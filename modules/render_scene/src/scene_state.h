@@ -188,6 +188,9 @@ struct Scene::State {
     std::vector<ClusterName> named;
     /// The models near enough to cast into the sun's cascades.
     std::vector<ShadowCandidate> sunCandidates;
+    /// The boxes about the translucent models in view, of no cascade yet: the
+    /// depth does not hold them, and they ask the sun's map.
+    std::vector<ShadowAsking> glass;
     /// The frames queued that were drawn.
     std::uint64_t frames = 0;
     /// Whether the eye went on from the frame drawn last, not first nor cut
@@ -287,15 +290,13 @@ struct Scene::State {
     /// one after another, a model in two cascades in both. Past the models'
     /// limit, the rest are left out.
     void castIntoCascades(const SceneCamera& camera);
-    /// A box about all places where an emitter's particles ask a cascade.
-    struct LitBox {
-        std::size_t cascade = 0;
-        Vector least{};
-        Vector most{};
-    };
-    /// Those of the frame's lit emitters: a particle asks at its corners and a
-    /// good deal about them, also past the view's edge.
-    [[nodiscard]] std::vector<LitBox> litBoxes(const SceneCamera& camera) const;
+    /// The boxes of the frame's lit emitters about all places where their
+    /// particles ask a cascade: a particle asks at its corners and a good deal
+    /// about them, also past the view's edge.
+    [[nodiscard]] std::vector<ShadowAsking> litBoxes(const SceneCamera& camera) const;
+    /// The same in pieces, each about as wide as a cell of a cascade's grid or a
+    /// particle: most of a trail's one box lies outside the trail.
+    [[nodiscard]] std::vector<ShadowAsking> litPieces(const SceneCamera& camera) const;
 
     /// The temporal inputs: the jitter, and the frame before's view
     /// taking this frame's places, unless this is the first or the eye cut.

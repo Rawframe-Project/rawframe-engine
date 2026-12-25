@@ -2,10 +2,12 @@
 // view's draws as many, each where, as high, turned and colored as the
 // stand says, twelve kilometers from the origin; a shadow's by the one
 // level that casts; a stand uploaded over several frames is chosen from
-// once it is whole; and past the most a frame may hold the farthest chunks
-// are left out and counted. A machine with no adapter skips, unless
+// once it is whole; past the most a frame may hold the farthest chunks
+// are left out and counted; and into a shadow map go those whose shadow a
+// visible place may lie in, and few besides. A machine with no adapter skips, unless
 // RAWFRAME_REQUIRE_GPU is set.
 
+#include "rawframe/cover_gpu/asked.h"
 #include "rawframe/cover_gpu/stands.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
@@ -22,6 +24,7 @@
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <memory>
+#include <optional>
 #include <vector>
 
 using namespace rawframe;
@@ -98,10 +101,18 @@ public:
             std::shared_ptr<const stand::Packed> stand,
             std::vector<StandView> views,
             std::uint64_t bytes = std::uint64_t{1} << 30U)
-        : device_(&device), stands_(*Stands::create(device)), stand_(std::move(stand)), views_(std::move(views)),
-          bytes_(bytes) {
+        : device_(&device), stands_(*Stands::create(device)), asked_(*Asked::create(device)), stand_(std::move(stand)),
+          views_(std::move(views)), bytes_(bytes) {
     }
 
+    /// A view whose every place is so deep, and which asks the map that is the
+    /// stand's last view.
+    struct Asking {
+        AskingView view;
+        float depth = 0;
+        AskedMap map;
+    };
+    std::optional<Asking> asking;
     StandPlan planned;
     /// Frames that had not all of the stand.
     int waited = 0;
@@ -127,10 +138,19 @@ public:
             1U << 20U);
         const std::vector<Indices> kIndices(planned.ranges.size(), Indices{.count = 12, .first = 6});
         RAWFRAME_TRY(stands_->hold(kShown, share));
-        RAWFRAME_TRY(stands_->declare(planned, kIndices));
+        std::vector<AskedMap> maps;
+        if (asking.has_value()) {
+            RAWFRAME_TRY(asked_->declare(asking->view, {}));
+            maps.push_back(asking->map);
+        }
+        asks_ = asked_->enabled();
+        RAWFRAME_TRY(stands_->declare(planned, kIndices, maps));
         RAWFRAME_TRY(stands_->addPasses(frame));
-        if (!stands_->enabled()) {
+        if (!stands_->enabled() || asks_ != asking.has_value()) {
             return {};
+        }
+        if (asks_) {
+            RAWFRAME_TRY(see(frame));
         }
         const std::array<mrhiAccess, 2> kReads = {copied(stands_->instances()), copied(stands_->arguments())};
         mrhiPassDef def = mrhiDefaultPassDef();
@@ -144,10 +164,16 @@ public:
 
     result::Status record(render::Frame& /*frame*/) override {
         RAWFRAME_TRY(stands_->record());
-        if (!stands_->enabled()) {
+        if (!stands_->enabled() || asks_ != asking.has_value()) {
             return {};
         }
         mrhiDevice* native = device_->native();
+        if (asks_) {
+            RAWFRAME_EXPECT(mrhiPass_Begin(native, seen_) == mrhi_success &&
+                            mrhiPass_End(native, seen_) == mrhi_success);
+            RAWFRAME_TRY(asked_->record());
+            RAWFRAME_TRY(stands_->recordAsked());
+        }
         RAWFRAME_EXPECT(mrhiPass_Begin(native, read_) == mrhi_success);
         RAWFRAME_EXPECT(mrhiPass_ReadBuffer(native,
                                             read_,
@@ -180,6 +206,30 @@ public:
     static constexpr std::array<double, 3> kPlace = {12'000, 30, -8'000};
 
 private:
+    /// The view's depth, cleared, and what is asked and chosen by it.
+    result::Status see(render::Frame& frame) {
+        mrhiTextureDef depthDef = mrhiDefaultTextureDef();
+        depthDef.format = mrhi_formatDepth32Float;
+        depthDef.width = asking->view.width;
+        depthDef.height = asking->view.height;
+        mrhiResourceId depth{};
+        RAWFRAME_EXPECT(mrhiDeclareTexture(device_->native(), &depthDef, &depth) == mrhi_success);
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.depthTarget = mrhiDepthTarget{.resource = depth,
+                                          .mip = 0,
+                                          .layer = 0,
+                                          .depthLoad = mrhi_loadClear,
+                                          .depthStore = mrhi_storeKeep,
+                                          .clearDepth = asking->depth,
+                                          .stencilLoad = mrhi_loadKeep,
+                                          .stencilStore = mrhi_storeKeep,
+                                          .clearStencil = 0,
+                                          .readOnly = false};
+        RAWFRAME_EXPECT(mrhiAddPass(device_->native(), &def, &seen_) == mrhi_success);
+        RAWFRAME_TRY(asked_->addPasses(frame, render::requestKey(depth.index1, depth.generation)));
+        return stands_->addAsked(frame, asked_->grids());
+    }
+
     template <typename Word> std::vector<Word> taken(mrhiRequestId request, std::size_t bytes) {
         device_->pump();
         RAWFRAME_EXPECT(device_->answer(render::requestKey(request.index1, request.generation)).has_value());
@@ -193,6 +243,9 @@ private:
 
     render::Device* device_;
     std::unique_ptr<Stands> stands_;
+    std::unique_ptr<Asked> asked_;
+    bool asks_ = false;
+    mrhiPassId seen_{};
     std::shared_ptr<const stand::Packed> stand_;
     std::vector<StandView> views_;
     std::uint64_t bytes_;
@@ -370,6 +423,97 @@ RAWFRAME_TEST(TheDeviceChoosesThePlantsThePlainCodeDoes) {
         RAWFRAME_EXPECT(wrong == 0 && furthest < 0.002);
         std::printf("view %u: %zu chosen, %.6f m off at most\n", view, found.size(), furthest);
     }
+}
+
+RAWFRAME_TEST(AMapTakesThePlantsWhoseShadowIsSeen) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    const auto kWood = wood(20'000);
+    // A view along +Z of a wall 80 meters off, 134 wide, in a map 480 meters
+    // wide whose sun stands behind the eye.
+    constexpr std::uint32_t kSide = 64;
+    constexpr float kFar = 80;
+    constexpr float kHalf = 240;
+    constexpr float kDeep = 1200;
+    const float kWide = std::tan(0.7F);
+    const std::array<double, 3> kEye = {12'500, 38, -7'500};
+    const std::array<double, 3> kToSun = {0.36, 0.48, -0.8};
+    const std::array<double, 3> kAcross = {0.8, 0.0, 0.36};
+    const double kLong = std::hypot(kAcross[0], kAcross[2]);
+    const std::array<double, 3> kRight = {kAcross[0] / kLong, 0, kAcross[2] / kLong};
+    const std::array<double, 3> kUp = {(kToSun[1] * kRight[2]) - (kToSun[2] * kRight[1]),
+                                       (kToSun[2] * kRight[0]) - (kToSun[0] * kRight[2]),
+                                       (kToSun[0] * kRight[1]) - (kToSun[1] * kRight[0])};
+    const auto kAlong = [](const std::array<double, 3>& way, const std::array<double, 3>& place) {
+        return (way[0] * place[0]) + (way[1] * place[1]) + (way[2] * place[2]);
+    };
+    Chooser::Asking asking{.view = {.count = 1,
+                                    .forward = {0, 0, 1},
+                                    .ends = {500, 0, 0, 0},
+                                    .distance = 500,
+                                    .width = kSide,
+                                    .height = kSide},
+                           .depth = 0.1F / kFar};
+    // Clip space's x is the World's, for an eye that looks along +Z as here; its
+    // depth is a tenth of a meter over how far ahead a place is.
+    asking.view.toPoint = {kWide, 0, 0, 0, 0, kWide, 0, 0, 0, 0, 0, 10, 0, 0, 1, 0};
+    std::array<float, 16>& map = asking.map.toMap;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        map.at(axis * 4) = static_cast<float>(kRight.at(axis)) / kHalf;
+        map.at((axis * 4) + 1) = static_cast<float>(kUp.at(axis)) / kHalf;
+        map.at((axis * 4) + 2) = static_cast<float>(kToSun.at(axis)) / kDeep;
+    }
+    map[14] = 0.5F;
+    map[15] = 1;
+    asking.view.maps[0] = map;
+    const std::vector<StandView> kViews = {{.view = {.eye = kEye}, .shadow = true}};
+    Chooser chooser{*kDevice, kWood, kViews};
+    chooser.asking = asking;
+    if (!chose(*kDevice, chooser)) {
+        RAWFRAME_EXPECT(false);
+        return;
+    }
+    const std::vector<float> kInstances = chooser.instances();
+    const std::vector<std::uint32_t> kArguments = chooser.arguments();
+    std::map<std::uint32_t, int> found;
+    for (std::size_t range = 0; range < chooser.planned.ranges.size(); ++range) {
+        for (std::uint32_t at = 0; at < kArguments[(range * 5) + 1]; ++at) {
+            const float* instance = &kInstances[(std::size_t{chooser.planned.ranges[range].first} + at) * kWords];
+            const auto kByte = [](float light) {
+                const float kWritten =
+                    light <= 0.0031308F ? light * 12.92F : (1.055F * std::pow(light, 1 / 2.4F)) - 0.055F;
+                return static_cast<std::uint32_t>(std::lround(kWritten * 255));
+            };
+            ++found[(kByte(instance[12]) << 16U) | (kByte(instance[13]) << 8U) | kByte(instance[14])];
+        }
+    }
+    // A plant that stands between the sun and any place of the wall is there.
+    const std::map<std::uint32_t, Expected> kAll = expected(*kWood, kViews[0]);
+    std::size_t shading = 0;
+    std::size_t missing = 0;
+    for (const auto& [kColor, kOf] : kAll) {
+        const stand::PackedKind& kKind = kWood->kinds[kOf.standing.kind];
+        const double kHigh = static_cast<double>(kKind.height * kOf.standing.high);
+        const double kBound = std::hypot(static_cast<double>(kKind.reach * kOf.standing.wide), kHigh / 2);
+        bool shades = false;
+        for (std::uint32_t pixel = 0; pixel < kSide * kSide && !shades; ++pixel) {
+            const auto kOn = [](std::uint32_t at) {
+                return (((2 * static_cast<double>(at)) + 1) / kSide) - 1;
+            };
+            const std::array<double, 3> kFrom = {kOf.at[0] - (kOn(pixel % kSide) * static_cast<double>(kWide) * kFar),
+                                                 kOf.at[1] + (kHigh / 2) +
+                                                     (kOn(pixel / kSide) * static_cast<double>(kWide) * kFar),
+                                                 kOf.at[2] - static_cast<double>(kFar)};
+            shades = std::hypot(kAlong(kRight, kFrom), kAlong(kUp, kFrom)) < kBound && kAlong(kToSun, kFrom) > -kBound;
+        }
+        shading += shades ? 1 : 0;
+        missing += shades && !kOf.edge && !kOf.meshes.empty() && !found.contains(kColor) ? 1 : 0;
+    }
+    std::printf(
+        "of %zu plants %zu shade what is seen, %zu are drawn, %zu miss\n", kAll.size(), shading, found.size(), missing);
+    RAWFRAME_EXPECT(shading > 100 && missing == 0 && found.size() < 3 * shading && found.size() * 3 < kAll.size());
 }
 
 RAWFRAME_TEST(PastTheMostAFrameHoldsTheFarthestPlantsAreLeftOut) {

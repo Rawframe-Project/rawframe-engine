@@ -5,7 +5,9 @@
 // and the mirror's, the meshes it draws, and each of its draws as a run of
 // the models' passes, of the shadow map's, or of the mirror's.
 
+#include "blocks.h"
 #include "meshes.h"
+#include "rawframe/cover_gpu/asked.h"
 #include "rawframe/cover_gpu/stands.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
@@ -31,7 +33,7 @@ public:
     void plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants);
     /// The bytes the frame uploads for it, but for the plants.
     [[nodiscard]] std::uint64_t uploads() const noexcept {
-        return cover_gpu::uploadedBy(plan_);
+        return cover_gpu::uploadedBy(plan_) + askedBytes();
     }
     /// The plants of `frame`'s stands brought to the device within `share`.
     result::Status hold(const render_scene::SceneFrame& frame, render::UploadShare& share);
@@ -39,10 +41,23 @@ public:
     [[nodiscard]] std::vector<std::uint64_t> meshes() const;
     /// Its buffers declared, and its draws' runs, those whose mesh is
     /// `usable`, after `placed`'s own, the masked materials' among the
-    /// masked, and each cascade's among its casters.
+    /// masked, and each cascade's among its casters. Seen through `block`, at
+    /// `width` by `height`.
     result::Status declare(const render_scene::SceneFrame& frame,
                            const std::map<std::uint64_t, const HeldMesh*>& usable,
+                           const FrameBlock& block,
+                           std::uint32_t width,
+                           std::uint32_t height,
                            Placed& placed);
+    /// Whether the cascades' plants are those a visible place asks for: they are
+    /// chosen after the depth, and the sun's map is drawn after that.
+    [[nodiscard]] bool asks() const noexcept {
+        return asked_->enabled() && stands_->enabled();
+    }
+    /// The asking of the view's `depth` and what is chosen by it, added where it
+    /// asks, and recorded.
+    result::Status addAsked(render::Frame& open, mrhiResourceId depth);
+    result::Status recordAsked();
     /// The draws' runs that the frame's mirror shows, and those that cast into
     /// its own shadow maps.
     [[nodiscard]] const MirroredPlants& mirrored() const noexcept {
@@ -58,7 +73,7 @@ public:
     /// Whether plants of a stand it shows are yet to come to the device, or
     /// what chooses among them is yet to be made.
     [[nodiscard]] bool waits() const noexcept {
-        return waits_ || stands_->waiting();
+        return waits_ || stands_->waiting() || asked_->waiting();
     }
     /// Of the open frame: its draws, and the plants there was no room for.
     [[nodiscard]] std::uint64_t drawn() const noexcept {
@@ -69,7 +84,14 @@ public:
     }
 
 private:
+    /// What a frame uploads for the asking.
+    [[nodiscard]] std::uint64_t askedBytes() const noexcept;
+
     std::unique_ptr<cover_gpu::Stands> stands_;
+    std::unique_ptr<cover_gpu::Asked> asked_;
+    /// Whether the planned frame's depth holds all that reads its cascades, but
+    /// for what the frame names beside it, and any plant may cast into them.
+    bool askable_ = false;
     cover_gpu::StandPlan plan_;
     /// What stands for a stand not yet all there.
     stand::Packed nothing_;
