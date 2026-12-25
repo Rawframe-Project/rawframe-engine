@@ -720,7 +720,7 @@ struct SceneRenderer::State {
         // A pane's picture asks the materials' own programs for as many samples
         // too, and has one until they are made.
         if (kSampled && kPaned) {
-            pipelines->wantPrograms(frame->programs, frame->materialIds, false, true);
+            pipelines->wantPrograms(*frame, false, true);
         }
         RAWFRAME_TRY(mirroring->declare(*frame,
                                         kMirroring && kReflecting,
@@ -786,7 +786,7 @@ struct SceneRenderer::State {
         // drawn in that runs a material's code has its program's pipeline.
         const bool kDecaled = decalAtlas->drawn() > 0;
         const bool kSurfaced = models->surfaced();
-        pipelines->wantPrograms(frame->programs, frame->materialIds, kDecaled, kSampling);
+        pipelines->wantPrograms(*frame, kDecaled, kSampling);
         unfinished = unfinished || pipelines->programsWaiting();
         pipelines->forgetPrograms();
         pipelines->tellRefused(statistics);
