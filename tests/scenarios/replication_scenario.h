@@ -249,6 +249,9 @@ struct Options {
     std::vector<std::size_t> commandSizes;
     /// Components sent to their holder's connection alone.
     std::vector<schema::ComponentTypeId> own;
+    /// The server's own player's ticket, and what the client offers.
+    std::vector<std::byte> ownTicket;
+    std::vector<std::byte> offered;
     /// The player's input is an Aim, naming an entity, not a Steer.
     bool aiming = false;
     /// Where the client's game messages go; the game's lane is declared,
@@ -337,6 +340,8 @@ struct Scenario {
              .maximumMapped = options.maximumMapped,
              .statePeriod = options.statePeriod,
              .stateBytesPerPublish = options.stateBytesPerPublish,
+             .ownTicket = options.ownTicket,
+             .ownStateBytesPerPublish = std::size_t{1} << 20U,
              .mappingBytesPerPublish = options.mappingBytesPerPublish,
              .mappingsPerPublish = options.mappingsPerPublish,
              .commandSizes = options.commandSizes,
@@ -369,12 +374,13 @@ struct Scenario {
              .messages = options.messages,
              .messageDeliveries = options.messageDeliveries,
              .commandDeliveries = options.commandDeliveries});
-        RAWFRAME_EXPECT(
-            client
-                ->connect(
-                    {"server"},
-                    network::Hello{.compatibility = compatibility(), .maximumDatagram = 1100, .maximumFrame = 4096})
-                .has_value());
+        RAWFRAME_EXPECT(client
+                            ->connect({"server"},
+                                      network::Hello{.compatibility = compatibility(),
+                                                     .ticket = options.offered,
+                                                     .maximumDatagram = 1100,
+                                                     .maximumFrame = 4096})
+                            .has_value());
     }
 
     /// One step: the server pumps and ticks, the client pumps and steers,

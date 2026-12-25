@@ -95,7 +95,8 @@ Fingerprint engineFingerprint(std::string_view version) noexcept {
 }
 
 result::Status encodeHello(Writer& writer, const Hello& hello) {
-    if (hello.requestedSession.size() > kMaximumSessionBytes || hello.ticket.size() > kMaximumTicketBytes) {
+    if (hello.requestedSession.size() > kMaximumSessionBytes ||
+        hello.ticket.size() > kOwnPlayerBytes + kMaximumTicketBytes) {
         return malformed("a hello's session or ticket is over its bound");
     }
     RAWFRAME_TRY(writer.varint(hello.generation));
@@ -117,7 +118,7 @@ result::Result<Hello> decodeHello(std::span<const std::byte> payload) {
     RAWFRAME_TRY_ASSIGN(hello.requiredFeatures, reader.varint());
     RAWFRAME_TRY_ASSIGN(hello.availableFeatures, reader.varint());
     RAWFRAME_TRY_ASSIGN(hello.requestedSession, readBounded(reader, kMaximumSessionBytes));
-    RAWFRAME_TRY_ASSIGN(hello.ticket, readBounded(reader, kMaximumTicketBytes));
+    RAWFRAME_TRY_ASSIGN(hello.ticket, readBounded(reader, kOwnPlayerBytes + kMaximumTicketBytes));
     RAWFRAME_TRY(readFixed(reader, hello.nonce));
     RAWFRAME_TRY_ASSIGN(hello.maximumDatagram, reader.varint());
     RAWFRAME_TRY_ASSIGN(hello.maximumFrame, reader.varint());

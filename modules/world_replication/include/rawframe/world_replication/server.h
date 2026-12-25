@@ -90,6 +90,11 @@ public:
     [[nodiscard]] virtual std::uint64_t version() const noexcept = 0;
 };
 
+/// What `ticket` holds behind `own`, or none where it does not begin with it:
+/// how long that takes to tell says nothing of `own`.
+[[nodiscard]] std::optional<std::span<const std::byte>> behindOwn(std::span<const std::byte> ticket,
+                                                                  std::span<const std::byte> own) noexcept;
+
 struct ServerReplicationSettings {
     ReplicationTable table;
     /// Components a client shows between two states, `world::Jumps` among them
@@ -165,6 +170,12 @@ struct ServerReplicationSettings {
     /// said it received fills its window: two seconds of this budget, and no
     /// more than its transport holds unread beside the mappings.
     std::size_t stateBytesPerPublish = 1092;
+    /// What a player of whoever runs this server puts before their ticket, and
+    /// the bytes such a connection is sent per publish in place of the above:
+    /// what it takes crosses no network. Only who made the server can know it,
+    /// so nobody else can claim to be one; empty for none.
+    std::vector<std::byte> ownTicket;
+    std::size_t ownStateBytesPerPublish = 0;
     /// Bytes of mapping retirements and declarations one connection is sent
     /// per publish, frames included, retirements first: mappings past it
     /// are retired or declared at its next publishes, its own player always

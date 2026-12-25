@@ -114,6 +114,10 @@ public:
         return network::withConditions(std::move(made), conditions_, profile, *clock_);
     }
 
+    bool slowed() const noexcept override {
+        return conditions_.any();
+    }
+
     composition::CapabilityObject provide(std::string_view capability) noexcept override {
         if (capability == network::kTransport.name) {
             return composition::provideAs<network::Transport>(*this);

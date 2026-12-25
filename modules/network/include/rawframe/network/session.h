@@ -99,6 +99,8 @@ struct SessionEvent {
     Accept accept;
     /// Admitted, server side: the session the client asked for.
     std::vector<std::byte> requestedSession;
+    /// Admitted, server side: the ticket the client offered.
+    std::vector<std::byte> ticket;
     /// Rejected.
     Reject reject;
     /// Frame: its type and payload. Datagram: the record's fields. Event:

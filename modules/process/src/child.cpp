@@ -1,11 +1,13 @@
 #include "rawframe/process/child.h"
 
+#include "rawframe/base/secure_random.h"
 #include "rawframe/process/errors.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <span>
 #include <string>
 #include <string_view>
@@ -94,6 +96,9 @@ std::wstring environmentFor(const ChildSettings& settings, HANDLE stop) {
     for (const std::string& each : settings.withheld) {
         names.push_back(wide(each));
     }
+    for (const auto& [kName, kValue] : settings.given) {
+        names.push_back(wide(kName));
+    }
     std::wstring block;
     if (wchar_t* strings = ::GetEnvironmentStringsW(); strings != nullptr) {
         for (const wchar_t* each = strings; *each != L'\0'; each += std::wstring_view{each}.size() + 1) {
@@ -104,6 +109,10 @@ std::wstring environmentFor(const ChildSettings& settings, HANDLE stop) {
             }
         }
         ::FreeEnvironmentStringsW(strings);
+    }
+    for (const auto& [kName, kValue] : settings.given) {
+        block += wide(kName + "=" + kValue);
+        block += L'\0';
     }
     if (settings.stopsWithThis) {
         block += kParent + std::to_wstring(::GetCurrentProcessId());
@@ -125,6 +134,17 @@ void closeHandles(std::span<HANDLE const> handles) {
 #endif
 
 } // namespace
+
+std::string ownPlayerSecret() {
+    std::string made;
+    for (int word = 0; word < 2; ++word) {
+        std::array<char, 17> digits{};
+        std::snprintf(
+            digits.data(), digits.size(), "%016llx", static_cast<unsigned long long>(base::secureRandomWord()));
+        made += digits.data();
+    }
+    return made;
+}
 
 Child::Child(Child&& other) noexcept
     : id_(std::exchange(other.id_, 0)), handle_(std::exchange(other.handle_, nullptr)),
@@ -343,9 +363,15 @@ result::Result<Child> Child::start(const ChildSettings& settings) {
         const std::string_view kEntry{*each};
         const std::string_view kName = kEntry.substr(0, kEntry.find('='));
         if (kEntry.substr(0, kParentPrefix.size()) != kParentPrefix &&
-            std::ranges::find(settings.withheld, kName) == settings.withheld.end()) {
+            std::ranges::find(settings.withheld, kName) == settings.withheld.end() &&
+            std::ranges::none_of(settings.given, [kName](const auto& each) {
+                return each.first == kName;
+            })) {
             told.emplace_back(*each);
         }
+    }
+    for (const auto& [kName, kValue] : settings.given) {
+        told.push_back(kName + "=" + kValue);
     }
     if (settings.stopsWithThis) {
         told.push_back(kParentPrefix + std::to_string(::getpid()));

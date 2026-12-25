@@ -375,11 +375,14 @@ result::Status Play::launch() {
                              .endpoint = "127.0.0.1:" + std::to_string(kServerEndpointPort),
                              .pinFile = (kAt / "server.fingerprint").string(),
                              .tokenFile = (kAt / "token").string()})));
+    // The first player is its own; the others stand for players from elsewhere.
+    ownPlayer_ = process::ownPlayerSecret();
     RAWFRAME_TRY_ASSIGN(server_,
                         process::Child::start({.program = settings_.server,
                                                .arguments = {"--config", (kAt / "server.conf").string()},
                                                .output = kAt / "server.log",
-                                               .stopsWithThis = true}));
+                                               .stopsWithThis = true,
+                                               .given = {{process::kOwnPlayerVariable, ownPlayer_}}}));
     return {};
 }
 
@@ -405,7 +408,8 @@ result::Status Play::advance() {
                             process::Child::start({.program = settings_.client,
                                                    .arguments = {"--config", (directory_ / "client.conf").string()},
                                                    .output = directory_ / "client.log",
-                                                   .stopsWithThis = true}));
+                                                   .stopsWithThis = true,
+                                                   .given = {{process::kOwnPlayerVariable, ownPlayer_}}}));
         return {};
     }
     return {};

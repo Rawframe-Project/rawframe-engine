@@ -111,7 +111,7 @@ RAWFRAME_TEST(HellosRoundTripExactly) {
     RAWFRAME_EXPECT(failedWith(decodeHello(longer), NetworkError::TrailingBytes));
     // A ticket over its bound is refused writing and reading.
     Hello large = kHello;
-    large.ticket.resize(kMaximumTicketBytes + 1);
+    large.ticket.resize(kOwnPlayerBytes + kMaximumTicketBytes + 1);
     std::vector<std::byte> buffer(4096);
     Writer writer{buffer};
     RAWFRAME_EXPECT(!encodeHello(writer, large).has_value());

@@ -77,6 +77,9 @@ using Nonce = std::array<std::byte, 16>;
 /// Bounds on what an admission payload may carry.
 inline constexpr std::size_t kMaximumSessionBytes = 64;
 inline constexpr std::size_t kMaximumTicketBytes = 1024;
+/// What a server's own player puts before their ticket, where whoever started
+/// the server started their client too.
+inline constexpr std::size_t kOwnPlayerBytes = 32;
 inline constexpr std::size_t kMaximumRejectText = 256;
 
 struct Hello {
@@ -86,7 +89,9 @@ struct Hello {
     std::uint64_t requiredFeatures = 0;
     std::uint64_t availableFeatures = 0;
     std::vector<std::byte> requestedSession;
-    /// Opaque, validated only by the composed ticket validator.
+    /// Opaque, validated only by the composed ticket validator: at most
+    /// `kMaximumTicketBytes`, behind the `kOwnPlayerBytes` of a server's own
+    /// player.
     std::vector<std::byte> ticket;
     Nonce nonce{};
     /// The largest datagram and frame payload the client will take.

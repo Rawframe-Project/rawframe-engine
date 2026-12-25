@@ -1037,7 +1037,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             if (!std::ranges::is_sorted(kIts, kFirst)) {
                 std::ranges::sort(kIts, kFirst);
             }
-            tieJumps(kIts, std::min(kRoom - kStateHeaderRoom, settings.stateBytesPerPublish - kStateHeaderRoom));
+            tieJumps(kIts, std::min(kRoom - kStateHeaderRoom, peer.stateBytesPerPublish - kStateHeaderRoom));
             entitiesWaiting.push_back(group);
         }
         if (!settled) {

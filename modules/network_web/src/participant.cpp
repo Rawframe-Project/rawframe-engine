@@ -15,6 +15,10 @@ public:
         return webProvider(profile);
     }
 
+    bool slowed() const noexcept override {
+        return false;
+    }
+
     composition::CapabilityObject provide(std::string_view capability) noexcept override {
         if (capability == network::kTransport.name) {
             return composition::provideAs<network::Transport>(*this);
