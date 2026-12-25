@@ -26,6 +26,9 @@ struct QuicSettings {
     std::optional<Certificate> certificate;
     /// Required to connect: the one server certificate a client accepts.
     std::optional<Fingerprint> pin;
+    /// Whether the pin comes later, by `QuicNetwork::pin`: until then a
+    /// provider refuses to connect as one without a pin does.
+    bool pinAwaited = false;
     /// A connection that hears nothing for this long ends.
     execution::MonotonicDuration idleTimeout = execution::MonotonicDuration::fromSeconds(10);
     /// How often an otherwise quiet connection says it is alive.
@@ -81,6 +84,10 @@ public:
     /// theirs. Refuses (`BadCertificate`) a certificate MsQuic cannot read,
     /// changing nothing then.
     [[nodiscard]] result::Status renew(const Certificate& certificate);
+
+    /// Gives a network whose pin was awaited the certificate it accepts. Once,
+    /// and on the thread that connects.
+    void pin(const Fingerprint& accepted) noexcept;
 
     struct State;
 

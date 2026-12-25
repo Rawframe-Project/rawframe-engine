@@ -392,8 +392,12 @@ RAWFRAME_TEST(AnotherCertificateIsNotTrusted) {
     const network_quic::Certificate kImpostor = *network_quic::makeSelfSignedCertificate("rawframe-test", 1);
     auto impostor = *QuicNetwork::create(QuicSettings{.certificate = kImpostor});
     auto server = *impostor->provider(kProfile);
-    auto client = *pair.client->provider(kProfile);
+    // One whose pin comes later connects to nothing before it.
+    auto awaiting = *QuicNetwork::create(QuicSettings{.pinAwaited = true});
+    auto client = *awaiting->provider(kProfile);
     const std::uint16_t kPort = listening(*server);
+    RAWFRAME_EXPECT(!client->connect({endpointAt(kPort)}).has_value());
+    awaiting->pin(*network_quic::fingerprintOf(pair.identity));
     const auto kConnection = client->connect({endpointAt(kPort)});
     std::vector<Event> serverEvents;
     std::vector<Event> clientEvents;
