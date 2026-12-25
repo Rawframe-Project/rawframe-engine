@@ -20,13 +20,12 @@ namespace rawframe::physics3d {
 struct ContactReport {
     const m3World* physics = nullptr;
     const std::vector<Row>* rows = nullptr;
-    const std::map<world::EntityHandle, Mapped>* mapped = nullptr;
     const ShapeOwners* owners = nullptr;
     schema::ComponentRuntimeId contact{};
     /// Entity pairs overlapping now, lower entity first, and through how
     /// many shape pairs; the report keeps it.
     std::map<std::pair<world::EntityHandle, world::EntityHandle>, std::uint32_t>* overlapping = nullptr;
-    /// Scratch for a body's contact data, kept between steps.
+    /// Scratch for the contacts of a step, kept between steps.
     std::vector<m3ContactData>* touching = nullptr;
     Physics3DStatistics* statistics = nullptr;
 };

@@ -29,10 +29,6 @@ bool dynamic(const m3World* world, m3ShapeId shape) {
 /// edge that a body passes, or a level seam that it rolls over: nothing there
 /// holds it. Of two that nothing moves there never is one.
 bool touches(const m3World* world, const m3ContactData& contact) {
-    // A sensor is overlapped, not touched.
-    if (m3Shape_IsSensor(world, contact.shapeIdA) || m3Shape_IsSensor(world, contact.shapeIdB)) {
-        return false;
-    }
     const std::span kImpulses =
         std::span{contact.normalImpulses}.first(static_cast<std::size_t>(std::max(contact.pointCount, 0)));
     return !kImpulses.empty() && (std::ranges::any_of(kImpulses,
@@ -125,22 +121,23 @@ void reportContacts(world::World& world, const ContactReport& report) {
             }
         }
     }
-    for (const Row& row : *report.rows) {
-        Contact3D* const kContact = contactOf(world, report, row.entity);
-        const Mapped& entry = report.mapped->find(row.entity)->second;
-        if (kContact == nullptr || entry.refused) {
+    // One pass over the pairs of the World: a list for each body goes through
+    // all of them each time.
+    report.touching->resize(std::max<std::size_t>(report.touching->size(), 16));
+    std::int32_t total = m3World_GetContactData(
+        report.physics, report.touching->data(), static_cast<std::int32_t>(report.touching->size()));
+    if (static_cast<std::size_t>(total) > report.touching->size()) {
+        report.touching->resize(static_cast<std::size_t>(total));
+        total = m3World_GetContactData(report.physics, report.touching->data(), total);
+    }
+    for (const m3ContactData& kEach : std::span{*report.touching}.first(static_cast<std::size_t>(total))) {
+        if (!touches(report.physics, kEach)) {
             continue;
         }
-        report.touching->resize(std::max<std::size_t>(report.touching->size(), 16));
-        std::int32_t total = m3Body_GetContactData(
-            report.physics, entry.body, report.touching->data(), static_cast<std::int32_t>(report.touching->size()));
-        if (static_cast<std::size_t>(total) > report.touching->size()) {
-            report.touching->resize(static_cast<std::size_t>(total));
-            total = m3Body_GetContactData(report.physics, entry.body, report.touching->data(), total);
-        }
-        for (std::int32_t index = 0; index < total; ++index) {
-            const m3ContactData& kEach = (*report.touching)[static_cast<std::size_t>(index)];
-            kContact->touching += touches(report.physics, kEach) ? 1U : 0U;
+        for (const m3ShapeId kShape : {kEach.shapeIdA, kEach.shapeIdB}) {
+            if (Contact3D* const kContact = contactOf(world, report, ownerOf(report, kShape))) {
+                ++kContact->touching;
+            }
         }
     }
 }

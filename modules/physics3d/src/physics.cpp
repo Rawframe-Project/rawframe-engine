@@ -318,7 +318,6 @@ struct Physics3D::State {
         reportContacts(world,
                        ContactReport{.physics = physics,
                                      .rows = &rows,
-                                     .mapped = &mapped,
                                      .owners = &owners,
                                      .contact = *contact,
                                      .overlapping = &overlapping,
