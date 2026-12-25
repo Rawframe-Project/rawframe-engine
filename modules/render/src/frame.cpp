@@ -151,7 +151,9 @@ struct Framer::State {
         if (running.empty()) {
             return;
         }
+        base::RfPart part{"pumping the device"};
         device->pump();
+        part.next("letting go of what the card is done with");
         while (!running.empty() && device->answer(running.front().token).has_value()) {
             const Running kDone = std::move(running.front());
             running.pop_front();
