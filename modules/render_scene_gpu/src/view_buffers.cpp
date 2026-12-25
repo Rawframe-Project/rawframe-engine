@@ -4,8 +4,10 @@
 #include "tables.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/resources.h>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -41,7 +43,13 @@ void ViewBuffers::take(const render_scene::SceneFrame& frame,
     const std::size_t kRows = materials.size() * (sizeof(render_scene::MaterialBlob) / sizeof(render_scene::AirRow));
     moved.clear();
     for (std::size_t moment = 0; moment < frame.moved.size(); ++moment) {
-        const std::vector<render_scene::AirRow>& kMoved = frame.moved.at(moment);
+        // MEASURING: the air a train moves may be left out.
+        static const bool kStill = [] {
+            const char* const kAsked = std::getenv("RF_WITHOUT");
+            return kAsked != nullptr && std::string_view{kAsked}.contains("wake");
+        }();
+        static const std::vector<render_scene::AirRow> kNothing;
+        const std::vector<render_scene::AirRow>& kMoved = kStill ? kNothing : frame.moved.at(moment);
         block.occlusion.at(2 + moment) = kMoved.empty() ? 0.0F : static_cast<float>(kRows + moved.size());
         moved.insert(moved.end(), kMoved.begin(), kMoved.end());
     }
