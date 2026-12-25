@@ -143,16 +143,21 @@ public:
             static int calls = 0;
             std::map<std::string, double> now;
             static std::array<int, 2> held{};
+            // A picture counts once, however many iterations wait for it.
+            static std::uint64_t counted = 0;
+            const std::uint64_t kDone = frames_->pace().done;
+            const bool kNew = kDone != counted;
+            counted = kDone;
             const int kTurn = base::texelTurn();
             ++held.at(static_cast<std::size_t>(kTurn));
             const std::string kOf = base::texel.on ? "/" + std::to_string(kTurn) : "";
             for (const render::PassTime& kEach : frames_->passTimes()) {
-                if (!base::texel.on || base::texel.pictures % base::kTexelLong >= 10) {
+                if (kNew && (!base::texel.on || base::texel.pictures % base::kTexelLong >= 10)) {
                     now[std::string{kEach.pass} + kOf] += static_cast<double>(kEach.nanoseconds) / 1e6;
                 }
             }
-            ++base::texel.pictures;
-            if (base::texel.on && base::texel.pictures % 960 == 0) {
+            base::texel.pictures += kNew ? 1 : 0;
+            if (kNew && base::texel.on && base::texel.pictures % 960 == 0) {
                 for (std::size_t turn = 0; turn < 2; ++turn) {
                     std::fprintf(stderr, "turn %zu a picture: sun %.0f triangles %.1f draws, lamps %.0f triangles %.1f draws\n", turn,
                                  base::texel.triangles[turn][0] / held[turn], base::texel.draws[turn][0] / held[turn],
