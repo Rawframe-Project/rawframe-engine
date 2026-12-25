@@ -49,10 +49,10 @@ struct Chunked {
 /// draw what lies in a sphere at `center`, relative to the eye, and `radius`
 /// wide, its model `scale` large, in a view that shows what is off by more than
 /// `most` meters a meter ahead: the coarsest that is not seen to be off at the
-/// sphere's nearest point. It asks nothing else of the frame, so it can be
+/// sphere's nearest point; and after it those coarser still. It asks nothing else of the frame, so it can be
 /// chosen elsewhere alike.
-[[nodiscard]] const DrawnLevel&
-levelSeen(std::span<const DrawnLevel> levels, const Vector& center, float radius, float scale, float most) noexcept;
+[[nodiscard]] std::span<const DrawnLevel>
+levelsSeen(std::span<const DrawnLevel> levels, const Vector& center, float radius, float scale, float most) noexcept;
 
 /// A mesh with the sphere around it, in its own space.
 struct Bounded {

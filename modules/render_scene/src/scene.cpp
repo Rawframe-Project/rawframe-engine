@@ -239,8 +239,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.lightsOverLimit = 0;
     frame.clusterOverflow = 0;
     lights();
-    candidates.clear();
-    sunCandidates.clear();
+    casters.clear();
+    sunCasters.clear();
     const bool kLightShadows =
         settings.lightShadows.side > 0 && std::ranges::any_of(punctual, [](const LightInstance& light) {
             return light.light.shadows && light.light.lumens > 0;
@@ -468,38 +468,47 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             return kProgram != nullptr && kProgram->moves;
         };
         bool hidden = instance->casts == Casts::Unseen;
-        // Draws `runs` of what lies within a sphere: into the shadows
-        // whether seen or not, or `casts` in their place where given, and
-        // among what is seen where it is in view.
-        const auto kDraw = [&](std::span<const Run> runs,
-                               std::span<const Run> casts,
+        // Draws the first of `levels` of what lies within a sphere: among what is
+        // seen where it is in view, and into the shadows whether seen or not,
+        // there in a coarser one too.
+        const auto kDraw = [&](std::span<const DrawnLevel> levels,
                                const Vector& center,
                                float radius,
                                const std::array<Vector, 3>& half) {
             const std::size_t kFirst = seen.size();
-            kJoin(runs, seen);
-            std::span<const SceneDraw> casters = std::span{seen}.subspan(kFirst);
-            if (!casts.empty()) {
-                // A material no one knows was counted among the runs.
-                const std::size_t kUnknown = frame.unknownMaterials;
-                casting.clear();
-                kJoin(casts, casting);
-                frame.unknownMaterials = kUnknown;
-                casters = casting;
-            }
+            kJoin(levels.front().runs, seen);
             // A model near enough casts into the shadows, seen or not: a
             // caster behind the eye still shades what is before it.
             const float kAway = std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2]));
-            if (instance->casts == Casts::Nothing) {
-                casters = {};
-            }
-            for (const SceneDraw& kRun : casters) {
-                if (kLightShadows) {
-                    candidates.push_back({.draw = kRun, .center = center, .radius = radius, .half = half});
+            const bool kInSun = frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance;
+            if (instance->casts != Casts::Nothing && (kInSun || kLightShadows)) {
+                const auto kFirstLevel = static_cast<std::uint32_t>(casters.levels.size());
+                // A material no one knows was counted among the runs.
+                const std::size_t kUnknown = frame.unknownMaterials;
+                for (const DrawnLevel& kLevel : levels) {
+                    const std::size_t kRuns = casters.runs.size();
+                    for (const Run& kRun : kLevel.casts.empty() ? kLevel.runs : kLevel.casts) {
+                        const std::uint32_t kAt = kModel.material != 0 ? kOwn : kPlaceOf(kRun.material);
+                        if (casters.runs.size() > kRuns && casters.runs.back().material == kAt) {
+                            casters.runs.back().count += kRun.indexCount;
+                        } else {
+                            casters.runs.push_back({kRun.firstIndex, kRun.indexCount, kAt});
+                        }
+                    }
+                    casters.levels.push_back({.error = kLevel.error * kLargest,
+                                              .firstRun = static_cast<std::uint32_t>(kRuns),
+                                              .runCount = static_cast<std::uint32_t>(casters.runs.size() - kRuns)});
                 }
-                if (frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance) {
-                    sunCandidates.push_back({.draw = kRun, .center = center, .radius = radius, .half = half});
+                frame.unknownMaterials = kUnknown;
+                if (kInSun) {
+                    sunCasters.push_back(static_cast<std::uint32_t>(casters.each.size()));
                 }
+                casters.each.push_back({.draw = draw,
+                                        .firstLevel = kFirstLevel,
+                                        .levelCount = static_cast<std::uint32_t>(levels.size()),
+                                        .center = center,
+                                        .radius = radius,
+                                        .half = half});
             }
             const Vector kSeen = {(kRight[0] * center[0]) + (kRight[1] * center[1]) + (kRight[2] * center[2]),
                                   (kUp[0] * center[0]) + (kUp[1] * center[1]) + (kUp[2] * center[2]),
@@ -569,8 +578,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             // What a material moves is drawn whole: a flat flag needs all its
             // vertices to wave, and no level's error tells of that.
             const bool kMoves = std::ranges::any_of(kBounds.levels.front().runs, kIsMoved);
-            const DrawnLevel& kLevel =
-                kMoves ? kBounds.levels.front() : levelSeen(kBounds.levels, kCenter, kRadius, kLargest, kHalfLine);
+            const std::span<const DrawnLevel> kLevels =
+                kMoves ? std::span{kBounds.levels}.first(1)
+                       : levelsSeen(kBounds.levels, kCenter, kRadius, kLargest, kHalfLine);
             // A pose, and a material that moves its vertices, may take them past the
             // box they rest in.
             std::array<Vector, 3> half = kAbout(kRadius);
@@ -578,14 +588,16 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                 const float kSide = kScale[axis] * (kBounds.high[axis] - kBounds.low[axis]) / 2;
                 half[axis] = {kTurn[axis][0] * kSide, kTurn[axis][1] * kSide, kTurn[axis][2] * kSide};
             }
-            static_cast<void>(kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius, half));
+            static_cast<void>(kDraw(kLevels, kCenter, kRadius, half));
         }
         for (const Chunked& kChunk : kBounds.chunks) {
             const Vector kCenter = kPlaced(kChunk.center);
             const float kRadius = kChunk.radius * kLargest;
             draw.mesh = kChunk.mesh;
-            const DrawnLevel& kLevel = levelSeen(kChunk.levels, kCenter, kRadius, kLargest, kHalfLine);
-            const bool kIn = kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius, kAbout(kRadius));
+            const bool kIn = kDraw(levelsSeen(kChunk.levels, kCenter, kRadius, kLargest, kHalfLine),
+                                   kCenter,
+                                   kRadius,
+                                   kAbout(kRadius));
             chunks += kIn ? 1 : 0;
             frame.chunksCulled += kIn ? 0 : 1;
         }
@@ -683,7 +695,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   settings.limits,
                   named);
     packClusters(frame, named, settings.limits);
-    shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits);
+    shadowLights(frame, shadowed, casters, settings.lightShadows, settings.limits);
     playParticles(camera, eyes);
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
@@ -955,7 +967,8 @@ void Scene::State::castIntoCascades(const SceneCamera& camera) {
         from = cascade.far;
         const Matrix& kSeen = cascade.viewProjection;
         cascade.firstCaster = static_cast<std::uint32_t>(shadows.casters.size());
-        for (const ShadowCandidate& candidate : sunCandidates) {
+        for (const std::uint32_t kCaster : sunCasters) {
+            const ShadowCandidate& candidate = casters.each[kCaster];
             bool inside = true;
             for (std::size_t row = 0; row < 3; ++row) {
                 const float kAt = (kSeen[row] * candidate.center[0]) + (kSeen[4 + row] * candidate.center[1]) +
@@ -968,11 +981,8 @@ void Scene::State::castIntoCascades(const SceneCamera& camera) {
                 })) {
                 continue;
             }
-            if (shadows.casters.size() < settings.limits.maximumModels) {
-                shadows.casters.push_back(candidate.draw);
-            } else {
-                ++shadows.overLimit;
-            }
+            shadows.overLimit +=
+                casters.into(candidate, cascade.texel, settings.limits.maximumModels, shadows.casters);
         }
         cascade.casterCount = static_cast<std::uint32_t>(shadows.casters.size()) - cascade.firstCaster;
     }

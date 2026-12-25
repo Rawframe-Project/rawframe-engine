@@ -122,8 +122,6 @@ struct Scene::State {
     std::vector<std::shared_ptr<const texture::Texture>> groundTextures;
     /// The draws of the model being placed that are in view.
     std::vector<SceneDraw> seen;
-    /// What a chunk of it casts, where that is not all it draws.
-    std::vector<SceneDraw> casting;
     /// Each game material's place in the frame's materials, and whether
     /// the material at each place is translucent.
     std::map<std::uint64_t, std::uint32_t> materials;
@@ -177,17 +175,16 @@ struct Scene::State {
     Drawn latest;
     bool undrawn = false;
     float unmetered = 0;
-    /// Every model a punctual light's shadow may take, with its bounding
-    /// sphere relative to the eye, in draw order; and whether each light
+    /// Every model a shadow may take, in draw order; and whether each light
     /// kept for the view asks for shadows.
-    std::vector<ShadowCandidate> candidates;
+    Casters casters;
     std::vector<ShadowAsker> shadowed;
     /// Where each material was last named for the uploads.
     std::vector<std::size_t> namedAt;
     /// What the clusters name this frame.
     std::vector<ClusterName> named;
-    /// The models near enough to cast into the sun's cascades.
-    std::vector<ShadowCandidate> sunCandidates;
+    /// Those of them near enough to cast into the sun's cascades.
+    std::vector<std::uint32_t> sunCasters;
     /// The frames queued that were drawn.
     std::uint64_t frames = 0;
     /// Whether the eye went on from the frame drawn last, not first nor cut

@@ -32,7 +32,7 @@ std::pair<std::uint32_t, std::uint32_t> mortonOf(std::uint64_t index) noexcept {
 void cast(SceneLightShadows& out,
           ShadowSlot& slot,
           float range,
-          std::span<const ShadowCandidate> candidates,
+          const Casters& casters,
           const SceneLimits& limits) {
     slot.firstCaster = static_cast<std::uint32_t>(out.casters.size());
     // The four sides of its view, each way out, through the light.
@@ -44,7 +44,9 @@ void cast(SceneLightShadows& out,
         sides[2][axis] = slot.up[axis] - kBack;
         sides[3][axis] = -slot.up[axis] - kBack;
     }
-    for (const ShadowCandidate& kCandidate : candidates) {
+    // How wide one of its texels is a meter from the light.
+    const float kTexel = 2 * slot.tangent / static_cast<float>(slot.side);
+    for (const ShadowCandidate& kCandidate : casters.each) {
         const Vector kFrom = {kCandidate.center[0] - slot.position[0],
                               kCandidate.center[1] - slot.position[1],
                               kCandidate.center[2] - slot.position[2]};
@@ -60,11 +62,10 @@ void cast(SceneLightShadows& out,
             !kCandidate.within(slot.position, range)) {
             continue;
         }
-        if (out.casters.size() == limits.maximumModels) {
-            ++out.overLimit;
-            continue;
-        }
-        out.casters.push_back(kCandidate.draw);
+        // What it is off by grows with the way on to what it shades, as the
+        // texels do, so its nearest point tells for both.
+        const float kNearest = std::max(kAway - kCandidate.radius, slot.near);
+        out.overLimit += casters.into(kCandidate, kTexel * kNearest, limits.maximumModels, out.casters);
     }
     slot.casterCount = static_cast<std::uint32_t>(out.casters.size()) - slot.firstCaster;
 }
@@ -91,6 +92,40 @@ bool ShadowCandidate::within(const Vector& place, float reach) const noexcept {
         }
     }
     return (off[0] * off[0]) + (off[1] * off[1]) + (off[2] * off[2]) <= reach * reach;
+}
+
+void Casters::clear() noexcept {
+    each.clear();
+    levels.clear();
+    runs.clear();
+}
+
+std::size_t Casters::into(const ShadowCandidate& caster,
+                          float texel,
+                          std::size_t most,
+                          std::vector<SceneDraw>& draws) const {
+    const std::span kLevels = std::span{levels}.subspan(caster.firstLevel, caster.levelCount);
+    const Level* level = nullptr;
+    for (const Level& kEach : kLevels) {
+        // Each is at least as far off as the one before it.
+        if (level != nullptr && kEach.error > texel / 2) {
+            break;
+        }
+        level = &kEach;
+    }
+    std::size_t left = 0;
+    for (const Indices& kRun : level != nullptr ? std::span{runs}.subspan(level->firstRun, level->runCount)
+                                                : std::span<const Indices>{}) {
+        if (draws.size() >= most) {
+            ++left;
+            continue;
+        }
+        SceneDraw& draw = draws.emplace_back(caster.draw);
+        draw.firstIndex = kRun.first;
+        draw.indexCount = kRun.count;
+        draw.material = kRun.material;
+    }
+    return left;
 }
 
 ShadowSlot shadowSlotOf(const SceneLight& light, std::uint32_t face) noexcept {
@@ -276,7 +311,7 @@ void shareOut(std::span<Sharer> sharers, std::uint64_t cells, std::uint32_t smal
 
 void shadowLights(SceneFrame& frame,
                   std::vector<ShadowAsker>& shadowed,
-                  std::span<const ShadowCandidate> candidates,
+                  const Casters& casters,
                   const LightShadowSettings& atlas,
                   const SceneLimits& limits) {
     SceneLightShadows& out = frame.lightShadows;
@@ -360,7 +395,7 @@ void shadowLights(SceneFrame& frame,
             slot.x = kX * atlas.smallest;
             slot.y = kY * atlas.smallest;
             slot.side = sharer.side;
-            cast(out, slot, light.range, candidates, limits);
+            cast(out, slot, light.range, casters, limits);
             out.slots.push_back(slot);
         }
     }

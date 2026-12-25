@@ -166,7 +166,7 @@ RAWFRAME_TEST(AMirrorShowsWhatTheEyeSeesInItWhereItSeesIt) {
     RAWFRAME_EXPECT(near(kTurns, 1, 1e-3F));
 }
 
-RAWFRAME_TEST(AMirrorsModelsAreAsFineAsItsPictureShows) {
+RAWFRAME_TEST(AModelIsAsFineAsEachPictureOfItShows) {
     Water rig;
     static_cast<void>(rig.lay({}, 200));
     const world::EntityHandle kFar = rig.spawn({.mesh = kLevelled}, physics3d::Pose3D{.y = 5, .z = -60});
@@ -185,6 +185,28 @@ RAWFRAME_TEST(AMirrorsModelsAreAsFineAsItsPictureShows) {
     };
     RAWFRAME_EXPECT((kCoarse(800) == std::array{false, true}));
     RAWFRAME_EXPECT((kCoarse(2160) == std::array{false, false}));
+    // Nor is one half as large, five centimeters off. The sun's last map has
+    // texels of more than twice that, and a lamp beside it finer ones.
+    const world::EntityHandle kHalf =
+        rig.spawn({.mesh = kLevelled, .scaleX = 0.5F, .scaleY = 0.5F, .scaleZ = 0.5F}, physics3d::Pose3D{.x = 8, .y = 5, .z = -60});
+    PointLight light{.lumens = 800, .range = 10, .color = 0xFFFFFFFF, .shadows = true};
+    RAWFRAME_EXPECT(rig.world
+                        .insertErased(rig.spawn({.mesh = kRock}, physics3d::Pose3D{.x = 8, .y = 7, .z = -60}),
+                                      *rig.schema->find(kPointId),
+                                      &light)
+                        .has_value());
+    static_cast<void>(kCoarse(2160));
+    SceneCamera camera = across();
+    camera.lines = 2160;
+    const SceneFrame& kFrame = rig.frame(camera);
+    const auto kIndices = [kHalf](std::span<const SceneDraw> draws) {
+        const auto kFound = std::ranges::find(draws, kHalf, &SceneDraw::entity);
+        return kFound == draws.end() ? 0U : kFound->indexCount;
+    };
+    const ShadowCascade& kLast = kFrame.shadows.cascades[kFrame.shadows.count - 1];
+    RAWFRAME_EXPECT(kLast.texel > 0.09F && kIndices(kFrame.draws) > 3 &&
+                    kIndices(std::span{kFrame.shadows.casters}.subspan(kLast.firstCaster, kLast.casterCount)) == 3 &&
+                    kIndices(kFrame.lightShadows.casters) > 3);
 }
 
 RAWFRAME_TEST(AMirrorLeavesOutItselfAndWhatIsBehindIt) {

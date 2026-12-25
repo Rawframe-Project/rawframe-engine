@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bounded.h"
 #include "clusters.h"
 #include "rawframe/render_scene/scene.h"
 #include "space.h"
@@ -10,11 +11,15 @@
 
 namespace rawframe::render_scene {
 
-/// A model a shadow may take: its draw, and what holds it relative to the eye,
-/// a sphere and a box about the same middle. Along a wide flat model the sphere
-/// reaches far past it, and into every lamp above it.
+/// A model a shadow may take: its draw, of which each level tells the runs, and
+/// what holds it relative to the eye, a sphere and a box about the same middle.
+/// Along a wide flat model the sphere reaches far past it, and into every lamp
+/// above it.
 struct ShadowCandidate {
     SceneDraw draw;
+    /// Its levels among `Casters::levels`, from the one the eye sees on.
+    std::uint32_t firstLevel = 0;
+    std::uint32_t levelCount = 0;
     Vector center{};
     float radius = 0;
     /// The box's half sides, at right angles to each other.
@@ -24,6 +29,33 @@ struct ShadowCandidate {
     [[nodiscard]] float along(const Vector& way) const noexcept;
     /// Whether some of its box lies within `reach` of `place`.
     [[nodiscard]] bool within(const Vector& place, float reach) const noexcept;
+};
+
+/// What a frame's shadows may take.
+struct Casters {
+    /// A level of a caster: how far it is from the whole of it, in meters, and its
+    /// runs.
+    struct Level {
+        float error = 0;
+        std::uint32_t firstRun = 0;
+        std::uint32_t runCount = 0;
+    };
+    /// The indices of a run, and its material's place in the frame.
+    struct Indices {
+        std::uint32_t first = 0;
+        std::uint32_t count = 0;
+        std::uint32_t material = 0;
+    };
+    std::vector<ShadowCandidate> each;
+    std::vector<Level> levels;
+    std::vector<Indices> runs;
+
+    void clear() noexcept;
+    /// `caster` into `draws`, for a map whose texels are `texel` meters wide where
+    /// it is: the coarsest of its levels that is off by no more than half of one.
+    /// How many draws found no room in `most`.
+    std::size_t
+    into(const ShadowCandidate& caster, float texel, std::size_t most, std::vector<SceneDraw>& draws) const;
 };
 
 /// A light a frame keeps, by whose it is: whether it asks for shadows, and the
@@ -57,11 +89,11 @@ void clusterLights(SceneFrame& frame,
 /// it counts a quarter more, and its cover must pass what earns another side by
 /// a quarter. What is free goes to those that count most. The squares are
 /// placed largest first, each at the next free place in the atlas's Morton
-/// order, which leaves nothing between them; each takes the candidates within
+/// order, which leaves nothing between them; each takes the casters within
 /// its view. What is granted is written into `shadowed`.
 void shadowLights(SceneFrame& frame,
                   std::vector<ShadowAsker>& shadowed,
-                  std::span<const ShadowCandidate> candidates,
+                  const Casters& casters,
                   const LightShadowSettings& atlas,
                   const SceneLimits& limits);
 

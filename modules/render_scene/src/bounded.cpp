@@ -10,8 +10,8 @@
 
 namespace rawframe::render_scene {
 
-const DrawnLevel&
-levelSeen(std::span<const DrawnLevel> levels, const Vector& center, float radius, float scale, float most) noexcept {
+std::span<const DrawnLevel>
+levelsSeen(std::span<const DrawnLevel> levels, const Vector& center, float radius, float scale, float most) noexcept {
     const float kNearest =
         std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2])) - radius;
     const float kMost = std::max(kNearest, 0.0F) * most;
@@ -19,7 +19,7 @@ levelSeen(std::span<const DrawnLevel> levels, const Vector& center, float radius
     const auto kPast = std::ranges::find_if(levels.begin() + 1, levels.end(), [&](const auto& level) {
         return level.error * scale > kMost;
     });
-    return *(kPast - 1);
+    return {kPast - 1, levels.end()};
 }
 
 namespace {
