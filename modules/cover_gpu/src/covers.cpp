@@ -5,6 +5,7 @@
 #include "rawframe/render/uploads.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <string_view>
 #include <utility>
@@ -54,6 +55,9 @@ struct Covers::State {
     mrhiResourceId blocksResource{};
     mrhiResourceId argumentsResource{};
     mrhiResourceId instancesResource{};
+    /// The frame's materials' rows, or the words where it gives none.
+    mrhiResourceId rowsResource{};
+    std::uint64_t rowsBytes = 0;
     mrhiPassId uploadPass{};
     mrhiPassId growPass{};
     mrhiPassId limitPass{};
@@ -64,8 +68,8 @@ struct Covers::State {
 
     /// The bindings both passes read: the growing's textures stand in for
     /// the limit's, which reads none.
-    [[nodiscard]] std::array<mrhiBinding, 9> bindings(std::size_t block, const GroundTextures& ground) const {
-        std::array<mrhiBinding, 9> made = {
+    [[nodiscard]] std::array<mrhiBinding, 10> bindings(std::size_t block, const GroundTextures& ground) const {
+        std::array<mrhiBinding, 10> made = {
             bufferAt(0, blocksResource, block * kBlockStride, sizeof(GrowingBlock)),
             bufferAt(1, wordsResource, 0, words.size() * 4),
             bufferAt(2, instancesResource, 0, instanceBytes),
@@ -76,6 +80,7 @@ struct Covers::State {
             made[5 + each] =
                 textureAt(5 + each, resourceOf(ground.weights[each] != 0 ? ground.weights[each] : ground.weights[0]));
         }
+        made[9] = bufferAt(9, rowsResource, 0, rowsBytes);
         return made;
     }
 
@@ -123,11 +128,18 @@ struct Covers::State {
         return {};
     }
 
-    result::Status addPasses(render::Frame& frame, std::span<const GroundTextures> given) {
+    result::Status addPasses(render::Frame& frame, std::span<const GroundTextures> given, const Air& air) {
         if (!enabled) {
             return {};
         }
         grounds.assign(given.begin(), given.end());
+        for (std::size_t at = 0; at < batches.size(); ++at) {
+            std::memcpy(blocks.data() + (at * kBlockStride) + offsetof(GrowingBlock, blowing),
+                        &air.blowing,
+                        sizeof(air.blowing));
+        }
+        rowsResource = air.rows != 0 ? resourceOf(air.rows) : wordsResource;
+        rowsBytes = air.rows != 0 ? air.bytes : words.size() * 4;
         const std::array<mrhiAccess, 3> kWrites = {wholeOf(wordsResource, mrhi_accessCopyDestination),
                                                    wholeOf(blocksResource, mrhi_accessCopyDestination),
                                                    wholeOf(argumentsResource, mrhi_accessCopyDestination)};
@@ -136,6 +148,9 @@ struct Covers::State {
                                             wholeOf(wordsResource, mrhi_accessStorageRead),
                                             wholeOf(instancesResource, mrhi_accessStorageWrite),
                                             wholeOf(argumentsResource, mrhi_accessStorageReadWrite)};
+        if (air.rows != 0) {
+            accesses.push_back(wholeOf(rowsResource, mrhi_accessStorageRead));
+        }
         std::vector<std::uint64_t> read;
         for (const Batch& kBatch : batches) {
             const GroundTextures& kGround = grounds[kBatch.ground];
@@ -173,7 +188,7 @@ struct Covers::State {
             return failed("the covers' growing could not begin", outcome);
         }
         for (std::size_t at = 0; at < batches.size(); ++at) {
-            const std::array<mrhiBinding, 9> kBindings = bindings(at, grounds[batches[at].ground]);
+            const std::array<mrhiBinding, 10> kBindings = bindings(at, grounds[batches[at].ground]);
             if (mrhiResult outcome = mrhi_success;
                 (outcome = mrhiPass_SetBindings(native, growPass, 0, kBindings.data(), kBindings.size())) !=
                     mrhi_success ||
@@ -184,7 +199,7 @@ struct Covers::State {
         if (const mrhiResult kOutcome = mrhiPass_End(native, growPass); kOutcome != mrhi_success) {
             return failed("the covers' growing could not end", kOutcome);
         }
-        const std::array<mrhiBinding, 9> kBindings = bindings(batches.size(), grounds[batches[0].ground]);
+        const std::array<mrhiBinding, 10> kBindings = bindings(batches.size(), grounds[batches[0].ground]);
         const auto kRanges = static_cast<std::uint32_t>(arguments.size() / kArguments);
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_Begin(native, limitPass)) != mrhi_success ||
@@ -220,8 +235,8 @@ Covers::declare(const Plan& plan, std::span<const Indices> indices, std::span<co
     return state_->declare(plan, indices, usable);
 }
 
-result::Status Covers::addPasses(render::Frame& frame, std::span<const GroundTextures> grounds) {
-    return state_->addPasses(frame, grounds);
+result::Status Covers::addPasses(render::Frame& frame, std::span<const GroundTextures> grounds, const Air& air) {
+    return state_->addPasses(frame, grounds, air);
 }
 
 result::Status Covers::record() {

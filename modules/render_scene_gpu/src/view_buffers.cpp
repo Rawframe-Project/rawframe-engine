@@ -118,6 +118,15 @@ void ViewBuffers::litBy(std::vector<mrhiAccess>& reads) const {
     }
 }
 
+cover_gpu::Air ViewBuffers::air() const noexcept {
+    return {.blowing = {.wind = block.wind,
+                        .before = block.windBefore,
+                        .drift = block.drift,
+                        .from = {block.occlusion[2], block.occlusion[3], 0, 1}},
+            .rows = render::requestKey(materialsResource.index1, materialsResource.generation),
+            .bytes = materialsBytes()};
+}
+
 void ViewBuffers::bind(std::array<mrhiBinding, kTableSlots>& table) const noexcept {
     table[0] = bufferAt(0, blockResource, sizeof(FrameBlock));
     table[3] = bufferAt(3, lightsResource, lights.size() * sizeof(LightBlock));

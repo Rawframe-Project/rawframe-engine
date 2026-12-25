@@ -6,6 +6,8 @@
 #include "fixture.h"
 #include "generated/facing_graph_scene_container.h"
 #include "generated/facing_graph_shadow_container.h"
+#include "generated/windy_graph_scene_container.h"
+#include "generated/windy_graph_shadow_container.h"
 #include "programs.h"
 #include "rawframe/cover/cover.h"
 #include "rawframe/material/material.h"
@@ -181,17 +183,45 @@ RAWFRAME_TEST(PlantsAreDrawnAsTheModelsTheyStandFor) {
     }
     // Those that change have a draw of each level, without a plant in it.
     RAWFRAME_EXPECT((*renderer)->statistics().plantDraws >= 2);
-    std::size_t apart = 0;
-    for (std::uint32_t y = 0; y < kSide; ++y) {
-        for (std::uint32_t x = 0; x < kSide; ++x) {
-            const auto kModel = at(*kModels, x, y);
-            const auto kPlant = at(*kPlants, x, y);
-            for (std::size_t channel = 0; channel < 3; ++channel) {
-                apart += std::abs(kModel.at(channel) - kPlant.at(channel)) > 2 ? 1U : 0U;
+    const auto kApart = [](const std::vector<std::byte>& one, const std::vector<std::byte>& other) {
+        std::size_t apart = 0;
+        for (std::uint32_t y = 0; y < kSide; ++y) {
+            for (std::uint32_t x = 0; x < kSide; ++x) {
+                for (std::size_t channel = 0; channel < 3; ++channel) {
+                    apart += std::abs(at(one, x, y).at(channel) - at(other, x, y).at(channel)) > 2 ? 1U : 0U;
+                }
             }
         }
-    }
-    RAWFRAME_EXPECT(apart == 0);
+        return apart;
+    };
+    RAWFRAME_EXPECT(kApart(*kModels, *kPlants) == 0);
+    // Lifted by the wind at its foot, in gusts and in the air a fan moves,
+    // a plant that was given it stands as a model whose vertices work it out.
+    material::ProgramMaterial windy = *programOf(kWindyGraphScene, kWindyGraphShadow, material::Shading::Unlit);
+    windy.moves = true;
+    const auto kWindy = std::make_shared<const material::ProgramMaterial>(std::move(windy));
+    const auto kSwept = [&](render_scene::SceneFrame frame,
+                            std::uint64_t render_scene_gpu::RendererStatistics::* drew) {
+        frame.programs = {nullptr, kWindy, kWindy};
+        frame.materials[1][15] = frame.materials[2][15] = 1;
+        const render_scene::SceneWind kWind{.velocity = {5, -4}, .gust = 0.8F, .gustSize = 6, .drift = {40, 70}};
+        frame.wind = {kWind, kWind};
+        // Away from the World's origin, where a place and what it is from the
+        // eye are not one.
+        frame.eye = {37, 0, -19};
+        for (render_scene::SceneStand& stand : frame.stands) {
+            stand.position = {37, 0, -19};
+        }
+        const std::array<render_scene::AirPiece, 1> kFan = {render_scene::AirPiece{
+            .from = {36, 0, -22}, .to = {38, 0, -22}, .radius = 0.5F, .reach = {4, 6}, .life = 2, .flow = {4, 0, 1}}};
+        std::size_t leftOut = 0;
+        frame.moved[0] = frame.moved[1] = render_scene::packedAir(kFan, frame.eye, leftOut);
+        return drawnWith(**framer, **renderer, frame, kMeshes, drew);
+    };
+    const auto kModelsSwept = kSwept(models, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+    const auto kPlantsSwept = kSwept(plants, &render_scene_gpu::RendererStatistics::plantDraws);
+    RAWFRAME_EXPECT(kModelsSwept.has_value() && kPlantsSwept.has_value() && kApart(*kModelsSwept, *kPlantsSwept) == 0 &&
+                    kApart(*kModelsSwept, *kModels) > 0);
     // With the near one in the middle of its margin, each of its pixels is
     // one level's or the other's, about as many of each, and none is empty.
     plants.stands[0].stand = std::make_shared<const stand::Packed>(stand::packed(*kChanging));

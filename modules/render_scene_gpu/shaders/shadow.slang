@@ -47,6 +47,9 @@ struct Caster
     // masked caster is cut by.
     [[vk::location(12)]] float material;
     [[vk::location(13)]] float2 uv;
+    // The wind at the model's origin along x and z, or `kNoWind`; then the
+    // frame before's.
+    [[vk::location(14)]] float4 swept;
 }
 
 Spaces spacesOf(float4 model0, float4 model1, float4 model2)
@@ -77,6 +80,7 @@ float4 placed(Caster caster, uint which)
     here.wind = cascade.wind;
     here.drift = cascade.drift.xy;
     here.air = uint(cascade.drift.z);
+    here.swept = caster.swept.xy;
     here.view = normalize(-there);
     here.material = uint(caster.material);
     here.spaces = spacesOf(caster.model0, caster.model1, caster.model2);

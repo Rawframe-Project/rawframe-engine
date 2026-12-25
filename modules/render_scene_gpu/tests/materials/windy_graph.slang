@@ -43,7 +43,7 @@ struct Generated : IMaterial
 
     static float3 offset(Placed placed)
     {
-        const float2 v0 = windAt(placed.wind, placed.drift, (placed.position).xz) + airAt(placed.air, placed.position).xz;
+        const float2 v0 = windAtOrigin(placed);
         const float v1 = (v0).x * 0.1;
         const float3 v2 = float3(0.0, v1, 0.0);
         return v2;

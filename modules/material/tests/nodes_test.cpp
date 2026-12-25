@@ -609,7 +609,7 @@ RAWFRAME_TEST(AGraphReadsItsMeshsValuesInBothStages) {
 
 RAWFRAME_TEST(AGraphReadsTheWindInBothStagesAndIsWrittenAsTheSlangTheScenesTestsDraw) {
     // windy.material is colored by the wind where each pixel stands, and
-    // lifted by it where each vertex does; the scene's tests draw what it is
+    // lifted by it where its model does; the scene's tests draw what it is
     // written as, windy_graph.slang, word for word.
     const std::string_view kDocument{reinterpret_cast<const char*>(kWindyMaterial.data()), kWindyMaterial.size()};
     const auto kRead = readMaterial(kDocument);

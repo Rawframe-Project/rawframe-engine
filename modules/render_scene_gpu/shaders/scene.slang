@@ -271,6 +271,9 @@ struct Vertex
     [[vk::location(12)]] float material;
     // The vertex's texture coordinates, the mesh's first set.
     [[vk::location(13)]] float2 uv;
+    // The wind at the model's origin along x and z, now and the frame before,
+    // or `kNoWind`.
+    [[vk::location(14)]] float4 swept;
     // Where the vertex was in its model's space the frame before.
     [[vk::location(15)]] float3 before;
 }
@@ -311,6 +314,7 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
     here.wind = frame.wind;
     here.drift = frame.drift.xy;
     here.air = uint(frame.occlusion.z);
+    here.swept = vertex.swept.xy;
     here.view = normalize(-still);
     here.material = uint(abs(vertex.material));
     here.spaces = spacesOf(vertex.model0, vertex.model1, vertex.model2);
@@ -328,6 +332,7 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
     there.wind = frame.windBefore;
     there.drift = frame.drift.zw;
     there.air = uint(frame.occlusion.w);
+    there.swept = vertex.swept.zw;
     there.view = normalize(-stillThen);
     // The model's rows the frame before's; the view the frame's own.
     there.spaces.model0 = vertex.previous0;

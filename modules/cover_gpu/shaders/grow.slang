@@ -40,6 +40,9 @@ struct Growing
     // What is in view is on the inside of each: a direction, and how far
     // the eye is inside.
     float4 planes[6];
+    // The eye in the World, and the World's wind.
+    float4 eye;
+    Blowing blowing;
 }
 
 [[vk::binding(0, 0)]] ConstantBuffer<Growing> growing;
@@ -53,6 +56,8 @@ struct Growing
 [[vk::binding(6, 0)]] Texture2D<float4> weights1;
 [[vk::binding(7, 0)]] Texture2D<float4> weights2;
 [[vk::binding(8, 0)]] Texture2D<float4> weights3;
+// The materials' rows, behind which the air the wind's sources move lies.
+[[vk::binding(9, 0)]] StructuredBuffer<float4> rows;
 
 float real(uint at)
 {
@@ -295,6 +300,7 @@ void grow(uint3 invocation : SV_DispatchThreadID)
             const float yaw = drawn(hash, 6u) * 6.2831855;
             const float cosine = cos(yaw);
             const float sine = sin(yaw);
+            const float4 swept = sweptAt(rows, growing.blowing, foot + growing.eye.xyz);
             // A model a meter high, turned, stood as high as the clump.
             for (uint slot = 0; slot < words[of + 9]; ++slot)
             {
@@ -313,6 +319,7 @@ void grow(uint3 invocation : SV_DispatchThreadID)
                 clump.slope = slope;
                 clump.color = float3(1.0);
                 clump.material = real(into + 3);
+                clump.swept = swept;
                 place(instances, words[into] + taken, clump);
             }
             return;

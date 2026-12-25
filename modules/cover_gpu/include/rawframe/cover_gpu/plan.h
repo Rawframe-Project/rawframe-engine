@@ -34,6 +34,32 @@ struct View {
     std::array<double, 3> eye{};
     std::array<std::array<float, 4>, 6> planes{};
     std::uint32_t planeCount = 0;
+
+    /// The eye as a shader takes it.
+    [[nodiscard]] std::array<float, 4> place() const noexcept {
+        return {static_cast<float>(eye[0]), static_cast<float>(eye[1]), static_cast<float>(eye[2]), 1};
+    }
+};
+
+/// The World's wind as the frame's materials read it, which each plant is given
+/// at its foot (std140, shaders/instance.slang's `Blowing`): as it is, as it was
+/// the frame before, its drift along x and z at both, and where the air its
+/// sources move begins among the materials' rows at both, nought for none. The
+/// last number is one where any of it is given: without, a plant's instance
+/// says that it brings none, and its vertices work it out.
+struct Blowing {
+    std::array<float, 4> wind{};
+    std::array<float, 4> before{};
+    std::array<float, 4> drift{};
+    std::array<float, 4> from{};
+};
+
+/// The wind a frame gives its plants, and the open frame's buffer of the
+/// materials' rows its air lies in; no key where it gives none.
+struct Air {
+    Blowing blowing;
+    std::uint64_t rows = 0;
+    std::uint64_t bytes = 0;
 };
 
 /// A cover shown, with the lines it keeps clear of, and the share of its clumps the
@@ -63,8 +89,11 @@ struct GrowingBlock {
     std::array<float, 4> before{};
     std::array<float, 4> ground{};
     std::array<std::array<float, 4>, 6> planes{};
+    /// The eye in the World.
+    std::array<float, 4> eye{};
+    Blowing blowing;
 };
-static_assert(sizeof(GrowingBlock) == 176, "the cover's shader reads a ring as 176 bytes");
+static_assert(sizeof(GrowingBlock) == 256, "the cover's shader reads a ring as 256 bytes");
 
 /// A ring of a cover on a ground: the ground's place among those given, and
 /// the blocks it has.

@@ -383,13 +383,19 @@ public:
         } else if (kType == kWindType) {
             RAWFRAME_TRY_ASSIGN(const std::optional<surface_graph::Operand> kPosition,
                                 surface_graph::windIn(surface_, *kNode));
-            std::string place = at_ + ".position";
-            if (kPosition.has_value()) {
-                RAWFRAME_TRY_ASSIGN(place, operandText(*kPosition));
-            }
-            expression = "windAt(" + at_ + ".wind, " + at_ + ".drift, (" + place + ").xz) + airAt(" + at_ + ".air, " +
-                         place + ").xz";
             carried = Carried::Vec2;
+            // What places plants has worked it out at their foot already.
+            RAWFRAME_TRY_ASSIGN(const bool kOrigin, atOrigin(kPosition));
+            if (at_ == "placed" && kOrigin) {
+                expression = "windAtOrigin(placed)";
+            } else {
+                std::string place = at_ + ".position";
+                if (kPosition.has_value()) {
+                    RAWFRAME_TRY_ASSIGN(place, operandText(*kPosition));
+                }
+                expression = "windAt(" + at_ + ".wind, " + at_ + ".drift, (" + place + ").xz) + airAt(" + at_ +
+                             ".air, " + place + ").xz";
+            }
         } else if (kType == kTransformType) {
             RAWFRAME_TRY_ASSIGN(const surface_graph::Transform kTransform,
                                 surface_graph::transformIn(surface_, *kNode));
@@ -481,6 +487,18 @@ public:
 
     [[nodiscard]] const std::array<bool, 2>& values() const noexcept {
         return code_->values;
+    }
+
+    /// Whether `place` is the model's origin brought to the World.
+    result::Result<bool> atOrigin(const std::optional<surface_graph::Operand>& place) const {
+        const graph::Node* const kFrom =
+            place.has_value() && place->from.has_value() ? nodeOf(surface_, place->from->node) : nullptr;
+        if (kFrom == nullptr || surface_graph::typeOf(*kFrom) != kTransformType) {
+            return false;
+        }
+        RAWFRAME_TRY_ASSIGN(const surface_graph::Transform kTransform, surface_graph::transformIn(surface_, *kFrom));
+        return kTransform.from == "object" && kTransform.to == "world" && kTransform.kind == "point" &&
+               !kTransform.in.from.has_value() && kTransform.in.literal == std::array<double, 4>{};
     }
 
     /// What the stage reads, in the order it first does.
