@@ -280,8 +280,6 @@ static void Record(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
     case mrhiCommandDraw:
     case mrhiCommandDrawIndexed:
     case mrhiCommandDispatch:
-    case mrhiCommandDrawIndirect:
-    case mrhiCommandDrawIndexedIndirect:
     case mrhiCommandDispatchIndirect:
     case mrhiCommandDrawIndirectCount:
     case mrhiCommandDrawIndexedIndirectCount:
@@ -354,9 +352,18 @@ void mrhiD3d12RecordPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass
          chunk = recorder->frame->chunks[chunk - 1].next)
     {
         const mrhiCommandChunk* at = &recorder->frame->chunks[chunk - 1];
-        for (uint32_t i = 0; i < at->count; i += 1u + at->commands[i].payload)
+        for (uint32_t i = 0; i < at->count;)
         {
-            Record(recorder, &at->commands[i]);
+            const mrhiCommand* command = &at->commands[i];
+            uint32_t draws = mrhiD3d12RunOf(recorder, command, at->count - i);
+            if (draws > 0)
+            {
+                mrhiD3d12DrawRun(recorder, command, draws);
+                i += draws;
+                continue;
+            }
+            Record(recorder, command);
+            i += 1u + command->payload;
         }
     }
     for (; recorder->labelCount > 0; --recorder->labelCount)

@@ -379,7 +379,9 @@ extern "C"
     /// Draws with the pass's pipeline, tables and vertex buffers, the arguments
     /// read on the GPU: the vertices, the instances, the first vertex and the
     /// first instance, 32-bit each. A first instance other than zero without
-    /// the indirect_first_instance feature makes the draw do nothing.
+    /// the indirect_first_instance feature makes the draw do nothing. Many such
+    /// draws cost least as one multi-draw, or right after one another from
+    /// records that follow one another, with nothing set between them.
     ///
     /// @param device    The device.
     /// @param pass      The pass, recording, with a graphics pipeline set.
@@ -410,7 +412,9 @@ extern "C"
     /// index buffers, the arguments read on the GPU: the indices, the
     /// instances, the first index, the base vertex (signed) and the first
     /// instance, 32-bit each. A first instance other than zero without the
-    /// indirect_first_instance feature makes the draw do nothing.
+    /// indirect_first_instance feature makes the draw do nothing. Many such
+    /// draws cost least as one multi-draw, or right after one another from
+    /// records that follow one another, with nothing set between them.
     ///
     /// @param device    The device.
     /// @param pass      The pass, recording, with a graphics pipeline and an

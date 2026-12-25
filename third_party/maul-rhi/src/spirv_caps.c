@@ -17,27 +17,44 @@
 #define SPIRV_INT64           11u
 #define SPIRV_GROUP_FIRST     61u
 #define SPIRV_GROUP_LAST      68u
+#define SPIRV_GROUP_CLUSTERED 67u
 #define SPIRV_STORAGE16_FIRST 4433u
 #define SPIRV_STORAGE16_LAST  4436u
+
+// The capability the module declares at a place, or false past its list.
+MRHI_NODISCARD static bool CapabilityAt(const uint8_t* spirv, uint64_t bytes, uint64_t index,
+                                        uint32_t* capabilityOut)
+{
+    uint64_t at = SPIRV_HEADER_WORDS + index * 2;
+    if (at + 1 >= bytes / 4 || mrhiRead32(spirv + at * 4) != (2u << 16 | SPIRV_OP_CAPABILITY))
+    {
+        return false;
+    }
+    *capabilityOut = mrhiRead32(spirv + (at + 1) * 4);
+    return true;
+}
 
 void mrhiReadSpirvCapabilities(const uint8_t* spirv, uint64_t bytes, bool* float16, bool* subgroups,
                                bool* int64)
 {
-    uint64_t words = bytes / 4;
-    for (uint64_t at = SPIRV_HEADER_WORDS; at + 1 < words;)
+    uint32_t capability = 0;
+    for (uint64_t i = 0; CapabilityAt(spirv, bytes, i, &capability); ++i)
     {
-        uint32_t word = mrhiRead32(spirv + at * 4);
-        uint32_t length = word >> 16;
-        if ((word & 0xFFFFu) != SPIRV_OP_CAPABILITY || length != 2)
-        {
-            return;
-        }
-        uint32_t capability = mrhiRead32(spirv + (at + 1) * 4);
         *float16 = *float16 || capability == SPIRV_FLOAT16 ||
                    (capability >= SPIRV_STORAGE16_FIRST && capability <= SPIRV_STORAGE16_LAST);
         *int64 = *int64 || capability == SPIRV_INT64;
         *subgroups =
             *subgroups || (capability >= SPIRV_GROUP_FIRST && capability <= SPIRV_GROUP_LAST);
-        at += length;
     }
+}
+
+bool mrhiHasSpirvClusters(const uint8_t* spirv, uint64_t bytes)
+{
+    bool found = false;
+    uint32_t capability = 0;
+    for (uint64_t i = 0; CapabilityAt(spirv, bytes, i, &capability); ++i)
+    {
+        found = found || capability == SPIRV_GROUP_CLUSTERED;
+    }
+    return found;
 }
