@@ -366,13 +366,20 @@ RAWFRAME_TEST(AnUnbufferedSendIsPendingUntilItsPeerHasIt) {
     RAWFRAME_EXPECT(pumpUntil({{client.get(), &clientEvents}}, [&] {
         return client->pendingBytes(*kConnection, *kStream) == 0;
     }));
-    std::size_t held = 0;
+    // Acknowledged as they arrive and handed over a little later, for which the
+    // sender is not needed any more: nothing of its comes through now.
+    relay.block(true);
     serverEvents.clear();
-    server->poll(serverEvents, 1024);
-    for (const Event& kEvent : serverEvents) {
-        held += kEvent.kind == EventKind::StreamBytes ? kEvent.bytes.size() : 0;
-    }
-    RAWFRAME_EXPECT(held == 1000);
+    const auto kHeld = [&serverEvents] {
+        std::size_t held = 0;
+        for (const Event& kEvent : serverEvents) {
+            held += kEvent.kind == EventKind::StreamBytes ? kEvent.bytes.size() : 0;
+        }
+        return held;
+    };
+    RAWFRAME_EXPECT(pumpUntil({{server.get(), &serverEvents}}, [&] {
+        return kHeld() == 1000;
+    }));
 }
 
 RAWFRAME_TEST(APortAnotherServerHoldsIsRefused) {
