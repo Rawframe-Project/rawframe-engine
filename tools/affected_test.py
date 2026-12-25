@@ -49,25 +49,28 @@ class Meets(unittest.TestCase):
             body = "int force(int mass, int speed);\n" * 20
             graph = "base:\nphysics: base\nnetwork: base\naudio: base\n"
             git("init", "-q", "-b", "line")
-            commit({"tools/modules.txt": graph, "modules/physics/a.h": body, "modules/audio/b.cpp": "\n"})
+            commit({"tools/modules.txt": graph, "modules/physics/a.h": body, "modules/audio/b.cpp": "\n",
+                    "third_party/lib/a.h": "\n", "third_party/top.cmake": "set(TOP_USES lib)\n"})
             git("switch", "-q", "-c", "request")
             commit({"tools/modules.txt": graph.replace("audio: base", "audio: base physics"),
-                    "modules/audio/b.cpp": "force(1, 2);\n"})
+                    "modules/audio/b.cpp": "force(1, 2);\n",
+                    "modules/audio/CMakeLists.txt": "target_link_libraries(rawframe_audio PRIVATE\n  top::top)\n"})
             git("switch", "-q", "line")
             commit({"modules/network/a.h": body}, "modules/physics/a.h")
             with mock.patch.object(affected, "ROOT", root), redirect_stdout(io.StringIO()) as said:
                 affected.print_meets("request", "line")
             self.assertIn("audio", said.getvalue().split())
-            # A library is in the modules that link it, by way of another too.
-            commit({"modules/physics/CMakeLists.txt": "target_link_libraries(rawframe_physics PRIVATE\n  top::top)\n",
-                    "third_party/lib/a.h": body, "third_party/top.cmake": "set(TOP_USES lib)\n"})
+            # A library is in the modules that link it, by way of another too, and
+            # though only the request links it, which is not what is checked out.
+            git("switch", "-q", "-c", "moved", "request~1")
+            commit({"third_party/lib/a.h": body})
             with mock.patch.object(affected, "ROOT", root), redirect_stdout(io.StringIO()) as said:
-                affected.print_meets("request", "line")
+                affected.print_meets("request", "moved")
             self.assertEqual(said.getvalue(), "audio\n")
             # What the graph cannot place is named by its file.
             commit({"tools/some_test.py": "\n", "third_party/unlinked/a.h": body})
             with mock.patch.object(affected, "ROOT", root), redirect_stdout(io.StringIO()) as said:
-                affected.print_meets("request", "line")
+                affected.print_meets("request", "moved")
             self.assertEqual(said.getvalue(), "everything third_party/unlinked/a.h\n")
 
 

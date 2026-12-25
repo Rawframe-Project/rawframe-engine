@@ -30,10 +30,12 @@ together can fail that did not fail for one of them; the rules that count
 lines or read documents still can.
 """
 
+import io
 import pathlib
 import re
 import subprocess
 import sys
+import tarfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -95,21 +97,40 @@ def hosts():
     return named
 
 
-def libraries():
-    """Each vendored library's name to the modules that link it, itself or
-    another that is built with it. One that no module links is left out."""
+# What a library is built with where no file of third_party that is named after
+# it says so.
+BUILT_WITH = {"msquic": {"openssl", "quic"}}
+
+
+def libraries(tree):
+    """Each vendored library's name to the modules that link it in the commit
+    `tree`, itself or another that is built with it. One that no module links is
+    left out."""
     bare = lambda name: name.replace("_", "-").removeprefix("rawframe-")
-    names = {bare(path.stem if path.suffix == ".cmake" else path.name) for path in (ROOT / "third_party").glob("*")}
-
-    def named_in(listing, inside):
-        text = listing.read_text(encoding="utf-8")
-        words = {bare(word) for call in re.findall(inside, text) for word in re.findall(r"[\w-]+", call)}
-        return {name for name in names if any(re.match(rf"{re.escape(name)}(-|$)", word) for word in words)}
-
-    linked = {listing.parent.name: named_in(listing, r"target_link_libraries\(([^)]*)\)")
-              for listing in (ROOT / "modules").glob("*/CMakeLists.txt")}
-    # What a library's own file here names is built with it.
-    beside = {bare(listing.stem): named_in(listing, r"(?m)^[^#\n]*") for listing in (ROOT / "third_party").glob("*.cmake")}
+    vendored = run("git", "ls-tree", "--name-only", tree, "third_party/").split()
+    names = {library_of(path.split("/")[-1]) for path in vendored}
+    telling = [path for path in run("git", "ls-tree", "-r", "--name-only", tree, "modules/").split()
+               if re.fullmatch(r"modules/[^/]+/CMakeLists\.txt", path)]
+    telling += [path for path in vendored if path.endswith(".cmake")]
+    if not telling:
+        return {}
+    kept = subprocess.run(["git", "archive", tree, "--", *telling], cwd=ROOT, capture_output=True, check=True).stdout
+    linked, beside = {}, {name: set(uses) for name, uses in BUILT_WITH.items()}
+    with tarfile.open(fileobj=io.BytesIO(kept)) as files:
+        for file in files.getmembers():
+            if not file.isfile():
+                continue
+            path = pathlib.PurePosixPath(file.name)
+            links = path.name == "CMakeLists.txt"
+            text = files.extractfile(file).read().decode("utf-8")
+            calls = re.findall(r"target_link_libraries\(([^)]*)\)" if links else r"(?m)^[^#\n]*", text)
+            words = {bare(word) for call in calls for word in re.findall(r"[\w-]+", call)}
+            found = {name for name in names if any(re.match(rf"{re.escape(name)}(-|$)", word) for word in words)}
+            if links:
+                linked[path.parent.name] = found
+            else:
+                # What a library's own file there names is built with it.
+                beside.setdefault(library_of(path.name), set()).update(found)
     used = {}
     for module, direct in linked.items():
         for name in reaching_down(direct, beside):
@@ -207,7 +228,10 @@ def print_meets(head, main_line):
             depends.setdefault(name, set()).update(deps)
     # A host that is not checked out counts as everything.
     programs = hosts()
-    linked = libraries()
+    linked = {}
+    for side in (base, head, main_line):
+        for name, modules in libraries(side).items():
+            linked.setdefault(name, set()).update(modules)
     changes = []
     reasons = []
     for side, its in ((head, graphs[1]), (main_line, graphs[2])):
