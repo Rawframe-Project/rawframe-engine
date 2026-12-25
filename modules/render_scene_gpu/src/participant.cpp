@@ -1,4 +1,5 @@
 #include "rawframe/base/files.h"
+#include "rawframe/base/mark_measuring.h"
 #include "rawframe/base/platform.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
@@ -15,6 +16,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -131,6 +134,40 @@ public:
             }
         }
         sayLacking();
+        if (static const char* const kInto = std::getenv("RF_PASS_TIMES");
+            kInto != nullptr) { // MEASURING, never committed
+            frames_->timePasses(true);
+            static std::map<std::string, std::vector<double>> kept;
+            static int calls = 0;
+            std::map<std::string, double> now;
+            for (const render::PassTime& kEach : frames_->passTimes()) {
+                now[std::string{kEach.pass}] += static_cast<double>(kEach.nanoseconds) / 1e6;
+            }
+            double all = 0;
+            for (const auto& [kName, kTime] : now) {
+                kept[kName].push_back(kTime);
+                all += kTime;
+            }
+            if (!now.empty()) {
+                kept["ALL"].push_back(all);
+            }
+            if (++calls % 200 == 0) {
+                if (std::FILE* into = std::fopen(kInto, "w"); into != nullptr) {
+                    for (const auto& [kName, kTimes] : kept) {
+                        std::vector<double> last(kTimes.end() - std::min<std::ptrdiff_t>(300, std::ssize(kTimes)),
+                                                 kTimes.end());
+                        std::ranges::sort(last);
+                        std::fprintf(into,
+                                     "%-24s median %.3f  p99 %.3f  n %zu\n",
+                                     kName.c_str(),
+                                     last[last.size() / 2],
+                                     last[last.size() * 99 / 100],
+                                     last.size());
+                    }
+                    std::fclose(into);
+                }
+            }
+        }
         // Joined once the device is ready and there is something to draw,
         // drawing from the next frame planned.
         if (renderer_ == nullptr) {
@@ -183,7 +220,10 @@ public:
             frames_->joinLast(renderer_->ahead());
         }
         // What the frames so far wanted, for the next run.
-        keepStates();
+        {
+            const base::Mark kMark{"   keep states"};
+            keepStates();
+        }
         // The render scale follows how the frames keep up.
         if (const render::FramePace kPace = frames_->pace(); kPace.done != paced_) {
             paced_ = kPace.done;
@@ -311,8 +351,10 @@ public:
         // frame in place of the one queued alone, which a region still
         // shows.
         scene_->taken();
-        if (!capturing_.has_value() && !kSplit && eyes_.empty() && kQueued != nullptr &&
-            stillness_.still(*kQueued, renderer_->settled())) {
+        if (!capturing_.has_value() && !kSplit && eyes_.empty() && kQueued != nullptr && [&] {
+                const base::Mark kMark{"   stillness"};
+                return stillness_.still(*kQueued, renderer_->settled());
+            }()) {
             frames_->unchanged(*renderer_);
             frames_->unchanged(renderer_->composed());
             return;
