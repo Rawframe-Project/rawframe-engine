@@ -41,6 +41,8 @@ struct CompileSettings {
     /// thousand of it the library's mathematics; this is some tenth of a
     /// second.
     std::uint64_t work = 2'000'000;
+
+    friend bool operator==(const CompileSettings&, const CompileSettings&) = default;
 };
 
 /// Immutable once compiled and shared by every machine started from it, which

@@ -4,6 +4,7 @@
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/base/threads.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/content/reads_ahead.h"
 #include "rawframe/content/sidecar.h"
@@ -21,6 +22,8 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <map>
+#include <mutex>
 #include <set>
 #include <span>
 
@@ -388,26 +391,6 @@ void GameFiles::seal() {
 
 namespace {
 
-/// The name of every component an entity of `text`, a scene, holds.
-void componentsOf(std::string_view text, std::vector<std::string>& held) {
-    const auto kScene = document::parse(text);
-    const document::Value* entities = kScene.has_value() ? kScene->find("entities") : nullptr;
-    if (entities == nullptr || entities->kind() != document::Value::Kind::Array) {
-        return;
-    }
-    for (const document::Value& entity : entities->items()) {
-        const document::Value* components = entity.find("components");
-        if (components == nullptr || components->kind() != document::Value::Kind::Object) {
-            continue;
-        }
-        for (const std::string& name : components->names()) {
-            if (std::ranges::find(held, name) == held.end()) {
-                held.push_back(name);
-            }
-        }
-    }
-}
-
 std::unexpected<result::Error> modRefused(std::string_view why, std::string_view mod) {
     return std::unexpected<result::Error>{
         result::fail(result::ErrorClass::InvalidArgument, kWorldKestDomain, code(WorldKestError::ModRefused), why)
@@ -418,16 +401,9 @@ std::unexpected<result::Error> modRefused(std::string_view why, std::string_view
 } // namespace
 
 result::Status GameFiles::readMods(game_content::GameContent* content) {
-    std::vector<std::string> held;
-    for (const Named& scene : scenes_) {
-        componentsOf(scene.text, held);
-    }
-    for (const auto& [kId, kText] : instanced_) {
-        componentsOf(kText, held);
-    }
     const game_content::ComposedBuild* game = content != nullptr ? content->composedGame() : nullptr;
     if (game == nullptr) {
-        return checkMods(description_, "", {}, held).transform([](const std::vector<SetAsideClaim>&) {});
+        return checkMods(description_, "", {}, heldComponents_).transform([](const std::vector<SetAsideClaim>&) {});
     }
     const content::ResourceTypeId kModType{kCookedModType};
     const content::ResourceTypeId kSceneType{scene::kSceneType};
@@ -454,7 +430,7 @@ result::Status GameFiles::readMods(game_content::GameContent* content) {
         mods.push_back(ComposedMod{.subject = build.reference.subject, .description = std::move(description)});
         cooked.push_back(std::move(read));
     }
-    RAWFRAME_TRY_ASSIGN(setAside_, checkMods(description_, game->reference.subject, mods, held));
+    RAWFRAME_TRY_ASSIGN(setAside_, checkMods(description_, game->reference.subject, mods, heldComponents_));
     // A claim the game's preference gave another mod is taken no further.
     for (const SetAsideClaim& claim : setAside_) {
         ModDescription& description = std::ranges::find(mods, claim.mod, &ComposedMod::subject)->description;
@@ -653,20 +629,40 @@ result::Status GameFiles::readAnimations(
     return {};
 }
 
+struct GameFiles::Made {
+    struct Compiled {
+        std::string name;
+        kest::CompileSettings settings;
+        std::shared_ptr<const kest::Program> program;
+    };
+    base::Mutex mutex;
+    /// The game's scenes by name until each is taken.
+    std::map<std::string, scene::Scene, std::less<>> scenes;
+    std::vector<Compiled> compiled;
+};
+
 result::Status GameFiles::readInstanced(const std::function<result::Result<std::string>(base::Bits128)>& read) {
+    made_ = std::make_shared<Made>();
     // Breadth first over every scene's instances; each scene once.
-    std::vector<std::string_view> pending;
+    std::vector<std::pair<std::string_view, const std::string*>> pending;
     for (const Named& scene : scenes_) {
-        pending.push_back(scene.text);
+        pending.emplace_back(scene.text, &scene.name);
     }
     // Reserved whole, so the texts `pending` views never move.
     std::vector<std::pair<base::Bits128, std::string>> found;
     found.reserve(scene::kMaximumInstances);
     while (!pending.empty()) {
-        const std::string_view kText = pending.back();
+        const auto [kText, kName] = pending.back();
         pending.pop_back();
-        RAWFRAME_TRY_ASSIGN(const scene::Scene kScene, scene::readScene(kText));
-        for (const scene::SceneInstance& instance : kScene.instances) {
+        RAWFRAME_TRY_ASSIGN(scene::Scene scene, scene::readScene(kText));
+        for (const scene::SceneEntity& entity : scene.entities) {
+            for (const scene::SceneComponent& component : entity.components) {
+                if (!std::ranges::contains(heldComponents_, component.name)) {
+                    heldComponents_.push_back(component.name);
+                }
+            }
+        }
+        for (const scene::SceneInstance& instance : scene.instances) {
             if (std::ranges::contains(found, instance.scene, &std::pair<base::Bits128, std::string>::first)) {
                 continue;
             }
@@ -675,7 +671,10 @@ result::Status GameFiles::readInstanced(const std::function<result::Result<std::
             }
             RAWFRAME_TRY_ASSIGN(std::string text, read(instance.scene));
             found.emplace_back(instance.scene, std::move(text));
-            pending.push_back(found.back().second);
+            pending.emplace_back(found.back().second, nullptr);
+        }
+        if (kName != nullptr) {
+            made_->scenes.emplace(*kName, std::move(scene));
         }
     }
     std::ranges::sort(found, {}, &std::pair<base::Bits128, std::string>::first);
@@ -1324,6 +1323,17 @@ result::Result<std::string_view> GameFiles::scene(std::string_view name) const {
     return std::string_view{kFound->text};
 }
 
+result::Result<scene::Scene> GameFiles::takeScene(std::string_view name) const {
+    RAWFRAME_TRY_ASSIGN(const std::string_view kText, scene(name));
+    {
+        const std::scoped_lock kLock{made_->mutex};
+        if (const auto kRead = made_->scenes.find(name); kRead != made_->scenes.end()) {
+            return std::move(made_->scenes.extract(kRead).mapped());
+        }
+    }
+    return scene::readScene(kText);
+}
+
 std::optional<base::Bits128> GameFiles::sceneIdentity(std::string_view name) const {
     const auto kFound = std::ranges::find(scenes_, name, &Named::name);
     return kFound != scenes_.end() ? kFound->identity : std::nullopt;
@@ -1375,7 +1385,16 @@ GameFiles::compile(std::string_view name, const kest::CompileSettings& settings,
         return kest_library::compile(kProgram->entry, kNow, settings, report);
     }
 #endif
-    return kest_library::compile(kProgram->entry, sources_[kProgram->sources], settings, report);
+    const std::scoped_lock kLock{made_->mutex};
+    for (const Made::Compiled& each : made_->compiled) {
+        if (each.name == name && each.settings == settings) {
+            return each.program;
+        }
+    }
+    RAWFRAME_TRY_ASSIGN(auto program,
+                        kest_library::compile(kProgram->entry, sources_[kProgram->sources], settings, report));
+    made_->compiled.push_back({.name = std::string{name}, .settings = settings, .program = program});
+    return program;
 }
 
 } // namespace rawframe::world_kest
