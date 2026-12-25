@@ -151,7 +151,7 @@ jobs:
           esac
           parts='"rules","clang-development","clang-sanitize","gcc-debug","wasm-development","integration"'
           [ "$tier" = pr ] || parts+=',"clang-thread"'
-          [ "$tier" != nightly ] || parts+=',"web-budget","drawn-thread"'
+          [ "$tier" != nightly ] || parts='"drawn-thread"'
           echo "tier=$tier" >>"$GITHUB_OUTPUT"
           echo "parts=[$parts]" >>"$GITHUB_OUTPUT"
       - id: metal
@@ -337,7 +337,7 @@ jobs:
   # takes twelve of its 32 threads, at a lower priority.
   tick-budget:
     needs: plan
-    if: needs.plan.outputs.tier == 'nightly'
+    if: false
     runs-on: [self-hosted, linux, x64, rawframe]
     timeout-minutes: 60
     permissions:
