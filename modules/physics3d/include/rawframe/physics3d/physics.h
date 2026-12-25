@@ -200,6 +200,15 @@ public:
     /// The static geometry as the last step left it, into `into`, its last
     /// contents replaced.
     virtual void staticGeometry(StaticGeometry& into) const = 0;
+    /// How much of the way from `from` along `toward`, nought to one, a
+    /// sphere of `radius` goes before a static solid stops it that collides
+    /// with a body of the class `as`; nought where one holds it at the start.
+    /// A class that is not nought is stopped by a mesh that is a sensor too,
+    /// as the surface of a river is.
+    [[nodiscard]] virtual float clearOf(const std::array<double, 3>& from,
+                                        float radius,
+                                        const std::array<float, 3>& toward,
+                                        std::uint64_t as) const noexcept = 0;
 };
 
 /// Questions about where bodies are, answered from the last step, the
@@ -315,6 +324,10 @@ public:
                        std::vector<world::EntityHandle>& into) const override;
     [[nodiscard]] std::uint64_t staticRevision() const noexcept override;
     void staticGeometry(StaticGeometry& into) const override;
+    [[nodiscard]] float clearOf(const std::array<double, 3>& from,
+                                float radius,
+                                const std::array<float, 3>& toward,
+                                std::uint64_t as) const noexcept override;
     [[nodiscard]] double reach(world::EntityHandle entity) const noexcept override;
     [[nodiscard]] std::uint64_t reachVersion() const noexcept override;
 

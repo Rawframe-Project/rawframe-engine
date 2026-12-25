@@ -229,6 +229,10 @@ public:
     void staticGeometry(physics3d::StaticGeometry& into) const override {
         into = geometry;
     }
+    [[nodiscard]] float
+    clearOf(const std::array<double, 3>&, float, const std::array<float, 3>&, std::uint64_t) const noexcept override {
+        return 1;
+    }
 };
 
 } // namespace

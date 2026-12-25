@@ -1355,6 +1355,7 @@ struct GameScene {
     std::optional<schema::ComponentTypeId> motionBlur;
     std::optional<schema::ComponentTypeId> depthOfField;
     std::optional<schema::ComponentTypeId> contactShadows;
+    std::optional<schema::ComponentTypeId> clearance;
     std::optional<schema::ComponentTypeId> sun;
     std::optional<schema::ComponentTypeId> sky;
     std::optional<schema::ComponentTypeId> skyLight;

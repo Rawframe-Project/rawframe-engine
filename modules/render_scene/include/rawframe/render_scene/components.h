@@ -152,6 +152,14 @@ struct ContactShadows {
     float length = 0;
 };
 
+/// `rawframe.model.Clearance` as C++ reads it.
+struct Clearance {
+    float radius = 0;
+    float height = 0;
+    float settle = 0;
+    std::uint64_t collisionClass = 0;
+};
+
 /// `rawframe.model.Grading` as C++ reads it.
 struct Grading {
     float slopeR = 1;

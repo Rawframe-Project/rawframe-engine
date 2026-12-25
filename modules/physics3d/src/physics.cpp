@@ -169,6 +169,9 @@ struct Physics3D::State {
         if (into.character) {
             shape.maskBits &= ~physics::kCharacterQuery;
         }
+        if (body.motion == static_cast<std::uint8_t>(physics::Motion::Static) && !body.sensor) {
+            shape.maskBits |= physics::kStill;
+        }
         // The shape made, or the null shape where Maul3D refused it, and why.
         m3Result result = m3_success;
         const auto kShape = [&](const m3ShapeDef& definitionOf) {
@@ -206,7 +209,7 @@ struct Physics3D::State {
             // is a sensor is asked and touches nothing.
             if (body.sensor) {
                 shape.isSensor = false;
-                shape.maskBits = physics::kAsked;
+                shape.maskBits = physics::kStill;
             }
             return makeMesh(row.entity, *kMesh, kBody, shape, into);
         }
@@ -1057,6 +1060,28 @@ RayHit3D Physics3D::castSphere(double originX,
     const bool kHit = m3World_CastSphereClosest(
         state_->physics, m3Pos3{originX, originY, originZ}, radius, m3Vec3{towardX, towardY, towardZ}, *kFilter, &at);
     return state_->hitOf(castResult(kHit, at));
+}
+
+float Physics3D::clearOf(const std::array<double, 3>& from,
+                         float radius,
+                         const std::array<float, 3>& toward,
+                         std::uint64_t as) const noexcept {
+    const auto kClass = state_->filters.classIndex(as);
+    if (!kClass.has_value() || !(radius > 0) || !std::isfinite(radius)) {
+        return 1;
+    }
+    // The solids its class collides with, and for a class of the game's own
+    // what is only asked too: of static shapes no other sensor meets the query.
+    const std::uint64_t kSolids = state_->filters.filter(*kClass).solidMask & physics::kSolids;
+    const m3QueryFilter kFilter{physics::kStill, kSolids | (as != 0 ? kSolids << physics::kSensorBits : 0)};
+    m3CastHit at{};
+    const bool kHit = m3World_CastSphereClosest(state_->physics,
+                                                m3Pos3{from[0], from[1], from[2]},
+                                                radius,
+                                                m3Vec3{toward[0], toward[1], toward[2]},
+                                                kFilter,
+                                                &at);
+    return kHit ? at.fraction : 1;
 }
 
 void Physics3D::overlapSphere(

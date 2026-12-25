@@ -29,6 +29,7 @@ fn lens(count: i32, orbits: [Orbit], hidden: [model.AmbientOcclusion], blooms: [
 | Component | Fields | What it does |
 |---|---|---|
 | `Camera` | `offsetX`, `offsetY`, `offsetZ`, `yaw`, `pitch`, `fovY`, `near`, `exposure`, `tonemapper`, `anchor`, `roll` | Where the eye is and where it looks, in meters and radians. `exposure` is its EV100: 15 for a sunny day, lower for dimmer scenes. `anchor` says what the offsets are from: `model.FOLLOW`, the entity it is on; `model.FIXED`, the World's origin, for a view that stays put; or `model.RIDE`, the entity with its turn, so offsets, `yaw`, `pitch` and `roll` are in its axes: a seat in a coach or a plane then banks with it. `roll` leans the eye's head to its right, in radians. A headset looks where the head does and is never leaned by either: its player only faces the way the seat does, so a `RIDE` that passes through straight up or down, as in a loop, turns the player half round in one picture. |
+| `Clearance` | `radius`, `height`, `settle`, `collisionClass` | Keeps the eye out of walls, trunks and the ground, for a view of the player from outside. [Below](#a-camera-that-stays-out-of-walls). |
 | `AutoExposure` | `minimum`, `maximum`, `brighten`, `darken`, `compensation`, `low`, `high`, `centered`, `dark`, `bright`, `darkCompensation` | The exposure measured from the picture and kept between two EV100. It moves by `brighten` and `darken` EV a second. `compensation` makes the picture brighter by that many stops. `low` and `high` are the shares of the darkest and up to the brightest pixels it goes by, as 0.1 and 0.9. `centered`, up to one, lets the middle of the picture count more: at one, sixteen times a corner. A picture measured at EV100 `dark` or less takes `darkCompensation` instead, one at `bright` or more the plain one, and one between them its share of both: so evening stays darker than noon. Keep the two ends at least twice as many EV apart as the compensations differ in stops: closer than they differ, the crossing is nearly a step, and wavering light there moves the picture by the whole difference. With `bright` not above `dark` there is one compensation. |
 | `LocalExposure` | `shadows`, `highlights` | A dim room and the day outside its window, both shown. Places darker than middle grey are lifted toward it by the share `shadows`, and brighter ones lowered by `highlights`, up to 0.9. A half does much, and past that a picture turns flat. What is within a stop of its neighbors keeps its contrast, and an evenly lit picture hardly changes. `AutoExposure` still measures the light as it is, and `Bloom` adds a lamp's glow as strong as without it. |
 | `Grading` | `slopeR` to `slopeB`, `offsetR` to `offsetB`, `powerR` to `powerB`, `saturation`, `contrast`, `temperature`, `tint`, `table` | White balance and color, [below](#white-balance-and-color). |
@@ -41,6 +42,25 @@ fn lens(count: i32, orbits: [Orbit], hidden: [model.AmbientOcclusion], blooms: [
 | `PostProcess` | `material`, `weight` | The game's own effect: a material of the kind `post_process`, run over the picture `weight` of the way, so a fade is a weight that moves. A camera may have several, a component each, run in the order the game declares them. `games/plaza` has one, `warmth.rfmaterial`. |
 
 `tonemapper` is `model.AGX` (the default), `model.PBR_NEUTRAL` for colors as they were authored, `model.ACES` for a film's stronger contrast, or `model.LINEAR` for measuring.
+
+## A camera that stays out of walls
+
+A camera behind its player ends up inside a wall as soon as the player stands with their back to it. A `Clearance` beside the `Camera` prevents that: a ball of `radius` meters goes from `height` meters above the player's pose toward the eye, and where something stops it, there the eye is.
+
+```text
+component 4c1e7a90-83d2-4f6b-a5c7-19e0b2d4f683 mygame.clearance rawframe.model.Clearance
+presentation mygame.camera mygame.clearance on player
+```
+
+```kest
+clearances[i] = model.Clearance(0.25, 0.6, 0.5, 0)
+```
+
+- **It comes in at once and goes out slowly:** nineteen twentieths of the way in `settle` seconds. A half is a good start. With nought it jumps out, and at every trunk one passes. After a cut it starts where it has to be.
+- **The radius** is to be no more than the player's own, or a wall at the player's shoulder holds the eye at the start. And it is to be at least 1.6 times the camera's `near`, or the corners of the picture reach into the wall; more for a wider view than a `fovY` of a radian.
+- **Only static bodies hold it:** walls, ground, terrain, the trunks of a stand. The player's own parts, other players, crates and doors do not, and neither do the walls of a train one rides in. There, keep the offset shorter than the carriage.
+- **What is to let it by** is said by a collision class. Give the camera one with `collisionClass`, and rule that it and the class of the thin posts `ignore` each other. A camera with a class is also stopped by a mesh with `sensor=true`, such as [the surface of a river](gameplay-in-kest.md#doors), unless its class ignores that too.
+- **It needs** a game with `physics3d` whose client predicts its player. Without that the client has no walls to ask, and the eye is where the `Camera` puts it.
 
 ## A cut to another place
 

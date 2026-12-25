@@ -501,7 +501,8 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "        lamps: [model.PointLight], torches: [model.SpotLight], meters: [model.AutoExposure],\n"
         "        grades: [model.Grading], probes: [model.ReflectionProbe], occlusions: [model.AmbientOcclusion],\n"
         "        blooms: [model.Bloom], mirrors: [model.ScreenSpaceReflections], blurs: [model.MotionBlur],\n"
-        "        focuses: [model.DepthOfField], contacts: [model.ContactShadows], marks: [model.Decal],\n"
+        "        focuses: [model.DepthOfField], contacts: [model.ContactShadows], clears: [model.Clearance], marks: "
+        "[model.Decal],\n"
         "        processes: [model.PostProcess], fountains: [model.ParticleEmitter], trails: [model.Trail],\n"
         "        beams: [model.Beam], fogs: [model.Fog],\n"
         "        gifts: [model.SkyLight], discs: [model.SunDisc], turns: [model.SkyChange],\n"
@@ -537,6 +538,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         "component 1d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.blur rawframe.model.MotionBlur\n"
         "component 2d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.focus rawframe.model.DepthOfField\n"
         "component 3d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.contact rawframe.model.ContactShadows\n"
+        "component 3e8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.clear rawframe.model.Clearance\n"
         "component 4d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.mark rawframe.model.Decal\n"
         "component 5d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.warm rawframe.model.PostProcess\n"
         "component 6d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.fade rawframe.model.PostProcess\n"
@@ -566,6 +568,7 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
         kLoaded->motionBlur == schema::ComponentTypeId::fromText("1d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->depthOfField == schema::ComponentTypeId::fromText("2d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->contactShadows == schema::ComponentTypeId::fromText("3d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
+        kLoaded->clearance == schema::ComponentTypeId::fromText("3e8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
         kLoaded->decals == (std::vector<schema::ComponentTypeId>{kDecalId}) &&
         kLoaded->postProcesses == (std::vector<schema::ComponentTypeId>{
                                       schema::ComponentTypeId::fromText("5d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18"),

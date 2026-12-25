@@ -4,6 +4,7 @@
 // them: a player's or a render texture's view's, its effects and
 // post processes, and its eye where its pose places it.
 
+#include "clearance.h"
 #include "rawframe/render_scene/scene.h"
 
 #include <optional>
@@ -24,7 +25,20 @@ public:
     /// does).
     [[nodiscard]] bool read(world::World& world, world::EntityHandle entity, SceneCamera& camera) const;
 
+    /// The eye `read` placed, held out of what stands still where the camera
+    /// on `entity` has a Clearance: `among` is the client's physics, null
+    /// where it predicts none.
+    void clear(world::World& world,
+               world::EntityHandle entity,
+               const physics3d::StaticGeometrySource* among,
+               Clearing& clearing,
+               SceneCamera& camera) const;
+
 private:
+    /// The first of the game's camera components the entity has (a player's
+    /// and its views' may differ), or null.
+    [[nodiscard]] const Camera* cameraOf(world::World& world, world::EntityHandle entity) const;
+
     std::vector<schema::ComponentTypeId> cameras_;
     std::optional<schema::ComponentTypeId> autoExposure_;
     std::optional<schema::ComponentTypeId> grading_;
@@ -35,6 +49,7 @@ private:
     std::optional<schema::ComponentTypeId> motionBlur_;
     std::optional<schema::ComponentTypeId> depthOfField_;
     std::optional<schema::ComponentTypeId> contactShadows_;
+    std::optional<schema::ComponentTypeId> clearance_;
     std::vector<schema::ComponentTypeId> postProcesses_;
 };
 

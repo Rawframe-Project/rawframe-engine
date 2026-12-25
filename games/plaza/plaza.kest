@@ -363,6 +363,16 @@ fn frame(count: i32, sticks: [controls.Stick], views: [model.Camera]) {
     }
 }
 
+// Before a wall or a pillar at the walker's back, and out again in half a
+// second: a ball a little thinner than the walker, from its head on.
+fn clear(count: i32, sticks: [controls.Stick], clearances: [model.Clearance]) {
+    let i = 0
+    while i < count {
+        clearances[i] = model.Clearance(0.25, 0.6, 0.5, u64(0))
+        i = i + 1
+    }
+}
+
 // How a client's eye meets the light: metered from what the walker
 // sees, between EV100 5 and 17, brightening at three stops a second and
 // darkening at one, the darkest tenth and the brightest tenth of the

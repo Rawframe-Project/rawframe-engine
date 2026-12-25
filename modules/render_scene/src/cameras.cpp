@@ -17,23 +17,12 @@ GameCameras::GameCameras(const GameScene& game)
     : cameras_(game.cameras), autoExposure_(game.autoExposure), grading_(game.grading), occlusion_(game.occlusion),
       bloom_(game.bloom), localExposure_(game.localExposure), reflections_(game.reflections),
       motionBlur_(game.motionBlur), depthOfField_(game.depthOfField), contactShadows_(game.contactShadows),
-      postProcesses_(game.postProcesses) {
+      clearance_(game.clearance), postProcesses_(game.postProcesses) {
 }
 
 bool GameCameras::read(world::World& world, world::EntityHandle entity, SceneCamera& camera) const {
-    Camera view = kDefaultCamera;
-    bool found = false;
-    // The first of the game's camera components the entity has (a
-    // player's and its views' may differ).
-    for (const schema::ComponentTypeId kComponent : cameras_) {
-        if (const auto kCamera = world.registry().find(kComponent)) {
-            if (const auto* placed = static_cast<const Camera*>(world.getErased(entity, *kCamera))) {
-                view = *placed;
-                found = true;
-                break;
-            }
-        }
-    }
+    const Camera* const kPlaced = cameraOf(world, entity);
+    const Camera view = kPlaced != nullptr ? *kPlaced : kDefaultCamera;
     camera.yaw = view.yaw;
     camera.pitch = view.pitch;
     camera.fovY = view.fovY;
@@ -77,7 +66,40 @@ bool GameCameras::read(world::World& world, world::EntityHandle entity, SceneCam
         camera.pitch = kPlace->pitch;
         camera.orientation = kPlace->orientation;
     }
-    return found;
+    return kPlaced != nullptr;
+}
+
+const Camera* GameCameras::cameraOf(world::World& world, world::EntityHandle entity) const {
+    for (const schema::ComponentTypeId kComponent : cameras_) {
+        if (const auto kCamera = world.registry().find(kComponent)) {
+            if (const auto* placed = static_cast<const Camera*>(world.getErased(entity, *kCamera))) {
+                return placed;
+            }
+        }
+    }
+    return nullptr;
+}
+
+void GameCameras::clear(world::World& world,
+                        world::EntityHandle entity,
+                        const physics3d::StaticGeometrySource* among,
+                        Clearing& clearing,
+                        SceneCamera& camera) const {
+    const Clearance* asked = nullptr;
+    if (clearance_.has_value()) {
+        if (const auto kClearance = world.registry().find(*clearance_)) {
+            asked = static_cast<const Clearance*>(world.getErased(entity, *kClearance));
+        }
+    }
+    const auto kPose = world.registry().key<physics3d::Pose3D>();
+    const physics3d::Pose3D* const kStands = kPose ? world.get(entity, *kPose) : nullptr;
+    const Camera* const kPlaced = cameraOf(world, entity);
+    if (asked == nullptr || kStands == nullptr || among == nullptr ||
+        (kPlaced != nullptr && kPlaced->anchor == kCameraFixed)) {
+        clearing.forget();
+        return;
+    }
+    camera.eye = clearing.keep(*asked, *kStands, camera.eye, *among, camera.elapsed);
 }
 
 } // namespace rawframe::render_scene

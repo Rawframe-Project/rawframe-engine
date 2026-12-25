@@ -102,6 +102,8 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
                 kOne(loaded.reflections, component.id, "a game has at most one screen-space reflections: one view"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.ContactShadows")) {
             RAWFRAME_TRY(kOne(loaded.contactShadows, component.id, "a game has at most one contact shadows: one view"));
+        } else if (world_kest::ofEngineType(component, "rawframe.model.Clearance")) {
+            RAWFRAME_TRY(kOne(loaded.clearance, component.id, "a game has at most one clearance: one view"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.DepthOfField")) {
             RAWFRAME_TRY(kOne(loaded.depthOfField, component.id, "a game has at most one depth of field: one view"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.MotionBlur")) {
@@ -287,6 +289,13 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
                            {"fovY", offsetof(Coming, fovY)},
                            {"anchor", offsetof(Coming, anchor)},
                            {"roll", offsetof(Coming, roll)}}));
+    RAWFRAME_TRY(kLaidOut(loaded.clearance.has_value(),
+                          "rawframe.model.Clearance",
+                          sizeof(Clearance),
+                          {{"radius", offsetof(Clearance, radius)},
+                           {"height", offsetof(Clearance, height)},
+                           {"settle", offsetof(Clearance, settle)},
+                           {"collisionClass", offsetof(Clearance, collisionClass)}}));
     RAWFRAME_TRY(kLaidOut(loaded.contactShadows.has_value(),
                           "rawframe.model.ContactShadows",
                           sizeof(ContactShadows),

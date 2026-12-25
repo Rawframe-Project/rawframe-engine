@@ -71,7 +71,7 @@ RAWFRAME_TEST(TheSameWorldAndWritesGiveTheSameBits) {
     RAWFRAME_EXPECT(kFirst.second == kSecond.second);
     // The same bits on every compiler and target the check builds, x86-64
     // and wasm32 alike: a moved digest says why in its commit.
-    RAWFRAME_EXPECT(kFirst.second == 0xf0f143b43051db53ULL);
+    RAWFRAME_EXPECT(kFirst.second == 0x23ba4f474600ddccULL);
     RAWFRAME_EXPECT(kFirst.first.size() == kSecond.first.size() &&
                     std::memcmp(kFirst.first.data(), kSecond.first.data(), kFirst.first.size() * sizeof(Pose3D)) == 0);
     // They moved: a pile spread by the pushes, not a still picture.
@@ -675,6 +675,13 @@ RAWFRAME_TEST(AMeshThatIsASensorIsAskedAndTouchesNothing) {
     // From just under it, the bed: how deep it is.
     RAWFRAME_EXPECT(std::abs(scene.physics->castRay(2, kLevel.y - 0.001, 3, 0, -10, 0, physics::kEveryClass).y) <
                     0.001);
+    // Nor for a camera's sphere, but for one of a class that collides with it.
+    // A ball on the way is none that stands still.
+    const auto kClear = [&scene](std::uint64_t as) {
+        return scene.physics->clearOf({1, 6, 1}, 0.5F, {0, -10, 0}, as);
+    };
+    RAWFRAME_EXPECT(std::abs(kClear(0) - 0.55F) < 0.001F && std::abs(kClear(kWater) - 0.35F) < 0.001F);
+    RAWFRAME_EXPECT(kClear(0xBAD) == 1 && scene.physics->clearOf({1, 0.2, 1}, 0.5F, {0, 10, 0}, 0) == 0);
     // No ground to walk on, nor for a character that comes from above.
     const world::EntityHandle kWalker = scene.character({.x = -2, .y = 3, .z = -2});
     for (int tick = 0; tick < 120; ++tick) {
