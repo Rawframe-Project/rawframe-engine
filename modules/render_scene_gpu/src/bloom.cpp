@@ -2,6 +2,7 @@
 
 #include "tables.h"
 
+#include <algorithm>
 #include <array>
 #include <maul-rhi/encoder.h>
 
@@ -9,8 +10,14 @@ namespace rawframe::render_scene_gpu {
 
 namespace {
 
-/// The most levels the chain halves into.
-constexpr std::size_t kMostLevels = 6;
+/// How many lines the finest level that carries the glow has: a quarter of a
+/// picture of some 1,080. The last has two.
+constexpr std::uint32_t kBloomLines = 1U << kBloomLevels;
+/// How many times finer the picture may be than the first level it is gathered
+/// into: past that the thirteen taps, four texels apart, leave texels out.
+constexpr float kMostAtOnce = 4.5F;
+/// The widest a level gets, of a picture that is a mere strip.
+constexpr std::uint32_t kWidest = 4096;
 
 mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
     return mrhiAccess{
@@ -36,13 +43,7 @@ result::Status BloomPass::declare(const render_scene::SceneFrame& frame,
     if (!enabled_) {
         return {};
     }
-    // The first level a quarter of the target's sides, then halved while
-    // both sides stay at least two texels.
-    std::uint32_t across = (width + 1) / 2;
-    std::uint32_t down = (height + 1) / 2;
-    while (levels_.size() < kMostLevels && across >= 4 && down >= 4) {
-        across = (across + 1) / 2;
-        down = (down + 1) / 2;
+    const auto kLevel = [this](std::uint32_t across, std::uint32_t down) -> result::Status {
         mrhiTextureDef def = mrhiDefaultTextureDef();
         def.format = kSceneFormat;
         def.width = across;
@@ -52,10 +53,25 @@ result::Status BloomPass::declare(const render_scene::SceneFrame& frame,
             return failed("the bloom's levels could not be declared", kDeclared);
         }
         levels_.push_back(level);
-    }
-    enabled_ = !levels_.empty();
-    if (!enabled_) {
         return {};
+    };
+    // The levels that carry the glow have as many lines in every picture, so it
+    // is as wide in all of them, with no step from one size to the next. From a
+    // picture too fine for one step to the first of them, a quarter of it and
+    // halvings lead down.
+    if (static_cast<float>(height) > static_cast<float>(kBloomLines) * kMostAtOnce) {
+        std::uint32_t across = (width + 3) / 4;
+        std::uint32_t down = (height + 3) / 4;
+        RAWFRAME_TRY(kLevel(across, down));
+        while (down > kBloomLines * 2) {
+            across = (across + 1) / 2;
+            down = (down + 1) / 2;
+            RAWFRAME_TRY(kLevel(across, down));
+        }
+    }
+    for (std::uint32_t lines = kBloomLines; lines >= 2; lines /= 2) {
+        const std::uint32_t kAcross = ((width * lines) + (height / 2)) / height;
+        RAWFRAME_TRY(kLevel(std::clamp<std::uint32_t>(kAcross, 1, kWidest), lines));
     }
     block_ = GatherBlock{.threshold = {frame.bloom.threshold, 0, 0, 0}};
     mrhiBufferDef def = mrhiDefaultBufferDef();
@@ -81,11 +97,15 @@ bool BloomPass::enabled() const noexcept {
 }
 
 mrhiResourceId BloomPass::spread() const noexcept {
-    return levels_.empty() ? mrhiResourceId{} : levels_.front();
+    return levels_.empty() ? mrhiResourceId{} : levels_[finest()];
 }
 
 std::size_t BloomPass::levels() const noexcept {
-    return levels_.size();
+    return levels_.size() - finest();
+}
+
+std::size_t BloomPass::finest() const noexcept {
+    return levels_.size() > kBloomLevels ? levels_.size() - kBloomLevels : 0;
 }
 
 result::Status BloomPass::addPasses(mrhiResourceId scene) {
@@ -119,7 +139,7 @@ result::Status BloomPass::addPasses(mrhiResourceId scene) {
     for (std::size_t at = 0; at < levels_.size(); ++at) {
         RAWFRAME_TRY(kAdd(at == 0 ? scene : levels_[at - 1], levels_[at], false, down_));
     }
-    for (std::size_t at = levels_.size() - 1; at > 0; --at) {
+    for (std::size_t at = levels_.size() - 1; at > finest(); --at) {
         RAWFRAME_TRY(kAdd(levels_[at], levels_[at - 1], true, up_));
     }
     return {};

@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 
 using namespace rawframe;
@@ -103,6 +104,51 @@ RAWFRAME_TEST(ABrightGlowSpreadsWithTheBloom) {
         const int kBeside = at(*kPixels, kSide / 2 + 8, kSide / 2)[0];
         RAWFRAME_EXPECT(at(*kPixels, kSide / 2, kSide / 2)[0] >= middle[0][0]);
         RAWFRAME_EXPECT(kThreshold > 1 ? kBeside == beside[0][0] : kBeside > beside[0][0] + 10);
+    }
+}
+
+RAWFRAME_TEST(AGlowIsAsWideInAPictureOfMoreLines) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // The box's glow an eighth, a quarter and three eighths of the picture beside
+    // its middle.
+    std::array<std::array<float, 3>, 3> glow{};
+    const std::array<std::uint32_t, 3> kSides = {1024, 1440, 2048};
+    for (std::size_t which = 0; which < kSides.size(); ++which) {
+        const std::uint32_t kLines = kSides[which];
+        const std::uint64_t kBefore = (*made)->statistics().framesBloomed;
+        std::optional<std::vector<std::byte>> pixels;
+        for (int attempt = 0; attempt < 1000 && (*made)->statistics().framesBloomed == kBefore; ++attempt) {
+            pixels = drawn(**framer, **made, glowing(0.4F), kMeshes, {}, kLines);
+        }
+        RAWFRAME_EXPECT(pixels.has_value());
+        if (!pixels.has_value()) {
+            return;
+        }
+        for (std::uint32_t eighth = 1; eighth <= 3; ++eighth) {
+            const std::size_t kAt = ((std::size_t{kLines} * (kLines / 2)) + (kLines / 2) + (kLines * eighth / 8)) * 4;
+            glow[which][eighth - 1] = static_cast<float>(std::to_integer<int>((*pixels)[kAt]));
+        }
+        std::printf("a glow over %u lines: %.0f, %.0f, %.0f\n",
+                    kLines,
+                    static_cast<double>(glow[which][0]),
+                    static_cast<double>(glow[which][1]),
+                    static_cast<double>(glow[which][2]));
+    }
+    for (std::size_t eighth = 0; eighth < 3; ++eighth) {
+        RAWFRAME_EXPECT(glow[0][eighth] > 10 && std::abs(glow[0][eighth] - glow[1][eighth]) < 4 &&
+                        std::abs(glow[0][eighth] - glow[2][eighth]) < 4);
     }
 }
 
