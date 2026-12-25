@@ -104,6 +104,71 @@ RAWFRAME_TEST(CenteredMeteringCountsTheMiddleMore) {
     RAWFRAME_EXPECT(kEvenly > 60 && kCentered + 20 < kEvenly);
 }
 
+RAWFRAME_TEST(ADarkSceneTakesTheCompensationOfTheDark) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value());
+    if (!framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // The linear light of a picture filled by a wall that meters at `ev`.
+    const auto kShown = [&](float ev, float dark, float bright, float darkCompensation) {
+        auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+        RAWFRAME_EXPECT(made.has_value());
+        if (!made.has_value()) {
+            return -1.0F;
+        }
+        SceneFrame frame = looking();
+        frame.shadows.count = 0;
+        frame.lights.sun = frame.lights.sky = frame.lights.ground = {0, 0, 0};
+        frame.tonemapper = render_scene::Tonemapper::Linear;
+        frame.dither = false;
+        render_scene::MaterialBlob lit = render_scene::noMaterial();
+        lit[0] = lit[1] = lit[2] = 0;
+        lit[8] = lit[9] = lit[10] = std::exp2(ev) / 8;
+        frame.materials.push_back(lit);
+        frame.draws = {box(40, 30, {1, 1, 1, 1})};
+        frame.draws[0].material = static_cast<std::uint32_t>(frame.materials.size()) - 1;
+        frame.metering = {.enabled = true,
+                          .settings = {.minimum = -4,
+                                       .maximum = 20,
+                                       .brighten = 10,
+                                       .darken = 10,
+                                       .low = 0,
+                                       .high = 1,
+                                       .dark = dark,
+                                       .bright = bright,
+                                       .darkCompensation = darkCompensation},
+                          .elapsed = 0,
+                          .snap = true};
+        static_cast<void>(drawn(**framer, **made, frame, kMeshes));
+        frame.metering.snap = false;
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        const float kCode = kPixels.has_value() ? static_cast<float>(at(*kPixels, 8, 8)[0]) / 255 : 0;
+        return std::pow((kCode + 0.055F) / 1.055F, 2.4F);
+    };
+    // A stop darker at EV 4 and under, as it was from EV 8, half a stop
+    // between. With the two ends out of order there is the one compensation.
+    const float kPlain = kShown(2, 8, 4, -1);
+    const std::array<float, 3> kDusk = {kShown(2, 4, 8, -1), kShown(6, 4, 8, -1), kShown(12, 4, 8, -1)};
+    std::printf("a wall by a meter: %.4f; a stop less in the dark: %.4f at EV 2, %.4f at 6, %.4f at 12\n",
+                static_cast<double>(kPlain),
+                static_cast<double>(kDusk[0]),
+                static_cast<double>(kDusk[1]),
+                static_cast<double>(kDusk[2]));
+    // Middle grey by a meter is an eighth over 1.2; the histogram's bins are a
+    // quarter of an EV wide.
+    RAWFRAME_EXPECT(std::abs((kPlain * 9.6F) - 1) < 0.1F && std::abs((kDusk[0] / kPlain) - 0.5F) < 0.04F &&
+                    std::abs((kDusk[1] / kPlain) - 0.7071F) < 0.08F && std::abs((kDusk[2] / kPlain) - 1) < 0.1F);
+}
+
 RAWFRAME_TEST(ADimRoomAndItsWindowShowTogether) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {

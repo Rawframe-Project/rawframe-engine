@@ -177,6 +177,12 @@ struct AutoExposure {
     float high = 0;
     /// How much more the middle of the picture counts.
     float centered = 0;
+    /// The metered EV100 at and under which `darkCompensation` holds, and that
+    /// from which `compensation` does; one compensation where the second is
+    /// not above the first.
+    float dark = 0;
+    float bright = 0;
+    float darkCompensation = 0;
 
     friend bool operator==(const AutoExposure&, const AutoExposure&) = default;
 };

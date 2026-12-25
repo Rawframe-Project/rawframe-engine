@@ -11,13 +11,16 @@ struct Exposure
 
 // The bounds and rates: minimum, maximum, brighten, darken; and the
 // fractions left out, the compensation, and the seconds since the frame
-// before: low, high, compensation, elapsed; and whether to go at once, and
-// the middle's weight.
+// before: low, high, compensation, elapsed; whether to go at once, and
+// the middle's weight; and the metered EV100 up to which a compensation for
+// the dark holds, that from which the plain one does, above it, and the
+// dark's.
 struct Meter
 {
     float4 bounds;
     float4 fractions;
     float4 snap;
+    float4 dusk;
 }
 
 [[vk::binding(0, 0)]] Texture2D scene;
@@ -86,7 +89,7 @@ void histogram(uint3 invocation : SV_DispatchThreadID, uint index : SV_GroupInde
 
 // The histogram's lit bins, less the darkest `low` and the brightest past
 // `high` of their texels, averaged in log2 luminance into an EV100 (a
-// sensor of ISO 100, K 12.5) less the compensation, kept within the
+// sensor of ISO 100, K 12.5) less the compensation of that EV, kept within the
 // bounds; the exposure the device holds moved toward it by at most the
 // brightening or darkening rate times the seconds since the frame before,
 // or set to it at once when the metering starts or the eye cuts away.
@@ -126,7 +129,10 @@ void adapt()
     {
         return;
     }
-    const float target = clamp(sum / weight + log2(100.0 / 12.5) - meter.fractions.z, meter.bounds.x, meter.bounds.y);
+    const float metered = sum / weight + log2(100.0 / 12.5);
+    // One compensation where the two ends are out of order.
+    const float lit = meter.dusk.y > meter.dusk.x ? saturate((metered - meter.dusk.x) / (meter.dusk.y - meter.dusk.x)) : 1.0;
+    const float target = clamp(metered - lerp(meter.dusk.z, meter.fractions.z, lit), meter.bounds.x, meter.bounds.y);
     const float now = exposure[0].value.x;
     const float change = target - now;
     const float moved = meter.snap.x > 0.5 ? change

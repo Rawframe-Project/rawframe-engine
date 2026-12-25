@@ -250,7 +250,10 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
                            {"compensation", offsetof(AutoExposure, compensation)},
                            {"low", offsetof(AutoExposure, low)},
                            {"high", offsetof(AutoExposure, high)},
-                           {"centered", offsetof(AutoExposure, centered)}}));
+                           {"centered", offsetof(AutoExposure, centered)},
+                           {"dark", offsetof(AutoExposure, dark)},
+                           {"bright", offsetof(AutoExposure, bright)},
+                           {"darkCompensation", offsetof(AutoExposure, darkCompensation)}}));
     RAWFRAME_TRY(
         kLaidOut(loaded.localExposure.has_value(),
                  "rawframe.model.LocalExposure",

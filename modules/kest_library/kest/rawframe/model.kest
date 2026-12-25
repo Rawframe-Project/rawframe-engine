@@ -298,9 +298,13 @@ struct ContactShadows {
 // EV a second when the picture must brighten and `darken` when it must
 // darken; at once when the metering starts or the eye cuts away. The
 // middle of the picture counts more by `centered` (nought to one): at one,
-// a pixel in the middle counts sixteen times one in a corner. One
-// whose maximum is not above its minimum meters nothing. Without one, the
-// camera's `exposure` holds.
+// a pixel in the middle counts sixteen times one in a corner. A picture
+// metered at an EV100 of `dark` or less, before any compensation, takes
+// `darkCompensation` in place of `compensation`, one metered at `bright` or
+// more the plain one, and one between them its share of both: an evening that
+// stays darker than the noon. With `bright` not above `dark` there is the one
+// compensation. A maximum not above its minimum meters nothing. Without one,
+// the camera's `exposure` holds.
 struct AutoExposure {
     minimum: f32
     maximum: f32
@@ -310,6 +314,9 @@ struct AutoExposure {
     low: f32
     high: f32
     centered: f32
+    dark: f32
+    bright: f32
+    darkCompensation: f32
 }
 
 // The sun, on any entity: light arriving
