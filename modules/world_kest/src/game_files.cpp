@@ -4,11 +4,13 @@
 #include "rawframe/animation/graph.h"
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
+#include "rawframe/base/threads.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/content/reads_ahead.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/document/json.h"
 #include "rawframe/document/source_text.h"
+#include "rawframe/execution/job_scope.h"
 #include "rawframe/kest_library/library.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/scene/scene.h"
@@ -21,6 +23,10 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 
@@ -411,24 +417,46 @@ void GameFiles::seal() {
 
 namespace {
 
-/// The name of every component an entity of `text`, a scene, holds.
-void componentsOf(std::string_view text, std::vector<std::string>& held) {
-    const auto kScene = document::parse(text);
-    const document::Value* entities = kScene.has_value() ? kScene->find("entities") : nullptr;
-    if (entities == nullptr || entities->kind() != document::Value::Kind::Array) {
-        return;
+/// Each of the scenes `texts` hold as a worker read it, none where none did,
+/// and `meanwhile` done on this thread: what waits for the disk, since a worker
+/// that waited would run the disk's other tasks.
+std::vector<std::optional<result::Result<scene::Scene>>>
+scenesBeside(std::ranges::random_access_range auto&& texts, const execution::Helpers& helpers, const auto& meanwhile) {
+    std::vector<std::optional<result::Result<scene::Scene>>> made(std::ranges::size(texts));
+    if (helpers.executor == nullptr) {
+        meanwhile();
+        return made;
     }
-    for (const document::Value& entity : entities->items()) {
-        const document::Value* components = entity.find("components");
-        if (components == nullptr || components->kind() != document::Value::Kind::Object) {
-            continue;
-        }
-        for (const std::string& name : components->names()) {
-            if (std::ranges::find(held, name) == held.end()) {
-                held.push_back(name);
-            }
-        }
+    // Waits for its jobs as it goes, whatever comes of the rest.
+    auto jobs = execution::JobScope::create(*helpers.executor, helpers.owner, *helpers.scope);
+    for (std::size_t at = 0; jobs.has_value() && at < made.size(); ++at) {
+        jobs->run([&into = made[at], &text = texts[at]](execution::CancellationToken) {
+            into = scene::readScene(text);
+            return result::Status{};
+        });
     }
+    meanwhile();
+    if (jobs.has_value()) {
+        static_cast<void>(jobs->join());
+    }
+    return made;
+}
+
+/// The bytes of meshes decoded together: more hold more of them in memory twice.
+constexpr std::size_t kDecodedTogether = 32ULL << 20U;
+
+/// The mesh `read` holds, for the caller to name.
+result::Result<physics3d::BodyMesh> decodedMesh(const content::VerifiedContent& read) {
+    // A terrain is kept as the ground it is too: a body collides with
+    // that, and what is drawn is made of it.
+    std::shared_ptr<const terrain::Ground> ground;
+    if (read.descriptor().representation.text() == terrain::kGroundRepresentation) {
+        RAWFRAME_TRY_ASSIGN(terrain::Ground kept, terrain::decode(read.bytes()));
+        ground = std::make_shared<const terrain::Ground>(std::move(kept));
+    }
+    RAWFRAME_TRY_ASSIGN(mesh::Mesh decoded, ground != nullptr ? terrain::meshOf(*ground) : mesh::decode(read.bytes()));
+    return physics3d::BodyMesh{
+        .id = 0, .mesh = std::make_shared<const mesh::Mesh>(std::move(decoded)), .ground = std::move(ground)};
 }
 
 std::unexpected<result::Error> modRefused(std::string_view why, std::string_view mod) {
@@ -441,16 +469,9 @@ std::unexpected<result::Error> modRefused(std::string_view why, std::string_view
 } // namespace
 
 result::Status GameFiles::readMods(game_content::GameContent* content) {
-    std::vector<std::string> held;
-    for (const Named& scene : scenes_) {
-        componentsOf(scene.text, held);
-    }
-    for (const auto& [kId, kText] : instanced_) {
-        componentsOf(kText, held);
-    }
     const game_content::ComposedBuild* game = content != nullptr ? content->composedGame() : nullptr;
     if (game == nullptr) {
-        return checkMods(description_, "", {}, held).transform([](const std::vector<SetAsideClaim>&) {});
+        return checkMods(description_, "", {}, heldComponents_).transform([](const std::vector<SetAsideClaim>&) {});
     }
     const content::ResourceTypeId kModType{kCookedModType};
     const content::ResourceTypeId kSceneType{scene::kSceneType};
@@ -477,7 +498,7 @@ result::Status GameFiles::readMods(game_content::GameContent* content) {
         mods.push_back(ComposedMod{.subject = build.reference.subject, .description = std::move(description)});
         cooked.push_back(std::move(read));
     }
-    RAWFRAME_TRY_ASSIGN(setAside_, checkMods(description_, game->reference.subject, mods, held));
+    RAWFRAME_TRY_ASSIGN(setAside_, checkMods(description_, game->reference.subject, mods, heldComponents_));
     // A claim the game's preference gave another mod is taken no further.
     for (const SetAsideClaim& claim : setAside_) {
         ModDescription& description = std::ranges::find(mods, claim.mod, &ComposedMod::subject)->description;
@@ -543,7 +564,9 @@ GameFiles::compileMod(const GameModProgram& program, const kest::CompileSettings
     return kest_library::compile(program.entry, program.files, settings, report);
 }
 
-result::Status GameFiles::readMeshes(game_content::GameContent* content, const std::vector<base::Bits128>& resources) {
+result::Status GameFiles::readMeshes(game_content::GameContent* content,
+                                     const std::vector<base::Bits128>& resources,
+                                     const execution::Helpers& helpers) {
     if (description_.meshes.empty()) {
         return {};
     }
@@ -564,31 +587,36 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content, const s
         references.push_back({.id = content::ResourceId{kMesh}, .type = kMeshType});
     }
     content::ReadsAhead reads{content->store(), std::move(references)};
+    meshes_.resize(resources.size());
+    // So many bytes at a time, decoded together while the next are read.
+    std::vector<content::VerifiedContent> read;
+    std::size_t bytes = 0;
     for (std::size_t at = 0; at < resources.size(); ++at) {
-        const GameMesh& declared = description_.meshes[at];
-        auto read = waitedFor(reads.next());
-        if (!read.has_value()) {
-            return std::unexpected<result::Error>{std::move(read).error().withContext("name", declared.path)};
+        auto next = waitedFor(reads.next());
+        if (!next.has_value()) {
+            return std::unexpected<result::Error>{
+                std::move(next).error().withContext("name", description_.meshes[at].path)};
         }
-        // A terrain is kept as the ground it is too: a body collides with
-        // that, and what is drawn is made of it.
-        std::shared_ptr<const terrain::Ground> ground;
-        if (read->descriptor().representation.text() == terrain::kGroundRepresentation) {
-            auto kept = terrain::decode(read->bytes());
-            if (!kept.has_value()) {
-                return std::unexpected<result::Error>{std::move(kept).error().withContext("name", declared.path)};
-            }
-            ground = std::make_shared<const terrain::Ground>(std::move(*kept));
-        }
-        auto decoded = ground != nullptr ? terrain::meshOf(*ground) : mesh::decode(read->bytes());
-        if (!decoded.has_value()) {
-            return std::unexpected<result::Error>{std::move(decoded).error().withContext("name", declared.path)};
-        }
-        meshes_.push_back(physics3d::BodyMesh{.id = declared.id,
-                                              .mesh = std::make_shared<const mesh::Mesh>(std::move(*decoded)),
-                                              .ground = std::move(ground)});
         // What the store has just checked the bytes against.
-        meshDigests_.push_back(read->descriptor().digest.bytes);
+        meshDigests_.push_back(next->descriptor().digest.bytes);
+        bytes += next->bytes().size();
+        read.push_back(*std::move(next));
+        if (bytes < kDecodedTogether && at + 1 < resources.size()) {
+            continue;
+        }
+        const std::size_t kFirst = at + 1 - read.size();
+        RAWFRAME_TRY(execution::share(helpers, read.size(), [&](std::size_t one) -> result::Status {
+            const GameMesh& declared = description_.meshes[kFirst + one];
+            auto decoded = decodedMesh(read[one]);
+            if (!decoded.has_value()) {
+                return std::unexpected<result::Error>{std::move(decoded).error().withContext("name", declared.path)};
+            }
+            decoded->id = declared.id;
+            meshes_[kFirst + one] = *std::move(decoded);
+            return {};
+        }));
+        read.clear();
+        bytes = 0;
     }
     return {};
 }
@@ -676,20 +704,44 @@ result::Status GameFiles::readAnimations(
     return {};
 }
 
+struct GameFiles::Made {
+    struct Compiled {
+        std::string name;
+        kest::CompileSettings settings;
+        std::shared_ptr<const kest::Program> program;
+    };
+    base::Mutex mutex;
+    /// The game's scenes by name until each is taken.
+    std::map<std::string, scene::Scene, std::less<>> scenes;
+    std::vector<Compiled> compiled;
+};
+
 result::Status GameFiles::readInstanced(const std::function<result::Result<std::string>(base::Bits128)>& read) {
+    made_ = made_ != nullptr ? std::move(made_) : std::make_shared<Made>();
     // Breadth first over every scene's instances; each scene once.
-    std::vector<std::string_view> pending;
+    std::vector<std::pair<std::string_view, const std::string*>> pending;
     for (const Named& scene : scenes_) {
-        pending.push_back(scene.text);
+        pending.emplace_back(scene.text, &scene.name);
     }
     // Reserved whole, so the texts `pending` views never move.
     std::vector<std::pair<base::Bits128, std::string>> found;
     found.reserve(scene::kMaximumInstances);
     while (!pending.empty()) {
-        const std::string_view kText = pending.back();
+        const auto [kText, kName] = pending.back();
         pending.pop_back();
-        RAWFRAME_TRY_ASSIGN(const scene::Scene kScene, scene::readScene(kText));
-        for (const scene::SceneInstance& instance : kScene.instances) {
+        const auto kRead = kName != nullptr ? made_->scenes.find(*kName) : made_->scenes.end();
+        RAWFRAME_TRY_ASSIGN(scene::Scene scene,
+                            kRead != made_->scenes.end()
+                                ? result::Result<scene::Scene>{std::move(made_->scenes.extract(kRead).mapped())}
+                                : scene::readScene(kText));
+        for (const scene::SceneEntity& entity : scene.entities) {
+            for (const scene::SceneComponent& component : entity.components) {
+                if (!std::ranges::contains(heldComponents_, component.name)) {
+                    heldComponents_.push_back(component.name);
+                }
+            }
+        }
+        for (const scene::SceneInstance& instance : scene.instances) {
             if (std::ranges::contains(found, instance.scene, &std::pair<base::Bits128, std::string>::first)) {
                 continue;
             }
@@ -698,7 +750,10 @@ result::Status GameFiles::readInstanced(const std::function<result::Result<std::
             }
             RAWFRAME_TRY_ASSIGN(std::string text, read(instance.scene));
             found.emplace_back(instance.scene, std::move(text));
-            pending.push_back(found.back().second);
+            pending.emplace_back(found.back().second, nullptr);
+        }
+        if (kName != nullptr) {
+            made_->scenes.emplace(*kName, std::move(scene));
         }
     }
     std::ranges::sort(found, {}, &std::pair<base::Bits128, std::string>::first);
@@ -709,7 +764,8 @@ result::Status GameFiles::readInstanced(const std::function<result::Result<std::
 result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
                                                 const Reader& reader,
                                                 game_content::GameContent* content,
-                                                MeshReading reading) {
+                                                MeshReading reading,
+                                                const execution::Helpers& helpers) {
     GameFiles game;
     game.named_ = true;
     RAWFRAME_TRY_ASSIGN(game.text_, reader.read(description));
@@ -779,7 +835,7 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
         }
     }
     if (reading == MeshReading::Cooked) {
-        RAWFRAME_TRY(game.readMeshes(content, meshes));
+        RAWFRAME_TRY(game.readMeshes(content, meshes, helpers));
     }
     // Each text document, by the resource its sidecar names.
     for (const std::string& text : game.description_.texts) {
@@ -968,8 +1024,10 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
 }
 
 #if RAWFRAME_FILE_SYSTEM
-result::Result<GameFiles>
-GameFiles::fromDirectory(const std::filesystem::path& path, game_content::GameContent* content, MeshReading meshes) {
+result::Result<GameFiles> GameFiles::fromDirectory(const std::filesystem::path& path,
+                                                   game_content::GameContent* content,
+                                                   MeshReading meshes,
+                                                   const execution::Helpers& helpers) {
     const std::filesystem::path kDirectory = path.parent_path().empty() ? "." : path.parent_path();
     const std::string kDescription = path.filename().string();
     const Reader kReader{.bytes =
@@ -984,7 +1042,7 @@ GameFiles::fromDirectory(const std::filesystem::path& path, game_content::GameCo
                              [&kDirectory] {
                                  return filesUnder(kDirectory);
                              }};
-    RAWFRAME_TRY_ASSIGN(GameFiles game, fromReader(kDescription, kReader, content, meshes));
+    RAWFRAME_TRY_ASSIGN(GameFiles game, fromReader(kDescription, kReader, content, meshes, helpers));
     game.directory_ = kDirectory;
     return game;
 }
@@ -992,7 +1050,8 @@ GameFiles::fromDirectory(const std::filesystem::path& path, game_content::GameCo
 
 result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
                                               std::vector<std::pair<std::string, std::string>> files,
-                                              game_content::GameContent* content) {
+                                              game_content::GameContent* content,
+                                              const execution::Helpers& helpers) {
     std::ranges::sort(files, {}, &std::pair<std::string, std::string>::first);
     const auto kFind = [&files](std::string_view path) {
         const auto kAt = std::ranges::lower_bound(files, path, {}, &std::pair<std::string, std::string>::first);
@@ -1017,10 +1076,12 @@ result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
                              }
                              return paths;
                          }};
-    return fromReader(description, kReader, content);
+    return fromReader(description, kReader, content, MeshReading::Cooked, helpers);
 }
 
-result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& content, content::ResourceId description) {
+result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& content,
+                                                 content::ResourceId description,
+                                                 const execution::Helpers& helpers) {
     const content::ResourceTypeId kGameType{kCookedGameType};
     const content::ResourceTypeId kSourcesType{kest_library::kGameSourcesType};
     const content::ResourceTypeId kSceneType{scene::kSceneType};
@@ -1072,10 +1133,6 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
                          content::ResourceRef{.id = content::ResourceId{kScene->scene}, .type = kSceneType}));
         game.scenes_.push_back(Named{.name = name, .text = std::move(text), .identity = kScene->scene});
     }
-    RAWFRAME_TRY(game.readInstanced([&content, &kSceneType](base::Bits128 scene) {
-        return readResource(content.store(),
-                            content::ResourceRef{.id = content::ResourceId{scene}, .type = kSceneType});
-    }));
     std::vector<base::Bits128> meshes;
     for (const GameMesh& declared : game.description_.meshes) {
         const CookedGameMesh* const kMesh = kCooked.mesh(declared.path);
@@ -1084,7 +1141,24 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
         }
         meshes.push_back(kMesh->mesh);
     }
-    RAWFRAME_TRY(game.readMeshes(&content, meshes));
+    result::Status meshesRead;
+    std::vector<std::optional<result::Result<scene::Scene>>> scenes =
+        scenesBeside(game.scenes_ | std::views::transform(&Named::text), helpers, [&] {
+            meshesRead = game.readMeshes(&content, meshes, helpers);
+        });
+    game.made_ = std::make_shared<Made>();
+    for (std::size_t at = 0; at < scenes.size(); ++at) {
+        // Those no worker read are read below.
+        if (scenes[at].has_value()) {
+            RAWFRAME_TRY_ASSIGN(scene::Scene scene, std::move(*scenes[at]));
+            game.made_->scenes.emplace(game.scenes_[at].name, std::move(scene));
+        }
+    }
+    RAWFRAME_TRY(std::move(meshesRead));
+    RAWFRAME_TRY(game.readInstanced([&content, &kSceneType](base::Bits128 scene) {
+        return readResource(content.store(),
+                            content::ResourceRef{.id = content::ResourceId{scene}, .type = kSceneType});
+    }));
     for (const std::string& path : game.description_.texts) {
         const CookedGameText* const kText = kCooked.textDocument(path);
         if (kText == nullptr) {
@@ -1344,6 +1418,17 @@ result::Result<std::string_view> GameFiles::scene(std::string_view name) const {
     return std::string_view{kFound->text};
 }
 
+result::Result<scene::Scene> GameFiles::takeScene(std::string_view name) const {
+    RAWFRAME_TRY_ASSIGN(const std::string_view kText, scene(name));
+    {
+        const std::lock_guard kLock{made_->mutex};
+        if (const auto kRead = made_->scenes.find(name); kRead != made_->scenes.end()) {
+            return std::move(made_->scenes.extract(kRead).mapped());
+        }
+    }
+    return scene::readScene(kText);
+}
+
 std::optional<base::Bits128> GameFiles::sceneIdentity(std::string_view name) const {
     const auto kFound = std::ranges::find(scenes_, name, &Named::name);
     return kFound != scenes_.end() ? kFound->identity : std::nullopt;
@@ -1374,7 +1459,7 @@ result::Result<std::string_view> GameFiles::animationDocument(base::Bits128 id) 
 }
 
 result::Result<std::shared_ptr<const kest::Program>>
-GameFiles::compile(std::string_view name, const kest::CompileSettings& settings, std::string* report) const {
+GameFiles::compileAlone(std::string_view name, const kest::CompileSettings& settings, std::string* report) const {
     const auto kProgram = std::ranges::find(programs_, name, &Program::name);
     if (kProgram == programs_.end()) {
         return unreadable("the description names no such program", name);
@@ -1396,6 +1481,27 @@ GameFiles::compile(std::string_view name, const kest::CompileSettings& settings,
     }
 #endif
     return kest_library::compile(kProgram->entry, sources_[kProgram->sources], settings, report);
+}
+
+result::Result<std::shared_ptr<const kest::Program>>
+GameFiles::compile(std::string_view name, const kest::CompileSettings& settings, std::string* report) const {
+#if RAWFRAME_FILE_SYSTEM
+    if (directory_) {
+        return compileAlone(name, settings, report);
+    }
+#endif
+    if (made_ == nullptr) {
+        return unreadable("the description names no such program", name);
+    }
+    const std::lock_guard kLock{made_->mutex};
+    for (const Made::Compiled& each : made_->compiled) {
+        if (each.name == name && each.settings == settings) {
+            return each.program;
+        }
+    }
+    RAWFRAME_TRY_ASSIGN(auto program, compileAlone(name, settings, report));
+    made_->compiled.push_back({.name = std::string{name}, .settings = settings, .program = program});
+    return program;
 }
 
 } // namespace rawframe::world_kest

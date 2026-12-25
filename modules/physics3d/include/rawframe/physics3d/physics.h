@@ -27,6 +27,7 @@
 // same components and the same writes give the same bits on every machine.
 
 #include "rawframe/composition/participant.h"
+#include "rawframe/execution/share.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/physics/collision.h"
 #include "rawframe/physics/rewind.h"
@@ -235,8 +236,10 @@ public:
     /// (`invalid_settings`), a collision document that is not well formed
     /// (rawframe.physics's `invalid_document`), a processor that cannot run
     /// the build's kernels (`unsupported`), and a process with no room for
-    /// another physics world (`capacity`; Maul3D keeps 64).
-    [[nodiscard]] static result::Result<std::unique_ptr<Physics3D>> create(const Physics3DSettings& settings);
+    /// another physics world (`capacity`; Maul3D keeps 64). `helpers` share the
+    /// meshes among them.
+    [[nodiscard]] static result::Result<std::unique_ptr<Physics3D>> create(const Physics3DSettings& settings,
+                                                                           const execution::Helpers& helpers = {});
     ~Physics3D() override;
 
     /// Contributes kStepSystem, and kMirrorSystem after it. The registry

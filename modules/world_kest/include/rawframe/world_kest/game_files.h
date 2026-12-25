@@ -17,11 +17,13 @@
 #include "rawframe/composition/participant.h"
 #include "rawframe/content/composition_record.h"
 #include "rawframe/content/identity.h"
+#include "rawframe/execution/share.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/physics3d/physics.h"
 #include "rawframe/result/result.h"
 #include "rawframe/scatter/scatter.h"
+#include "rawframe/scene/scene.h"
 #include "rawframe/sequence/sequence.h"
 #include "rawframe/tilemap/tilemap.h"
 #include "rawframe/vfx/vfx.h"
@@ -226,7 +228,8 @@ public:
     /// the description's directory that name them.
     [[nodiscard]] static result::Result<GameFiles> fromDirectory(const std::filesystem::path& path,
                                                                  game_content::GameContent* content = nullptr,
-                                                                 MeshReading meshes = MeshReading::Cooked);
+                                                                 MeshReading meshes = MeshReading::Cooked,
+                                                                 const execution::Helpers& helpers = {});
 #endif
     /// The same game from its files held in memory, by their paths relative
     /// to the description's directory: `description` is the description's
@@ -235,7 +238,8 @@ public:
     /// that hold a game's sources rather than a disk's.
     [[nodiscard]] static result::Result<GameFiles> fromHeld(std::string_view description,
                                                             std::vector<std::pair<std::string, std::string>> files,
-                                                            game_content::GameContent* content = nullptr);
+                                                            game_content::GameContent* content = nullptr,
+                                                            const execution::Helpers& helpers = {});
     /// The game whose cooked description is `description` in `content`:
     /// its documents from the description's record, each scene from
     /// the scene resource it names, each mesh from the mesh resource
@@ -245,9 +249,11 @@ public:
     /// it names.
     /// Admits their representations, and waits for each read. Refused when
     /// a read fails, a record does not read, or the description uses a
-    /// name the record does not answer.
+    /// name the record does not answer. `helpers` share what is decoded, here
+    /// as in the others.
     [[nodiscard]] static result::Result<GameFiles> fromContent(game_content::GameContent& content,
-                                                               content::ResourceId description);
+                                                               content::ResourceId description,
+                                                               const execution::Helpers& helpers = {});
 
     [[nodiscard]] bool named() const noexcept {
         return named_;
@@ -273,6 +279,10 @@ public:
     /// The scene the description names `name` (a `scene` line), its text;
     /// refused (`unreadable_file`) for a name it does not use.
     [[nodiscard]] result::Result<std::string_view> scene(std::string_view name) const;
+    /// That scene read: given away as it was read with the files the first time,
+    /// since a large one takes long to read and much room to keep, and read again
+    /// from its text after that. From any thread.
+    [[nodiscard]] result::Result<scene::Scene> takeScene(std::string_view name) const;
     /// That scene's resource identity: the resource read from content, or
     /// in development the identity its sidecar gives, if it has one.
     [[nodiscard]] std::optional<base::Bits128> sceneIdentity(std::string_view name) const;
@@ -385,9 +395,15 @@ public:
     /// is compiled: from its own sources alone, never the game's.
     [[nodiscard]] static result::Result<std::shared_ptr<const kest::Program>> compileMod(
         const GameModProgram& program, const kest::CompileSettings& settings = {}, std::string* report = nullptr);
-    /// Compiles the program the description names `name`.
+    /// Compiles the program the description names `name`. One whose files cannot
+    /// change, as they can in a directory, is compiled once and shared, by those
+    /// who ask with the same settings; `report` is empty then. From any thread.
     [[nodiscard]] result::Result<std::shared_ptr<const kest::Program>>
     compile(std::string_view name, const kest::CompileSettings& settings = {}, std::string* report = nullptr) const;
+    /// The same, and nobody else gets it: for a machine that is debugged, whose
+    /// breakpoints are written into its program where no other stands on it.
+    [[nodiscard]] result::Result<std::shared_ptr<const kest::Program>> compileAlone(
+        std::string_view name, const kest::CompileSettings& settings = {}, std::string* report = nullptr) const;
     /// Everything the game is, as one digest: the description, each
     /// document, each scene, each scene instanced, each mesh, each
     /// animation document, each text document's identity, and each Kest
@@ -410,7 +426,8 @@ private:
     [[nodiscard]] static result::Result<GameFiles> fromReader(std::string_view description,
                                                               const Reader& reader,
                                                               game_content::GameContent* content,
-                                                              MeshReading reading = MeshReading::Cooked);
+                                                              MeshReading reading,
+                                                              const execution::Helpers& helpers);
     struct Named {
         std::string name;
         std::string text;
@@ -425,12 +442,17 @@ private:
         std::size_t sources = 0;
     };
 
+    /// What was made of the files once and is asked for again (game_files.cpp).
+    struct Made;
+
     /// Reads every scene the game's scenes instance, however far down,
-    /// with `read`.
+    /// with `read`, and the game's scenes themselves.
     result::Status readInstanced(const std::function<result::Result<std::string>(base::Bits128)>& read);
     /// Reads and decodes the description's meshes, the resources
     /// `resources` names in the order of its lines, from `content`.
-    result::Status readMeshes(game_content::GameContent* content, const std::vector<base::Bits128>& resources);
+    result::Status readMeshes(game_content::GameContent* content,
+                              const std::vector<base::Bits128>& resources,
+                              const execution::Helpers& helpers);
     /// Reads and parses each of `tilemaps_` from `content`.
     result::Status readTilemaps(game_content::GameContent* content);
     /// Reads every clip and mask the animators' graphs name, every skeleton
@@ -453,6 +475,9 @@ private:
     /// Every scene an instance names, by identity, in identity order.
     std::vector<std::pair<base::Bits128, std::string>> instanced_;
     std::vector<Program> programs_;
+    /// The components the entities of all those scenes hold, each once.
+    std::vector<std::string> heldComponents_;
+    std::shared_ptr<Made> made_;
     std::vector<GameMaterialResource> materials_;
     std::vector<physics3d::BodyMesh> meshes_;
     std::vector<GameText> texts_;

@@ -830,7 +830,8 @@ Physics3D::Physics3D(std::unique_ptr<State> state) noexcept : state_(std::move(s
 
 Physics3D::~Physics3D() = default;
 
-result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSettings& settings) {
+result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSettings& settings,
+                                                             const execution::Helpers& helpers) {
     constexpr std::uint32_t kMost = 1U << 20U;
     if (settings.historyTicks > 1024) {
         return refuse(result::ErrorClass::InvalidArgument,
@@ -860,17 +861,24 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
     auto state = std::make_unique<State>();
     state->settings = settings;
     RAWFRAME_TRY_ASSIGN(state->filters, physics::CollisionFilters::make(settings.collision));
-    for (const BodyMesh& each : settings.meshes) {
+    // Each checked and made ready by itself; what is not sound is left none.
+    std::vector<std::optional<PreparedMesh>> prepared(settings.meshes.size());
+    RAWFRAME_TRY(execution::share(helpers, prepared.size(), [&](std::size_t at) -> result::Status {
+        const BodyMesh& kEach = settings.meshes[at];
+        if (kEach.mesh != nullptr && mesh::validate(*kEach.mesh).has_value()) {
+            prepared[at] = kEach.ground != nullptr ? prepare(*kEach.ground) : prepare(*kEach.mesh);
+        }
+        return {};
+    }));
+    for (std::size_t at = 0; at < prepared.size(); ++at) {
+        const std::uint64_t kId = settings.meshes[at].id;
         // Nought is a Mesh3D's name for none.
-        if (each.id == 0 || each.mesh == nullptr || !mesh::validate(*each.mesh).has_value() ||
-            state->meshes.contains(each.id)) {
+        if (kId == 0 || !prepared[at].has_value() || state->meshes.contains(kId)) {
             return refuse(result::ErrorClass::InvalidArgument,
                           Physics3DError::InvalidSettings,
                           "physics settings: every mesh valid, each identity once and not nought");
         }
-        const PreparedMesh& kMade =
-            state->meshes.emplace(each.id, each.ground != nullptr ? prepare(*each.ground) : prepare(*each.mesh))
-                .first->second;
+        const PreparedMesh& kMade = state->meshes.emplace(kId, *std::move(prepared[at])).first->second;
         if (std::ranges::any_of(kMade.fields, [](const PreparedMesh::Field& field) {
                 return field.at.x > M3_LOCAL_LIMIT || field.at.z > M3_LOCAL_LIMIT;
             })) {

@@ -18,6 +18,7 @@ enum class CompositionError : std::uint32_t {
     CapabilityTypeMismatch = 3,
     CapabilityNotProvided = 4,
     BadConfiguration = 5,
+    Stopped = 6,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(CompositionError error) noexcept {

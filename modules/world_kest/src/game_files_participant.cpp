@@ -31,6 +31,8 @@ public:
 
 result::Result<composition::ParticipantOwner> makeGameFiles(composition::ParticipantContext& context) noexcept {
     auto participant = std::make_unique<GameFilesParticipant>();
+    const execution::Helpers kHelpers{
+        .executor = context.cpuExecutor(), .owner = context.owner(), .scope = &context.scope()};
     const auto kPath = context.configuration().path("kest.game");
     const auto kResource = context.configuration().text("kest.game_resource");
     if (kPath && kResource) {
@@ -56,10 +58,11 @@ result::Result<composition::ParticipantOwner> makeGameFiles(composition::Partici
                                    std::string{reinterpret_cast<const char*>(bytes.data()), bytes.size()});
             }
             const std::string_view kName = kSlash == std::string_view::npos ? kHeld : kHeld.substr(kSlash + 1);
-            RAWFRAME_TRY_ASSIGN(participant->files, GameFiles::fromHeld(kName, std::move(files), content));
+            RAWFRAME_TRY_ASSIGN(participant->files, GameFiles::fromHeld(kName, std::move(files), content, kHelpers));
         } else {
 #if RAWFRAME_FILE_SYSTEM
-            RAWFRAME_TRY_ASSIGN(participant->files, GameFiles::fromDirectory(std::string{*kPath}, content));
+            RAWFRAME_TRY_ASSIGN(participant->files,
+                                GameFiles::fromDirectory(std::string{*kPath}, content, MeshReading::Cooked, kHelpers));
 #else
             return result::fail(result::ErrorClass::FailedPrecondition,
                                 kWorldKestDomain,
@@ -76,7 +79,8 @@ result::Result<composition::ParticipantOwner> makeGameFiles(composition::Partici
                                 "kest.game_resource is a resource identity of the Runtime's content");
         }
         RAWFRAME_TRY_ASSIGN(game_content::GameContent * content, context.capability(game_content::kGameContent));
-        RAWFRAME_TRY_ASSIGN(participant->files, GameFiles::fromContent(*content, content::ResourceId{kId.value}));
+        RAWFRAME_TRY_ASSIGN(participant->files,
+                            GameFiles::fromContent(*content, content::ResourceId{kId.value}, kHelpers));
     }
     // An editor's preview hides a layer, which its client sees only
     // replicated; its server is told the same, so both agree.
@@ -96,6 +100,7 @@ void registerGameFiles(composition::ParticipantRegistrar& registrar) noexcept {
         .scope = composition::LifetimeScope::Runtime,
         .providedCapabilities = kProvides,
         .optionalCapabilities = kMaybe,
+        .executor = {.cpu = true, .quota = {.maximumPendingTasks = 64}},
         .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
         .observabilityIdentity = "world_kest.game_files",
         .budgetOwner = "world",

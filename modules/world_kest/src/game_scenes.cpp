@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -123,12 +124,17 @@ GameScenes::referenceIn(std::string_view component, std::string_view field, std:
 }
 
 result::Result<SceneSpawns> GameScenes::sceneSpawns(const GameFiles& files, const std::string& path) const {
-    RAWFRAME_TRY_ASSIGN(const std::string_view kText, files.scene(path));
-    return sceneSpawns(files, kText, path);
+    RAWFRAME_TRY(files.scene(path));
+    return sceneSpawns(files, files.takeScene(path), path);
 }
 
 result::Result<SceneSpawns>
 GameScenes::sceneSpawns(const GameFiles& files, std::string_view sceneText, const std::string& path) const {
+    return sceneSpawns(files, scene::readScene(sceneText), path);
+}
+
+result::Result<SceneSpawns>
+GameScenes::sceneSpawns(const GameFiles& files, result::Result<scene::Scene> authored, const std::string& path) const {
     const auto kRefuse = [&path](WorldKestError error, std::string_view why, std::string_view name) {
         return std::unexpected<result::Error>{refuse(result::ErrorClass::InvalidArgument, error, why)
                                                   .error()
@@ -137,15 +143,20 @@ GameScenes::sceneSpawns(const GameFiles& files, std::string_view sceneText, cons
     };
     // Its instances resolved: what spawns is the scene's entities and
     // every entity its instances bring.
-    auto authored = scene::readScene(sceneText);
     if (!authored.has_value()) {
         return std::unexpected<result::Error>{std::move(authored).error().withContext("scene", path)};
     }
-    auto read = scene::resolveInstances(*authored, [&files](base::Bits128 source) {
-        return files.sceneById(source).and_then([](std::string_view text) {
-            return scene::readScene(text);
+    // A scene is instanced many times and read once.
+    std::map<base::Bits128, scene::Scene> sources;
+    auto read =
+        scene::resolveInstances(*authored, [&files, &sources](base::Bits128 source) -> result::Result<scene::Scene> {
+            if (const auto kFound = sources.find(source); kFound != sources.end()) {
+                return kFound->second;
+            }
+            RAWFRAME_TRY_ASSIGN(const std::string_view kText, files.sceneById(source));
+            RAWFRAME_TRY_ASSIGN(scene::Scene made, scene::readScene(kText));
+            return sources.emplace(source, std::move(made)).first->second;
         });
-    });
     if (!read.has_value()) {
         return std::unexpected<result::Error>{std::move(read).error().withContext("scene", path)};
     }

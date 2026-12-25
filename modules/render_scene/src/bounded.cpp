@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <utility>
 
 namespace rawframe::render_scene {
@@ -127,19 +128,38 @@ Chunked packed(const terrain::Chunk& chunk, mesh::Shape& pack, std::uint64_t mes
     return made;
 }
 
-result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& ground) {
-    RAWFRAME_TRY_ASSIGN(const std::vector<terrain::Chunk> kMade, terrain::chunksOf(ground));
+result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& ground,
+                                                       const execution::Helpers& helpers) {
+    std::vector<std::vector<terrain::Chunk>> rows(terrain::chunkRows(ground));
+    RAWFRAME_TRY(execution::share(helpers, rows.size(), [&](std::size_t row) {
+        return terrain::chunksOf(ground, static_cast<std::uint32_t>(row))
+            .transform([&rows, row](std::vector<terrain::Chunk> chunks) {
+                rows[row] = std::move(chunks);
+            });
+    }));
+    std::vector<terrain::Chunk> made;
+    for (std::vector<terrain::Chunk>& row : rows) {
+        std::ranges::move(row, std::back_inserter(made));
+    }
     auto cut = std::make_shared<GroundCut>();
-    for (std::size_t first = 0; first < kMade.size(); first += kPackedChunks) {
+    cut->chunks.resize(made.size());
+    cut->packs.resize((made.size() + kPackedChunks - 1) / kPackedChunks);
+    // The pictures beside the packs, as the last of them.
+    terrain::Pictures pictures;
+    RAWFRAME_TRY(execution::share(helpers, cut->packs.size() + 1, [&](std::size_t at) -> result::Status {
+        if (at == cut->packs.size()) {
+            pictures = terrain::picturesOf(ground);
+            return {};
+        }
         mesh::Shape pack;
-        for (const terrain::Chunk& kChunk :
-             std::span{kMade}.subspan(first, std::min(kPackedChunks, kMade.size() - first))) {
-            cut->chunks.push_back(packed(kChunk, pack, cut->packs.size()));
+        const std::size_t kFirst = at * kPackedChunks;
+        for (std::size_t chunk = kFirst; chunk < std::min(kFirst + kPackedChunks, made.size()); ++chunk) {
+            cut->chunks[chunk] = packed(made[chunk], pack, at);
         }
         RAWFRAME_TRY_ASSIGN(mesh::Mesh cooked, mesh::cooked(pack, kPackLimits));
-        cut->packs.push_back(bounded(std::make_shared<const mesh::Mesh>(std::move(cooked))));
-    }
-    terrain::Pictures pictures = terrain::picturesOf(ground);
+        cut->packs[at] = bounded(std::make_shared<const mesh::Mesh>(std::move(cooked)));
+        return {};
+    }));
     cut->columns = pictures.columns;
     cut->rows = pictures.rows;
     cut->cell = pictures.cell;

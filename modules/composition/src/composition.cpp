@@ -197,6 +197,14 @@ result::Status Composition::admit(Slot& slot) {
 
 result::Status Composition::construct(std::size_t from, std::size_t to) {
     for (std::size_t index = from; index < to; ++index) {
+        // A stop meanwhile, which only a Host that shows something can be asked
+        // for: what is not begun would only be taken down again.
+        if (services_.scope->cancelled()) {
+            return result::fail(result::ErrorClass::Unavailable,
+                                kCompositionDomain,
+                                code(CompositionError::Stopped),
+                                "the start was stopped before every participant was constructed");
+        }
         Slot& slot = slots_[index];
         slot.planned = &plan_->participants()[index];
         slot.scope = std::make_unique<ScopeHolder>(*services_.scope, slot.planned->cancellation.failure);

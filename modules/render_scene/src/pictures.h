@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,10 +32,12 @@ public:
     /// sample, of those the game declares, decoded on a CPU worker; a
     /// material sampling one it does not declare samples white (its
     /// texture made nought), and is said so at start. A render texture is
-    /// drawn, not read. Their decoded levels take at most `budgetBytes`, and
+    /// drawn, not read, and a ground's is held as the cut of its mesh, one of
+    /// `meshes`, has it. Their decoded levels take at most `budgetBytes`, and
     /// each picture's at most as much.
     [[nodiscard]] result::Status read(composition::ParticipantContext& context,
                                       const world_kest::GameFiles& files,
+                                      std::span<const SceneMesh> meshes,
                                       std::uint64_t budgetBytes,
                                       std::vector<SceneMaterial>& materials,
                                       std::vector<ScenePostProcessMaterial>& postProcesses);
