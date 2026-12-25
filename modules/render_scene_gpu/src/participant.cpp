@@ -1,3 +1,4 @@
+#include "rawframe/base/texel_measuring.h"
 #include "rawframe/base/files.h"
 #include "rawframe/base/mark_measuring.h"
 #include "rawframe/base/platform.h"
@@ -141,8 +142,25 @@ public:
             static std::map<std::string, std::vector<double>> kept;
             static int calls = 0;
             std::map<std::string, double> now;
+            static std::array<int, 2> held{};
+            const int kTurn = base::texelTurn();
+            ++held.at(static_cast<std::size_t>(kTurn));
+            const std::string kOf = base::texel.on ? "/" + std::to_string(kTurn) : "";
             for (const render::PassTime& kEach : frames_->passTimes()) {
-                now[std::string{kEach.pass}] += static_cast<double>(kEach.nanoseconds) / 1e6;
+                if (!base::texel.on || base::texel.pictures % base::kTexelLong >= 10) {
+                    now[std::string{kEach.pass} + kOf] += static_cast<double>(kEach.nanoseconds) / 1e6;
+                }
+            }
+            ++base::texel.pictures;
+            if (base::texel.on && base::texel.pictures % 960 == 0) {
+                for (std::size_t turn = 0; turn < 2; ++turn) {
+                    std::fprintf(stderr, "turn %zu a picture: sun %.0f triangles %.1f draws, lamps %.0f triangles %.1f draws\n", turn,
+                                 base::texel.triangles[turn][0] / held[turn], base::texel.draws[turn][0] / held[turn],
+                                 base::texel.triangles[turn][1] / held[turn], base::texel.draws[turn][1] / held[turn]);
+                }
+                base::texel.triangles = {};
+                base::texel.draws = {};
+                held = {};
             }
             double all = 0;
             for (const auto& [kName, kTime] : now) {
@@ -150,7 +168,7 @@ public:
                 all += kTime;
             }
             if (!now.empty()) {
-                kept["ALL"].push_back(all);
+                kept["ALL" + kOf].push_back(all);
             }
             if (++calls % 200 == 0) {
                 if (std::FILE* into = std::fopen(kInto, "w"); into != nullptr) {
