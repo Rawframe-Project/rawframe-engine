@@ -482,15 +482,18 @@ if(MAUL_RHI_BUILD_TESTS)
     # the browser settles its promises, with Emscripten or without.
     if(maul_rhi_web)
         maul_add_test(conformance MANUAL)
-        if(EMSCRIPTEN)
-            target_link_options(test_conformance PRIVATE -sJSPI -sEXIT_RUNTIME
-                                -sEXPORTED_RUNTIME_METHODS=ENV)
-        else()
-            # A reactor whose main the runner calls through JSPI, with the
-            # driver's imports from maul-rhi.mjs.
-            target_link_options(test_conformance PRIVATE -mexec-model=reactor -Wl,--export-table
-                                -Wl,--export=main)
-        endif()
+        maul_add_test(web_search MANUAL)
+        foreach(maul_rhi_page test_conformance test_web_search)
+            if(EMSCRIPTEN)
+                target_link_options(${maul_rhi_page} PRIVATE -sJSPI -sEXIT_RUNTIME
+                                    -sEXPORTED_RUNTIME_METHODS=ENV)
+            else()
+                # A reactor whose main the runner calls through JSPI, with
+                # the driver's imports from maul-rhi.mjs.
+                target_link_options(${maul_rhi_page} PRIVATE -mexec-model=reactor
+                                    -Wl,--export-table -Wl,--export=main)
+            endif()
+        endforeach()
         add_test(NAME conformance
                  COMMAND node ${PROJECT_SOURCE_DIR}/test/web_runner.cjs
                          $<TARGET_FILE:test_conformance>)
@@ -499,8 +502,15 @@ if(MAUL_RHI_BUILD_TESTS)
         add_test(NAME conformance_worker
                  COMMAND node ${PROJECT_SOURCE_DIR}/test/web_runner.cjs --worker
                          $<TARGET_FILE:test_conformance>)
+        # The power preference of each search and device, as the browser
+        # gets it.
+        add_test(NAME web_search
+                 COMMAND node ${PROJECT_SOURCE_DIR}/test/web_runner.cjs --asked
+                         low-power,none,none,high-performance,high-performance,low-power,high-performance
+                         $<TARGET_FILE:test_web_search>)
         # hygiene: no adapter is exit 77, and CI fails any skipped test
-        set_tests_properties(conformance conformance_worker PROPERTIES SKIP_RETURN_CODE 77)
+        set_tests_properties(conformance conformance_worker web_search PROPERTIES SKIP_RETURN_CODE 77)
+        set_tests_properties(web_search PROPERTIES LABELS web_search)
     else()
         maul_add_test(conformance)
         if(MAUL_RHI_METAL_DRIVER)

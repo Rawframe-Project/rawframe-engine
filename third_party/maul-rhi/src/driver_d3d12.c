@@ -287,8 +287,9 @@ static void LetGo(Held* held)
     held->count = 0;
 }
 
-static mrhiResult RequestAdapters(void* self, uint64_t tag)
+static mrhiResult RequestAdapters(void* self, const mrhiDriverSearch* search, uint64_t tag)
 {
+    (void)search;
     D3d12Driver* driver = self;
     if (driver->pendingCount == driver->pendingLimit)
     {

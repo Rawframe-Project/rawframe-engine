@@ -253,8 +253,9 @@ static id<MTLDevice> DeviceOf(NSArray<id<MTLDevice>>* devices, uint64_t adapter)
     return nil;
 }
 
-static mrhiResult RequestAdapters(void* self, uint64_t tag)
+static mrhiResult RequestAdapters(void* self, const mrhiDriverSearch* search, uint64_t tag)
 {
+    (void)search;
     MetalDriver* driver = self;
     if (driver->pendingCount == driver->pendingLimit)
     {

@@ -20,10 +20,10 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 30
+#define MRHI_SPI_VERSION 31
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: b0be8c65aba94b33a48fa3ee001cd60e613238ecd11cd737ff6f9d48eca41216
+// SPI digest: ab6882678c607f3e7f133cf067a90e7f41c98136c828d05a154f735426fe1b7a
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -461,8 +461,9 @@ typedef struct mrhiInstanceDriverVtable
 {
     uint32_t spiVersion;
     uint32_t size;
-    // Starts a search for adapters, answered by an event with the tag.
-    mrhiResult (*requestAdapters)(void* self, uint64_t tag);
+    // Starts a search for adapters, answered by an event with the tag. The
+    // search is only read during the call; getAdapters gets it again.
+    mrhiResult (*requestAdapters)(void* self, const mrhiDriverSearch* search, uint64_t tag);
     // Moves up to capacity finished requests into events and returns
     // how many it moved.
     size_t (*poll)(void* self, mrhiDriverEvent* events, size_t capacity);

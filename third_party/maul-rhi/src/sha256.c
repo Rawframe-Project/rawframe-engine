@@ -3,11 +3,20 @@
 //
 // SHA-256 as the Secure Hash Standard (FIPS 180) states it: 64-byte
 // blocks, the message padded with a one bit, zeros and its length in
-// bits.
+// bits. A game loads tens of megabytes of containers at its start, so the
+// blocks go through the processor's own SHA-256 instructions where it has
+// them, on x86-64 asked for at run time, on ARM by the build's target.
 
 #include "sha256.h"
 
 #include <string.h>
+
+#if defined(__x86_64__)
+#include <cpuid.h>
+#include <immintrin.h>
+#elif defined(__ARM_FEATURE_SHA2)
+#include <arm_neon.h>
+#endif
 
 static const uint32_t kRounds[64] = {
     0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u,
@@ -27,50 +36,183 @@ static uint32_t Rotate(uint32_t value, int bits)
     return (value >> bits) | (value << (32 - bits));
 }
 
-// Mixes one 64-byte block into the state.
-static void Block(uint32_t state[8], const uint8_t block[64])
+// One round over the state's eight words, which stay where they are: the
+// next round names them one place on.
+static inline void Round(const uint32_t a, const uint32_t b, const uint32_t c, uint32_t* d,
+                         const uint32_t e, const uint32_t f, const uint32_t g, uint32_t* h,
+                         uint32_t mixed)
 {
-    uint32_t words[64];
-    for (int i = 0; i < 16; ++i)
+    uint32_t s1 = Rotate(e, 6) ^ Rotate(e, 11) ^ Rotate(e, 25);
+    uint32_t first = *h + s1 + (g ^ (e & (f ^ g))) + mixed;
+    uint32_t s0 = Rotate(a, 2) ^ Rotate(a, 13) ^ Rotate(a, 22);
+    *d += first;
+    *h = first + s0 + ((a & b) | (c & (a | b)));
+}
+
+// Mixes whole 64-byte blocks into the state.
+static void Portable(uint32_t state[8], const uint8_t* data, size_t blocks)
+{
+    for (; blocks > 0; --blocks, data += 64)
     {
-        words[i] = (uint32_t)block[i * 4] << 24 | (uint32_t)block[i * 4 + 1] << 16 |
-                   (uint32_t)block[i * 4 + 2] << 8 | (uint32_t)block[i * 4 + 3];
-    }
-    for (int i = 16; i < 64; ++i)
-    {
-        uint32_t s0 = Rotate(words[i - 15], 7) ^ Rotate(words[i - 15], 18) ^ (words[i - 15] >> 3);
-        uint32_t s1 = Rotate(words[i - 2], 17) ^ Rotate(words[i - 2], 19) ^ (words[i - 2] >> 10);
-        words[i] = words[i - 16] + s0 + words[i - 7] + s1;
-    }
-    uint32_t v[8];
-    memcpy(v, state, sizeof(v));
-    for (int i = 0; i < 64; ++i)
-    {
-        uint32_t s1 = Rotate(v[4], 6) ^ Rotate(v[4], 11) ^ Rotate(v[4], 25);
-        uint32_t choose = (v[4] & v[5]) ^ (~v[4] & v[6]);
-        uint32_t first = v[7] + s1 + choose + kRounds[i] + words[i];
-        uint32_t s0 = Rotate(v[0], 2) ^ Rotate(v[0], 13) ^ Rotate(v[0], 22);
-        uint32_t majority = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
-        memmove(v + 1, v, 7 * sizeof(uint32_t));
-        v[4] += first;
-        v[0] = first + s0 + majority;
-    }
-    for (int i = 0; i < 8; ++i)
-    {
-        state[i] += v[i];
+        uint32_t words[64];
+        for (int i = 0; i < 16; ++i)
+        {
+            words[i] = (uint32_t)data[i * 4] << 24 | (uint32_t)data[i * 4 + 1] << 16 |
+                       (uint32_t)data[i * 4 + 2] << 8 | (uint32_t)data[i * 4 + 3];
+        }
+        for (int i = 16; i < 64; ++i)
+        {
+            uint32_t s0 =
+                Rotate(words[i - 15], 7) ^ Rotate(words[i - 15], 18) ^ (words[i - 15] >> 3);
+            uint32_t s1 =
+                Rotate(words[i - 2], 17) ^ Rotate(words[i - 2], 19) ^ (words[i - 2] >> 10);
+            words[i] = words[i - 16] + s0 + words[i - 7] + s1;
+        }
+        uint32_t a = state[0];
+        uint32_t b = state[1];
+        uint32_t c = state[2];
+        uint32_t d = state[3];
+        uint32_t e = state[4];
+        uint32_t f = state[5];
+        uint32_t g = state[6];
+        uint32_t h = state[7];
+        for (int i = 0; i < 64; i += 8)
+        {
+            Round(a, b, c, &d, e, f, g, &h, kRounds[i] + words[i]);
+            Round(h, a, b, &c, d, e, f, &g, kRounds[i + 1] + words[i + 1]);
+            Round(g, h, a, &b, c, d, e, &f, kRounds[i + 2] + words[i + 2]);
+            Round(f, g, h, &a, b, c, d, &e, kRounds[i + 3] + words[i + 3]);
+            Round(e, f, g, &h, a, b, c, &d, kRounds[i + 4] + words[i + 4]);
+            Round(d, e, f, &g, h, a, b, &c, kRounds[i + 5] + words[i + 5]);
+            Round(c, d, e, &f, g, h, a, &b, kRounds[i + 6] + words[i + 6]);
+            Round(b, c, d, &e, f, g, h, &a, kRounds[i + 7] + words[i + 7]);
+        }
+        const uint32_t mixed[8] = {a, b, c, d, e, f, g, h};
+        for (int i = 0; i < 8; ++i)
+        {
+            state[i] += mixed[i];
+        }
     }
 }
 
-void mrhiSha256(const void* bytes, size_t length, uint8_t digestOut[32])
+#if defined(__x86_64__)
+
+bool mrhiSha256HasInstructions(void)
+{
+    unsigned a = 0;
+    unsigned b = 0;
+    unsigned c = 0;
+    unsigned d = 0;
+    if (__get_cpuid(1, &a, &b, &c, &d) == 0 || (c & bit_SSSE3) == 0 || (c & bit_SSE4_1) == 0)
+    {
+        return false;
+    }
+    return __get_cpuid_count(7, 0, &a, &b, &c, &d) != 0 && (b & bit_SHA) != 0;
+}
+
+// The same with the processor's SHA instructions, which hold the state as
+// two halves, a b e f and c d g h, and make two rounds each.
+__attribute__((target("sha,ssse3,sse4.1"))) static void Hardware(uint32_t state[8],
+                                                                 const uint8_t* data, size_t blocks)
+{
+    const __m128i order = _mm_set_epi64x(0x0c0d0e0f08090a0b, 0x0405060700010203);
+    __m128i low = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i*)state), 0xb1);
+    __m128i high = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i*)(state + 4)), 0x1b);
+    __m128i abef = _mm_alignr_epi8(low, high, 8);
+    __m128i cdgh = _mm_blend_epi16(high, low, 0xf0);
+    for (; blocks > 0; --blocks, data += 64)
+    {
+        const __m128i abefBefore = abef;
+        const __m128i cdghBefore = cdgh;
+        __m128i words[4];
+        for (int i = 0; i < 16; ++i)
+        {
+            __m128i* now = &words[i % 4];
+            if (i < 4)
+            {
+                *now = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(data + (size_t)i * 16)),
+                                        order);
+            }
+            else
+            {
+                const __m128i last = words[(i + 3) % 4];
+                const __m128i seventh = _mm_alignr_epi8(last, words[(i + 2) % 4], 4);
+                *now = _mm_sha256msg2_epu32(
+                    _mm_add_epi32(_mm_sha256msg1_epu32(*now, words[(i + 1) % 4]), seventh), last);
+            }
+            const __m128i mixed =
+                _mm_add_epi32(*now, _mm_loadu_si128((const __m128i*)&kRounds[(size_t)i * 4]));
+            cdgh = _mm_sha256rnds2_epu32(cdgh, abef, mixed);
+            abef = _mm_sha256rnds2_epu32(abef, cdgh, _mm_shuffle_epi32(mixed, 0x0e));
+        }
+        abef = _mm_add_epi32(abef, abefBefore);
+        cdgh = _mm_add_epi32(cdgh, cdghBefore);
+    }
+    low = _mm_shuffle_epi32(abef, 0x1b);
+    high = _mm_shuffle_epi32(cdgh, 0xb1);
+    _mm_storeu_si128((__m128i*)state, _mm_blend_epi16(low, high, 0xf0));
+    _mm_storeu_si128((__m128i*)(state + 4), _mm_alignr_epi8(high, low, 8));
+}
+
+#elif defined(__ARM_FEATURE_SHA2)
+
+bool mrhiSha256HasInstructions(void)
+{
+    return true;
+}
+
+// The same with the processor's SHA instructions, which make four rounds
+// each.
+static void Hardware(uint32_t state[8], const uint8_t* data, size_t blocks)
+{
+    uint32x4_t abcd = vld1q_u32(state);
+    uint32x4_t efgh = vld1q_u32(state + 4);
+    for (; blocks > 0; --blocks, data += 64)
+    {
+        const uint32x4_t abcdBefore = abcd;
+        const uint32x4_t efghBefore = efgh;
+        uint32x4_t words[4];
+        for (int i = 0; i < 16; ++i)
+        {
+            uint32x4_t* now = &words[i % 4];
+            *now = i < 4 ? vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(data + (size_t)i * 16)))
+                         : vsha256su1q_u32(vsha256su0q_u32(*now, words[(i + 1) % 4]),
+                                           words[(i + 2) % 4], words[(i + 3) % 4]);
+            const uint32x4_t mixed = vaddq_u32(*now, vld1q_u32(&kRounds[(size_t)i * 4]));
+            const uint32x4_t abcdNow = abcd;
+            abcd = vsha256hq_u32(abcd, efgh, mixed);
+            efgh = vsha256h2q_u32(efgh, abcdNow, mixed);
+        }
+        abcd = vaddq_u32(abcd, abcdBefore);
+        efgh = vaddq_u32(efgh, efghBefore);
+    }
+    vst1q_u32(state, abcd);
+    vst1q_u32(state + 4, efgh);
+}
+
+#else
+
+bool mrhiSha256HasInstructions(void)
+{
+    return false;
+}
+
+static void Hardware(uint32_t state[8], const uint8_t* data, size_t blocks)
+{
+    Portable(state, data, blocks);
+}
+
+#endif
+
+typedef void (*Blocks)(uint32_t state[8], const uint8_t* data, size_t blocks);
+
+static void Digest(Blocks mix, const void* bytes, size_t length, uint8_t digestOut[32])
 {
     uint32_t state[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
                          0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
     const uint8_t* data = bytes;
     size_t whole = length / 64;
-    for (size_t i = 0; i < whole; ++i)
-    {
-        Block(state, data + i * 64);
-    }
+    mix(state, data, whole);
     uint8_t tail[128] = {0};
     size_t rest = length - whole * 64;
     if (rest > 0)
@@ -84,11 +226,7 @@ void mrhiSha256(const void* bytes, size_t length, uint8_t digestOut[32])
     {
         tail[tailLength - 1 - i] = (uint8_t)(bits >> (i * 8));
     }
-    Block(state, tail);
-    if (tailLength == 128)
-    {
-        Block(state, tail + 64);
-    }
+    mix(state, tail, tailLength / 64);
     for (int i = 0; i < 8; ++i)
     {
         digestOut[i * 4] = (uint8_t)(state[i] >> 24);
@@ -96,4 +234,14 @@ void mrhiSha256(const void* bytes, size_t length, uint8_t digestOut[32])
         digestOut[i * 4 + 2] = (uint8_t)(state[i] >> 8);
         digestOut[i * 4 + 3] = (uint8_t)state[i];
     }
+}
+
+void mrhiSha256(const void* bytes, size_t length, uint8_t digestOut[32])
+{
+    Digest(mrhiSha256HasInstructions() ? Hardware : Portable, bytes, length, digestOut);
+}
+
+void mrhiSha256Portable(const void* bytes, size_t length, uint8_t digestOut[32])
+{
+    Digest(Portable, bytes, length, digestOut);
 }
