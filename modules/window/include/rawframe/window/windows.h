@@ -268,10 +268,11 @@ public:
     /// them. Unsupported for a gamepad without motors, Stale for one gone.
     [[nodiscard]] result::Status rumble(GamepadId gamepad, float low, float high, std::uint32_t milliseconds);
 
-    /// Every stick and trigger of a mapped gamepad that is not at rest, as the
-    /// record that would tell it: one that is held still tells nothing, so this
-    /// is how it is known after what was held was let go of.
-    [[nodiscard]] std::vector<Event> heldAxes() const;
+    /// Every stick and trigger of each mapped gamepad as it stands now, as the
+    /// record that would tell it: one that does not move tells nothing, so this
+    /// is how it is known after what was held was let go of, or records were
+    /// not acted on.
+    [[nodiscard]] std::vector<Event> gamepadAxes() const;
 
     /// Takes the next record in the order the platform gave them, across
     /// windows; nothing once the frame's records are drained. A frame drains

@@ -553,32 +553,33 @@ result::Result<HandleBundle> Windows::handles(WindowId window) const {
     return bundle;
 }
 
-std::vector<Event> Windows::heldAxes() const {
-    std::vector<Event> held;
+std::vector<Event> Windows::gamepadAxes() const {
+    std::vector<Event> axes;
     std::size_t count = 0;
     if (mwinContext_GetGamepads(platform_->context, nullptr, 0, &count) != mwin_success) {
-        return held;
+        return axes;
     }
     std::vector<mwinGamepadId> gamepads(count);
     if (mwinContext_GetGamepads(platform_->context, gamepads.data(), gamepads.size(), &count) != mwin_success) {
-        return held;
+        return axes;
     }
     gamepads.resize(std::min(count, gamepads.size()));
     for (const mwinGamepadId kGamepad : gamepads) {
+        // A raw one's state is nought and no place's: not told.
+        mwinGamepadInfo info{};
         mwinGamepadState state{};
-        if (mwinGamepad_GetState(platform_->context, kGamepad, &state) != mwin_success) {
+        if (mwinGamepad_GetInfo(platform_->context, kGamepad, &info) != mwin_success || !info.mapped ||
+            mwinGamepad_GetState(platform_->context, kGamepad, &state) != mwin_success) {
             continue;
         }
         for (std::size_t axis = 0; axis < std::size(state.axes); ++axis) {
-            if (state.axes[axis] != 0) {
-                Event event{.kind = EventKind::GamepadAxisMoved};
-                event.gamepad = fromMaul(kGamepad);
-                event.gamepadInput = {.control = static_cast<std::uint8_t>(axis), .value = state.axes[axis]};
-                held.push_back(std::move(event));
-            }
+            Event event{.kind = EventKind::GamepadAxisMoved};
+            event.gamepad = fromMaul(kGamepad);
+            event.gamepadInput = {.control = static_cast<std::uint8_t>(axis), .value = state.axes[axis]};
+            axes.push_back(std::move(event));
         }
     }
-    return held;
+    return axes;
 }
 
 result::Status Windows::rumble(GamepadId gamepad, float low, float high, std::uint32_t milliseconds) {

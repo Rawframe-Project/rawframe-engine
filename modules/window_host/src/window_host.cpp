@@ -672,8 +672,8 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
         // The platform tells a stick or a trigger only as it changes.
         if (axesUntold_ && !covering_.covers()) {
             axesUntold_ = false;
-            std::vector<window::Event> held = windows.heldAxes();
-            injected_.insert(injected_.begin(), std::move_iterator{held.begin()}, std::move_iterator{held.end()});
+            std::vector<window::Event> axes = windows.gamepadAxes();
+            injected_.insert(injected_.begin(), std::move_iterator{axes.begin()}, std::move_iterator{axes.end()});
         }
         std::optional<window::Event> event;
         if (!injected_.empty()) {

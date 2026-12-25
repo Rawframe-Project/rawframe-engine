@@ -299,13 +299,13 @@ const std::array<composition::RegistrarEntry, 1> kShowing = {composition::Regist
 std::vector<std::array<float, 2>> pressedAt;
 /// How often the game below ran.
 int iterationsRun = 0;
-/// What its player's stick and trigger read then.
-std::array<float, 3> held{};
+/// What its player's stick and triggers read then.
+std::array<float, 4> held{};
 
-/// A stick and a trigger, as they are.
+/// A stick and the triggers, as they are.
 input::ActionSet stickAndTrigger() {
     input::ActionSet set;
-    for (const std::string_view kName : {"stick_left", "trigger_right"}) {
+    for (const std::string_view kName : {"stick_left", "trigger_right", "trigger_left"}) {
         input::Binding binding;
         binding.controls[0] = *input::controlNamed(input::DeviceClass::Gamepad, kName);
         binding.device = input::DeviceClass::Gamepad;
@@ -315,7 +315,7 @@ input::ActionSet stickAndTrigger() {
                                .type = kName == "stick_left" ? input::ValueType::Axis2D : input::ValueType::Axis1D,
                                .bindings = {binding}});
     }
-    set.contexts.push_back({.id = 1, .name = "playing", .actions = {0, 1}});
+    set.contexts.push_back({.id = 1, .name = "playing", .actions = {0, 1, 2}});
     return set;
 }
 
@@ -342,7 +342,10 @@ public:
         feed_->deliver(*mapper_, input::PlayerSlot{0});
         mapper_->update();
         const input::ActionState& kStick = mapper_->current(input::PlayerSlot{0}, 0);
-        held = {kStick.x, kStick.y, mapper_->current(input::PlayerSlot{0}, 1).x};
+        held = {kStick.x,
+                kStick.y,
+                mapper_->current(input::PlayerSlot{0}, 1).x,
+                mapper_->current(input::PlayerSlot{0}, 2).x};
         if (const auto kAt = pointing_->pointer(); kAt.has_value() && pressedAt.empty()) {
             pressedAt.push_back(*kAt);
         }
@@ -403,6 +406,9 @@ struct Covered final : window::Program {
     }
 
     result::Status start(window::Windows& windows) override {
+        // Held since before the game was covered, and let go of meanwhile.
+        pad = window::testing::addGamepad(windows).value_or(window::GamepadId{});
+        push(windows, window::GamepadAxis::TriggerLeft, 1);
         return host.start(windows);
     }
     window::FrameOutcome frame(window::Windows& windows) override {
@@ -411,7 +417,6 @@ struct Covered final : window::Program {
         event.pointer = {.position = {.x = 10, .y = 10}, .buttons = 1, .button = window::MouseButton::Left};
         if (frames == 3) {
             event.kind = window::EventKind::ButtonDown;
-            pad = window::testing::addGamepad(windows).value_or(window::GamepadId{});
             inject();
         } else if (frames == 4) {
             event.kind = window::EventKind::CursorMoved;
@@ -419,6 +424,7 @@ struct Covered final : window::Program {
             push(windows, window::GamepadAxis::StickLeftX, 0.5F);
             push(windows, window::GamepadAxis::StickLeftX, 0.75F);
             push(windows, window::GamepadAxis::TriggerRight, 1);
+            push(windows, window::GamepadAxis::TriggerLeft, 0);
         } else if (iterationsRun >= 9 && !std::exchange(pressedAgain, true)) {
             event.kind = window::EventKind::ButtonDown;
             event.pointer.position = {.x = 60, .y = 70};
@@ -634,7 +640,8 @@ RAWFRAME_TEST(a_press_while_the_game_is_covered_reaches_nobody) {
     RAWFRAME_EXPECT((covered.injected == std::vector<bool>{false, true}));
     RAWFRAME_EXPECT((pressedAt == std::vector<std::array<float, 2>>{{30, 40}, {80, 90}, {60, 70}}));
     RAWFRAME_EXPECT(covered.lettingGo == kLettingGo.size());
-    RAWFRAME_EXPECT(std::abs(held[0] - 0.75F) < 0.001F && std::abs(held[1] + 0.25F) < 0.001F && held[2] == 1);
+    RAWFRAME_EXPECT(std::abs(held[0] - 0.75F) < 0.001F && std::abs(held[1] + 0.25F) < 0.001F && held[2] == 1 &&
+                    held[3] == 0);
 }
 
 RAWFRAME_TEST(a_press_outlives_the_pointer_leaving_a_previews_window_but_not_its_focus) {
