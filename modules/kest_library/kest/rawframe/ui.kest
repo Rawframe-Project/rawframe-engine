@@ -377,13 +377,13 @@ fn safeArea() -> SafeArea {
     return UI.safeArea()
 }
 
-// Where a point of the player's view, as `view.worldToPoint` gives it, lies
-// for an `absolute` node that is in no other and names no covered edge: write
-// it into the node's offsets, and the node's top left is there. A name over a
-// head goes this way. The view's points are logical pixels; a node's are the
-// UI's own, which are larger or smaller where the `ui` line says `designed`,
-// and begin inside what the platform covers. Two points apart by a length give
-// that length. In a simulation and in the sample function, the point as it is.
+// Where a point of the player's view lies for an `absolute` node that is in
+// no other and names no covered edge: write it into the node's offsets, and
+// the node's top left is there. The view's points are logical pixels; a node's
+// are the UI's own, which are larger or smaller where the `ui` line says
+// `designed`, and begin inside what the platform covers. Two points apart by a
+// length give that length. In a simulation and in the sample function, the
+// point as it is.
 fn fromView(x: f32, y: f32) -> Spot {
     return UI.fromView(x, y)
 }
