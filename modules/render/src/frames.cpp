@@ -280,7 +280,7 @@ public:
         while (kSteps && framer_ != nullptr) {
             const auto kRoom = framer_->done();
             if (!kRoom.has_value() || *kRoom) {
-                restJudged_ = frame.iteration;
+                restJudged_ = kFrame.iteration;
                 rest_ = Rest::None;
                 break;
             }
@@ -759,7 +759,7 @@ private:
         if (restJudged_ == frame.iteration) {
             return rest_;
         }
-        restJudged_ = frame.iteration;
+        restJudged_ = kFrame.iteration;
         rest_ = Rest::None;
         // Not sooner than the frame limit allows: frames are due a period
         // apart, and one is made within a quarter period of its time. A
