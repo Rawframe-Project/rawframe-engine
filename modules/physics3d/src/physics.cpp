@@ -263,6 +263,13 @@ struct Physics3D::State {
                                 Mapped& into) {
         std::vector<m3ShapeId> made;
         m3Result outcome = m3_success;
+        // Told apart by what a ray meets, and all as the body slides and
+        // bounces.
+        std::array<m3MeshSurfaceMaterial, M3_MAX_MESH_MATERIALS> alike;
+        alike.fill({.friction = shape.friction,
+                    .restitution = shape.restitution,
+                    .rollingResistance = shape.rollingResistance,
+                    .surfaceVelocity = {}});
         for (const PreparedMesh::Field& kField : prepared.fields) {
             if (outcome != m3_success) {
                 break;
@@ -277,8 +284,14 @@ struct Physics3D::State {
                                                kField.rows,
                                                kField.cell,
                                                &made.emplace_back());
-            if (outcome == m3_success && !kField.cells.empty()) {
-                m3HeightFieldShape_SetMaterials(physics, made.back(), nullptr, 0, kField.cells.data());
+            if (outcome == m3_success && !kField.paint.places.empty()) {
+                // Of one material it has holes to tell alone.
+                const std::size_t kMaterials = kField.paint.materials.size();
+                m3HeightFieldShape_SetMaterials(physics,
+                                                made.back(),
+                                                alike.data(),
+                                                kMaterials > 1 ? static_cast<std::int32_t>(kMaterials) : 0,
+                                                kField.paint.places.data());
             }
         }
         for (const PreparedMesh::Piece& kPiece : prepared.pieces) {
@@ -293,6 +306,13 @@ struct Physics3D::State {
                                         kPiece.indices.data(),
                                         static_cast<std::int32_t>(kPiece.indices.size() / 3),
                                         &made.emplace_back());
+            if (outcome == m3_success && !kPiece.paint.places.empty()) {
+                m3MeshShape_SetMaterials(physics,
+                                         made.back(),
+                                         alike.data(),
+                                         static_cast<std::int32_t>(kPiece.paint.materials.size()),
+                                         kPiece.paint.places.data());
+            }
         }
         for (const PreparedMesh::Post& kPost : prepared.posts) {
             if (outcome != m3_success) {
@@ -784,21 +804,51 @@ struct Physics3D::State {
         stepped = true;
     }
 
+    /// The game's material a mesh body's `shape` is of, at the `place` among
+    /// its materials a cast met; nought for any other body.
+    [[nodiscard]] std::uint64_t
+    materialOf(world::EntityHandle entity, m3ShapeId shape, std::int32_t place) const noexcept {
+        const auto kEntry = mapped.find(entity);
+        if (kEntry == mapped.end() || kEntry->second.made.shape != static_cast<std::uint8_t>(Shape::Mesh)) {
+            return 0;
+        }
+        const auto kMesh = meshes.find(kEntry->second.mesh);
+        // A stand's trunks are of no material, and many.
+        if (kMesh == meshes.end() || !kMesh->second.posts.empty()) {
+            return 0;
+        }
+        const std::vector<m3ShapeId>& kPieces = kEntry->second.pieces;
+        const std::size_t kShape =
+            sameShape(shape, kEntry->second.shape)
+                ? 0
+                : static_cast<std::size_t>(std::ranges::find_if(kPieces,
+                                                                [&shape](m3ShapeId piece) {
+                                                                    return sameShape(shape, piece);
+                                                                }) -
+                                           kPieces.begin()) +
+                      1;
+        const PreparedMesh::Paint* const kPaint = kMesh->second.paintOf(kShape);
+        const auto kPlace = static_cast<std::size_t>(place);
+        return kPaint != nullptr && kPlace < kPaint->materials.size() ? kPaint->materials[kPlace] : 0;
+    }
+
     /// A cast's closest hit as the answer a script reads.
     [[nodiscard]] RayHit3D hitOf(const CastResult& result) const {
         if (!result.hit) {
             return RayHit3D{};
         }
+        const world::EntityHandle kOwner = ownerOf(result.shapeId);
         return RayHit3D{.hit = true,
                         .inside = result.normal.x == 0 && result.normal.y == 0 && result.normal.z == 0,
-                        .entity = ownerOf(result.shapeId),
+                        .entity = kOwner,
                         .x = result.point.x,
                         .y = result.point.y,
                         .z = result.point.z,
                         .normalX = result.normal.x,
                         .normalY = result.normal.y,
                         .normalZ = result.normal.z,
-                        .fraction = result.fraction};
+                        .fraction = result.fraction,
+                        .material = materialOf(kOwner, result.shapeId, result.material)};
     }
 
     /// The query filter that sees the shapes of the class `among`, or all.
@@ -1210,7 +1260,8 @@ RayHit3D Physics3D::castRayAt(double originX,
                            .normalX = static_cast<float>(kNormal.x),
                            .normalY = static_cast<float>(kNormal.y),
                            .normalZ = static_cast<float>(kNormal.z),
-                           .fraction = kHit->fraction};
+                           .fraction = kHit->fraction,
+                           .material = state.materialOf(entity, kHit->shapeId, kHit->material)};
     }
     return closest;
 }

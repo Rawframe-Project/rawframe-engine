@@ -30,6 +30,93 @@ double reachOf(const mesh::Mesh& source) {
     return reach;
 }
 
+/// The material's place in `paint`, given one where it has none; nothing
+/// where that is one more than a shape may have.
+std::optional<std::uint8_t> placeOf(PreparedMesh::Paint& paint, std::uint64_t material) {
+    const auto kFound = std::ranges::find(paint.materials, material);
+    if (kFound == paint.materials.end()) {
+        if (paint.materials.size() == M3_MAX_MESH_MATERIALS) {
+            return std::nullopt;
+        }
+        paint.materials.push_back(material);
+        return static_cast<std::uint8_t>(paint.materials.size() - 1);
+    }
+    return static_cast<std::uint8_t>(kFound - paint.materials.begin());
+}
+
+/// A shape all of one material, without a hole, needs nothing painted.
+void settle(PreparedMesh::Paint& paint, bool holed) {
+    if (!holed && paint.materials.size() < 2) {
+        paint.places = {};
+    }
+}
+
+/// The square of at most `cells` a side whose first cell is at `column` and
+/// `row`, a field of no heights where every cell is a hole; nothing where it
+/// has more materials than a shape may have.
+std::optional<PreparedMesh::Field>
+fieldOf(const terrain::Terrain& terrain, std::uint32_t column, std::uint32_t row, std::uint32_t cells) {
+    const std::uint32_t kColumns = std::min(cells, terrain.columns - 1 - column);
+    const std::uint32_t kRows = std::min(cells, terrain.rows - 1 - row);
+    PreparedMesh::Field field{
+        .heights = {},
+        .paint = {.materials = {}, .places = std::vector<std::uint8_t>(std::size_t{kColumns} * kRows)},
+        .columns = static_cast<std::int32_t>(kColumns + 1),
+        .rows = static_cast<std::int32_t>(kRows + 1),
+        .cell = static_cast<float>(terrain.cell),
+        .at = {static_cast<float>(column * terrain.cell), 0, static_cast<float>(row * terrain.cell)}};
+    std::size_t holes = 0;
+    for (std::uint32_t z = 0; z < kRows; ++z) {
+        for (std::uint32_t x = 0; x < kColumns; ++x) {
+            std::uint8_t& place = field.paint.places[(std::size_t{z} * kColumns) + x];
+            if (terrain::holeAt(terrain, column + x, row + z)) {
+                place = M3_HEIGHTFIELD_HOLE;
+                ++holes;
+                continue;
+            }
+            const auto kPlace =
+                placeOf(field.paint,
+                        terrain.layers.empty()
+                            ? 0
+                            : terrain.layers[terrain::strongestLayer(terrain, column + x, row + z)].material);
+            if (!kPlace.has_value()) {
+                return std::nullopt;
+            }
+            place = *kPlace;
+        }
+    }
+    if (holes == field.paint.places.size()) {
+        return field;
+    }
+    settle(field.paint, holes != 0);
+    field.heights.reserve(std::size_t{kColumns + 1} * (kRows + 1));
+    for (std::uint32_t z = 0; z <= kRows; ++z) {
+        for (std::uint32_t x = 0; x <= kColumns; ++x) {
+            const std::size_t kSample = (std::size_t{row + z} * terrain.columns) + column + x;
+            field.heights.push_back(static_cast<float>(terrain.heights[kSample] / 1000.0));
+        }
+    }
+    return field;
+}
+
+/// The ground as fields of `cells` a side; nothing where one has more
+/// materials than a shape may have.
+std::optional<std::vector<PreparedMesh::Field>> fieldsOf(const terrain::Terrain& terrain, std::uint32_t cells) {
+    std::vector<PreparedMesh::Field> fields;
+    for (std::uint32_t row = 0; row + 1 < terrain.rows; row += cells) {
+        for (std::uint32_t column = 0; column + 1 < terrain.columns; column += cells) {
+            std::optional<PreparedMesh::Field> field = fieldOf(terrain, column, row, cells);
+            if (!field.has_value()) {
+                return std::nullopt;
+            }
+            if (!field->heights.empty()) {
+                fields.push_back(*std::move(field));
+            }
+        }
+    }
+    return fields;
+}
+
 } // namespace
 
 PreparedMesh prepare(const mesh::Mesh& source) {
@@ -39,6 +126,7 @@ PreparedMesh prepare(const mesh::Mesh& source) {
     PreparedMesh::Piece piece;
     const auto kClose = [&] {
         if (!piece.indices.empty()) {
+            settle(piece.paint, false);
             out.pieces.push_back(std::move(piece));
         }
         piece = {};
@@ -47,6 +135,11 @@ PreparedMesh prepare(const mesh::Mesh& source) {
         }
         used.clear();
     };
+    // Each triangle is of the part it lies in, as it is drawn.
+    std::vector<std::uint64_t> materials(source.indices.size() / 3, 0);
+    for (const mesh::Part& kPart : source.parts) {
+        std::fill_n(materials.begin() + (kPart.firstIndex / 3), kPart.indexCount / 3, kPart.material);
+    }
     for (std::size_t first = 0; first < source.indices.size(); first += 3) {
         const std::array<std::uint32_t, 3> kCorners = {
             source.indices[first], source.indices[first + 1], source.indices[first + 2]};
@@ -64,6 +157,12 @@ PreparedMesh prepare(const mesh::Mesh& source) {
         if (piece.vertices.size() + 3 > kPieceMost || piece.indices.size() / 3 == kPieceMost) {
             kClose();
         }
+        std::optional<std::uint8_t> place = placeOf(piece.paint, materials[first / 3]);
+        if (!place.has_value()) {
+            kClose();
+            place = placeOf(piece.paint, materials[first / 3]);
+        }
+        piece.paint.places.push_back(*place);
         for (const std::uint32_t kGlobal : kCorners) {
             if (local[kGlobal] < 0) {
                 local[kGlobal] = static_cast<std::int32_t>(piece.vertices.size());
@@ -81,47 +180,23 @@ PreparedMesh prepare(const mesh::Mesh& source) {
 
 PreparedMesh prepare(const terrain::Ground& source) {
     const terrain::Terrain& kTerrain = source.terrain;
+    // Even, so a field's cells split where the ground's do; one of four cells
+    // has no more than four materials.
+    std::uint32_t cells = kFieldCells;
+    std::optional<std::vector<PreparedMesh::Field>> fields = fieldsOf(kTerrain, cells);
+    while (!fields.has_value()) {
+        cells = cells / 4 * 2;
+        fields = fieldsOf(kTerrain, cells);
+    }
     PreparedMesh out;
-    const auto kPoint = [&kTerrain](std::uint32_t column, std::uint32_t row) {
-        return mesh::Vector3{
-            static_cast<float>(column * kTerrain.cell),
-            static_cast<float>(kTerrain.heights[(std::size_t{row} * kTerrain.columns) + column] / 1000.0),
-            static_cast<float>(row * kTerrain.cell)};
-    };
-    for (std::uint32_t row = 0; row + 1 < kTerrain.rows; row += kFieldCells) {
-        for (std::uint32_t column = 0; column + 1 < kTerrain.columns; column += kFieldCells) {
-            const std::uint32_t kColumns = std::min(kFieldCells, kTerrain.columns - 1 - column);
-            const std::uint32_t kRows = std::min(kFieldCells, kTerrain.rows - 1 - row);
-            PreparedMesh::Field field{.heights = {},
-                                      .cells = std::vector<std::uint8_t>(std::size_t{kColumns} * kRows, 0),
-                                      .columns = static_cast<std::int32_t>(kColumns + 1),
-                                      .rows = static_cast<std::int32_t>(kRows + 1),
-                                      .cell = static_cast<float>(kTerrain.cell),
-                                      .at = {kPoint(column, row)[0], 0, kPoint(column, row)[2]}};
-            field.heights.reserve(std::size_t{kColumns + 1} * (kRows + 1));
-            for (std::uint32_t z = 0; z <= kRows; ++z) {
-                for (std::uint32_t x = 0; x <= kColumns; ++x) {
-                    const mesh::Vector3 kSample = kPoint(column + x, row + z);
-                    field.heights.push_back(kSample[1]);
-                    out.reach = std::max(out.reach, lengthOf(kSample));
-                }
-            }
-            std::size_t holes = 0;
-            for (std::uint32_t z = 0; z < kRows; ++z) {
-                for (std::uint32_t x = 0; x < kColumns; ++x) {
-                    if (terrain::holeAt(kTerrain, column + x, row + z)) {
-                        field.cells[(std::size_t{z} * kColumns) + x] = M3_HEIGHTFIELD_HOLE;
-                        ++holes;
-                    }
-                }
-            }
-            if (holes == field.cells.size()) {
-                continue;
-            }
-            if (holes == 0) {
-                field.cells.clear();
-            }
-            out.fields.push_back(std::move(field));
+    out.fields = *std::move(fields);
+    for (std::uint32_t row = 0; row < kTerrain.rows; ++row) {
+        for (std::uint32_t column = 0; column < kTerrain.columns; ++column) {
+            const std::int32_t kHeight = kTerrain.heights[(std::size_t{row} * kTerrain.columns) + column];
+            out.reach = std::max(out.reach,
+                                 lengthOf({static_cast<float>(column * kTerrain.cell),
+                                           static_cast<float>(kHeight / 1000.0),
+                                           static_cast<float>(row * kTerrain.cell)}));
         }
     }
     return out;

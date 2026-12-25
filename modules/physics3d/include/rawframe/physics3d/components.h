@@ -174,8 +174,10 @@ struct Contact3D {
 /// starts inside a body passes out of it unaware. A sweep that starts inside
 /// a body meets it `inside`, at its start, with no normal. A ray cast back in
 /// time hits a body `discontinuous` when the body has no unbroken trail back
-/// to then, and so was tried where it is now. Not a component: a value a
-/// query answers.
+/// to then, and so was tried where it is now. `material` is what a body of
+/// shape Mesh is of there, by the identity its mesh's part or its terrain's
+/// strongest layer names; nought where they name none, and for any other
+/// shape. Not a component: a value a query answers.
 struct RayHit3D {
     bool hit = false;
     bool inside = false;
@@ -188,6 +190,7 @@ struct RayHit3D {
     float normalY = 0;
     float normalZ = 0;
     float fraction = 0;
+    std::uint64_t material = 0;
 };
 
 /// The character controller in three dimensions, as physics2d's

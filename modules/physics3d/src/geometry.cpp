@@ -74,8 +74,8 @@ void addField(StaticGeometry& into, const m3Transform& frame, const PreparedMesh
     }
     for (std::uint32_t row = 0; row + 1 < kRows; ++row) {
         for (std::uint32_t column = 0; column + 1 < kColumns; ++column) {
-            if (!field.cells.empty() &&
-                field.cells[(std::size_t{row} * (kColumns - 1)) + column] == M3_HEIGHTFIELD_HOLE) {
+            if (!field.paint.places.empty() &&
+                field.paint.places[(std::size_t{row} * (kColumns - 1)) + column] == M3_HEIGHTFIELD_HOLE) {
                 continue;
             }
             for (const std::uint32_t kCorner : terrain::cellCorners(column, row, kColumns)) {

@@ -76,7 +76,7 @@ constexpr std::array<ComponentField, 14> kContactFields = {{
     {"visitor.generation", offsetof(Contact3D, visitor) + offsetof(world::EntityHandle, generation), FieldType::U32},
 }};
 
-constexpr std::array<ComponentField, 12> kRayHitFields = {{
+constexpr std::array<ComponentField, 13> kRayHitFields = {{
     {"hit", offsetof(RayHit3D, hit), FieldType::Bool},
     {"inside", offsetof(RayHit3D, inside), FieldType::Bool},
     {"discontinuous", offsetof(RayHit3D, discontinuous), FieldType::Bool},
@@ -89,6 +89,7 @@ constexpr std::array<ComponentField, 12> kRayHitFields = {{
     {"normalY", offsetof(RayHit3D, normalY), FieldType::F32},
     {"normalZ", offsetof(RayHit3D, normalZ), FieldType::F32},
     {"fraction", offsetof(RayHit3D, fraction), FieldType::F32},
+    {"material", offsetof(RayHit3D, material), FieldType::U64},
 }};
 
 constexpr std::array<ComponentField, 3> kOverlapFields = {{

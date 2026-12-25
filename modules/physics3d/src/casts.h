@@ -12,6 +12,8 @@ struct CastResult {
     m3Pos3 point{};
     m3Vec3 normal{};
     float fraction = 0;
+    /// The place among its shape's materials of the triangle or cell met.
+    std::int32_t material = 0;
     bool hit = false;
 };
 
@@ -20,6 +22,7 @@ struct CastResult {
                             .point = at.point,
                             .normal = at.normal,
                             .fraction = at.fraction,
+                            .material = at.material,
                             .hit = true}
                : CastResult{};
 }

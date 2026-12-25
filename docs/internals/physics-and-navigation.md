@@ -40,7 +40,7 @@ A character controller moves a body along the velocity a game wants, slides alon
 
 ## Queries
 
-Rays, sweeps and overlaps are doors of `rawframe.physics2d` and `rawframe.physics3d`, read against the last step. A lag-compensated query (`castRayAt`) casts back to the moment a player saw, against the poses the physics world kept for that many ticks, rewinding only what that player's connection had been sent. The bytes a World may keep of past poses are bounded.
+Rays, sweeps and overlaps are doors of `rawframe.physics2d` and `rawframe.physics3d`, read against the last step. A lag-compensated query (`castRayAt`) casts back to the moment a player saw, against the poses the physics world kept for that many ticks, rewinding only what that player's connection had been sent. The bytes a World may keep of past poses are bounded. A 3D hit says the game's material of what it met on a mesh (`RayHit3D::material`): its part's, or on a terrain the layer's that covers most of the cell, the one the cell is drawn with. Maul3D tells eight materials apart in a shape. A mesh of more is made of more pieces, and a terrain of smaller fields. They differ in name alone: all of a body slides and bounces as its `Body3D` says.
 
 ## Navigation
 

@@ -440,7 +440,10 @@ fn gear(a: world.Entity, b: world.Entity, axisA: vec3, axisB: vec3, ratio: f32) 
 // A ray meets only surfaces it comes to from outside; a sweep that starts
 // inside a body meets it `inside`, at its start. A ray cast back in time hits
 // a body `discontinuous` when the body has no unbroken trail back to then,
-// and so was tried where it is now.
+// and so was tried where it is now. `material` is what a mesh or a terrain is
+// of there, by the identity its `material` line gives it: a mesh's part's, or
+// the strongest layer's of the ground, so a step on grass can sound of grass.
+// Nought where the mesh names none, and for every other shape: ask the entity.
 struct RayHit3D {
     hit: bool
     inside: bool
@@ -453,6 +456,7 @@ struct RayHit3D {
     normalY: f32
     normalZ: f32
     fraction: f32
+    material: u64
 }
 
 extern fn Physics3D.castRay(originX: f64, originY: f64, originZ: f64, towardX: f32, towardY: f32,
