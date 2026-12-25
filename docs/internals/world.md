@@ -57,7 +57,9 @@ A World holds message queues (`rawframe/world/queues.h`): typed values in the or
 
 ## Checkpoints
 
-A checkpoint is a complete, canonical, integrity-checked artifact of one committed World: a header, the entity directory, component rows by type in row groups, the World's random streams, the mods it ran with, each of its message queues, its lifecycle, a manifest, and a completion footer, with SHA-256 over every chunk and the whole. What it holds is the World's projection: the components that persist and their fields, each written field by field in a declared order, never as memory, so padding and layout never reach an artifact.
+A checkpoint is a complete, canonical, integrity-checked artifact of one committed World: a header, the entity directory, component rows by type in row groups, the World's random streams, the mods it ran with, each of its message queues, its lifecycle, the states kept beside it, a manifest, and a completion footer, with SHA-256 over every chunk and the whole. What it holds is the World's projection: the components that persist and their fields, each written field by field in a declared order, never as memory, so padding and layout never reach an artifact.
+
+Something that steps with the World can have state that no component says, as a physics solver does. It gives the Simulation a `StatePart` (`rawframe/world_snapshot/part.h`), and a checkpoint has that part's bytes in chunks of its own, under the part's identity. They name entities by their places, as rows do. A part's state that does not fit beside the World is left out, and one of another version or setup is left aside when it is read; the log says so (`checkpoint_part_left_out`, `checkpoint_part_left_aside`), and what steps then starts from the components alone. Generation 1 had no states and is read as before.
 
 Restore reads a checkpoint into an empty candidate World built off to the side and publishes it in one exchange between ticks; it cannot fail once published. A checkpoint of another game, schema or profile, one past its limits, or one with a reference to nothing it holds is refused with a typed error, and the running World is untouched.
 

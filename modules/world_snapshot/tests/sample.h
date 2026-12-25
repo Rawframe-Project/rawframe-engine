@@ -8,6 +8,7 @@
 
 #include "rawframe/base/sha256.h"
 #include "rawframe/world_snapshot/checkpoint.h"
+#include "rawframe/world_snapshot/errors.h"
 
 #include <algorithm>
 #include <array>
@@ -172,6 +173,74 @@ struct Sample {
         must(hits.write(world::TickIndex{1233}, kTwo).has_value());
         hits.markRead("test.score");
         must(hits.write(world::TickIndex{1234}, std::span{kTwo}.first(4)).has_value());
+    }
+};
+
+/// A state kept beside the World: which entities it knows, in order, a link
+/// as a component's fields are, and more bytes than one chunk of a small
+/// profile holds. One of another `version` is left aside.
+struct Notes final : StatePart {
+    std::uint32_t version = 1;
+    std::vector<world::EntityHandle> known;
+    Link link;
+    std::vector<std::byte> rest;
+
+    base::Bits128 partIdentity() const noexcept override {
+        return base::parseBits128Hex("0f1e2d3c4b5a69788796a5b4c3d2e1f0").value;
+    }
+    std::string_view partName() const noexcept override {
+        return "test.notes";
+    }
+    static schema::ComponentLayout layout() {
+        using schema::FieldType;
+        static constexpr std::array<schema::ComponentField, 5> kFields = {
+            {{"target.slot", offsetof(Link, target), FieldType::U32},
+             {"target.generation", offsetof(Link, target) + 4, FieldType::U32},
+             {"other.slot", offsetof(Link, other), FieldType::U32},
+             {"other.generation", offsetof(Link, other) + 4, FieldType::U32},
+             {"strength", offsetof(Link, strength), FieldType::U8}}};
+        return {.id = Link::kComponentTypeId, .name = {}, .scriptType = {}, .size = sizeof(Link), .fields = kFields};
+    }
+    result::Status capturePart(const world::World&, PartWriter& into) const override {
+        if (known.empty()) {
+            return {};
+        }
+        into.u32(version);
+        into.u32(static_cast<std::uint32_t>(known.size()));
+        for (const world::EntityHandle kEach : known) {
+            into.entity(kEach);
+        }
+        into.value(layout(), &link);
+        into.u64(rest.size());
+        into.bytes(rest);
+        return {};
+    }
+    result::Result<bool> restorePart(const world::World&, PartReader& from) override {
+        std::uint32_t written = 0;
+        std::uint32_t count = 0;
+        if (!from.u32(written)) {
+            return result::fail(result::ErrorClass::DataLoss, kSnapshotDomain, code(SnapshotError::Malformed), "short");
+        }
+        if (written != version) {
+            return false;
+        }
+        std::uint64_t size = 0;
+        std::span<const std::byte> bytes;
+        std::vector<world::EntityHandle> read;
+        bool whole = from.u32(count) && count != 0;
+        for (std::uint32_t index = 0; whole && index < count; ++index) {
+            whole = from.key(read.emplace_back(), index > 0 ? read[index - 1] : world::EntityHandle{});
+        }
+        Link linked;
+        whole = whole && from.value(layout(), &linked) && from.u64(size) && size == from.remaining() &&
+                from.take(static_cast<std::size_t>(size), bytes);
+        if (!whole) {
+            return result::fail(result::ErrorClass::DataLoss, kSnapshotDomain, code(SnapshotError::Malformed), "wrong");
+        }
+        known = std::move(read);
+        link = linked;
+        rest.assign(bytes.begin(), bytes.end());
+        return true;
     }
 };
 

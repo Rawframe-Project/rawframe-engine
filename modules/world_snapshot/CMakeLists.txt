@@ -2,7 +2,7 @@
 # canonical, integrity-checked artifact and restore one into a candidate
 # World. Bytes in, bytes out; where they are kept is the caller's.
 rawframe_module(NAME world_snapshot
-    SOURCES src/capture.cpp src/codec.cpp src/container.cpp src/projection.cpp src/restore.cpp
+    SOURCES src/capture.cpp src/codec.cpp src/container.cpp src/part.cpp src/projection.cpp src/restore.cpp
     DEPS world schema result base
 )
 

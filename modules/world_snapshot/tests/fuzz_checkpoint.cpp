@@ -16,10 +16,17 @@ namespace {
 
 struct Captured {
     Sample sample;
+    Notes notes;
     std::vector<std::byte> artifact;
 
     Captured() {
-        auto made = world_snapshot::capture(sample.world, projection(), settings());
+        notes.known = {sample.live[0], sample.live[3]};
+        notes.link = {.target = sample.live[1], .other = {}, .strength = 1};
+        notes.rest.assign(40, std::byte{3});
+        world_snapshot::StatePart* const kPart = &notes;
+        auto with = settings();
+        with.parts = std::span{&kPart, 1};
+        auto made = world_snapshot::capture(sample.world, projection(), with);
         must(made.has_value());
         artifact = std::move(*made);
     }
@@ -44,14 +51,19 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     }
     damaged = resealed(std::move(damaged), kArtifact);
     world::World candidate{kCaptured.sample.schema};
-    const auto kRestored = world_snapshot::restore(damaged, projection(), kIdentity, {}, candidate);
-    if (!kRestored.has_value()) {
+    Notes notes;
+    world_snapshot::StatePart* const kPart = &notes;
+    const std::span<world_snapshot::StatePart* const> kParts{&kPart, 1};
+    const auto kRestored = world_snapshot::restore(damaged, projection(), kIdentity, {}, candidate, kParts);
+    // One left aside, or of no part here, is not captured again.
+    if (!kRestored.has_value() || notes.known.empty()) {
         return 0;
     }
     const auto kAgain = world_snapshot::capture(
         candidate,
         projection(),
-        world_snapshot::CaptureSettings{.tick = kRestored->tick, .rate = kRestored->rate, .identity = kIdentity});
+        world_snapshot::CaptureSettings{
+            .tick = kRestored->tick, .rate = kRestored->rate, .identity = kIdentity, .limits = {}, .parts = kParts});
     if (!kAgain.has_value() || *kAgain != damaged) {
         std::abort();
     }

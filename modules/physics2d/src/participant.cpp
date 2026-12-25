@@ -30,6 +30,7 @@ public:
         }
         RAWFRAME_TRY_ASSIGN(physics_, Physics2D::create(*plan_->physics2d()));
         RAWFRAME_TRY(simulation->addSystems(*physics_));
+        RAWFRAME_TRY(simulation->addCheckpointPart(*physics_));
         plan_->attach(physics_.get());
         return {};
     }

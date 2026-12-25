@@ -30,6 +30,8 @@ using diagnostics::EventIdentity;
 constexpr EventIdentity kCaptured{"world_runtime", "checkpoint_captured"};
 constexpr EventIdentity kRestored{"world_runtime", "checkpoint_restored"};
 constexpr EventIdentity kCaptureFailed{"world_runtime", "checkpoint_capture_failed"};
+constexpr EventIdentity kPartLeftOut{"world_runtime", "checkpoint_part_left_out"};
+constexpr EventIdentity kPartLeftAside{"world_runtime", "checkpoint_part_left_aside"};
 
 constexpr std::string_view kNeeds[] = {kSimulation.name};
 constexpr std::string_view kMaybe[] = {kCheckpointPlan.name};
@@ -194,8 +196,10 @@ private:
         RAWFRAME_TRY_ASSIGN(const std::vector<std::byte> kBytes,
                             readArtifact(restorePath_, limits_.maximumArtifactBytes));
         RAWFRAME_TRY_ASSIGN(std::unique_ptr<world::World> candidate, simulation_->candidate());
-        RAWFRAME_TRY_ASSIGN(const world_snapshot::CheckpointFacts kFacts,
-                            world_snapshot::restore(kBytes, *projection_, plan_->identity(), limits_, *candidate));
+        RAWFRAME_TRY_ASSIGN(
+            const world_snapshot::CheckpointFacts kFacts,
+            world_snapshot::restore(
+                kBytes, *projection_, plan_->identity(), limits_, *candidate, simulation_->checkpointParts()));
         const world::TickRate kRate = simulation_->rate();
         // Both reduced: equal rates are equal fractions.
         if (static_cast<std::uint64_t>(kFacts.rate.ticks) * kRate.seconds !=
@@ -203,6 +207,13 @@ private:
             return failed("the checkpoint was taken at another tick rate");
         }
         simulation_->replace(std::move(candidate), kFacts.tick);
+        for (const std::string_view kPart : kFacts.leftAside) {
+            emitter_.log(diagnostics::Severity::Warning,
+                         kPartLeftAside,
+                         "a part's state is of another version or setup and was left aside: it starts from the World's "
+                         "components, so what follows may differ from the World the checkpoint was taken of",
+                         {diagnostics::field("part", kPart)});
+        }
         emitter_.log(diagnostics::Severity::Info,
                      kRestored,
                      "the World was restored from a checkpoint",
@@ -220,13 +231,22 @@ private:
     result::Status capture() {
         const execution::MonotonicInstant kStart = clock_->now();
         const world::TickIndex kTick = simulation_->tick();
-        RAWFRAME_TRY_ASSIGN(world_snapshot::StagedCheckpoint staged,
-                            world_snapshot::stage(*simulation_->world(),
-                                                  *projection_,
-                                                  world_snapshot::CaptureSettings{.tick = kTick,
-                                                                                  .rate = simulation_->rate(),
-                                                                                  .identity = plan_->identity(),
-                                                                                  .limits = limits_}));
+        RAWFRAME_TRY_ASSIGN(
+            world_snapshot::StagedCheckpoint staged,
+            world_snapshot::stage(*simulation_->world(),
+                                  *projection_,
+                                  world_snapshot::CaptureSettings{.tick = kTick,
+                                                                  .rate = simulation_->rate(),
+                                                                  .identity = plan_->identity(),
+                                                                  .limits = limits_,
+                                                                  .parts = simulation_->checkpointParts()}));
+        for (const std::string_view kPart : staged.leftOut()) {
+            emitter_.log(
+                diagnostics::Severity::Warning,
+                kPartLeftOut,
+                "a part's state does not fit in the checkpoint: restored, it starts from the World's components",
+                {diagnostics::field("part", kPart), diagnostics::field("tick", kTick.value)});
+        }
         flight_ = std::make_unique<Flight>();
         flight_->staged = std::move(staged);
         flight_->tick = kTick.value;

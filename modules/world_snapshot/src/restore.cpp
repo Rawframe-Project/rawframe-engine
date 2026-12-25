@@ -232,6 +232,7 @@ result::Result<StagedLifecycle> readLifecycle(std::span<const std::byte> payload
 /// against its digest, with the manifest checked against them all.
 result::Result<std::vector<ChunkHeader>> walkChunks(std::span<const std::byte> artifact,
                                                     const detail::Footer& footer,
+                                                    std::uint16_t generation,
                                                     const SnapshotLimits& limits,
                                                     detail::Manifest& manifest) {
     std::vector<ChunkHeader> chunks;
@@ -253,7 +254,7 @@ result::Result<std::vector<ChunkHeader>> walkChunks(std::span<const std::byte> a
         return detail::malformed("the chunks do not end exactly at the footer, or their count is wrong");
     }
     const ChunkHeader& kLast = chunks.back();
-    // Only component rows have a subject.
+    // Only component rows and states have a subject.
     if (chunks.front().kind != ChunkKind::WorldHeader || chunks.front().recordCount != 1 ||
         chunks.front().subject != detail::Subject{} || kLast.subject != detail::Subject{} ||
         kLast.kind != ChunkKind::Manifest || kLast.offset != footer.manifestOffset ||
@@ -262,12 +263,18 @@ result::Result<std::vector<ChunkHeader>> walkChunks(std::span<const std::byte> a
         return detail::malformed("the first chunk is not the world header or the last is not the manifest");
     }
     // Kinds in file order: header, directory, rows, streams, manifest; rows
-    // of one component together and components in stable order.
+    // of one component together and components in stable order, and states the
+    // same, each chunk of one full but its last.
     for (std::size_t index = 1; index + 1 < chunks.size(); ++index) {
         const ChunkHeader& kChunk = chunks[index];
         const ChunkHeader& kBefore = chunks[index - 1];
-        const bool kSubjectless = kChunk.kind != ChunkKind::ComponentRows;
+        const bool kState = kChunk.kind == ChunkKind::State;
+        const bool kSubjectless = kChunk.kind != ChunkKind::ComponentRows && !kState;
         if (kChunk.kind == ChunkKind::WorldHeader || kChunk.kind == ChunkKind::Manifest || kChunk.kind < kBefore.kind ||
+            (kState && (generation < 2 || kChunk.recordCount != 1 || kChunk.storedSize == 0 ||
+                        (kBefore.kind == ChunkKind::State &&
+                         (kChunk.subject < kBefore.subject ||
+                          (kChunk.subject == kBefore.subject && kBefore.storedSize != limits.maximumChunkBytes))))) ||
             (kSubjectless && kChunk.subject != detail::Subject{}) ||
             (kChunk.kind == ChunkKind::RandomStreams && kBefore.kind == ChunkKind::RandomStreams) ||
             (kChunk.kind == ChunkKind::ModSet && kBefore.kind == ChunkKind::ModSet) ||
@@ -276,7 +283,7 @@ result::Result<std::vector<ChunkHeader>> walkChunks(std::span<const std::byte> a
              (kBefore.kind == ChunkKind::Lifecycle || kChunk.recordCount != 1)) ||
             (kChunk.kind == ChunkKind::ComponentRows && kBefore.kind == ChunkKind::ComponentRows &&
              kChunk.subject < kBefore.subject)) {
-            return detail::malformed("the chunks are not in generation 1's order");
+            return detail::malformed("the chunks are not in their generation's order");
         }
     }
     const std::span<const std::byte> kManifestBytes = artifact.subspan(
@@ -356,7 +363,8 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
                                         const SnapshotProjection& projection,
                                         const CheckpointIdentity& identity,
                                         const SnapshotLimits& limits,
-                                        world::World& candidate) {
+                                        world::World& candidate,
+                                        std::span<StatePart* const> parts) {
     if (artifact.size() > limits.maximumArtifactBytes) {
         return detail::fail(result::ErrorClass::ResourceExhausted,
                             SnapshotError::LimitExceeded,
@@ -368,10 +376,11 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
                             "the projection has a duplicate component or a field outside its component");
     }
     // Preflight: the container, every digest, and what it is of.
-    RAWFRAME_TRY(detail::readPrologue(artifact));
-    RAWFRAME_TRY_ASSIGN(const detail::Footer kFooter, detail::readFooter(artifact));
+    RAWFRAME_TRY_ASSIGN(const std::uint16_t kGeneration, detail::readPrologue(artifact));
+    RAWFRAME_TRY_ASSIGN(const detail::Footer kFooter, detail::readFooter(artifact, kGeneration));
     detail::Manifest manifest;
-    RAWFRAME_TRY_ASSIGN(const std::vector<ChunkHeader> kChunks, walkChunks(artifact, kFooter, limits, manifest));
+    RAWFRAME_TRY_ASSIGN(const std::vector<ChunkHeader> kChunks,
+                        walkChunks(artifact, kFooter, kGeneration, limits, manifest));
     RAWFRAME_TRY_ASSIGN(const detail::WorldHeader kHeader, detail::readWorldHeader(payloadOf(artifact, kChunks[0])));
     const detail::Fingerprints kExpected{.schema = identity.schema,
                                          .package = {},
@@ -435,7 +444,8 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
         // how wide its rows are.
         const ChunkHeader& kBefore = kChunks[index - 1];
         const bool kGrouped = kChunk.kind != ChunkKind::RandomStreams && kChunk.kind != ChunkKind::ModSet &&
-                              kChunk.kind != ChunkKind::Queue && kChunk.kind != ChunkKind::Lifecycle;
+                              kChunk.kind != ChunkKind::Queue && kChunk.kind != ChunkKind::Lifecycle &&
+                              kChunk.kind != ChunkKind::State;
         std::size_t group = limits.rowsPerChunk;
         if (kChunk.kind == ChunkKind::ComponentRows) {
             const auto kComponent = std::find_if(
@@ -529,6 +539,8 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
             queues.push_back(std::move(queue));
             break;
         }
+        case ChunkKind::State:
+            // Read by its part, once the candidate is whole.
         case ChunkKind::ModSet: {
             // Read and compared before anything else.
             std::span<const std::byte> read;
@@ -668,13 +680,40 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
             return detail::malformed("a lifecycle's readers or changes are not consistent");
         }
     }
+    // Each part's state, its chunks put together again.
+    std::vector<std::string_view> leftAside;
+    for (std::size_t index = 1; index + 1 < kChunks.size(); ++index) {
+        const ChunkHeader& kFirst = kChunks[index];
+        if (kFirst.kind != ChunkKind::State || kFirst.subject == kChunks[index - 1].subject) {
+            continue;
+        }
+        const auto kPart = std::ranges::find_if(parts, [&kFirst](const StatePart* part) {
+            return detail::subjectOf(part->partIdentity()) == kFirst.subject;
+        });
+        if (kPart == parts.end()) {
+            continue;
+        }
+        std::vector<std::byte> bytes;
+        for (std::size_t each = index;
+             kChunks[each].kind == ChunkKind::State && kChunks[each].subject == kFirst.subject;
+             ++each) {
+            const std::span<const std::byte> kPayload = payloadOf(artifact, kChunks[each]);
+            bytes.insert(bytes.end(), kPayload.begin(), kPayload.end());
+        }
+        PartReader reader{bytes, handles};
+        RAWFRAME_TRY_ASSIGN(const bool kTaken, (*kPart)->restorePart(candidate, reader));
+        if (!kTaken) {
+            leftAside.push_back((*kPart)->partName());
+        }
+    }
     return CheckpointFacts{.tick = world::TickIndex{kHeader.tick},
                            .rate = world::TickRate{.ticks = static_cast<std::uint32_t>(kHeader.rateNumerator),
                                                    .seconds = static_cast<std::uint32_t>(kHeader.rateDenominator)},
                            .entities = static_cast<std::size_t>(kTotals.entities),
                            .rows = static_cast<std::size_t>(kTotals.rows),
                            .references = static_cast<std::size_t>(kTotals.references),
-                           .digest = kFooter.digest};
+                           .digest = kFooter.digest,
+                           .leftAside = std::move(leftAside)};
 }
 
 } // namespace rawframe::world_snapshot

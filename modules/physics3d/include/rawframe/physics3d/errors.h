@@ -19,6 +19,8 @@ enum class Physics3DError : std::uint32_t {
     InvalidSettings = 2,
     /// No more physics worlds in this process, or a full world.
     Capacity = 3,
+    /// A checkpoint's physics state that is not one this physics wrote.
+    BadState = 4,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(Physics3DError error) noexcept {

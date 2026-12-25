@@ -21,6 +21,21 @@
 
 namespace rawframe::physics3d {
 
+/// One entity's drive: the joint pulling its body toward a kinematic
+/// anchor that sits at the target, or nothing while refused.
+struct Aligned {
+    m3BodyId anchor{};
+    m3JointId joint{};
+    m3BodyId body{};
+    Align3D made;
+    bool refused = false;
+};
+
+/// Whether two drives pull alike, wherever they aim, and whether they aim
+/// alike.
+[[nodiscard]] bool sameSpring(const Align3D& left, const Align3D& right) noexcept;
+[[nodiscard]] bool sameAim(const Align3D& left, const Align3D& right) noexcept;
+
 class Drives {
 public:
     [[nodiscard]] static result::Result<Drives> resolve(const schema::SchemaRegistry& registry);
@@ -39,17 +54,15 @@ public:
                float seconds,
                Physics3DStatistics& statistics);
 
-private:
-    /// One entity's drive: the joint pulling its body toward a kinematic
-    /// anchor that sits at the target, or nothing while refused.
-    struct Aligned {
-        m3BodyId anchor{};
-        m3JointId joint{};
-        m3BodyId body{};
-        Align3D made;
-        bool refused = false;
-    };
+    /// The align drives made so far, by their entities.
+    [[nodiscard]] const std::map<world::EntityHandle, Aligned>& aligned() const noexcept {
+        return aligned_;
+    }
+    void restore(std::map<world::EntityHandle, Aligned>&& aligned) noexcept {
+        aligned_ = std::move(aligned);
+    }
 
+private:
     void push(world::World& world,
               m3World* physics,
               const std::map<world::EntityHandle, Mapped>& mapped,

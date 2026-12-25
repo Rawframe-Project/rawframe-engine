@@ -3,7 +3,8 @@
 // same bytes again; canonical NaNs; row
 // groups; refusal of every damaged, foreign, or oversized artifact; and
 // hostile artifacts with matching digests restored only as they capture;
-// and a capture staged at the safe point and sealed after the World ran on.
+// and a capture staged at the safe point and sealed after the World ran on;
+// a state kept beside the World; and both generations read.
 
 #include "rawframe/test/mutations.h"
 #include "rawframe/test/test.h"
@@ -133,6 +134,76 @@ RAWFRAME_TEST(ACheckpointRestoresEveryValueReferenceAndStream) {
     // function of the state, not of how the World came to hold it.
     const auto kAgain = world_snapshot::capture(candidate, projection(), settings());
     RAWFRAME_EXPECT(kAgain.has_value() && *kAgain == *kArtifact);
+}
+
+RAWFRAME_TEST(AStateIsKeptBesideTheWorld) {
+    Sample sample;
+    Notes notes;
+    // The second is destroyed since it was noted, and keeps its turn.
+    notes.known = {sample.live[0], sample.live[2], sample.live[4]};
+    notes.link = {.target = sample.live[5], .other = sample.live[2], .strength = 7};
+    notes.rest.assign(5000, std::byte{0x5A});
+    RAWFRAME_EXPECT(sample.world.destroy(sample.live[2]).has_value());
+    const world_snapshot::SnapshotLimits kSmall{.maximumChunkBytes = 2048};
+    world_snapshot::StatePart* const kPart = &notes;
+    auto with = settings(kSmall);
+    with.parts = std::span{&kPart, 1};
+    const auto kArtifact = world_snapshot::capture(sample.world, projection(), with);
+    RAWFRAME_EXPECT(kArtifact.has_value());
+    if (!kArtifact.has_value()) {
+        return;
+    }
+    world::World candidate{sample.schema};
+    Notes again;
+    world_snapshot::StatePart* const kAgain = &again;
+    const auto kFacts =
+        world_snapshot::restore(*kArtifact, projection(), kIdentity, kSmall, candidate, std::span{&kAgain, 1});
+    RAWFRAME_EXPECT(kFacts.has_value() && kFacts->leftAside.empty() && again.rest == notes.rest);
+    RAWFRAME_EXPECT(again.known.size() == 3 && candidate.alive(again.known[0]) && !again.known[1].isNull() &&
+                    !candidate.alive(again.known[1]) && candidate.alive(again.known[2]) &&
+                    again.known[0] < again.known[1] && again.known[1] < again.known[2]);
+    RAWFRAME_EXPECT(candidate.alive(again.link.target) && again.link.other.isNull() && again.link.strength == 7);
+    with.parts = std::span{&kAgain, 1};
+    RAWFRAME_EXPECT(*world_snapshot::capture(candidate, projection(), with) == *kArtifact);
+    // Of another version it is left aside, and said so; the World is whole
+    // all the same. One no one here knows is passed over.
+    world::World other{sample.schema};
+    again.version = 2;
+    const auto kAside =
+        world_snapshot::restore(*kArtifact, projection(), kIdentity, kSmall, other, std::span{&kAgain, 1});
+    RAWFRAME_EXPECT(kAside.has_value() && kAside->leftAside == std::vector<std::string_view>{"test.notes"} &&
+                    other.entityCount() == candidate.entityCount());
+    world::World alone{sample.schema};
+    RAWFRAME_EXPECT(world_snapshot::restore(*kArtifact, projection(), kIdentity, kSmall, alone).has_value());
+    // One that does not fit leaves the World's checkpoint as it is without.
+    notes.rest.resize(world_snapshot::kMaximumStagedBytes);
+    with.parts = std::span{&kPart, 1};
+    with.limits = {};
+    auto staged = world_snapshot::stage(sample.world, projection(), with);
+    RAWFRAME_EXPECT(staged.has_value() && staged->leftOut() == std::vector<std::string_view>{"test.notes"});
+    RAWFRAME_EXPECT(world_snapshot::seal(std::move(*staged))->bytes ==
+                    *world_snapshot::capture(sample.world, projection(), settings()));
+}
+
+RAWFRAME_TEST(BothGenerationsAreRead) {
+    const Sample kSample;
+    std::vector<std::byte> artifact = *world_snapshot::capture(kSample.world, projection(), settings());
+    const auto kGolden = [](std::span<const std::byte> bytes) {
+        std::uint64_t word = 0;
+        for (const std::byte kByte : base::sha256(bytes)) {
+            word = (word << 8U) | std::to_integer<std::uint64_t>(kByte);
+        }
+        return word;
+    };
+    RAWFRAME_EXPECT(kGolden(artifact) == 0x8f1e7b3bda4962c2ULL);
+    // The first generation has no states and is otherwise the same bytes.
+    const std::size_t kFooter = artifact.size() - 128;
+    artifact[4] = std::byte{1};
+    artifact[kFooter + 6] = std::byte{1};
+    artifact = resealed(artifact, artifact);
+    RAWFRAME_EXPECT(kGolden(artifact) == 0x29305ee18e82215dULL);
+    world::World candidate{kSample.schema};
+    RAWFRAME_EXPECT(world_snapshot::restore(artifact, projection(), kIdentity, {}, candidate).has_value());
 }
 
 RAWFRAME_TEST(AStagedCaptureSealsAsTheWorldWasWhenStaged) {
