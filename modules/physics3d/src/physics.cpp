@@ -132,7 +132,8 @@ struct Physics3D::State {
         definition.type = body.motion;
         definition.position = m3Pos3{row.pose->x, row.pose->y, row.pose->z};
         // What stands in a stand is upright, as it is drawn.
-        definition.rotation = kMesh != nullptr && !kMesh->posts.empty() ? m3Quat{0, 0, 0, 1} : rotationOf(*row.pose);
+        into.upright = kMesh != nullptr && !kMesh->posts.empty();
+        definition.rotation = into.upright ? m3Quat{0, 0, 0, 1} : rotationOf(*row.pose);
         definition.linearVelocity = m3Vec3{row.velocity->x, row.velocity->y, row.velocity->z};
         definition.angularVelocity = m3Vec3{row.velocity->angularX, row.velocity->angularY, row.velocity->angularZ};
         definition.linearDamping = body.linearDamping;
@@ -743,13 +744,16 @@ struct Physics3D::State {
             const m3Transform kTransform = m3Body_GetTransform(physics, entry.body);
             const m3Vec3 kLinear = m3Body_GetLinearVelocity(physics, entry.body);
             const m3Vec3 kAngular = m3Body_GetAngularVelocity(physics, entry.body);
-            entry.pose = Pose3D{.x = kTransform.p.x,
-                                .y = kTransform.p.y,
-                                .z = kTransform.p.z,
-                                .qx = kTransform.q.x,
-                                .qy = kTransform.q.y,
-                                .qz = kTransform.q.z,
-                                .qw = kTransform.q.w};
+            const Pose3D kStands{.x = kTransform.p.x,
+                                 .y = kTransform.p.y,
+                                 .z = kTransform.p.z,
+                                 .qx = kTransform.q.x,
+                                 .qy = kTransform.q.y,
+                                 .qz = kTransform.q.z,
+                                 .qw = kTransform.q.w};
+            if (!entry.upright) {
+                entry.pose = kStands;
+            }
             entry.velocity = Velocity3D{.x = kLinear.x,
                                         .y = kLinear.y,
                                         .z = kLinear.z,
@@ -760,7 +764,7 @@ struct Physics3D::State {
             row.velocity.set(entry.velocity);
             if (settings.historyTicks != 0) {
                 entry.history.resize(settings.historyTicks);
-                entry.history[tick.value % settings.historyTicks] = entry.pose;
+                entry.history[tick.value % settings.historyTicks] = kStands;
                 entry.since = entry.since.value_or(tick.value);
                 const auto* const kJumps =
                     jumps ? static_cast<const world::Jumps*>(std::as_const(world).getErased(row.entity, *jumps))

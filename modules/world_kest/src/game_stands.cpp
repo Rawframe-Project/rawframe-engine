@@ -38,6 +38,10 @@ std::vector<physics3d::Trunk> trunksOf(const stand::Packed& stand) {
 
 result::Status GameFiles::readBodyStands() {
     for (const GameStandResource& kStand : stands_) {
+        // A document is long to read, and most have nothing solid.
+        if (!kStand.cooked && !kStand.bytes.contains("solid")) {
+            continue;
+        }
         auto read = packedOf(kStand);
         if (!read.has_value()) {
             return std::unexpected<result::Error>{std::move(read).error().withContext("name", kStand.path)};

@@ -514,10 +514,16 @@ RAWFRAME_TEST(TheTrunksOfAStandAreMet) {
     const auto kDown = [&scene](double x, double z) {
         return scene.physics->castRay(x, 20, z, 0, -30, 0, physics::kEveryClass);
     };
+    // Which stays the entity's own, and makes no body again.
+    RAWFRAME_EXPECT(scene.pose(kWood).qy == kHalf && scene.pose(kWood).qw == kHalf &&
+                    scene.physics->statistics().bodiesMade == 2);
     const RayHit3D kTop = kDown(1010, -40);
     RAWFRAME_EXPECT(kTop.hit && kTop.entity == kWood && std::abs(kTop.y - 14) < 0.001);
     const RayHit3D kDome = kDown(1000, -20);
     RAWFRAME_EXPECT(kDome.hit && kDome.entity == kWood && std::abs(kDome.y - 6) < 0.001);
+    // Cast back in time it stands as it does now.
+    const RayHit3D kThen = scene.physics->castRayAt(1010, 20, -40, 0, -30, 0, {.base = 90}, physics::kEveryClass);
+    RAWFRAME_EXPECT(kThen.hit && kThen.entity == kWood && std::abs(kThen.y - 14) < 0.001);
     // More than there may be, one without a size, and one past 10 km.
     const auto kRefused = [](std::vector<Trunk> trunks) {
         const auto kMade = Physics3D::create(

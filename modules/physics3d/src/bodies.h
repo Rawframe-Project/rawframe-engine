@@ -192,6 +192,9 @@ struct Mapped {
     /// The mesh it was made of, and how far from its origin it reaches.
     std::uint64_t mesh = 0;
     double reach = 0;
+    /// Made upright whatever its entity's turn, as a stand is, so the step
+    /// has no pose to give back.
+    bool upright = false;
     /// The sensor twin of a body whose class triggers with another.
     m3ShapeId trigger{};
     /// Its pose after each of the last steps, by tick modulo the history's
