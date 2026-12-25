@@ -3,7 +3,7 @@
 // A collision document as Maul's category and mask bits, which Maul2D and
 // Maul3D filter by alike: bit `i` is class `i`'s solid shapes (class nought
 // is bodies of none), bit 31 the character controller's queries, and bit
-// `32 + i` class `i`'s sensors. A solid meets another class's solid where the
+// `32 + i` class `i`'s sensors, and bit 63 queries alone. A solid meets another class's solid where the
 // rule is collide, and its sensors where the rule is not ignore; a sensor
 // twin, made for a class that triggers with another, meets the solids of the
 // classes it triggers with; a body that is a sensor meets every solid its
@@ -30,6 +30,9 @@ struct ClassFilter {
 
 inline constexpr std::uint64_t kSensorBits = 32;
 inline constexpr std::uint64_t kCharacterQuery = std::uint64_t{1} << 31U;
+/// No shape is of it, and every query asks with it: a shape that meets this
+/// bit alone is asked and touches nothing.
+inline constexpr std::uint64_t kAsked = std::uint64_t{1} << 63U;
 /// Every class's solid bit, and none of the rest.
 inline constexpr std::uint64_t kSolids = kCharacterQuery - 1;
 

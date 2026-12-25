@@ -273,6 +273,16 @@ result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area, std
             static_cast<double>(state.def.limits.tiles)) {
         return refuse(NavigationError::Invalid, "a bake's area is not finite, is backward, or is past the tiles");
     }
+    // Which triangles each tile has, listed once: without it every tile reads
+    // them all. Its tiles are the same to the byte, so where there is none
+    // (meshes a bake refuses, or triangles in more tiles than it may list) the
+    // bakes below read them all and say what is wrong.
+    mnavTileIndex* listed = nullptr;
+    if (kFirstColumn != kLastColumn || kFirstRow != kLastRow) {
+        static_cast<void>(mnavCreateTileIndex(
+            &state.def.bake, input.data(), static_cast<std::int32_t>(input.size()), &listed, nullptr));
+    }
+    const std::unique_ptr<mnavTileIndex, decltype(&mnavDestroyTileIndex)> kIndex{listed, &mnavDestroyTileIndex};
     std::vector<Place> staged;
     std::map<Place, Tile> made;
     for (auto column = static_cast<std::int32_t>(kFirstColumn); column <= static_cast<std::int32_t>(kLastColumn);
@@ -282,7 +292,8 @@ result::Status Navmesh::bake(std::span<const Mesh> meshes, const Area& area, std
             const mnavBakeInput kInput{.meshes = input.data(),
                                        .meshCount = static_cast<std::int32_t>(input.size()),
                                        .volumes = volumeInput.data(),
-                                       .volumeCount = static_cast<std::int32_t>(volumeInput.size())};
+                                       .volumeCount = static_cast<std::int32_t>(volumeInput.size()),
+                                       .index = kIndex.get()};
             const result::Status kBaked = checked(mnavBaker_BakeTile(state.baker, &kInput, column, row, &report),
                                                   "a navmesh tile could not be baked");
             if (!kBaked.has_value()) {

@@ -202,6 +202,12 @@ struct Physics3D::State {
             return result == m3_success ? made : m3ShapeId{};
         };
         if (kMesh != nullptr) {
+            // Maul3D's sensors have an inside, which a mesh has not: one that
+            // is a sensor is asked and touches nothing.
+            if (body.sensor) {
+                shape.isSensor = false;
+                shape.maskBits = physics::kAsked;
+            }
             return makeMesh(row.entity, *kMesh, kBody, shape, into);
         }
         const m3ShapeId kMade = kShape(shape);

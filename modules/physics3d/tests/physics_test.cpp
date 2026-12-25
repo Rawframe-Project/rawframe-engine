@@ -525,6 +525,24 @@ RAWFRAME_TEST(TheTrunksOfAStandAreMet) {
     // Cast back in time it stands as it does now.
     const RayHit3D kThen = scene.physics->castRayAt(1010, 20, -40, 0, -30, 0, {.base = 90}, physics::kEveryClass);
     RAWFRAME_EXPECT(kThen.hit && kThen.entity == kWood && std::abs(kThen.y - 14) < 0.001);
+    // The navmesh's ground has both where they stand, facing up.
+    StaticGeometry geometry;
+    scene.physics->staticGeometry(geometry);
+    RAWFRAME_EXPECT(geometry.shapes.size() == 1 && geometry.shapes[0].entity == kWood);
+    const auto& kLow = geometry.shapes[0].low;
+    const auto& kHigh = geometry.shapes[0].high;
+    RAWFRAME_EXPECT(std::abs(kLow[0] - 997) < 0.001 && std::abs(kLow[2] + 40.5) < 0.001);
+    RAWFRAME_EXPECT(std::abs(kHigh[0] - 1010.5) < 0.001 && std::abs(kHigh[1] - 14) < 0.001 &&
+                    std::abs(kHigh[2] + 17) < 0.001);
+    double facing = 0;
+    for (std::size_t at = 0; at + 2 < geometry.indices.size(); at += 3) {
+        const auto& kA = geometry.vertices[static_cast<std::size_t>(geometry.indices[at])];
+        const auto& kB = geometry.vertices[static_cast<std::size_t>(geometry.indices[at + 1])];
+        const auto& kC = geometry.vertices[static_cast<std::size_t>(geometry.indices[at + 2])];
+        facing += ((kB[2] - kA[2]) * (kC[0] - kA[0])) - ((kB[0] - kA[0]) * (kC[2] - kA[2]));
+    }
+    // Twice the areas of both octagons, seen from above.
+    RAWFRAME_EXPECT(std::abs(facing - (4 * std::sqrt(2.0) * (0.25 + 9))) < 0.01);
     // More than there may be, one without a size, and one past 10 km.
     const auto kRefused = [](std::vector<Trunk> trunks) {
         const auto kMade = Physics3D::create(
@@ -630,6 +648,42 @@ RAWFRAME_TEST(AMeshHoldsWhatFallsOnIt) {
     const world::EntityHandle kWide = fine.body(kCrate, {.y = 0.6});
     fine.run(180);
     RAWFRAME_EXPECT(std::abs(fine.pose(kWide).y - 0.5) < 0.01 && fine.pose(kWide).qw > 0.9999F);
+}
+
+RAWFRAME_TEST(AMeshThatIsASensorIsAskedAndTouchesNothing) {
+    // A river's surface over its bed.
+    constexpr std::uint64_t kWater = 0xF7;
+    Scene scene{{.meshes = {{.id = kFloorMesh, .mesh = grid(8, 10)}},
+                 .collision = {.classes = {{.id = kWater, .name = "water"}}}}};
+    Body3D water = kMeshBody;
+    water.sensor = true;
+    water.collisionClass = kWater;
+    const world::EntityHandle kSurface = meshBody(scene, {.y = 2}, kFloorMesh, water);
+    static_cast<void>(meshBody(scene, {}, kFloorMesh));
+    const world::EntityHandle kBallEntity = scene.body(kBall, {.x = 1, .y = 4, .z = 1});
+    std::uint32_t touched = 0;
+    for (int tick = 0; tick < 60; ++tick) {
+        scene.run(1);
+        touched += scene.pose(kBallEntity).y > 1
+                       ? scene.contact(kBallEntity).touching + scene.contact(kBallEntity).overlapping
+                       : 0;
+    }
+    scene.run(120);
+    RAWFRAME_EXPECT(touched == 0 && std::abs(scene.pose(kBallEntity).y - 0.25) < 0.02);
+    const RayHit3D kLevel = scene.physics->castRay(2, 5, 3, 0, -10, 0, kWater);
+    RAWFRAME_EXPECT(kLevel.entity == kSurface && std::abs(kLevel.y - 2) < 0.001);
+    // From just under it, the bed: how deep it is.
+    RAWFRAME_EXPECT(std::abs(scene.physics->castRay(2, kLevel.y - 0.001, 3, 0, -10, 0, physics::kEveryClass).y) <
+                    0.001);
+    // No ground to walk on, nor for a character that comes from above.
+    const world::EntityHandle kWalker = scene.character({.x = -2, .y = 3, .z = -2});
+    for (int tick = 0; tick < 120; ++tick) {
+        scene.walk(kWalker, 0);
+    }
+    RAWFRAME_EXPECT(scene.pose(kWalker).y < 1);
+    StaticGeometry geometry;
+    scene.physics->staticGeometry(geometry);
+    RAWFRAME_EXPECT(geometry.shapes.size() == 1);
 }
 
 RAWFRAME_TEST(AMeshPastOneShapeIsMadeOfPieces) {

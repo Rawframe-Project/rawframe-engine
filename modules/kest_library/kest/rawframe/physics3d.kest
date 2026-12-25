@@ -36,7 +36,9 @@ struct Body3D {
     // Turns about no axis.
     fixedRotation: bool
     bullet: bool
-    // Detects what overlaps it and pushes nothing: a trigger zone.
+    // Detects what overlaps it and pushes nothing: a trigger zone. A mesh
+    // has no inside to be in: as a sensor it only answers rays, sweeps and
+    // overlaps, as the surface of a river does.
     sensor: bool
     // In a contact between two dynamic bodies, the higher side is not
     // pushed by the lower. Static and kinematic bodies outrank every
