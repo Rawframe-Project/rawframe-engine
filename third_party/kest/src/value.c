@@ -306,32 +306,45 @@ uint32_t kest_module_copied(const KestModule *module, uint32_t *bodies,
     uint32_t made = 0;
     *bodies = 0;
     *bytes = 0;
+    // The first compiled from each body, by where it was declared, with how
+    // many were in all.
+    uint32_t mask = 15;
+    while (mask / 2 < module->count) {
+        mask = mask * 2 + 1;
+    }
+    uint32_t *first = KEST_ARENA_ARRAY(module->arena, uint32_t, mask + 1);
+    uint32_t *many = KEST_ARENA_ARRAY(module->arena, uint32_t, mask + 1);
+    if (first == NULL || many == NULL) {
+        return 0;
+    }
+    memset(first, 0, (mask + 1) * sizeof *first);
+    memset(many, 0, (mask + 1) * sizeof *many);
     for (uint32_t i = 0; i < module->count; i++) {
         const KestChunk *one = module->functions[i];
-        uint32_t same = 0;
-        bool first = true;
-        for (uint32_t j = 0; j < module->count; j++) {
-            const KestChunk *other = module->functions[j];
-            if (one->of_known || other->of_known ||
-                one->source != other->source ||
-                one->declared.offset != other->declared.offset ||
-                !kest_word_same(one->wrote, other->wrote,
-                                strlen(other->wrote))) {
-                continue;
-            }
-            if (j < i) {
-                first = false;
-            }
-            same++;
-        }
-        if (same < 2) {
+        if (one->of_known) {
             continue;
         }
-        made++;
-        if (first) {
-            (*bodies)++;
+        uint32_t slot = (one->declared.offset * 2654435761u >> 7) & mask;
+        while (first[slot] != 0) {
+            const KestChunk *other = module->functions[first[slot] - 1];
+            if (one->source == other->source &&
+                one->declared.offset == other->declared.offset &&
+                strcmp(one->wrote, other->wrote) == 0) {
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
+        if (first[slot] == 0) {
+            first[slot] = i + 1;
         } else {
             *bytes += one->code_count;
+        }
+        many[slot]++;
+    }
+    for (uint32_t slot = 0; slot <= mask; slot++) {
+        if (many[slot] > 1) {
+            made += many[slot];
+            (*bodies)++;
         }
     }
     return made;
@@ -4436,4 +4449,15 @@ double kest_fdlibm_sin(double value) {
 
 double kest_fdlibm_cos(double value) {
     return cosine_of(value);
+}
+
+uint64_t kest_slot_bits(uint32_t first, uint32_t count) {
+    uint64_t slots = 0;
+    for (uint32_t s = first; s < first + count; s++) {
+        slots |= (uint64_t)1 << (s < KEST_MOST_SLOTS ? s : KEST_MOST_SLOTS);
+        if (s >= KEST_MOST_SLOTS) {
+            break;
+        }
+    }
+    return slots;
 }

@@ -526,6 +526,19 @@ static bool named_in_two_bytes(Lower *lower, uint32_t first, uint32_t count,
     return false;
 }
 
+// Where a run of values is among the chunk's constants, put there when it was
+// not. Answers false when there was no room for it.
+static bool constant_run(Lower *lower, const KestValue *values,
+                         const uint8_t *classes, uint32_t count,
+                         uint32_t *first) {
+    *first = kest_chunk_constant_run(lower->module, lower->chunk, values,
+                                     classes, count);
+    if (lower->module->out_of_room) {
+        lower->out_of_memory = true;
+    }
+    return !lower->module->out_of_room;
+}
+
 // A run of values the chunk holds, and the instruction that reads it. A local
 // and then a constant is the commonest pair this machine runs -- every `x + 1`,
 // every `i < n` against a written number -- and it is one instruction with two
@@ -541,10 +554,8 @@ static void emit_constant(Lower *lower, uint16_t first, uint16_t count,
     // empty run reads nothing from them.
     const KestValue *values = count == 0 ? NULL : body->constants + first;
     const uint8_t *classes = count == 0 ? NULL : body->constant_classes + first;
-    uint32_t index = kest_chunk_constant_run(lower->module, lower->chunk,
-                                             values, classes, count);
-    if (lower->module->out_of_room) {
-        lower->out_of_memory = true;
+    uint32_t index = 0;
+    if (!constant_run(lower, values, classes, count, &index)) {
         return;
     }
     if (!named_in_two_bytes(lower, index, count, origin)) {
@@ -1562,14 +1573,10 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
         emit_store(lower, base, stored, span);
     }
     uint32_t first = 0;
-    if (callee->constant_count > 0) {
-        first = kest_chunk_constant_run(
-            lower->module, lower->chunk, callee->constants,
-            callee->constant_classes, callee->constant_count);
-        if (lower->module->out_of_room) {
-            lower->out_of_memory = true;
-            return;
-        }
+    if (callee->constant_count > 0 &&
+        !constant_run(lower, callee->constants, callee->constant_classes,
+                      callee->constant_count, &first)) {
+        return;
     }
     // The returns a body ends with land where they are, so they are left out
     // and everything that went to one goes to where they were: a body that
@@ -2252,10 +2259,8 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
             many == 0 ? NULL : lower->body->constants + op->imm[0];
         const uint8_t *classes =
             many == 0 ? NULL : lower->body->constant_classes + op->imm[0];
-        uint32_t first = kest_chunk_constant_run(lower->module, lower->chunk,
-                                                 values, classes, many);
-        if (lower->module->out_of_room) {
-            lower->out_of_memory = true;
+        uint32_t first = 0;
+        if (!constant_run(lower, values, classes, many, &first)) {
             return;
         }
         if (!named_in_two_bytes(lower, first, many, span)) {

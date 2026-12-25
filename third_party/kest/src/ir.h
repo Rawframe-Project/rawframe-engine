@@ -108,6 +108,9 @@ typedef struct {
     bool still;
     uint32_t guard_from;
     KestSpan span;
+    // In the frame, which of the body's named slots the first of it is: see
+    // `kest_ir_slots_named`.
+    uint32_t named;
 } KestIrPlace;
 
 // What an operation does that a promise is about. The contract proof reads
@@ -302,6 +305,9 @@ typedef struct {
     // answer is that it goes on. Read only by the C backend, which writes
     // the arithmetic without the question; the machine asks it anyway.
     bool proved;
+    // Of a call: whether what it enters may reach an array or a store that the
+    // host kept, which is older than any block and can hold what a block made.
+    bool reaches_kept;
     // Where a branch lands, as the operation it lands on. A body can hold
     // more operations than two bytes count, so this is not one of the three
     // above.
@@ -372,6 +378,14 @@ typedef struct {
     uint32_t folded;
     uint32_t folded_slots;
 
+    // Which of the slots named so far each slot of the frame is now, from one
+    // on, and how many there were. `named_by_slot` when some place is in
+    // slots that were not named together, and then a slot is only itself.
+    uint32_t *named;
+    uint32_t named_room;
+    uint32_t named_count;
+    bool named_by_slot;
+
     // How many slots the frame needs, and how many of them the arguments are.
     uint16_t slot_count;
     uint16_t param_slots;
@@ -439,6 +453,70 @@ typedef struct {
     uint32_t proved;
 } KestIrFound;
 
+// One place where a body puts something into an array or a store it was handed.
+typedef struct KestIrPutAt KestIrPutAt;
+struct KestIrPutAt {
+    uint64_t types;
+    uint64_t from;
+    uint64_t into;
+    bool made;
+    const KestSource *source;
+    KestSpan span;
+    const KestIrPutAt *next;
+};
+
+// Which arrays and stores that it was handed a function puts something the
+// machine keeps into, by the bits of their types: something it made itself, and
+// something it was handed. And which of them it may give back.
+//
+// Beside the types, whose they are, by the slots of its parameters: out of
+// which it takes what it was handed, and into which it puts that and what it
+// made. One set for all it takes and one for all it puts, and no pairs, since
+// two parameters may be one array. Those whose arrays and stores it puts into
+// another's are `laid`. They may be reached through any of the parameters from
+// then on, so whatever it puts anywhere it may put into them.
+typedef struct {
+    uint64_t made;
+    uint64_t handed;
+    uint64_t back;
+    uint64_t from;
+    uint64_t into;
+    uint64_t made_into;
+    uint64_t laid;
+    // Where it does, for whoever is told that a call of it is refused.
+    const KestIrPutAt *at;
+    bool known;
+} KestIrPuts;
+
+// What a call that hands on what its caller was handed gives for one parameter:
+// its slots and what its type holds; which arrays and stores there were there
+// before the caller, by type and by the caller's own slots; whose what is in it
+// is; and whether the caller made some of it.
+typedef struct {
+    uint64_t slots;
+    KestInside held;
+    uint64_t takes;
+    uint64_t into;
+    uint64_t from;
+    bool made;
+} KestIrHanded;
+
+// Such a call. What the callee puts into those, the caller does. With `kept`,
+// it may put into what the host kept too, which is no parameter's.
+typedef struct {
+    uint32_t caller;
+    uint32_t callee;
+    uint32_t next;
+    uint32_t arg_count;
+    const KestIrHanded *args;
+    bool kept;
+    bool kept_made;
+    const KestSource *source;
+    KestSpan span;
+} KestIrHandsOn;
+
+typedef struct KestIrWaiting KestIrWaiting;
+
 typedef struct {
     KestArena *arena;
     // Holds whole-program tables such as `gives_*` that must survive the
@@ -482,6 +560,25 @@ typedef struct {
     int64_t *gives_most;
     bool *gives_known;
     uint32_t function_count;
+    // Whether any body opens a block of working memory, and whether the host
+    // may hand over an array or a store it kept that could hold what one made.
+    bool scratches;
+    bool host_keeps;
+    // What the types hold that the bodies were asked about.
+    KestInsides insides;
+    // What each function puts into what it was handed, the calls that hand
+    // something on, and the bodies whose answer waits for the first.
+    // `settled` once every body has been read.
+    KestIrPuts *puts;
+    uint32_t puts_room;
+    KestIrHandsOn *hands_on;
+    uint32_t hands_on_count;
+    uint32_t hands_on_room;
+    KestIrWaiting *waiting;
+    bool settled;
+    // Whether what a function gives back is taken to be anything it is handed,
+    // however much of it is known.
+    bool doubts;
 } KestIrProgram;
 
 // A reading of a clock that may not be there, and nought when it is not.
@@ -524,6 +621,12 @@ KestIrBody *kest_ir_body_begin(KestIrProgram *program);
 bool kest_ir_program_functions(KestIrProgram *program, uint32_t count);
 bool kest_ir_body_end(KestIrProgram *program);
 
+// Says that `slots` from `slot` on are something else's now: a name's, or what
+// a value is kept in for a while. A slot serves many of them one after another,
+// and what one held says nothing about the next.
+void kest_ir_slots_named(KestIrProgram *program, KestIrBody *body,
+                         uint32_t slot, uint32_t slots);
+
 uint32_t kest_ir_place_add(KestIrProgram *program, KestIrBody *body,
                            const KestIrPlace *place);
 KestIrRef kest_ir_value_add(KestIrProgram *program, KestIrBody *body,
@@ -553,12 +656,31 @@ void kest_ir_lands_here(KestIrBody *body, uint32_t branch);
 // walking a body reads it.
 const char *kest_ir_word(KestIrKind kind);
 
-// What a body does that a region cannot allow: something made inside one and
-// kept past it. Answers what is wrong and where, or NULL. The rule is that
-// shorter-lived memory does not reach longer-lived state, followed through
-// every value a body makes.
-const char *kest_ir_escapes(const KestIrBody *body, KestArena *arena,
-                            KestSpan *where);
+// What a body does that a block of working memory cannot allow: something made
+// inside one and put where it outlives it, followed through every value and
+// name of the body. Said to `refused` with where, what is wrong and what helps.
+// What it does with a call rests on what the callee does, which may not be
+// written yet; a body that is only right for that is kept, and asked again by
+// `kest_ir_settle` when all of them are.
+//
+// Of a call, also the argument that is older than the block, whose span has no
+// length where none is, and where the called puts something into it.
+typedef struct {
+    KestSpan where;
+    const char *why;
+    const char *advice;
+    KestSpan older;
+    bool makes;
+    const KestSource *put_in;
+    KestSpan put;
+} KestIrWrong;
+
+typedef void (*KestIrRefused)(void *context, const KestIrBody *body,
+                              const KestIrWrong *wrong);
+void kest_ir_escapes(KestIrProgram *program, const KestIrBody *body,
+                     KestIrRefused refused, void *context);
+void kest_ir_settle(KestIrProgram *program, KestIrRefused refused,
+                    void *context);
 
 // Holds a body to what a body is: every value made once and read once, every
 // branch landing on an operation this body has, and every place

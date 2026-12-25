@@ -94,6 +94,14 @@ typedef struct {
     bool ok;
 } KestVariantType;
 
+// Where each name of a list of fields or cases is, by its hash: one more than
+// its place in the list, and nought where nothing is. A short list has none
+// and is walked.
+typedef struct {
+    uint32_t *slots;
+    uint32_t mask;
+} KestNames;
+
 struct KestType {
     KestTypeTag tag;
     // Set for primitives and structs. Composed types are named on demand by
@@ -103,6 +111,8 @@ struct KestType {
     KestVariantType *cases;
     // STRUCT.
     KestMember *members;
+    // The names of the one or the other.
+    KestNames names;
     // Which file declared it. A primitive has none.
     const KestSource *declared_in;
     // ARRAY, REF, OPTIONAL and FIXED.
@@ -114,6 +124,8 @@ struct KestType {
     // takes, because two functions may share a name if they take different
     // things. Set for every function, generic or not.
     const char *symbol;
+    // And its type without that name, once something holds it as any of them.
+    struct KestType *held;
     // A generic function, whose parameters mention type names. It has no body
     // to compile until a call says what they stand for, so where it was
     // written is kept: a call makes the copy from there.
@@ -525,9 +537,14 @@ typedef struct {
     // a file is first asked about.
     const KestDecl ***file_constants;
     uint32_t *file_constant_counts;
+    KestNames *file_constant_names;
     const char **counted;
     uint32_t counted_count;
     uint32_t counted_capacity;
+    // Where each of those is, made when it is first asked for, once there are
+    // no more to come.
+    KestNames counted_names;
+    bool counted_named;
     // Every type this program made, counted where they are made. What is in
     // `types` is the ones with names; a program makes one for every signature,
     // every optional, every run of something, and those are most of them. A
@@ -550,6 +567,8 @@ typedef struct {
     // how many copies are `unsaid`.
     uint32_t heard;
     uint32_t unsaid;
+    // Whether anything in it opens a block of working memory.
+    bool scratches;
 } KestProgram;
 
 // A generic function with its type names bound. The symbol is what the copy
@@ -778,6 +797,13 @@ void kest_say_unsaid(KestProgram *program, KestType *type);
 // holds.
 void kest_types_hold_together(const KestProgram *program);
 
+// The type a value is held as. A declaration's type carries the symbol the
+// function was compiled under, which is which function it is, and whether it
+// `fails`. A place that may hold another later, and a value that is one of
+// several, may be any that fits, so their type has neither. `NULL` where there
+// is no room.
+KestType *kest_held_as(KestProgram *program, KestType *given);
+
 // Something that holds another. One made of more than `KEST_MOST_TYPES`, or too
 // big for a value, is refused at `where` and is a type that is wrong.
 KestType *kest_array_of(KestProgram *program, KestType *element,
@@ -808,8 +834,8 @@ const char *kest_type_written(const KestType *type);
 // putting in front of a reader. A wrong suggestion costs more than none.
 const char *kest_nearest_global(KestProgram *program, const char *name,
                                 size_t length);
-const char *kest_nearest_member(const KestType *type, const char *name,
-                                size_t length);
+const char *kest_nearest_member(KestProgram *program, const KestType *type,
+                                const char *name, size_t length);
 
 // Error types compare equal to everything, so one bad annotation reports once
 // rather than at every use of what it annotated.
@@ -828,6 +854,18 @@ bool kest_is_vector(const KestType *type);
 // Whether a function takes a block, and is therefore written into every place
 // it is called rather than called.
 bool kest_takes_a_block(const KestType *function);
+
+// The field or the case of a type by its name, or NULL where it has none. What
+// is looked at past the first is counted as work, since a program may have been
+// written so that every name falls in one place.
+const KestMember *kest_member_called(KestProgram *program, const KestType *type,
+                                     const char *name, size_t length);
+KestVariantType *kest_case_called(KestProgram *program, const KestType *type,
+                                  const char *name, size_t length);
+
+// Whether a constant was written as how many of something there are, by the
+// last part of its name.
+bool kest_counted_with(KestProgram *program, const KestSymbol *symbol);
 
 // And whether it is a whole number with no sign, which decides which way a
 // comparison, a shift and a widening go. Two bodies for that as well.
@@ -1168,6 +1206,68 @@ bool kest_type_has_text(const KestType *type, const KestType **without);
 // pointer in them is one the machine can neither vouch for nor take back.
 // `what` names the one that is, for the message.
 bool kest_type_holds_own(const KestType *type, const KestType **what);
+
+// The kinds of thing the machine keeps that a value can hold. An array and a
+// store are one kind, since either holds others.
+#define KEST_INSIDE_TEXT 1u
+#define KEST_INSIDE_HANDLE 2u
+#define KEST_INSIDE_OTHER 4u
+#define KEST_INSIDE_ALL 7u
+#define KEST_INSIDE_KINDS 3u
+
+// What a value of a type holds, by those kinds.
+typedef struct {
+    // Itself, and not inside an array or a store it holds.
+    uint8_t itself;
+    // Inside an array or a store it holds itself, and inside those in them at
+    // any depth.
+    uint8_t first;
+    uint8_t further;
+    // Which arrays and stores those are, a bit for each type: the ones it holds
+    // itself, and the ones inside them. Two types may share a bit, so a bit in
+    // common says that they may be one type and none says that they are not.
+    uint64_t itself_types;
+    uint64_t within_types;
+} KestInside;
+
+// The answers for the types that were asked about. Each is worked out once,
+// with those of all it reaches, so asking costs what the types are and not how
+// many ways there are through them.
+typedef struct KestInsideOne KestInsideOne;
+typedef struct {
+    // Where the answers are, and room to work one out in, which is given back.
+    // `starved` once there was no room, and every answer after is anything.
+    KestArena *arena;
+    KestArena *work;
+    bool starved;
+    KestInsideOne *items;
+    uint32_t count;
+    uint32_t room;
+    uint32_t *slots;
+    uint32_t mask;
+} KestInsides;
+
+// What a value of `type` holds. Anything, where there is no type or no room to
+// find out.
+KestInside kest_inside(KestInsides *insides, const KestType *type);
+
+// Where a walk from something to what is inside it has been. Two arrays may
+// hold one another, and so may any number of them in a ring, so such a walk
+// ends where it is back at `mark`. That is moved on to where the walk stands
+// after one step, two more, four more and so on, so a ring is gone round a few
+// times at the most, and none of it has to be written down.
+typedef struct {
+    uint32_t mark;
+    uint32_t steps;
+    uint32_t until;
+} KestRound;
+
+// Whether a walk that comes to `at` has been round, begun with a `KestRound` of
+// noughts.
+bool kest_been_round(KestRound *round, uint32_t at);
+
+// The bit that an array or a store, which `tag` says, of `element` goes by.
+uint64_t kest_inside_bit(KestTypeTag tag, const KestType *element);
 
 // The spelling used in diagnostics: `i32`, `[Player]`, `ref<Npc>?`.
 const char *kest_type_name(KestArena *arena, const KestType *type);

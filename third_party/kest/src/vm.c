@@ -131,6 +131,9 @@ typedef struct {
     // Lent by the host, which means the block is not ours to move and the
     // array is not ours to grow.
     bool borrowed;
+    // How many blocks of working memory were open where it was made: the
+    // innermost of them is whose its elements are, wherever they grow.
+    uint8_t made_in;
     unsigned char *bytes;
     // What one of them is. A stride says how far apart two of them are and
     // says nothing about what is inside one: two `i32` and four `f32` are both
@@ -155,6 +158,7 @@ _Static_assert(offsetof(Array, what) == offsetof(KestRun, what) &&
                    offsetof(Array, asked) == offsetof(KestRun, asked) &&
                    offsetof(Array, stride) == offsetof(KestRun, stride) &&
                    offsetof(Array, borrowed) == offsetof(KestRun, borrowed) &&
+                   offsetof(Array, made_in) == offsetof(KestRun, made_in) &&
                    offsetof(Array, bytes) == offsetof(KestRun, bytes) &&
                    offsetof(Array, of) == offsetof(KestRun, of),
                "a run of elements keeps its pieces where the header says");
@@ -752,6 +756,8 @@ typedef struct {
     uint32_t count;
     uint32_t capacity;
     uint16_t stride;
+    // As an array's.
+    uint8_t made_in;
     // The same, for the same reason: what one place in it holds.
     const KestType *of;
     // And how it is laid out, kept rather than looked up: a walk of what a
@@ -764,6 +770,8 @@ typedef struct {
 // lexical and a body is refused for more than eight, but a body that calls
 // itself can open one a call deep, so this is a number met while running.
 #define MAX_KEPT 64
+_Static_assert(MAX_KEPT <= UINT8_MAX,
+               "what a container was made in is written down in a byte");
 
 // Where a piece of text is first found in another from a place on, or -1:
 // the one answer both engines give. The first byte is looked for with the C
@@ -3380,7 +3388,9 @@ static unsigned char *elements_grown(Vm *rt, KestValue *reach, Array *array,
         }
     }
     uint32_t hands = rt->hands;
+    kest_ground_taken_by(rt->ground, array->made_in);
     unsigned char *fresh = in_hand(rt, elements_for(rt, reach, layout, holds));
+    kest_ground_taken_by(rt->ground, KEST_GROUND_INNERMOST);
     hands_off(rt, hands);
     if (fresh == NULL) {
         return NULL;
@@ -3431,6 +3441,7 @@ static bool room_for(Vm *rt, KestValue *reach, Store *store,
     // would find the ones before it named by nothing. So each is held until
     // the store names them all.
     uint32_t hands = rt->hands;
+    kest_ground_taken_by(rt->ground, store->made_in);
     KestValue *elements = in_hand(
         rt, take(rt, reach,
                  kest_room(sizeof(KestValue) * store->stride, capacity, 0),
@@ -3452,6 +3463,7 @@ static bool room_for(Vm *rt, KestValue *reach, Store *store,
         live == NULL ? NULL
                      : take(rt, reach, kest_room(sizeof(uint32_t), capacity, 0),
                             KEST_GROUND_PLAIN);
+    kest_ground_taken_by(rt->ground, KEST_GROUND_INNERMOST);
     hands_off(rt, hands);
     if (elements == NULL || serials == NULL || live == NULL ||
         free_slots == NULL) {
@@ -5120,6 +5132,7 @@ static bool run_body(KestRuntime *rt, int32_t entry, uint16_t arg_slots,
                 array->stride = layout->size;
                 array->of = layout->type;
                 array->bytes = bytes;
+                array->made_in = (uint8_t)rt->kept_count;
 
                 top -= (size_t)count * layout->slots;
                 for (uint16_t i = 0; i < count; i++) {
@@ -11180,6 +11193,7 @@ bool kest_array_new(KestRuntime *rt, uint16_t layout, int64_t count,
     array->stride = what->size;
     array->of = what->type;
     array->bytes = bytes;
+    array->made_in = (uint8_t)rt->kept_count;
     bool nothing = true;
     for (uint16_t i = 0; i < what->slots && nothing; i++) {
         nothing = fill == NULL || fill[i].integer == 0;
@@ -11398,6 +11412,7 @@ bool kest_array_written(KestRuntime *rt, uint16_t layout, uint16_t count,
     array->stride = what->size;
     array->of = what->type;
     array->bytes = bytes;
+    array->made_in = (uint8_t)rt->kept_count;
     for (uint16_t i = 0; i < count; i++) {
         MOVED(moved_packed, what->size);
         pack(bytes + (size_t)i * what->size, what,
@@ -11568,6 +11583,7 @@ bool kest_store_new(KestRuntime *rt, uint16_t layout, int64_t room,
     store->stride = rt->module->layouts[layout].slots;
     store->of = rt->module->layouts[layout].type;
     store->holds = &rt->module->layouts[layout];
+    store->made_in = (uint8_t)rt->kept_count;
     // Made here rather than at the first `add`, which is the whole of what a
     // count buys: the growth is where the program asked for it.
     if (room > 0 && !room_for(rt, NULL, store, (uint32_t)room)) {

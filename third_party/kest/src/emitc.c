@@ -181,11 +181,24 @@ typedef struct {
     uint32_t *depth;
     bool *known;
     bool *landed;
+    // Where the walk that begins at each operation goes round from, one more
+    // than the operation, and nought where none does; how many branches the
+    // walk reached land in front of each operation; and which places ask what
+    // no place before them does, by the count and the limit they ask about and
+    // by the walk they are read in. See `read_walks`.
+    uint32_t *round;
+    uint32_t *landings;
+    uint32_t *asking;
+    uint32_t *next_asking;
+    uint32_t asking_mask;
+    uint32_t *keeping;
+    uint32_t *next_keeping;
     // Whether the operation being written stands on the machine's stack
-    // rather than in the body's own operands, and which operands the machine's
-    // stack holds the same value of already. See `in_memory` below.
+    // rather than in the body's own operands, and how many operands, from the
+    // lowest, the machine's stack holds the same value of already. See
+    // `in_memory` below.
     bool in_memory;
-    bool *clean;
+    uint32_t clean_to;
     uint32_t stack;
     uint32_t deepest;
     // Why this body is not being written, or NULL. The first reason is kept:
@@ -1378,14 +1391,8 @@ static bool still_here(const Walk *walk, const KestIrPlace *place) {
         !walk->landed[place->guard_from] || !walk->known[place->guard_from]) {
         return false;
     }
-    for (uint32_t i = 0; i < walk->body->op_count; i++) {
-        const KestIrOp *op = &walk->body->ops[i];
-        if (op->kind == KEST_IR_NEXT && op->target == place->guard_from &&
-            op->imm[0] == place->guard_counter) {
-            return true;
-        }
-    }
-    return false;
+    uint32_t goes = walk->round[place->guard_from];
+    return goes > 0 && walk->body->ops[goes - 1].imm[0] == place->guard_counter;
 }
 
 // What a guard is called: the array, the count, the limit, and the scale and
@@ -1660,42 +1667,155 @@ static bool same_guard(const KestIrPlace *a, const KestIrPlace *b) {
            a->guard_scale == b->guard_scale && a->guard_plus == b->guard_plus;
 }
 
-// Where the elements of an array are, read where a still walk begins, for every
-// element of it the walk reads: one an array and a walk.
-static bool still_seen_before(const KestIrBody *body, uint32_t which) {
-    const KestIrPlace *place = &body->places[which];
-    for (uint32_t p = 0; p < which; p++) {
-        const KestIrPlace *other = &body->places[p];
-        if (other->still && other->guard_held == place->guard_held &&
-            other->guard_from == place->guard_from) {
-            return true;
-        }
-    }
-    return false;
+static uint32_t mixed(uint32_t mark, uint32_t with) {
+    mark = (mark ^ with) * 2654435761u;
+    return mark ^ mark >> 15;
 }
 
-static bool guard_seen_before(const KestIrBody *body, uint32_t which) {
-    for (uint32_t p = 0; p < which; p++) {
-        if (body->places[p].guarded && !body->places[p].in_bounds &&
-            same_guard(&body->places[p], &body->places[which])) {
-            return true;
+// Reads where each walk goes round from, how the branches land, and which
+// places ask a question first, once for the whole body: every label asks it.
+static bool read_walks(Walk *walk) {
+    const KestIrBody *body = walk->body;
+    KestArena *scratch = walk->c->scratch;
+    uint32_t many = body->op_count + 1;
+    uint32_t places = body->place_count == 0 ? 1 : body->place_count;
+    uint32_t mask = 15;
+    while (mask < places) {
+        mask = mask * 2 + 1;
+    }
+    walk->round = KEST_ARENA_ARRAY(scratch, uint32_t, many);
+    walk->landings = KEST_ARENA_ARRAY(scratch, uint32_t, many + 1);
+    walk->keeping = KEST_ARENA_ARRAY(scratch, uint32_t, many);
+    walk->next_keeping = KEST_ARENA_ARRAY(scratch, uint32_t, places);
+    walk->asking = KEST_ARENA_ARRAY(scratch, uint32_t, mask + 1);
+    walk->next_asking = KEST_ARENA_ARRAY(scratch, uint32_t, places);
+    // Which place asked each question first, by what it asks.
+    uint32_t *asked = KEST_ARENA_ARRAY(scratch, uint32_t, mask + 1);
+    uint32_t *next = KEST_ARENA_ARRAY(scratch, uint32_t, places);
+    if (walk->round == NULL || walk->landings == NULL ||
+        walk->keeping == NULL || walk->next_keeping == NULL ||
+        walk->asking == NULL || walk->next_asking == NULL || asked == NULL ||
+        next == NULL) {
+        walk->c->out_of_memory = true;
+        return false;
+    }
+    walk->asking_mask = mask;
+    memset(walk->round, 0, many * sizeof *walk->round);
+    memset(walk->landings, 0, (many + 1) * sizeof *walk->landings);
+    memset(walk->keeping, 0, many * sizeof *walk->keeping);
+    memset(walk->asking, 0, (mask + 1) * sizeof *walk->asking);
+    memset(asked, 0, (mask + 1) * sizeof *asked);
+    for (uint32_t i = 0; i < body->op_count; i++) {
+        const KestIrOp *op = &body->ops[i];
+        if (op->target >= body->op_count) {
+            continue;
+        }
+        if (op->kind == KEST_IR_NEXT) {
+            walk->round[op->target] = i + 1;
+        }
+        if (walk->known[i] &&
+            (op->kind == KEST_IR_GO || op->kind == KEST_IR_ASK ||
+             op->kind == KEST_IR_NEXT || op->kind == KEST_IR_SEEK_FROM ||
+             op->kind == KEST_IR_SEEK_NEXT)) {
+            walk->landings[op->target + 1]++;
         }
     }
-    return false;
+    for (uint32_t i = 0; i < many; i++) {
+        walk->landings[i + 1] += walk->landings[i];
+    }
+    // From the last, so that each list is in the order of the places.
+    for (uint32_t p = body->place_count; p > 0; p--) {
+        const KestIrPlace *place = &body->places[p - 1];
+        if (place->guarded && !place->in_bounds) {
+            uint32_t *head =
+                &walk->asking[mixed(place->guard_counter, place->guard_limit) &
+                              mask];
+            walk->next_asking[p - 1] = *head;
+            *head = p;
+        }
+        if (place->still && place->guard_from < body->op_count) {
+            walk->next_keeping[p - 1] = walk->keeping[place->guard_from];
+            walk->keeping[place->guard_from] = p;
+        }
+    }
+    // And those that ask what one before them did, or are read where one was,
+    // taken out of their lists.
+    for (uint32_t h = 0; h <= mask; h++) {
+        uint32_t *link = &walk->asking[h];
+        while (*link != 0) {
+            const KestIrPlace *place = &body->places[*link - 1];
+            uint32_t mark =
+                mixed(mixed(mixed(place->guard_counter, place->guard_limit),
+                            place->guard_held),
+                      place->guard_scale * 65537u + place->guard_plus) &
+                mask;
+            uint32_t at = asked[mark];
+            while (at != 0 && !same_guard(&body->places[at - 1], place)) {
+                at = next[at - 1];
+            }
+            if (at != 0) {
+                *link = walk->next_asking[*link - 1];
+                continue;
+            }
+            next[*link - 1] = asked[mark];
+            asked[mark] = *link;
+            link = &walk->next_asking[*link - 1];
+        }
+    }
+    uint32_t *kept = KEST_ARENA_ARRAY(scratch, uint32_t, body->slot_count + 1u);
+    if (kept == NULL) {
+        walk->c->out_of_memory = true;
+        return false;
+    }
+    memset(kept, 0, (body->slot_count + 1u) * sizeof *kept);
+    for (uint32_t i = 0; i < body->op_count; i++) {
+        uint32_t *link = &walk->keeping[i];
+        while (*link != 0) {
+            uint16_t held = body->places[*link - 1].guard_held;
+            if (kept[held] == i + 1) {
+                *link = walk->next_keeping[*link - 1];
+                continue;
+            }
+            kept[held] = i + 1;
+            link = &walk->next_keeping[*link - 1];
+        }
+    }
+    return true;
 }
 
 static void declare_guards(Walk *walk) {
     const KestIrBody *body = walk->body;
+    // Said in the order of the places, so what is first of its kind is marked
+    // before any of it is.
+    bool *first =
+        KEST_ARENA_ARRAY(walk->c->scratch, bool, (body->place_count + 1u) * 2u);
+    if (first == NULL) {
+        walk->c->out_of_memory = true;
+        return;
+    }
+    memset(first, 0, (body->place_count + 1u) * 2u * sizeof *first);
+    for (uint32_t h = 0; h <= walk->asking_mask; h++) {
+        for (uint32_t p = walk->asking[h]; p != 0;
+             p = walk->next_asking[p - 1]) {
+            first[(p - 1) * 2] = true;
+        }
+    }
+    for (uint32_t i = 0; i < body->op_count; i++) {
+        for (uint32_t p = walk->keeping[i]; p != 0;
+             p = walk->next_keeping[p - 1]) {
+            first[(p - 1) * 2 + 1] = true;
+        }
+    }
     for (uint32_t p = 0; p < body->place_count; p++) {
         const KestIrPlace *place = &body->places[p];
-        if (still_here(walk, place) && !still_seen_before(body, p)) {
+        if (first[p * 2 + 1] && still_here(walk, place)) {
             say(walk->c, &walk->into->wrote,
                 "    unsigned char *at_%u_%u = NULL;\n"
                 "    (void)at_%u_%u;\n",
                 (unsigned)place->guard_held, (unsigned)place->guard_from,
                 (unsigned)place->guard_held, (unsigned)place->guard_from);
         }
-        if (!place->guarded || place->in_bounds || guard_seen_before(body, p)) {
+        if (!first[p * 2]) {
             continue;
         }
         Guard name;
@@ -1707,72 +1827,69 @@ static void declare_guards(Walk *walk) {
 
 static void ask_guards(Walk *walk, uint32_t head) {
     const KestIrBody *body = walk->body;
-    for (uint32_t i = 0; i < body->op_count; i++) {
-        const KestIrOp *next = &body->ops[i];
-        if (next->kind != KEST_IR_NEXT || next->target != head) {
+    if (walk->round[head] == 0) {
+        return;
+    }
+    const KestIrOp *next = &body->ops[walk->round[head] - 1];
+    uint32_t asks =
+        walk->asking[mixed(next->imm[0], next->imm[1]) & walk->asking_mask];
+    for (uint32_t p = asks; p != 0; p = walk->next_asking[p - 1]) {
+        const KestIrPlace *place = &body->places[p - 1];
+        if (place->guard_counter != next->imm[0] ||
+            place->guard_limit != next->imm[1]) {
             continue;
         }
-        for (uint32_t p = 0; p < body->place_count; p++) {
-            const KestIrPlace *place = &body->places[p];
-            if (!place->guarded || place->in_bounds ||
-                place->guard_counter != next->imm[0] ||
-                place->guard_limit != next->imm[1] ||
-                guard_seen_before(body, p)) {
-                continue;
-            }
-            Where held;
-            Where limit;
-            Guard name;
-            at_frame(walk, held, place->guard_held);
-            at_frame(walk, limit, place->guard_limit);
-            guard_name(name, place);
-            if (place->guard_scale == 1 && place->guard_plus == 0) {
-                say(walk->c, &walk->into->wrote,
-                    "    {\n        const KestRun *run = (const KestRun *)"
-                    "%s.object;\n"
-                    "        %s = run != NULL && run->what == KEST_RUN_IS &&\n"
-                    "            (uint64_t)%s.integer <= "
-                    "(uint64_t)run->length;\n"
-                    "    }\n",
-                    held, name, limit);
-                continue;
-            }
-            // The last turn's index is the largest, and it has to be inside
-            // the array and fit in thirty-one bits, so that nothing it was
-            // worked out through was cut. A limit of nought or less is a walk
-            // that does not turn, and says no.
+        Where held;
+        Where limit;
+        Guard name;
+        at_frame(walk, held, place->guard_held);
+        at_frame(walk, limit, place->guard_limit);
+        guard_name(name, place);
+        if (place->guard_scale == 1 && place->guard_plus == 0) {
             say(walk->c, &walk->into->wrote,
                 "    {\n        const KestRun *run = (const KestRun *)"
                 "%s.object;\n"
-                "        uint64_t last = (uint64_t)%s.integer - 1u;\n"
-                "        uint64_t most = last * %uu + %uu;\n"
                 "        %s = run != NULL && run->what == KEST_RUN_IS &&\n"
-                "            last < UINT32_MAX && most <= INT32_MAX &&\n"
-                "            most < (uint64_t)run->length;\n"
+                "            (uint64_t)%s.integer <= "
+                "(uint64_t)run->length;\n"
                 "    }\n",
-                held, limit, (unsigned)place->guard_scale,
-                (unsigned)place->guard_plus, name);
+                held, name, limit);
+            continue;
         }
-        // And where a still walk's arrays keep their elements: every array
-        // one of its elements is read out of, once, whether or not a guard
-        // said the reads are inside it, because an element proved inside
-        // its array reads from here too.
-        for (uint32_t p = 0; p < body->place_count; p++) {
-            const KestIrPlace *place = &body->places[p];
-            if (place->guard_from != head || !still_here(walk, place) ||
-                place->guard_counter != next->imm[0] ||
-                still_seen_before(body, p)) {
-                continue;
-            }
-            Where held;
-            at_frame(walk, held, place->guard_held);
-            say(walk->c, &walk->into->wrote,
-                "    {\n        const KestRun *run = (const KestRun *)"
-                "%s.object;\n"
-                "        if (run != NULL) {\n"
-                "            at_%u_%u = run->bytes;\n        }\n    }\n",
-                held, (unsigned)place->guard_held, (unsigned)place->guard_from);
+        // The last turn's index is the largest, and it has to be inside
+        // the array and fit in thirty-one bits, so that nothing it was
+        // worked out through was cut. A limit of nought or less is a walk
+        // that does not turn, and says no.
+        say(walk->c, &walk->into->wrote,
+            "    {\n        const KestRun *run = (const KestRun *)"
+            "%s.object;\n"
+            "        uint64_t last = (uint64_t)%s.integer - 1u;\n"
+            "        uint64_t most = last * %uu + %uu;\n"
+            "        %s = run != NULL && run->what == KEST_RUN_IS &&\n"
+            "            last < UINT32_MAX && most <= INT32_MAX &&\n"
+            "            most < (uint64_t)run->length;\n"
+            "    }\n",
+            held, limit, (unsigned)place->guard_scale,
+            (unsigned)place->guard_plus, name);
+    }
+    // And where a still walk's arrays keep their elements: every array one of
+    // its elements is read out of, once, whether or not a guard said the reads
+    // are inside it, because an element proved inside its array reads from
+    // here too.
+    for (uint32_t p = walk->keeping[head]; p != 0;
+         p = walk->next_keeping[p - 1]) {
+        const KestIrPlace *place = &body->places[p - 1];
+        if (!still_here(walk, place)) {
+            continue;
         }
+        Where held;
+        at_frame(walk, held, place->guard_held);
+        say(walk->c, &walk->into->wrote,
+            "    {\n        const KestRun *run = (const KestRun *)"
+            "%s.object;\n"
+            "        if (run != NULL) {\n"
+            "            at_%u_%u = run->bytes;\n        }\n    }\n",
+            held, (unsigned)place->guard_held, (unsigned)place->guard_from);
     }
 }
 
@@ -3660,18 +3777,15 @@ void kest_emitc_drop(KestEmitC *c) {
 // one before it.
 static uint32_t sure_until(const Walk *walk, uint32_t head) {
     const KestIrBody *body = walk->body;
-    uint32_t last = 0;
-    for (uint32_t i = head; i < body->op_count; i++) {
-        if (walk->known[i] && body->ops[i].kind == KEST_IR_NEXT &&
-            body->ops[i].target == head) {
-            last = i;
-        }
-    }
-    if (last == 0 || last - head > SURE_OPS || last + 1 >= body->op_count ||
-        !walk->landed[last + 1]) {
+    uint32_t last = walk->round[head] == 0 ? 0 : walk->round[head] - 1;
+    if (last == 0 || !walk->known[last] || last - head > SURE_OPS ||
+        last + 1 >= body->op_count || !walk->landed[last + 1]) {
         return 0;
     }
-    for (uint32_t i = 0; i < body->op_count; i++) {
+    // How many branches land in it, and how many of those are its own.
+    uint32_t arrive = walk->landings[last + 1] - walk->landings[head];
+    uint32_t own = 0;
+    for (uint32_t i = head; i <= last; i++) {
         const KestIrOp *op = &body->ops[i];
         bool branches = op->kind == KEST_IR_GO || op->kind == KEST_IR_ASK ||
                         op->kind == KEST_IR_NEXT ||
@@ -3680,13 +3794,12 @@ static uint32_t sure_until(const Walk *walk, uint32_t head) {
         if (!walk->known[i] || !branches) {
             continue;
         }
-        bool inside = i >= head && i <= last;
-        if (inside ? op->target > head && op->target <= i
-                   : op->target >= head && op->target <= last) {
+        if (op->target > head && op->target <= i) {
             return 0;
         }
+        own += op->target >= head && op->target <= last ? 1 : 0;
     }
-    return last;
+    return own == arrive ? last : 0;
 }
 
 static void write_ops(Walk *walk, uint32_t from, uint32_t to);
@@ -3781,24 +3894,24 @@ static void write_ops(Walk *walk, uint32_t from, uint32_t to) {
         uint32_t first = walk->stack >= reads ? walk->stack - reads : 0;
         // Where two ways of arriving meet, what the machine's stack
         // holds is what one of them left, so nothing is taken as written.
-        if (walk->clean != NULL && walk->landed[i]) {
-            memset(walk->clean, 0, sizeof(bool) * (walk->deepest + 1));
+        if (walk->landed[i]) {
+            walk->clean_to = 0;
         }
-        for (uint32_t k = 0; walk->in_memory && k < walk->stack; k++) {
-            if (!walk->clean[k]) {
-                say(c, &into->wrote, "    sf[%u] = s[%u];\n", k, k);
-                walk->clean[k] = true;
-            }
+        for (; walk->in_memory && walk->clean_to < walk->stack;
+             walk->clean_to++) {
+            say(c, &into->wrote, "    sf[%u] = s[%u];\n", walk->clean_to,
+                walk->clean_to);
         }
         walk->at = i;
         write_op(walk, i, &body->ops[i]);
         for (uint32_t k = first;
-             walk->clean != NULL && k < walk->stack && k <= walk->deepest;
-             k++) {
-            if (walk->in_memory) {
-                say(c, &into->wrote, "    s[%u] = sf[%u];\n", k, k);
-            }
-            walk->clean[k] = walk->in_memory;
+             walk->in_memory && k < walk->stack && k <= walk->deepest; k++) {
+            say(c, &into->wrote, "    s[%u] = sf[%u];\n", k, k);
+        }
+        if (walk->in_memory) {
+            walk->clean_to = walk->stack;
+        } else if (walk->clean_to > first) {
+            walk->clean_to = first;
         }
         walk->in_memory = false;
         // And the same where an operation falls into the next with less
@@ -3886,15 +3999,7 @@ bool kest_emitc_body(void *writing, const KestIrBody *body) {
             return false;
         }
     }
-    if (depths(&walk)) {
-        if (walk.on_the_stack) {
-            walk.clean = KEST_ARENA_ARRAY(c->scratch, bool, walk.deepest + 1);
-            if (walk.clean == NULL) {
-                c->out_of_memory = true;
-                return false;
-            }
-            memset(walk.clean, 0, sizeof(bool) * (walk.deepest + 1));
-        }
+    if (depths(&walk) && read_walks(&walk)) {
         // Which arguments it reads where its caller left them, which is
         // decided before its head is written because its head is what says
         // so.

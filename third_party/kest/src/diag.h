@@ -133,6 +133,9 @@ typedef struct {
     uint64_t work_done;
     uint64_t work_given;
     bool worked_out;
+    // How many names that are not there were held to every one that is, to say
+    // which was meant.
+    uint32_t guesses;
 } KestDiags;
 
 // FNV-1a, which is the one arithmetic every mark in this compiler is made of:
@@ -343,6 +346,26 @@ static inline bool kest_diags_work(KestDiags *diags, uint64_t units) {
         return true;
     }
     return kest_diags_worked_out(diags);
+}
+
+// The same for looking through a list, `steps` names or types of it, which is
+// less than a unit each. What is looked up in a table takes a step or two and
+// counts nothing.
+static inline bool kest_diags_looked(KestDiags *diags, uint32_t steps) {
+    return steps < 8 || kest_diags_work(diags, steps / 8);
+}
+
+// Whether what was meant by a name that is not there is to be looked for among
+// `names` that are, which is counted as work. Not past the first so many of
+// them: a file with that many wrong names in it is told of each, and what they
+// may have been takes longer than all the rest.
+#define KEST_MOST_GUESSES 64
+static inline bool kest_diags_guesses(KestDiags *diags, uint32_t names) {
+    if (diags == NULL || diags->guesses == KEST_MOST_GUESSES) {
+        return diags == NULL;
+    }
+    diags->guesses++;
+    return kest_diags_work(diags, names);
 }
 
 // Says that something could not be said for want of memory, which is the one

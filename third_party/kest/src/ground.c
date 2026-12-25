@@ -268,6 +268,8 @@ typedef struct KestGround {
     } *blocks;
     uint32_t block_count;
     uint32_t block_room;
+    // Which of them writes down what is taken: see `kest_ground_taken_by`.
+    uint32_t taken_by;
     // What this has done, for a host that asked to be told. Counted always
     // rather than only when somebody is asking, because every one of them is
     // at an allocation, a sweep or a plot -- a program does millions of
@@ -323,6 +325,9 @@ void kest_ground_plots(const KestGround *ground, KestGroundPlots *into) {
 
 KestGround *kest_ground_new(void) {
     KestGround *ground = calloc(1, sizeof(KestGround));
+    if (ground != NULL) {
+        ground->taken_by = KEST_GROUND_INNERMOST;
+    }
     return ground;
 }
 
@@ -575,10 +580,12 @@ static uint32_t free_place(const Plot *plot, uint32_t from) {
 }
 
 static bool remember(KestGround *ground, void *at) {
-    if (ground->block_count == 0) {
+    uint32_t by = ground->taken_by < ground->block_count ? ground->taken_by
+                                                         : ground->block_count;
+    if (by == 0) {
         return true;
     }
-    struct Block *block = &ground->blocks[ground->block_count - 1];
+    struct Block *block = &ground->blocks[by - 1];
     if (block->count == block->capacity) {
         size_t bigger = block->capacity == 0 ? 32 : block->capacity * 2;
         void **grown = realloc(block->took, bigger * sizeof(void *));
@@ -1131,6 +1138,10 @@ void kest_ground_close(KestGround *ground) {
 #if KEST_CHECKED
     holds_together(ground, "a block of working memory closing");
 #endif
+}
+
+void kest_ground_taken_by(KestGround *ground, uint32_t blocks) {
+    ground->taken_by = blocks;
 }
 
 uint32_t kest_ground_open_count(const KestGround *ground) {

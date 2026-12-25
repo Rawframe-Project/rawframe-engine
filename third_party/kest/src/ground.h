@@ -199,6 +199,14 @@ void kest_ground_close(KestGround *ground);
 // run that stopped in the middle.
 uint32_t kest_ground_open_count(const KestGround *ground);
 
+// Whose what is taken from here on is: that of the innermost of the first
+// `blocks` open blocks, which gives it back when it closes, or of none for
+// nought. A thing made outside a block and grown inside it is given room that
+// lasts as long as it does. KEST_GROUND_INNERMOST is what it is otherwise, and
+// what a caller puts back.
+#define KEST_GROUND_INNERMOST UINT32_MAX
+void kest_ground_taken_by(KestGround *ground, uint32_t blocks);
+
 // What is in places that are handed out, which is what a ceiling is held
 // against and what a host is told a program is holding. It goes down when a
 // sweep gives places back, which is the whole of why this is here.

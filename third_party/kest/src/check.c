@@ -63,6 +63,10 @@ typedef struct {
     // What was in scope before it, as `Checker.among` counts, which is what is
     // again once it is dropped.
     uint32_t among;
+    // The hash of its name, and one more than the place of the name before it
+    // that falls where this one does; see `Checker.fall`.
+    uint32_t hash;
+    uint32_t under;
 } Local;
 
 typedef struct {
@@ -70,6 +74,9 @@ typedef struct {
     Local *locals;
     uint32_t local_count;
     uint32_t local_capacity;
+    // Where the names in scope fall by their hash: one more than the place of
+    // the last that did, as many places as `local_capacity`.
+    uint32_t *fall;
     uint32_t depth;
     // Which names are in scope, as a number no other set of them has in this
     // program: what an argument is found to be holds among these and no others.
@@ -392,14 +399,24 @@ static void expected_for(Checker *checker, KestSpan span, const KestType *want,
 }
 
 static Local *find_local(Checker *checker, const char *name, size_t length) {
-    // Backwards, so the innermost declaration of a name is the one found.
-    for (uint32_t i = checker->local_count; i > 0; i--) {
-        Local *local = &checker->locals[i - 1];
-        if (kest_word_same(local->name, name, length)) {
-            return local;
+    if (checker->local_count == 0) {
+        return NULL;
+    }
+    // The last declared first, so the innermost declaration of a name is the
+    // one found.
+    uint32_t hash = kest_name_hash(name, length);
+    uint32_t looked = 0;
+    Local *found = NULL;
+    for (uint32_t at = checker->fall[hash & (checker->local_capacity - 1)];
+         at > 0 && found == NULL; at = checker->locals[at - 1].under) {
+        Local *local = &checker->locals[at - 1];
+        looked++;
+        if (local->hash == hash && kest_word_same(local->name, name, length)) {
+            found = local;
         }
     }
-    return NULL;
+    kest_diags_looked(checker->program->diags, looked);
+    return found;
 }
 
 // Dropping a scope, and what nothing in it read. A local is a name for a value
@@ -424,7 +441,10 @@ static void forget_from(Checker *checker, uint32_t mark) {
     if (checker->local_count > mark) {
         checker->among = checker->locals[mark].among;
     }
-    checker->local_count = mark;
+    for (; checker->local_count > mark; checker->local_count--) {
+        const Local *gone = &checker->locals[checker->local_count - 1];
+        checker->fall[gone->hash & (checker->local_capacity - 1)] = gone->under;
+    }
 }
 
 // `let` nothing reads is the one name in this language nobody at all can be
@@ -570,7 +590,20 @@ static void declare_named(Checker *checker, const char *name, uint32_t length,
             memcpy(moved, checker->locals,
                    sizeof(Local) * checker->local_count);
         }
+        uint32_t *fall =
+            KEST_ARENA_ARRAY(checker->program->arena, uint32_t, grown);
+        if (fall == NULL) {
+            checker->out_of_memory = true;
+            return;
+        }
+        memset(fall, 0, grown * sizeof *fall);
+        for (uint32_t i = 0; i < checker->local_count; i++) {
+            uint32_t *last = &fall[moved[i].hash & (grown - 1)];
+            moved[i].under = *last;
+            *last = i + 1;
+        }
         checker->locals = moved;
+        checker->fall = fall;
         checker->local_capacity = grown;
     }
 
@@ -584,8 +617,14 @@ static void declare_named(Checker *checker, const char *name, uint32_t length,
     Local *local = &checker->locals[checker->local_count++];
     Local fresh = {name,  type,  span,  checker->depth, false, false,
                    false, false, false, false,          false, false,
-                   NULL,  false, false, false,          among};
+                   NULL,  false, false, false,          among, 0,
+                   0};
     *local = fresh;
+    local->hash = kest_name_hash(name, length);
+    uint32_t *last =
+        &checker->fall[local->hash & (checker->local_capacity - 1)];
+    local->under = *last;
+    *last = checker->local_count;
 }
 
 // Whether writing through this path can be seen after the statement. An array
@@ -1016,7 +1055,9 @@ static const char *nearest_name(Checker *checker, const char *name,
     // the shortest worth answering about -- `io` and `os` are names a file
     // writes -- and what keeps those from being answered wrongly is the rule
     // above, which says nothing when more than two are level.
-    if (length < 2) {
+    if (length < 2 || !kest_diags_guesses(checker->program->diags,
+                                          checker->local_count +
+                                              checker->program->global_count)) {
         return NULL;
     }
     uint32_t limit = length <= 5 ? 1 : (uint32_t)length / 3;
@@ -1519,9 +1560,10 @@ static void report_unimported(Checker *checker, KestSpan name) {
 // The nearest case of an enum or bit of a set, held to the same limit as every
 // other suggestion: a third of what was written, and nothing under three
 // characters, because every short name is one edit from every other.
-static const char *nearest_case(const KestType *choice, const char *name,
-                                size_t length) {
-    if (length < 3) {
+static const char *nearest_case(Checker *checker, const KestType *choice,
+                                const char *name, size_t length) {
+    if (length < 3 ||
+        !kest_diags_guesses(checker->program->diags, choice->case_count)) {
         return NULL;
     }
     uint32_t limit = length == 3 ? 1 : (uint32_t)length / 3;
@@ -1542,13 +1584,13 @@ static const char *nearest_case(const KestType *choice, const char *name,
 static const KestVariantType *find_case(Checker *checker,
                                         const KestType *choice, KestSpan name) {
     const char *text = span_text(checker, name);
-    for (uint32_t i = 0; i < choice->case_count; i++) {
-        if (kest_word_same(choice->cases[i].name, text, name.length)) {
-            // The cases belong to the type and this is the one door to them,
-            // whether the name is being built, tested or answered.
-            choice->cases[i].named = true;
-            return &choice->cases[i];
-        }
+    KestVariantType *found =
+        kest_case_called(checker->program, choice, text, name.length);
+    if (found != NULL) {
+        // The cases belong to the type and this is the one door to them,
+        // whether the name is being built, tested or answered.
+        found->named = true;
+        return found;
     }
     // A set names bits and an enum names cases, and a reader is told which
     // of the two they are looking at by the word the declaration uses.
@@ -1558,7 +1600,7 @@ static const KestVariantType *find_case(Checker *checker,
 
     // One that is nearly it is what was meant, and the whole list beside it is
     // noise. Everything it has is worth showing when nothing is nearly it.
-    const char *nearest = nearest_case(choice, text, name.length);
+    const char *nearest = nearest_case(checker, choice, text, name.length);
     if (nearest != NULL) {
         suggest(checker, "did you mean `%s`?", nearest);
         return NULL;
@@ -1568,6 +1610,7 @@ static const KestVariantType *find_case(Checker *checker,
     // diagnostic itself rather than by a rule written here: a list that
     // stops without saying so is a list a reader believes, and where the
     // stopping happens is where it is known.
+    kest_diags_looked(checker->program->diags, choice->case_count);
     for (uint32_t i = 0; i < choice->case_count; i++) {
         kest_diags_note(checker->program->diags, choice->declared_in,
                         choice->cases[i].span, "this one it has");
@@ -3366,13 +3409,8 @@ static KestType *copy_wanted(Checker *checker, KestExpr *expr, KestType *shape,
 
 static const KestVariantType *
 case_called(Checker *checker, const KestType *shape, KestSpan name) {
-    for (uint32_t c = 0; c < shape->case_count; c++) {
-        if (kest_word_same(shape->cases[c].name, span_text(checker, name),
-                           name.length)) {
-            return &shape->cases[c];
-        }
-    }
-    return NULL;
+    return kest_case_called(checker->program, shape, span_text(checker, name),
+                            name.length);
 }
 
 // Which copy of an enum shape a case is building. What it is built with says
@@ -3747,14 +3785,9 @@ static bool calls_a_field(Checker *checker, KestExpr *expr) {
     if (is_error(object) || object->tag != KEST_T_STRUCT) {
         return false;
     }
-    const char *name = span_text(checker, callee->field.name);
-    for (uint32_t i = 0; i < object->member_count; i++) {
-        if (kest_word_same(object->members[i].name, name,
-                           callee->field.name.length)) {
-            return true;
-        }
-    }
-    return false;
+    return kest_member_called(checker->program, object,
+                              span_text(checker, callee->field.name),
+                              callee->field.name.length) != NULL;
 }
 
 // The module a type was declared in, which is the other place a function
@@ -3811,7 +3844,8 @@ static const char *imported_taking(Checker *checker, KestSpan name,
                                    const KestType *first, const char *from,
                                    size_t from_length) {
     KestProgram *program = checker->program;
-    if (program->diags->muted) {
+    if (program->diags->muted ||
+        !kest_diags_guesses(program->diags, program->global_count)) {
         return NULL;
     }
     for (uint32_t i = 0; i < program->global_count; i++) {
@@ -4496,6 +4530,8 @@ static const KestDecl *written_at(Checker *checker, const KestType *callee) {
     if (callee->symbol == NULL) {
         return NULL;
     }
+    kest_diags_looked(program->diags,
+                      program->instance_count + program->global_count);
     for (uint32_t i = 0; i < program->instance_count; i++) {
         if (program->instances[i].symbol != NULL &&
             strcmp(program->instances[i].symbol, callee->symbol) == 0) {
@@ -4605,6 +4641,10 @@ static const char *names_a_function(Checker *checker, KestSpan name) {
     if (found != NULL && found->type != NULL && found->type->tag == KEST_T_FN) {
         return found->name;
     }
+    if (!kest_diags_guesses(checker->program->diags,
+                            checker->program->global_count)) {
+        return NULL;
+    }
     // And under whatever this file imported: `upper` is `text.upper`, and
     // what somebody has to write is the whole of that.
     for (uint32_t i = 0; i < checker->program->global_count; i++) {
@@ -4626,7 +4666,8 @@ static const char *names_a_function(Checker *checker, KestSpan name) {
 static const char *nearest_under(Checker *checker, const char *module,
                                  size_t module_length, const char *name,
                                  size_t length) {
-    if (length < 3) {
+    if (length < 3 || !kest_diags_guesses(checker->program->diags,
+                                          checker->program->global_count)) {
         return NULL;
     }
     uint32_t limit = length == 3 ? 1 : (uint32_t)length / 3;
@@ -4845,19 +4886,19 @@ static KestType *check_field(Checker *checker, KestExpr *expr,
     size_t length = expr->field.name.length;
 
     if (object->tag == KEST_T_STRUCT) {
-        for (uint32_t i = 0; i < object->member_count; i++) {
-            if (kest_word_same(object->members[i].name, name, length)) {
-                if (object->members[i].own && !reaches_own(checker, object)) {
-                    refuse_own(checker, expr->field.name, object,
-                               &object->members[i]);
-                    return error_type(checker);
-                }
-                return object->members[i].type;
+        const KestMember *member =
+            kest_member_called(checker->program, object, name, length);
+        if (member != NULL) {
+            if (member->own && !reaches_own(checker, object)) {
+                refuse_own(checker, expr->field.name, object, member);
+                return error_type(checker);
             }
+            return member->type;
         }
         report(checker, expr->field.name, "K0307", "`%s` has no field `%.*s`",
                type_name(checker, object), (int)length, name);
-        const char *nearest = kest_nearest_member(object, name, length);
+        const char *nearest =
+            kest_nearest_member(checker->program, object, name, length);
         // One this file cannot name is not one to suggest: a reader told to
         // write it would be refused for writing it.
         if (nearest != NULL && !reaches_own(checker, object)) {
@@ -5451,6 +5492,26 @@ static size_t name_combination(KestType *const *subjects, uint32_t count,
 // lines, and a check reading the message read the second of them.
 #define MAX_SUBJECTS 8
 
+// The type of a value that is one of several, `given` being that of the first.
+// One of two functions is neither by name, whichever way it is taken.
+static KestType *one_of_several(Checker *checker, const KestExpr *expr,
+                                KestType *given) {
+    bool may_be_none = given->tag == KEST_T_OPTIONAL;
+    KestType *held =
+        kest_held_as(checker->program, may_be_none ? given->element : given);
+    if (may_be_none && held != NULL) {
+        held = held == given->element
+                   ? given
+                   : kest_optional_of(checker->program, held,
+                                      checker->program->source, expr->span);
+    }
+    if (held == NULL) {
+        checker->out_of_memory = true;
+        return error_type(checker);
+    }
+    return held;
+}
+
 static KestType *check_match(Checker *checker, KestExpr *expr,
                              const KestType *expected) {
     KestChoose *choose = expr->choose;
@@ -5752,7 +5813,7 @@ static KestType *check_match(Checker *checker, KestExpr *expr,
             expected_but(checker, value->span, given, value->type, "this arm");
         }
     }
-    return given;
+    return one_of_several(checker, expr, given);
 }
 
 // What is between the quotes, or -1 with a reason given. The escapes are the
@@ -5800,7 +5861,9 @@ static int64_t byte_of(Checker *checker, KestSpan span) {
 }
 
 // The case of a `failure` enum that says it worked, or NULL.
-static const KestVariantType *ok_case(const KestType *choice) {
+static const KestVariantType *ok_case(Checker *checker,
+                                      const KestType *choice) {
+    kest_diags_looked(checker->program->diags, choice->case_count);
     for (uint32_t c = 0; c < choice->case_count; c++) {
         if (choice->cases[c].ok) {
             return &choice->cases[c];
@@ -5854,7 +5917,7 @@ static KestType *check_try(Checker *checker, KestExpr *expr) {
         return made->element;
     }
     if (made->tag == KEST_T_ENUM && made->failure) {
-        const KestVariantType *ok = ok_case(made);
+        const KestVariantType *ok = ok_case(checker, made);
         // Refused where the enum was declared.
         if (ok == NULL || ok->payload_count != 1) {
             return error_type(checker);
@@ -6274,7 +6337,7 @@ static KestType *check_branch(Checker *checker, KestExpr *expr,
                          "this arm");
         }
     }
-    return given;
+    return one_of_several(checker, expr, given);
 }
 
 // `wait Walking`: where the next call carries on from, which is a case of the
@@ -6298,13 +6361,10 @@ static void check_wait(Checker *checker, KestStmt *stmt) {
         return;
     }
     const char *written = span_text(checker, stmt->wait.name);
-    uint32_t tag = cases->case_count;
-    for (uint32_t i = 0; i < cases->case_count; i++) {
-        if (kest_word_same(cases->cases[i].name, written,
-                           stmt->wait.name.length)) {
-            tag = i;
-        }
-    }
+    const KestVariantType *waited = kest_case_called(
+        checker->program, cases, written, stmt->wait.name.length);
+    uint32_t tag =
+        waited == NULL ? cases->case_count : (uint32_t)(waited - cases->cases);
     const char *enum_name = type_name(checker, cases);
     if (tag == cases->case_count) {
         report(checker, stmt->wait.name, "K0368",
@@ -6921,6 +6981,7 @@ static void check_stmt(Checker *checker, KestStmt *stmt) {
         break;
 
     case KEST_STMT_SCRATCH:
+        checker->program->scratches = true;
         checker->scratch_depth++;
         check_block(checker, &stmt->block);
         checker->scratch_depth--;
@@ -7259,7 +7320,7 @@ static void check_contracts(Checker *checker, const KestDecl *decl,
 static bool check_function(KestProgram *program, Checker *checker,
                            const KestDecl *decl, KestType *signature) {
     const char *name = kest_span_text(program->source, decl->name);
-    checker->local_count = 0;
+    forget_from(checker, 0);
     checker->among = ++program->scopes;
     checker->depth = 0;
     checker->loop_depth = 0;
@@ -7696,11 +7757,7 @@ bool kest_check_bodies(KestProgram *program, KestUnits *units) {
         }
         // A `[T; N]` reads it before there is a symbol to mark, so the names
         // those counted with are kept and read here.
-        bool counted = false;
-        for (uint32_t c = 0; c < program->counted_count && !counted; c++) {
-            counted = is_called(symbol, program->counted[c]);
-        }
-        if (counted) {
+        if (kest_counted_with(program, symbol)) {
             continue;
         }
         kest_diags_in(program->diags, symbol->source);

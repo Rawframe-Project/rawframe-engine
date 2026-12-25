@@ -124,15 +124,25 @@ static void send(Server *server, const char *body, size_t length) {
 // Where a byte offset is, as a client counts: lines from nought, and columns
 // in sixteen-bit units, which is what LSP means by a character unless the
 // client says otherwise.
-static void locate(const char *text, size_t length, size_t offset,
-                   uint32_t *line, uint32_t *column) {
-    uint32_t at_line = 0;
-    size_t line_start = 0;
-    for (size_t i = 0; i < offset && i < length; i++) {
-        if (text[i] == '\n') {
-            at_line++;
-            line_start = i + 1;
-        }
+static void locate(KestSaid *out, const char *text, size_t length,
+                   size_t offset, uint32_t *line, uint32_t *column) {
+    if (offset > length) {
+        offset = length;
+    }
+    if (out->text != text) {
+        out->text = text;
+        out->at = 0;
+        out->line = 0;
+    }
+    for (; out->at < offset; out->at++) {
+        out->line += text[out->at] == '\n' ? 1 : 0;
+    }
+    for (; out->at > offset; out->at--) {
+        out->line -= text[out->at - 1] == '\n' ? 1 : 0;
+    }
+    size_t line_start = offset;
+    while (line_start > 0 && text[line_start - 1] != '\n') {
+        line_start--;
     }
     uint32_t units = 0;
     for (size_t i = line_start; i < offset && i < length;) {
@@ -144,7 +154,7 @@ static void locate(const char *text, size_t length, size_t offset,
         units += wide == 4 ? 2 : 1;
         i += wide;
     }
-    *line = at_line;
+    *line = out->line;
     *column = units;
 }
 
@@ -174,10 +184,10 @@ static void put_range(KestSaid *out, const char *text, size_t length,
                       size_t from, size_t count) {
     uint32_t line = 0;
     uint32_t column = 0;
-    locate(text, length, from, &line, &column);
+    locate(out, text, length, from, &line, &column);
     kest_wire_sayf(out, "{\"start\":{\"line\":%u,\"character\":%u},", line,
                    column);
-    locate(text, length, from + count, &line, &column);
+    locate(out, text, length, from + count, &line, &column);
     kest_wire_sayf(out, "\"end\":{\"line\":%u,\"character\":%u}}", line,
                    column);
 }
@@ -308,7 +318,7 @@ static void build_again(Server *server) {
     free(over);
     if (server->build != NULL) {
         kest_build_index_names(server->build, true);
-        kest_build_check(server->build);
+        kest_build_check_bodies(server->build);
         server->built = copy_of(file->path, strlen(file->path));
     }
 }

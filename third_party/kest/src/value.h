@@ -556,6 +556,12 @@ typedef struct {
     uint32_t last;
 } KestConstPlace;
 
+// Slots of the parameters, a bit each: the last is all that are past the
+// others.
+#define KEST_MOST_SLOTS 62u
+#define KEST_ANY_SLOT UINT64_MAX
+uint64_t kest_slot_bits(uint32_t first, uint32_t count);
+
 typedef struct {
     const char *name;
     // The same name as it was written, which is the name without what tells
@@ -705,6 +711,19 @@ typedef struct {
     // it. What lets a walk that calls it be proved inside its array. Set by
     // the compiler when the body is finished.
     bool keeps_runs;
+    // Which arrays and stores that it was handed it may put a piece of text,
+    // an array, a store or something that holds one into, by the bits of
+    // `kest_inside_bit`: one that it made, and one that it was handed too. Set
+    // by the compiler when every body is written, and proved like the
+    // promises.
+    uint64_t puts_made;
+    uint64_t puts_handed;
+    // And whose, by the slots of its parameters (`kest_slot_bits`): out of
+    // which it takes what it was handed, into which it puts that, and into
+    // which it puts what it made.
+    uint64_t puts_from;
+    uint64_t puts_into;
+    uint64_t puts_made_into;
     bool no_host;
     bool deterministic;
     // The same body, compiled by the host's compiler out of the C this
@@ -1356,6 +1375,7 @@ bool kest_module_disassemble_json(const KestModule *module,
     F(uint32_t, asked)                                                         \
     F(uint16_t, stride)                                                        \
     F(bool, borrowed)                                                          \
+    F(uint8_t, made_in)                                                        \
     F(unsigned char *, bytes)                                                  \
     F(const void *, of)
 #define KEST_CALL_FIELDS(F)                                                    \
