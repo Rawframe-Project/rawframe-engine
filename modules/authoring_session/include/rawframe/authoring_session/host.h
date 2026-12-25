@@ -11,6 +11,10 @@
 //   {"kind":"authoring.reply","id":1,"answer":{"kind":"authoring.welcome",
 //    "surfaceGeneration":1,"author":"ada","grants":["read","edit"]}}
 //
+// A record is at most 16 MiB in either direction. An answer past that is refused
+// with `limit_exceeded`, and so is one that finds two of the largest still waiting
+// to be taken; the change it answers, where it is one, is done all the same.
+//
 // A token holds a name and grants, each of a kind of record: `read` (what
 // reads: describe, read, history, assets, presence, and the like, and
 // saying one's own presence), `edit` (what changes the documents or their

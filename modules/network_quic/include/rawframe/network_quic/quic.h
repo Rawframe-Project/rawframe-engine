@@ -54,9 +54,9 @@ struct QuicSettings {
     /// its buffer has room. Off, it releases a send only once the peer has
     /// acknowledged it, so `pendingBytes` says what the peer has not
     /// received, as a provider promises: what a session's event bounds
-    /// and a link's last records rely on. On only for a network that reads
-    /// no pending bytes and sends large records in bursts, which the
-    /// buffer then absorbs.
+    /// and a link's last records rely on. On only for a network that asks no
+    /// more of `pendingBytes` than how much MsQuic has not copied yet, and
+    /// sends large records in bursts, which the buffer then absorbs.
     bool sendBuffering = false;
 };
 

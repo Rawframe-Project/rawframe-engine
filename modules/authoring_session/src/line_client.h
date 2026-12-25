@@ -4,6 +4,7 @@
 // client opens: the client side shared by a link to a
 // running Runtime's tooling endpoint and one to a shared session's host.
 
+#include "outbox.h"
 #include "rawframe/document/json.h"
 #include "rawframe/execution/time.h"
 #include "rawframe/network/provider.h"
@@ -26,8 +27,8 @@ namespace rawframe::authoring_session {
 
 class LineClient {
 public:
-    /// Over `provider`, taking lines of at most `maximumLine` bytes before
-    /// their newline: the most the endpoint sends at once.
+    /// Over `provider`, taking and sending lines of at most `maximumLine` bytes
+    /// before their newline: the longest record of the endpoint's protocol.
     LineClient(network::Provider& provider, std::size_t maximumLine) : provider_(provider), maximumLine_(maximumLine) {
     }
 
@@ -50,7 +51,7 @@ public:
 
     /// Sends one record answered later, its reply and what is said of it
     /// meanwhile (a cook's progress) kept for `heard` under the record's own
-    /// id. Whether it was sent.
+    /// id. Whether it is on its way.
     [[nodiscard]] bool send(std::string_view record);
     /// The number a record sent with `send` went out under, by the id it
     /// was given; none for one not waiting for its reply.
@@ -101,6 +102,7 @@ private:
     network::StreamId stream_;
     std::vector<network::Event> events_;
     std::string received_;
+    Outbox outbox_;
     /// The bytes of `received_` after its last newline: the line still
     /// coming.
     std::size_t open_ = 0;
