@@ -170,6 +170,8 @@ private:
     /// The other players' clients, started once the first's player is in.
     std::vector<process::Child> others_;
     std::filesystem::path directory_;
+    /// What the server and the first player's client are both told.
+    std::string ownPlayer_;
     PlaySettings settings_;
     /// How many times the server has been started, each on ports of its own.
     int launches_ = 0;

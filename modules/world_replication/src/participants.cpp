@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <set>
@@ -34,6 +35,10 @@ constexpr EventIdentity kListening{"replication", "listening"};
 constexpr EventIdentity kServerSummary{"replication", "server_summary"};
 constexpr EventIdentity kDivergence{"replication", "prediction_divergence"};
 constexpr EventIdentity kDivergenceCapture{"replication", "divergence_capture"};
+
+/// What the server's own player is sent per publish: more than any World
+/// changes in a tick.
+constexpr std::size_t kOwnStateBytesPerPublish = std::size_t{1} << 20U;
 
 constexpr std::string_view kServerNeeds[] = {world_runtime::kSimulation.name};
 constexpr std::string_view kMaybe[] = {network::kTransport.name,
@@ -116,6 +121,10 @@ public:
                             context.configuration().unsignedInteger("replication.egress_bytes_per_second", 65'536));
         const std::uint64_t kPerPublish =
             kEgress > (std::uint64_t{1} << 30U) ? 0 : kEgress * kRate.seconds * kPeriod / kRate.ticks;
+        own_ = ownPlayerGiven();
+        // Over a link slowed on purpose its own player plays as from elsewhere.
+        const std::size_t kOwnPerPublish = std::max(static_cast<std::size_t>(kPerPublish),
+                                                    transport->slowed() ? std::size_t{0} : kOwnStateBytesPerPublish);
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kCompensated,
                             context.configuration().unsignedInteger("replication.compensated_lag_ms", 250));
         if (kCompensated > 1000) {
@@ -161,6 +170,8 @@ public:
                     .maximumMapped = plan->maximumMapped(),
                     .statePeriod = static_cast<std::uint32_t>(kPeriod),
                     .stateBytesPerPublish = static_cast<std::size_t>(kPerPublish),
+                    .ownTicket = own_,
+                    .ownStateBytesPerPublish = kOwnPerPublish,
                     .mappingBytesPerPublish = static_cast<std::size_t>(kMappingBytes),
                     .mappingsPerPublish = static_cast<std::size_t>(kMappings),
                     .presence = presence,
@@ -318,7 +329,18 @@ private:
             return network::Reject{.reason = network::RejectReason::Unavailable,
                                    .message = "this player is already playing"};
         }
-        auto refusal = self->plan_->admit(hello);
+        // What the server's own player puts before their ticket is no word for
+        // the game, whose own rule is asked about the rest.
+        network::Hello asked = hello;
+        if (const auto kBehind = behindOwn(hello.ticket, self->own_); kBehind.has_value()) {
+            asked.ticket.assign(kBehind->begin(), kBehind->end());
+        }
+        if (asked.ticket.size() > network::kMaximumTicketBytes) {
+            ++self->refused_;
+            return network::Reject{.reason = network::RejectReason::TicketInvalid,
+                                   .message = "the ticket is over its bound"};
+        }
+        auto refusal = self->plan_->admit(asked);
         self->refused_ += refusal.has_value() ? 1 : 0;
         if (!refusal.has_value() && kIdentity.has_value()) {
             // Admitted in this pump, and not yet playing until it ends.
@@ -327,6 +349,7 @@ private:
         return refusal;
     }
 
+    std::vector<std::byte> own_;
     composition::ParticipantContext* context_ = nullptr;
     std::uint64_t refused_ = 0;
     /// The most players connected at once.
@@ -364,6 +387,16 @@ std::string hexOf(std::span<const std::byte> bytes) {
         made += "0123456789abcdef"[std::to_integer<unsigned>(kByte) & 0xFU];
     }
     return made;
+}
+
+std::vector<std::byte> ownPlayerGiven() {
+    const char* const kGiven = std::getenv("RAWFRAME_OWN_PLAYER");
+    std::vector<std::byte> own;
+    if (kGiven != nullptr && std::strlen(kGiven) == network::kOwnPlayerBytes) {
+        own.resize(network::kOwnPlayerBytes);
+        std::memcpy(own.data(), kGiven, own.size());
+    }
+    return own;
 }
 
 /// The two-sided capture is a development capability: a

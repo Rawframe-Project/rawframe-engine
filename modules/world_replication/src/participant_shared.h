@@ -27,6 +27,10 @@ namespace rawframe::world_replication {
 /// shipping build refuses the key that asks for it.
 [[nodiscard]] result::Result<bool> captureAsked(const composition::Configuration& configuration, std::string_view key);
 
+/// The secret whoever started this process gave a server and its own player
+/// alike (registrar.h); empty where it gave none.
+[[nodiscard]] std::vector<std::byte> ownPlayerGiven();
+
 /// The event lanes both sides declare: the engine's, the game's when
 /// it sends messages, its bound checked when the game loaded, and
 /// its command lane when it has commands, bound by the largest.

@@ -170,6 +170,13 @@ RAWFRAME_TEST(AChildIsNotGivenTheVariablesWithheldFromIt) {
     };
     RAWFRAME_EXPECT(kRead("RAWFRAME_WITHHELD", "withheld.txt") == "none");
     RAWFRAME_EXPECT(kRead("RAWFRAME_GIVEN", "given.txt") == "given");
+    // What is given it stands in place of this process's own.
+    auto other = Child::start({.program = RAWFRAME_PROCESS_CHILD,
+                               .arguments = {"variable", "RAWFRAME_GIVEN"},
+                               .output = scratch("other.txt"),
+                               .given = {{"RAWFRAME_GIVEN", "another"}}});
+    RAWFRAME_EXPECT(startedAll(other) && waitFor(*other) == 0 &&
+                    test::readFile(scratch("other.txt").string()) == "another");
     kSet("RAWFRAME_WITHHELD", "");
     kSet("RAWFRAME_GIVEN", "");
 }

@@ -1,5 +1,6 @@
 #include "rawframe/world_replication/server.h"
 
+#include "rawframe/base/secret.h"
 #include "rawframe/schema/stable_id.h"
 #include "rawframe/world/jumps.h"
 #include "rawframe/world_replication/checksum.h"
@@ -133,6 +134,17 @@ void ReplicationServer::State::lose(Peer& peer, SentState& sent) {
     }
 }
 
+std::optional<std::span<const std::byte>> behindOwn(std::span<const std::byte> ticket,
+                                                    std::span<const std::byte> own) noexcept {
+    const auto kText = [](std::span<const std::byte> bytes) {
+        return std::string_view{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+    };
+    if (own.empty() || ticket.size() < own.size() || !base::sameSecret(kText(ticket.first(own.size())), kText(own))) {
+        return std::nullopt;
+    }
+    return ticket.subspan(own.size());
+}
+
 std::size_t ReplicationServer::State::allowed(const Peer& peer) const noexcept {
     const std::size_t kDatagram = peer.accept.maximumDatagram;
     const std::uint64_t kSeconds = std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1);
@@ -141,10 +153,10 @@ std::size_t ReplicationServer::State::allowed(const Peer& peer) const noexcept {
     const std::size_t kMost = kClientHolds - std::max(kHeldForMappings, settings.mappingBytesPerPublish);
     // Before the product, which a budget without bound would overflow.
     const std::size_t kWindow =
-        settings.stateBytesPerPublish > kMost / kPublishes ? kMost : settings.stateBytesPerPublish * kPublishes;
+        peer.stateBytesPerPublish > kMost / kPublishes ? kMost : peer.stateBytesPerPublish * kPublishes;
     const std::size_t kLeft =
         peer.sent.size() >= kSentWindow || peer.unanswered >= kWindow ? 0 : kWindow - peer.unanswered;
-    return std::min(settings.stateBytesPerPublish, std::max(kLeft, kDatagram));
+    return std::min(peer.stateBytesPerPublish, std::max(kLeft, kDatagram));
 }
 
 std::uint64_t ReplicationServer::State::waitOf(const Peer& peer) const noexcept {
@@ -568,7 +580,8 @@ result::Result<std::unique_ptr<ReplicationServer>> ReplicationServer::create(net
         settings.mappingBytesPerPublish > kMostMappingBytesPerPublish || settings.mappingsPerPublish == 0 ||
         settings.mappingsPerPublish > kMostMappingsPerPublish || settings.inputFutureWindow == 0 ||
         settings.paceInterval == 0 || settings.statePeriod == 0 ||
-        settings.targetInputLead >= settings.inputFutureWindow) {
+        settings.targetInputLead >= settings.inputFutureWindow ||
+        (!settings.ownTicket.empty() && settings.ownStateBytesPerPublish < settings.stateBytesPerPublish)) {
         return refuse(result::ErrorClass::InvalidArgument,
                       ReplicationError::Malformed,
                       "the input codec is invalid, or a replication bound is zero or past its most");
@@ -750,13 +763,17 @@ void ReplicationServer::pump(world::World& world, world::TickIndex tick) {
             // Input ticks start after the origin, so "consumed through the
             // origin" names nothing consumed yet.
             const auto kIdentity = world_runtime::playerIdentity(event.requestedSession);
-            state.peers[event.connection.value] = Peer{.connection = event.connection,
-                                                       .accept = event.accept,
-                                                       .player = *player,
-                                                       .identity = kIdentity,
-                                                       .viewer = ++state.lastViewer,
-                                                       .nextInputTick = event.accept.tickOrigin + 1,
-                                                       .consumedInputTick = event.accept.tickOrigin};
+            const bool kOwn = behindOwn(event.ticket, state.settings.ownTicket).has_value();
+            state.peers[event.connection.value] =
+                Peer{.connection = event.connection,
+                     .accept = event.accept,
+                     .player = *player,
+                     .identity = kIdentity,
+                     .stateBytesPerPublish =
+                         kOwn ? state.settings.ownStateBytesPerPublish : state.settings.stateBytesPerPublish,
+                     .viewer = ++state.lastViewer,
+                     .nextInputTick = event.accept.tickOrigin + 1,
+                     .consumedInputTick = event.accept.tickOrigin};
             if (kIdentity.has_value() && state.settings.presence != nullptr) {
                 state.settings.presence->joined(world, *player, *kIdentity);
             }
