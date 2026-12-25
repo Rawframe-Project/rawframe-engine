@@ -146,7 +146,7 @@ public:
             double all = 0;
             for (const auto& [kName, kTime] : now) {
                 kept[kName].push_back(kTime);
-                all += kTime;
+                all += kName.starts_with('(') ? 0 : kTime;
             }
             if (!now.empty()) {
                 kept["ALL"].push_back(all);
