@@ -27,15 +27,33 @@ inline constexpr std::uint32_t kFieldCells = 254;
 /// triangles, a ground's height fields, a stand's trunks, and how far from its origin any of
 /// it reaches.
 struct PreparedMesh {
+    /// What each triangle or cell of a shape is of, by the identities a Model
+    /// would name the materials by.
+    class Materials {
+    public:
+        /// The next one's.
+        void add(std::uint64_t material);
+        /// Nought past the last, and below nought.
+        [[nodiscard]] std::uint64_t at(std::int32_t element) const noexcept;
+
+    private:
+        std::vector<std::uint64_t> named_;
+        /// Each one's place in `named_`, from the first that is not of the
+        /// first's: most shapes are all of one.
+        std::vector<std::uint16_t> places_;
+        std::size_t alike_ = 0;
+    };
     struct Piece {
         std::vector<m3Vec3> vertices;
         std::vector<std::uint16_t> indices;
+        Materials materials;
     };
     /// A square of a ground's cells, its first sample at `at`: heights row
     /// by row, X fastest, and what each cell is of where one is a hole.
     struct Field {
         std::vector<float> heights;
         std::vector<std::uint8_t> cells;
+        Materials materials;
         std::int32_t columns = 0;
         std::int32_t rows = 0;
         float cell = 0;
@@ -55,6 +73,9 @@ struct PreparedMesh {
     [[nodiscard]] bool empty() const noexcept {
         return pieces.empty() && fields.empty() && posts.empty();
     }
+    /// What a body's shape is of, made as the `shape`th of its shapes: they are
+    /// its fields, then its pieces, then its posts, which are of nothing.
+    [[nodiscard]] std::uint64_t materialOf(std::size_t shape, std::int32_t element) const noexcept;
 };
 
 /// Triangles in order, a piece closed when the next might not fit. A

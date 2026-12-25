@@ -454,8 +454,10 @@ RAWFRAME_TEST(ASphereSweptAndASphereOverlappedFindTheirBodies) {
 
 namespace {
 
-/// A flat square `size` meters across on y = 0, of `cells` by `cells` quads, facing up.
-std::shared_ptr<const mesh::Mesh> grid(std::uint32_t cells, float size) {
+/// A flat square `size` meters across on y = 0, of `cells` by `cells` quads,
+/// facing up, as many of them of each of `materials` in turn, from -Z on.
+std::shared_ptr<const mesh::Mesh>
+grid(std::uint32_t cells, float size, const std::vector<std::uint64_t>& materials = {0}) {
     mesh::Shape out;
     const float kStep = size / static_cast<float>(cells);
     for (std::uint32_t z = 0; z <= cells; ++z) {
@@ -471,7 +473,12 @@ std::shared_ptr<const mesh::Mesh> grid(std::uint32_t cells, float size) {
             out.indices.insert(out.indices.end(), {kA, kC, kA + 1, kA + 1, kC, kC + 1});
         }
     }
-    out.parts.push_back({.firstIndex = 0, .indexCount = static_cast<std::uint32_t>(out.indices.size())});
+    const auto kEach = static_cast<std::uint32_t>(out.indices.size() / materials.size());
+    for (const std::uint64_t kMaterial : materials) {
+        out.parts.push_back({.firstIndex = static_cast<std::uint32_t>(out.parts.size()) * kEach,
+                             .indexCount = kEach,
+                             .material = kMaterial});
+    }
     return std::make_shared<const mesh::Mesh>(*mesh::cooked(out));
 }
 
@@ -648,6 +655,80 @@ RAWFRAME_TEST(AMeshHoldsWhatFallsOnIt) {
     const world::EntityHandle kWide = fine.body(kCrate, {.y = 0.6});
     fine.run(180);
     RAWFRAME_EXPECT(std::abs(fine.pose(kWide).y - 0.5) < 0.01 && fine.pose(kWide).qw > 0.9999F);
+}
+
+RAWFRAME_TEST(AHitSaysWhatTheGroundIsOf) {
+    // Two layers in stripes of three cells, with a hole; and a floor of two
+    // parts, one of a material and one of none.
+    constexpr std::uint64_t kGrass = 0xA1E8;
+    constexpr std::uint64_t kRock = 0xD42B;
+    terrain::Ground land{.terrain = {.columns = 13, .rows = 13}};
+    land.terrain.layers = {{.name = "grass", .material = kGrass}, {.name = "rock", .material = kRock}};
+    land.terrain.heights.assign(std::size_t{13} * 13, 0);
+    land.terrain.holes.assign(std::size_t{12} * 12, 0);
+    land.terrain.holes[14] = 1;
+    for (std::uint32_t sample = 0; sample < 13 * 13; ++sample) {
+        const std::uint8_t kOfRock = (sample % 13) / 3 % 2 == 1 ? 255 : 0;
+        land.terrain.weights.push_back(static_cast<std::uint8_t>(255 - kOfRock));
+        land.terrain.weights.push_back(kOfRock);
+    }
+    constexpr std::uint64_t kParted = 0x77;
+    Physics3DSettings settings = floorOf(land);
+    settings.historyTicks = 4;
+    settings.meshCapacity = 8;
+    settings.meshes.push_back({.id = kParted, .mesh = grid(2, 4, {0, kRock})});
+    Scene scene{settings};
+    static_cast<void>(meshBody(scene, {}, kFloorMesh));
+    static_cast<void>(meshBody(scene, {.x = -10}, kParted));
+    static_cast<void>(scene.body(kGround, {.y = -20}));
+    scene.run(2);
+    const auto kRay = [&scene](double x, double z) {
+        return scene.physics->castRay(x, 1, z, 0, -40, 0, physics::kEveryClass);
+    };
+    std::size_t wrong = 0;
+    for (std::uint32_t row = 0; row < 12; ++row) {
+        for (std::uint32_t column = 0; column < 12; ++column) {
+            const std::uint64_t kLayer =
+                land.terrain.layers[terrain::strongestLayer(land.terrain, column, row)].material;
+            const std::uint64_t kWanted = row == 1 && column == 2 ? 0 : kLayer;
+            wrong += kRay(column + 0.3, row + 0.6).material == kWanted ? 0 : 1;
+            wrong += kRay(column + 0.6, row + 0.3).material == kWanted ? 0 : 1;
+        }
+    }
+    RAWFRAME_EXPECT(wrong == 0);
+    // Swept, and back in time, the same.
+    RAWFRAME_EXPECT(scene.physics->castSphere(4.5, 1, 6.5, 0.1F, 0, -4, 0, physics::kEveryClass).material == kRock);
+    RAWFRAME_EXPECT(scene.physics->castRayAt(4.5, 1, 6.5, 0, -4, 0, {.base = 0}, physics::kEveryClass).material ==
+                    kRock);
+    RAWFRAME_EXPECT(kRay(-10.5, -1).material == 0 && kRay(-10.5, 1).material == kRock);
+    // Ten materials, in a floor of squares and in a ground.
+    std::vector<std::uint64_t> many;
+    terrain::Ground wide{.terrain = {.columns = 11, .rows = 2}};
+    wide.terrain.heights.assign(22, 0);
+    wide.terrain.weights.assign(std::size_t{22} * 10, 0);
+    for (std::uint32_t each = 0; each < 10; ++each) {
+        many.push_back(100 + each);
+        wide.terrain.layers.push_back({.name = {}, .material = 100 + each});
+        wide.terrain.weights[(std::size_t{each} * 10) + each] = 255;
+        wide.terrain.weights[(std::size_t{11 + each} * 10) + each] = 255;
+    }
+    wide.terrain.weights[(std::size_t{10} * 10) + 9] = 255;
+    wide.terrain.weights[(std::size_t{21} * 10) + 9] = 255;
+    settings = floorOf(wide);
+    settings.meshCapacity = 8;
+    settings.meshes.push_back({.id = kParted, .mesh = grid(10, 10, many)});
+    Scene more{settings};
+    static_cast<void>(meshBody(more, {}, kFloorMesh));
+    static_cast<void>(meshBody(more, {.x = -10}, kParted));
+    more.run(1);
+    std::size_t other = 0;
+    for (std::uint32_t each = 0; each < 10; ++each) {
+        const auto kWide = more.physics->castRay(each + 0.3, 1, 0.6, 0, -4, 0, physics::kEveryClass);
+        const auto kSquares = more.physics->castRay(-10.3, 1, each - 4.6, 0, -4, 0, physics::kEveryClass);
+        other += kSquares.material == 100 + each ? 0 : 1;
+        other += kWide.material == wide.terrain.layers[terrain::strongestLayer(wide.terrain, each, 0)].material ? 0 : 1;
+    }
+    RAWFRAME_EXPECT(other == 0);
 }
 
 RAWFRAME_TEST(AMeshThatIsASensorIsAskedAndTouchesNothing) {

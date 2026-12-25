@@ -3,6 +3,7 @@
 // A closest cast's answer as the engine reads it: whether it hit, and the
 // hit. Maul3D gives the two apart, a flag and the hit it wrote.
 
+#include <cstdint>
 #include <maul3d/world.h>
 
 namespace rawframe::physics3d {
@@ -12,6 +13,9 @@ struct CastResult {
     m3Pos3 point{};
     m3Vec3 normal{};
     float fraction = 0;
+    /// The triangle or cell met, by its place in its shape; below nought for
+    /// any other shape.
+    std::int32_t element = -1;
     bool hit = false;
 };
 
@@ -20,6 +24,7 @@ struct CastResult {
                             .point = at.point,
                             .normal = at.normal,
                             .fraction = at.fraction,
+                            .element = at.element,
                             .hit = true}
                : CastResult{};
 }
