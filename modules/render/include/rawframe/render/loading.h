@@ -17,12 +17,16 @@ struct Lacking {
     std::uint32_t things = 0;
     /// How much has come so far, in any unit: a count that only grows.
     std::uint64_t come = 0;
+    /// Whether some of it is being made at this moment, such as a pipeline a
+    /// slow machine compiles for longer than `Loading::kLongestForNothing`.
+    bool making = false;
 };
 
 /// One loading, from the first iteration to the first whole picture. It is over
-/// once nobody lacks anything, or once nothing has come for `kLongestForNothing`
-/// while something is lacked: a mesh that cannot be read, or a server that does
-/// not answer, holds a picture back no longer. Once over it stays so.
+/// once nobody lacks anything, or once nothing has come or been in the making for
+/// `kLongestForNothing` while something is lacked: a mesh that cannot be read, or
+/// a server that does not answer, holds a picture back no longer. Once over it
+/// stays so.
 class Loading {
 public:
     static constexpr execution::MonotonicDuration kLongestForNothing = execution::MonotonicDuration::fromSeconds(5);
@@ -46,7 +50,8 @@ private:
     Lacking said_;
     std::uint32_t left_ = 1;
     std::uint64_t come_ = 0;
-    /// The last iteration, and how long it has been since something came.
+    /// The last iteration, and how long it has been since something came
+    /// or was in the making.
     std::optional<execution::MonotonicInstant> last_;
     execution::MonotonicDuration waited_{};
     bool over_ = false;

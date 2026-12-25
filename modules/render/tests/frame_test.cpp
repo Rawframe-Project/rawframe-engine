@@ -225,7 +225,7 @@ RAWFRAME_TEST(ALoadingEndsWithEveryViewWholeOrWhenNothingMoreComes) {
     constexpr auto kThree = [](int tenth) {
         return tenth < 30 ? Said{{.things = 9, .come = static_cast<std::uint64_t>(tenth)}} : Said{{.come = 30}};
     };
-    const std::array<Case, 9> kCases = {
+    const std::array<Case, 10> kCases = {
         Case{"nothing to draw but a UI",
              [](int) {
                  return Said{};
@@ -246,6 +246,13 @@ RAWFRAME_TEST(ALoadingEndsWithEveryViewWholeOrWhenNothingMoreComes) {
                                    : Said{{}};
              },
              90},
+        Case{"one pipeline compiled for twelve seconds, and a mesh missing for good",
+             [](int tenth) {
+                 return Said{{.things = 2, .making = tenth < 120}};
+             },
+             169,
+             1,
+             2},
         Case{"fewer in view, none of it come",
              [](int tenth) {
                  return Said{{.things = static_cast<std::uint32_t>(100 - tenth)}};
