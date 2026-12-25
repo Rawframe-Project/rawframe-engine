@@ -217,13 +217,11 @@ result::Status Composition::begin(std::size_t from, std::size_t to) {
     for (std::size_t index = from; index < to; ++index) {
         Slot& slot = slots_[index];
         slot.state = ParticipantState::Starting;
-        if (auto started = slot.object->start(*slot.context); !started.has_value()) {
-            // It may already own work, so it is unwound with the ones before.
-            unwind(index + 1);
-            return started;
-        }
-        slot.state = ParticipantState::Running;
+        // One whose start fails may already own work, so it is unwound with the
+        // ones before.
         started_ = index + 1;
+        RAWFRAME_TRY(slot.object->start(*slot.context));
+        slot.state = ParticipantState::Running;
     }
     return {};
 }
@@ -233,23 +231,31 @@ result::Status Composition::start() {
     slots_.resize(plan_->participants().size());
     undone_.reset();
     // Construction of all, in plan order: nothing starts work before it is done.
-    if (auto constructed = construct(0, slots_.size()); !constructed.has_value()) {
-        unwind(0);
-        return constructed;
+    result::Status done = construct(0, slots_.size());
+    if (done.has_value()) {
+        done = begin(0, slots_.size());
     }
-    RAWFRAME_TRY(begin(0, slots_.size()));
-    running_ = true;
-    return {};
+    if (!done.has_value()) {
+        unwind(started_);
+    }
+    running_ = done.has_value();
+    return done;
 }
 
-result::Status Composition::startAhead() {
+result::Status Composition::constructAhead() {
     RAWFRAME_CHECK(!running_ && slots_.empty(), "start on a composition that is already running");
     slots_.resize(plan_->participants().size());
     undone_.reset();
-    if (auto constructed = construct(0, plan_->ahead()); !constructed.has_value()) {
-        unwind(0);
-        return constructed;
-    }
+    return construct(0, plan_->ahead());
+}
+
+bool Composition::showsLoading() const noexcept {
+    return std::ranges::any_of(std::span{slots_}.first(plan_->ahead()), [](const Slot& slot) {
+        return slot.object->showsLoading();
+    });
+}
+
+result::Status Composition::startAhead() {
     return begin(0, plan_->ahead());
 }
 
@@ -261,12 +267,6 @@ result::Status Composition::startRest() {
     RAWFRAME_TRY(begin(plan_->ahead(), slots_.size()));
     running_ = true;
     return {};
-}
-
-bool Composition::showsLoading() const noexcept {
-    return std::ranges::any_of(run(), [](const Slot& slot) {
-        return slot.object->showsLoading();
-    });
 }
 
 void Composition::stop() noexcept {

@@ -132,7 +132,7 @@ public:
     /// still being made runs neither `presentation_extract` nor `present`.
     virtual void runHostPhase(HostPhase phase, const HostFrame& frame) noexcept;
 
-    /// Of one that starts ahead, once started: whether it has something to show
+    /// Of one that starts ahead, once constructed: whether it has something to show
     /// while the rest is constructed. Where none has, a Host constructs the rest
     /// at once instead.
     [[nodiscard]] virtual bool showsLoading() const noexcept;

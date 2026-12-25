@@ -105,8 +105,9 @@ struct ParticipantDeclaration {
     /// The Host phases this participant runs work in, as hostPhaseBit values.
     std::uint16_t hostPhases = 0;
     /// Whether it starts before all that is not: what puts something on the
-    /// screen. Its phases may run while the others are still constructed, on
-    /// another thread, so it depends only on what starts ahead as well.
+    /// screen. It may start, and its phases run, while the others are still
+    /// constructed on another thread, so it depends only on what starts ahead as
+    /// well.
     bool ahead = false;
 };
 

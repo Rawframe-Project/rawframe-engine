@@ -421,20 +421,28 @@ struct Host::State {
         next = clock.now();
 #if RAWFRAME_THREADS
         if (plan->ahead() > 0) {
-            if (auto started = composition->startAhead(); !started.has_value()) {
+            result::Status started = composition->constructAhead();
+            const bool kShows = started.has_value() && composition->showsLoading();
+            if (kShows) {
+                // Beside the start of those ahead too: opening the device takes
+                // as long as reading much of a game.
+                constructing.emplace([this] {
+                    constructed = composition->constructRest();
+                });
+                constructing->begin();
+            } else if (started.has_value()) {
+                started = composition->constructRest();
+            }
+            if (started.has_value()) {
+                started = composition->startAhead();
+            }
+            if (!started.has_value()) {
+                abandon();
                 refuse(started.error());
                 return false;
             }
-            if (!composition->showsLoading()) {
-                constructed = composition->constructRest();
-                return join();
-            }
             // `iterate` goes on from here.
-            constructing.emplace([this] {
-                constructed = composition->constructRest();
-            });
-            constructing->begin();
-            return true;
+            return kShows || join();
         }
 #endif
         if (auto started = composition->start(); !started.has_value()) {
@@ -457,6 +465,14 @@ struct Host::State {
             return false;
         }
         return activate();
+    }
+
+    /// Ends what is constructed beside early, if anything is.
+    void abandon() noexcept {
+        if (constructing.has_value()) {
+            root->cancel(execution::CancelReason::OwnerStopping);
+            constructing.reset();
+        }
     }
 
     /// Logs why the start was refused, and takes down what there is of it.
@@ -791,8 +807,7 @@ struct Host::State {
         if (constructing.has_value()) {
             // Stopped while it loads: what is being read ends early, and what
             // was constructed goes with the rest.
-            root->cancel(execution::CancelReason::OwnerStopping);
-            constructing.reset();
+            abandon();
             drainStart = clock.now();
         }
         settle();

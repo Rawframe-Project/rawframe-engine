@@ -170,18 +170,20 @@ public:
     ~Composition();
 
     [[nodiscard]] result::Status start();
-    /// The same in three steps, for a Host that shows something meanwhile.
-    /// Constructs and starts those that start ahead: their phases run from here
-    /// on. Rolls back by itself where it fails, as the third step does.
-    [[nodiscard]] result::Status startAhead();
-    /// Constructs the others, on any thread, beside the phases of those ahead.
-    /// Where it fails, or is not followed by the third, `stop` takes down what
-    /// there is.
-    [[nodiscard]] result::Status constructRest();
-    /// Starts the others, on the Host's thread between two iterations.
-    [[nodiscard]] result::Status startRest();
-    /// Whether one that started ahead shows something until the rest runs.
+    /// The same in four steps, for a Host that shows something meanwhile. Where
+    /// one of them fails, or the last does not follow, `stop` takes down what
+    /// there is. This constructs those that start ahead.
+    [[nodiscard]] result::Status constructAhead();
+    /// Whether one of those shows something until the rest runs.
     [[nodiscard]] bool showsLoading() const noexcept;
+    /// Starts them: their phases run from here on.
+    [[nodiscard]] result::Status startAhead();
+    /// Constructs the others, on any thread, beside the start and the phases of
+    /// those ahead.
+    [[nodiscard]] result::Status constructRest();
+    /// Starts the others, on the Host's thread between two iterations, once they
+    /// are constructed.
+    [[nodiscard]] result::Status startRest();
     void stop() noexcept;
 
     [[nodiscard]] bool running() const noexcept {

@@ -80,29 +80,36 @@ RAWFRAME_TEST(WhatStartsAheadRunsBeforeTheRestIsConstructed) {
     RAWFRAME_EXPECT(!kPlan({"c"}, problems).has_value());
     RAWFRAME_EXPECT(kinds(problems) == std::vector{ProblemKind::AheadOfItsProvider});
     problems.clear();
-    for (const bool kFails : {false, true}) {
+    // The rest constructed beside their start, whatever of it fails.
+    for (const std::string_view kFails : {"", "b", "c"}) {
         const auto kMade = kPlan({"a", "c"}, problems);
         RAWFRAME_EXPECT(kMade.has_value());
         if (!kMade.has_value()) {
             return;
         }
         RAWFRAME_EXPECT(kMade->ahead() == 2 && identities(*kMade) == (std::vector<std::string>{"a", "c", "b"}));
-        fixture().failConstruct = kFails ? "b" : "";
+        const bool kRest = kFails != "b";
+        const bool kAhead = kFails != "c";
+        fixture().failConstruct = kRest ? "" : "b";
+        fixture().failStart = kAhead ? "" : "c";
         ManualClock clock;
         CancellationScope root{clock};
         Composition composition{*kMade, HostServices{.clock = &clock, .scope = &root}};
-        std::vector<std::string> expected = {"construct a", "construct c", "start a", "start c"};
-        RAWFRAME_EXPECT(composition.startAhead().has_value() && fixture().journal == expected);
-        RAWFRAME_EXPECT(composition.constructRest().has_value() != kFails && !composition.running());
-        if (!kFails) {
+        RAWFRAME_EXPECT(composition.constructAhead().has_value());
+        RAWFRAME_EXPECT(composition.constructRest().has_value() == kRest);
+        RAWFRAME_EXPECT(composition.startAhead().has_value() == kAhead && !composition.running());
+        std::vector<std::string> expected = {"construct a", "construct c"};
+        expected.insert(expected.end(), kRest ? 1 : 0, "construct b");
+        expected.insert(expected.end(), {"start a", "start c"});
+        if (kRest && kAhead) {
             RAWFRAME_EXPECT(composition.startRest().has_value() && composition.running());
-            expected.insert(expected.end(), {"construct b", "start b", "quiesce b"});
+            expected.insert(expected.end(), {"start b", "quiesce b"});
         }
         composition.stop();
         expected.insert(expected.end(), {"quiesce c", "quiesce a"});
         for (const std::string_view kDone : {"stop ", "destroy "}) {
             for (const std::string_view kEach : {"b", "c", "a"}) {
-                if (!kFails || kEach != "b") {
+                if (kEach != "b" || (kRest && (kAhead || kDone == "destroy "))) {
                     expected.push_back(std::string{kDone} + std::string{kEach});
                 }
             }

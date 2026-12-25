@@ -19,7 +19,7 @@ public:
 
     /// The next one's read, as `ContentStore::read` gives it, refusals too. Call
     /// once for each resource, and wait for each before the next: what is read
-    /// ahead and not yet taken stays within some tens of megabytes.
+    /// ahead and not yet taken stays within some hundreds of megabytes.
     [[nodiscard]] result::Result<execution::AsyncHandle<VerifiedContent>> next();
 
 private:
