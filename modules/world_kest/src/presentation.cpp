@@ -20,6 +20,7 @@
 #include "rawframe/world_kest/sound_doors.h"
 #include "rawframe/world_kest/starts.h"
 #include "rawframe/world_kest/ui_queries.h"
+#include "rawframe/world_kest/view_doors.h"
 #include "rawframe/world_replication/client_worlds.h"
 #include "rawframe/world_runtime/system_failures.h"
 #include "sequences.h"
@@ -70,6 +71,7 @@ struct ClientPresentation::State {
     AnimationDoorContext animationDoors;
     PlayerDoorContext playerDoor;
     UiDoorContext uiDoor;
+    ViewDoorContext viewDoor;
     SoundDoorContext soundDoor;
     CursorDoorContext cursorDoor;
     DebugDoorContext debugDoor;
@@ -159,6 +161,7 @@ struct ClientPresentation::State {
             RAWFRAME_TRY(addAnimationDoors(doors, &animationDoors));
             RAWFRAME_TRY(addPlayerDoor(doors, &playerDoor));
             RAWFRAME_TRY(addUiDoors(doors, &uiDoor));
+            RAWFRAME_TRY(addViewDoors(doors, &viewDoor));
             RAWFRAME_TRY(addFrameDoors(doors, &frameDoor));
             RAWFRAME_TRY(services->addDoors(doors));
             kest::DoorTable tickly;
@@ -487,6 +490,10 @@ void ClientPresentation::askUi(const UiQueries* queries, std::size_t player) noe
     state_->uiDoor.player = player;
 }
 
+void ClientPresentation::seeThrough(const ViewQueries* views, std::size_t player) noexcept {
+    state_->viewDoor = {.queries = views, .player = player};
+}
+
 void ClientPresentation::drawIn(PresentedDrawings* drawings) noexcept {
     state_->debugDoor.drawings = drawings;
 }
@@ -521,8 +528,11 @@ constexpr diagnostics::EventIdentity kPresentedSummary{"world_kest", "presented_
 constexpr diagnostics::EventIdentity kUnpresented{"world_kest", "presentation_unavailable"};
 constexpr diagnostics::EventIdentity kPresentReloaded{"world_kest", "present_reloaded"};
 constexpr diagnostics::EventIdentity kPresentReloadRefused{"world_kest", "present_reload_refused"};
-constexpr std::string_view kPresentedMaybe[] = {
-    kPresentationPlan.name, world_replication::kClientWorlds.name, kUiQueries.name, kPresentationStarts.name};
+constexpr std::string_view kPresentedMaybe[] = {kPresentationPlan.name,
+                                                world_replication::kClientWorlds.name,
+                                                kUiQueries.name,
+                                                kViewQueries.name,
+                                                kPresentationStarts.name};
 constexpr std::uint64_t kMostTicksPerFrame = 4;
 constexpr std::uint32_t kServer = composition::only(composition::TargetRole::DedicatedServer);
 constexpr std::string_view kPresentedProvided[] = {
@@ -568,6 +578,12 @@ public:
             RAWFRAME_TRY_ASSIGN(ui_, context.capability(kUiQueries));
             for (std::size_t player = 0; player < presented_.size(); ++player) {
                 presented_[player].presentation->askUi(ui_, player);
+            }
+        }
+        if (context.has(kViewQueries.name)) {
+            RAWFRAME_TRY_ASSIGN(const ViewQueries* views, context.capability(kViewQueries));
+            for (std::size_t player = 0; player < presented_.size(); ++player) {
+                presented_[player].presentation->seeThrough(views, player);
             }
         }
         if (context.has(kPresentationStarts.name)) {

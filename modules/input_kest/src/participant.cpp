@@ -16,7 +16,8 @@ namespace rawframe::input_kest {
 
 namespace {
 
-constexpr std::string_view kProvides[] = {world_replication::kInputSourcePlan.name, kPlayerHaptics.name};
+constexpr std::string_view kProvides[] = {
+    world_replication::kInputSourcePlan.name, kPlayerHaptics.name, world_kest::kViewQueries.name};
 constexpr std::string_view kNeeds[] = {world_replication::kReplicationPlan.name, world_kest::kGameFiles.name};
 constexpr std::string_view kMayUse[] = {kFeed.name,
                                         view::kPlayerViews.name,
@@ -61,17 +62,21 @@ public:
         RAWFRAME_TRY_ASSIGN(const world_kest::GameFiles* game, context.capability(world_kest::kGameFiles));
         RAWFRAME_TRY_ASSIGN(const world_replication::ReplicationPlan* plan,
                             context.capability(world_replication::kReplicationPlan));
+        // Present systems ask for the views too, in a game without controls as
+        // well.
+        const view::PlayerViews* views = nullptr;
+        if (context.has(view::kPlayerViews.name)) {
+            RAWFRAME_TRY_ASSIGN(views, context.capability(view::kPlayerViews));
+        }
+        views_.answerFrom(views);
         if (!game->named() || !plan->input().has_value()) {
             sources_ = std::make_unique<NoSources>();
             return {};
         }
-        SourceSettings settings{.game = game, .inputSize = plan->input()->size};
+        SourceSettings settings{.game = game, .inputSize = plan->input()->size, .views = views};
         settings.emitter = context.emitter();
         if (context.has(kFeed.name)) {
             RAWFRAME_TRY_ASSIGN(settings.feed, context.capability(kFeed));
-        }
-        if (context.has(view::kPlayerViews.name)) {
-            RAWFRAME_TRY_ASSIGN(settings.views, context.capability(view::kPlayerViews));
         }
         if (context.has(view::kHeadsetEyes.name)) {
             RAWFRAME_TRY_ASSIGN(settings.headset, context.capability(view::kHeadsetEyes));
@@ -124,10 +129,14 @@ public:
         if (capability == kPlayerHaptics.name) {
             return composition::provideAs<PlayerHaptics>(*sources_);
         }
+        if (capability == world_kest::kViewQueries.name) {
+            return composition::provideAs<world_kest::ViewQueries>(views_);
+        }
         return {};
     }
 
 private:
+    PlayerViewQueries views_;
     std::unique_ptr<InputSources> sources_;
 };
 

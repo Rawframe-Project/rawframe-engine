@@ -1,14 +1,17 @@
 module rawframe.view
 
-// The player's view: where a game's sample program turns a point
+// The player's view: where a game's sample function turns a point
 // of the view, such as the mouse's pointer, into a ray into the World or a
-// point on the canvas's plane, and a World point into where it shows. View
+// point on the canvas's plane, and where a present or frame system asks where
+// a World point shows, to put a node there with `ui.fromView`. View
 // points are logical pixels from the view's top left, y down;
 // the pointer is the window's, so the view's `place` says where the view
 // is in the window: the pointer less its left and top is the view's point.
 // The view is the one the player's client last showed, through the
 // player's camera: the scene's perspective view, or the canvas's
-// orthographic one. A bot, and a client before its first frame, has none.
+// orthographic one. So what is put by it is one picture behind a camera that
+// turns. In a headset it is the game's camera and not the player's eyes. A bot,
+// a client before its first frame, and every simulation have none.
 // Each verb reads and changes nothing else, so each is safe for untrusted
 // code.
 

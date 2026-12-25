@@ -23,6 +23,7 @@
 #include "rawframe/world_kest/log_doors.h"
 #include "rawframe/world_kest/starts.h"
 #include "rawframe/world_kest/ui_queries.h"
+#include "rawframe/world_kest/view_doors.h"
 #include "rawframe/world_kest/volumes.h"
 #include "rawframe/world_replication/messages.h"
 
@@ -119,6 +120,10 @@ public:
     /// The UI whose ranges `UI.value` reads, local player `player`'s view
     /// of it; none answers nought. `queries` outlives it.
     void askUi(const UiQueries* queries, std::size_t player) noexcept;
+    /// What `rawframe.view` answers its systems from, local player `player`'s
+    /// view as it was last shown; none answers that there is no view. `views`
+    /// outlives it.
+    void seeThrough(const ViewQueries* views, std::size_t player) noexcept;
     /// Where its present systems' `Sound.volume` writes the player's
     /// volumes; none, as in a simulation, for nowhere. `volumes`
     /// outlives it.

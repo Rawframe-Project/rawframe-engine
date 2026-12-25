@@ -14,6 +14,7 @@
 #include "rawframe/world/persistent.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/ui_queries.h"
+#include "rawframe/world_kest/view_doors.h"
 
 #include <algorithm>
 #include <array>
@@ -481,7 +482,7 @@ fn draw(count: i32, views: [canvas.Camera]) {
                     kCount(drawings, Kind::Sphere) == 0 && kCount(drawings, Kind::Arrow) == 0 && drawings.leftOut == 1);
 }
 
-RAWFRAME_TEST(APresentSystemReadsWhatThePlatformCovers) {
+RAWFRAME_TEST(APresentSystemReadsItsOwnPlayersView) {
     // The view framed from what is covered: its offsets the top and the
     // bottom, its height the left and the right; and to the offsets where a
     // point of the view lies for a node.
@@ -489,15 +490,17 @@ RAWFRAME_TEST(APresentSystemReadsWhatThePlatformCovers) {
 
 import rawframe.canvas
 import rawframe.ui
+import rawframe.view
 
 fn clear(count: i32, views: [canvas.Camera]) {
     let covered = ui.safeArea()
-    let there = ui.fromView(8.0, 16.0)
+    let shown = view.worldToPoint(1.0, 2.0, 3.0)
+    let there = ui.fromView(shown.x, shown.y)
     let i = 0
     while i < count {
         views[i].offsetX = covered.top + there.x
         views[i].offsetY = covered.bottom + there.y
-        views[i].height = covered.left + covered.right
+        views[i].height = covered.left + covered.right + f32(shown.failure) * 1000.0
         i = i + 1
     }
 }
@@ -540,9 +543,10 @@ fn clear(count: i32, views: [canvas.Camera]) {
     const auto kView = [&] {
         return static_cast<const Camera*>(mirror.getErased(kPlayer, *kRegistry->find(kViewId)));
     };
-    // No UI asked: nothing is covered, and a point is where it is.
+    // No UI asked and no view told, as in a client before its first picture:
+    // nothing is covered, and the World is nowhere to be seen.
     RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
-    RAWFRAME_EXPECT(kView() != nullptr && kView()->offsetX == 8 && kView()->offsetY == 16 && kView()->height == 0);
+    RAWFRAME_EXPECT(kView() != nullptr && kView()->offsetX == 0 && kView()->offsetY == 0 && kView()->height == 1000);
     // A phone's notch above, its home indicator below, the second
     // player's view covered on the left.
     struct Covered final : UiQueries {
@@ -559,12 +563,38 @@ fn clear(count: i32, views: [canvas.Camera]) {
             return player == 0 ? std::array<float, 2>{point[0] / 2, point[1] / 4} : point;
         }
     } covered;
+    // Each player's camera shows the World its own way.
+    struct Seen final : ViewQueries {
+        ViewPlace scenePlace(std::size_t /*player*/) const noexcept override {
+            return {};
+        }
+        ViewPlace canvasPlace(std::size_t /*player*/) const noexcept override {
+            return {};
+        }
+        ViewRay pointToRay(std::size_t /*player*/, const std::array<float, 2>& /*point*/) const noexcept override {
+            return {};
+        }
+        ViewPoint worldToPoint(std::size_t player, const std::array<double, 3>& world) const noexcept override {
+            const auto kBy = static_cast<float>(player + 1);
+            return {.x = static_cast<float>(world[0] * 8) * kBy, .y = static_cast<float>(world[1] * 8) * kBy};
+        }
+        ViewPoint2D pointToWorld2D(std::size_t /*player*/,
+                                   const std::array<float, 2>& /*point*/) const noexcept override {
+            return {};
+        }
+        ViewPoint world2DToPoint(std::size_t /*player*/,
+                                 const std::array<double, 2>& /*world*/) const noexcept override {
+            return {};
+        }
+    } seen;
     (*presentation)->askUi(&covered, 0);
+    (*presentation)->seeThrough(&seen, 0);
     RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
     RAWFRAME_EXPECT(kView()->offsetX == 59 + 4 && kView()->offsetY == 34 + 4 && kView()->height == 0);
     (*presentation)->askUi(&covered, 1);
+    (*presentation)->seeThrough(&seen, 1);
     RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
-    RAWFRAME_EXPECT(kView()->offsetX == 8 && kView()->offsetY == 16 && kView()->height == 21);
+    RAWFRAME_EXPECT(kView()->offsetX == 16 && kView()->offsetY == 32 && kView()->height == 21);
 }
 
 RAWFRAME_TEST(APresentationRunsAReloadedProgram) {
