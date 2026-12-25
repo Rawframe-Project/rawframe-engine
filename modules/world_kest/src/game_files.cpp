@@ -42,22 +42,28 @@ std::unexpected<result::Error> unreadable(std::string_view why, std::string_view
             .withContext("path", where)};
 }
 
-/// The largest document, sidecar, or Kest file a game reads.
+/// The largest sidecar or Kest file a game reads.
 constexpr std::size_t kLargestFile = std::size_t{1} << 20U;
 /// The largest description: the lines one may have, 128 bytes each, where a
 /// line naming a mesh takes some 40.
 constexpr std::size_t kLargestDescription = kMaximumGameLines * 128;
 static_assert(kLargestDescription == std::size_t{8} << 20U);
-/// The largest scene: what the cook reads one up to, so that a game that
-/// cooks can be opened.
-constexpr std::size_t kLargestScene = document::ReadLimits{}.maximumBytes;
+/// The largest document, a scene or a terrain: what its own reader takes, as
+/// the cook does, so that a game that cooks can be opened.
+constexpr std::size_t kLargestDocument = document::ReadLimits{}.maximumBytes;
+/// The largest stand: the plants one may have, 128 bytes a line, where one
+/// takes some 15.
+constexpr std::size_t kLargestStand = std::size_t{1} << 27U;
 
 /// The most bytes the file at `path`, relative to the game, may have.
 std::size_t mostOf(std::string_view path, std::string_view description) {
     if (path == description) {
         return kLargestDescription;
     }
-    return path.ends_with(".scene") ? kLargestScene : kLargestFile;
+    if (path.ends_with(".stand")) {
+        return kLargestStand;
+    }
+    return path.ends_with(".kest") || path.ends_with(content::kSidecarSuffix) ? kLargestFile : kLargestDocument;
 }
 
 result::Result<void> fits(std::string_view path, std::uintmax_t bytes, std::size_t most) {
