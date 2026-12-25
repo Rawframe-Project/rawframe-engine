@@ -196,6 +196,9 @@ endfunction()
 # a folder named in Turkish or Japanese is found. Windows 10 1903 and later;
 # an older Windows keeps the system's code page.
 #
+# And the segment heap, whose allocations of many threads do not wait for one
+# lock: a game is read by all workers at once. Windows 10 2004 and later.
+#
 #   rawframe_windows_program(rawframe_host_cook_tool)
 function(rawframe_windows_program target)
     if(WIN32)
