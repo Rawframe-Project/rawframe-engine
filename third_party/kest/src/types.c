@@ -647,14 +647,19 @@ KestType *kest_find_type(KestProgram *program, const char *name,
     }
     uint32_t mask = program->types_by_name_slots - 1;
     uint32_t slot = name_hash(name, length) & mask;
+    uint32_t looked = 0;
+    KestType *one = NULL;
     while (program->types_by_name[slot] != 0) {
-        KestType *one = program->types[program->types_by_name[slot] - 1u];
+        one = program->types[program->types_by_name[slot] - 1u];
         if (kest_word_same(one->name, name, length)) {
-            return one;
+            break;
         }
+        one = NULL;
+        looked++;
         slot = (slot + 1u) & mask;
     }
-    return NULL;
+    kest_diags_looked(program->diags, looked);
+    return one;
 }
 
 static bool add_primitive(KestProgram *program, const char *name,
@@ -746,6 +751,50 @@ static bool add_primitives(KestProgram *program) {
            add_vector(program, "vec4", 4);
 }
 
+// How long a list of names is walked rather than looked up in.
+#define SHORT_LIST 16
+_Static_assert(offsetof(KestMember, name) == 0 &&
+                   offsetof(KestVariantType, name) == 0,
+               "a list is walked by the names its members begin with");
+
+static const char *name_in_list(const void *list, size_t wide, uint32_t at) {
+    const char *name = NULL;
+    memcpy(&name, (const char *)list + wide * at, sizeof name);
+    return name;
+}
+
+// A table for a list of `count` names, with nothing in it yet. A list whose
+// table there is no room for is walked, as a short one is.
+static KestNames names_for(KestProgram *program, uint32_t count) {
+    KestNames names = {NULL, 0};
+    if (count < SHORT_LIST || count > UINT32_MAX / 4) {
+        return names;
+    }
+    uint32_t room = SHORT_LIST * 2;
+    while (room < count * 2) {
+        room *= 2;
+    }
+    names.slots = KEST_ARENA_ARRAY(program->arena, uint32_t, room);
+    if (names.slots != NULL) {
+        memset(names.slots, 0, room * sizeof *names.slots);
+        names.mask = room - 1;
+    }
+    return names;
+}
+
+// Puts the name at `at` of a list into the table, once it is known not to be
+// there.
+static void keep_name(const KestNames *names, uint32_t at, const char *name) {
+    if (names->slots == NULL) {
+        return;
+    }
+    uint32_t slot = name_hash(name, strlen(name)) & names->mask;
+    while (names->slots[slot] != 0) {
+        slot = (slot + 1) & names->mask;
+    }
+    names->slots[slot] = at + 1;
+}
+
 // Levenshtein distance, capped: anything past `limit` is not a suggestion
 // worth making, so the walk stops rather than finishing the matrix.
 // What a constant of this name is written as. The symbol table first, because
@@ -769,8 +818,11 @@ constants_of(KestProgram *program, const KestUnitInfo *info, uint32_t *count) {
             KEST_ARENA_ARRAY(program->arena, const KestDecl **, files->count);
         program->file_constant_counts =
             KEST_ARENA_ARRAY(program->arena, uint32_t, files->count);
+        program->file_constant_names =
+            KEST_ARENA_ARRAY(program->arena, KestNames, files->count);
         if (program->file_constants == NULL ||
-            program->file_constant_counts == NULL) {
+            program->file_constant_counts == NULL ||
+            program->file_constant_names == NULL) {
             program->file_constants = NULL;
             return NULL;
         }
@@ -791,32 +843,63 @@ constants_of(KestProgram *program, const KestUnitInfo *info, uint32_t *count) {
                 found[put++] = info->unit.items[i];
             }
         }
+        KestNames names = names_for(program, many);
+        for (uint32_t i = 0; names.slots != NULL && i < many; i++) {
+            KestSpan name = found[i]->name;
+            uint32_t slot =
+                name_hash(kest_span_text(&info->source, name), name.length) &
+                names.mask;
+            while (names.slots[slot] != 0) {
+                slot = (slot + 1) & names.mask;
+            }
+            names.slots[slot] = i + 1;
+        }
         program->file_constants[at] = found;
         program->file_constant_counts[at] = many;
+        program->file_constant_names[at] = names;
     }
     *count = program->file_constant_counts[at];
     return program->file_constants[at];
 }
 
+// The constant a file declares under a name: the first, where it declares two.
+static const KestDecl *constant_called(KestProgram *program,
+                                       const KestUnitInfo *info,
+                                       const KestSource *source,
+                                       const char *name, uint32_t length) {
+    uint32_t many = 0;
+    const KestDecl **constants = constants_of(program, info, &many);
+    const KestNames *names =
+        constants == NULL
+            ? NULL
+            : &program->file_constant_names[info - program->files->items];
+    bool tabled = names != NULL && names->slots != NULL;
+    uint32_t count = constants != NULL ? many : info->unit.count;
+    uint32_t looked = 0;
+    const KestDecl *found = NULL;
+    uint32_t slot = tabled ? name_hash(name, length) & names->mask : 0;
+    while (found == NULL &&
+           (tabled ? names->slots[slot] != 0 : looked < count)) {
+        uint32_t at = tabled ? names->slots[slot] - 1 : looked;
+        const KestDecl *decl =
+            constants != NULL ? constants[at] : info->unit.items[at];
+        if (decl->kind == KEST_DECL_CONST && decl->name.length == length &&
+            memcmp(kest_span_text(source, decl->name), name, length) == 0) {
+            found = decl;
+        }
+        looked++;
+        slot = tabled ? (slot + 1) & names->mask : 0;
+    }
+    kest_diags_looked(program->diags, looked);
+    return found;
+}
+
 static const KestDecl *constant_in_file(KestProgram *program, const char *name,
                                         uint32_t length) {
-    if (program->unit == NULL) {
-        return NULL;
-    }
-    uint32_t many = 0;
-    const KestDecl **constants = constants_of(program, program->unit, &many);
-    const KestUnit *unit = &program->unit->unit;
-    uint32_t count = constants != NULL ? many : unit->count;
-    for (uint32_t i = 0; i < count; i++) {
-        const KestDecl *decl =
-            constants != NULL ? constants[i] : unit->items[i];
-        if (decl->kind == KEST_DECL_CONST && decl->name.length == length &&
-            memcmp(kest_span_text(program->source, decl->name), name, length) ==
-                0) {
-            return decl;
-        }
-    }
-    return NULL;
+    return program->unit == NULL
+               ? NULL
+               : constant_called(program, program->unit, program->source, name,
+                                 length);
 }
 
 // The same, in the file another module is. A count may name a constant from one
@@ -836,18 +919,11 @@ static const KestDecl *constant_in_module(KestProgram *program,
             !kest_word_same(info->alias, module, module_length)) {
             continue;
         }
-        uint32_t many = 0;
-        const KestDecl **constants = constants_of(program, info, &many);
-        uint32_t count = constants != NULL ? many : info->unit.count;
-        for (uint32_t i = 0; i < count; i++) {
-            const KestDecl *decl =
-                constants != NULL ? constants[i] : info->unit.items[i];
-            if (decl->kind == KEST_DECL_CONST && decl->name.length == length &&
-                memcmp(kest_span_text(&info->source, decl->name), name,
-                       length) == 0) {
-                *read_in = &info->source;
-                return decl;
-            }
+        const KestDecl *found =
+            constant_called(program, info, &info->source, name, length);
+        if (found != NULL) {
+            *read_in = &info->source;
+            return found;
         }
     }
     return NULL;
@@ -1593,11 +1669,74 @@ static size_t folded_text_length(KestProgram *program, const KestExpr *expr,
             program->source = reading;
             return length;
         }
-        default:
+        case KEST_EXPR_INT:
+        case KEST_EXPR_FLOAT:
+        case KEST_EXPR_BYTE:
+        case KEST_EXPR_BOOL:
+        case KEST_EXPR_UNARY:
+        case KEST_EXPR_BINARY:
+        case KEST_EXPR_CALL:
+        case KEST_EXPR_INDEX:
+        case KEST_EXPR_ARRAY:
+        case KEST_EXPR_NONE:
+        case KEST_EXPR_TEXT:
+        case KEST_EXPR_MATCH:
+        case KEST_EXPR_IF:
+        case KEST_EXPR_BLOCK:
+        case KEST_EXPR_TRY:
             break;
         }
     }
     return strlen(bytes);
+}
+
+// Where a constant, or a part of one at places written down, is among what is
+// worked out already: `T`, `T[1]`, `box.T[1].x`. It is read there, however wide
+// what it is a part of. NULL where there is no such place, a constant of which
+// the worth is not settled yet among them.
+static const KestValue *worked_out(KestProgram *program, const KestExpr *expr,
+                                   uint32_t depth) {
+    if (expr->type == NULL || depth > 32 || kest_begins_in_body(expr)) {
+        return NULL;
+    }
+    if (expr->kind == KEST_EXPR_NAME ||
+        (expr->kind == KEST_EXPR_FIELD &&
+         expr->field.object->kind == KEST_EXPR_NAME)) {
+        KestSymbol *symbol = kest_lookup_global(
+            program, kest_span_text(program->source, expr->span),
+            expr->span.length);
+        if (symbol != NULL && symbol->is_const && symbol->folded != NULL &&
+            symbol->folded_slots == expr->type->slots) {
+            symbol->named = true;
+            return symbol->folded;
+        }
+    }
+    if (expr->kind == KEST_EXPR_FIELD) {
+        const KestExpr *object = expr->field.object;
+        const KestValue *whole = worked_out(program, object, depth + 1);
+        const KestMember *member =
+            whole == NULL || object->type->tag != KEST_T_STRUCT
+                ? NULL
+                : kest_member_called(
+                      program, object->type,
+                      kest_span_text(program->source, expr->field.name),
+                      expr->field.name.length);
+        return member == NULL ? NULL : whole + member->offset;
+    }
+    if (expr->kind == KEST_EXPR_INDEX) {
+        const KestType *run = expr->index.object->type;
+        const KestValue *whole =
+            worked_out(program, expr->index.object, depth + 1);
+        KestValue at = {0};
+        const char *why = NULL;
+        bool never = program->fold_never;
+        bool settled = whole != NULL && run->tag == KEST_T_FIXED &&
+                       fold(program, expr->index.index, &at, depth + 1, &why) &&
+                       at.integer >= 0 && at.integer < (int64_t)run->count;
+        program->fold_never = never;
+        return settled ? whole + at.integer * run->element->slots : NULL;
+    }
+    return NULL;
 }
 
 static uint32_t fold_slots(KestProgram *program, const KestExpr *expr,
@@ -1612,6 +1751,14 @@ static uint32_t fold_slots(KestProgram *program, const KestExpr *expr,
         (type->tag == KEST_T_STRUCT || type->tag == KEST_T_FIXED)) {
         if (expr->name.of_body) {
             return 0;
+        }
+        const KestValue *known = worked_out(program, expr, depth);
+        if (known != NULL) {
+            if (type->slots > room) {
+                return 0;
+            }
+            memcpy(out, known, sizeof(KestValue) * type->slots);
+            return type->slots;
         }
         const KestExpr *written = constant_written(
             program, kest_span_text(program->source, expr->span),
@@ -1654,14 +1801,8 @@ static uint32_t fold_slots(KestProgram *program, const KestExpr *expr,
         }
         const char *word = kest_span_text(program->source, named->field.name);
         uint32_t written = named->field.name.length;
-        const KestVariantType *which = NULL;
-        uint32_t at = 0;
-        for (; at < type->case_count; at++) {
-            if (kest_word_same(type->cases[at].name, word, written)) {
-                which = &type->cases[at];
-                break;
-            }
-        }
+        const KestVariantType *which =
+            kest_case_called(program, type, word, written);
         if (which == NULL) {
             return 0;
         }
@@ -1673,7 +1814,7 @@ static uint32_t fold_slots(KestProgram *program, const KestExpr *expr,
         for (uint32_t slot = 0; slot < type->slots; slot++) {
             out[slot].integer = 0;
         }
-        out[0].integer = at;
+        out[0].integer = which - type->cases;
         for (uint32_t piece = 0; piece < carried; piece++) {
             uint32_t wide = which->payload[piece]->slots;
             if (which->offsets[piece] + wide > type->slots ||
@@ -1722,10 +1863,19 @@ static uint32_t fold_slots(KestProgram *program, const KestExpr *expr,
             (held->tag != KEST_T_FIXED && held->tag != KEST_T_STRUCT)) {
             return 0;
         }
-        KestValue *inside = KEST_ARENA_ARRAY(program->arena, KestValue, wide);
-        if (inside == NULL ||
-            fold_slots(program, object, inside, wide, depth + 1, why) != wide) {
+        // What is part of a body's name is no constant, which is asked before
+        // room is taken for the whole of what the name holds.
+        if (kest_begins_in_body(object)) {
             return 0;
+        }
+        const KestValue *inside = worked_out(program, object, depth);
+        if (inside == NULL) {
+            KestValue *made = KEST_ARENA_ARRAY(program->arena, KestValue, wide);
+            if (made == NULL || fold_slots(program, object, made, wide,
+                                           depth + 1, why) != wide) {
+                return 0;
+            }
+            inside = made;
         }
         uint32_t from = 0;
         uint32_t many = 0;
@@ -1739,17 +1889,10 @@ static uint32_t fold_slots(KestProgram *program, const KestExpr *expr,
             many = held->element->slots;
             from = (uint32_t)where.integer * many;
         } else {
-            const KestMember *member = NULL;
-            for (uint32_t i = 0; i < held->member_count; i++) {
-                if (held->members[i].name != NULL &&
-                    kest_word_same(
-                        held->members[i].name,
-                        kest_span_text(program->source, expr->field.name),
-                        expr->field.name.length)) {
-                    member = &held->members[i];
-                    break;
-                }
-            }
+            const KestMember *member = kest_member_called(
+                program, held,
+                kest_span_text(program->source, expr->field.name),
+                expr->field.name.length);
             if (member == NULL || member->type == NULL) {
                 return 0;
             }
@@ -2110,6 +2253,306 @@ bool kest_type_holds_own(const KestType *type, const KestType **what) {
     return false;
 }
 
+struct KestInsideOne {
+    const KestType *type;
+    KestInside inside;
+    // The first of the edges to this one from what holds it.
+    uint32_t holders;
+    // How far the walk that found it has read it, while it is on the way.
+    uint32_t item;
+    uint32_t part;
+    bool waits;
+};
+
+typedef struct {
+    uint32_t holder;
+    uint32_t next;
+    // In an array or a store of the holder's rather than in it.
+    bool within;
+} InsideEdge;
+
+typedef struct {
+    InsideEdge *edges;
+    uint32_t count;
+    uint32_t room;
+    KestArena *arena;
+} InsideEdges;
+
+static const KestInside HOLDS_ANYTHING = {
+    KEST_INSIDE_ALL, KEST_INSIDE_ALL, KEST_INSIDE_ALL, UINT64_MAX, UINT64_MAX};
+
+// The same for two that are one type: out of the words the type is made of, as
+// far down as one is usually written.
+uint64_t kest_inside_bit(KestTypeTag tag, const KestType *element) {
+    uint64_t mark = (14695981039346656037u ^ (uint64_t)tag) * 1099511628211u;
+    const KestType *type = element;
+    for (uint32_t deep = 0; type != NULL && deep < 3; deep++) {
+        mark = (mark ^ (uint64_t)type->tag) * 1099511628211u;
+        if (type->tag == KEST_T_STRUCT || type->tag == KEST_T_ENUM) {
+            for (const char *at = type->name; at != NULL && *at != 0; at++) {
+                mark = (mark ^ (uint8_t)*at) * 1099511628211u;
+            }
+            break;
+        }
+        if (type->tag != KEST_T_ARRAY && type->tag != KEST_T_STORE &&
+            type->tag != KEST_T_OPTIONAL && type->tag != KEST_T_FIXED) {
+            break;
+        }
+        type = type->element;
+    }
+    return (uint64_t)1 << (mark >> 58);
+}
+
+static uint32_t inside_at(const KestInsides *insides, const KestType *type) {
+    uint32_t slot = (uint32_t)(((uintptr_t)type >> 4) * 2654435761u);
+    slot = (slot ^ slot >> 15) & insides->mask;
+    while (insides->slots[slot] != 0 &&
+           insides->items[insides->slots[slot] - 1u].type != type) {
+        slot = (slot + 1u) & insides->mask;
+    }
+    return slot;
+}
+
+// Where a type is in the list, put there if it was not. `UINT32_MAX` for no
+// room.
+static uint32_t inside_of(KestInsides *insides, const KestType *type,
+                          bool *fresh) {
+    *fresh = false;
+    if (insides->count == insides->room) {
+        uint32_t room = insides->room == 0 ? 32 : insides->room * 2;
+        KestInsideOne *items =
+            KEST_ARENA_ARRAY(insides->arena, KestInsideOne, room);
+        uint32_t *slots = KEST_ARENA_ARRAY(insides->arena, uint32_t, room * 2);
+        if (items == NULL || slots == NULL) {
+            return UINT32_MAX;
+        }
+        if (insides->count > 0) {
+            memcpy(items, insides->items, sizeof *items * insides->count);
+        }
+        memset(slots, 0, sizeof *slots * room * 2);
+        insides->items = items;
+        insides->room = room;
+        insides->slots = slots;
+        insides->mask = room * 2 - 1u;
+        for (uint32_t i = 0; i < insides->count; i++) {
+            slots[inside_at(insides, items[i].type)] = i + 1u;
+        }
+    }
+    uint32_t slot = inside_at(insides, type);
+    if (insides->slots[slot] != 0) {
+        return insides->slots[slot] - 1u;
+    }
+    KestInsideOne *one = &insides->items[insides->count];
+    *one = (KestInsideOne){.type = type, .holders = UINT32_MAX};
+    if (type->tag == KEST_T_TEXT) {
+        one->inside.itself = KEST_INSIDE_TEXT;
+    } else if (type->tag == KEST_T_ARRAY || type->tag == KEST_T_STORE) {
+        one->inside.itself = KEST_INSIDE_HANDLE;
+        one->inside.itself_types = kest_inside_bit(type->tag, type->element);
+    } else if (type->tag == KEST_T_REF || type->tag == KEST_T_FN) {
+        one->inside.itself = KEST_INSIDE_OTHER;
+    }
+    *fresh = true;
+    insides->slots[slot] = ++insides->count;
+    return insides->count - 1u;
+}
+
+// The next type one holds, or NULL when there is no more. A `ref` names a place
+// in a store and reaches nothing by itself.
+static const KestType *next_inside(KestInsideOne *one) {
+    const KestType *type = one->type;
+    switch (type->tag) {
+    case KEST_T_STRUCT:
+        while (one->item < type->member_count) {
+            const KestType *held = type->members[one->item++].type;
+            if (held != NULL) {
+                return held;
+            }
+        }
+        return NULL;
+    case KEST_T_ENUM:
+        while (one->item < type->case_count) {
+            const KestVariantType *each = &type->cases[one->item];
+            if (one->part >= each->payload_count) {
+                one->item++;
+                one->part = 0;
+                continue;
+            }
+            const KestType *held = each->payload[one->part++];
+            if (held != NULL) {
+                return held;
+            }
+        }
+        return NULL;
+    case KEST_T_ARRAY:
+    case KEST_T_STORE:
+    case KEST_T_OPTIONAL:
+    case KEST_T_FIXED:
+        return one->item++ == 0 ? type->element : NULL;
+    case KEST_T_TEXT:
+    case KEST_T_REF:
+    case KEST_T_FN:
+    case KEST_T_ERROR:
+    case KEST_T_VOID:
+    case KEST_T_BOOL:
+    case KEST_T_INT:
+    case KEST_T_FLOAT:
+    case KEST_T_FLAGS:
+    case KEST_T_MODULE:
+    case KEST_T_PARAM:
+        return NULL;
+    }
+    return NULL;
+}
+
+// What a holder holds for holding `now`. Whether that is more than before.
+static bool holds_more(KestInside *holder, const KestInside *now, bool within) {
+    KestInside had = *holder;
+    if (within) {
+        holder->first |= now->itself;
+        holder->further |= now->first | now->further;
+        holder->within_types |= now->itself_types | now->within_types;
+    } else {
+        holder->itself |= now->itself;
+        holder->first |= now->first;
+        holder->further |= now->further;
+        holder->itself_types |= now->itself_types;
+        holder->within_types |= now->within_types;
+    }
+    return had.itself != holder->itself || had.first != holder->first ||
+           had.further != holder->further ||
+           had.itself_types != holder->itself_types ||
+           had.within_types != holder->within_types;
+}
+
+static bool held_by(InsideEdges *edges, KestInsideOne *held, uint32_t holder,
+                    bool within) {
+    if (edges->count == edges->room) {
+        uint32_t room = edges->room == 0 ? 64 : edges->room * 2;
+        InsideEdge *grown = KEST_ARENA_ARRAY(edges->arena, InsideEdge, room);
+        if (grown == NULL) {
+            return false;
+        }
+        if (edges->count > 0) {
+            memcpy(grown, edges->edges, sizeof *grown * edges->count);
+        }
+        edges->edges = grown;
+        edges->room = room;
+    }
+    edges->edges[edges->count] = (InsideEdge){holder, held->holders, within};
+    held->holders = edges->count++;
+    return true;
+}
+
+// Works out one type and all it reaches that was not asked about before: finds
+// them, and then tells each holder what it holds until nothing is new, which
+// is a few times for each edge at the most.
+static bool work_inside(KestInsides *insides, uint32_t of, uint32_t from,
+                        KestArena *arena) {
+    InsideEdges edges = {.arena = arena};
+    uint32_t room = 64;
+    uint32_t count = 0;
+    uint32_t *work = KEST_ARENA_ARRAY(arena, uint32_t, room);
+    if (work == NULL) {
+        return false;
+    }
+    work[count++] = of;
+    while (count > 0) {
+        uint32_t at = work[count - 1u];
+        const KestType *held = next_inside(&insides->items[at]);
+        if (held == NULL) {
+            count--;
+            continue;
+        }
+        bool fresh = false;
+        uint32_t found = inside_of(insides, held, &fresh);
+        if (found == UINT32_MAX) {
+            return false;
+        }
+        KestTypeTag tag = insides->items[at].type->tag;
+        bool within = tag == KEST_T_ARRAY || tag == KEST_T_STORE;
+        KestInsideOne *one = &insides->items[found];
+        if (found < from) {
+            // Known already, and nothing more will be said of it.
+            (void)holds_more(&insides->items[at].inside, &one->inside, within);
+            continue;
+        }
+        if (!held_by(&edges, one, at, within)) {
+            return false;
+        }
+        if (!fresh) {
+            continue;
+        }
+        if (count == room) {
+            uint32_t *grown = KEST_ARENA_ARRAY(arena, uint32_t, room * 2);
+            if (grown == NULL) {
+                return false;
+            }
+            memcpy(grown, work, sizeof *grown * count);
+            work = grown;
+            room *= 2;
+        }
+        work[count++] = found;
+    }
+    uint32_t many = insides->count - from;
+    work = KEST_ARENA_ARRAY(arena, uint32_t, many);
+    if (work == NULL) {
+        return false;
+    }
+    for (uint32_t i = 0; i < many; i++) {
+        work[count++] = from + i;
+        insides->items[from + i].waits = true;
+    }
+    while (count > 0) {
+        uint32_t at = work[--count];
+        KestInsideOne *one = &insides->items[at];
+        one->waits = false;
+        KestInside now = one->inside;
+        for (uint32_t e = one->holders; e != UINT32_MAX;
+             e = edges.edges[e].next) {
+            KestInsideOne *holder = &insides->items[edges.edges[e].holder];
+            if (holds_more(&holder->inside, &now, edges.edges[e].within) &&
+                !holder->waits) {
+                holder->waits = true;
+                work[count++] = edges.edges[e].holder;
+            }
+        }
+    }
+    return true;
+}
+
+KestInside kest_inside(KestInsides *insides, const KestType *type) {
+    if (type == NULL || insides->starved) {
+        return HOLDS_ANYTHING;
+    }
+    uint32_t from = insides->count;
+    bool fresh = false;
+    uint32_t at = inside_of(insides, type, &fresh);
+    if (at == UINT32_MAX) {
+        insides->starved = true;
+        return HOLDS_ANYTHING;
+    }
+    if (!fresh) {
+        return insides->items[at].inside;
+    }
+    KestMark before = kest_arena_mark(insides->work);
+    insides->starved = !work_inside(insides, at, from, insides->work);
+    kest_arena_rewind(insides->work, before);
+    return insides->starved ? HOLDS_ANYTHING : insides->items[at].inside;
+}
+
+bool kest_been_round(KestRound *round, uint32_t at) {
+    if (round->until != 0 && at == round->mark) {
+        return true;
+    }
+    if (round->steps++ == round->until) {
+        round->mark = at;
+        round->steps = 1;
+        round->until = round->until == 0 ? 1 : round->until * 2;
+    }
+    return false;
+}
+
 const char *kest_type_written(const KestType *type) {
     if (type == NULL || type->name == NULL) {
         return NULL;
@@ -2152,7 +2595,8 @@ static const char *nearest_type(KestProgram *program, const char *name,
                                 size_t length) {
     // Every one or two character name is one edit from every other, so a
     // suggestion at that length carries no information.
-    if (length < 3) {
+    if (length < 3 ||
+        !kest_diags_guesses(program->diags, program->type_count)) {
         return NULL;
     }
     uint32_t limit = length == 3 ? 1 : (uint32_t)length / 3;
@@ -2345,6 +2789,22 @@ static KestType *as_taken(KestProgram *program, KestType *type,
         span);
 }
 
+static KestType *fn_of(KestProgram *program, KestType **params, uint32_t count,
+                       KestType *result, bool no_alloc, bool no_host,
+                       bool deterministic);
+
+KestType *kest_held_as(KestProgram *program, KestType *given) {
+    if (given == NULL || given->tag != KEST_T_FN || given->symbol == NULL) {
+        return given;
+    }
+    if (given->held == NULL) {
+        given->held =
+            fn_of(program, given->params, given->param_count, given->result,
+                  given->no_alloc, given->no_host, given->deterministic);
+    }
+    return given->held;
+}
+
 // Made where it was written, which is where one that is too big is refused.
 static KestType *compose_at(KestProgram *program, KestTypeTag tag,
                             KestType *element, uint32_t count,
@@ -2356,6 +2816,14 @@ static KestType *compose_at(KestProgram *program, KestTypeTag tag,
     // a different question.
     if (!composed_room(program)) {
         return NULL;
+    }
+    // One function named where an optional is wanted is an optional of that
+    // one. All the others hold what is put there later too.
+    if (tag != KEST_T_OPTIONAL) {
+        element = kest_held_as(program, element);
+        if (element == NULL) {
+            return NULL;
+        }
     }
     element = as_value(program, element, where, span,
                        tag == KEST_T_ARRAY      ? "an array holds values"
@@ -3826,6 +4294,83 @@ static uint32_t name_hash(const char *name, size_t length) {
     return kest_name_hash(name, length);
 }
 
+// Where a name is in the first `used` of a list, or `used` where it is not.
+static uint32_t named_at(KestProgram *program, const KestNames *names,
+                         const void *list, size_t wide, uint32_t used,
+                         const char *name, size_t length) {
+    if (list == NULL || name == NULL) {
+        return used;
+    }
+    uint32_t looked = 0;
+    uint32_t found = used;
+    if (names->slots == NULL) {
+        for (; looked < used; looked++) {
+            const char *there = name_in_list(list, wide, looked);
+            if (there != NULL && kest_word_same(there, name, length)) {
+                found = looked;
+                break;
+            }
+        }
+    } else {
+        uint32_t slot = name_hash(name, length) & names->mask;
+        while (names->slots[slot] != 0) {
+            uint32_t at = names->slots[slot] - 1;
+            if (kest_word_same(name_in_list(list, wide, at), name, length)) {
+                found = at;
+                break;
+            }
+            looked++;
+            slot = (slot + 1) & names->mask;
+        }
+    }
+    kest_diags_looked(program->diags, looked);
+    return found;
+}
+
+bool kest_counted_with(KestProgram *program, const KestSymbol *symbol) {
+    const char *dot = strrchr(symbol->name, '.');
+    const char *name = dot == NULL ? symbol->name : dot + 1;
+    uint32_t count = program->counted_count;
+    size_t wide = sizeof *program->counted;
+    if (!program->counted_named) {
+        program->counted_named = true;
+        program->counted_names = names_for(program, count);
+        for (uint32_t i = 0; program->counted_names.slots != NULL && i < count;
+             i++) {
+            const char *one = program->counted[i];
+            if (named_at(program, &program->counted_names, program->counted,
+                         wide, count, one, strlen(one)) == count) {
+                keep_name(&program->counted_names, i, one);
+            }
+        }
+    }
+    return named_at(program, &program->counted_names, program->counted, wide,
+                    count, name, strlen(name)) < count;
+}
+
+const KestMember *kest_member_called(KestProgram *program, const KestType *type,
+                                     const char *name, size_t length) {
+    if (type == NULL || type->tag != KEST_T_STRUCT) {
+        return NULL;
+    }
+    uint32_t at =
+        named_at(program, &type->names, type->members, sizeof(KestMember),
+                 type->member_count, name, length);
+    return at < type->member_count ? &type->members[at] : NULL;
+}
+
+KestVariantType *kest_case_called(KestProgram *program, const KestType *type,
+                                  const char *name, size_t length) {
+    if (type == NULL ||
+        (type->tag != KEST_T_ENUM && type->tag != KEST_T_FLAGS)) {
+        return NULL;
+    }
+    uint32_t at =
+        named_at(program, &type->names, type->cases, sizeof(KestVariantType),
+                 type->case_count, name, length);
+    return at < type->case_count ? &type->cases[at] : NULL;
+}
+
 // Whether the index still says what the list says. It is a shortcut, and a
 // shortcut that stops being true is a name the program has and cannot find, or
 // a name it does not have and finds anyway: the first is caught by every
@@ -4232,14 +4777,19 @@ KestSymbol *kest_find_global(KestProgram *program, const char *name,
     // out.
     uint32_t mask = program->by_name_slots - 1;
     uint32_t slot = name_hash(name, length) & mask;
+    uint32_t looked = 0;
+    KestSymbol *one = NULL;
     while (program->by_name[slot] != 0) {
-        KestSymbol *one = &program->globals[program->by_name[slot] - 1];
+        one = &program->globals[program->by_name[slot] - 1];
         if (kest_word_same(one->name, name, length)) {
-            return one;
+            break;
         }
+        one = NULL;
+        looked++;
         slot = (slot + 1) & mask;
     }
-    return NULL;
+    kest_diags_looked(program->diags, looked);
+    return one;
 }
 
 // What a function is compiled under: its name and what it takes. Two
@@ -4454,6 +5004,7 @@ static bool resolve_struct_fields(KestProgram *program, const KestUnit *unit) {
             return false;
         }
 
+        KestNames listed = names_for(program, count);
         uint32_t used = 0;
         for (uint32_t f = 0; f < count; f++) {
             const KestField *field = decl->record.fields[f];
@@ -4462,24 +5013,20 @@ static bool resolve_struct_fields(KestProgram *program, const KestUnit *unit) {
                 return false;
             }
 
-            bool duplicate = false;
-            for (uint32_t seen = 0; seen < used; seen++) {
-                if (strcmp(members[seen].name, field_name) == 0) {
-                    kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0303",
-                                   field->name,
-                                   "field `%s` is declared twice in `%s`",
-                                   field_name, name);
-                    kest_diags_note(program->diags, NULL, members[seen].span,
-                                    "the first one");
-                    duplicate = true;
-                    break;
-                }
-            }
-            if (duplicate) {
+            uint32_t seen =
+                named_at(program, &listed, members, sizeof(KestMember), used,
+                         field_name, strlen(field_name));
+            if (seen < used) {
+                kest_diags_add(
+                    program->diags, KEST_SEVERITY_ERROR, "K0303", field->name,
+                    "field `%s` is declared twice in `%s`", field_name, name);
+                kest_diags_note(program->diags, NULL, members[seen].span,
+                                "the first one");
                 continue;
             }
 
             members[used].name = field_name;
+            keep_name(&listed, used, field_name);
             members[used].type = kest_resolve_type_ref(program, field->type);
             members[used].span = field->name;
             members[used].own = field->own.length != 0;
@@ -4487,6 +5034,7 @@ static bool resolve_struct_fields(KestProgram *program, const KestUnit *unit) {
         }
 
         type->members = members;
+        type->names = listed;
         type->member_count = used;
         kest_unbind_types(program);
     }
@@ -5107,6 +5655,7 @@ static bool resolve_flags_cases(KestProgram *program, const KestUnit *unit) {
             return false;
         }
 
+        KestNames listed = names_for(program, count);
         uint32_t used = 0;
         for (uint32_t c = 0; c < count; c++) {
             const KestVariant *written = decl->choice.cases[c];
@@ -5114,20 +5663,15 @@ static bool resolve_flags_cases(KestProgram *program, const KestUnit *unit) {
             if (case_name == NULL) {
                 return false;
             }
-            bool duplicate = false;
-            for (uint32_t seen = 0; seen < used; seen++) {
-                if (strcmp(cases[seen].name, case_name) == 0) {
-                    kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0303",
-                                   written->name,
-                                   "flag `%s` is declared twice in `%s`",
-                                   case_name, name);
-                    kest_diags_note(program->diags, NULL, cases[seen].span,
-                                    "the first one");
-                    duplicate = true;
-                    break;
-                }
-            }
-            if (duplicate) {
+            uint32_t seen =
+                named_at(program, &listed, cases, sizeof(KestVariantType), used,
+                         case_name, strlen(case_name));
+            if (seen < used) {
+                kest_diags_add(
+                    program->diags, KEST_SEVERITY_ERROR, "K0303", written->name,
+                    "flag `%s` is declared twice in `%s`", case_name, name);
+                kest_diags_note(program->diags, NULL, cases[seen].span,
+                                "the first one");
                 continue;
             }
             if (used >= over->width) {
@@ -5140,6 +5684,7 @@ static bool resolve_flags_cases(KestProgram *program, const KestUnit *unit) {
                 continue;
             }
             cases[used].name = case_name;
+            keep_name(&listed, used, case_name);
             cases[used].span = written->name;
             cases[used].payload_count = 0;
             cases[used].payload =
@@ -5154,6 +5699,7 @@ static bool resolve_flags_cases(KestProgram *program, const KestUnit *unit) {
             used++;
         }
         type->cases = cases;
+        type->names = listed;
         type->case_count = used;
     }
     return true;
@@ -5273,6 +5819,7 @@ static bool resolve_enum_cases(KestProgram *program, const KestUnit *unit) {
             return false;
         }
 
+        KestNames listed = names_for(program, count);
         uint32_t used = 0;
         for (uint32_t c = 0; c < count; c++) {
             const KestVariant *written = decl->choice.cases[c];
@@ -5280,25 +5827,21 @@ static bool resolve_enum_cases(KestProgram *program, const KestUnit *unit) {
             if (case_name == NULL) {
                 return false;
             }
-            bool duplicate = false;
-            for (uint32_t seen = 0; seen < used; seen++) {
-                if (strcmp(cases[seen].name, case_name) == 0) {
-                    kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0303",
-                                   written->name,
-                                   "case `%s` is declared twice in `%s`",
-                                   case_name, name);
-                    kest_diags_note(program->diags, NULL, cases[seen].span,
-                                    "the first one");
-                    duplicate = true;
-                    break;
-                }
-            }
-            if (duplicate) {
+            uint32_t seen =
+                named_at(program, &listed, cases, sizeof(KestVariantType), used,
+                         case_name, strlen(case_name));
+            if (seen < used) {
+                kest_diags_add(
+                    program->diags, KEST_SEVERITY_ERROR, "K0303", written->name,
+                    "case `%s` is declared twice in `%s`", case_name, name);
+                kest_diags_note(program->diags, NULL, cases[seen].span,
+                                "the first one");
                 continue;
             }
 
             uint32_t held = written->payload_count;
             cases[used].name = case_name;
+            keep_name(&listed, used, case_name);
             cases[used].span = written->name;
             cases[used].ok = written->ok;
             cases[used].payload_count = held;
@@ -5319,6 +5862,7 @@ static bool resolve_enum_cases(KestProgram *program, const KestUnit *unit) {
             used++;
         }
         type->cases = cases;
+        type->names = listed;
         type->case_count = used;
         held_to_failure(program, type, name);
         kest_unbind_types(program);
@@ -5477,17 +6021,6 @@ KestType *kest_substitute(KestProgram *program, KestType *type,
     return type;
 }
 
-// The type a value is held as. A declaration's type carries the symbol the
-// function was compiled under, which is which function it is, and whether it
-// `fails`; what holds one may hold any that fits, so its type has neither.
-static KestType *held_as(KestProgram *program, const KestType *given) {
-    if (given->tag != KEST_T_FN || given->symbol == NULL) {
-        return (KestType *)given;
-    }
-    return fn_of(program, given->params, given->param_count, given->result,
-                 given->no_alloc, given->no_host, given->deterministic);
-}
-
 // Works out what a type name has to stand for by putting the declared type
 // beside the one that was passed. Anything that does not mention a name is
 // checked later, against the instance, where a mismatch reports properly.
@@ -5503,7 +6036,7 @@ bool kest_unify(KestProgram *program, const KestType *declared,
                 continue;
             }
             if (bindings[i] == NULL) {
-                bindings[i] = held_as(program, given);
+                bindings[i] = kest_held_as(program, (KestType *)given);
                 return bindings[i] != NULL;
             }
             return kest_type_equal(given, bindings[i]);
@@ -5850,6 +6383,9 @@ static bool declare_functions(KestProgram *program, const KestUnit *unit) {
             return false;
         }
         type->param_count = count;
+        const char **param_names = KEST_ARENA_ARRAY(
+            program->arena, const char *, count == 0 ? 1 : count);
+        KestNames listed = names_for(program, count);
 
         for (uint32_t p = 0; p < count; p++) {
             const KestField *param = decl->function.params[p];
@@ -5861,26 +6397,22 @@ static bool declare_functions(KestProgram *program, const KestUnit *unit) {
             program->block_here = false;
 
             const char *param_name = span_string(program, param->name);
-            for (uint32_t seen = 0; seen < p; seen++) {
+            if (param_names == NULL || param_name == NULL) {
+                return false;
+            }
+            param_names[p] = param_name;
+            uint32_t seen =
+                named_at(program, &listed, param_names, sizeof *param_names, p,
+                         param_name, strlen(param_name));
+            if (seen == p) {
+                keep_name(&listed, p, param_name);
+            } else if (param_name[0] != '\0') {
                 const KestField *earlier = decl->function.params[seen];
-                // Through the one door that measures the name it was given
-                // rather than trusting the span beside it. A name the arena
-                // had no room for comes back empty, and comparing that many
-                // bytes of an empty name reads past the end of it -- which a
-                // run that refused the allocation under this found, and which
-                // was there before anything asked.
-                if (kest_word_same(
-                        param_name,
-                        kest_span_text(program->source, earlier->name),
-                        earlier->name.length)) {
-                    kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0305",
-                                   param->name,
-                                   "parameter `%s` is declared twice",
-                                   param_name);
-                    kest_diags_note(program->diags, NULL, earlier->name,
-                                    "the first one");
-                    break;
-                }
+                kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0305",
+                               param->name, "parameter `%s` is declared twice",
+                               param_name);
+                kest_diags_note(program->diags, NULL, earlier->name,
+                                "the first one");
             }
         }
 
@@ -5982,9 +6514,9 @@ const char *kest_nearest_global(KestProgram *program, const char *name,
     return best;
 }
 
-const char *kest_nearest_member(const KestType *type, const char *name,
-                                size_t length) {
-    if (length < 3) {
+const char *kest_nearest_member(KestProgram *program, const KestType *type,
+                                const char *name, size_t length) {
+    if (length < 3 || !kest_diags_guesses(program->diags, type->member_count)) {
         return NULL;
     }
     uint32_t limit = length == 3 ? 1 : (uint32_t)length / 3;

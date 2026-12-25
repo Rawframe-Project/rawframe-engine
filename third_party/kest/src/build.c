@@ -218,11 +218,13 @@ static KEST_IN_ONE_MODE bool emit_it(KestBuild *build) {
     // and what they held at their widest is what the build cost.
     KestIrProgram ir;
     KestArena *bodies = kest_arena_new_under(build->arena);
-    KestArena *kept = bodies != NULL && build->c_writer != NULL
-                          ? kest_arena_new_under(build->arena)
-                          : NULL;
+    // What is told of every body after the last: to the C, and of what a block
+    // of working memory may not let out.
+    bool keeps = build->c_writer != NULL || build->program->scratches;
+    KestArena *kept =
+        bodies != NULL && keeps ? kest_arena_new_under(build->arena) : NULL;
     KestLower *writes =
-        bodies == NULL || (build->c_writer != NULL && kept == NULL)
+        bodies == NULL || (keeps && kept == NULL)
             ? NULL
             : kest_lower_new(build->program, &build->module, bodies);
     if (writes == NULL) {
@@ -336,7 +338,7 @@ static KEST_IN_ONE_MODE bool emit_it(KestBuild *build) {
     // And the trees, which nothing reads once every copy has been compiled and
     // the promise has been held against what was emitted. What it cost is
     // already counted, where each file was read.
-    if (build->units.trees != NULL) {
+    if (build->units.trees != NULL && !build->keeps_trees) {
         kest_arena_returned(build->arena, kest_arena_held(build->units.trees));
         kest_arena_free(build->units.trees);
         build->units.trees = NULL;
@@ -346,6 +348,16 @@ static KEST_IN_ONE_MODE bool emit_it(KestBuild *build) {
 
 bool kest_build_emit(KestBuild *build) {
     return in_one_mode(emit_it, build);
+}
+
+bool kest_build_check_bodies(KestBuild *build) {
+    // What the checker takes by itself is asked with this off.
+    static atomic_int asked = -1;
+    if (kest_ir_asked_off("KEST_NOBODIES", &asked)) {
+        return kest_build_check(build);
+    }
+    build->keeps_trees = true;
+    return kest_build_emit(build);
 }
 
 // The options a host hands over, and the structs a host and the library

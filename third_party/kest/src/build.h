@@ -66,6 +66,8 @@ struct KestBuild {
     // named. Set between opening a build and checking it, by whoever is going
     // to ask -- which is the language server and nothing else.
     bool index_names;
+    // Whether what was read of each file is still there after compiling it.
+    bool keeps_trees;
     // The one walk of the whole program, worked out when somebody first asks
     // and handed to everybody who asks after, machines included.
     KestWalk walked;
@@ -165,6 +167,10 @@ void kest_build_writes_c(KestBuild *build, const KestCWriter *writer);
 // in it with the reason.
 const char *kest_build_c(const KestBuild *build);
 bool kest_build_check(KestBuild *build);
+// Everything wrong with a program, for a command or an editor that runs none of
+// it. A limit of a body, and a block that lets something out, are found while
+// the body is written. The trees are kept, for what is asked of them next.
+bool kest_build_check_bodies(KestBuild *build);
 bool kest_build_emit(KestBuild *build);
 
 #endif

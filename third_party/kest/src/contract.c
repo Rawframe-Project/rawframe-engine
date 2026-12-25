@@ -156,9 +156,24 @@ static bool through_handle(const KestExpr *place) {
         return place->index.object->type == NULL ||
                place->index.object->type->tag != KEST_T_FIXED ||
                through_handle(place->index.object);
-    default:
+    case KEST_EXPR_INT:
+    case KEST_EXPR_FLOAT:
+    case KEST_EXPR_STRING:
+    case KEST_EXPR_BYTE:
+    case KEST_EXPR_BOOL:
+    case KEST_EXPR_UNARY:
+    case KEST_EXPR_BINARY:
+    case KEST_EXPR_CALL:
+    case KEST_EXPR_ARRAY:
+    case KEST_EXPR_NONE:
+    case KEST_EXPR_TEXT:
+    case KEST_EXPR_MATCH:
+    case KEST_EXPR_IF:
+    case KEST_EXPR_BLOCK:
+    case KEST_EXPR_TRY:
         return true;
     }
+    return true;
 }
 
 static void breaks(Function *function, KestSpan span, const char *why) {
@@ -576,7 +591,16 @@ static void walk_expr(Graph *graph, Function *function, const KestExpr *expr) {
         walk_expr(graph, function, expr->branch->else_value);
         walk_block(graph, function, &expr->branch->else_body);
         break;
-    default:
+    case KEST_EXPR_TRY:
+        walk_expr(graph, function, expr->unary.operand);
+        break;
+    case KEST_EXPR_INT:
+    case KEST_EXPR_FLOAT:
+    case KEST_EXPR_STRING:
+    case KEST_EXPR_BYTE:
+    case KEST_EXPR_BOOL:
+    case KEST_EXPR_NAME:
+    case KEST_EXPR_NONE:
         break;
     }
 }

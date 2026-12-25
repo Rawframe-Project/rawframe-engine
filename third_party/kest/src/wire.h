@@ -107,6 +107,11 @@ typedef struct {
     size_t used;
     size_t room;
     bool broke;
+    // The place in a text that was written last, which the next is counted
+    // from: a list of places in one file goes over the file once.
+    const char *text;
+    size_t at;
+    uint32_t line;
 } KestSaid;
 
 void kest_wire_say(KestSaid *said, const char *text);

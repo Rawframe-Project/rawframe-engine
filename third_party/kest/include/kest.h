@@ -19,13 +19,13 @@ extern "C" {
 #define KEST_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define KEST_VERSION_MINOR 20
+#define KEST_VERSION_MINOR 22
 // x-release-please-end
 // x-release-please-start-patch
 #define KEST_VERSION_PATCH 0
 // x-release-please-end
 // x-release-please-start-version
-#define KEST_VERSION_STRING "0.20.0"
+#define KEST_VERSION_STRING "0.22.0"
 // x-release-please-end
 
 // What shape the JSON every command writes is in, which is a different thing
@@ -61,15 +61,16 @@ extern "C" {
 // replay or ships a save reads this and writes it down beside them, because a
 // run under one profile and a run under another are two runs.
 #define KEST_PROFILE_NAME "kest-det"
-#define KEST_PROFILE_VERSION 12
+#define KEST_PROFILE_VERSION 13
 
-// Which edition of the language a program is written in, which is a fifth
-// thing and the one a program chooses: a change that would stop a program
-// compiling, or make it mean something else, is made under a new edition, and
-// a project's `edition` line says which one it was written against. A project
-// that says none was written against the first, so what a manifest meant the
-// day it was written is what it means for good. This is the only edition
-// there is.
+// Which edition of the language a program is written in, which is a fifth thing
+// and the one a program chooses: a change that would stop a program compiling,
+// or make it mean something else, is made under a new edition, and a project's
+// `edition` line says which one it was written against. A project that says
+// none was written against the first, so what a manifest meant the day it was
+// written is what it means for good. One change is made in every edition: the
+// mend of a promise that let a program read memory given back, since no meaning
+// was ever written against that. This is the only edition there is.
 #define KEST_EDITION 2026
 #define KEST_EDITION_STRING "2026"
 
@@ -1840,9 +1841,11 @@ typedef struct {
     // made or checked, an instruction laid down or walked over while it is
     // proved, so the count is the same on every machine and for every run of
     // the same files, and a ceiling that let one through lets it through
-    // again. Nought is as much as it needs. A build that reaches the ceiling
-    // stops where it is and is refused with K0666, which says how much it was
-    // given; the count one that got through took is in `kest_build_work`.
+    // again. Another release may count another number, so a ceiling leaves room
+    // above what a program took. Nought is as much as it needs. A build that
+    // reaches the ceiling stops where it is and is refused with K0666, which
+    // says how much it was given; the count one that got through took is in
+    // `kest_build_work`.
     uint64_t work;
 } KestBuildOptions;
 
