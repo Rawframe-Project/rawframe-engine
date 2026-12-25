@@ -53,6 +53,8 @@ cmake --build out/clang-development
 | `android-development` | arm64-v8a at API 29, with `RAWFRAME_ANDROID_NDK` naming NDK r29. |
 | `ios-simulator` | The iOS simulator, against LLVM 20's libc++ built by `tools/build_libcxx_ios.sh`. |
 
+`-DRAWFRAME_WINDOWS_VULKAN=ON` has a Windows build draw through Vulkan, in a tree of its own: it runs on the machine's real cards what Linux and Android draw with. A build has one driver, so a program cannot be asked for the other. The workflow `windows-programs` builds such programs with its input `vulkan`.
+
 `RAWFRAME_BUILD_TESTS=OFF` leaves the tests out. Every module is listed in the root `CMakeLists.txt` and in `tools/modules.txt`; nothing is discovered from the directory tree.
 
 ## Running tests
