@@ -16,6 +16,9 @@ constexpr std::array<kest::Parameter, 1> kValueGives = {kest::Parameter{kest::Sl
 constexpr std::array<kest::Parameter, 1> kTruthGives = {kest::Parameter{kest::Slot::Bool}};
 constexpr std::array<kest::Parameter, 1> kTypedGives = {kest::Parameter{kest::Slot::Value, "rawframe.ui.Typed"}};
 constexpr std::array<kest::Parameter, 1> kSidesGives = {kest::Parameter{kest::Slot::Value, "rawframe.ui.SafeArea"}};
+constexpr std::array<kest::Parameter, 2> kPointTakes = {kest::Parameter{kest::Slot::F32},
+                                                        kest::Parameter{kest::Slot::F32}};
+constexpr std::array<kest::Parameter, 1> kSpotGives = {kest::Parameter{kest::Slot::Value, "rawframe.ui.Spot"}};
 
 void pressedDoor(kest::DoorCall& call, void* context) noexcept {
     call.answerInteger(static_cast<const UiDoorContext*>(context)->pressed);
@@ -61,6 +64,14 @@ void safeAreaDoor(kest::DoorCall& call, void* /*context*/) noexcept {
     }
 }
 
+// The same: a node is a present system's to place.
+void fromViewDoor(kest::DoorCall& call, void* /*context*/) noexcept {
+    const std::array<float, 2> kPoint = {static_cast<float>(call.real(0)), static_cast<float>(call.real(1))};
+    if (!call.answerValue(std::as_bytes(std::span{kPoint}))) {
+        call.fail("the program's rawframe.ui.Spot is not the engine's");
+    }
+}
+
 } // namespace
 
 result::Status addUiDoors(kest::DoorTable& doors, const UiDoorContext* context) {
@@ -100,10 +111,16 @@ result::Status addUiDoors(kest::DoorTable& doors, const UiDoorContext* context) 
                                       .takes = kCodeTakes,
                                       .gives = kValueGives,
                                       .safeForUntrusted = true}));
-    return doors.add(kest::Door{.name = "UI.safeArea",
-                                .function = &safeAreaDoor,
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "UI.safeArea",
+                                      .function = &safeAreaDoor,
+                                      .context = lent,
+                                      .gives = kSidesGives,
+                                      .safeForUntrusted = true}));
+    return doors.add(kest::Door{.name = "UI.fromView",
+                                .function = &fromViewDoor,
                                 .context = lent,
-                                .gives = kSidesGives,
+                                .takes = kPointTakes,
+                                .gives = kSpotGives,
                                 .safeForUntrusted = true});
 }
 

@@ -696,6 +696,10 @@ public:
         return ui_ != nullptr && !failed_ ? ui_->valueOf(player, press) : std::nullopt;
     }
 
+    std::array<float, 2> fromViewOf(std::size_t player, const std::array<float, 2>& point) const override {
+        return ui_ != nullptr ? ui_->fromView(player, point) : point;
+    }
+
     std::array<float, 4> safeAreaOf(std::size_t player) const override {
         return ui_ != nullptr ? ui_->safeAreaOf(player) : std::array<float, 4>{};
     }

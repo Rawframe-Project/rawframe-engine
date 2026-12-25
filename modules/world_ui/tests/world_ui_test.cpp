@@ -522,11 +522,21 @@ RAWFRAME_TEST(ADesignedUiIsDrawnAsLargeAsItsViewLets) {
     RAWFRAME_EXPECT(!rig.ui->drawn().boxes.empty() && at(rig.ui->drawn().boxes[0], 50, 25, 100, 40));
     // A press is told where it is in the window: to its right end at 300.
     RAWFRAME_EXPECT(rig.ui->press(290, 120) == 7 && !rig.ui->press(310, 120).has_value());
+    // What shows in the middle of the window has its name there, and not twice
+    // as far.
+    const std::array<float, 2> kHead = rig.ui->fromView(0, {200, 150});
+    button.absolute = 1;
+    button.xOffset = kHead[0];
+    button.yOffset = kHead[1];
+    rig.put(rig.player, kHudId, button);
+    RAWFRAME_EXPECT(rig.frame(2) && at(rig.ui->drawn().boxes[0], 100, 75, 100, 40));
     // What is covered of the view counts to its size, and is told as given.
     UiView small{.world = &rig.world, .player = rig.player, .width = 40, .height = 30, .covered = {0, 0, 0, 10}};
     RAWFRAME_EXPECT(rig.ui->update(std::array{small}, 50, 30, 1, 0).has_value());
     // A quarter would fit, which is under the least.
     RAWFRAME_EXPECT(rig.ui->zoom() == 0.5F && rig.ui->safeAreaOf(0)[3] == 10);
+    // A node lies inside what is covered.
+    RAWFRAME_EXPECT((rig.ui->fromView(0, {10, 0}) == std::array<float, 2>{0, 0}));
     // Of two views the smaller decides, and none leaves it as it is.
     UiView large{.x = 50, .width = 400, .height = 400};
     small.width = 150;

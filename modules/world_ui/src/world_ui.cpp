@@ -869,6 +869,12 @@ std::array<float, 4> WorldUi::safeAreaOf(std::size_t player) const noexcept {
     return covered;
 }
 
+std::array<float, 2> WorldUi::fromView(std::size_t player, const std::array<float, 2>& point) const noexcept {
+    const std::array<float, 4> kCovered =
+        player < state_->views.size() ? state_->views[player].covered : std::array<float, 4>{};
+    return {(point[0] / state_->zoom) - kCovered[3], (point[1] / state_->zoom) - kCovered[0]};
+}
+
 float WorldUi::zoom() const noexcept {
     return state_->zoom;
 }

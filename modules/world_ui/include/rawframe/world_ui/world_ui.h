@@ -246,6 +246,9 @@ public:
     /// side (top, right, bottom, left), logical pixels, as the last update
     /// was told; nought for a view it had none of.
     [[nodiscard]] std::array<float, 4> safeAreaOf(std::size_t player) const noexcept;
+    /// Where a point of player `player`'s view, in the window's logical pixels
+    /// from the view's top left, lies for a node in no other, as its offsets.
+    [[nodiscard]] std::array<float, 2> fromView(std::size_t player, const std::array<float, 2>& point) const noexcept;
     /// What was typed, to the field holding the keyboard; nothing while
     /// none does. Enter gives a single line's text, Escape lets go.
     void type(const view::Typing& typing);

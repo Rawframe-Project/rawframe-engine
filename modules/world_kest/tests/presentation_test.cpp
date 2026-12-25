@@ -483,7 +483,8 @@ fn draw(count: i32, views: [canvas.Camera]) {
 
 RAWFRAME_TEST(APresentSystemReadsWhatThePlatformCovers) {
     // The view framed from what is covered: its offsets the top and the
-    // bottom, its height the left and the right.
+    // bottom, its height the left and the right; and to the offsets where a
+    // point of the view lies for a node.
     constexpr std::string_view kClear = R"(module clear
 
 import rawframe.canvas
@@ -491,10 +492,11 @@ import rawframe.ui
 
 fn clear(count: i32, views: [canvas.Camera]) {
     let covered = ui.safeArea()
+    let there = ui.fromView(8.0, 16.0)
     let i = 0
     while i < count {
-        views[i].offsetX = covered.top
-        views[i].offsetY = covered.bottom
+        views[i].offsetX = covered.top + there.x
+        views[i].offsetY = covered.bottom + there.y
         views[i].height = covered.left + covered.right
         i = i + 1
     }
@@ -538,9 +540,9 @@ fn clear(count: i32, views: [canvas.Camera]) {
     const auto kView = [&] {
         return static_cast<const Camera*>(mirror.getErased(kPlayer, *kRegistry->find(kViewId)));
     };
-    // No UI asked: nothing is covered.
+    // No UI asked: nothing is covered, and a point is where it is.
     RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
-    RAWFRAME_EXPECT(kView() != nullptr && kView()->offsetX == 0 && kView()->offsetY == 0 && kView()->height == 0);
+    RAWFRAME_EXPECT(kView() != nullptr && kView()->offsetX == 8 && kView()->offsetY == 16 && kView()->height == 0);
     // A phone's notch above, its home indicator below, the second
     // player's view covered on the left.
     struct Covered final : UiQueries {
@@ -553,13 +555,16 @@ fn clear(count: i32, views: [canvas.Camera]) {
         std::array<float, 4> safeAreaOf(std::size_t player) const override {
             return player == 0 ? std::array<float, 4>{59, 0, 34, 0} : std::array<float, 4>{0, 0, 0, 21};
         }
+        std::array<float, 2> fromViewOf(std::size_t player, const std::array<float, 2>& point) const override {
+            return player == 0 ? std::array<float, 2>{point[0] / 2, point[1] / 4} : point;
+        }
     } covered;
     (*presentation)->askUi(&covered, 0);
     RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
-    RAWFRAME_EXPECT(kView()->offsetX == 59 && kView()->offsetY == 34 && kView()->height == 0);
+    RAWFRAME_EXPECT(kView()->offsetX == 59 + 4 && kView()->offsetY == 34 + 4 && kView()->height == 0);
     (*presentation)->askUi(&covered, 1);
     RAWFRAME_EXPECT((*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value());
-    RAWFRAME_EXPECT(kView()->offsetX == 0 && kView()->offsetY == 0 && kView()->height == 21);
+    RAWFRAME_EXPECT(kView()->offsetX == 8 && kView()->offsetY == 16 && kView()->height == 21);
 }
 
 RAWFRAME_TEST(APresentationRunsAReloadedProgram) {
