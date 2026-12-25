@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <tuple>
@@ -109,6 +110,13 @@ constexpr float kTurned = 0.3F;
 /// What a mirror leaves out where it does not say: a model of a hundredth
 /// of half the picture's height, some five pixels tall at a half of 1080.
 constexpr float kSmallest = 0.01F;
+
+/// For how many frames in a row a mirror has to be unseen before it rests: more
+/// than are asked about before the first of their answers comes.
+constexpr std::uint32_t kUnseen = 8;
+
+/// Frames that asked and got no answer are forgotten past so many.
+constexpr std::size_t kMostUnanswered = 16;
 
 /// Waves higher than this are no mirror's any more.
 constexpr float kHighest = 100;
@@ -246,8 +254,33 @@ bool Scene::State::seenThrough(const ModelInstance& instance, const Bounded& mes
     });
 }
 
+void Scene::State::hearOfMirrors() {
+    // A frame that was dropped answers nothing: those before the last that did
+    // are done with.
+    std::size_t done = 0;
+    for (std::size_t at = 0; at < mirrorsAskedIn.size(); ++at) {
+        const MirrorsAskedIn& kAsked = mirrorsAskedIn[at];
+        if (!kAsked.seen->has_value()) {
+            continue;
+        }
+        done = at + 1;
+        for (std::size_t bit = 0; bit < kAsked.mirrors.size(); ++bit) {
+            const auto kSight = std::ranges::find(mirrorSights, kAsked.mirrors[bit], &MirrorSight::entity);
+            if (kSight != mirrorSights.end()) {
+                kSight->unseen = (**kAsked.seen >> bit & 1U) != 0 ? 0 : kSight->unseen + 1;
+            }
+        }
+    }
+    done = std::max(done, mirrorsAskedIn.size() - std::min(mirrorsAskedIn.size(), kMostUnanswered));
+    mirrorsAskedIn.erase(mirrorsAskedIn.begin(), mirrorsAskedIn.begin() + static_cast<std::ptrdiff_t>(done));
+}
+
 void Scene::State::reflect(const SceneCamera& camera) {
     frame.mirror.reset();
+    frame.mirrorsAsked.clear();
+    frame.mirrorsSeen.reset();
+    hearOfMirrors();
+    const std::vector<MirrorSight> kSights = std::exchange(mirrorSights, {});
     shadowedAlike.reset();
     frame.mirrorsLeftOut = 0;
     frame.mirrorsBent = 0;
@@ -295,17 +328,39 @@ void Scene::State::reflect(const SceneCamera& camera) {
         if (kOn.share < kLeast) {
             continue;
         }
+        const bool kPane = seenThrough(kModel, kMesh->second);
+        // One that no frame of late saw rests; a pane never does, as no depth
+        // tells where it is seen.
+        bool rests = false;
+        if (settings.mirrorsRest && kAsks && !kPane && mirrorSights.size() < kMostMirrorsAsked) {
+            const auto kSight = std::ranges::find(kSights, kModel.entity, &MirrorSight::entity);
+            mirrorSights.push_back(kSight != kSights.end() ? *kSight : MirrorSight{.entity = kModel.entity});
+            rests = mirrorSights.back().unseen >= kUnseen;
+            MirrorAsked asked{.normal = kSide->normal,
+                              .offset = inFront(*kSide, camera.eye),
+                              .waves = std::clamp(kMirror->mirror.waves, 0.0F, kHighest),
+                              .rests = rests};
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                const auto kAlong = [&kSide, axis](std::size_t to) {
+                    return static_cast<float>((kSide->corners[to][axis] - kSide->corners[0][axis]) / 2);
+                };
+                asked.middle[axis] = static_cast<float>(kSide->place[axis] - camera.eye[axis]);
+                asked.across[axis] = kAlong(1);
+                asked.along[axis] = kAlong(3);
+            }
+            frame.mirrorsAsked.push_back(asked);
+        }
         const Chosen kThis{.entity = kModel.entity,
                            .side = *kSide,
                            .mirror = kAsks ? kMirror->mirror : (kHeld ? mirrorBefore->mirror : Mirror{}),
                            .share = kOn.share * (kHeld ? kKept : 1.0F),
                            .bounds = kOn.bounds,
-                           .pane = seenThrough(kModel, kMesh->second)};
-        if (kHeld) {
+                           .pane = kPane};
+        if (kHeld && !rests) {
             last = kThis;
         }
         mirrorsResting.push_back(kModel.entity);
-        if (!kAsks) {
+        if (!kAsks || rests) {
             continue;
         }
         const auto kBefore = [](const Chosen& left, const Chosen& right) {
@@ -316,6 +371,11 @@ void Scene::State::reflect(const SceneCamera& camera) {
         if (!chosen.has_value() || kBefore(kThis, *chosen)) {
             chosen = kThis;
         }
+    }
+    if (!mirrorSights.empty()) {
+        frame.mirrorsSeen = std::make_shared<std::optional<std::uint32_t>>();
+        MirrorsAskedIn& asked = mirrorsAskedIn.emplace_back(MirrorsAskedIn{.seen = frame.mirrorsSeen});
+        std::ranges::transform(mirrorSights, std::back_inserter(asked.mirrors), &MirrorSight::entity);
     }
     // One goes before the next comes. What was in view without one, or with
     // another, shows it by and by; what comes into view, or is there after a

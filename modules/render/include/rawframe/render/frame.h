@@ -109,6 +109,18 @@ struct Frame {
     std::uint64_t timestamps = 0;
     std::vector<std::string> timed;
     [[nodiscard]] std::optional<std::uint32_t> time(std::string_view pass);
+    /// Words the device works out in this frame that a recorder wants to know:
+    /// each the first of a buffer of the frame, named as `requestKey` names
+    /// ids, written by a pass declared before. It is put where `into` points
+    /// once the frame is seen done, some frames later, whether or not its
+    /// recorder is still there; a frame that is dropped puts nothing, nor does
+    /// one whose picture is read back and takes more than half of what the
+    /// device keeps for that (`Device::readbackBytes`).
+    struct Told {
+        std::uint64_t buffer = 0;
+        std::shared_ptr<std::optional<std::uint32_t>> into;
+    };
+    std::vector<Told> told;
 };
 
 /// A pass of a frame as the GPU timed it, from its start to its end.

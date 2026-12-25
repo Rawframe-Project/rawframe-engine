@@ -34,6 +34,7 @@
 #include "runs.h"
 #include "sampled.h"
 #include "shades.h"
+#include "sight.h"
 #include "skies.h"
 #include "skinning.h"
 #include "stands.h"
@@ -115,6 +116,7 @@ struct SceneRenderer::State {
     std::optional<ReflectionPass> reflecting;
     /// The mirror in its view, when it has one.
     std::optional<MirrorPass> mirroring;
+    std::optional<MirrorSight> sight;
     /// The far land's shadow, and what reads it with the contact shadows.
     std::optional<LandShadow> land;
     std::optional<ContactPass> contact;
@@ -746,6 +748,8 @@ struct SceneRenderer::State {
                                         open.height,
                                         kSampled && kPaned && !pipelines->programsWaiting() ? pipelines->samples : 1,
                                         writes));
+        RAWFRAME_TRY_ASSIGN(const bool kLooking, made(!frame->mirrorsAsked.empty(), Effect::MirrorSight));
+        RAWFRAME_TRY(sight->declare(*frame, kLooking, now.block, open.width, open.height, writes));
         // The reflections read the picture before, so only where it is
         // reused.
         RAWFRAME_TRY(
@@ -882,6 +886,8 @@ struct SceneRenderer::State {
             models->solidDepth(), models->surfaces(), models->surfaced(), *land, resourceOf(textures->resource(0))));
         RAWFRAME_TRY(shades->addPasses(reads, models->solidDepth(), models->surfaces()));
         RAWFRAME_TRY(models->addWaterPrepass(reads));
+        // Behind every depth that may hide a mirror, or hold it.
+        RAWFRAME_TRY(sight->addPass(open, models->depth()));
         RAWFRAME_TRY(reflecting->addPasses(
             models->depth(), models->solidDepth(), models->surfaces(), models->bent(), metering->exposure()));
         // The models, then the sky where none lies, drawn with the exposure the device
@@ -1028,6 +1034,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(temporal->write(now.upload));
         RAWFRAME_TRY(occlusion->write(now.upload));
         RAWFRAME_TRY(mirroring->write(now.upload));
+        RAWFRAME_TRY(sight->write(now.upload));
         RAWFRAME_TRY(reflecting->write(now.upload));
         RAWFRAME_TRY(land->write(now.upload));
         RAWFRAME_TRY(contact->write(now.upload));
@@ -1138,6 +1145,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(contact->record(*pipelines));
         RAWFRAME_TRY(shades->record(*pipelines, table, resourceOf(textures->resource(0))));
         RAWFRAME_TRY(models->recordWaterPrepass(kDrawing));
+        RAWFRAME_TRY(sight->record(*pipelines));
         RAWFRAME_TRY(reflecting->record(*pipelines));
         RAWFRAME_TRY(models->recordLit(kDrawing, decalAtlas->drawn() > 0, skyBinding));
         RAWFRAME_TRY(shades->recordKeeping(*pipelines, table));
@@ -1289,6 +1297,7 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     }
     state->metering.emplace(device.native());
     state->skinning.emplace(device.native());
+    state->sight.emplace(device.native());
     RAWFRAME_TRY_ASSIGN(state->clumps, Clumps::create(device));
     RAWFRAME_TRY_ASSIGN(state->stood, Stood::create(device));
     const auto kTimed = [&device, &state](auto& pass) {

@@ -18,6 +18,7 @@
 #include "rawframe/render/uploads.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "reflection.h"
+#include "sight.h"
 #include "skinning.h"
 
 #include <algorithm>
@@ -87,6 +88,9 @@ std::uint64_t writtenBytesOf(const render_scene::SceneFrame& frame) noexcept {
     bytes += written(frame.particles.shadows.size(), sizeof(particles::BodyShadow)) +
              written(frame.particles.shadowCells.size(), sizeof(particles::ShadowCell));
     bytes += particles_gpu::besideBytesOf(frame.particles, frame.materials.size());
+    if (!frame.mirrorsAsked.empty()) {
+        bytes += written(1, sizeof(LookingBlock)) + written(1, sizeof(std::uint32_t));
+    }
     // What a mirror shows is drawn with buffers of its own.
     if (frame.mirror.has_value()) {
         const render_scene::SceneFrame& shown = *frame.mirror->frame;

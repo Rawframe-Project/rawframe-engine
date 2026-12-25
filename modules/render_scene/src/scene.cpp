@@ -682,6 +682,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         shadowed.clear();
         mirrorBefore.reset();
         mirrorsResting.clear();
+        mirrorSights.clear();
+        mirrorsAskedIn.clear();
         shadowedAlone = false;
     }
     // The lights and the decals in one clustered structure.

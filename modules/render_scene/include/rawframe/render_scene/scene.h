@@ -793,6 +793,26 @@ struct SceneMirror {
     friend bool operator==(const SceneMirror&, const SceneMirror&) = default;
 };
 
+/// The most mirrors a frame asks the device about.
+inline constexpr std::size_t kMostMirrorsAsked = 8;
+
+/// A mirror in the view's frame of which the scene wants to know whether the
+/// view sees it, or soon may: the plane of its surface, as `SceneMirror` gives
+/// one; the middle of that surface, relative to the eye, and half its two sides;
+/// how far off its plane its material moves it, in meters; and whether it
+/// rests, so that this frame has no picture of what it shows.
+struct MirrorAsked {
+    std::array<float, 3> normal{0, 1, 0};
+    float offset = 0;
+    std::array<float, 3> middle{};
+    std::array<float, 3> across{};
+    std::array<float, 3> along{};
+    float waves = 0;
+    bool rests = false;
+
+    friend bool operator==(const MirrorAsked&, const MirrorAsked&) = default;
+};
+
 /// A cover a frame shows on every ground it has the layers of
 /// (`SceneFrame::grounds`): its document, the lines it keeps clear of, the
 /// share of its clumps shown, and each of its materials' places among the
@@ -982,6 +1002,11 @@ struct SceneFrame {
     /// not flat.
     std::optional<SceneMirror> mirror;
     std::size_t mirrorsLeftOut = 0;
+    /// The mirrors in the view's frame whose being seen is asked, and where
+    /// whoever draws the frame puts the answer, a bit for each of them in their
+    /// order, once the device knows it: some frames later, or never.
+    std::vector<MirrorAsked> mirrorsAsked;
+    std::shared_ptr<std::optional<std::uint32_t>> mirrorsSeen;
     std::size_t mirrorsBent = 0;
     /// Drawing nothing: mesh nought, alpha nought, or a scale of nought, or
     /// only casting shadows.
@@ -1171,6 +1196,11 @@ struct SceneSettings {
     /// The game's wind component, if it declares one.
     std::optional<schema::ComponentTypeId> wind;
     std::optional<schema::ComponentTypeId> mirror;
+    /// Whether a mirror that nothing of the view has seen for some frames is
+    /// not drawn until it is about to be seen. The answers come when the device
+    /// has them, so a picture that has to be the same in every run goes
+    /// without.
+    bool mirrorsRest = false;
     /// The game's point and spot light components.
     std::vector<schema::ComponentTypeId> windSources;
     std::vector<schema::ComponentTypeId> points;

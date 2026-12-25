@@ -109,6 +109,8 @@ struct Framer::State {
         std::uint32_t height = 0;
         std::optional<mrhiRequestId> timesRead;
         std::vector<std::string> timesNamed;
+        /// The words its recorders asked for, each with its readback.
+        std::vector<std::pair<mrhiRequestId, std::shared_ptr<std::optional<std::uint32_t>>>> told;
     };
     /// The oldest first, `mostRunning` at a time.
     std::deque<Running> running;
@@ -164,6 +166,11 @@ struct Framer::State {
                 // One nobody took makes room for the newest.
                 if (pictures.size() > mostRunning) {
                     pictures.pop_front();
+                }
+            }
+            for (const auto& [kRequest, kInto] : kDone.told) {
+                if (std::uint32_t word = 0; take(kRequest, &word, sizeof(word))) {
+                    *kInto = word;
                 }
             }
             if (kDone.timesRead.has_value()) {
@@ -247,7 +254,16 @@ struct Framer::State {
             return refuse(result::ErrorClass::Unavailable, RenderError::State, "the device was lost");
         }
         takeDone();
-        if (running.size() >= mostRunning) {
+        // A readback lies in one piece, before or behind those not taken yet. A
+        // picture of more than half the room finds one for certain only where
+        // nothing else is: it waits for the words of the frames before, and its
+        // own frame tells none.
+        const bool kAlone =
+            target.readBack &&
+            (2 * pictureReadbackBytes(target.width, target.height)) + kWordReadbackBytes > device->readbackBytes();
+        if (running.size() >= mostRunning || (kAlone && std::ranges::any_of(running, [](const Running& frame) {
+                                                  return !frame.told.empty();
+                                              }))) {
             ++statistics.framesBusy;
             return false;
         }
@@ -520,6 +536,26 @@ struct Framer::State {
                 *kInto = made;
             }
         }
+        // What its recorders want to know, read back.
+        std::optional<mrhiPassId> telling;
+        if (!open.told.empty()) {
+            std::vector<mrhiAccess> uses;
+            for (const Frame::Told& kTold : open.told) {
+                uses.push_back({.resource = {.index1 = static_cast<std::uint32_t>(kTold.buffer >> 32U),
+                                             .generation = static_cast<std::uint32_t>(kTold.buffer)},
+                                .kind = mrhi_accessCopySource,
+                                .range = {}});
+            }
+            mrhiPassDef def = mrhiDefaultPassDef();
+            def.accesses = uses.data();
+            def.accessCount = static_cast<std::uint32_t>(uses.size());
+            def.neverCull = true;
+            mrhiPassId made{};
+            if (const mrhiResult kAdded = mrhiAddPass(native, &def, &made); kAdded != mrhi_success) {
+                return drop(recorders, failed("what a frame tells could not be read", kAdded).error());
+            }
+            telling = made;
+        }
         const mrhiAccess kRead{
             .resource = picture,
             .kind = mrhi_accessCopySource,
@@ -592,6 +628,26 @@ struct Framer::State {
             }
             submitted.timesRead = request;
             submitted.timesNamed = open.timed;
+        }
+        if (telling.has_value()) {
+            mrhiResult outcome = mrhiPass_Begin(native, *telling);
+            // Beside a large picture the pass reads nothing, but keeps those that
+            // wrote the words from being culled.
+            for (std::size_t at = 0; outcome == mrhi_success && !kAlone && at < open.told.size(); ++at) {
+                const std::uint64_t kBuffer = open.told[at].buffer;
+                mrhiRequestId request{};
+                outcome = mrhiPass_ReadBuffer(native,
+                                              *telling,
+                                              {.index1 = static_cast<std::uint32_t>(kBuffer >> 32U),
+                                               .generation = static_cast<std::uint32_t>(kBuffer)},
+                                              0,
+                                              sizeof(std::uint32_t),
+                                              &request);
+                submitted.told.emplace_back(request, open.told[at].into);
+            }
+            if (outcome != mrhi_success || (outcome = mrhiPass_End(native, *telling)) != mrhi_success) {
+                return drop(recorders, failed("what a frame tells could not be read back", outcome).error());
+            }
         }
         if (reading.has_value()) {
             const mrhiTextureCopy kSource{.resource = picture};

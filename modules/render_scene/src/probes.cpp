@@ -163,6 +163,8 @@ void asReflected(SceneFrame& frame) noexcept {
     frame.metering.enabled = false;
     frame.localExposure = {};
     frame.mirror.reset();
+    frame.mirrorsAsked.clear();
+    frame.mirrorsSeen.reset();
     frame.lights.skyShown = frame.lights.skyShare;
     frame.lights.disc = {0, 0, 0};
     frame.lights.halo = {0, 0, 0};

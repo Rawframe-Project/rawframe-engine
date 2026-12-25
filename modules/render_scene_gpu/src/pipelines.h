@@ -223,9 +223,10 @@ enum class Effect : std::uint8_t {
     MultisampledMirror,
     LocalExposure,
     Land,
-    LampShades
+    LampShades,
+    MirrorSight
 };
-inline constexpr std::size_t kEffects = 20;
+inline constexpr std::size_t kEffects = 21;
 
 /// The scene's shaders, samplers, and pipelines: what every
 /// frame draws with asked of the device at once, each effect's when a view
@@ -254,6 +255,7 @@ struct Pipelines {
     mrhiShaderId decalShader{};
     mrhiShaderId probeShader{};
     mrhiShaderId placesShader{};
+    mrhiShaderId sightShader{};
     mrhiShaderId skiesShader{};
     mrhiShaderId landShader{};
     mrhiShaderId resolveShader{};
@@ -339,6 +341,8 @@ struct Pipelines {
     Asked skin;
     /// What the places of light volumes make of the sky.
     Asked places;
+    /// Which mirrors the view sees.
+    Asked mirrorLook;
     Asked temporal;
     Asked tonemap;
     Asked fxaa;

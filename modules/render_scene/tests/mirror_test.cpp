@@ -51,7 +51,7 @@ std::shared_ptr<const light_volume::Volume> room() {
 }
 
 struct Water : Rig {
-    Water() {
+    explicit Water(bool rest = false) {
         scene = *Scene::create(*schema,
                                {.models = {kModelId},
                                 .castings = {kCastingId},
@@ -59,6 +59,7 @@ struct Water : Rig {
                                 .stars = kStarsId,
                                 .clouds = kCloudsId,
                                 .mirror = kMirrorId,
+                                .mirrorsRest = rest,
                                 .points = {kPointId},
                                 .volumes = {kVolumeId},
                                 .volumeDocuments = {{.id = kRoom, .volume = room()}},
@@ -333,6 +334,64 @@ RAWFRAME_TEST(APaneGoesBeforeALargerMirrorAndEachComesAndGoesByAndBy) {
     kSee(3);
     RAWFRAME_EXPECT(std::ranges::equal(
         seen, std::vector<std::pair<bool, float>>{{false, 0.4F}, {false, 0.8F}, {false, 1.0F}}, kLike));
+}
+
+RAWFRAME_TEST(AMirrorThatNobodySeesRestsUntilItIsAboutToBeSeen) {
+    // A pond and a lake twice as wide, seen from above.
+    Water rig{true};
+    static_cast<void>(rig.lay({.x = -6}, 4));
+    static_cast<void>(rig.lay({.x = 6}, 8));
+    SceneCamera camera{.eye = {0, 15, 0},
+                       .pitch = (-std::numbers::pi_v<float> / 2) + 0.001F,
+                       .fovY = 1.5F,
+                       .aspect = 1,
+                       .elapsed = 0.1F};
+    // The lake, to the right, is seen in the left of its picture.
+    const auto kLakes = [](const SceneFrame& frame) {
+        return frame.mirror->window[0] + frame.mirror->window[2] < 0;
+    };
+    // Whether the frame shows the lake's, and by how much, the device having
+    // told who sees which of the two; or not a word.
+    const auto kSee = [&](bool told, bool pond, bool lake) {
+        const SceneFrame& kFrame = rig.frame(camera);
+        RAWFRAME_EXPECT(kFrame.mirror.has_value() && kFrame.mirrorsAsked.size() == 2 && kFrame.mirrorsSeen != nullptr);
+        std::uint32_t seen = 0;
+        for (std::size_t at = 0; at < kFrame.mirrorsAsked.size(); ++at) {
+            const MirrorAsked& kAsked = kFrame.mirrorsAsked[at];
+            const bool kWide = std::abs(kAsked.across[0]) > 3;
+            RAWFRAME_EXPECT(std::abs(kAsked.middle[0] - (kWide ? 6.0F : -6.0F)) < 1e-4F &&
+                            std::abs(kAsked.offset - 15) < 1e-4F);
+            seen |= (kWide ? lake : pond) ? 1U << at : 0U;
+        }
+        if (told) {
+            *kFrame.mirrorsSeen = seen;
+        }
+        return std::pair{kLakes(kFrame), kFrame.mirror->share};
+    };
+    // As long as nothing is told, the larger is drawn.
+    for (int at = 0; at < 20; ++at) {
+        RAWFRAME_EXPECT(kSee(false, true, false).first);
+    }
+    // After eight frames that did not see it, it leaves the other its place;
+    // seen again, it is back, and either comes by and by.
+    for (int at = 0; at < 8; ++at) {
+        RAWFRAME_EXPECT(kSee(true, true, false).first);
+    }
+    std::pair<bool, float> now = kSee(true, true, false);
+    RAWFRAME_EXPECT(!now.first && std::abs(now.second - 0.4F) < 1e-4F);
+    int waited = 0;
+    while (!(now = kSee(true, true, true)).first && waited < 10) {
+        ++waited;
+    }
+    RAWFRAME_EXPECT(waited > 0 && waited < 10 && now.second < 1);
+    // Behind a cut it is there at once, whatever was told before.
+    for (int at = 0; at < 12; ++at) {
+        static_cast<void>(kSee(true, true, false));
+    }
+    RAWFRAME_EXPECT(!kSee(true, true, false).first);
+    camera.eye[1] = 60;
+    const SceneFrame& kCut = rig.frame(camera);
+    RAWFRAME_EXPECT(kCut.mirror.has_value() && kLakes(kCut) && kCut.mirror->share == 1);
 }
 
 RAWFRAME_TEST(APanesReachIsFromThePaneAndNotFromTheEye) {

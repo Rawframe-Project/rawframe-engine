@@ -200,6 +200,31 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
         }
         RAWFRAME_EXPECT(mirrored.has_value() && red(at(*mirrored, kSide / 2, foot + 4)) &&
                         !red(at(*mirrored, 2, kSide - 3)));
+        // The device tells which mirrors it sees: the floor, not one a meter
+        // under it, and none that a lid hides.
+        const auto kLooked = [&](SceneFrame asking) {
+            const render_scene::MirrorAsked kFloor{
+                .offset = 2, .middle = {0, -2, 0}, .across = {20, 0, 0}, .along = {0, 0, 20}};
+            asking.mirrorsAsked = {kFloor, kFloor};
+            asking.mirrorsAsked[1].offset = 3;
+            asking.mirrorsAsked[1].middle[1] = -3;
+            asking.mirrorsSeen = std::make_shared<std::optional<std::uint32_t>>();
+            for (int index = 0; index < 8; ++index) {
+                static_cast<void>(drawn(**framer, **made, asking, kMeshes));
+            }
+            return asking.mirrorsSeen->value_or(0xFF);
+        };
+        SceneFrame lidded = once;
+        render_scene::SceneDraw lid = lidded.draws[1];
+        lid.model[0] = lid.model[10] = 20;
+        lid.model[5] = 0.25F;
+        lid.model[14] = 0;
+        lid.previous = lid.model;
+        lidded.draws.push_back(lid);
+        // Where nothing stands, the open plane within the surface counts too.
+        SceneFrame open = once;
+        open.draws.erase(open.draws.begin());
+        RAWFRAME_EXPECT(kLooked(once) == 1 && kLooked(lidded) == 0 && kLooked(open) == 3);
         // Casting nothing, which marks its roughness for the contact shadows,
         // it mirrors as before, along the block's edge too.
         SceneFrame marked = once;

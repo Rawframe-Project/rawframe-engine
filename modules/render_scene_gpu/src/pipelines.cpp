@@ -23,6 +23,7 @@
 #include "generated/scene_container.h"
 #include "generated/shades_container.h"
 #include "generated/shadow_container.h"
+#include "generated/sight_container.h"
 #include "generated/skies_container.h"
 #include "generated/skin_container.h"
 #include "generated/sky_container.h"
@@ -128,7 +129,7 @@ Pipelines::~Pipelines() {
                          &multisampled.resolveDepth}) {
         static_cast<void>(mrhiDestroyGraphicsPipeline(native, asked->pipeline));
     }
-    for (Asked* asked : {&histogram, &adapt, &skin, &places}) {
+    for (Asked* asked : {&histogram, &adapt, &skin, &places, &mirrorLook}) {
         static_cast<void>(mrhiDestroyComputePipeline(native, asked->compute));
     }
     static_cast<void>(mrhiDestroySampler(native, shadowSampler));
@@ -140,7 +141,7 @@ Pipelines::~Pipelines() {
          {sceneShader,   tonemapShader,   shadowShader, temporalShader, skyShader,     meterShader,   skinShader,
           fxaaShader,    occlusionShader, bloomShader,  gatherShader,   reflectShader, motionShader,  focusShader,
           contactShader, shadesShader,    decalShader,  probeShader,    skiesShader,   resolveShader, postShader,
-          overlayShader, overlaidShader,  placesShader, reexposeShader, localShader,   landShader}) {
+          overlayShader, overlaidShader,  placesShader, reexposeShader, localShader,   landShader,    sightShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
     const auto kDestroy = [this](const ProgramShading& shading) {
@@ -725,6 +726,16 @@ result::Status Pipelines::askFor(Effect effect) {
         def.entryLength = kEntry.size();
         return ask(def, places);
     }
+    case Effect::MirrorSight: {
+        // Which mirrors the view sees.
+        RAWFRAME_TRY(makeShader(kSightContainer, sightShader));
+        mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
+        constexpr std::string_view kEntry = "look";
+        def.shader = sightShader;
+        def.entry = kEntry.data();
+        def.entryLength = kEntry.size();
+        return ask(def, mirrorLook);
+    }
     case Effect::ContactShadows: {
         // The contact shadows from the prepass's depth, a triangle
         // over the target.
@@ -993,6 +1004,8 @@ result::Result<bool> Pipelines::wanted(Effect effect) {
         return answered({&skyBlend});
     case Effect::MultisampledMirror:
         return answered({&multisampled.bentSurfaces, &multisampled.cutBentSurfaces});
+    case Effect::MirrorSight:
+        return answered({&mirrorLook});
     case Effect::Land:
         return answered({&landSeed, &landBegin, &landReach});
     case Effect::Multisampled: {

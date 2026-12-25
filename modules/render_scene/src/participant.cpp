@@ -83,6 +83,10 @@ public:
         lightShadows_ = kConfigured.lightShadows;
         antiAliasing_ = kConfigured.antiAliasing;
         multisamples_ = kConfigured.multisamples;
+        // Whose pictures are kept is drawn the same in every run.
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kReadEvery,
+                            context.configuration().unsignedInteger("render.read_every", 60));
+        mirrorsRest_ = kReadEvery != 1 && !context.configuration().path("render.capture").has_value();
         quality_ = kConfigured.quality;
         renderScale_ = RenderScale{kConfigured.renderScalePercent, kConfigured.leastRenderScalePercent};
         debugChannels_ = kConfigured.debugChannels;
@@ -214,6 +218,7 @@ public:
                                   .fog = game->fog,
                                   .wind = game->wind,
                                   .mirror = game->mirror,
+                                  .mirrorsRest = mirrorsRest_,
                                   .windSources = std::move(game->windSources),
                                   .points = std::move(game->points),
                                   .spots = std::move(game->spots),
@@ -1303,6 +1308,7 @@ private:
     /// at the limit; a cluster's lights past its limit.
     AntiAliasing antiAliasing_ = AntiAliasing::Taa;
     std::uint32_t multisamples_ = kDefaultMultisamples;
+    bool mirrorsRest_ = false;
     material::Quality quality_ = material::Quality::High;
     LightShadowSettings lightShadows_;
     std::uint64_t lightsLit_ = 0;
