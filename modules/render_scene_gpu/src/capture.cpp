@@ -40,17 +40,18 @@ result::Status LightCapturing::declare(const std::array<mrhiResourceId, 2>& targ
     if (!asked_) {
         return {};
     }
-    if (std::uint64_t{width} * height * (kLightBytes + kDepthBytes) > device_->readbackBytes() || width == 0 ||
-        height == 0) {
+    const std::uint64_t kBytes = std::uint64_t{width} * height * (kLightBytes + kDepthBytes);
+    if (kBytes > device_->readbackBytes() || kBytes == 0) {
         asked_ = false;
         refused_ = result::fail(result::ErrorClass::OutOfRange,
                                 kSceneGpuDomain,
                                 code(SceneGpuError::OverLimit),
                                 "a frame's light is read back at once, and this one is larger than that takes: draw it "
-                                "smaller, or raise render.frame_transfer_mib")
+                                "smaller, or raise render.frame_transfer_mib to what it needs")
                        .error()
                        .withContext("width", std::to_string(width))
-                       .withContext("height", std::to_string(height));
+                       .withContext("height", std::to_string(height))
+                       .withContext("needsMib", std::to_string((kBytes + (1ULL << 20U) - 1) >> 20U));
         return {};
     }
     std::array<mrhiAccess, 2> reads{};
