@@ -70,9 +70,10 @@ result::Result<void> fits(std::string_view path, std::uintmax_t bytes, std::size
     if (bytes <= most) {
         return {};
     }
-    return unreadable("a game file is larger than it may be",
-                      std::string{path} + ", " + std::to_string(bytes) + " bytes where " + std::to_string(most) +
-                          " are the most");
+    return std::unexpected<result::Error>{unreadable("a game file is larger than it may be", path)
+                                              .error()
+                                              .withContext("bytes", std::to_string(bytes))
+                                              .withContext("most", std::to_string(most))};
 }
 
 } // namespace
@@ -866,6 +867,9 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
             kSidecarText.has_value() ? std::optional{content::readSidecar(*kSidecarText)} : std::nullopt;
         if (!kSidecarRead.has_value() || !kSidecarRead->has_value() || (*kSidecarRead)->importer != "rawframe.stand") {
             return unreadable("a stand the game names has a sidecar naming rawframe.stand", each.path);
+        }
+        if (reading == MeshReading::Named) {
+            continue;
         }
         RAWFRAME_TRY_ASSIGN(std::string text, reader.read(each.path));
         game.stands_.push_back(GameStandResource{

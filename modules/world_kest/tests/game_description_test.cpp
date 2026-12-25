@@ -589,10 +589,17 @@ RAWFRAME_TEST(AGameReadsItsMeshesCooked) {
     // runtime decodes no glTF.
     const auto kUncooked = world_kest::GameFiles::fromDirectory(kDirectory / "g.game");
     RAWFRAME_EXPECT(!kUncooked.has_value() && kUncooked.error().code() == code(WorldKestError::UnreadableFile));
-    // A tool that reads none names it, found by its sidecar.
+    // A tool that reads none names it, found by its sidecar, and a stand too,
+    // however large that is.
+    kWrite("wood.stand", "no stand at all");
+    kWrite("wood.stand.rfmeta",
+           "{\n  \"schema\": 1,\n  \"resourceId\": \"5b0c1f7a4d2e4c6f8a90b1c2d3e4f506\",\n  \"importer\": "
+           "\"rawframe.stand\"\n}\n");
+    kWrite("g.game", "program p.kest\nmesh 00000000000000a1 hill.gltf\nstand 00000000000000e2 wood.stand\n");
     const auto kNamed =
         world_kest::GameFiles::fromDirectory(kDirectory / "g.game", nullptr, world_kest::MeshReading::Named);
-    RAWFRAME_EXPECT(kNamed.has_value() && kNamed->description().meshes.size() == 1 && kNamed->meshes().empty());
+    RAWFRAME_EXPECT(kNamed.has_value() && kNamed->description().meshes.size() == 1 && kNamed->meshes().empty() &&
+                    kNamed->description().stands.size() == 1 && kNamed->stands().empty());
     std::filesystem::remove(kDirectory / "hill.gltf.rfmeta");
     RAWFRAME_EXPECT(
         !world_kest::GameFiles::fromDirectory(kDirectory / "g.game", nullptr, world_kest::MeshReading::Named)
