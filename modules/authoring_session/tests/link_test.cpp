@@ -1181,8 +1181,8 @@ RAWFRAME_TEST(ACollaboratorWhoTakesNothingIsRefusedBeforeAnythingIsDone) {
     const auto kServe = [&](std::int64_t seconds) {
         (*host)->serve({.nanoseconds = seconds * 1'000'000'000});
     };
-    const auto kRename = [&](int id) {
-        network.say(R"({"kind":"authoring.apply","id":)" + std::to_string(id) +
+    const auto kRename = [&](int id, std::size_t padding = 0) {
+        network.say(std::string(padding, ' ') + R"({"kind":"authoring.apply","id":)" + std::to_string(id) +
                     R"(,"scene":"s.scene","request":{"formatVersion":1,"kind":"authoring.request","batch":"atomic",)"
                     R"("operations":[{"operation":"scene.rename_entity",)"
                     R"("entity":"6a1f3c52-0b7d-4e98-a2c4-91d5e8f7b360","name":"door"}]}})");
@@ -1211,7 +1211,7 @@ RAWFRAME_TEST(ACollaboratorWhoTakesNothingIsRefusedBeforeAnythingIsDone) {
     kRead(2);
     kRename(3);
     kServe(2);
-    RAWFRAME_EXPECT(!kNamed());
+    RAWFRAME_EXPECT(!kNamed() && (*host)->statistics().held > 18'000'000);
     // Slow is not still: whoever takes a piece now and then stays.
     kServe(20);
     network.takes = true;
@@ -1235,9 +1235,11 @@ RAWFRAME_TEST(ACollaboratorWhoTakesNothingIsRefusedBeforeAnythingIsDone) {
     const std::size_t kRefused = network.heard.find(R"("id":3,"error":{"code":"limit_exceeded")");
     RAWFRAME_EXPECT(kFirst < kSecond && kSecond < kRefused && kRefused != std::string::npos &&
                     kSecond - kFirst > 9'000'000 && kRefused - kSecond > 9'000'000);
-    kRename(4);
+    kRename(4, 4'000'000);
     kTakesAll(53);
     RAWFRAME_EXPECT(kNamed() && network.heard.find(R"("id":4,"answer")") != std::string::npos);
+    // Nor is the memory of what has gone, or was read, kept.
+    RAWFRAME_EXPECT((*host)->statistics().held < 100'000);
     // One for whom something waits half a minute without a byte of it taken is
     // let go.
     kRead(5);
@@ -1264,4 +1266,11 @@ RAWFRAME_TEST(ACollaboratorWhoTakesNothingIsRefusedBeforeAnythingIsDone) {
     kServe(117);
     kServe(119);
     RAWFRAME_EXPECT(network.closed);
+    // One who is not admitted yet has the host hold no long line.
+    network.connection = 3;
+    network.events.push_back({.kind = network::EventKind::Accepted, .connection = {.value = 3}});
+    network.say(std::string(9'000, ' '));
+    network.events.back().bytes.pop_back();
+    kServe(120);
+    RAWFRAME_EXPECT(network.heard.find("a hello is at most 8 KiB") != std::string::npos);
 }

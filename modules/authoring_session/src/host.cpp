@@ -661,7 +661,7 @@ struct AuthoringHost::State {
         client.pending.erase(0, start);
         client.looked = client.pending.size();
         if (client.pending.empty()) {
-            client.pending = {};
+            std::string{}.swap(client.pending);
         }
         if (!client.closing && !client.admitted.has_value() && client.pending.size() > kLongestHello) {
             refuse(client, Value{}, authoring::AuthoringError::LimitExceeded, "a hello is at most 8 KiB");
@@ -830,7 +830,9 @@ void AuthoringHost::serve(execution::MonotonicInstant now) {
 }
 
 AuthoringHost::Statistics AuthoringHost::statistics() const noexcept {
-    return state_->statistics;
+    Statistics statistics = state_->statistics;
+    statistics.held = state_->held();
+    return statistics;
 }
 
 result::Status hostSession(Session& session, const HostSettings& settings, const std::function<bool()>& stopping) {

@@ -122,6 +122,9 @@ public:
         /// silence past the deadline, or a revoked token.
         std::uint64_t refused = 0;
         std::uint64_t records = 0;
+        /// The memory taken now by what waits for collaborators and by lines
+        /// still coming from them.
+        std::size_t held = 0;
     };
     [[nodiscard]] Statistics statistics() const noexcept;
 
