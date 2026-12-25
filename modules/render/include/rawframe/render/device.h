@@ -77,6 +77,15 @@ inline constexpr std::uint32_t kUiImageUploadBytes = kFrameUploadBytes / 4;
 /// The most a device may be asked to upload a frame.
 inline constexpr std::uint32_t kMostFrameTransferBytes = std::uint32_t{256} << 20U;
 inline constexpr std::uint32_t kReadbackBytes = std::uint32_t{16} << 20U;
+/// And what the words that the frames running tell (`Frame::told`) take of them
+/// at the most, each at a 512-byte boundary.
+inline constexpr std::uint32_t kWordReadbackBytes = std::uint32_t{64} << 10U;
+/// What reading back a picture of `width` by `height` takes of them: 8-bit RGBA
+/// rows at a 256-byte pitch, the whole at a 512-byte boundary.
+[[nodiscard]] constexpr std::uint64_t pictureReadbackBytes(std::uint32_t width, std::uint32_t height) noexcept {
+    const std::uint64_t kPitch = (std::uint64_t{width} * 4 + 255) / 256 * 256;
+    return (kPitch * height + 511) / 512 * 512;
+}
 
 /// The buffers and the textures the device holds at once, whoever draws them:
 /// what one frame draws at the most, what a scene loads ahead of it, and what a

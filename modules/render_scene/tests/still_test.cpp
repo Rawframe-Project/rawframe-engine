@@ -133,6 +133,10 @@ RAWFRAME_TEST(AResolvingOrAdaptingFrameWaitsUntilItSettles) {
     slow.metering.elapsed = 0.25F;
     RAWFRAME_EXPECT(kStoodAfter(aFrame(1)) == 1);
     RAWFRAME_EXPECT(kStoodAfter(resolving) == 32);
+    // A mirror that rests may be told to come back by the frames that stood.
+    SceneFrame resting = aFrame(1);
+    resting.mirrorsAsked = {{.rests = true}};
+    RAWFRAME_EXPECT(kStoodAfter(resting) == 8);
     RAWFRAME_EXPECT(kStoodAfter(adapting) >= 179 && kStoodAfter(adapting) <= 181);
     RAWFRAME_EXPECT(kStoodAfter(slow) == 12);
     // An exposure that takes no step, and an edited World's, are not waited

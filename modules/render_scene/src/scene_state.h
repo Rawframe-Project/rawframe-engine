@@ -227,6 +227,19 @@ struct Scene::State {
     /// The other surfaces in view then that have a mirror, without theirs: it
     /// rested, at a resolution of nought, or another went before it.
     std::vector<world::EntityHandle> mirrorsResting;
+    /// The mirrors in view and for how many frames in a row, as far as the
+    /// device has told, none of them saw it; and the frames that asked and were
+    /// not answered yet, the oldest first.
+    struct MirrorSight {
+        world::EntityHandle entity;
+        std::uint32_t unseen = 0;
+    };
+    std::vector<MirrorSight> mirrorSights;
+    struct MirrorsAskedIn {
+        std::vector<world::EntityHandle> mirrors;
+        std::shared_ptr<std::optional<std::uint32_t>> seen;
+    };
+    std::vector<MirrorsAskedIn> mirrorsAskedIn;
     /// Whether the sun's shadows were drawn for it alone in that frame.
     bool shadowedAlone = false;
     /// Where the frame's mirror is seen from, if it reads the view's cascades.
@@ -238,6 +251,8 @@ struct Scene::State {
     /// The frame's mirror, chosen and queued: of the flat surfaces in view
     /// that have one, that which fills most of the picture (mirror.cpp).
     void reflect(const SceneCamera& camera);
+    /// Takes what the device told of the mirrors asked about.
+    void hearOfMirrors();
     /// Whether all of a model lets through what is behind it.
     [[nodiscard]] bool seenThrough(const ModelInstance& instance, const Bounded& mesh) const;
 

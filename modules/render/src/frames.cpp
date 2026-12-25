@@ -48,13 +48,8 @@ constexpr diagnostics::EventIdentity kLeftOutSummary{"render", "frames_left_out"
 constexpr diagnostics::EventIdentity kFrameShare{"render", "frame_share"};
 #endif
 constexpr std::string_view kProvided[] = {kFrames.name};
-/// Whether a picture of `width` by `height` fits what the device keeps for
-/// readbacks, `most`: 8-bit RGBA rows at a 256-byte pitch, the whole at a
-/// 512-byte boundary (Maul RHI's `readbackBytes`).
-bool readable(std::uint32_t width, std::uint32_t height, std::uint64_t most) noexcept {
-    const std::uint64_t kPitch = (std::uint64_t{width} * 4 + 255) / 256 * 256;
-    return (kPitch * height + 511) / 512 * 512 <= most;
-}
+/// The device's limit for what its readbacks hold, as a refused frame names it.
+constexpr std::string_view kReadbackLimit = "readbackBytes";
 
 /// Why a Host stops whose frames failed.
 constexpr std::string_view kPresentationFailed = "presentation_failed";
@@ -366,8 +361,10 @@ public:
         }
         // A picture past what the device keeps for readbacks is not read
         // back: asked anyway, it failed the frame, and no frame was made
-        // again, so a window put on a 4K screen froze.
-        if (target_.readBack && !readable(target_.width, target_.height, device->readbackBytes())) {
+        // again, so a window put on a 4K screen froze. Nor is one that found no
+        // room there, until the next is due.
+        if (target_.readBack &&
+            (readBackRefused_ || pictureReadbackBytes(target_.width, target_.height) > device->readbackBytes())) {
             target_.readBack = false;
             ++readBacksTooLarge_;
         }
@@ -618,6 +615,7 @@ public:
         if (*kMade) {
             lost_ = 0;
             ++submitted_;
+            readBackRefused_ = false;
             lastShared_ = sharing_ && framer_->statistics().imagesPlaced > kPlacedBefore;
             shared_ += lastShared_ ? 1U : 0U;
             if (kLacked || (kDevice != nullptr && kDevice->compiling())) {
@@ -871,6 +869,7 @@ private:
         // Its recorders may take what they gave it for shown: the next is made
         // though nothing changes.
         madeAt_.reset();
+        readBackRefused_ = readBackRefused_ || std::string_view{kLimit->value} == kReadbackLimit;
         ++refused_;
         if (refusedFor_.insert(std::string{kLimit->value}).second || std::has_single_bit(refused_)) {
             emitter_.log(diagnostics::Severity::Warning,
@@ -963,6 +962,8 @@ private:
     /// the limits said.
     std::uint64_t refused_ = 0;
     int refusedInRow_ = 0;
+    /// The last frame was refused for what it read back.
+    bool readBackRefused_ = false;
     std::set<std::string> refusedFor_;
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;

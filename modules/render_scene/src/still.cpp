@@ -14,6 +14,8 @@ constexpr std::uint64_t kTemporalFrames = 32;
 /// frames a device takes to give them: sixty a second at most a
 /// quarter of a second each, as the metering steps.
 constexpr double kMeteringSeconds = 3;
+/// Those a resting mirror takes to be told of, if the first of them sees it.
+constexpr std::uint64_t kMirrorFrames = 8;
 
 /// Whether `last` is `frame` but for what changes with time alone, which it
 /// takes from it; `held`, for what an edited World's time plays too.
@@ -25,6 +27,7 @@ bool same(SceneFrame& last, const SceneFrame& frame, bool held) {
     last.temporal.history = frame.temporal.history;
     last.metering.elapsed = frame.metering.elapsed;
     last.metering.snap = frame.metering.snap;
+    last.mirrorsSeen = frame.mirrorsSeen;
     // An edited World's wind is its document's, but for how far it has
     // carried its gusts; elsewhere nothing drawn here reads any of it.
     if (held) {
@@ -120,7 +123,10 @@ bool Stillness::still(const SceneFrame& frame, bool whole) {
     if (frame.metering.enabled && !timeHeld_ && frame.metering.elapsed > 0 && stoodSeconds_ < kMeteringSeconds) {
         return false;
     }
-    return stood_ >= (frame.temporal.enabled ? kTemporalFrames : 1);
+    if (frame.temporal.enabled) {
+        return stood_ >= kTemporalFrames;
+    }
+    return stood_ >= (std::ranges::any_of(frame.mirrorsAsked, &MirrorAsked::rests) ? kMirrorFrames : 1);
 }
 
 } // namespace rawframe::render_scene

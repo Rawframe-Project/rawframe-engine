@@ -18,6 +18,7 @@
 #include "rawframe/render/pace.h"
 #include "rawframe/render/registrar.h"
 #include "rawframe/render/timing.h"
+#include "rawframe/render/uploads.h"
 #include "rawframe/test/device.h"
 #include "rawframe/test/executors.h"
 #include "rawframe/test/scratch.h"
@@ -31,7 +32,9 @@
 #include <functional>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
+#include <maul-rhi/resources.h>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -629,6 +632,96 @@ RAWFRAME_TEST(AFrameRefusedBesideTakesTheNextWithIt) {
         Flooding::seen[4].second && Flooding::seen[5].first == 1);
 }
 #endif
+
+namespace {
+
+/// Writes a word into a buffer of the frame and asks for it.
+class Telling final : public render::FrameRecorder {
+public:
+    explicit Telling(std::uint32_t word) : word_(word) {
+    }
+
+    std::shared_ptr<std::optional<std::uint32_t>> into = std::make_shared<std::optional<std::uint32_t>>();
+
+    void plan(render::UploadBudget& uploads, std::uint32_t /*height*/) override {
+        uploads.needs(render::bufferUploadBytes(sizeof(word_)));
+    }
+
+    result::Status declare(render::Frame& frame) override {
+        mrhiDevice* const kNative = frame.device->native();
+        mrhiBufferDef buffer = mrhiDefaultBufferDef();
+        buffer.size = sizeof(word_);
+        RAWFRAME_EXPECT(mrhiDeclareBuffer(kNative, &buffer, &buffer_) == mrhi_success);
+        const mrhiAccess kWritten{.resource = buffer_, .kind = mrhi_accessCopyDestination, .range = {}};
+        mrhiPassDef def = mrhiDefaultPassDef();
+        def.accesses = &kWritten;
+        def.accessCount = 1;
+        RAWFRAME_EXPECT(mrhiAddPass(kNative, &def, &pass_) == mrhi_success);
+        frame.told.push_back({.buffer = render::requestKey(buffer_.index1, buffer_.generation), .into = into});
+        return {};
+    }
+
+    result::Status record(render::Frame& frame) override {
+        mrhiDevice* const kNative = frame.device->native();
+        RAWFRAME_EXPECT(mrhiPass_Begin(kNative, pass_) == mrhi_success &&
+                        mrhiPass_WriteBuffer(kNative, pass_, buffer_, 0, &word_, sizeof(word_)) == mrhi_success &&
+                        mrhiPass_End(kNative, pass_) == mrhi_success);
+        return {};
+    }
+
+    void ended(bool /*submitted*/) noexcept override {
+    }
+
+private:
+    std::uint32_t word_;
+    mrhiResourceId buffer_{};
+    mrhiPassId pass_{};
+};
+
+} // namespace
+
+RAWFRAME_TEST(AFrameTellsAWordThoughItsRecorderIsGone) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice, 2);
+    RAWFRAME_EXPECT(framer.has_value());
+    if (!framer.has_value()) {
+        return;
+    }
+    // More frames than the device keeps readbacks: one left untaken would
+    // refuse all after them.
+    for (std::uint32_t at = 1; at <= 70; ++at) {
+        auto telling = std::make_unique<Telling>(at);
+        const auto kInto = telling->into;
+        const std::array<render::FrameRecorder*, 1> kRecorders = {telling.get()};
+        RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide}).value_or(false) &&
+                        !kInto->has_value());
+        telling.reset();
+        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value() && *kInto == at);
+    }
+    // A picture that takes nearly all that readbacks have, behind a smaller one: it
+    // is read back all the same, once the words before it are taken, and its own
+    // frame tells none.
+    Telling small{7};
+    Telling large{8};
+    const std::array<render::FrameRecorder*, 1> kSmaller = {&small};
+    const std::array<render::FrameRecorder*, 1> kLarger = {&large};
+    RAWFRAME_EXPECT((*framer)->make(kSmaller, {.width = 1280, .height = 720, .readBack = true}).value_or(false));
+    // No frame for as long as the one before runs; whether it does is the
+    // device's.
+    auto made = (*framer)->make(kLarger, {.width = 2560, .height = 1440, .readBack = true});
+    if (made.has_value() && !*made) {
+        RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value());
+        made = (*framer)->make(kLarger, {.width = 2560, .height = 1440, .readBack = true});
+    }
+    RAWFRAME_EXPECT(made.value_or(false) && small.into->has_value() && **small.into == 7);
+    RAWFRAME_EXPECT((*framer)->finish(5'000'000'000).has_value() && !large.into->has_value());
+    const auto kFirst = (*framer)->picture();
+    const auto kSecond = (*framer)->picture();
+    RAWFRAME_EXPECT(kFirst.has_value() && kFirst->width == 1280 && kSecond.has_value() && kSecond->width == 2560);
+}
 
 RAWFRAME_TEST(AFrameTimesItsPassesWhereAsked) {
     // A frame not asked times nothing; asked, on a device that writes
