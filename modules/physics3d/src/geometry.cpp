@@ -57,6 +57,50 @@ void addPrism(StaticGeometry& into, const m3Transform& frame, double radius, dou
     }
 }
 
+/// A stand's trunk with a side in each of eight directions: a post up to its
+/// top, closed flat, since nobody stands on one; or a dome in three rings up
+/// to its crown, which one may walk over where it is no steeper than ground.
+void addPost(StaticGeometry& into, const m3Transform& frame, const PreparedMesh::Post& post) {
+    constexpr std::int32_t kSides = 8;
+    constexpr double kHalf = std::numbers::sqrt3 / 2;
+    struct Ring {
+        double y = 0;
+        double radius = 0;
+    };
+    const double kRadius = post.radius;
+    const double kTop = post.top.y;
+    std::array<Ring, 3> rings = {
+        {{kTop, kRadius}, {kTop + (kRadius / 2), kRadius * kHalf}, {kTop + (kRadius * kHalf), kRadius / 2}}};
+    const bool kDome = post.low.y == post.top.y;
+    if (!kDome) {
+        rings = {{{post.low.y, kRadius}, {kTop + kRadius, kRadius}, {}}};
+    }
+    const std::int32_t kRings = kDome ? 3 : 2;
+    const auto kFirst = static_cast<std::int32_t>(into.vertices.size());
+    for (std::int32_t ring = 0; ring < kRings; ++ring) {
+        const Ring& kRing = rings[static_cast<std::size_t>(ring)];
+        for (std::int32_t side = 0; side < kSides; ++side) {
+            const base::SineCosine kTurn = base::sinCos(2 * std::numbers::pi * side / kSides);
+            addPoint(
+                into,
+                frame,
+                Turned{post.top.x + (kRing.radius * kTurn.cosine), kRing.y, post.top.z + (kRing.radius * kTurn.sine)});
+        }
+    }
+    const std::int32_t kCrown = kFirst + (kRings * kSides);
+    addPoint(into, frame, Turned{post.top.x, kTop + kRadius, post.top.z});
+    for (std::int32_t side = 0; side < kSides; ++side) {
+        const std::int32_t kNext = (side + 1) % kSides;
+        for (std::int32_t ring = 0; ring + 1 < kRings; ++ring) {
+            const std::int32_t kLow = kFirst + (ring * kSides);
+            const std::int32_t kHigh = kLow + kSides;
+            into.indices.insert(into.indices.end(), {kHigh + side, kHigh + kNext, kLow + kNext});
+            into.indices.insert(into.indices.end(), {kHigh + side, kLow + kNext, kLow + side});
+        }
+        into.indices.insert(into.indices.end(), {kCrown, kCrown - kSides + kNext, kCrown - kSides + side});
+    }
+}
+
 /// A ground's height field: its samples, then the triangles of its cells but
 /// the holes, as the physics splits them.
 void addField(StaticGeometry& into, const m3Transform& frame, const PreparedMesh::Field& field) {
@@ -95,7 +139,11 @@ void appendStatic(const std::map<world::EntityHandle, Mapped>& mapped,
         if (kMapped.refused || kBody.motion != static_cast<std::uint8_t>(physics::Motion::Static) || kBody.sensor) {
             continue;
         }
-        const m3Transform kFrame = transformOf(kMapped.pose);
+        m3Transform frame = transformOf(kMapped.pose);
+        // What stands in a stand is upright however its entity is turned.
+        if (kMapped.upright) {
+            frame.q = m3Quat{0, 0, 0, 1};
+        }
         const auto kFirstVertex = into.vertices.size();
         const auto kFirstIndex = static_cast<std::uint32_t>(into.indices.size());
         const double kWidth = kBody.width;
@@ -103,30 +151,33 @@ void appendStatic(const std::map<world::EntityHandle, Mapped>& mapped,
         const double kDepth = kBody.depth;
         switch (static_cast<Shape>(kBody.shape)) {
         case Shape::Box:
-            addBox(into, kFrame, kWidth, kHeight, kDepth);
+            addBox(into, frame, kWidth, kHeight, kDepth);
             break;
         case Shape::Sphere:
-            addBox(into, kFrame, kWidth, kWidth, kWidth);
+            addBox(into, frame, kWidth, kWidth, kWidth);
             break;
         case Shape::Capsule:
-            addBox(into, kFrame, kWidth, kHeight + kWidth, kWidth);
+            addBox(into, frame, kWidth, kHeight + kWidth, kWidth);
             break;
         case Shape::Cylinder:
-            addPrism(into, kFrame, kWidth, kHeight, kCylinderSides);
+            addPrism(into, frame, kWidth, kHeight, kCylinderSides);
             break;
         case Shape::Mesh:
             if (const auto kMesh = meshes.find(kMapped.mesh); kMesh != meshes.end()) {
                 for (const PreparedMesh::Field& kField : kMesh->second.fields) {
-                    addField(into, kFrame, kField);
+                    addField(into, frame, kField);
                 }
                 for (const PreparedMesh::Piece& kPiece : kMesh->second.pieces) {
                     const auto kBase = static_cast<std::int32_t>(into.vertices.size());
                     for (const m3Vec3& kVertex : kPiece.vertices) {
-                        addPoint(into, kFrame, Turned{kVertex.x, kVertex.y, kVertex.z});
+                        addPoint(into, frame, Turned{kVertex.x, kVertex.y, kVertex.z});
                     }
                     for (const std::uint16_t kIndex : kPiece.indices) {
                         into.indices.push_back(kBase + kIndex);
                     }
+                }
+                for (const PreparedMesh::Post& kPost : kMesh->second.posts) {
+                    addPost(into, frame, kPost);
                 }
             }
             break;

@@ -75,8 +75,8 @@ constexpr std::int32_t kCylinderSides = 16;
         shaped = body.width > 0 && body.height > 0;
         break;
     case Shape::Mesh:
-        // Triangles have no mass to move with, nor an inside to sense.
-        shaped = body.motion == static_cast<std::uint8_t>(physics::Motion::Static) && !body.sensor;
+        // Triangles have no mass to move with.
+        shaped = body.motion == static_cast<std::uint8_t>(physics::Motion::Static);
         break;
     }
     return body.motion <= static_cast<std::uint8_t>(physics::Motion::Dynamic) && shaped && finite(body.width) &&

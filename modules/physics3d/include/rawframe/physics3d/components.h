@@ -39,7 +39,9 @@ enum class Shape : std::uint8_t {
     Cylinder = 3,
     /// Static only: the triangles of the mesh its entity's Mesh3D names, at
     /// the body's pose, facing out counter-clockwise. `width`, `height`,
-    /// and `depth` are unused, and it is never a sensor.
+    /// and `depth` are unused. As a sensor it has no inside to be in: it
+    /// stops nothing and tells of no one, and rays, sweeps and overlaps meet
+    /// it, as they would the surface of a river.
     Mesh = 4,
 };
 
