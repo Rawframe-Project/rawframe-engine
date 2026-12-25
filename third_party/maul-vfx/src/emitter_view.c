@@ -222,6 +222,10 @@ static mvfxAttributeArrays ArraysOf(const mvfxAttributePlan* plan)
         .affine = ArrayOf(plan, mvfx_attributeAffine),
         .count = plan->arrayCount,
     };
+    for (int32_t c = 0; c < MVFX_MAX_COVERS; ++c)
+    {
+        arrays.cover[c] = ArrayOf(plan, mvfx_attributeCover + c);
+    }
     for (int32_t i = 0; i < MVFX_MAX_CUSTOM_ATTRIBUTES; ++i)
     {
         arrays.custom[i] = ArrayOf(plan, mvfx_attributeCustom + 4 * i);
@@ -300,6 +304,7 @@ static void ValuesOf(const mvfxCompiledEmitter* e, mvfxEmitterView* viewOut)
         viewOut->unitRests[k] = e->unitRests[k];
     }
     viewOut->rigid = e->rigid;
+    viewOut->cover = (mvfxCoverCoupling){.covers = e->covers, .opacity = e->coverOpacity};
     HullOf(e->hull, viewOut);
     viewOut->ribbon = (mvfxRibbonView){
         .ids = e->ribbonIds,

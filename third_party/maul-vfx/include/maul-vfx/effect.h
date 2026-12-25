@@ -779,7 +779,9 @@ extern "C"
         // under one N times heavier sinks about N / 50 mm into what holds
         // it (0.5 mm at 27); the heavier landing presses it further for the
         // impact's substeps (dropped 2 m, 1.2 mm at 8, 9 mm at 16, 22 mm at
-        // 27), pushed back out after.
+        // 27), pushed back out after. A body more than 32 others touch is
+        // pushed by all of them, those past the 32 with a share of its mass
+        // each, so it settles over more substeps; no pair is left out.
         int32_t maxBodyContacts;
         // A hull's mesh, its hull that of the positions the mesh was
         // created with: mvfxMesh_SetPositions moves no hull, before the
@@ -1107,7 +1109,9 @@ extern "C"
         // A particle hides this much (0 to 1; 1 in the default emitter def)
         // times its alpha of the light at its middle, at most 0.99, falling
         // to nothing at the edge of a disc as wide as the mean of its width
-        // and height.
+        // and height. An emitter with 0 hides nothing and is no part of the
+        // body: its particles get the cover where they are, and the map does
+        // not reach out to them (leaves in smoke, sparks).
         float opacity;
     } mvfxCoverCoupling;
 

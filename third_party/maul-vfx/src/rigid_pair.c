@@ -11,6 +11,7 @@
 #include "rigid_sleep.h"
 
 #include <math.h>
+#include <string.h>
 
 static float Dot(const float a[3], const float b[3])
 {
@@ -79,6 +80,10 @@ static void AddPair(const mvfxRigidSolve* s, int32_t a, int32_t b, const mvfxBod
 {
     mvfxEmitterState* state = &s->instance->emitters[s->emitter];
     int64_t room = (int64_t)s->rigid->maxBodyContacts * state->count;
+    // Touched whatever the pool then holds of them, as on the GPU, whose
+    // bodies cannot tell which contacts are dropped before all are counted.
+    s->flags[a] |= list->count > 0 ? MVFX_RIGID_TOUCHED : 0;
+    s->flags[b] |= list->count > 0 ? MVFX_RIGID_TOUCHED : 0;
     mvfxBody bodyA = mvfxLoadBody(s, a);
     mvfxBody bodyB = mvfxLoadBody(s, b);
     for (int32_t i = 0; i < list->count; ++i)
@@ -105,8 +110,6 @@ static void AddPair(const mvfxRigidSolve* s, int32_t a, int32_t b, const mvfxBod
         (void)PairDepth(c, &bodyA, &bodyB, false, ra, rb);
         c->speed = PairSpeed(c, &bodyA, &bodyB, ra, rb);
     }
-    s->flags[a] |= list->count > 0 ? MVFX_RIGID_TOUCHED : 0;
-    s->flags[b] |= list->count > 0 ? MVFX_RIGID_TOUCHED : 0;
 }
 
 // The most levels of the pair grid: bodies' reaches from the smallest to
@@ -540,17 +543,27 @@ static void HoldStabilized(mvfxBody* a, mvfxBody* b, const mvfxPairContact* pair
     mvfxBodyPush(b, b->q0, onB, back, true);
 }
 
+// A contact's depth at the bodies' start poses, 0 where they are apart.
+static float StartDepth(const mvfxPairContact* c, const mvfxBody* a, const mvfxBody* b)
+{
+    float ra[3];
+    float rb[3];
+    return fminf(PairDepth(c, a, b, true, ra, rb), 0.0f);
+}
+
 // A pass over a pair's contacts from first to end: their start poses
 // pushed out of the depth there with their poses (post-stabilization, as
-// the world's contacts) when start, else their poses pushed apart, then
-// with friction their static friction.
-static void SolvePair(const mvfxRigidSolve* s, int32_t first, int32_t end, bool start,
-                      bool friction, bool backward)
+// the world's contacts) in the stage for it, else their poses pushed apart,
+// then with friction their static friction. A pair without a colour (left)
+// is pushed apart only out of the depth its start pose does not have: its
+// shares take more passes to end a depth than there are, and what they
+// left there, pushed out here, became speed. Hundreds of boxes born at one
+// place had fifteen times the energy they have with colours.
+static void SolvePair(const mvfxRigidSolve* s, mvfxBody* a, mvfxBody* b, int32_t first, int32_t end,
+                      mvfxContactStage stage, bool backward, bool left)
 {
+    bool start = stage == mvfx_stageStabilize;
     mvfxPairContact* pairs = s->instance->emitters[s->emitter].rigidPairs;
-    mvfxBody a;
-    mvfxBody b;
-    PairBodies(s, pairs[first].a, pairs[first].b, &a, &b);
     float onA[3] = {0.0f, 0.0f, 0.0f};
     float onB[3] = {0.0f, 0.0f, 0.0f};
     for (int32_t i = first; i < end; ++i)
@@ -562,51 +575,48 @@ static void SolvePair(const mvfxRigidSolve* s, int32_t first, int32_t end, bool 
         }
     }
     float before[3];
-    StartApart(&a, &b, onA, onB, before);
+    StartApart(a, b, onA, onB, before);
     for (int32_t step = first; step < end; ++step)
     {
         mvfxPairContact* c = &pairs[mvfxPassIndex(first, end, step, backward)];
         float ra[3];
         float rb[3];
-        float depth = PairDepth(c, &a, &b, start, ra, rb);
+        float depth = PairDepth(c, a, b, start, ra, rb);
+        depth -= left && !start ? StartDepth(c, a, b) : 0.0f;
         if (!(depth < 0.0f))
         {
             continue;
         }
-        const float* qa = start ? a.q0 : a.q;
-        const float* qb = start ? b.q0 : b.q;
-        float lambda = -depth / (mvfxBodyWeight(&a, qa, c->onA, c->normal) +
-                                 mvfxBodyWeight(&b, qb, c->onB, c->normal));
+        const float* qa = start ? a->q0 : a->q;
+        const float* qb = start ? b->q0 : b->q;
+        float lambda = -depth / (mvfxBodyWeight(a, qa, c->onA, c->normal) +
+                                 mvfxBodyWeight(b, qb, c->onB, c->normal));
         c->lambda += start ? 0.0f : lambda;
         const float p[3] = {lambda * c->normal[0], lambda * c->normal[1], lambda * c->normal[2]};
         const float back[3] = {-p[0], -p[1], -p[2]};
-        mvfxBodyPush(&a, qa, c->onA, p, start);
-        mvfxBodyPush(&b, qb, c->onB, back, start);
+        mvfxBodyPush(a, qa, c->onA, p, start);
+        mvfxBodyPush(b, qb, c->onB, back, start);
     }
     if (start)
     {
-        HoldStabilized(&a, &b, pairs, first, end, onA, onB, before);
+        HoldStabilized(a, b, pairs, first, end, onA, onB, before);
     }
     PairPatch patch;
-    if (friction && PatchOf(s, &a, &b, first, end, &patch))
+    if (stage == mvfx_stagePush && PatchOf(s, a, b, first, end, &patch))
     {
-        mvfxRubPatch(s, &a, patch.onA, patch.ra, patch.ra0, &b, patch.onB, patch.rb, patch.rb0,
+        mvfxRubPatch(s, a, patch.onA, patch.ra, patch.ra0, b, patch.onB, patch.rb, patch.rb0,
                      patch.n, patch.load, &patch.spreadA, &patch.spreadB, &pairs[first].rubbed);
-        mvfxTwistPatch(s, &a, &b, patch.n, mvfxTurnLimit(&a, &b, patch.load, patch.radius),
+        mvfxTwistPatch(s, a, b, patch.n, mvfxTurnLimit(a, b, patch.load, patch.radius),
                        &pairs[first].twisted);
     }
-    mvfxStoreBody(s, pairs[first].a, &a);
-    mvfxStoreBody(s, pairs[first].b, &b);
 }
 
 // A pass of restitution over a pair's contacts from first to end, then
 // its patch's dynamic friction, as a body's with the world.
-static void BouncePair(const mvfxRigidSolve* s, int32_t first, int32_t end, bool backward)
+static void BouncePair(const mvfxRigidSolve* s, mvfxBody* a, mvfxBody* b, int32_t first,
+                       int32_t end, bool backward)
 {
     mvfxPairContact* pairs = s->instance->emitters[s->emitter].rigidPairs;
-    mvfxBody a;
-    mvfxBody b;
-    PairBodies(s, pairs[first].a, pairs[first].b, &a, &b);
     for (int32_t step = first; step < end; ++step)
     {
         mvfxPairContact* c = &pairs[mvfxPassIndex(first, end, step, backward)];
@@ -616,58 +626,193 @@ static void BouncePair(const mvfxRigidSolve* s, int32_t first, int32_t end, bool
         }
         float ra[3];
         float rb[3];
-        (void)PairDepth(c, &a, &b, false, ra, rb);
-        float normal = PairSpeed(c, &a, &b, ra, rb);
+        (void)PairDepth(c, a, b, false, ra, rb);
+        float normal = PairSpeed(c, a, b, ra, rb);
         float weight =
-            mvfxBodyWeight(&a, a.q, c->onA, c->normal) + mvfxBodyWeight(&b, b.q, c->onB, c->normal);
+            mvfxBodyWeight(a, a->q, c->onA, c->normal) + mvfxBodyWeight(b, b->q, c->onB, c->normal);
         float total = fmaxf(c->applied + (mvfxBounceTarget(s, c->speed) - normal) / weight,
                             -c->lambda / s->h);
         float j = total - c->applied;
         c->applied = total;
         const float impulse[3] = {j * c->normal[0], j * c->normal[1], j * c->normal[2]};
         const float back[3] = {-impulse[0], -impulse[1], -impulse[2]};
-        mvfxBodyKick(&a, c->onA, impulse);
-        mvfxBodyKick(&b, c->onB, back);
+        mvfxBodyKick(a, c->onA, impulse);
+        mvfxBodyKick(b, c->onB, back);
     }
     PairPatch patch;
-    if (PatchOf(s, &a, &b, first, end, &patch))
+    if (PatchOf(s, a, b, first, end, &patch))
     {
-        mvfxSlowPatch(&a, patch.onA, patch.ra, &b, patch.onB, patch.rb, patch.n, patch.pressed,
+        mvfxSlowPatch(a, patch.onA, patch.ra, b, patch.onB, patch.rb, patch.n, patch.pressed,
                       &patch.spreadA, &patch.spreadB, s->rigid->dynamicFriction,
                       &pairs[first].slowed);
         mvfxUnspinPatch(
-            &a, &b, patch.n,
-            mvfxTurnLimit(&a, &b, s->rigid->dynamicFriction * patch.pressed, patch.radius),
+            a, b, patch.n,
+            mvfxTurnLimit(a, b, s->rigid->dynamicFriction * patch.pressed, patch.radius),
             &pairs[first].spun);
     }
-    mvfxStoreBody(s, pairs[first].a, &a);
-    mvfxStoreBody(s, pairs[first].b, &b);
 }
 
-// Pair run from first to end in a pass.
-static void PassPair(const mvfxRigidSolve* s, int32_t first, int32_t end, mvfxContactStage stage,
-                     bool backward)
+// Run r's bodies a and b through its contacts in a pass.
+static void PassPair(const mvfxRigidSolve* s, int32_t r, mvfxBody* a, mvfxBody* b,
+                     mvfxContactStage stage, bool backward)
 {
+    const mvfxEmitterState* state = &s->instance->emitters[s->emitter];
+    int32_t first = state->rigidRunStart[r];
+    bool left = state->rigidRunColours[r] == MVFX_PAIR_COLOURS;
+    int32_t end =
+        r + 1 < state->rigidRunCount ? state->rigidRunStart[r + 1] : state->rigidPairCount;
     if (stage == mvfx_stageBounce)
     {
-        BouncePair(s, first, end, backward);
+        BouncePair(s, a, b, first, end, backward);
         return;
     }
-    SolvePair(s, first, end, stage == mvfx_stageStabilize, stage == mvfx_stagePush, backward);
+    SolvePair(s, a, b, first, end, stage, backward, left);
+}
+
+// A body's state in a pass, in mvfxPairTurn's order of moves.
+static void StateOf(const mvfxBody* b, double out[MVFX_PAIR_MOVES])
+{
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        out[k] = (double)b->x[k];
+        out[3 + k] = (double)b->v[k];
+        out[6 + k] = (double)b->w[k];
+        out[9 + k] = (double)b->x0[k];
+    }
+    for (int32_t k = 0; k < 4; ++k)
+    {
+        out[12 + k] = (double)b->q[k];
+        out[16 + k] = (double)b->q0[k];
+    }
+}
+
+// Adds to a body's moves those from `before` to the body.
+static void AddMoves(mvfxPairTurn* turn, const double before[MVFX_PAIR_MOVES], const mvfxBody* b)
+{
+    double after[MVFX_PAIR_MOVES];
+    StateOf(b, after);
+    for (int32_t k = 0; k < MVFX_PAIR_MOVES; ++k)
+    {
+        turn->moves[k] += after[k] - before[k];
+    }
+}
+
+// The body with a share of its mass, a part in n.
+static void ShareMass(mvfxBody* b, int32_t n)
+{
+    b->inverseMass *= (float)n;
+    for (int32_t k = 0; k < 6; ++k)
+    {
+        b->inverseInertia[k] *= (float)n;
+    }
+}
+
+// Moves body i by the mean of its moves.
+static void MoveByMean(const mvfxRigidSolve* s, int32_t i, const mvfxPairTurn* turn)
+{
+    mvfxBody b = mvfxLoadBody(s, i);
+    double at[MVFX_PAIR_MOVES];
+    StateOf(&b, at);
+    for (int32_t k = 0; k < MVFX_PAIR_MOVES; ++k)
+    {
+        at[k] += turn->moves[k] / (double)turn->left;
+    }
+    double q = sqrt(at[12] * at[12] + at[13] * at[13] + at[14] * at[14] + at[15] * at[15]);
+    double q0 = sqrt(at[16] * at[16] + at[17] * at[17] + at[18] * at[18] + at[19] * at[19]);
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        b.x[k] = (float)at[k];
+        b.v[k] = (float)at[3 + k];
+        b.w[k] = (float)at[6 + k];
+        b.x0[k] = (float)at[9 + k];
+    }
+    for (int32_t k = 0; k < 4 && turn->left > 1; ++k)
+    {
+        b.q[k] = (float)(at[12 + k] / q);
+        b.q0[k] = (float)(at[16 + k] / q0);
+    }
+    for (int32_t k = 0; k < 4 && turn->left == 1; ++k)
+    {
+        b.q[k] = (float)at[12 + k];
+        b.q0[k] = (float)at[16 + k];
+    }
+    mvfxStoreBody(s, i, &b);
+}
+
+// A pass over the runs without a colour, all from the bodies as they are:
+// each body's mass is split evenly among its runs of these, each solved
+// with its share, and the body moved by the mean of what they gave it, so
+// that the impulses are what its whole mass takes (Tonge's mass
+// splitting). It cannot add energy as solving them at once with whole
+// masses does, and it converges more slowly than the colours.
+static void PassLeft(const mvfxRigidSolve* s, mvfxContactStage stage, bool backward)
+{
+    const mvfxEmitterState* state = &s->instance->emitters[s->emitter];
+    for (int32_t k = state->rigidColouredCount; k < state->rigidRunCount; ++k)
+    {
+        const mvfxPairContact* c =
+            &state->rigidPairs[state->rigidRunStart[state->rigidRunOrder[k]]];
+        memset(state->rigidPairTurns[c->a].moves, 0, sizeof state->rigidPairTurns[c->a].moves);
+        memset(state->rigidPairTurns[c->b].moves, 0, sizeof state->rigidPairTurns[c->b].moves);
+    }
+    for (int32_t k = state->rigidColouredCount; k < state->rigidRunCount; ++k)
+    {
+        int32_t r = state->rigidRunOrder[k];
+        const mvfxPairContact* c = &state->rigidPairs[state->rigidRunStart[r]];
+        mvfxPairTurn* turnA = &state->rigidPairTurns[c->a];
+        mvfxPairTurn* turnB = &state->rigidPairTurns[c->b];
+        mvfxBody a;
+        mvfxBody b;
+        PairBodies(s, c->a, c->b, &a, &b);
+        double beforeA[MVFX_PAIR_MOVES];
+        double beforeB[MVFX_PAIR_MOVES];
+        StateOf(&a, beforeA);
+        StateOf(&b, beforeB);
+        ShareMass(&a, turnA->left);
+        ShareMass(&b, turnB->left);
+        PassPair(s, r, &a, &b, stage, backward);
+        AddMoves(turnA, beforeA, &a);
+        AddMoves(turnB, beforeB, &b);
+    }
+    for (int32_t i = 0; i < s->instance->emitters[s->emitter].rigidTurnCount; ++i)
+    {
+        if (state->rigidPairTurns[i].left > 0 && s->mass[i] > 0.0f)
+        {
+            MoveByMean(s, i, &state->rigidPairTurns[i]);
+        }
+    }
 }
 
 void mvfxPairPass(const mvfxRigidSolve* s, mvfxContactStage stage, bool backward)
 {
     const mvfxEmitterState* state = &s->instance->emitters[s->emitter];
-    int32_t runs = state->rigidPairCount > 0 ? state->rigidRunCount : 0;
-    // Each pair's contacts are a run, the runs in their colours' order
-    // (rigid_colour.h): forward from the first, backward from the last.
-    for (int32_t k = 0; k < runs; ++k)
+    if (state->rigidPairCount == 0)
     {
-        int32_t r = state->rigidRunOrder[backward ? runs - 1 - k : k];
-        int32_t first = state->rigidRunStart[r];
-        int32_t end = r + 1 < runs ? state->rigidRunStart[r + 1] : state->rigidPairCount;
-        PassPair(s, first, end, stage, backward);
+        return;
+    }
+    // Each pair's contacts are a run, the runs in their colours' order
+    // (rigid_colour.h): forward from the first, backward from the last, those
+    // without a colour behind all others.
+    int32_t coloured = state->rigidColouredCount;
+    bool left = coloured < state->rigidRunCount;
+    if (left && backward)
+    {
+        PassLeft(s, stage, true);
+    }
+    for (int32_t k = 0; k < coloured; ++k)
+    {
+        int32_t r = state->rigidRunOrder[backward ? coloured - 1 - k : k];
+        const mvfxPairContact* c = &state->rigidPairs[state->rigidRunStart[r]];
+        mvfxBody a;
+        mvfxBody b;
+        PairBodies(s, c->a, c->b, &a, &b);
+        PassPair(s, r, &a, &b, stage, backward);
+        mvfxStoreBody(s, c->a, &a);
+        mvfxStoreBody(s, c->b, &b);
+    }
+    if (left && !backward)
+    {
+        PassLeft(s, stage, false);
     }
 }
 

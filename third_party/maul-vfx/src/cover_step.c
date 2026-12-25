@@ -35,14 +35,7 @@
 #define LEAST_STEP   (-80)
 #define LARGEST_STEP 520
 
-// Whether the light has a direction: away from it, and the map's two
-// edges, unit vectors at right angles that turn with it without a jump but
-// where it passes through the horizon (Duff et al., "Building an
-// Orthonormal Basis, Revisited", 2017, about Y). In binary64 throughout: a
-// place put together again from its parts along them is off by their
-// rounding times its distance from the world's origin.
-MVFX_NODISCARD static bool FrameOf(const mvfxInstance* instance, const mvfxCoverDef* def,
-                                   double axes[3][3])
+bool mvfxCoverAxes(const mvfxInstance* instance, const mvfxCoverDef* def, double axes[3][3])
 {
     double to[3];
     double square = 0.0;
@@ -134,7 +127,9 @@ static void DiscsOf(const mvfxInstance* instance, int32_t emitter, const double 
             bool finite = isfinite(disc->at[0]) && isfinite(disc->at[1]) && isfinite(disc->at[2]) &&
                           isfinite(width);
             disc->radius = finite ? width : -1.0f;
-            disc->depth = DepthOf(colors[j][3] * compiled->coverOpacity);
+            disc->depth = compiled->coverOpacity > 0.0f
+                              ? DepthOf(colors[j][3] * compiled->coverOpacity)
+                              : MVFX_COVER_READS;
         }
     }
 }
@@ -161,7 +156,14 @@ static int32_t StepOf(double edge)
     return step < LEAST_STEP ? LEAST_STEP : step > LARGEST_STEP ? LARGEST_STEP : step;
 }
 
-// Fits a cover's frame around the discs; false for none. The cell grows as
+// Whether a disc is part of the body: one that only reads the cover is
+// anywhere, and would stretch the map to itself.
+MVFX_NODISCARD static inline bool IsBody(const mvfxCoverDisc* disc)
+{
+    return disc->radius >= 0.0f && disc->depth >= 0.0f;
+}
+
+// Fits a cover's frame around the body; false for none. The cell grows as
 // soon as the body needs it to and shrinks late (SHRINK_SHARE), and the
 // corner moves by whole cells of a lattice fixed in the world, so a body at
 // rest keeps its map whatever moves inside it.
@@ -172,7 +174,7 @@ MVFX_NODISCARD static bool FitFrame(mvfxCoverState* state, int32_t size, int64_t
     for (int64_t i = 0; i < count; ++i)
     {
         const mvfxCoverDisc* disc = &state->discs[i];
-        for (int32_t k = 0; disc->radius >= 0.0f && k < 3; ++k)
+        for (int32_t k = 0; IsBody(disc) && k < 3; ++k)
         {
             double reach = k < 2 && disc->depth > 0.0f ? (double)disc->radius : 0.0;
             low[k] = fmin(low[k], disc->at[k] - reach);
@@ -385,12 +387,70 @@ static float CoverAt(const uint32_t* map, int32_t size, const Drawn* drawn)
     return fmaxf(sum, 0.0f) / MVFX_COVER_UNITS;
 }
 
-// Fills cover c's map from the discs in its room.
+// A slice's units at a place between four cells' middles.
+static float LevelAt(const uint32_t* at, int32_t size, float across, float down)
+{
+    float above = (1.0f - across) * (float)at[0] + across * (float)at[1];
+    float below = (1.0f - across) * (float)at[size] + across * (float)at[size + 1];
+    return (1.0f - down) * above + down * below;
+}
+
+// The depth between a disc that only reads and the light, wherever it is:
+// each slice's own units come in over a way about the slice, none at its
+// start and all at its end. The way is two slices', as CoverAt's, or the
+// discs' mean diameter where that is more, since a particle is as deep as
+// it is wide: so nothing jumps as a reader passes a body as thin as a
+// plume's first particle.
+static float ReadAt(const mvfxCoverState* state, const mvfxCoverDef* def, const Grid* grid,
+                    const mvfxCoverDisc* disc)
+{
+    double x = disc->at[0] * grid->cells - grid->corner[0] - 0.5;
+    double y = disc->at[1] * grid->cells - grid->corner[1] - 0.5;
+    double edge = (double)(def->size - 1);
+    // A body without a length is all in its first slice.
+    int32_t last = state->length > 0.0 ? grid->lastSlice : 0;
+    double apart = last > 0 ? state->length / (double)last : 0.0;
+    double half = fmax(apart, 0.5 * state->width);
+    if (!(x >= 0.0 && y >= 0.0 && x < edge && y < edge && half > 0.0))
+    {
+        return 0.0f;
+    }
+    int32_t column = (int32_t)x;
+    int32_t row = (int32_t)y;
+    float across = (float)(x - (double)column);
+    float down = (float)(y - (double)row);
+    int64_t cells = (int64_t)def->size * def->size;
+    const uint32_t* at = state->map + (int64_t)row * def->size + column;
+    double past = disc->at[2] - state->nearest;
+    // The last slice wholly come in holds all before it.
+    int32_t whole =
+        last > 0 ? (int32_t)fmin(fmax(floor((past - half) / apart), 0.0), (double)last) : 0;
+    float sum = 0.0f;
+    float nearer = 0.0f;
+    for (int32_t s = whole; s <= last; ++s)
+    {
+        double share = 0.5 + 0.5 * (past - (double)s * apart) / half;
+        if (!(share > 0.0))
+        {
+            break;
+        }
+        float level = LevelAt(at + cells * s, def->size, across, down);
+        sum += (float)fmin(share, 1.0) * (level - nearer);
+        nearer = level;
+    }
+    return sum / MVFX_COVER_UNITS;
+}
+
+// Fills cover c's map from the discs in its room, and takes their mean
+// diameter, in the discs' order. Each counts by what it adds, so one that
+// fades out or shrinks away leaves the mean as it was without it.
 static void FillMap(mvfxCoverState* state, const mvfxCoverDef* def, int64_t count)
 {
     Grid grid = GridOf(state, def);
     memset(state->map, 0,
            (size_t)def->size * (size_t)def->size * (size_t)def->slices * sizeof(uint32_t));
+    double units = 0.0;
+    double widths = 0.0;
     for (int64_t i = 0; i < count; ++i)
     {
         const mvfxCoverDisc* disc = &state->discs[i];
@@ -398,8 +458,11 @@ static void FillMap(mvfxCoverState* state, const mvfxCoverDef* def, int64_t coun
         {
             Drawn drawn = DrawnOf(&grid, disc);
             Draw(state->map, def->size, &drawn);
+            units += (double)drawn.units;
+            widths += (double)drawn.units * (2.0 * (double)disc->radius);
         }
     }
+    state->width = units > 0.0 ? widths / units : 0.0;
     SumSlices(state->map, def);
 }
 
@@ -408,7 +471,7 @@ static void StepCover(mvfxInstance* instance, int32_t c)
     const mvfxEffect* effect = instance->effect;
     const mvfxCoverDef* def = &effect->covers[c];
     mvfxCoverState* state = &instance->covers[c];
-    bool lit = FrameOf(instance, def, state->axes);
+    bool lit = mvfxCoverAxes(instance, def, state->axes);
     int64_t count = 0;
     for (int32_t e = 0; e < effect->emitterCount; ++e)
     {
@@ -439,7 +502,11 @@ static void StepCover(mvfxInstance* instance, int32_t c)
         for (int32_t i = 0; i < instance->emitters[e].count; ++i)
         {
             covers[i] = 0.0f;
-            if (state->filled && disc[i].radius >= 0.0f)
+            if (state->filled && disc[i].radius >= 0.0f && !IsBody(&disc[i]))
+            {
+                covers[i] = ReadAt(state, def, &grid, &disc[i]);
+            }
+            else if (state->filled && disc[i].radius >= 0.0f)
             {
                 Drawn drawn = DrawnOf(&grid, &disc[i]);
                 covers[i] = CoverAt(state->map, def->size, &drawn);

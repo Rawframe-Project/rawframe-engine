@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // A cover read out: where its map lies in the world, and what the whole
-// body leaves behind it.
+// body leaves behind it; and its plan for a planned instance.
 
 #include "context.h"
 #include "cover.h"
@@ -15,6 +15,7 @@
 #include "refusal.h"
 
 #include "maul-vfx/output.h"
+#include "maul-vfx/plan.h"
 
 #include <math.h>
 
@@ -174,6 +175,51 @@ mvfxResult mvfxInstance_ReadCover(const mvfxContext* context, mvfxInstanceId ins
     uint64_t env = mvfxFloatEnvEnter();
     mvfxResult result =
         mvfxInstance_ReadCoverWork(context, instance, cover, read, valuesOut, bytes);
+    mvfxFloatEnvLeave(env);
+    return result;
+}
+
+static MVFX_NOINLINE mvfxResult mvfxInstance_GetCoverPlanWork(const mvfxContext* context,
+                                                              mvfxInstanceId instance,
+                                                              int32_t cover, mvfxCoverPlan* planOut)
+{
+    if (planOut != nullptr)
+    {
+        *planOut = (mvfxCoverPlan){0};
+    }
+    if (context == nullptr || planOut == nullptr)
+    {
+        return mvfx_errorInvalid;
+    }
+    const mvfxInstance* live = mvfxContextInstance(context, instance);
+    if (live == nullptr)
+    {
+        return mvfx_errorStale;
+    }
+    if (cover < 0 || cover >= live->effect->coverCount)
+    {
+        return mvfx_errorInvalid;
+    }
+    if (!live->planned)
+    {
+        return mvfx_errorUnsupported;
+    }
+    const mvfxCoverDef* def = &live->effect->covers[cover];
+    planOut->size = def->size;
+    planOut->slices = def->slices;
+    planOut->lit = mvfxCoverAxes(live, def, planOut->axes);
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        planOut->origin[k] = live->to.origin[k];
+    }
+    return mvfx_success;
+}
+
+mvfxResult mvfxInstance_GetCoverPlan(const mvfxContext* context, mvfxInstanceId instance,
+                                     int32_t cover, mvfxCoverPlan* planOut)
+{
+    uint64_t env = mvfxFloatEnvEnter();
+    mvfxResult result = mvfxInstance_GetCoverPlanWork(context, instance, cover, planOut);
     mvfxFloatEnvLeave(env);
     return result;
 }
