@@ -318,6 +318,19 @@ using ShadowCell = std::array<std::uint16_t, 2>;
 /// The most bodies of a view that cast a shadow.
 inline constexpr std::size_t kMostBodyShadows = 8;
 
+/// A particle in the order a frame draws them in: its place among the frame's
+/// records, and its emitter's among the emitters.
+struct Turn {
+    std::uint32_t record = 0;
+    std::uint32_t emitter = 0;
+
+    friend bool operator==(const Turn&, const Turn&) = default;
+};
+
+/// The most stretches of the way ahead that particles of unlike pictures are
+/// drawn in turn over (`Frame::order`).
+inline constexpr std::size_t kMostStretches = 128;
+
 /// What a view's frame draws of them: the emitters with particles that
 /// reach the view, at most the limit and as many past it that spawn no more,
 /// farthest first by where the emitters are, so one drawn after another
@@ -341,6 +354,13 @@ struct Frame {
     /// drawn, and their bodies' others lie in their shade.
     std::vector<EmitterDraw> unseen;
     std::vector<ParticleRecord> records;
+    /// The emitters' particles farthest first, whichever emitter's they are, so
+    /// one within another's smoke lies where it is. Those of one material are
+    /// drawn together; of unlike ones, those of a stretch of the way are, a
+    /// `kMostStretches`th of all particles long, so the device is never told
+    /// of each particle by itself. Empty where the emitters follow one
+    /// another: in a flat view, and where there is one.
+    std::vector<Turn> order;
     /// The shadows of the lit bodies that are largest as seen, in view or
     /// not, and their cells.
     std::vector<BodyShadow> shadows;
@@ -479,6 +499,8 @@ private:
     void giveChannels(std::span<Placed> drawn);
     /// Each channel's square toward the sun, about all of its bodies.
     void faceSun(const Frame& frame, std::span<Placed> drawn, const Viewer& viewer);
+    /// The order the frame's particles are drawn in.
+    static void giveTurns(Frame& frame, const Viewer& viewer);
     void makeRibbons(Frame& frame,
                      std::span<const TrailInstance> trails,
                      std::span<const BeamInstance> beams,

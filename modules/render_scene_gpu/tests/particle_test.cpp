@@ -243,6 +243,60 @@ RAWFRAME_TEST(TheNearestParticlesAreUploadedFirst) {
     RAWFRAME_EXPECT(particles_gpu::uploadBytesOf(frame, 600) == 0 && particles_gpu::uploadBytesOf(frame, 0) == 0);
 }
 
+RAWFRAME_TEST(AParticleAmongAnothersIsDrawnWhereItIs) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto framer = render::Framer::create(*kDevice);
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    RAWFRAME_EXPECT(framer.has_value() && made.has_value());
+    if (!framer.has_value() || !made.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t) {
+        return nullptr;
+    };
+    // Red ones five and two and a half meters ahead, and a dark one between, each half
+    // seen through: by their turns as they are by three emitters, one after
+    // another; and not as where each emitter's go together.
+    SceneFrame frame = seen(red(), 0, 4);
+    particles::ParticleRecord record = frame.particles.records[0];
+    record.size = 2;
+    record.color[3] = 0.5F;
+    const auto kAhead = [&record](float far, std::array<float, 3> color) {
+        particles::ParticleRecord there = record;
+        for (float& axis : there.place) {
+            axis *= far / 4;
+        }
+        std::ranges::copy(color, there.color.begin());
+        return there;
+    };
+    frame.particles.records = {kAhead(4, {1, 0, 0}), kAhead(2, {1, 0, 0}), kAhead(3, {0.05F, 0, 0})};
+    const particles::EmitterDraw kOne = frame.particles.emitters[0];
+    const auto kDrawn = [&](std::vector<particles::EmitterDraw> emitters, std::vector<particles::Turn> order) {
+        SceneFrame given = frame;
+        given.particles.emitters = std::move(emitters);
+        given.particles.order = std::move(order);
+        const auto kPixels =
+            litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? at(*kPixels, 32, 32) : decltype(at(*kPixels, 32, 32)){};
+    };
+    const auto kOf = [&kOne](std::uint32_t first, std::uint32_t count) {
+        particles::EmitterDraw some = kOne;
+        some.first = first;
+        some.count = count;
+        return some;
+    };
+    const auto kApart = kDrawn({kOf(0, 1), kOf(2, 1), kOf(1, 1)}, {});
+    const auto kTogether = kDrawn({kOf(0, 2), kOf(2, 1)}, {});
+    const auto kInTurn =
+        kDrawn({kOf(0, 2), kOf(2, 1)},
+               {{.record = 0, .emitter = 0}, {.record = 2, .emitter = 1}, {.record = 1, .emitter = 0}});
+    std::printf("in turn %d, apart %d, together %d\n", kInTurn[0], kApart[0], kTogether[0]);
+    RAWFRAME_EXPECT(kInTurn == kApart && std::abs(kTogether[0] - kApart[0]) > 20);
+}
+
 RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
     // Four players' views and the scene's own, each full of particles, more
     // than twice what a frame uploads of them: every frame is made, with as many

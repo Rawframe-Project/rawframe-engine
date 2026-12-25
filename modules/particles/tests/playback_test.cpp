@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -416,6 +417,49 @@ RAWFRAME_TEST(EffectsAndEmittersShareOneViewsRoomAndOrder) {
     }
     RAWFRAME_EXPECT(std::ranges::is_sorted(depths));
     RAWFRAME_EXPECT(rig.frame.records.size() <= 600);
+}
+
+RAWFRAME_TEST(ParticlesTakeTurnsByWhereTheyAreWhosesoeverTheyAre) {
+    // Two emitters in one place, whose puffs lie among one another's.
+    vfx::Emitter one = steam();
+    one.angle = {.minimum = -1, .maximum = 1, .parameter = std::nullopt};
+    one.shape = {.kind = vfx::ShapeKind::Sphere, .radius = 2};
+    vfx::Emitter other = one;
+    other.name = "other";
+    other.material = 5;
+    const auto kPlayed = [&](std::uint32_t otherPicture) {
+        Rig rig{effectOf({one, other})};
+        static_cast<void>(rig.place(-10));
+        rig.materials = {{5, otherPicture}};
+        static_cast<void>(rig.run(12, 0.125F));
+        return rig;
+    };
+    // Every particle once, and of one picture each no nearer than the next.
+    const Rig kAlike = kPlayed(0);
+    const Frame& kFrame = kAlike.frame;
+    RAWFRAME_EXPECT(kFrame.emitters.size() == 2 && kFrame.order.size() == kFrame.records.size());
+    std::set<std::uint32_t> told;
+    std::size_t changes = 0;
+    bool sorted = true;
+    for (std::size_t at = 0; at < kFrame.order.size(); ++at) {
+        const Turn& kTurn = kFrame.order[at];
+        const EmitterDraw& kDraw = kFrame.emitters.at(kTurn.emitter);
+        told.insert(kTurn.record);
+        sorted = sorted && kTurn.record >= kDraw.first && kTurn.record < kDraw.first + kDraw.count;
+        if (at > 0) {
+            const Turn& kLast = kFrame.order[at - 1];
+            sorted = sorted && kFrame.records.at(kLast.record).place[2] <= kFrame.records.at(kTurn.record).place[2];
+            changes += kLast.emitter != kTurn.emitter ? 1 : 0;
+        }
+    }
+    RAWFRAME_EXPECT(sorted && told.size() == kFrame.records.size() && changes > 20);
+    // Of two pictures the device is told of few more than the stretches.
+    const Rig kUnlike = kPlayed(1);
+    changes = 0;
+    for (std::size_t at = 1; at < kUnlike.frame.order.size(); ++at) {
+        changes += kUnlike.frame.order[at - 1].emitter != kUnlike.frame.order[at].emitter ? 1 : 0;
+    }
+    RAWFRAME_EXPECT(changes > 20 && changes < 2 * kMostStretches && kUnlike.frame.order.size() == told.size());
 }
 
 RAWFRAME_TEST(WhatAnEffectHasInTheAirStaysWhenANearerOneStarts) {

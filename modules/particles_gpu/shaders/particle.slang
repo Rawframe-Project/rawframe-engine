@@ -138,13 +138,14 @@ struct Exposure
 }
 
 [[vk::binding(0, 0)]] ConstantBuffer<View> view;
-// Slots 1 and 2 are a particle's emitter and the frame's particles for "vs",
-// and a ribbon's range and points for "ribbon": each pipeline holds one of
-// the two.
-[[vk::binding(1, 0)]] ConstantBuffer<Emitter> emitter;
+// Slot 1 is a ribbon's range, for "ribbon" alone; slot 2 its points, and the
+// frame's particles for the others.
 [[vk::binding(1, 0)]] ConstantBuffer<Ribbon> drawnRibbon;
 [[vk::binding(2, 0)]] StructuredBuffer<Particle> particles;
 [[vk::binding(2, 0)]] StructuredBuffer<Point> points;
+// The emitters of the particles, sixteen rows of four each; a particle's word
+// for its flipbook's cell has its emitter's place in the upper half.
+[[vk::binding(18, 0)]] StructuredBuffer<float4> emitters;
 [[vk::binding(3, 0)]] StructuredBuffer<Exposure> exposure;
 [[vk::binding(4, 0)]] ConstantBuffer<Material> material;
 [[vk::binding(5, 0)]] DepthTexture2D depth;
@@ -223,11 +224,11 @@ static const uint kCorners[6] = { 0u, 1u, 2u, 2u, 1u, 3u };
 static const float kMostSlowed = 8.0;
 
 // How far a particle went in the `back` seconds before now, where
-// x'' = a - k x': its velocity taken back in closed form.
-float3 cameIn(float3 velocity, float back)
+// x'' = a - k x', `slowed` its emitter's a and k: its velocity taken back in closed form.
+float3 cameIn(float4 slowed, float3 velocity, float back)
 {
-    const float drag = emitter.acceleration.w;
-    const float3 acceleration = emitter.acceleration.xyz;
+    const float drag = slowed.w;
+    const float3 acceleration = slowed.xyz;
     if (drag > 1e-3)
     {
         const float3 settled = acceleration / drag;
@@ -384,13 +385,12 @@ struct Square
     float2 shape;
 }
 
-Square squareOf(Particle particle, uint at)
+Square squareOf(Particle particle, uint at, uint2 cells)
 {
     const float2 square = float2(float(at & 1u), float(at >> 1u));
     const float angle = unpackHalf2x16ToFloat(particle.cell.w).y;
     const float2 across = square - 0.5;
-    const uint2 cells = max(uint2(emitter.shown.zw), uint2(1u));
-    const uint frame = particle.cell.x;
+    const uint frame = particle.cell.x & 0xffffu;
     const float2 cell = float2(float(frame % cells.x), float(frame / cells.x));
     Square made;
     made.angled = float2(cos(angle), sin(angle));
@@ -401,6 +401,32 @@ Square squareOf(Particle particle, uint at)
     return made;
 }
 
+// How many columns and rows an emitter's flipbook has.
+uint2 cellsOf(float4 shown)
+{
+    return max(uint2(shown.zw), uint2(1u));
+}
+
+Emitter emitterOf(Particle particle)
+{
+    const uint row = 16u * (particle.cell.x >> 16u);
+    Emitter found;
+    found.acceleration = emitters[row];
+    found.shown = emitters[row + 1u];
+    found.lit = emitters[row + 2u];
+    found.wear = emitters[row + 3u];
+    found.billows = emitters[row + 4u];
+    found.sunken = emitters[row + 5u];
+    return found;
+}
+
+// Whether an emitter's particles are a part of a lit body: a surface is none,
+// nor a streak.
+bool isHaze(Emitter emitter)
+{
+    return emitter.lit.x > 0.5 && emitter.lit.w == 0.0 && emitter.shown.x <= 0.0;
+}
+
 // A particle where the simulation put it, its flipbook's cell its own; or,
 // for an emitter with a streak, a ribbon through where it was over its last
 // moments.
@@ -408,6 +434,7 @@ Square squareOf(Particle particle, uint at)
 Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
 {
     const Particle particle = particles[instance];
+    const Emitter emitter = emitterOf(particle);
     const float3 here = particle.placeSize.xyz;
     const float size = particle.placeSize.w;
     const uint at = kCorners[vertex % 6];
@@ -436,9 +463,9 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         const uint joint = vertex / 6u + (at >> 1u);
         const float step = streak / float(kStreakSegments);
         const float back = step * float(joint);
-        const float3 there = here - cameIn(velocity, min(back, past));
+        const float3 there = here - cameIn(emitter.acceleration, velocity, min(back, past));
         // The way it ran there; at its head, where it goes next.
-        const float3 runs = cameIn(velocity, min(back + step, past)) - cameIn(velocity, min(back - step, past));
+        const float3 runs = cameIn(emitter.acceleration, velocity, min(back + step, past)) - cameIn(emitter.acceleration, velocity, min(back - step, past));
         const float3 toEye = view.lens.y > 0.5 ? cross(view.right.xyz, view.up.xyz) : -there;
         float3 across = cross(runs, toEye);
         across = dot(across, across) > 1e-12 ? normalize(across) : view.up.xyz;
@@ -452,14 +479,14 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         corner.position = mul(view.viewProjection, float4(edge, 1.0));
         return corner;
     }
-    const Square square = squareOf(particle, at);
+    // Its flipbook's columns, for its wear too.
+    const uint2 cells = cellsOf(emitter.shown);
+    const Square square = squareOf(particle, at, cells);
     corner.angled = square.angled;
     corner.uv = square.uv;
     corner.shape = square.shape;
     const float2 turned = square.turned;
     const float3 placed = here + (view.right.xyz * turned.x + view.up.xyz * turned.y) * size;
-    // Its flipbook's columns, for its wear.
-    const uint2 cells = max(uint2(emitter.shown.zw), uint2(1u));
     corner.placed = placed;
     corner.air = airTo(placed);
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
@@ -918,7 +945,13 @@ struct ThickCorner
 ThickCorner thickVs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
 {
     const Particle particle = particles[instance];
-    const Square square = squareOf(particle, kCorners[vertex]);
+    const Emitter emitter = emitterOf(particle);
+    if (!isHaze(emitter))
+    {
+        // Among them and of their material, it adds to no thickness.
+        return ThickCorner(float4(2.0, 2.0, 0.0, 1.0), float2(0.0), 0.0, float2(0.0), 0.0, 0.0);
+    }
+    const Square square = squareOf(particle, kCorners[vertex % 6], cellsOf(emitter.shown));
     ThickCorner corner;
     corner.uv = square.uv;
     corner.shape = square.shape;
@@ -960,6 +993,11 @@ struct SunCorner
 SunCorner sunVs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
 {
     const Particle particle = particles[instance];
+    const Emitter emitter = emitterOf(particle);
+    if (!isHaze(emitter) || emitter.sunken.w <= 0.0)
+    {
+        return SunCorner(float4(2.0, 2.0, 0.0, 1.0), float2(0.0), float3(0.0));
+    }
     const uint at = kCorners[vertex % 6];
     const float2 to = float2(float(at & 1u), float(at >> 1u)) * 2.0 - 1.0;
     const float3 seen = mul(sunAcross(), particle.placeSize.xyz - emitter.sunken.xyz);

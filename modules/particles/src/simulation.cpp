@@ -58,9 +58,9 @@ constexpr std::int64_t kRoomsHeld = 16;
 /// The most seconds toward its next birth a new instance is taken through.
 constexpr double kMostWaited = 1000;
 
-/// The most columns or rows a flipbook has: the device reads both in one
-/// word.
-constexpr std::uint32_t kMostCells = 0xFFFF;
+/// The most cells of a flipbook, as of a document's: the device reads a
+/// particle's in half a word.
+constexpr std::uint32_t kMostCells = 0x10000;
 
 /// Room for bursts beside the particles of the last: a burst past it plays
 /// in an instance of its own.
@@ -799,7 +799,7 @@ void Particles::Simulation::draw(Frame& frame,
         const float kSizeStart = heldSize(kEmitter.sizeStart);
         const float kSizeEnd = heldSize(kEmitter.sizeEnd);
         const std::uint32_t kColumns = std::clamp(kEmitter.columns, 1U, kMostCells);
-        const std::uint32_t kRows = std::clamp(kEmitter.rows, 1U, kMostCells);
+        const std::uint32_t kRows = std::clamp(kEmitter.rows, 1U, kMostCells / kColumns);
         const std::uint32_t kCells = kColumns * kRows;
         for (ParticleRecord& record : kMade) {
             const float kThrough = record.through;

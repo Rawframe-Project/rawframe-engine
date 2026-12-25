@@ -9,12 +9,14 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace rawframe::particles {
@@ -301,6 +303,59 @@ void Particles::faceSun(const Frame& frame, std::span<Placed> drawn, const Viewe
     }
 }
 
+void Particles::giveTurns(Frame& frame, const Viewer& viewer) {
+    if (!viewer.forward.has_value() || frame.emitters.size() < 2) {
+        return;
+    }
+    const Vector& kForward = *viewer.forward;
+    struct Deep {
+        float ahead = 0;
+        Turn turn;
+    };
+    std::vector<Deep> deep;
+    // Each emitter's are in order; where each one's end.
+    std::vector<std::size_t> ends = {0};
+    for (std::uint32_t at = 0; at < frame.emitters.size(); ++at) {
+        const EmitterDraw& kDraw = frame.emitters[at];
+        for (std::uint32_t record = kDraw.first; record < kDraw.first + kDraw.count; ++record) {
+            const std::array<float, 3>& kPlace = frame.records[record].place;
+            deep.push_back({.ahead = (kPlace[0] * kForward[0]) + (kPlace[1] * kForward[1]) + (kPlace[2] * kForward[2]),
+                            .turn = {.record = record, .emitter = at}});
+        }
+        ends.push_back(deep.size());
+    }
+    const auto kAt = [&deep](std::size_t place) {
+        return deep.begin() + static_cast<std::ptrdiff_t>(place);
+    };
+    // Two and two made one, until one is left.
+    while (ends.size() > 2) {
+        std::vector<std::size_t> fewer = {0};
+        for (std::size_t at = 2; at < ends.size(); at += 2) {
+            std::ranges::inplace_merge(
+                kAt(ends[at - 2]), kAt(ends[at - 1]), kAt(ends[at]), std::ranges::greater{}, &Deep::ahead);
+            fewer.push_back(ends[at]);
+        }
+        if (fewer.back() != ends.back()) {
+            fewer.push_back(ends.back());
+        }
+        ends = std::move(fewer);
+    }
+    const auto kPicture = [&frame](const Deep& each) {
+        const EmitterDraw& kDraw = frame.emitters[each.turn.emitter];
+        return std::pair{kDraw.material, kDraw.streak > 0};
+    };
+    if (std::ranges::adjacent_find(frame.emitters, [](const EmitterDraw& a, const EmitterDraw& b) {
+            return a.material != b.material || (a.streak > 0) != (b.streak > 0);
+        }) != frame.emitters.end()) {
+        const std::size_t kLong = (deep.size() + kMostStretches - 1) / kMostStretches;
+        for (std::size_t first = 0; first < deep.size(); first += kLong) {
+            std::ranges::stable_sort(kAt(first), kAt(std::min(first + kLong, deep.size())), {}, kPicture);
+        }
+    }
+    frame.order.reserve(deep.size());
+    std::ranges::transform(deep, std::back_inserter(frame.order), &Deep::turn);
+}
+
 void Particles::update(Frame& frame,
                        std::span<const EmitterInstance> emitters,
                        std::span<const TrailInstance> trails,
@@ -315,6 +370,7 @@ void Particles::update(Frame& frame,
     frame.emitters.clear();
     frame.unseen.clear();
     frame.records.clear();
+    frame.order.clear();
     frame.shadows.clear();
     frame.shadowCells.clear();
     frame.emittersLeftOut = 0;
@@ -340,6 +396,7 @@ void Particles::update(Frame& frame,
     for (const Placed& kEach : drawn) {
         (kEach.unseen ? frame.unseen : frame.emitters).push_back(kEach.draw);
     }
+    giveTurns(frame, viewer);
     makeRibbons(frame, trails, beams, viewer, materials, limits);
 }
 
