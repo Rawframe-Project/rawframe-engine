@@ -329,7 +329,7 @@ result::Status ShadowPasses::addPasses(const std::vector<mrhiAccess>& reads) {
     if (drawsStill_) {
         // One emptied reads none, but a draw has its whole table bound.
         std::vector<mrhiAccess> stillReads = slotReads;
-        stillReads.push_back(depthOf(sunMap_));
+        stillReads.push_back(depthOf(kept_.shown()));
         mrhiPassDef stillDef = lightDef;
         stillDef.accesses = stillReads.data();
         stillDef.accessCount = static_cast<std::uint32_t>(stillReads.size());
@@ -414,7 +414,7 @@ result::Status ShadowPasses::record(const Casting& with, const Placed& placed) {
                                    .under = Square::Under::Nothing});
             }
         }
-        RAWFRAME_TRY(cast(with, stillPass_, squares, sunMap_));
+        RAWFRAME_TRY(cast(with, stillPass_, squares, kept_.shown()));
     }
     if (!drawsShown_) {
         return {};
