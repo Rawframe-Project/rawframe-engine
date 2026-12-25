@@ -957,13 +957,19 @@ RAWFRAME_TEST(AHeadsetsEyesDrawTheSameParticles) {
                            .aspect = 1,
                            .elapsed = 0.1F};
     }
+    // One that plays them beside the rest of the frame as well.
+    scenes[0]->queueBeside();
+    const std::unique_ptr<Scene> kInTurn = *Scene::create(*rig.schema, {.emitters = {kEmitterId}});
     std::array<const SceneFrame*, 2> frames{};
     for (int at = 0; at < 5; ++at) {
+        kInTurn->extract(rig.world);
+        const SceneFrame& kPlain = kInTurn->queueEye(cameras[0], {.cameras = cameras});
         for (std::size_t eye = 0; eye < 2; ++eye) {
             scenes.at(eye)->extract(rig.world);
             frames.at(eye) = &scenes.at(eye)->queueEye(
                 cameras.at(eye), {.cameras = cameras, .first = eye > 0 ? scenes[0].get() : nullptr});
         }
+        RAWFRAME_EXPECT(frames[0]->particles.records == kPlain.particles.records);
     }
     const particles::Frame& kLeft = frames[0]->particles;
     const particles::Frame& kRight = frames[1]->particles;

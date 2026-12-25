@@ -9,6 +9,7 @@
 #include "covers.h"
 #include "lights.h"
 #include "placements.h"
+#include "rawframe/execution/companion.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/world/column_query.h"
@@ -300,6 +301,14 @@ struct Scene::State {
     /// The temporal inputs: the jitter, and the frame before's view
     /// taking this frame's places, unless this is the first or the eye cut.
     void temporal(const SceneCamera& camera, bool sees);
+
+    /// The thread that plays the particles, where the scene has one, and the
+    /// frame it plays them for. The last member: it ends before what it uses.
+    struct Beside {
+        const SceneCamera* camera = nullptr;
+        const HeadsEyes* eyes = nullptr;
+        std::optional<execution::Companion> thread;
+    } beside;
 };
 
 } // namespace rawframe::render_scene
