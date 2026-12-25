@@ -1272,6 +1272,19 @@ void Scene::undrawn() noexcept {
     state_->undrawn = true;
 }
 
+void Scene::State::beginAnew() noexcept {
+    before = {};
+    // The one queued last does not become the one before.
+    undrawn = frames > 0;
+    if (reflecting != nullptr) {
+        reflecting->beginAnew();
+    }
+}
+
+void Scene::beginAnew() noexcept {
+    state_->beginAnew();
+}
+
 const SceneFrame& Scene::queue(const SceneCamera& camera) {
     const SceneFrame& kFrame = state_->queue(camera);
     state_->reflect(camera);

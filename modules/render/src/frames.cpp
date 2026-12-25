@@ -3,6 +3,7 @@
 #include "rawframe/base/platform.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
+#include "rawframe/execution/parallelism.h"
 #include "rawframe/render/builds.h"
 #include "rawframe/render/capture.h"
 #include "rawframe/render/frame.h"
@@ -25,6 +26,9 @@
 #include <utility>
 #include <vector>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #if RAWFRAME_FILE_SYSTEM
 #include <filesystem>
 #include <fstream>
@@ -127,6 +131,14 @@ std::pair<std::string_view, std::uint64_t> fullestOf(const FrameUsage& most, con
     return fullest;
 }
 
+/// A phone takes a window's surface away in a call of its own, within which no
+/// frame may be on its way to it still.
+#if RAWFRAME_THREADS == 0 || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+constexpr bool kMaySubmitBeside = false;
+#else
+constexpr bool kMaySubmitBeside = true;
+#endif
+
 /// Owns the frames: at the start of each `present` it plans the
 /// Host iteration's frame, at the first window's size where the process
 /// has windows, else offscreen when asked; the bridges that joined prepare
@@ -148,6 +160,9 @@ public:
         width_ = static_cast<std::uint32_t>(kWidth);
         height_ = static_cast<std::uint32_t>(kHeight);
         RAWFRAME_TRY_ASSIGN(readEvery_, configuration.unsignedInteger("render.read_every", 60));
+        RAWFRAME_TRY_ASSIGN(submitsBeside_,
+                            configuration.truth("render.submitting_beside", execution::effectiveParallelism() >= 3));
+        submitsBeside_ = submitsBeside_ && kMaySubmitBeside;
         RAWFRAME_TRY_ASSIGN(tellFrames_, configuration.unsignedInteger("render.tell_frames", 0));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kFrameRate, configuration.unsignedInteger("render.frame_rate", 0));
         if (kFrameRate > 1000) {
@@ -234,15 +249,36 @@ public:
         }
         judges_ = !frame.loading;
         now_ = frame.now;
+        unplanned_ = frame;
+        // While the device is still given the last frame, what needs no plan,
+        // the choosing of what the scene shows, need not wait for it.
+        if (framer_ == nullptr || !framer_->settling()) {
+            plan();
+        }
+    }
+
+    /// Plans this iteration's frame, once.
+    void plan() noexcept {
+        if (!unplanned_.has_value()) {
+            return;
+        }
+        const composition::HostFrame kFrame = *std::exchange(unplanned_, std::nullopt);
         if (devices_ == nullptr || failed_ || joined_.recorders().empty()) {
+            return;
+        }
+        if (const Handed kHanded = settled(); kHanded != Handed::Taken) {
+            framesBusy_ += kHanded == Handed::Underway ? 1 : 0;
             return;
         }
         // How the last frame keeps up with the device, seen in every
         // iteration, the frame limit's too.
         watchPace();
-        const Rest kRest = restIn(frame);
+        const Rest kRest = restIn(kFrame);
         if (kRest == Rest::Limited) {
             ++framesLimited_;
+            return;
+        }
+        if (kRest == Rest::Refused) {
             return;
         }
         Device* device = devices_->ready();
@@ -252,7 +288,7 @@ public:
         }
         // Nothing else wants the processor as much until a picture is whole.
         device->compileWide(!loading_.over());
-        tellSlowPipelines(*device, frame.now);
+        tellSlowPipelines(*device, kFrame.now);
         if (framer_ == nullptr) {
             auto made = Framer::create(*device, framesRunning_);
             if (!made.has_value()) {
@@ -340,15 +376,17 @@ public:
         }
         planned_ = std::pair{target_.width, target_.height};
         // Until it is made, or found to be the picture that stands.
-        lost_ = true;
+        lost_ = std::max(lost_, 1U);
     }
 
     void stop() noexcept override {
         if (devices_ == nullptr) {
             return;
         }
+        unplanned_.reset();
         FramerStatistics statistics;
         if (framer_ != nullptr) {
+            static_cast<void>(settled(true));
             if (framer_->finish(kFinishNanoseconds).has_value()) {
                 takePixels();
             }
@@ -460,15 +498,18 @@ public:
         return devices_ != nullptr && !failed_ && !joined_.recorders().empty() && restIn(frame) != Rest::None;
     }
 
-    std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() const noexcept override {
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() noexcept override {
+        plan();
         return made_ ? std::nullopt : planned_;
     }
 
-    std::optional<std::pair<std::uint32_t, std::uint32_t>> plannedPanel() const noexcept override {
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> plannedPanel() noexcept override {
+        plan();
         return made_ || !planned_.has_value() ? std::nullopt : plannedPanel_;
     }
 
-    std::span<const FrameTarget::Aside> plannedAsides() const noexcept override {
+    std::span<const FrameTarget::Aside> plannedAsides() noexcept override {
+        plan();
         return made_ || !planned_.has_value() ? std::span<const FrameTarget::Aside>{} : target_.asides;
     }
 
@@ -483,6 +524,8 @@ public:
     }
 
     void leave(FrameRecorder& recorder) noexcept override {
+        // The frame it was part of may still be on its way to the device.
+        static_cast<void>(settled(true));
         joined_.leave(recorder);
         ready_.erase(&recorder);
         unchanged_.erase(&recorder);
@@ -491,6 +534,7 @@ public:
     }
 
     void unchanged(FrameRecorder& recorder) noexcept override {
+        plan();
         if (!planned_.has_value() || made_ || failed_) {
             return;
         }
@@ -507,6 +551,7 @@ public:
     }
 
     void ready(FrameRecorder& recorder) noexcept override {
+        plan();
         if (!planned_.has_value() || made_ || failed_) {
             return;
         }
@@ -536,7 +581,7 @@ public:
             std::ranges::all_of(joined_.recorders(), [&](FrameRecorder* joined) {
                 return unchanged_.contains(joined);
             })) {
-            lost_ = false;
+            lost_ = 0;
             ++framesUnchanged_;
             tellFrames();
             return;
@@ -553,9 +598,16 @@ public:
         const bool kLacked = kDevice != nullptr && kDevice->compiling();
         // What the device idles while this one is made is not counted as the
         // frame's: whether the one before still runs is seen at the last.
-        const auto kMade = framer_->make(joined_.recorders(), target_, [this] {
-            watchPace();
-        });
+        const auto kMade = framer_->make(
+            joined_.recorders(),
+            target_,
+            [this] {
+                watchPace();
+            },
+            submitsBeside_ && headset_ == nullptr ? std::function<void()>{[this] {
+                takenAt_ = clock_.now();
+            }}
+                                                  : std::function<void()>{});
         endHeadset(kMade.has_value() && *kMade);
         if (!kMade.has_value()) {
             if (!leftOut(kMade.error())) {
@@ -564,10 +616,8 @@ public:
             return;
         }
         if (*kMade) {
-            lost_ = false;
-            refusedInRow_ = 0;
+            lost_ = 0;
             ++submitted_;
-            tellFrames();
             lastShared_ = sharing_ && framer_->statistics().imagesPlaced > kPlacedBefore;
             shared_ += lastShared_ ? 1U : 0U;
             if (kLacked || (kDevice != nullptr && kDevice->compiling())) {
@@ -579,7 +629,12 @@ public:
                 dueAt_ = dueAt_.has_value() && now_ - *dueAt_ < *framePeriod_ ? *dueAt_ + *framePeriod_
                                                                               : now_ + *framePeriod_;
             }
-            pace_.submitted(clock_.now());
+            // One submitted beside is told once the device has it.
+            if (!framer_->settling()) {
+                refusedInRow_ = 0;
+                pace_.submitted(clock_.now());
+                tellFrames();
+            }
             lastWidth_ = target_.width;
             lastHeight_ = target_.height;
             lastAsides_.clear();
@@ -590,6 +645,40 @@ public:
     }
 
 private:
+    enum class Handed : std::uint8_t {
+        /// The device has it, or there was none.
+        Taken,
+        Refused,
+        /// Longer than `kLongestHandingOver`.
+        Underway
+    };
+
+    /// Ends the frame submitted beside what followed it, if there is one. One
+    /// refused was taken for shown since, and the next one's scene may be chosen
+    /// after it already, so that one is not made either. `whole` waits however
+    /// long it takes.
+    Handed settled(bool whole = false) noexcept {
+        if (framer_ == nullptr || !framer_->settling()) {
+            return Handed::Taken;
+        }
+        const std::optional<result::Status> kTaken = whole ? std::optional{framer_->settle()} : framer_->settleSoon();
+        if (!kTaken.has_value()) {
+            return Handed::Underway;
+        }
+        if (kTaken->has_value()) {
+            refusedInRow_ = 0;
+            pace_.submitted(takenAt_);
+            tellFrames();
+            return Handed::Taken;
+        }
+        --submitted_;
+        lost_ = 2;
+        if (!leftOut(kTaken->error())) {
+            fail(kTaken->error());
+        }
+        return Handed::Refused;
+    }
+
     static result::Status badConfiguration(std::string_view why) {
         return std::unexpected<result::Error>{result::fail(result::ErrorClass::InvalidArgument,
                                                            composition::kCompositionDomain,
@@ -602,7 +691,7 @@ private:
         return pace_.pace();
     }
 
-    bool lost() const noexcept override {
+    std::uint32_t lost() const noexcept override {
         return lost_;
     }
 
@@ -641,7 +730,9 @@ private:
     enum class Rest : std::uint8_t {
         None,
         Limited,
-        Busy
+        Busy,
+        /// The last frame was, so all begin anew with the next.
+        Refused
     };
 
     /// Whether `frame`'s iteration makes none, judged once in it.
@@ -659,10 +750,15 @@ private:
         if (framePeriod_.has_value() && dueAt_.has_value() &&
             frame.now + execution::MonotonicDuration{framePeriod_->nanoseconds / 4} < *dueAt_) {
             rest_ = Rest::Limited;
-        } else if (framer_ != nullptr) {
-            // A failure is told where the frame is planned.
-            const auto kDone = framer_->done();
-            rest_ = kDone.has_value() && !*kDone ? Rest::Busy : Rest::None;
+        } else if (framer_ != nullptr && !framer_->hasRoom()) {
+            const Handed kHanded = settled();
+            if (kHanded == Handed::Taken) {
+                // A failure is told where the frame is planned.
+                const auto kDone = framer_->done();
+                rest_ = kDone.has_value() && !*kDone ? Rest::Busy : Rest::None;
+            } else {
+                rest_ = kHanded == Handed::Refused ? Rest::Refused : Rest::Busy;
+            }
         }
         return rest_;
     }
@@ -861,8 +957,8 @@ private:
     bool timed_ = false;
     bool made_ = false;
     bool failed_ = false;
-    /// Whether the last frame planned came to nothing.
-    bool lost_ = false;
+    /// How many of the last frames came to nothing (`lost`).
+    std::uint32_t lost_ = 0;
     /// The frames the device had no room for, those of them in a row now, and
     /// the limits said.
     std::uint64_t refused_ = 0;
@@ -918,6 +1014,11 @@ private:
     /// How the frames keep up, on the process's clock.
     execution::SteadyClock clock_;
     PaceWatch pace_;
+    /// Whether frames are submitted beside what follows them, when the device
+    /// had the last one of those, and the iteration that is not planned yet.
+    bool submitsBeside_ = true;
+    execution::MonotonicInstant takenAt_{};
+    std::optional<composition::HostFrame> unplanned_;
     /// How many frames may be on the device at a time.
     std::size_t framesRunning_ = kMostFramesRunning;
     std::uint64_t framesHidden_ = 0;

@@ -1,11 +1,13 @@
 #include "rawframe/render/device.h"
 
 #include "present.h"
+#include "rawframe/execution/companion.h"
 #include "rawframe/render/builds.h"
 #include "rawframe/render/errors.h"
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <map>
 #include <maul-rhi/capabilities.h>
 #include <maul-rhi/device.h>
@@ -19,6 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 #include <vulkan/vulkan_core.h>
@@ -340,8 +343,32 @@ struct Device::State {
     std::unique_ptr<Builds> builds;
     /// Whether as many compile at once as may (`compileWide`).
     bool wide = false;
+    /// The work done beside what follows it (`Device::beside`), whether it is
+    /// asked for and not waited for yet, and the thread that does it.
+    std::function<void()> work;
+    bool working = false;
+    std::optional<execution::Companion> companion;
+
+    void settle() noexcept {
+        if (std::exchange(working, false)) {
+            companion->finish();
+        }
+    }
+    bool settleSoon() noexcept {
+        if (working && companion->finishWithin(kLongestHandingOver)) {
+            working = false;
+        }
+        return !working;
+    }
+    /// The device, once nothing else uses it: one thread may at a time.
+    [[nodiscard]] mrhiDevice* free() noexcept {
+        settle();
+        return device;
+    }
 
     ~State() {
+        settle();
+        companion.reset();
         // A device is not destroyed while a pipeline of it is compiled.
         builds.reset();
         // Surfaces, then the device, then the instance that made both, then
@@ -735,7 +762,28 @@ std::span<const RefusedAdapter> Device::refusedAdapters() const noexcept {
 }
 
 mrhiDevice* Device::native() const noexcept {
-    return state_->phase == Phase::Ready ? state_->device : nullptr;
+    return state_->phase == Phase::Ready ? state_->free() : nullptr;
+}
+
+void Device::beside(std::function<void()> work) {
+    State& state = *state_;
+    state.settle();
+    state.work = std::move(work);
+    if (!state.companion.has_value()) {
+        state.companion.emplace([&state] {
+            state.work();
+        });
+    }
+    state.working = true;
+    state.companion->begin();
+}
+
+void Device::settle() const noexcept {
+    state_->settle();
+}
+
+bool Device::settleSoon() const noexcept {
+    return state_->settleSoon();
 }
 
 void Device::compileWide(bool wide) noexcept {
@@ -763,13 +811,13 @@ std::optional<VulkanObjects> Device::vulkan() const noexcept {
     VulkanObjects objects;
     void* getInstanceProcAddr = nullptr;
     void* getDeviceProcAddr = nullptr;
-    if (mrhiDevice_GetVulkanDevice(state_->device,
+    if (mrhiDevice_GetVulkanDevice(state_->free(),
                                    &objects.instance,
                                    &objects.physicalDevice,
                                    &objects.device,
                                    &getInstanceProcAddr,
                                    &getDeviceProcAddr) != mrhi_success ||
-        mrhiDevice_GetVulkanQueue(state_->device, &objects.queueFamily, &objects.queueIndex) != mrhi_success) {
+        mrhiDevice_GetVulkanQueue(state_->free(), &objects.queueFamily, &objects.queueIndex) != mrhi_success) {
         return std::nullopt;
     }
     return objects;
@@ -797,7 +845,7 @@ Device::adopt(void* image, std::uint32_t vulkanFormat, std::uint32_t width, std:
     def.height = height;
     def.usage = mrhi_textureRenderTarget;
     mrhiTextureId texture{};
-    if (const mrhiResult kMade = mrhiCreateTexture(state.device, &def, &texture); kMade != mrhi_success) {
+    if (const mrhiResult kMade = mrhiCreateTexture(state.free(), &def, &texture); kMade != mrhi_success) {
         return failed("the image could not be adopted", kMade);
     }
     const std::uint64_t kKey = requestKey(texture.index1, texture.generation);
@@ -810,7 +858,7 @@ void Device::abandon(std::uint64_t texture) noexcept {
     if (kFound == state_->images.end()) {
         return;
     }
-    static_cast<void>(mrhiDestroyTexture(state_->device, kFound->second.first));
+    static_cast<void>(mrhiDestroyTexture(state_->free(), kFound->second.first));
     state_->images.erase(kFound);
     state_->sharing.erase(texture);
     std::erase(state_->handing, texture);
@@ -829,7 +877,7 @@ result::Result<std::uint64_t> Device::share(std::uint32_t width, std::uint32_t h
     def.height = height;
     def.usage = mrhi_textureRenderTarget | mrhi_textureSampled | mrhi_textureCopySource | mrhi_textureShared;
     mrhiTextureId texture{};
-    if (const mrhiResult kMade = mrhiCreateTexture(state.device, &def, &texture); kMade != mrhi_success) {
+    if (const mrhiResult kMade = mrhiCreateTexture(state.free(), &def, &texture); kMade != mrhi_success) {
         return failed("a shared texture could not be made", kMade);
     }
     const std::uint64_t kKey = requestKey(texture.index1, texture.generation);
@@ -845,7 +893,7 @@ result::Result<SharedTexture> Device::describe(std::uint64_t texture) {
         return refuse(result::ErrorClass::NotFound, RenderError::State, "no such shared texture");
     }
     mrhiSharedTexture made{};
-    if (const mrhiResult kMade = mrhiTexture_ExportShared(state.device, kFound->second.first, &made);
+    if (const mrhiResult kMade = mrhiTexture_ExportShared(state.free(), kFound->second.first, &made);
         kMade != mrhi_success) {
         return failed("a shared texture could not be described", kMade);
     }
@@ -881,7 +929,7 @@ result::Result<std::uint64_t> Device::openShared(const SharedTexture& shared) {
     def.shared.turn = shared.turn;
     def.shared.id = shared.id;
     mrhiTextureId texture{};
-    if (const mrhiResult kOpened = mrhiImportSharedTexture(state.device, &def, &texture); kOpened != mrhi_success) {
+    if (const mrhiResult kOpened = mrhiImportSharedTexture(state.free(), &def, &texture); kOpened != mrhi_success) {
         return failed("a shared texture could not be opened", kOpened);
     }
     const std::uint64_t kKey = requestKey(texture.index1, texture.generation);
@@ -894,7 +942,7 @@ bool Device::sharedReady(std::uint64_t texture) const noexcept {
     const auto kFound = state_->images.find(texture);
     bool ready = false;
     return kFound != state_->images.end() && state_->sharing.contains(texture) &&
-           mrhiTexture_IsSharedReady(state_->device, kFound->second.first, &ready) == mrhi_success && ready;
+           mrhiTexture_IsSharedReady(state_->free(), kFound->second.first, &ready) == mrhi_success && ready;
 }
 
 bool Device::shared(std::uint64_t texture) const noexcept {
@@ -926,6 +974,7 @@ std::optional<window::PixelSize> Device::adoptedSize(std::uint64_t texture) cons
 }
 
 std::uint8_t Device::sampleCounts(std::uint32_t format) const noexcept {
+    state_->settle();
     mrhiFormatCaps caps{};
     if (state_->phase != Phase::Ready ||
         mrhiAdapter_GetFormatCaps(state_->instance, state_->chosen, static_cast<mrhiFormat>(format), &caps) !=
@@ -940,7 +989,7 @@ void Device::pump() {
         return;
     }
     mrhiDeviceNotification record{};
-    while (mrhiDevice_TakeNotification(state_->device, &record) == mrhi_success) {
+    while (mrhiDevice_TakeNotification(state_->free(), &record) == mrhi_success) {
         if (record.kind == mrhi_deviceLostNotice) {
             state_->lost = true;
             continue;
@@ -989,18 +1038,18 @@ bool Device::lost() const noexcept {
 
 void Device::reserve(std::uint64_t bytes) noexcept {
     mrhiDeviceMemory now{};
-    if (state_->phase != Phase::Ready || mrhiDevice_GetMemory(state_->device, &now) != mrhi_success ||
+    if (state_->phase != Phase::Ready || mrhiDevice_GetMemory(state_->free(), &now) != mrhi_success ||
         bytes <= now.textureBlockBytes) {
         return;
     }
     // Short of it a texture asks the system as it comes, as without.
     const std::uint64_t kMore = reservable(bytes - now.textureBlockBytes, now.budgetBytes, now.usedBytes);
-    static_cast<void>(mrhiDevice_ReserveMemory(state_->device, 0, now.textureBlockBytes + kMore));
+    static_cast<void>(mrhiDevice_ReserveMemory(state_->free(), 0, now.textureBlockBytes + kMore));
 }
 
 DeviceMemory Device::memory() const noexcept {
     mrhiDeviceMemory now{};
-    if (state_->phase != Phase::Ready || mrhiDevice_GetMemory(state_->device, &now) != mrhi_success) {
+    if (state_->phase != Phase::Ready || mrhiDevice_GetMemory(state_->free(), &now) != mrhi_success) {
         return {};
     }
     return {.bufferBlockBytes = now.bufferBlockBytes,
@@ -1031,7 +1080,7 @@ result::Result<std::vector<std::byte>> Device::pipelineCache() const {
         return refuse(result::ErrorClass::Unavailable, RenderError::Device, "the device is not ready");
     }
     std::size_t size = 0;
-    if (const mrhiResult kSized = mrhiDevice_GetPipelineCache(state_->device, nullptr, 0, &size);
+    if (const mrhiResult kSized = mrhiDevice_GetPipelineCache(state_->free(), nullptr, 0, &size);
         kSized != mrhi_success) {
         return failed("the pipeline cache could not be sized", kSized);
     }
@@ -1044,7 +1093,7 @@ result::Result<std::vector<std::byte>> Device::pipelineCache() const {
     std::vector<std::byte> bytes;
     for (int asked = 0; written == mrhi_errorCapacity && asked < 8 && size <= kMostPipelineCacheBytes; ++asked) {
         bytes.resize(size);
-        written = mrhiDevice_GetPipelineCache(state_->device, bytes.data(), bytes.size(), &size);
+        written = mrhiDevice_GetPipelineCache(state_->free(), bytes.data(), bytes.size(), &size);
     }
     if (written != mrhi_success) {
         return failed("the pipeline cache could not be written", written);
@@ -1060,7 +1109,7 @@ PipelineCacheOutcome Device::pipelineCacheOutcome() const noexcept {
     if (state_->cacheTooLarge) {
         return PipelineCacheOutcome::Damaged;
     }
-    switch (mrhiDevice_GetPipelineCacheOutcome(state_->device)) {
+    switch (mrhiDevice_GetPipelineCacheOutcome(state_->free())) {
     case mrhi_success:
         return PipelineCacheOutcome::Taken;
     case mrhi_errorVersion:
@@ -1085,6 +1134,7 @@ result::Result<std::uint64_t> Device::associate(const window::HandleBundle& bund
     if (chain == nullptr) {
         return refuse(result::ErrorClass::Unsupported, RenderError::State, "a test window has nothing to present to");
     }
+    state.settle();
     mrhiSurfaceDef def = mrhiDefaultSurfaceDef();
     def.next = chain;
     mrhiSurfaceId made{};
@@ -1105,6 +1155,7 @@ void Device::release(std::uint64_t surface) noexcept {
     if (kFound == state.surfaces.end()) {
         return;
     }
+    state.settle();
     static_cast<void>(mrhiDestroySurface(state.instance, kFound->second.id));
     state.surfaces.erase(kFound);
 }
@@ -1134,6 +1185,7 @@ Device::prepare(std::uint64_t surface, const window::SurfaceState& window, Prese
     // What the surface offers, read again when it is configured and when
     // its display's facts change.
     mrhiSurfaceCaps caps{};
+    state.settle();
     if (!kFits || held.facts != window.display) {
         if (const mrhiResult kRead = mrhiSurface_GetCaps(state.instance, held.id, state.chosen, &caps);
             kRead != mrhi_success) {
@@ -1164,7 +1216,7 @@ Device::prepare(std::uint64_t surface, const window::SurfaceState& window, Prese
         config.presentMode = presentModeFor(policy, caps.presentModes);
         config.width = window.pixelSize.width;
         config.height = window.pixelSize.height;
-        const mrhiResult kConfigured = mrhiDevice_ConfigureSurface(state.device, &config);
+        const mrhiResult kConfigured = mrhiDevice_ConfigureSurface(state.free(), &config);
         held.configured = kConfigured == mrhi_success;
         if (kConfigured == mrhi_errorOutOfDate) {
             // The window moved on meanwhile: the next frame tries again.
@@ -1193,7 +1245,7 @@ result::Result<std::optional<std::uint64_t>> Device::acquire(std::uint64_t surfa
         return refuse(result::ErrorClass::FailedPrecondition, RenderError::State, "no such configured surface");
     }
     mrhiResourceId image{};
-    const mrhiResult kAcquired = mrhiAcquireSurfaceImage(state.device, kFound->second.id, &image);
+    const mrhiResult kAcquired = mrhiAcquireSurfaceImage(state.free(), kFound->second.id, &image);
     switch (kAcquired) {
     case mrhi_success:
         return requestKey(image.index1, image.generation);

@@ -229,6 +229,9 @@ struct Scene::State {
     /// Where the frame's mirror is seen from, if it reads the view's cascades.
     std::optional<SceneCamera> shadowedAlike;
 
+    /// Leaves the next frame nothing to measure from.
+    void beginAnew() noexcept;
+
     /// The frame's mirror, chosen and queued: of the flat surfaces in view
     /// that have one, that which fills most of the picture (mirror.cpp).
     void reflect(const SceneCamera& camera);

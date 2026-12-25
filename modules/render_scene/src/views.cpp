@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <utility>
 
 namespace rawframe::render_scene {
 
@@ -39,8 +40,8 @@ std::span<const TextureFrame> TextureViews::frames() const noexcept {
 }
 
 void TextureViews::forget() noexcept {
-    for (TextureFrame& each : frames_) {
-        each.frame = nullptr;
+    for (std::size_t at = 0; at < views_.size() && at < frames_.size(); ++at) {
+        views_[at].offeredBefore = std::exchange(frames_[at].frame, nullptr) != nullptr;
     }
 }
 
@@ -200,6 +201,20 @@ void TextureViews::undrawn() noexcept {
             // Counted once, where the device said it missed it too.
             missed_ += each.resend ? 0 : 1;
             each.resend = true;
+        }
+    }
+}
+
+void TextureViews::beginAnew() noexcept {
+    undrawn();
+    for (TextureView& each : views_) {
+        if (each.onDemand && each.offeredBefore && !each.resend) {
+            each.undrawn = true;
+            each.resend = true;
+            ++missed_;
+        }
+        if (each.scene != nullptr) {
+            each.scene->beginAnew();
         }
     }
 }

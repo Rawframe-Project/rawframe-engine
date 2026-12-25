@@ -14,6 +14,7 @@
 
 #include "rawframe/composition/participant.h"
 #include "rawframe/execution/executor.h"
+#include "rawframe/execution/time.h"
 #include "rawframe/render/output.h"
 #include "rawframe/result/result.h"
 #include "rawframe/window/handles.h"
@@ -23,6 +24,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -300,6 +302,10 @@ class Builds;
 /// `kUiImageUploadBytes`, and all the device was given past the default.
 [[nodiscard]] std::uint64_t uiImageUploadBytes(const Device& device) noexcept;
 
+/// How long an iteration waits for the frame before it to be handed over. Past
+/// that it makes none, and the next one looks again.
+inline constexpr execution::MonotonicDuration kLongestHandingOver = execution::MonotonicDuration::fromMilliseconds(50);
+
 class Device {
 public:
     /// Asks for a device: an instance now, its adapters at the first
@@ -334,6 +340,18 @@ public:
     [[nodiscard]] bool compilesWide() const noexcept;
     /// Its Vulkan objects, once ready on a Vulkan adapter; none otherwise.
     [[nodiscard]] std::optional<VulkanObjects> vulkan() const noexcept;
+
+    /// Does `work`, the submission of a frame, on a thread of the device's own
+    /// and returns at once; where there are no threads, after it. Every call
+    /// that reaches the graphics library waits until it is done, so it gains the
+    /// time of what follows that needs none. For the framer only.
+    void beside(std::function<void()> work);
+    /// Waits for the work given to `beside`, if it is not done.
+    void settle() const noexcept;
+    /// The same for no longer than `kLongestHandingOver`: whether it is done. For
+    /// what may run on the thread the windows' messages come to: a system can hold
+    /// a picture back until that thread takes one.
+    [[nodiscard]] bool settleSoon() const noexcept;
 
     /// Whether an image made elsewhere in `vulkanFormat`, a `VkFormat`, may
     /// be adopted: 8-bit RGBA sRGB (`VK_FORMAT_R8G8B8A8_SRGB`), what the

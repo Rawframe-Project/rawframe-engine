@@ -57,13 +57,13 @@ public:
     bool resting(const composition::HostFrame& /*frame*/) noexcept override {
         return false;
     }
-    std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() const noexcept override {
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> planned() noexcept override {
         return plans ? std::optional{std::pair{kSide, kSide}} : std::nullopt;
     }
-    std::optional<std::pair<std::uint32_t, std::uint32_t>> plannedPanel() const noexcept override {
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> plannedPanel() noexcept override {
         return std::nullopt;
     }
-    std::span<const render::FrameTarget::Aside> plannedAsides() const noexcept override {
+    std::span<const render::FrameTarget::Aside> plannedAsides() noexcept override {
         return {};
     }
     void join(render::FrameRecorder& recorder, std::uint32_t order) override {
@@ -90,8 +90,8 @@ public:
     render::FramePace pace() const noexcept override {
         return {};
     }
-    bool lost() const noexcept override {
-        return false;
+    std::uint32_t lost() const noexcept override {
+        return 0;
     }
     void timePasses(bool /*timed*/) noexcept override {
     }
@@ -174,7 +174,7 @@ public:
     }
     void restsWhen(std::function<bool(const composition::HostFrame&)> /*resting*/) override {
     }
-    void lostWhen(std::function<bool()> /*lost*/) override {
+    void lostWhen(std::function<std::uint32_t()> /*lost*/) override {
     }
     void taken() noexcept override {
         took = true;

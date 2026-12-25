@@ -24,8 +24,9 @@ inline constexpr std::size_t kMaximumBlockingIoWorkers = 32;
 // for up to a second.
 inline constexpr std::size_t kDefaultBlockingIoWorkers = 4;
 
-// Threads of their own beside the executors (`Companion`). There is one, which
-// draws beside the Host's; this caps later ones.
+// Threads of their own beside the executors (`Companion`). A client has one
+// that draws beside the Host's and one that hands frames to the device; this
+// caps later ones.
 inline constexpr std::size_t kMaximumAdmittedDedicatedLoops = 4;
 
 // Capacities.
