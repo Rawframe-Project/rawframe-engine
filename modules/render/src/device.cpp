@@ -354,6 +354,12 @@ struct Device::State {
             companion->finish();
         }
     }
+    bool settleSoon() noexcept {
+        if (working && companion->finishWithin(kLongestHandingOver)) {
+            working = false;
+        }
+        return !working;
+    }
     /// The device, once nothing else uses it: one thread may at a time.
     [[nodiscard]] mrhiDevice* free() noexcept {
         settle();
@@ -774,6 +780,10 @@ void Device::beside(std::function<void()> work) {
 
 void Device::settle() const noexcept {
     state_->settle();
+}
+
+bool Device::settleSoon() const noexcept {
+    return state_->settleSoon();
 }
 
 void Device::compileWide(bool wide) noexcept {

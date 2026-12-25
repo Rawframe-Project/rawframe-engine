@@ -63,6 +63,10 @@ public:
     /// The device took none of this frame's: one drawn on demand is offered
     /// again, as one missed. Before `forget`.
     void undrawn() noexcept;
+    /// Nor the frame's before it, which it was taken to have drawn: every view's
+    /// scene begins anew, and one drawn on demand is offered again. Before
+    /// `forget`.
+    void beginAnew() noexcept;
     /// Every view's scene given `materials`.
     void replaceMaterials(const std::vector<SceneMaterial>& materials,
                           const std::vector<ScenePostProcessMaterial>& postProcesses);
@@ -87,9 +91,10 @@ private:
         bool due = false;
         std::optional<Shown> shown;
         /// The frame last queued, kept by its scene until it queues
-        /// another, whether the device missed it, and whether it is to be
-        /// offered again as it was.
+        /// another, whether one was offered in the frame before this, whether the
+        /// device missed it, and whether it is to be offered again as it was.
         const SceneFrame* offered = nullptr;
+        bool offeredBefore = false;
         bool undrawn = false;
         bool resend = false;
         std::unique_ptr<Scene> scene;

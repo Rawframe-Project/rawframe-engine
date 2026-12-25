@@ -260,6 +260,9 @@ public:
     /// and ends it: the error `make` would have given. `make`, `done` and
     /// `finish` do so themselves.
     [[nodiscard]] result::Status settle();
+    /// The same for no longer than `kLongestHandingOver`; none while the device
+    /// does not have it yet.
+    [[nodiscard]] std::optional<result::Status> settleSoon();
     /// Whether there is room for another frame by what is known without asking
     /// the device; where not, `done` says.
     [[nodiscard]] bool hasRoom() const noexcept;
@@ -406,11 +409,14 @@ public:
     [[nodiscard]] virtual const Loading& loading() const noexcept = 0;
     /// How the last frame done kept up with the device.
     [[nodiscard]] virtual FramePace pace() const noexcept = 0;
-    /// Whether the last frame planned came to nothing, so what was prepared for
-    /// it was never seen: the device had no room for it, or somebody who draws
-    /// was not ready. The picture before it stands. Past `kMostRefusedFrames`
-    /// in a row that the device had no room for no more frames are made.
-    [[nodiscard]] virtual bool lost() const noexcept = 0;
+    /// How many of the last frames came to nothing, so what was prepared for them
+    /// was never seen. One: the last planned, as the device had no room for it, or
+    /// somebody who draws was not ready. Two: the one before as well, submitted
+    /// beside what followed and refused only then, when all had taken it for
+    /// shown. Who draws begins anew after that, as after a cut. The picture before
+    /// them stands. Past `kMostRefusedFrames` in a row that the device had no room
+    /// for no more frames are made.
+    [[nodiscard]] virtual std::uint32_t lost() const noexcept = 0;
     /// Times the passes of every frame from the next on, or no longer:
     /// an editor's preview asks while it looks.
     virtual void timePasses(bool timed) noexcept = 0;

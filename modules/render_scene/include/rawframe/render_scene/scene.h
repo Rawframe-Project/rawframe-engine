@@ -1297,6 +1297,9 @@ public:
     /// next one's motion, and what else it has of the frame before, is from the
     /// one drawn before it, whose picture is still the one kept.
     void undrawn() noexcept;
+    /// More than that was never drawn: the next frame is as one after a cut, with
+    /// nothing before it to measure from.
+    void beginAnew() noexcept;
 
     /// The lines each frame from the next draws, in place of those
     /// before, at most `kMostSceneLines`.

@@ -440,7 +440,8 @@ private:
     }
 
     /// Each window's new surface generation made a surface, and a window
-    /// gone or without a surface its surface released.
+    /// gone or without a surface its surface released; in a later iteration where
+    /// the device is still given a frame.
     void follow() noexcept {
         for (auto at = surfaces_.begin(); at != surfaces_.end();) {
             bool current = false;
@@ -449,6 +450,8 @@ private:
             }
             if (current) {
                 ++at;
+            } else if (!device_->settleSoon()) {
+                return;
             } else {
                 device_->release(at->second.key);
                 at = surfaces_.erase(at);
@@ -457,6 +460,9 @@ private:
         for (const window::SurfaceState& state : states_) {
             if (state.generation == 0 || surfaces_.contains(state.window)) {
                 continue;
+            }
+            if (!device_->settleSoon()) {
+                return;
             }
             if (auto bundle = handlesOf(state.window)) {
                 associate(state.window, *bundle);

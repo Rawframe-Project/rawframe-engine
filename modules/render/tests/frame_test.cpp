@@ -7,20 +7,26 @@
 
 #include "rawframe/base/files.h"
 #include "rawframe/base/platform.h"
+#include "rawframe/composition/composition.h"
+#include "rawframe/composition/configuration.h"
+#include "rawframe/execution/executor.h"
 #include "rawframe/render/capture.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/errors.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render/loading.h"
 #include "rawframe/render/pace.h"
+#include "rawframe/render/registrar.h"
 #include "rawframe/render/timing.h"
 #include "rawframe/test/device.h"
+#include "rawframe/test/executors.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <maul-rhi/encoder.h>
@@ -29,6 +35,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #if RAWFRAME_FILE_SYSTEM
@@ -509,6 +517,118 @@ RAWFRAME_TEST(AFrameSaysWhatItTookOfItsLimitsAndWhichOneRefusedIt) {
     fillings[0]->floods = false;
     RAWFRAME_EXPECT((*framer)->make(std::span{recorders}.first(1), kTarget).value_or(false));
 }
+
+#if RAWFRAME_THREADS
+namespace {
+
+/// Draws in each iteration a frame is planned in, and keeps for each how many
+/// were lost and whether one was planned. The third frame does not fit.
+class Flooding final : public composition::Participant {
+public:
+    static inline std::vector<std::pair<std::uint32_t, bool>> seen;
+
+    result::Status load(composition::ParticipantContext& context) {
+        RAWFRAME_TRY_ASSIGN(frames_, context.capability(render::kFrames));
+        return {};
+    }
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+        if (!joined_ && frames_->device() != nullptr) {
+            frames_->join(filling_, 0);
+            joined_ = true;
+            return;
+        }
+        if (!joined_) {
+            return;
+        }
+        const bool kPlanned = frames_->planned().has_value();
+        if (!kPlanned && frames_->lost() == 0) {
+            return;
+        }
+        seen.emplace_back(frames_->lost(), kPlanned);
+        filling_.floods = seen.size() == 3;
+        if (kPlanned) {
+            frames_->ready(filling_);
+        }
+    }
+    void stop() noexcept override {
+        if (joined_) {
+            frames_->leave(filling_);
+        }
+    }
+
+private:
+    render::Frames* frames_ = nullptr;
+    std::vector<std::string> log_;
+    Filling filling_{{1, 0, 0, 1}, log_, "red"};
+    bool joined_ = false;
+};
+
+result::Result<composition::ParticipantOwner> makeFlooding(composition::ParticipantContext& context) noexcept {
+    auto made = std::make_unique<Flooding>();
+    RAWFRAME_TRY(made->load(context));
+    return composition::ParticipantOwner{made.release()};
+}
+
+constexpr std::string_view kFloodingNeeds[] = {render::kFrames.name};
+
+void registerFlooding(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.flooding",
+        .factory = &makeFlooding,
+        .scope = composition::LifetimeScope::World,
+        .requiredCapabilities = kFloodingNeeds,
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+        .hostPhases = composition::hostPhaseBit(composition::HostPhase::Present),
+    });
+}
+
+} // namespace
+
+RAWFRAME_TEST(AFrameRefusedBesideTakesTheNextWithIt) {
+    if (opened() == nullptr) {
+        return;
+    }
+    constexpr std::array<composition::RegistrarEntry, 2> kRegistrars = {
+        composition::RegistrarEntry{"render", &render::registerParticipants, render::kScopes},
+        composition::RegistrarEntry{"test", &registerFlooding, render::kScopes}};
+    std::vector<composition::Problem> problems;
+    const auto kPlan = composition::compose(
+        composition::CompositionRequest{.registrars = kRegistrars,
+                                        .shutdownBudget = execution::MonotonicDuration::fromSeconds(5)},
+        problems);
+    const auto kConfiguration = composition::Configuration::parse(
+        "render.device = any\nrender.offscreen = true\nrender.width = 8\nrender.height = 8\nrender.read_every = 0\n"
+        "render.submitting_beside = true\n");
+    RAWFRAME_EXPECT(kPlan.has_value() && problems.empty() && kConfiguration.has_value());
+    if (!kPlan.has_value() || !kConfiguration.has_value()) {
+        return;
+    }
+    execution::Executor workers{{.kind = execution::ExecutorKind::BlockingIo, .workers = 1}};
+    execution::ManualClock clock;
+    execution::CancellationScope root{clock};
+    composition::Composition composition{*kPlan,
+                                         composition::HostServices{.clock = &clock,
+                                                                   .scope = &root,
+                                                                   .cpu = &test::cpuExecutor(),
+                                                                   .blockingIo = &workers,
+                                                                   .configuration = &*kConfiguration}};
+    RAWFRAME_EXPECT(composition.start().has_value());
+    for (std::uint64_t iteration = 1; iteration < 5000 && Flooding::seen.size() < 6; ++iteration) {
+        const composition::HostFrame kFrame{.iteration = iteration, .now = {}};
+        composition.runHostPhase(composition::HostPhase::PlatformPoll, kFrame);
+        composition.runHostPhase(composition::HostPhase::Present, kFrame);
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    composition.stop();
+    // Each planned until it is made counts as lost. The third is refused once the
+    // fourth would be planned, which is not.
+    using Seen = std::vector<std::pair<std::uint32_t, bool>>;
+    RAWFRAME_EXPECT(
+        Flooding::seen.size() == 6 &&
+        std::ranges::equal(std::span{Flooding::seen}.first(4), Seen{{1, true}, {1, true}, {1, true}, {2, false}}) &&
+        Flooding::seen[4].second && Flooding::seen[5].first == 1);
+}
+#endif
 
 RAWFRAME_TEST(AFrameTimesItsPassesWhereAsked) {
     // A frame not asked times nothing; asked, on a device that writes

@@ -274,7 +274,11 @@ public:
         if (phase == composition::HostPhase::PresentationExtract) {
             // Who looks through a preview moves it in other phases.
             context_->keepInRow(preview_ != nullptr && preview_->looking().has_value());
-            if (!taken_ || (lost_ && lost_())) {
+            const std::uint32_t kLost = lost_ ? lost_() : 0;
+            if (kLost > 1) {
+                notTaken_ += queued_ != nullptr ? 1 : 0;
+                beginAnew();
+            } else if (!taken_ || kLost > 0) {
                 textureViews_.undrawn();
                 notTaken_ += queued_ != nullptr ? 1 : 0;
                 undrawn();
@@ -508,7 +512,7 @@ public:
         resting_ = std::move(resting);
     }
 
-    void lostWhen(std::function<bool()> lost) override {
+    void lostWhen(std::function<std::uint32_t()> lost) override {
         lost_ = std::move(lost);
     }
 
@@ -754,6 +758,24 @@ private:
         textureViews_.extract(
             *kView.world, settings_, shown_, stands_, wind_, cloudsWent_, posesOf(*kView.world), cameras_, emitter_);
         extractPlayers(now);
+    }
+
+    /// What was taken for shown was not: every scene goes on as after a cut.
+    void beginAnew() noexcept {
+        textureViews_.beginAnew();
+        if (scene_ != nullptr) {
+            scene_->beginAnew();
+        }
+        for (const auto* scenes : {&eyeScenes_, &splitScenes_}) {
+            for (const std::unique_ptr<Scene>& kEach : *scenes) {
+                kEach->beginAnew();
+            }
+        }
+        for (const LocalPlayer& kEach : localPlayers_) {
+            if (kEach.scene != nullptr) {
+                kEach.scene->beginAnew();
+            }
+        }
     }
 
     /// The device drew none of the frames queued last: each scene that queued
@@ -1169,7 +1191,7 @@ private:
     std::optional<execution::MonotonicInstant> presented_;
     /// Whether the device draws nothing in an iteration; empty for never.
     std::function<bool(const composition::HostFrame&)> resting_;
-    std::function<bool()> lost_;
+    std::function<std::uint32_t()> lost_;
     std::size_t gameMeshes_ = 0;
     /// Frames seen through the player's own camera.
     std::uint64_t viewed_ = 0;

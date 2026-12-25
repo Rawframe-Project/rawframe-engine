@@ -662,6 +662,16 @@ RAWFRAME_TEST(TheTemporalInputsFollowTheEyeAndTheModels) {
     SceneCamera away = kCamera;
     away.eye = {2050, 0, 0};
     RAWFRAME_EXPECT(!rig.frame(away).temporal.history);
+    // One more there goes on from it. Were it and the cut itself never drawn, the
+    // next is the cut: it has no history, and its exposure jumps.
+    away.metering = back.metering;
+    away.elapsed = 0.02F;
+    RAWFRAME_EXPECT(rig.frame(away).temporal.history);
+    RAWFRAME_EXPECT(!rig.frame(away).metering.snap);
+    rig.scene->beginAnew();
+    const SceneFrame& kAnew = rig.frame(away);
+    RAWFRAME_EXPECT(!kAnew.temporal.history && kAnew.metering.snap);
+    RAWFRAME_EXPECT(rig.frame(away).temporal.history);
     // Eight jitters, each within the pixel, then again.
     for (std::uint64_t frame = 0; frame < 8; ++frame) {
         const std::array<float, 2> kJitter = temporalJitter(frame);

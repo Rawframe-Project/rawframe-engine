@@ -700,6 +700,10 @@ result::Status Framer::settle() {
     return state_->settle();
 }
 
+std::optional<result::Status> Framer::settleSoon() {
+    return state_->device->settleSoon() ? std::optional{state_->settle()} : std::nullopt;
+}
+
 bool Framer::hasRoom() const noexcept {
     return state_->running.size() + (state_->handed.has_value() ? 1 : 0) < state_->mostRunning;
 }
