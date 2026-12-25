@@ -371,10 +371,14 @@ struct Wind {
 // the air the share `carry`, nought to one: the wake of what passes, and
 // where it goes along its forward or back, air pushed away before it and
 // drawn in behind. That speed is its entity's rawframe.physics3d.velocity,
-// which physics writes for a body, and a system that moves it by its pose
-// writes too; without one it drags nothing. A third of that is left after `settle` seconds and
-// nothing after two and a half times as long; meanwhile it widens by
-// `spread` meters a second. Eddies swing it by `rough`, nought to one.
+// or in a 2D game its rawframe.physics2d.velocity, which physics writes for a
+// body, and a system that moves it by its pose writes too; without one it
+// drags nothing. A third of that is left after `settle` seconds and nothing
+// after two and a half times as long; meanwhile it widens by `spread` meters
+// a second. Eddies swing it by `rough`, nought to one.
+//
+// In a 2D game the forward is its pose's +x, and it blows for rules and
+// bodies alone: nothing 2D is drawn with a material that takes the wind.
 //
 // Things in a row blow as one: where the air of several meets, it goes no
 // faster than the fastest of them. A place takes sixteen stretches of air at
