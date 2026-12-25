@@ -7,6 +7,7 @@
 #include "rawframe/execution/time.h"
 #include "rawframe/ui/tree.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 
@@ -55,6 +56,8 @@ private:
     bool gone_ = false;
 };
 
+/// The screen's ground, in linear light.
+inline constexpr std::array<float, 3> kLoadingGround = {0.006F, 0.007F, 0.009F};
 /// How long a loading goes on before it shows how far it is.
 inline constexpr execution::MonotonicDuration kLoadingUntold = execution::MonotonicDuration::fromMilliseconds(500);
 /// How long the screen takes to give way to the picture.

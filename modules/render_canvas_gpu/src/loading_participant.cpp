@@ -79,6 +79,7 @@ public:
                 return;
             }
             renderer_ = std::move(*made);
+            renderer_->meanwhile(kLoadingGround);
             frames_->join(*renderer_, kOrder);
         }
         const auto kPlanned = frames_->planned();

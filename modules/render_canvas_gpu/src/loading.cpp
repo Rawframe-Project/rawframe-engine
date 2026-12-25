@@ -8,9 +8,6 @@ namespace rawframe::render_canvas_gpu {
 
 namespace {
 
-/// Linear, as a list's colors are.
-constexpr std::array<float, 3> kGround = {0.006F, 0.007F, 0.009F};
-
 float secondsOf(execution::MonotonicDuration span) noexcept {
     return static_cast<float>(static_cast<double>(span.nanoseconds) / 1e9);
 }
@@ -68,7 +65,7 @@ const ui::DrawList* LoadingScreen::at(
     };
     kAdd({.x = 0, .y = 0, .width = width, .height = height},
          0,
-         {kGround[0] * kOver, kGround[1] * kOver, kGround[2] * kOver, kOver});
+         {kLoadingGround[0] * kOver, kLoadingGround[1] * kOver, kLoadingGround[2] * kOver, kOver});
     const float kTold = secondsOf(now - *began_) - secondsOf(kLoadingUntold);
     // One that ends before its bar would show goes without it.
     if (kTold <= 0 || (whole_.has_value() && *whole_ - *began_ < kLoadingUntold)) {

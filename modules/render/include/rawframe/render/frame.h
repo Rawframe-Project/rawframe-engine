@@ -54,6 +54,9 @@ struct Frame {
         return !std::exchange(drawn, true);
     }
     bool drawn = false;
+    /// What the picture is, in linear light, where nothing draws into it: black
+    /// unless a recorder that cannot draw yet says its own as it declares.
+    std::array<float, 3> empty{};
     /// What drew into the picture first, under all after it, told by the
     /// recorder `clearsPicture` answered true if it cares: the canvas's
     /// local players learn from it whether theirs is the views' ground.

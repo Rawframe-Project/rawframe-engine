@@ -277,6 +277,7 @@ struct UiRenderer::State {
     bool onPanel = false;
     /// The window whose aside it draws in, if any.
     std::optional<std::uint64_t> aimed;
+    std::optional<std::array<float, 3>> meanwhile;
     std::vector<float> blocks;
     std::vector<float> clips;
     std::vector<float> imageBlocks;
@@ -534,6 +535,7 @@ struct UiRenderer::State {
             ready = all;
         }
         if (!ready) {
+            open.empty = meanwhile.value_or(open.empty);
             return {};
         }
         blocks.clear();
@@ -824,6 +826,10 @@ void UiRenderer::prepare(const ui::DrawList* list, ImageSource images, DeviceIma
 
 void UiRenderer::aim(std::optional<std::uint64_t> window) noexcept {
     state_->aimed = window;
+}
+
+void UiRenderer::meanwhile(const std::array<float, 3>& ground) noexcept {
+    state_->meanwhile = ground;
 }
 
 void UiRenderer::plan(render::UploadBudget& uploads, std::uint32_t /*height*/) {
