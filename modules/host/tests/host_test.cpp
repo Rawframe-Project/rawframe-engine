@@ -557,11 +557,42 @@ RAWFRAME_TEST(AToolThatLeavesWorkUndoneFailsItsRun) {
     RAWFRAME_EXPECT(run("host.iteration_rate = 1000\nhost.maximum_iterations = 5", log) ==
                     host::HostExit::RuntimeFailure);
     RAWFRAME_EXPECT(mentions(log, "\"reason\":\"not_baked\"") && mentions(log, "\"exitCode\":70"));
-    // An unhealthy report of the run's last iteration, which the Host acts on
-    // no more, leaves its end as it was.
+}
+
+RAWFRAME_TEST(AnUnhealthyReportCountsHoweverLateItComes) {
+    // In the run's last iteration.
     reset();
+    std::string log;
     counts.unhealthyAt = 5;
-    RAWFRAME_EXPECT(run("host.iteration_rate = 1000\nhost.maximum_iterations = 5", log) == host::HostExit::Stopped);
+    RAWFRAME_EXPECT(run("host.iteration_rate = 1000\nhost.maximum_iterations = 5", log) ==
+                    host::HostExit::RuntimeFailure);
+    // While the Host drains, whose stop was asked for in the second iteration;
+    // but an overload is what a drain answers.
+    std::atomic<bool> stop{false};
+    const auto kDrained = [&log, &stop](std::string_view reason) {
+        reset();
+        stop = false;
+        counts.connections = 2;
+        counts.holdConnections = true;
+        counts.stop = &stop;
+        counts.stopAt = 2;
+        counts.unhealthyAt = 4;
+        counts.unhealthyReason = reason;
+        return run("host.iteration_rate = 1000\nhost.drain_ms = 100", log, &stop);
+    };
+    RAWFRAME_EXPECT(kDrained("test_failure") == host::HostExit::RuntimeFailure);
+    RAWFRAME_EXPECT(kDrained(composition::kOverloaded) == host::HostExit::Stopped);
+#if RAWFRAME_THREADS
+    // Nor does that overload hide what another participant fails with later.
+    drawn.draws = true;
+    drawn.inRow = true;
+    drawn.pictures = 0;
+    drawn.failsAt = 6;
+    RAWFRAME_EXPECT(kDrained(composition::kOverloaded) == host::HostExit::RuntimeFailure);
+    drawn.failsAt = -1;
+    drawn.inRow = false;
+    drawn.draws = false;
+#endif
 }
 
 RAWFRAME_TEST(AStopRequestEndsAnUnboundedRun) {
