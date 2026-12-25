@@ -1,5 +1,7 @@
 #include "rawframe/execution/yielding.h"
 
+#include <cstdlib>
+
 #if defined(_WIN32)
 #include <windows.h>
 #elif defined(__APPLE__)
@@ -10,6 +12,10 @@
 namespace rawframe::execution {
 
 Yielding::Yielding() noexcept {
+    static const bool kOff = std::getenv("RF_NO_YIELD") != nullptr;
+    if (kOff) {
+        return;
+    }
 #if defined(_WIN32)
     before_ = ::GetThreadPriority(::GetCurrentThread());
     yields_ = before_ != THREAD_PRIORITY_ERROR_RETURN && before_ > THREAD_PRIORITY_BELOW_NORMAL &&
