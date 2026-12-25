@@ -296,6 +296,30 @@ struct ContactShadows {
     length: f32
 }
 
+// A camera kept out of what stands still, on the same entity as its camera,
+// for a view of a player from outside in a game with 3D physics that predicts
+// that player. A sphere of `radius` meters goes from `height` meters above the
+// entity's pose, a body's middle or a player's feet, toward the eye, and where
+// a static body stops it, there the eye is. It comes in at once, and once the way is free it goes back out,
+// nineteen twentieths of it in `settle` seconds; nought goes out at once. What
+// moves never holds it up: the player's own parts, others, a door, nor the
+// walls of a train or a lift one rides in, where the game keeps the offset
+// shorter than the room. The camera
+// is of the collision class `collisionClass`, as a body is (nought is of
+// none), and bodies its class ignores let it by, as thin posts might. With a
+// class it is also stopped by a mesh that is a sensor, as a river's surface.
+// The radius is to be no more than the player's own, or a wall beside the
+// player holds the eye at the start, and at least 1.6 times the camera's
+// `near`, or the picture's corners reach into the wall (at a `fovY` of a
+// radian on a wide screen). One not above nought keeps nothing clear, nor
+// does one on a camera that is FIXED.
+struct Clearance {
+    radius: f32
+    height: f32
+    settle: f32
+    collisionClass: u64
+}
+
 // A camera's exposure metered from what it sees, on
 // the same entity as its camera, whose `exposure` it starts from: the
 // frame's light measured in a histogram of its luminance, the darkest

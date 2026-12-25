@@ -18,6 +18,7 @@
 #include "rawframe/view/players.h"
 #include "rawframe/view/preview.h"
 #include "rawframe/world/column_query.h"
+#include "rawframe/world_kest/client_statics.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_replication/client_worlds.h"
 #include "views.h"
@@ -60,6 +61,7 @@ constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        world_animation::kPresentedPoses.name,
                                        view::kHeadsetEyes.name,
                                        view::kHeadsetHands.name,
+                                       world_kest::kClientStatics.name,
                                        world_kest::kPresentedDrawings.name};
 
 /// Draws one client's mirrored World in 3D each frame through its player's
@@ -135,6 +137,10 @@ public:
         // And its hands, which what the player holds follows.
         if (!client.has_value() && context.has(view::kHeadsetHands.name)) {
             RAWFRAME_TRY_ASSIGN(held_, context.capability(view::kHeadsetHands));
+        }
+        // What stands still where a client predicts, which holds a camera.
+        if (context.has(world_kest::kClientStatics.name)) {
+            RAWFRAME_TRY_ASSIGN(statics_, context.capability(world_kest::kClientStatics));
         }
         // The poses its skinned models are drawn in.
         if (context.has(world_animation::kPresentedPoses.name)) {
@@ -286,7 +292,7 @@ public:
             if (standing_ && scene_ != nullptr) {
                 extracted_ = true;
             } else {
-                extract();
+                extract(frame.now);
             }
             if (extracted_) {
                 layOut();
@@ -594,7 +600,7 @@ public:
 private:
     /// The client's World copied out, and the eye moved to its player,
     /// through the player's camera if it has one.
-    void extract() noexcept {
+    void extract(execution::MonotonicInstant now) noexcept {
         const std::size_t kClient = client_.value_or(clients_->playerClient().value_or(0));
         const world_replication::ClientView kView = clients_->client(kClient);
         gone_ = kView.gone;
@@ -615,6 +621,9 @@ private:
         const bool kOwned = !kView.owned.isNull() && kView.world->alive(kView.owned);
         if (kOwned && cameras_.read(*kView.world, kView.owned, camera_)) {
             ++viewed_;
+        }
+        if (kOwned) {
+            cameras_.clear(*kView.world, kView.owned, stills(), clearing_, now, camera_);
         }
         // A World with no player, an editor's, is seen only from where the
         // preview looks; a played one once its player is there.
@@ -744,7 +753,7 @@ private:
         }
         textureViews_.extract(
             *kView.world, settings_, shown_, stands_, wind_, cloudsWent_, posesOf(*kView.world), cameras_, emitter_);
-        extractPlayers();
+        extractPlayers(now);
     }
 
     /// The device drew none of the frames queued last: each scene that queued
@@ -823,9 +832,14 @@ private:
         }
     }
 
+    /// What stands still, as a client's prediction has it; null for none.
+    [[nodiscard]] const physics3d::StaticGeometrySource* stills() const noexcept {
+        return statics_ != nullptr ? statics_->source().geometry : nullptr;
+    }
+
     /// The other local players' Worlds, each extracted into its own
     /// scene and its camera read from its player.
-    void extractPlayers() {
+    void extractPlayers(execution::MonotonicInstant now) {
         for (LocalPlayer& each : localPlayers_) {
             each.extracted = false;
             const world_replication::ClientView kView = clients_->client(each.client);
@@ -845,6 +859,7 @@ private:
             each.scene->extract(*kView.world, posesOf(*kView.world));
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
                 static_cast<void>(cameras_.read(*kView.world, kView.owned, each.camera));
+                cameras_.clear(*kView.world, kView.owned, stills(), each.clearing, now, each.camera);
             }
             each.extracted = true;
         }
@@ -1112,6 +1127,8 @@ private:
     ShadowSettings shadows_;
     SceneCamera camera_;
     GameCameras cameras_;
+    Clearing clearing_;
+    const world_kest::ClientStatics* statics_ = nullptr;
     /// Split-screen: the layout's regions, the local players after
     /// the first (whose are `scene_` and `camera_`), each region's frame,
     /// and the frames queued for the others.
@@ -1120,6 +1137,7 @@ private:
         std::unique_ptr<Scene> scene;
         SceneCamera camera;
         std::optional<execution::MonotonicInstant> presented;
+        Clearing clearing;
         bool extracted = false;
     };
     std::vector<world_kest::GameRegion> regions_;
