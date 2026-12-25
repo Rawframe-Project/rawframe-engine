@@ -136,7 +136,7 @@ INVARIANT = ("scene",)
 # ships, beside the module of what a material is, and the scene's also with
 # its lighting model, the air it is seen through, and the ways a
 # place of a light volume is asked.
-LINKED = {"scene": ("blob_material", "material", "light", "lighting", "air", "ways", "mesh", "painted"),
+LINKED = {"scene": ("blob_material", "material", "light", "lighting", "lamps", "air", "ways", "mesh", "painted"),
           "shadow": ("blob_material", "material", "mesh", "painted")}
 # Where each of a mesh's two sets of values is handed to a linked container's
 # fragment entries, for a material that reads it there.

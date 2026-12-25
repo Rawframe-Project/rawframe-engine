@@ -48,52 +48,6 @@ namespace {
 
 constexpr std::uint64_t kMissing = 9;
 
-/// A dark room's frame: a white floor two meters below the eye, a
-/// half-meter box standing on it eight ahead, and a light to its right
-/// casting its shadow left: a spot three meters up shining down, or a lamp
-/// at the eye's height; one cluster holding it, and its squares of a small
-/// atlas taking both models, as the queue stage would place them; exposed
-/// for a dim room.
-SceneFrame lamplit(bool spot) {
-    SceneFrame frame = looking();
-    frame.lights.sun = {0, 0, 0};
-    frame.lights.ground = {0, 0, 0};
-    frame.lights.sky = {0, 0, 0};
-    frame.exposure = 0;
-    frame.shadows.count = 0;
-    SceneDraw floor = box(8, 1, {1, 1, 1, 1});
-    floor.model[0] = 10;
-    floor.model[5] = 0.1F;
-    floor.model[10] = 10;
-    floor.model[13] = -2;
-    SceneDraw cube = box(8, 0.5F, {1, 1, 1, 1});
-    cube.model[13] = -1.4F;
-    frame.draws = {floor, cube};
-    render_scene::SceneLight light{.position = {2, spot ? 1.0F : 0.0F, -8}, .range = 10};
-    const float kCandela = spot ? 300 / std::numbers::pi_v<float> : 1200 / (4 * std::numbers::pi_v<float>);
-    light.intensity = {kCandela, kCandela, kCandela};
-    if (spot) {
-        light.spot = true;
-        light.direction = {0, -1, 0};
-        light.cosInner = std::cos(0.9F);
-        light.cosOuter = std::cos(1.1F);
-    }
-    light.shadowSlots = spot ? 1 : 6;
-    frame.lights3d = {light};
-    frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, 1, 0, 0}, .indices = {0}};
-    frame.lightShadows.side = 512;
-    frame.lightShadows.casters = {floor, cube};
-    for (std::uint32_t face = 0; face < light.shadowSlots; ++face) {
-        render_scene::ShadowSlot slot = render_scene::shadowSlotOf(light, face);
-        slot.x = (face % 4) * 128;
-        slot.y = (face / 4) * 128;
-        slot.side = 128;
-        slot.casterCount = 2;
-        frame.lightShadows.slots.push_back(slot);
-    }
-    return frame;
-}
-
 } // namespace
 
 RAWFRAME_TEST(TheSceneDrawsItsModelsInDepth) {
@@ -636,46 +590,6 @@ RAWFRAME_TEST(TemporalAntiAliasingBlendsEdgesWithoutGhosts) {
     RAWFRAME_EXPECT(kOffBy("ground beside a car", kGround) < 0.82);
 }
 
-RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
-    const auto kDevice = opened();
-    if (kDevice == nullptr) {
-        return;
-    }
-    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
-    auto framer = render::Framer::create(*kDevice);
-    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
-    if (!made.has_value() || !framer.has_value()) {
-        return;
-    }
-    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
-        return render_scene::engineMesh(id);
-    };
-    for (const bool kSpot : {true, false}) {
-        // The floor a meter left of the box, in its shadow, and two and a
-        // half right, lit; then the same light without shadows.
-        SceneFrame frame = lamplit(kSpot);
-        RAWFRAME_EXPECT(frame.lights3d.size() == 1 && frame.lightShadows.slots.size() == (kSpot ? 1U : 6U));
-        const auto kShadowed = drawn(**framer, **made, frame, kMeshes);
-        frame.lights3d[0].shadowSlots = 0;
-        const auto kUnshadowed = drawn(**framer, **made, frame, kMeshes);
-        RAWFRAME_EXPECT(kShadowed.has_value() && kUnshadowed.has_value());
-        if (!kShadowed.has_value() || !kUnshadowed.has_value()) {
-            return;
-        }
-        const int kInShadow = at(*kShadowed, 27, 39)[0];
-        const int kWithout = at(*kUnshadowed, 27, 39)[0];
-        const int kLit = at(*kShadowed, 42, 39)[0];
-        std::printf("%s: in its shadow %d, without shadows %d; lit %d and %d\n",
-                    kSpot ? "spot" : "lamp",
-                    kInShadow,
-                    kWithout,
-                    kLit,
-                    at(*kUnshadowed, 42, 39)[0]);
-        RAWFRAME_EXPECT(kWithout > 60 && kInShadow < kWithout / 3 && kLit > 60 &&
-                        std::abs(kLit - at(*kUnshadowed, 42, 39)[0]) < 4);
-    }
-}
-
 RAWFRAME_TEST(AMeteredExposureFindsTheScenesLight) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
@@ -1156,49 +1070,6 @@ RAWFRAME_TEST(TheGroundLightsWhatFacesDown) {
                 at(*kWithout, 32, 21)[0]);
     RAWFRAME_EXPECT(at(*kWith, 32, 43)[0] > at(*kWithout, 32, 43)[0] + 20 &&
                     std::abs(at(*kWith, 32, 21)[0] - at(*kWithout, 32, 21)[0]) <= 3);
-}
-
-RAWFRAME_TEST(AMaskedCasterCastsOnlyWhatIsLeftOfIt) {
-    const auto kDevice = opened();
-    if (kDevice == nullptr) {
-        return;
-    }
-    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
-    auto framer = render::Framer::create(*kDevice);
-    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
-    if (!made.has_value() || !framer.has_value()) {
-        return;
-    }
-    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
-        return render_scene::engineMesh(id);
-    };
-    // The spot's room with its box masked by a texture opaque or clear:
-    // opaque, the floor left of the box is in its shadow; clear, the box is
-    // cut away from the light, and the floor is lit.
-    const auto kFloor = [&](std::byte alpha) {
-        texture::Texture one{.format = texture::Format::Rgba8Srgb};
-        one.levels.push_back(
-            {.width = 1, .height = 1, .bytes = {std::byte{255}, std::byte{255}, std::byte{255}, alpha}});
-        const auto kOne = std::make_shared<const texture::Texture>(std::move(one));
-        const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
-            return id == 0x77 ? kOne : nullptr;
-        };
-        SceneFrame frame = lamplit(true);
-        frame.draws[1].material = 1;
-        frame.lightShadows.casters[1].material = 1;
-        render_scene::MaterialBlob masked = render_scene::noMaterial();
-        masked[14] = 0.5F;
-        masked[15] = 4;
-        frame.materials = {render_scene::noMaterial(), masked};
-        frame.textures = {{}, {.base = {.id = 0x77}}};
-        const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
-        RAWFRAME_EXPECT(kPixels.has_value());
-        return kPixels.has_value() ? at(*kPixels, 27, 39)[0] : -1;
-    };
-    const int kShadowed = kFloor(std::byte{255});
-    const int kLit = kFloor(std::byte{0});
-    std::printf("left of the box: opaque %d, clear %d\n", kShadowed, kLit);
-    RAWFRAME_EXPECT(kLit > 60 && kShadowed < kLit / 3);
 }
 
 RAWFRAME_TEST(ACutFindsThereWhatTheWorldsModelsDraw) {

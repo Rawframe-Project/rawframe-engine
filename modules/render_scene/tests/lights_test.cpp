@@ -424,6 +424,13 @@ RAWFRAME_TEST(PunctualShadowsShareOneAtlasByCover) {
     const std::vector<std::uint32_t> kWalked = kSides(-0.01, -1.6);
     static_cast<void>(kSides(-0.01, 0));
     RAWFRAME_EXPECT(kSides(-0.01, -1.6, 0) != kWalked);
+    // One with a size asks for no more than its soft edges show, however near.
+    Rig soft;
+    kPlace(soft,
+           PointLight{.lumens = 800, .range = 3.5F, .color = 0xFFFFFFFF, .shadows = true, .radius = 0.12F},
+           kPointId,
+           {.x = 100, .y = 2, .z = -1, .qw = 1});
+    RAWFRAME_EXPECT(soft.frame(kCamera).lightShadows.slots.at(0).side == 256);
     auto none = *Scene::create(*rig.schema,
                                {.models = {kModelId},
                                 .points = {kPointId},

@@ -33,6 +33,7 @@
 #include "reflection.h"
 #include "runs.h"
 #include "sampled.h"
+#include "shades.h"
 #include "skies.h"
 #include "skinning.h"
 #include "stands.h"
@@ -110,6 +111,8 @@ struct SceneRenderer::State {
     /// The far land's shadow, and what reads it with the contact shadows.
     std::optional<LandShadow> land;
     std::optional<ContactPass> contact;
+    /// The soft shadows of the lamps that have a size.
+    std::optional<LampShades> shades;
     /// The shadow maps.
     std::optional<ShadowPasses> shadows;
     /// The models' passes and their targets.
@@ -682,7 +685,8 @@ struct SceneRenderer::State {
         // reflections' own are being made, so the occlusion does not go out.
         RAWFRAME_TRY_ASSIGN(
             const bool kPlain,
-            made((frame->occlusion.enabled || ContactPass::tells(*frame)) && !kReflecting, Effect::Surfaces));
+            made((frame->occlusion.enabled || ContactPass::tells(*frame) || LampShades::wanted(*frame)) && !kReflecting,
+                 Effect::Surfaces));
         const bool kSurfaces = kPlain || kReflecting;
         RAWFRAME_TRY_ASSIGN(const bool kBlurring, made(frame->motionBlur.enabled, Effect::MotionBlur));
         RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(frame->depthOfField.enabled, Effect::DepthOfField));
@@ -758,10 +762,14 @@ struct SceneRenderer::State {
             now.block.reflections[3] = kSeen->waves;
         }
         RAWFRAME_TRY(contact->declare(*frame, kContacting, *land, now.block, open.width, open.height, writes));
+        RAWFRAME_TRY_ASSIGN(const bool kShading, made(LampShades::wanted(*frame), Effect::LampShades));
+        RAWFRAME_TRY(shades->declare(*frame, kShading && kSurfaces, now.block, open.width, open.height, writes));
         const std::uint32_t kSamples = kSampling ? pipelines->samples : 1;
         const bool kTelling = kSurfaces && contact->enabled() && ContactPass::tells(*frame);
-        now.block.contact = {
-            contact->enabled() ? 1.0F : 0.0F, kTelling ? 2.0F * static_cast<float>(kSamples) : 0.0F, 0, 0};
+        now.block.contact = {contact->enabled() ? 1.0F : 0.0F,
+                             kTelling ? 2.0F * static_cast<float>(kSamples) : 0.0F,
+                             shades->enabled() ? 1.0F : 0.0F,
+                             0};
         // Where a translucent model transmits, a copy of what lies behind
         // it for it to read.
         const bool kTransmits = std::ranges::any_of(now.placed.translucentRuns, [](const Run& run) {
@@ -775,7 +783,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(models->declare(open.width,
                                      open.height,
                                      kSamples,
-                                     occlusion->enabled() || reflecting->enabled() || kTelling,
+                                     occlusion->enabled() || reflecting->enabled() || kTelling || shades->enabled(),
                                      kReflecting,
                                      {.waters = !now.placed.waterRuns.empty(),
                                       .transmits = kTransmits,
@@ -840,7 +848,7 @@ struct SceneRenderer::State {
                                       kSmoothing,
                                       open.width,
                                       open.height,
-                                      bloom->enabled() ? bloom->levels() : 0,
+                                      bloom->enabled(),
                                       resourceOf(textures->resource(kTabled ? kTable : kNoTable)),
                                       kTabled,
                                       post->at(material::Insertion::BeforeTonemap) > 0,
@@ -908,6 +916,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(occlusion->addPasses(models->solidDepth(), models->surfaces()));
         RAWFRAME_TRY(contact->addPasses(
             models->solidDepth(), models->surfaces(), models->surfaced(), *land, resourceOf(textures->resource(0))));
+        RAWFRAME_TRY(shades->addPasses(reads, models->solidDepth(), models->surfaces()));
         RAWFRAME_TRY(models->addWaterPrepass(reads));
         RAWFRAME_TRY(reflecting->addPasses(
             models->depth(), models->solidDepth(), models->surfaces(), models->bent(), metering->exposure()));
@@ -927,7 +936,11 @@ struct SceneRenderer::State {
         if (const MirrorSeen* const kPane = mirroring->pane(); kPane != nullptr) {
             litReads.push_back(wholeOf(kPane->picture, mrhi_accessSampled));
         }
+        if (shades->enabled()) {
+            litReads.push_back(wholeOf(shades->left(), mrhi_accessSampled));
+        }
         RAWFRAME_TRY(models->addLitPass(litReads));
+        RAWFRAME_TRY(shades->addKeeping(models->motion()));
         // The trails and beams, then the particles, over the models' light,
         // before anything reads it, through the device half the
         // canvas's share.
@@ -1065,6 +1078,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(reflecting->write(now.upload));
         RAWFRAME_TRY(land->write(now.upload));
         RAWFRAME_TRY(contact->write(now.upload));
+        RAWFRAME_TRY(shades->write(now.upload));
         RAWFRAME_TRY(decalAtlas->write(now.upload));
         RAWFRAME_TRY(probeAtlas->write(now.upload));
         RAWFRAME_TRY(places->write(now.upload));
@@ -1099,8 +1113,8 @@ struct SceneRenderer::State {
         // where none is drawn; 27 the decals' normals' atlas, or
         // white seen as an array where none bends the normals; 28
         // what the opaque models made, which a transmitting model reads,
-        // the model passes' own copy where one is drawn, white
-        // here; 29 each mesh's color and values.
+        // the model passes' own copy where one is drawn, and here what the
+        // lamps' soft shades leave, which an opaque one does, else white; 29 each mesh's color and values.
         const mrhiBinding kPicture = cubeAt(18, now.environment);
         const mrhiBinding kPictureSampler =
             samplerAt(19, pipelines->materialSamplers[samplerOf(material::Filter::Linear, material::Address::Clamp)]);
@@ -1135,7 +1149,7 @@ struct SceneRenderer::State {
                     probeAtlas->atlas().index1 != 0 ? probeAtlas->atlas()
                                                     : resourceOf(textures->resource(kNoEnvironment))),
             arrayAt(27, decalAtlas->bent() > 0 ? decalAtlas->normals() : resourceOf(textures->resource(0))),
-            textureAt(28, resourceOf(textures->resource(0))),
+            textureAt(28, shades->enabled() ? shades->left() : resourceOf(textures->resource(0))),
             bufferAt(kPaintSlot, {}, 0)};
         now.bind(table);
         std::array<mrhiBinding, 4> skyBinding = {bufferAt(0, now.skyResource, sizeof(SkyBlock)),
@@ -1160,16 +1174,18 @@ struct SceneRenderer::State {
         // The mirror first, with white wherever only the view has something.
         Drawing mirrored = kDrawing;
         mirrored.pane = {};
-        for (const std::uint32_t kSlot : {21U, 22U, 23U}) {
+        for (const std::uint32_t kSlot : {21U, 22U, 23U, 28U}) {
             mirrored.table[kSlot] = textureAt(kSlot, resourceOf(textures->resource(0)));
         }
         RAWFRAME_TRY(mirroring->record(mirrored, skyBinding));
         RAWFRAME_TRY(models->recordPrepass(kDrawing));
         RAWFRAME_TRY(occlusion->record(*pipelines, models->solidDepth()));
         RAWFRAME_TRY(contact->record(*pipelines));
+        RAWFRAME_TRY(shades->record(*pipelines, table, resourceOf(textures->resource(0))));
         RAWFRAME_TRY(models->recordWaterPrepass(kDrawing));
         RAWFRAME_TRY(reflecting->record(*pipelines));
         RAWFRAME_TRY(models->recordLit(kDrawing, decalAtlas->drawn() > 0, skyBinding));
+        RAWFRAME_TRY(shades->recordKeeping(*pipelines, table));
         RAWFRAME_TRY(particles->record());
         RAWFRAME_TRY(capturing->record(models->scene()));
         RAWFRAME_TRY(metering->record(*pipelines, models->scene(), now.width, now.height));
@@ -1210,6 +1226,7 @@ struct SceneRenderer::State {
             statistics.framesGrounded += overlay->grounded() ? 1 : 0;
             statistics.framesOccluded += occlusion->enabled() ? 1 : 0;
             statistics.framesBloomed += bloom->enabled() ? 1 : 0;
+            statistics.framesSoftlyLit += shades->enabled() ? 1 : 0;
             statistics.framesLocallyExposed += local->enabled() ? 1 : 0;
             statistics.framesReflected += reflecting->enabled() ? 1 : 0;
             statistics.framesMirrored += mirroring->enabled() ? 1 : 0;
@@ -1242,6 +1259,7 @@ struct SceneRenderer::State {
                                     mirroring->drawn();
         }
         temporal->ended(submitted);
+        shades->ended(submitted);
         decalAtlas->ended(submitted);
         probeAtlas->ended(submitted);
         places->ended(submitted);
@@ -1329,6 +1347,8 @@ SceneRenderer::made(render::Device& device, RendererLimits limits, const SceneRe
     state->reflecting->timeBy(state->timer);
     state->contact.emplace(device.native());
     state->contact->timeBy(state->timer);
+    state->shades.emplace(device.native());
+    state->shades->timeBy(state->timer);
     state->land.emplace(device.native());
     state->land->timeBy(state->timer);
     state->sampleCounts = 0xFF;

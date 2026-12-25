@@ -179,7 +179,9 @@ void clusterLights(SceneFrame& frame,
         SceneLight made{.position = kPlace,
                         .range = kRange,
                         .intensity = {kColor[0] * kCandela, kColor[1] * kCandela, kColor[2] * kCandela},
-                        .spot = instance->spot};
+                        .spot = instance->spot,
+                        .radius = std::isfinite(kLight.radius) ? std::clamp(kLight.radius, 0.0F, kRange / 2) : 0.0F,
+                        .shine = std::isfinite(kLight.drawn) ? 1 - std::clamp(kLight.drawn, 0.0F, 1.0F) : 1.0F};
         if (instance->spot) {
             const bool kTurned = std::ranges::any_of(instance->rotation, [](float value) {
                 return value != 0;
@@ -207,6 +209,10 @@ void clusterLights(SceneFrame& frame,
 }
 
 namespace {
+
+/// The finest edge a lamp with a size draws, a meter from it, as a part of the
+/// lamp's radius: what lies closer to a surface than that hardly shows.
+constexpr float kFinestEdge = 1.0F / 15;
 
 /// A lamp that casts: how much it counts, its light, its faces, and the side of
 /// its squares, now and as its cover earns.
@@ -299,10 +305,23 @@ void shadowLights(SceneFrame& frame,
             std::sqrt((kLight.position[0] * kLight.position[0]) + (kLight.position[1] * kLight.position[1]) +
                       (kLight.position[2] * kLight.position[2]));
         const float kCover = kLight.range / std::max(kAway, 0.01F);
+        // A square with more texels than its lamp's soft edges show is not asked
+        // for, and leaves the atlas to the others.
+        std::uint32_t most = atlas.largest;
+        if (kLight.radius > 0) {
+            const float kWide =
+                2 * std::tan(kLight.spot ? std::acos(std::max(kLight.cosOuter, 0.05F)) : std::numbers::pi_v<float> / 4);
+            most = atlas.smallest;
+            while (most < atlas.largest && kWide / static_cast<float>(most) > kLight.radius * kFinestEdge) {
+                most *= 2;
+            }
+        }
         // One that had squares keeps their side until it earns another by a
         // quarter more than it takes, or less.
         const std::uint32_t kSide =
-            kHad > 0 ? std::clamp(kHad, kEarned(kCover / kSquareKept), kEarned(kCover * kSquareKept)) : kEarned(kCover);
+            std::min(most,
+                     kHad > 0 ? std::clamp(kHad, kEarned(kCover / kSquareKept), kEarned(kCover * kSquareKept))
+                              : kEarned(kCover));
         asking.push_back({.counts = kHad > 0 ? kCover * kSquareKept : kCover,
                           .at = at,
                           .faces = kLight.spot ? 1U : 6U,

@@ -1,0 +1,34 @@
+{
+  "root_block_bytes": 0,
+  "entries": [
+    {"name": "vs", "stage": "vertex"},
+    {"name": "find", "stage": "fragment",
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]},
+    {"name": "even", "stage": "fragment",
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]},
+    {"name": "join", "stage": "fragment",
+     "outputs": [{"location": 0, "type": "float32", "components": 4}]},
+    {"name": "keep", "stage": "fragment",
+     "outputs": [{"location": 0, "type": "float32", "components": 2}]}
+  ],
+  "bindings": [
+    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["fragment"], "min_size": 192},
+    {"table": 0, "slot": 1, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "depth", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 2, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 3, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 80},
+    {"table": 0, "slot": 4, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 16},
+    {"table": 0, "slot": 5, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 4},
+    {"table": 0, "slot": 6, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "depth", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 7, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 80},
+    {"table": 0, "slot": 8, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 9, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 10, "kind": "sampled_texture", "stages": ["fragment"],
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false}
+  ],
+  "constants": []
+}

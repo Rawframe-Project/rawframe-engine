@@ -552,6 +552,7 @@ public:
              diagnostics::field("framesSmoothed", statistics.framesSmoothed),
              diagnostics::field("framesOccluded", statistics.framesOccluded),
              diagnostics::field("framesBloomed", statistics.framesBloomed),
+             diagnostics::field("framesSoftlyLit", statistics.framesSoftlyLit),
              diagnostics::field("framesReflected", statistics.framesReflected),
              diagnostics::field("framesMirrored", statistics.framesMirrored),
              diagnostics::field("framesMotionBlurred", statistics.framesMotionBlurred),

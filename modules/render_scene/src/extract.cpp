@@ -300,8 +300,12 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                 } else {
                     PointLight point;
                     std::memcpy(&point, chunk.columns[0] + (row * sizeof(PointLight)), sizeof(PointLight));
-                    instance.light = SpotLight{
-                        .lumens = point.lumens, .range = point.range, .color = point.color, .shadows = point.shadows};
+                    instance.light = SpotLight{.lumens = point.lumens,
+                                               .range = point.range,
+                                               .color = point.color,
+                                               .shadows = point.shadows,
+                                               .radius = point.radius,
+                                               .drawn = point.drawn};
                 }
                 if (state.pose) {
                     if (const auto* pose =

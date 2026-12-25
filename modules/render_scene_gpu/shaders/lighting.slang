@@ -142,6 +142,69 @@ public float3 reflected(Surface surface, float3 normal, float3 toEye, float3 tow
     return under * (1.0 - surface.coat * coatFresnel) + surface.coat * coatFresnel * coatLobe;
 }
 
+// What a lamp with a size gives a surface: what it spreads all about, and the
+// lamp's mirror image in it.
+public struct FromLamp
+{
+    public float3 matt;
+    public float3 image;
+}
+
+// The way to the point of a lamp, a ball of `radius` at `toLamp`, that the
+// surface mirrors to the eye, or that lies nearest to what it does (Karis's
+// representative point).
+float3 mirroredPart(float3 normal, float3 toEye, float3 toLamp, float radius)
+{
+    const float3 ray = 2.0 * dot(normal, toEye) * normal - toEye;
+    const float3 aside = dot(toLamp, ray) * ray - toLamp;
+    return normalize(toLamp + aside * saturate(radius / max(length(aside), 1e-6)));
+}
+
+// What is left of a lobe of `roughness` for a lamp that looks `half` as wide
+// as it is far: the same light, over all of the lamp and not over a point.
+float spreadOver(float roughness, float half)
+{
+    const float alpha = max(roughness * roughness, 1e-3);
+    const float share = alpha / saturate(alpha + 0.5 * half);
+    return share * share;
+}
+
+// What `reflected` is for a lamp with a size, per unit of illuminance: the
+// diffuse light as from its middle, and its mirror image as large as the lamp is
+// seen from here.
+public FromLamp fromLamp(Surface surface, float3 normal, float3 toEye, float3 toLamp, float radius)
+{
+    const float away = max(length(toLamp), 1e-4);
+    const float3 toward = toLamp / away;
+    const float half = radius / away;
+    Surface glossy = surface;
+    glossy.diffuse = float3(0.0);
+    Surface matt = surface;
+    matt.headOn = float3(0.0);
+    matt.grazing = float3(0.0);
+    // The diffuse light by what the Fresnel at the lamp's middle leaves.
+    const float3 halfway = normalize(toEye + toward);
+    const float3 fresnel =
+        surface.headOn + (surface.grazing - surface.headOn) * fifth(max(dot(toEye, halfway), 0.0));
+    FromLamp given;
+    given.matt = (1.0 - fresnel) * beneath(matt, normal, toEye, toward);
+    given.image = beneath(glossy, normal, toEye, mirroredPart(normal, toEye, toLamp, radius)) *
+                  spreadOver(surface.roughness, half);
+    if (surface.coat > 0.0)
+    {
+        const float3 shine = mirroredPart(surface.coatNormal, toEye, toLamp, radius);
+        const float3 coatHalfway = normalize(toEye + shine);
+        const float coatFresnel = kCoatHeadOn + (1.0 - kCoatHeadOn) * fifth(max(dot(toEye, coatHalfway), 0.0));
+        const float coatLobe = dot(surface.coatNormal, shine) > 0.0
+                                   ? lobe(surface.coatNormal, toEye, shine, coatHalfway, surface.coatRoughness) *
+                                         spreadOver(surface.coatRoughness, half)
+                                   : 0.0;
+        given.matt *= 1.0 - surface.coat * coatFresnel;
+        given.image = given.image * (1.0 - surface.coat * coatFresnel) + surface.coat * coatFresnel * coatLobe;
+    }
+    return given;
+}
+
 // Of the light arriving from `toward` behind a transmitting surface, per
 // unit of illuminance, what passes through it toward the eye, as
 // KHR_materials_transmission's sample renderer has it: the way to the
