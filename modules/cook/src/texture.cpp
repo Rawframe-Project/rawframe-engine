@@ -4,6 +4,7 @@
 #include "rawframe/document/record.h"
 #include "rawframe/texture/texture.h"
 #include "rawframe/texture_import/import.h"
+#include "uncompressed.h"
 
 #include <algorithm>
 #include <array>
@@ -145,11 +146,7 @@ result::Result<Artifact> cookTexture(std::span<const std::byte> source, std::str
     Artifact made{.type = content::ResourceTypeId{texture::kTextureType},
                   .representation = *content::RepresentationId::parse(texture::kTextureRepresentation),
                   .bytes = std::move(bytes)};
-    // Its texels take four times what their blocks would.
-    constexpr std::size_t kWorthSaying = std::size_t{1} << 20U;
-    if (cooked.smooth && made.bytes.size() / 4 * 3 >= kWorthSaying) {
-        made.report = {{"uncompressedWidth", cooked.levels[0].width}, {"uncompressedHeight", cooked.levels[0].height}};
-    }
+    tellUncompressed(cooked, "", made);
     return made;
 }
 

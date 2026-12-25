@@ -1036,11 +1036,11 @@ RAWFRAME_TEST(AGltfsMaterialsAndImagesCookIntoItsSubassets) {
         R"({"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC4"}]})");
     const std::string kMaterialId = "8c41d7e2a95b4f03b6e1c9a4d7f20e58";
     const std::string kTextureId = "e2b9054fa3c84d17a6f0b8c3e1d95a42";
-    const auto kSidecar = [&](const std::string& attribute) {
+    const auto kSidecar = [&](const std::string& attribute, bool exact = true) {
         writeText(kProps / "tile.gltf.rfmeta",
                   "{\n  \"schema\": 1,\n  \"resourceId\": \"000000000000000000000000000000a8\",\n  \"importer\": "
-                  "\"rawframe.mesh\",\n  \"settings\": {\n    \"exact\": true,\n    \"values\": [\n      \"" +
-                      attribute +
+                  "\"rawframe.mesh\",\n  \"settings\": {\n" +
+                      std::string{exact ? "    \"exact\": true,\n" : ""} + "    \"values\": [\n      \"" + attribute +
                       "\"\n    ]\n  },\n  \"subassets\": {\n"
                       "    \"material/Tile\": \"" +
                       kMaterialId + "\",\n    \"texture/Pattern\": \"" + kTextureId + "\"\n  }\n}\n");
@@ -1074,6 +1074,17 @@ RAWFRAME_TEST(AGltfsMaterialsAndImagesCookIntoItsSubassets) {
     // Kept exact, as the sidecar says, and sRGB, since it is a color.
     const auto kTexture = texture::decode(kBytesOf(kTextureId));
     RAWFRAME_EXPECT(kTexture.has_value() && kTexture->format == texture::Format::Rgba8Srgb);
+    // A picture of its own a megabyte larger for its sides alone is told, by
+    // its key.
+    std::string wide{"\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x03\x02\x02\x20\x08", 18};
+    wide.resize(wide.size() + (std::size_t{770} * 514 * 4));
+    writeText(kProps / "pattern.png", wide);
+    kSidecar("_LIGHT", false);
+    const auto kTold = cookSources(kRequest);
+    RAWFRAME_EXPECT(kTold.has_value() && kTold->failures.empty() && kTold->uncompressed.size() == 1 &&
+                    kTold->uncompressed.begin()->first == "props/tile.gltf (texture/Pattern)" &&
+                    kTold->uncompressed.begin()->second.width == 770 &&
+                    kTold->uncompressed.begin()->second.height == 514);
     // Only the glTF's own attributes, as it names them.
     kSidecar("NORMAL");
     const auto kOther = cookSources(kRequest);

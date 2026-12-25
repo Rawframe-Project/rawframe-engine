@@ -7,6 +7,7 @@
 #include "rawframe/cook/errors.h"
 #include "rawframe/document/source_text.h"
 #include "rawframe/execution/executor.h"
+#include "uncompressed.h"
 
 #include <algorithm>
 #include <array>
@@ -921,10 +922,14 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         }
         for (const auto& [kName, kCount] : artifact->report) {
             report.variants += kName == "variants" ? kCount : 0;
-            if (kName == "uncompressedWidth") {
-                report.uncompressed[planned.source].width = kCount;
-            } else if (kName == "uncompressedHeight") {
-                report.uncompressed[planned.source].height = kCount;
+            for (const auto& [kSide, kInto] : {std::pair{kUncompressedWidth, &CookReport::Uncompressed::width},
+                                               std::pair{kUncompressedHeight, &CookReport::Uncompressed::height}}) {
+                if (kName.starts_with(kSide)) {
+                    const std::string kPicture = kName.substr(kSide.size());
+                    const std::string kWhose =
+                        kPicture.empty() ? planned.source : planned.source + " (" + kPicture + ")";
+                    report.uncompressed[kWhose].*kInto = kCount;
+                }
             }
         }
         input.add("key", Value::string("sha256:" + kKey));

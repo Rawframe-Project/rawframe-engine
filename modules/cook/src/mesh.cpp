@@ -8,6 +8,7 @@
 #include "rawframe/mesh_import/levels.h"
 #include "rawframe/texture/texture.h"
 #include "rawframe/texture_import/import.h"
+#include "uncompressed.h"
 
 #include <algorithm>
 #include <array>
@@ -127,6 +128,7 @@ result::Result<Artifact> cookMesh(std::span<const std::byte> source, std::string
             texture_import::cookTexture(
                 kImage, {.srgb = kTexture.color, .exact = settings.contains("exact=1"), .levels = true}));
         RAWFRAME_TRY_ASSIGN(std::vector<std::byte> texels, texture::encode(kCooked));
+        tellUncompressed(kCooked, kTexture.key, made);
         made.subassets.push_back(
             Subasset{.key = kTexture.key,
                      .type = content::ResourceTypeId{texture::kTextureType},
@@ -136,7 +138,7 @@ result::Result<Artifact> cookMesh(std::span<const std::byte> source, std::string
     std::ranges::sort(made.subassets, {}, &Subasset::key);
     // Each material a variant, the same at every quality.
     if (!imported.materials.empty()) {
-        made.report = {{"variants", static_cast<std::int64_t>(imported.materials.size())}};
+        made.report.emplace_back("variants", static_cast<std::int64_t>(imported.materials.size()));
     }
     return made;
 }

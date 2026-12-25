@@ -255,8 +255,8 @@ struct CookReport {
     /// The material variants the artifacts' reports count.
     std::int64_t variants = 0;
     /// The pictures kept uncompressed for their sides alone that take a
-    /// megabyte or more for it, by source: an author learns of it here, cooked
-    /// now or before.
+    /// megabyte or more for it, by source, a model's own with its key behind
+    /// it: an author learns of it here, cooked now or before.
     struct Uncompressed {
         std::int64_t width = 0;
         std::int64_t height = 0;
