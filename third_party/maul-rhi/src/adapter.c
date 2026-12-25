@@ -160,6 +160,18 @@ MRHI_NODISCARD static bool Suits(const mrhiInstance* instance, const mrhiPending
            Presents(instance, search, adapter);
 }
 
+// What a search asks of the driver. One adapter past the room tells that
+// there are more than the instance keeps.
+static mrhiDriverSearch AskedOf(const mrhiInstance* instance, const mrhiPending* search)
+{
+    const uint32_t room = instance->limits.adapters;
+    return (mrhiDriverSearch){
+        .preference = search->preference,
+        .allowSoftware = search->allowSoftware,
+        .most = search->maxAdapters <= room ? search->maxAdapters : room + 1,
+    };
+}
+
 // Fills the instance's found adapters with those that suit the search,
 // best first and no more than it asks for: how many, and whether some that
 // the instance has no room for may belong among them.
@@ -172,11 +184,7 @@ static size_t Gather(mrhiInstance* instance, const mrhiPending* search, bool* fu
     }
     const uint32_t room = instance->limits.adapters;
     const uint32_t wanted = search->maxAdapters;
-    mrhiDriverSearch asked = {
-        .preference = search->preference,
-        .allowSoftware = search->allowSoftware,
-        .most = wanted <= room ? wanted : room + 1,
-    };
+    mrhiDriverSearch asked = AskedOf(instance, search);
     for (;;)
     {
         size_t total = instance->driver.vtable->getAdapters(instance->driver.self, &asked,
@@ -303,25 +311,27 @@ mrhiResult mrhiInstance_RequestAdapters(mrhiInstance* instance, const mrhiAdapte
         return mrhi_errorCapacity;
     }
     uint32_t request = mrhiNextRequest(instance);
+    const mrhiPending search = {
+        .request = request,
+        .kind = mrhiPendingAdapters,
+        .preference = def->preference,
+        .allowSoftware = def->allowSoftware,
+        .compatibleSurface = def->compatibleSurface,
+        .features = def->features,
+        .limits = def->limits,
+        .maxAdapters = def->maxAdapters,
+    };
     if (instance->driver.vtable != nullptr)
     {
+        const mrhiDriverSearch asked = AskedOf(instance, &search);
         mrhiResult status =
-            instance->driver.vtable->requestAdapters(instance->driver.self, request);
+            instance->driver.vtable->requestAdapters(instance->driver.self, &asked, request);
         if (status != mrhi_success)
         {
             return status;
         }
     }
-    mrhiAddPending(instance, (mrhiPending){
-                                 .request = request,
-                                 .kind = mrhiPendingAdapters,
-                                 .preference = def->preference,
-                                 .allowSoftware = def->allowSoftware,
-                                 .compatibleSurface = def->compatibleSurface,
-                                 .features = def->features,
-                                 .limits = def->limits,
-                                 .maxAdapters = def->maxAdapters,
-                             });
+    mrhiAddPending(instance, search);
     if (instance->driver.vtable == nullptr)
     {
         mrhiAnswerNow(instance, request, mrhi_success);

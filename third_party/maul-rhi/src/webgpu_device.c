@@ -68,8 +68,9 @@ EM_JS(void, mrhiJsWantLimit, (int state, const char* limit, double value), {
     Module.mrhiGpu.states[state].limits[UTF8ToString(limit)] = value;
 });
 
-// Asks a fresh adapter for the device; the instance's slot settles with
-// success or the failure given.
+// Asks a fresh adapter for the device, by the preference that found the one
+// listed, since an adapter gives one device; the instance's slot settles
+// with success or the failure given.
 EM_JS(void, mrhiJsOpenDevice, (int instance, int state, uint32_t slot, const char* label,
                            int labelLength, int failure), {
     const gpu = Module.mrhiGpu;
@@ -85,7 +86,7 @@ EM_JS(void, mrhiJsOpenDevice, (int instance, int state, uint32_t slot, const cha
         requiredFeatures: self.features,
         requiredLimits: self.limits,
     };
-    navigator.gpu.requestAdapter()
+    navigator.gpu.requestAdapter({powerPreference: owner.listedPower})
         .then(adapter => adapter.requestDevice(descriptor))
         .then(device => {
             if (gpu.states[state] !== self) {
