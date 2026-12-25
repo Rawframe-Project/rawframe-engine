@@ -720,11 +720,11 @@ struct SceneRenderer::State {
                                                          return probe.places != nullptr;
                                                      }),
                                  Effect::Places));
+        now.block.land = landOf(now.block);
         RAWFRAME_TRY(
             places->declare(*frame, kPlacing, now.block, probeAtlas->rooms(), probeAtlas->blockBytes(), writes));
         probeAtlas->shareRooms(*frame);
         RAWFRAME_TRY(probeAtlas->declareBlocks(places->litBytes(), writes));
-        now.block.land = landOf(now.block);
         probeAtlas->giveRooms(now.block.air, *frame, now.block);
         now.sky.air = skyAirOf(now.block.air, now.block.environment[3] > 0.5F);
         RAWFRAME_TRY(occlusion->declare(*frame, kSurfaces && kOccluding, now.block, open.width, open.height, writes));

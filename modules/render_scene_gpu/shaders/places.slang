@@ -98,13 +98,15 @@ float3 outsideAlong(float3 way, float4 rooms)
 }
 
 // What the walls give `at`, along the box's axes, along `way`: what the
-// probe's picture shows where that way meets the box.
+// probe's picture shows where that way meets the box, of the walls alone
+// beside a window.
 float3 wallsAlong(float3 at, float3 way)
 {
     const float3 extent = placing.extent.xyz;
     const float3 far = (extent - at * sign(way)) / max(abs(way), float3(1e-5));
     const float3 meets = at + way * min(min(far.x, far.y), far.z);
-    return pictures.SampleLevel(blended, float4(meets, placing.walls.x), 2.0).rgb * placing.walls.y;
+    const float4 seen = pictures.SampleLevel(blended, float4(meets, placing.walls.x), 2.0);
+    return seen.rgb / clamp(seen.a, 0.1, 1.0) * placing.walls.y;
 }
 
 [shader("compute")]

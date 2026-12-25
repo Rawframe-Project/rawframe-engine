@@ -108,6 +108,7 @@ private:
     /// the places of a room that stand round the point say how much it lets
     /// through, as they say it to a surface there.
     [[nodiscard]] std::vector<Around> aroundOf(const render_scene::SceneFrame& frame,
+                                               const FrameBlock& view,
                                                std::span<const ProbeBlock> blocks,
                                                std::span<const std::array<light_volume::Vector3, 3>> axes,
                                                std::size_t at,
