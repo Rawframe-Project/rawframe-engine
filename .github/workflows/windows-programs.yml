@@ -11,6 +11,10 @@ on:
         description: "The targets to build, by spaces; all for the whole tree"
         required: true
         default: "rawframe_host_arena"
+      vulkan:
+        description: "Draw through Vulkan in place of Direct3D 12"
+        type: boolean
+        default: false
       id:
         description: "What tools/remote_build.sh finds its run by"
         required: false
@@ -78,11 +82,12 @@ jobs:
         shell: pwsh
         env:
           RAWFRAME_PERL: C:/Strawberry/perl/bin/perl.exe
+          VULKAN: ${{ inputs.vulkan && 'ON' || 'OFF' }}
         run: >-
           cmake --preset windows-development "-DRAWFRAME_BASH=C:/Program Files/Git/bin/bash.exe"
           "-DPython3_EXECUTABLE=$((Get-Command python).Source)" "-DRAWFRAME_TEST_FILES:PATH=."
           -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded "-DRAWFRAME_WINDOWS_VULKAN=$env:VULKAN"
       - name: Keep MsQuic and OpenSSL
         if: steps.quic.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
