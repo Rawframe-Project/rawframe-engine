@@ -99,7 +99,7 @@ def hosts():
 
 # What a library is built with where no file of third_party that is named after
 # it says so.
-BUILT_WITH = {"msquic": {"openssl", "quic"}}
+BUILT_WITH = {"msquic": {"openssl", "quic"}, "openssl": {"quic"}}
 
 
 def libraries(tree):
