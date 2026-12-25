@@ -190,7 +190,7 @@ public:
                 revisions_ = materialRevisions(content->store(), *files);
             }
         }
-        RAWFRAME_TRY(pictures_.read(context, *files, kConfigured.textureBudgetBytes, materials, postProcesses));
+        RAWFRAME_TRY(pictures_.read(context, *files, game->meshes, kConfigured.textureBudgetBytes, materials, postProcesses));
         settings_ = SceneSettings{.models = std::move(game->models),
                                   .placements = std::move(game->placements),
                                   .castings = std::move(game->castings),

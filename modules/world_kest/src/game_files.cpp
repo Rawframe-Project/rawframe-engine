@@ -666,7 +666,7 @@ struct GameFiles::Made {
 };
 
 result::Status GameFiles::readInstanced(const std::function<result::Result<std::string>(base::Bits128)>& read) {
-    made_ = std::make_shared<Made>();
+    made_ = made_ != nullptr ? std::move(made_) : std::make_shared<Made>();
     // Breadth first over every scene's instances; each scene once.
     std::vector<std::pair<std::string_view, const std::string*>> pending;
     for (const Named& scene : scenes_) {
@@ -678,7 +678,11 @@ result::Status GameFiles::readInstanced(const std::function<result::Result<std::
     while (!pending.empty()) {
         const auto [kText, kName] = pending.back();
         pending.pop_back();
-        RAWFRAME_TRY_ASSIGN(scene::Scene scene, scene::readScene(kText));
+        const auto kRead = kName != nullptr ? made_->scenes.find(*kName) : made_->scenes.end();
+        RAWFRAME_TRY_ASSIGN(scene::Scene scene,
+                            kRead != made_->scenes.end()
+                                ? result::Result<scene::Scene>{std::move(made_->scenes.extract(kRead).mapped())}
+                                : scene::readScene(kText));
         for (const scene::SceneEntity& entity : scene.entities) {
             for (const scene::SceneComponent& component : entity.components) {
                 if (!std::ranges::contains(heldComponents_, component.name)) {
@@ -1081,10 +1085,6 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
                          content::ResourceRef{.id = content::ResourceId{kScene->scene}, .type = kSceneType}));
         game.scenes_.push_back(Named{.name = name, .text = std::move(text), .identity = kScene->scene});
     }
-    RAWFRAME_TRY(game.readInstanced([&content, &kSceneType](base::Bits128 scene) {
-        return readResource(content.store(),
-                            content::ResourceRef{.id = content::ResourceId{scene}, .type = kSceneType});
-    }));
     std::vector<base::Bits128> meshes;
     for (const GameMesh& declared : game.description_.meshes) {
         const CookedGameMesh* const kMesh = kCooked.mesh(declared.path);
@@ -1093,7 +1093,24 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
         }
         meshes.push_back(kMesh->mesh);
     }
-    RAWFRAME_TRY(game.readMeshes(&content, meshes, helpers));
+    // The scenes' texts, which can be large, beside the meshes, which wait for
+    // the disk.
+    std::vector<scene::Scene> scenes(game.scenes_.size());
+    RAWFRAME_TRY(execution::share(helpers, scenes.size() + 1, [&](std::size_t at) -> result::Status {
+        if (at == scenes.size()) {
+            return game.readMeshes(&content, meshes, helpers);
+        }
+        RAWFRAME_TRY_ASSIGN(scenes[at], scene::readScene(game.scenes_[at].text));
+        return {};
+    }));
+    game.made_ = std::make_shared<Made>();
+    for (std::size_t at = 0; at < scenes.size(); ++at) {
+        game.made_->scenes.emplace(game.scenes_[at].name, std::move(scenes[at]));
+    }
+    RAWFRAME_TRY(game.readInstanced([&content, &kSceneType](base::Bits128 scene) {
+        return readResource(content.store(),
+                            content::ResourceRef{.id = content::ResourceId{scene}, .type = kSceneType});
+    }));
     for (const std::string& path : game.description_.texts) {
         const CookedGameText* const kText = kCooked.textDocument(path);
         if (kText == nullptr) {
