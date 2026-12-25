@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
@@ -449,31 +450,17 @@ bool WindowHost::forwarded(const window::Event& event) {
 }
 
 bool WindowHost::coveredFrom(const window::Event& event) {
-    const auto kSame = [&event](const window::Event& held) {
-        return held.kind == event.kind && held.gamepad == event.gamepad &&
-               held.gamepadInput.control == event.gamepadInput.control &&
-               held.gamepadInput.raw == event.gamepadInput.raw;
-    };
     switch (event.kind) {
     case window::EventKind::CursorMoved:
+        pointerCovered_ = event;
+        return true;
     case window::EventKind::GamepadAxisMoved:
-        std::erase_if(heldCovered_, kSame);
-        heldCovered_.push_back(event);
+        axesUntold_ = true;
         return true;
     case window::EventKind::CursorLeft:
-        std::erase_if(heldCovered_, [](const window::Event& held) {
-            return held.kind == window::EventKind::CursorMoved;
-        });
-        return false;
     case window::EventKind::FocusLost:
     case window::EventKind::InputStateReset:
-        // All of it is let go of: an axis counts again as it next changes.
-        heldCovered_.clear();
-        return false;
-    case window::EventKind::GamepadRemoved:
-        std::erase_if(heldCovered_, [&event](const window::Event& held) {
-            return held.kind == window::EventKind::GamepadAxisMoved && held.gamepad == event.gamepad;
-        });
+        pointerCovered_.reset();
         return false;
     case window::EventKind::KeyDown:
     case window::EventKind::TextInput:
@@ -677,13 +664,17 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
             }
         }
     }
-    // Where the pointer and the gamepads' sticks and triggers are once the game
-    // is no longer covered: the platform tells them only as they change.
-    if (!covering_.covers()) {
-        injected_.insert(injected_.begin(), heldCovered_.begin(), heldCovered_.end());
-        heldCovered_.clear();
+    // Where the pointer is once the game is no longer covered.
+    if (!covering_.covers() && pointerCovered_.has_value()) {
+        injected_.push_front(*std::exchange(pointerCovered_, std::nullopt));
     }
     while (!awaitingRead_) {
+        // The platform tells a stick or a trigger only as it changes.
+        if (axesUntold_ && !covering_.covers()) {
+            axesUntold_ = false;
+            std::vector<window::Event> held = windows.heldAxes();
+            injected_.insert(injected_.begin(), std::move_iterator{held.begin()}, std::move_iterator{held.end()});
+        }
         std::optional<window::Event> event;
         if (!injected_.empty()) {
             event = std::move(injected_.front());
@@ -749,6 +740,14 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
             continue;
         }
         bridge_->take(*event);
+        // All that was held was let go of, and only a press made anew counts
+        // again; a stick or a trigger does as the window has the focus.
+        if (event->kind == window::EventKind::InputStateReset) {
+            const auto kState = windows.state(window_);
+            axesUntold_ = axesUntold_ || (kState.has_value() && kState->focused);
+        } else if (event->kind == window::EventKind::FocusGained) {
+            axesUntold_ = true;
+        }
         takeCursor(windows, *event);
         if (clipboardRead(windows, *event)) {
             continue;

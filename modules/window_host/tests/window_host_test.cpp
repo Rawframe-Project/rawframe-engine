@@ -379,12 +379,15 @@ const std::array<composition::RegistrarEntry, 1> kCovering = {composition::Regis
 /// The window host, its platform reporting a press, the pointer moved, a stick
 /// pushed to the right and a trigger held while the game is covered, and another
 /// press and the stick a little further up once it no longer is; and a tool's
-/// press at both times.
+/// press at both times. At last what lets go of all that is held, while the
+/// stick and the trigger stay where they are.
+constexpr std::array kLettingGo = {window::EventKind::FocusLost, window::EventKind::FocusGained};
 struct Covered final : window::Program {
     window_host::WindowHost& host;
     world_tooling::Injection& injection;
     int frames = 0;
     bool pressedAgain = false;
+    std::size_t lettingGo = 0;
     window::GamepadId pad;
     std::vector<bool> injected;
 
@@ -421,6 +424,8 @@ struct Covered final : window::Program {
             event.pointer.position = {.x = 60, .y = 70};
             push(windows, window::GamepadAxis::StickLeftY, 0.25F);
             inject();
+        } else if (pressedAgain && lettingGo < kLettingGo.size() && iterationsRun >= 11) {
+            event.kind = kLettingGo[lettingGo++];
         }
         if (event.kind != window::EventKind::None && host.window().valid()) {
             RAWFRAME_EXPECT(window::testing::post(windows, event).has_value());
@@ -624,9 +629,11 @@ RAWFRAME_TEST(a_press_while_the_game_is_covered_reaches_nobody) {
     Covered covered{player, injection};
     RAWFRAME_EXPECT(window::testing::run(covered, window::RunSettings{}).has_value());
     // The pointer is where it went meanwhile, once the cover is off, and what is
-    // held since then counts. A tool is told that its press was refused.
+    // held since then counts, also after the window had lost the focus. A tool is
+    // told that its press was refused.
     RAWFRAME_EXPECT((covered.injected == std::vector<bool>{false, true}));
     RAWFRAME_EXPECT((pressedAt == std::vector<std::array<float, 2>>{{30, 40}, {80, 90}, {60, 70}}));
+    RAWFRAME_EXPECT(covered.lettingGo == kLettingGo.size());
     RAWFRAME_EXPECT(std::abs(held[0] - 0.75F) < 0.001F && std::abs(held[1] + 0.25F) < 0.001F && held[2] == 1);
 }
 

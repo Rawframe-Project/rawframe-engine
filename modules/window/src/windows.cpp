@@ -1,5 +1,7 @@
 #include "platform.h"
 
+#include <algorithm>
+#include <iterator>
 #include <maul-window/accessibility.h>
 #include <maul-window/clipboard.h>
 #include <maul-window/dialog.h>
@@ -549,6 +551,34 @@ result::Result<HandleBundle> Windows::handles(WindowId window) const {
         break;
     }
     return bundle;
+}
+
+std::vector<Event> Windows::heldAxes() const {
+    std::vector<Event> held;
+    std::size_t count = 0;
+    if (mwinContext_GetGamepads(platform_->context, nullptr, 0, &count) != mwin_success) {
+        return held;
+    }
+    std::vector<mwinGamepadId> gamepads(count);
+    if (mwinContext_GetGamepads(platform_->context, gamepads.data(), gamepads.size(), &count) != mwin_success) {
+        return held;
+    }
+    gamepads.resize(std::min(count, gamepads.size()));
+    for (const mwinGamepadId kGamepad : gamepads) {
+        mwinGamepadState state{};
+        if (mwinGamepad_GetState(platform_->context, kGamepad, &state) != mwin_success) {
+            continue;
+        }
+        for (std::size_t axis = 0; axis < std::size(state.axes); ++axis) {
+            if (state.axes[axis] != 0) {
+                Event event{.kind = EventKind::GamepadAxisMoved};
+                event.gamepad = fromMaul(kGamepad);
+                event.gamepadInput = {.control = static_cast<std::uint8_t>(axis), .value = state.axes[axis]};
+                held.push_back(std::move(event));
+            }
+        }
+    }
+    return held;
 }
 
 result::Status Windows::rumble(GamepadId gamepad, float low, float high, std::uint32_t milliseconds) {
