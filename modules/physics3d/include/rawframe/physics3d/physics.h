@@ -37,6 +37,7 @@
 #include "rawframe/wind/wind.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world_runtime/simulation.h"
+#include "rawframe/world_snapshot/part.h"
 
 #include <array>
 #include <cstdint>
@@ -262,7 +263,14 @@ public:
     [[nodiscard]] virtual std::uint64_t reachVersion() const noexcept = 0;
 };
 
-class Physics3D final : public world_runtime::SystemContributor, public Physics3DQueries {
+/// It is a part of the World's checkpoints too: what the solver carries from
+/// one step to the next (contacts settled, who sleeps) is in no component, and
+/// without it a restored World steps otherwise. Restored of another version of
+/// the physics library, or in a World set up otherwise, its bodies are made
+/// from their components.
+class Physics3D final : public world_runtime::SystemContributor,
+                        public Physics3DQueries,
+                        public world_snapshot::StatePart {
 public:
     /// Refuses settings out of range or meshes named twice or not valid
     /// (`invalid_settings`), a collision document that is not well formed
@@ -317,6 +325,13 @@ public:
     void staticGeometry(StaticGeometry& into) const override;
     [[nodiscard]] double reach(world::EntityHandle entity) const noexcept override;
     [[nodiscard]] std::uint64_t reachVersion() const noexcept override;
+
+    [[nodiscard]] base::Bits128 partIdentity() const noexcept override;
+    [[nodiscard]] std::string_view partName() const noexcept override;
+    [[nodiscard]] result::Status capturePart(const world::World& world,
+                                             world_snapshot::PartWriter& into) const override;
+    [[nodiscard]] result::Result<bool> restorePart(const world::World& world,
+                                                   world_snapshot::PartReader& from) override;
 
     struct State;
     explicit Physics3D(std::unique_ptr<State> state) noexcept;

@@ -208,6 +208,7 @@ struct StagedCheckpoint::State {
     Fingerprint schema{};
     Fingerprint projection{};
     SnapshotLimits limits;
+    std::vector<std::string_view> leftOut;
 };
 
 StagedCheckpoint::StagedCheckpoint() noexcept = default;
@@ -220,6 +221,64 @@ StagedCheckpoint::~StagedCheckpoint() = default;
 std::size_t StagedCheckpoint::heldBytes() const noexcept {
     return state_ != nullptr ? state_->totals.decodedBytes : 0;
 }
+
+std::vector<std::string_view> StagedCheckpoint::leftOut() const {
+    return state_ != nullptr ? state_->leftOut : std::vector<std::string_view>{};
+}
+
+namespace {
+
+/// The state of each of `parts` in chunks after those of `state`, in the order
+/// of their identities, where it fits: the World's own chunks are known by now.
+result::Status stageParts(const world::World& world,
+                          std::span<StatePart* const> parts,
+                          const std::unordered_map<world::EntityHandle, std::uint64_t>& places,
+                          const SnapshotLimits& limits,
+                          StagedCheckpoint::State& state) {
+    std::vector<const StatePart*> ordered(parts.begin(), parts.end());
+    std::ranges::sort(ordered, {}, [](const StatePart* part) {
+        return detail::subjectOf(part->partIdentity());
+    });
+    for (std::size_t index = 0; index < ordered.size(); ++index) {
+        const StatePart& kPart = *ordered[index];
+        if (index > 0 && ordered[index - 1]->partIdentity() == kPart.partIdentity()) {
+            return detail::fail(result::ErrorClass::InvalidArgument,
+                                SnapshotError::InvalidCandidate,
+                                "two parts of a checkpoint have one identity");
+        }
+        PartWriter writer{places};
+        RAWFRAME_TRY(kPart.capturePart(world, writer));
+        const std::vector<std::byte>& kBytes = writer.data();
+        if (kBytes.empty()) {
+            continue;
+        }
+        const std::size_t kChunks = (kBytes.size() + limits.maximumChunkBytes - 1) / limits.maximumChunkBytes;
+        // Each chunk's header and its line in the manifest, and what every
+        // artifact has: the headers, the manifest's end and the footer.
+        constexpr std::size_t kEach = 256;
+        constexpr std::size_t kAlways = 4096;
+        const std::size_t kAll = state.chunks.size() + kChunks + 2;
+        const std::size_t kMost =
+            std::min({limits.maximumArtifactBytes, limits.maximumDecodedBytes, kMaximumStagedBytes});
+        if (kAll > limits.maximumChunks ||
+            state.totals.decodedBytes + kBytes.size() + (kAll * kEach) + kAlways > kMost) {
+            state.leftOut.push_back(kPart.partName());
+            continue;
+        }
+        for (std::size_t from = 0; from < kBytes.size(); from += limits.maximumChunkBytes) {
+            const std::size_t kCount = std::min(limits.maximumChunkBytes, kBytes.size() - from);
+            const auto kFirst = kBytes.begin() + static_cast<std::ptrdiff_t>(from);
+            state.chunks.push_back({ChunkKind::State,
+                                    1,
+                                    detail::subjectOf(kPart.partIdentity()),
+                                    {kFirst, kFirst + static_cast<std::ptrdiff_t>(kCount)}});
+        }
+        state.totals.decodedBytes += kBytes.size();
+    }
+    return {};
+}
+
+} // namespace
 
 result::Result<StagedCheckpoint>
 stage(const world::World& world, const SnapshotProjection& projection, const CaptureSettings& settings) {
@@ -361,6 +420,7 @@ stage(const world::World& world, const SnapshotProjection& projection, const Cap
                             SnapshotError::LimitExceeded,
                             "the staged checkpoint holds more than the snapshot profile allows apart from the World");
     }
+    RAWFRAME_TRY(stageParts(world, settings.parts, places, limits, *state));
     state->tick = settings.tick;
     state->rate = settings.rate;
     state->schema = settings.identity.schema;

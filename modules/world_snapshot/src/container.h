@@ -1,6 +1,6 @@
 #pragma once
 
-// The generation-1 container's fixed-width pieces: little-endian
+// The container's fixed-width pieces: little-endian
 // integers, the prologue, chunk headers, and the footer.
 
 #include "rawframe/result/result.h"
@@ -20,7 +20,10 @@ namespace rawframe::world_snapshot::detail {
 inline constexpr std::size_t kPrologueSize = 32;
 inline constexpr std::size_t kChunkHeaderSize = 96;
 inline constexpr std::size_t kFooterSize = 128;
-inline constexpr std::uint16_t kGeneration = 1;
+/// What is written, and the first one that is still read: generation 1 has no
+/// states.
+inline constexpr std::uint16_t kGeneration = 2;
+inline constexpr std::uint16_t kFirstGeneration = 1;
 inline constexpr std::uint8_t kLittleEndian = 1;
 inline constexpr std::uint8_t kSha256 = 1;
 /// Rawframe's canonical field records rather than FlatBuffers.
@@ -41,6 +44,9 @@ enum class ChunkKind : std::uint16_t {
     Queue = 7,
     /// The World's lifecycle, whole, when it has readers.
     Lifecycle = 8,
+    /// The state of a part (part.h), its subject the part's identity: its
+    /// bytes in as many chunks as they need, all but the last full.
+    State = 9,
 };
 
 using Subject = std::array<std::byte, 16>;
@@ -175,7 +181,8 @@ private:
 };
 
 void writePrologue(Output& out);
-[[nodiscard]] result::Status readPrologue(std::span<const std::byte> artifact);
+/// The generation it names.
+[[nodiscard]] result::Result<std::uint16_t> readPrologue(std::span<const std::byte> artifact);
 
 /// Appends a chunk: its header, with the payload's size and digest, then the
 /// payload. Returns the header as the manifest records it.
@@ -199,8 +206,8 @@ struct Footer {
 
 void writeFooter(Output& out, const Footer& footer);
 /// The footer at the end of `artifact`, with the digest of everything before
-/// it checked.
-[[nodiscard]] result::Result<Footer> readFooter(std::span<const std::byte> artifact);
+/// it checked, and that it is of the prologue's `generation`.
+[[nodiscard]] result::Result<Footer> readFooter(std::span<const std::byte> artifact, std::uint16_t generation);
 
 /// The digest a profile's limits are known by.
 [[nodiscard]] Fingerprint profileFingerprint(const SnapshotLimits& limits);

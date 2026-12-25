@@ -28,17 +28,6 @@ constexpr float kRatioLimit = 1e4F;
     return std::bit_cast<std::uint64_t>(left) == std::bit_cast<std::uint64_t>(right);
 }
 
-/// Whether two drives pull alike, wherever they aim.
-[[nodiscard]] bool sameSpring(const Align3D& left, const Align3D& right) noexcept {
-    return same(left.hertz, right.hertz) && same(left.dampingRatio, right.dampingRatio) &&
-           same(left.maxForce, right.maxForce) && same(left.maxTorque, right.maxTorque);
-}
-
-[[nodiscard]] bool sameAim(const Align3D& left, const Align3D& right) noexcept {
-    return same(left.x, right.x) && same(left.y, right.y) && same(left.z, right.z) && same(left.qx, right.qx) &&
-           same(left.qy, right.qy) && same(left.qz, right.qz) && same(left.qw, right.qw);
-}
-
 /// Whether a drive can be made of these values.
 [[nodiscard]] bool makeable(const Align3D& align) noexcept {
     return std::isfinite(align.x) && std::isfinite(align.y) && std::isfinite(align.z) && finite(align.qx) &&
@@ -72,6 +61,16 @@ constexpr float kRatioLimit = 1e4F;
 }
 
 } // namespace
+
+bool sameSpring(const Align3D& left, const Align3D& right) noexcept {
+    return same(left.hertz, right.hertz) && same(left.dampingRatio, right.dampingRatio) &&
+           same(left.maxForce, right.maxForce) && same(left.maxTorque, right.maxTorque);
+}
+
+bool sameAim(const Align3D& left, const Align3D& right) noexcept {
+    return same(left.x, right.x) && same(left.y, right.y) && same(left.z, right.z) && same(left.qx, right.qx) &&
+           same(left.qy, right.qy) && same(left.qz, right.qz) && same(left.qw, right.qw);
+}
 
 result::Result<Drives> Drives::resolve(const schema::SchemaRegistry& registry) {
     Drives drives;

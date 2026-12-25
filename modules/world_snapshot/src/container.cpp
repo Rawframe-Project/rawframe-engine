@@ -11,7 +11,8 @@ constexpr std::array<std::byte, 4> kFooterMagic = {std::byte{'R'}, std::byte{'F'
 bool knownKind(std::uint16_t kind) noexcept {
     return (kind >= static_cast<std::uint16_t>(ChunkKind::WorldHeader) &&
             kind <= static_cast<std::uint16_t>(ChunkKind::Queue)) ||
-           kind == static_cast<std::uint16_t>(ChunkKind::Lifecycle);
+           kind == static_cast<std::uint16_t>(ChunkKind::Lifecycle) ||
+           kind == static_cast<std::uint16_t>(ChunkKind::State);
 }
 
 } // namespace
@@ -29,7 +30,7 @@ void writePrologue(Output& out) {
     out.zeros(16);
 }
 
-result::Status readPrologue(std::span<const std::byte> artifact) {
+result::Result<std::uint16_t> readPrologue(std::span<const std::byte> artifact) {
     Input in{artifact};
     std::array<std::byte, 4> magic{};
     std::uint16_t generation = 0;
@@ -46,11 +47,11 @@ result::Status readPrologue(std::span<const std::byte> artifact) {
         !in.u32(chunkHeader) || !in.zeros(16)) {
         return malformed("the prologue is short or has a reserved byte set");
     }
-    if (generation != kGeneration || size != kPrologueSize || order != kLittleEndian || digest != kSha256 ||
-        codec != kPayloadCodec || features != 0 || chunkHeader != kChunkHeaderSize) {
+    if (generation < kFirstGeneration || generation > kGeneration || size != kPrologueSize || order != kLittleEndian ||
+        digest != kSha256 || codec != kPayloadCodec || features != 0 || chunkHeader != kChunkHeaderSize) {
         return malformed("the prologue names a generation, codec, or feature this reader does not have");
     }
-    return {};
+    return generation;
 }
 
 ChunkHeader writeChunk(Output& out,
@@ -103,7 +104,7 @@ result::Result<ChunkHeader> readChunk(std::span<const std::byte> artifact, std::
     }
     if (headerSize != kChunkHeaderSize || !knownKind(kind) || codec != kPayloadCodec || compression != kNoCompression ||
         flags != 0 || decoded != header.storedSize) {
-        return malformed("a chunk header names a kind, codec, compression, or flag generation 1 does not have");
+        return malformed("a chunk header names a kind, codec, compression, or flag this reader does not have");
     }
     header.kind = static_cast<ChunkKind>(kind);
     std::span<const std::byte> payload;
@@ -131,7 +132,7 @@ void writeFooter(Output& out, const Footer& footer) {
     out.zeros(16);
 }
 
-result::Result<Footer> readFooter(std::span<const std::byte> artifact) {
+result::Result<Footer> readFooter(std::span<const std::byte> artifact, std::uint16_t generation) {
     if (artifact.size() < kPrologueSize + kFooterSize) {
         return fail(
             result::ErrorClass::DataLoss, SnapshotError::Incomplete, "the artifact is too short to be complete");
@@ -140,7 +141,7 @@ result::Result<Footer> readFooter(std::span<const std::byte> artifact) {
     Input in{artifact.subspan(kAt)};
     std::array<std::byte, 4> magic{};
     std::uint16_t size = 0;
-    std::uint16_t generation = 0;
+    std::uint16_t named = 0;
     std::uint32_t flags = 0;
     Footer footer;
     if (!in.array(magic) || magic != kFooterMagic) {
@@ -148,12 +149,12 @@ result::Result<Footer> readFooter(std::span<const std::byte> artifact) {
                     SnapshotError::Incomplete,
                     "no completion footer: the artifact was not finished");
     }
-    if (!in.u16(size) || !in.u16(generation) || !in.u32(flags) || !in.zeros(4) || !in.u64(footer.manifestOffset) ||
+    if (!in.u16(size) || !in.u16(named) || !in.u32(flags) || !in.zeros(4) || !in.u64(footer.manifestOffset) ||
         !in.u64(footer.manifestSize) || !in.u64(footer.chunkCount) || !in.u64(footer.preFooterSize) ||
         !in.array(footer.digest) || !in.array(footer.manifestDigest) || !in.zeros(16)) {
         return malformed("the footer is short or has a reserved byte set");
     }
-    if (size != kFooterSize || generation != kGeneration || flags != 0 || footer.preFooterSize != kAt) {
+    if (size != kFooterSize || named != generation || flags != 0 || footer.preFooterSize != kAt) {
         return malformed("the footer's sizes or generation are wrong");
     }
     if (base::sha256(artifact.first(kAt)) != footer.digest) {

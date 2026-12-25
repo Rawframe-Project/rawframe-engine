@@ -1,0 +1,63 @@
+// The physics' part of a checkpoint: a World restored steps on by the same
+// bits as the one it was taken of, and one set up otherwise starts from the
+// bodies' components.
+
+#include "busy.h"
+#include "rawframe/test/test.h"
+
+using namespace rawframe;
+using namespace rawframe::physics2d_busy;
+
+namespace {
+
+/// The parts left aside.
+std::vector<std::string_view> restore(std::span<const std::byte> taken, Busy& into) {
+    world_snapshot::StatePart* const kPart = into.physics.get();
+    auto facts = world_snapshot::restore(taken, projection(), {}, {}, into.world, std::span{&kPart, 1});
+    RAWFRAME_EXPECT(facts.has_value());
+    into.tick = facts.has_value() ? facts->tick : world::TickIndex{};
+    return facts.has_value() ? facts->leftAside : std::vector<std::string_view>{};
+}
+
+} // namespace
+
+RAWFRAME_TEST(ARestoredWorldStepsAsTheOneItWasTakenOf) {
+    Busy first;
+    first.fill();
+    const std::vector<std::byte> kTaken = first.capture();
+    Busy second;
+    RAWFRAME_EXPECT(restore(kTaken, second).empty());
+    // What was just restored is what was taken, the library's bytes and all.
+    RAWFRAME_EXPECT(second.capture() == kTaken);
+    first.run(1);
+    second.run(1);
+    RAWFRAME_EXPECT(second.capture() == first.capture());
+    first.run(120);
+    second.run(120);
+    RAWFRAME_EXPECT(second.physics->digest() == first.physics->digest() && second.capture() == first.capture());
+
+    // Another gravity: the state is left aside, and every body made anew.
+    Physics2DSettings light = settings();
+    light.gravityY = -2;
+    Busy third{light};
+    RAWFRAME_EXPECT(restore(kTaken, third) == std::vector<std::string_view>{"rawframe.physics2d"});
+    third.run(1);
+    RAWFRAME_EXPECT(third.physics->statistics().bodiesMade == 21 && third.physics->statistics().bodiesRefused == 0);
+}
+
+RAWFRAME_TEST(ARestoredWorldLetsGoOfTheFirstBody) {
+    // Gone since the step, with nothing before it to take its turn after, and
+    // with a joint to one that is there.
+    Busy first;
+    const Body2D kBall{.motion = static_cast<std::uint8_t>(Motion::Dynamic), .width = 0.5F, .density = 1};
+    const world::EntityHandle kGone = first.body(kBall, {});
+    const world::EntityHandle kThere = first.body(kBall, {.x = 2});
+    first.give(*first.world.create(), Joint2D{.a = kGone, .b = kThere, .anchorBX = -2});
+    first.run(5);
+    must(first.world.destroy(kGone).has_value());
+    Busy second;
+    RAWFRAME_EXPECT(restore(first.capture(), second).empty());
+    first.run(2);
+    second.run(2);
+    RAWFRAME_EXPECT(second.capture() == first.capture());
+}

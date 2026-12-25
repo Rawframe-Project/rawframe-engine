@@ -6,17 +6,19 @@
 // one exchange. Capture and restore take and give bytes; where they are kept
 // is their caller's business.
 //
-// The container is generation 1: a prologue, a world header, the
+// The container is generation 2: a prologue, a world header, the
 // entity directory, component rows by type in row groups, the World's random
 // streams, the mods it ran with when there are any, each of its message
-// queues, its lifecycle when it has readers, a manifest, and a
-// completion footer, with SHA-256 over every chunk and the whole. Its
-// records are Rawframe's canonical field records rather than FlatBuffers.
+// queues, its lifecycle when it has readers, the states of its parts
+// (part.h) when there are any, a manifest, and a completion footer, with
+// SHA-256 over every chunk and the whole. Generation 1, which has no states,
+// is read too. Its records are Rawframe's canonical field records rather than FlatBuffers.
 
 #include "rawframe/base/sha256.h"
 #include "rawframe/result/result.h"
 #include "rawframe/world/time.h"
 #include "rawframe/world/world.h"
+#include "rawframe/world_snapshot/part.h"
 #include "rawframe/world_snapshot/projection.h"
 
 #include <cstddef>
@@ -24,6 +26,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace rawframe::world_snapshot {
@@ -99,6 +102,8 @@ struct CaptureSettings {
     world::TickRate rate;
     CheckpointIdentity identity;
     SnapshotLimits limits;
+    /// What is kept besides the World.
+    std::span<StatePart* const> parts = {};
 };
 
 /// The pinned additional memory: the most a staged capture holds
@@ -130,6 +135,9 @@ public:
     [[nodiscard]] bool empty() const noexcept {
         return state_ == nullptr;
     }
+    /// The parts whose state did not fit beside the World and is not in the
+    /// checkpoint, by name.
+    [[nodiscard]] std::vector<std::string_view> leftOut() const;
     /// For `seal`.
     [[nodiscard]] State* state() const noexcept {
         return state_.get();
@@ -147,13 +155,18 @@ struct CheckpointFacts {
     std::size_t rows = 0;
     std::size_t references = 0;
     Fingerprint digest{};
+    /// The parts whose state the artifact has and that left it aside, by
+    /// name: what steps with the World starts from its components alone.
+    std::vector<std::string_view> leftAside;
 };
 
 /// The artifact of `world` as `projection` selects it. The World is only
 /// read. Refuses (`limit_exceeded`) a World over the limits and
 /// (`invalid_argument`) a projection naming a component the World's registry
 /// lacks or that is not plain data of the projected size, or mods out of
-/// subject order, repeated, empty, or past their bounds.
+/// subject order, repeated, empty, or past their bounds, or two parts of one
+/// identity. A part's state is left out where the World and it together would
+/// be over the limits.
 [[nodiscard]] result::Result<std::vector<std::byte>>
 capture(const world::World& world, const SnapshotProjection& projection, const CaptureSettings& settings);
 
@@ -176,11 +189,15 @@ stage(const world::World& world, const SnapshotProjection& projection, const Cap
 /// context, before anything else of the identity), the identity and
 /// projection fingerprints, limits, and every reference. On failure the
 /// candidate may hold part of the state and must be discarded; the World in
-/// use was never involved.
+/// use was never involved. Each of `parts` is given its state last, the
+/// candidate whole; one that has none in the artifact is not asked, and a state
+/// none of them is known by is passed over. Where a later one refuses, those
+/// before it have taken theirs.
 [[nodiscard]] result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
                                                       const SnapshotProjection& projection,
                                                       const CheckpointIdentity& identity,
                                                       const SnapshotLimits& limits,
-                                                      world::World& candidate);
+                                                      world::World& candidate,
+                                                      std::span<StatePart* const> parts = {});
 
 } // namespace rawframe::world_snapshot

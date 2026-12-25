@@ -34,6 +34,7 @@ public:
                 *plan_->physics3d(),
                 {.executor = context.cpuExecutor(), .owner = context.owner(), .scope = &context.scope()}));
         RAWFRAME_TRY(simulation->addSystems(*physics_));
+        RAWFRAME_TRY(simulation->addCheckpointPart(*physics_));
         plan_->attach(physics_.get());
         return {};
     }

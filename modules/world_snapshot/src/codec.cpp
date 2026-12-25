@@ -31,10 +31,14 @@ bool readTotals(Input& in, Totals& totals) {
 } // namespace
 
 Subject subjectOf(schema::ComponentTypeId id) noexcept {
+    return subjectOf(id.value);
+}
+
+Subject subjectOf(base::Bits128 id) noexcept {
     Subject subject{};
     for (std::size_t index = 0; index < 8; ++index) {
-        subject[index] = static_cast<std::byte>((id.value.high >> (8U * (7 - index))) & 0xFFU);
-        subject[8 + index] = static_cast<std::byte>((id.value.low >> (8U * (7 - index))) & 0xFFU);
+        subject[index] = static_cast<std::byte>((id.high >> (8U * (7 - index))) & 0xFFU);
+        subject[8 + index] = static_cast<std::byte>((id.low >> (8U * (7 - index))) & 0xFFU);
     }
     return subject;
 }
@@ -49,7 +53,7 @@ void writeWorldHeader(Output& out, const WorldHeader& header) {
     // Content catalogs: none until packages exist.
     out.u64(0);
     writeTotals(out, header.totals);
-    // Feature bits: none in generation 1.
+    // Feature bits: none yet.
     out.u64(0);
 }
 
@@ -65,7 +69,7 @@ result::Result<WorldHeader> readWorldHeader(std::span<const std::byte> payload) 
         return malformed("the world header is not its exact length");
     }
     if (namespaces != 0 || catalogs != 0 || features != 0) {
-        return malformed("the world header names namespaces, catalogs, or features generation 1 does not have");
+        return malformed("the world header names namespaces, catalogs, or features this reader does not have");
     }
     return header;
 }
@@ -222,7 +226,7 @@ result::Result<Manifest> readManifest(std::span<const std::byte> payload, std::u
             return malformed("a manifest entry is short or has a reserved byte set");
         }
         if (decoded != entry.storedSize || codec != kPayloadCodec || compression != kNoCompression) {
-            return malformed("a manifest entry names a codec or compression generation 1 does not have");
+            return malformed("a manifest entry names a codec or compression this reader does not have");
         }
         entry.kind = static_cast<ChunkKind>(kind);
         manifest.entries.push_back(entry);

@@ -116,6 +116,17 @@ public:
         return {};
     }
 
+    result::Status addCheckpointPart(world_snapshot::StatePart& part) override {
+        if (started_) {
+            return alreadyStarted("a checkpoint's parts are added before the World starts");
+        }
+        parts_.push_back(&part);
+        return {};
+    }
+    std::span<world_snapshot::StatePart* const> checkpointParts() const noexcept override {
+        return parts_;
+    }
+
     world::World* world() noexcept override {
         return world_.get();
     }
@@ -378,6 +389,7 @@ private:
     }
     schema::RegistryBuilder registryBuilder_;
     std::vector<SystemContributor*> contributors_;
+    std::vector<world_snapshot::StatePart*> parts_;
     std::shared_ptr<const schema::SchemaRegistry> registry_;
     std::unique_ptr<world::World> world_;
     std::optional<world::Schedule> schedule_;
