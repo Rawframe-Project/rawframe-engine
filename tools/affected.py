@@ -2,6 +2,7 @@
 """The tests a change can reach, for the check's push tier.
 
     tools/affected.py <build tree> [<base>]
+    tools/affected.py --meets <head> [<main>]
 
 Prints the names of the tests in <build tree> that the change since <base>
 (the merge base with origin/main unless named), together with the working
@@ -15,6 +16,14 @@ adds. A change the graph cannot place (the build's own files otherwise, a
 vendored library, a game, a template, a test harness) reaches every test;
 one that no test reads (the check's own scripts, documents) reaches none,
 the full check after the push running everything.
+
+With --meets it says instead where <head> and what <main> (origin/main unless
+named) has taken since <head> left it can break each other, each being right
+alone: the modules, hosts and scenarios that one of the two changed and the
+other's change reaches, one per line, or nothing. `everything` stands for a
+change the graph cannot place. Where it prints nothing, no build of the two
+together can fail that did not fail for one of them; the rules that count
+lines or read documents still can.
 """
 
 import pathlib
@@ -85,7 +94,66 @@ def tests_in(tree, directory):
     return re.findall(r"^\s*Test\s+#\d+: (\S+)", listed, re.MULTILINE)
 
 
+def touched(paths, depends, programs):
+    """What a change of `paths` is in: modules and hosts by name, the scenarios,
+    and `everything` for what the graph cannot place."""
+    owners = {directory: name for name, directory in programs.items()}
+    names = set()
+    for path in paths:
+        parts = path.split("/")
+        if UNREAD.match(path) or parts[0] in ("docs", "games", "tools"):
+            continue
+        if parts[0] == "modules" and len(parts) > 1 and parts[1] in depends:
+            names.add(parts[1])
+        elif "/".join(parts[:2]) in owners:
+            names.add(owners["/".join(parts[:2])])
+        elif path.startswith("tests/scenarios/"):
+            names.add("scenarios")
+        else:
+            names.add("everything")
+    return names
+
+
+def reaching(names, depends):
+    """`names` and all that depends on one of them, to the top."""
+    reached = set(names)
+    grown = True
+    while grown:
+        grown = False
+        for name, deps in depends.items():
+            if name not in reached and deps & reached:
+                reached.add(name)
+                grown = True
+    if reached:
+        reached.add("scenarios")
+    return reached
+
+
+def meets(ours, theirs, depends):
+    """Where one side's change is in what the other's reaches."""
+    if not ours or not theirs:
+        return set()
+    if "everything" in ours | theirs:
+        return {"everything"}
+    return (reaching(ours, depends) & theirs) | (reaching(theirs, depends) & ours)
+
+
+def print_meets(head, main_line):
+    base = run("git", "merge-base", head, main_line).strip()
+    if not base:
+        sys.exit(f"affected.py: {head} and {main_line} have nothing in common")
+    depends = graph()
+    programs = hosts()
+    ours, theirs = (touched(run("git", "diff", "--name-only", base, side).split(), depends, programs)
+                    for side in (head, main_line))
+    for name in sorted(meets(ours, theirs, depends)):
+        print(name)
+
+
 def main():
+    if sys.argv[1] == "--meets":
+        print_meets(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "origin/main")
+        return
     tree = pathlib.Path(sys.argv[1])
     if not tree.is_absolute():
         tree = ROOT / tree
@@ -119,15 +187,7 @@ def main():
         return
     if not reached and not directories:
         return
-    # Every module and host that depends on a reached module, to the top.
-    grown = True
-    while grown:
-        grown = False
-        for name, deps in depends.items():
-            if name not in reached and deps & reached:
-                reached.add(name)
-                grown = True
-    for name in reached:
+    for name in reaching(reached, depends):
         if (ROOT / "modules" / name).is_dir():
             directories.add(f"modules/{name}")
         if name in programs:

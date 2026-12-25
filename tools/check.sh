@@ -118,6 +118,7 @@ rules() {
     python3 tools/click_test.py -q || fail "click.py's tests"
     python3 tools/reap_test.py -q || fail "reap.py's tests"
     python3 tools/quarantined_test.py -q || fail "quarantined.py's tests"
+    python3 tools/affected_test.py -q || fail "affected.py's tests"
     python3 tools/gen_shaders.py --check || fail "the shader containers' stamps"
     python3 tools/gen_shaders_test.py -q || fail "gen_shaders.py's tests"
     python3 tools/make_functions_test.py -q || fail "make_functions.py's tests"
