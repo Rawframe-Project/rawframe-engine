@@ -176,7 +176,7 @@ void Scene::State::lights() {
     }
 }
 
-const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes& eyes) {
+void Scene::State::open(const SceneCamera& camera) {
     frame.eye = camera.eye;
     frame.headset = camera.head.has_value();
     frame.air = airOf(fogNow, camera.eye[1]);
@@ -191,6 +191,20 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         std::swap(before, latest);
     }
     undrawn = false;
+    std::array<double, 3> moved{};
+    for (std::size_t axis = 0; axis < 3 && before.eye.has_value(); ++axis) {
+        moved[axis] = camera.eye[axis] - (*before.eye)[axis];
+    }
+    continuous = before.eye.has_value() &&
+                 (moved[0] * moved[0]) + (moved[1] * moved[1]) + (moved[2] * moved[2]) <= kCutDistance * kCutDistance;
+    // After a cut, or for a picture that follows none, as a light bake's are,
+    // nothing is as it is because of the frame before.
+    if (!continuous || !(camera.elapsed > 0)) {
+        shadowed.clear();
+        mirrorBefore.reset();
+        mirrorsResting.clear();
+        shadowedAlone = false;
+    }
     latest.placed.clear();
     latest.elapsed = camera.elapsed;
     frame.time = {seconds, before.seconds.value_or(seconds)};
@@ -239,17 +253,22 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.lightsOverLimit = 0;
     frame.clusterOverflow = 0;
     lights();
+}
+
+void Scene::State::choose(const SceneCamera& camera) {
+    // A mirror's view shows what the view's scene extracted.
+    const State& kFrom = lender != nullptr ? *lender : *this;
     candidates.clear();
     sunCandidates.clear();
     const bool kLightShadows =
-        settings.lightShadows.side > 0 && std::ranges::any_of(punctual, [](const LightInstance& light) {
+        settings.lightShadows.side > 0 && std::ranges::any_of(kFrom.punctual, [](const LightInstance& light) {
             return light.light.shadows && light.light.lumens > 0;
         });
     covers.into(materials, settings.limits, frame);
     stands.into(materials, settings.limits, frame);
     namePlants();
     order.clear();
-    for (const ModelInstance& instance : extracted) {
+    for (const ModelInstance& instance : kFrom.extracted) {
         order.push_back(&instance);
     }
     std::ranges::sort(order, [](const ModelInstance* left, const ModelInstance* right) {
@@ -436,7 +455,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         // shadows' alike, and the frame before's; past the
         // frame's room, drawn as bound.
         if (instance->joints != 0 &&
-            !paletteInto(std::span{posed}.subspan(instance->palette, instance->joints),
+            !paletteInto(std::span{kFrom.posed}.subspan(instance->palette, instance->joints),
                          kWas != nullptr ? before.placed.paletteOf(*kWas) : std::span<const Matrix>{},
                          settings.limits.maximumPalette,
                          frame.palette,
@@ -649,18 +668,10 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     temporal(camera, kSees);
     frame.metering.snap = frame.metering.enabled && (!before.metered || !continuous);
     latest.metered = frame.metering.enabled;
-    // After a cut, or for a picture that follows none, as a light bake's are,
-    // nothing is as it is because of the frame before.
-    if (!continuous || !(camera.elapsed > 0)) {
-        shadowed.clear();
-        mirrorBefore.reset();
-        mirrorsResting.clear();
-        shadowedAlone = false;
-    }
     // The lights and the decals in one clustered structure.
     named.clear();
     clusterLights(frame,
-                  punctual,
+                  kFrom.punctual,
                   camera,
                   {kRight, kUp, kForward},
                   {.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear},
@@ -675,8 +686,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   settings.limits,
                   named);
     clusterProbes(frame,
-                  probes,
-                  volumes,
+                  kFrom.probes,
+                  kFrom.volumes,
                   camera,
                   {kRight, kUp, kForward},
                   {.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear},
@@ -684,15 +695,35 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   named);
     packClusters(frame, named, settings.limits);
     shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits);
-    playParticles(camera, eyes);
+}
+
+void Scene::State::close(const SceneCamera& camera) {
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
     // The gizmo over the picture, at its size on the screen.
     frame.overlay.clear();
-    if (gizmo.has_value() && kSees) {
+    if (gizmo.has_value() && seesOf(camera)) {
         addGizmo(frame, *gizmo, gizmoLit, camera.eye, camera.fovY);
     }
-    frame.ground = ground && kSees;
+    frame.ground = ground && seesOf(camera);
+}
+
+const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes& eyes) {
+    open(camera);
+    if (beside.thread.has_value()) {
+        beside.camera = &camera;
+        beside.eyes = &eyes;
+        beside.thread->begin();
+        choose(camera);
+        beside.thread->finish();
+    } else {
+        choose(camera);
+        playParticles(camera, eyes);
+        reflect(camera);
+    }
+    lendShadows();
+    close(camera);
+    castIntoCascades(camera);
     return frame;
 }
 
@@ -986,12 +1017,6 @@ void Scene::State::temporal(const SceneCamera& camera, bool sees) {
     frame.samples = settings.antiAliasing == AntiAliasing::Msaa && sees ? settings.multisamples : 1;
     now.jitter = now.enabled ? temporalJitter(frames) : std::array<float, 2>{0, 0};
     const Matrix kViewProjection = times(frame.projection, frame.view);
-    std::array<double, 3> moved{};
-    for (std::size_t axis = 0; axis < 3 && before.eye.has_value(); ++axis) {
-        moved[axis] = camera.eye[axis] - (*before.eye)[axis];
-    }
-    continuous = before.eye.has_value() &&
-                 (moved[0] * moved[0]) + (moved[1] * moved[1]) + (moved[2] * moved[2]) <= kCutDistance * kCutDistance;
     now.history = now.enabled && continuous;
     now.previousViewProjection = kViewProjection;
     if (now.history) {
@@ -1000,8 +1025,8 @@ void Scene::State::temporal(const SceneCamera& camera, bool sees) {
         now.previousViewProjection = before.viewProjection;
         for (std::size_t row = 0; row < 4; ++row) {
             for (std::size_t axis = 0; axis < 3; ++axis) {
-                now.previousViewProjection[12 + row] +=
-                    before.viewProjection[(axis * 4) + row] * static_cast<float>(moved[axis]);
+                now.previousViewProjection[12 + row] += before.viewProjection[(axis * 4) + row] *
+                                                        static_cast<float>(camera.eye[axis] - (*before.eye)[axis]);
             }
         }
     }
@@ -1270,17 +1295,20 @@ void Scene::undrawn() noexcept {
 }
 
 const SceneFrame& Scene::queue(const SceneCamera& camera) {
-    const SceneFrame& kFrame = state_->queue(camera);
-    state_->reflect(camera);
-    state_->castIntoCascades(camera);
-    return kFrame;
+    return state_->queue(camera);
+}
+
+void Scene::queueBeside() {
+    if (!state_->beside.thread.has_value()) {
+        state_->beside.thread.emplace([state = state_.get()] {
+            state->playParticles(*state->beside.camera, *state->beside.eyes);
+            state->reflect(*state->beside.camera);
+        });
+    }
 }
 
 const SceneFrame& Scene::queueEye(const SceneCamera& camera, const HeadsEyes& eyes) {
-    const SceneFrame& kFrame = state_->queue(camera, eyes);
-    state_->reflect(camera);
-    state_->castIntoCascades(camera);
-    return kFrame;
+    return state_->queue(camera, eyes);
 }
 
 void Scene::replaceMaterials(std::vector<SceneMaterial> materials,

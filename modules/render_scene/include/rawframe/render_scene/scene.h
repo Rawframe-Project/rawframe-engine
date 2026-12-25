@@ -1276,6 +1276,10 @@ public:
     /// through `camera` and culled to its view, those in view in the order
     /// of their meshes, then of their entities, then of their components.
     const SceneFrame& queue(const SceneCamera& camera);
+    /// From the next frame on works out the particles and the mirror's view on a
+    /// thread of the scene's own, beside the rest of the frame. It is the same
+    /// frame either way.
+    void queueBeside();
     /// As `queue`, for one eye of a headset. What an effect does and how its
     /// particles hide the light does not depend on the eye: the scene of the
     /// first plays them for all, from the cameras' `head`, whatever any eye

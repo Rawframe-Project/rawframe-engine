@@ -60,6 +60,7 @@ struct Water : Rig {
                                 .clouds = kCloudsId,
                                 .mirror = kMirrorId,
                                 .points = {kPointId},
+                                .emitters = {kEmitterId},
                                 .volumes = {kVolumeId},
                                 .volumeDocuments = {{.id = kRoom, .volume = room()}},
                                 .meshes = {{.id = kSheet, .mesh = sheet()},
@@ -99,10 +100,18 @@ SceneCamera across() {
     return {.eye = {3, 10, 40}, .yaw = 0.2F, .pitch = -0.2F, .fovY = 1, .near = 0.1F, .aspect = 1.5F};
 }
 
-} // namespace
-
-RAWFRAME_TEST(AMirrorShowsWhatTheEyeSeesInItWhereItSeesIt) {
+/// The same whether the mirror's view and the particles are worked out in
+/// their turn or beside the rest: the particles, and what casts into the sun's
+/// shadows, which waits for both.
+std::pair<std::vector<particles::EmitterDraw>, std::size_t> seenInTheWater(bool beside) {
     Water rig;
+    if (beside) {
+        rig.scene->queueBeside();
+    }
+    const world::EntityHandle kSteam = *rig.world.create();
+    particles::ParticleEmitter steam{.rate = 10, .lifetime = 1, .speed = 0, .sizeStart = 4};
+    RAWFRAME_EXPECT(rig.world.insertErased(kSteam, *rig.schema->find(kEmitterId), &steam).has_value() &&
+                    rig.world.insert(kSteam, *rig.schema->key<physics3d::Pose3D>(), {.y = 6, .qw = 1}).has_value());
     static_cast<void>(rig.lay({.y = 2}, 200));
     LightVolume lit{.volume = kRoom};
     RAWFRAME_EXPECT(
@@ -123,10 +132,12 @@ RAWFRAME_TEST(AMirrorShowsWhatTheEyeSeesInItWhereItSeesIt) {
             rig.world.insertErased(kLamp, *rig.schema->find(kPointId), &lamp).has_value() &&
             rig.world.insert(kLamp, *rig.schema->key<physics3d::Pose3D>(), {.y = 8, .z = kZ, .qw = 1}).has_value());
     }
-    const SceneFrame& kFrame = rig.frame(across());
+    SceneCamera camera = across();
+    camera.elapsed = 1;
+    const SceneFrame& kFrame = rig.frame(camera);
     RAWFRAME_EXPECT(kFrame.mirror.has_value() && kFrame.mirror->frame != nullptr);
     if (!kFrame.mirror.has_value()) {
-        return;
+        return {};
     }
     const SceneFrame& kShown = *kFrame.mirror->frame;
     // Its lamps cast from the squares they have in the view.
@@ -164,6 +175,14 @@ RAWFRAME_TEST(AMirrorShowsWhatTheEyeSeesInItWhereItSeesIt) {
                          (kView[4] * ((kView[1] * kView[10]) - (kView[2] * kView[9]))) +
                          (kView[8] * ((kView[1] * kView[6]) - (kView[2] * kView[5])));
     RAWFRAME_EXPECT(near(kTurns, 1, 1e-3F));
+    return {kFrame.particles.emitters, kFrame.shadows.casters.size()};
+}
+
+} // namespace
+
+RAWFRAME_TEST(AMirrorShowsWhatTheEyeSeesInItWhereItSeesIt) {
+    const auto kInTurn = seenInTheWater(false);
+    RAWFRAME_EXPECT(kInTurn.first.size() == 1 && kInTurn.second > 0 && kInTurn == seenInTheWater(true));
 }
 
 RAWFRAME_TEST(AMirrorsModelsAreAsFineAsItsPictureShows) {

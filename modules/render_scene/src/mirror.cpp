@@ -341,13 +341,15 @@ void Scene::State::reflect(const SceneCamera& camera) {
     }
     mirrorBefore = MirrorHeld{.entity = chosen->entity, .mirror = chosen->mirror, .share = shows};
     // A scene of its own that borrows this one's meshes and what it
-    // extracted, so queueing it moves nothing of the view's history.
+    // extracted, so queueing it moves nothing of the view's history. It has no
+    // particles.
     if (reflecting == nullptr) {
         reflecting = std::make_unique<State>();
         reflecting->settings.limits = settings.limits;
         reflecting->settings.lightShadows.side = 0;
         reflecting->settings.antiAliasing = AntiAliasing::Off;
         reflecting->meshes = meshes;
+        reflecting->lender = this;
     }
     State& shown = *reflecting;
     shown.materials = materials;
@@ -376,13 +378,6 @@ void Scene::State::reflect(const SceneCamera& camera) {
     shown.settings.shadows.side = std::max(settings.shadows.side / 2, 1U);
     shown.settings.shadows.cascades = shadowedAlone ? settings.shadows.cascades : 0;
     shown.blowing = blowing;
-    const auto kLend = [this, &shown] {
-        std::swap(extracted, shown.extracted);
-        std::swap(posed, shown.posed);
-        std::swap(punctual, shown.punctual);
-        std::swap(probes, shown.probes);
-        std::swap(volumes, shown.volumes);
-    };
     const std::array<float, 4> kWindow = windowOf(chosen->bounds, kView);
     const float kAsked = chosen->mirror.smallest;
     shown.behind = Behind{.normal = chosen->side.normal,
@@ -395,25 +390,11 @@ void Scene::State::reflect(const SceneCamera& camera) {
                                       : kAsked < 0 ? 0.0F
                                                    : kSmallest,
                           .withoutLayer = chosen->mirror.withoutLayer};
-    kLend();
-    static_cast<void>(shown.queue(shownFrom));
+    shown.open(shownFrom);
+    shown.choose(shownFrom);
     shown.castIntoCascades(shownFrom);
     if (!shadowedAlone) {
         shadowedAlike = shownFrom;
-    }
-    kLend();
-    // A lamp's squares are the same from anywhere: its shadows are those it has
-    // in the view.
-    for (std::size_t at = 0; at < shown.shadowed.size(); ++at) {
-        const ShadowAsker& kLamp = shown.shadowed[at];
-        const auto kSeen = std::ranges::find_if(shadowed, [&kLamp](const ShadowAsker& asker) {
-            return asker.entity == kLamp.entity && asker.spot == kLamp.spot;
-        });
-        if (kSeen != shadowed.end()) {
-            const SceneLight& kLight = frame.lights3d[static_cast<std::size_t>(kSeen - shadowed.begin())];
-            shown.frame.lights3d[at].shadowSlot = kLight.shadowSlot;
-            shown.frame.lights3d[at].shadowSlots = kLight.shadowSlots;
-        }
     }
     // The sky as it is seen, whatever share of it lights the World, but for
     // the sun's disc and glow, whose reflection is the surface's own
@@ -429,6 +410,25 @@ void Scene::State::reflect(const SceneCamera& camera) {
                                .reach = std::max(chosen->mirror.reach, 0.0F),
                                .share = shows,
                                .frame = &shown.frame};
+}
+
+void Scene::State::lendShadows() {
+    if (!frame.mirror.has_value()) {
+        return;
+    }
+    // A lamp's squares are the same from anywhere: its shadows are those it has
+    // in the view.
+    for (std::size_t at = 0; at < reflecting->shadowed.size(); ++at) {
+        const ShadowAsker& kLamp = reflecting->shadowed[at];
+        const auto kSeen = std::ranges::find_if(shadowed, [&kLamp](const ShadowAsker& asker) {
+            return asker.entity == kLamp.entity && asker.spot == kLamp.spot;
+        });
+        if (kSeen != shadowed.end()) {
+            const SceneLight& kLight = frame.lights3d[static_cast<std::size_t>(kSeen - shadowed.begin())];
+            reflecting->frame.lights3d[at].shadowSlot = kLight.shadowSlot;
+            reflecting->frame.lights3d[at].shadowSlots = kLight.shadowSlots;
+        }
+    }
 }
 
 } // namespace rawframe::render_scene
