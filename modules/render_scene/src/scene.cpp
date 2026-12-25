@@ -456,7 +456,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         const auto kDraw = [&](std::span<const Run> runs,
                                std::span<const Run> casts,
                                const Vector& center,
-                               float radius) {
+                               float radius,
+                               const std::array<Vector, 3>& half) {
             const std::size_t kFirst = seen.size();
             kJoin(runs, seen);
             std::span<const SceneDraw> casters = std::span{seen}.subspan(kFirst);
@@ -476,10 +477,10 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
             for (const SceneDraw& kRun : casters) {
                 if (kLightShadows) {
-                    candidates.push_back({.draw = kRun, .center = center, .radius = radius});
+                    candidates.push_back({.draw = kRun, .center = center, .radius = radius, .half = half});
                 }
                 if (frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance) {
-                    sunCandidates.push_back({.draw = kRun, .center = center, .radius = radius});
+                    sunCandidates.push_back({.draw = kRun, .center = center, .radius = radius, .half = half});
                 }
             }
             const Vector kSeen = {(kRight[0] * center[0]) + (kRight[1] * center[1]) + (kRight[2] * center[2]),
@@ -534,6 +535,10 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
             hidden = true;
         }
+        // The box about a sphere, where no closer one is known.
+        const auto kAbout = [](float radius) {
+            return std::array<Vector, 3>{{{radius, 0, 0}, {0, radius, 0}, {0, 0, radius}}};
+        };
         if (kBounds.chunks.empty()) {
             // A posed mesh may reach past its bind's bounds: twice as far
             // holds a limb swung about its middle.
@@ -541,17 +546,24 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             const float kRadius = kBounds.radius * (instance->joints != 0 ? 2.0F : 1.0F) * kLargest;
             // What a material moves is drawn whole: a flat flag needs all its
             // vertices to wave, and no level's error tells of that.
-            const bool kMoves = kBounds.levels.size() > 1 && std::ranges::any_of(kBounds.levels.front().runs, kIsMoved);
+            const bool kMoves = std::ranges::any_of(kBounds.levels.front().runs, kIsMoved);
             const DrawnLevel& kLevel =
                 kMoves ? kBounds.levels.front() : levelSeen(kBounds.levels, kCenter, kRadius, kLargest, kHalfLine);
-            static_cast<void>(kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius));
+            // A pose, and a material that moves its vertices, may take them past the
+            // box they rest in.
+            std::array<Vector, 3> half = kAbout(kRadius);
+            for (std::size_t axis = 0; axis < 3 && instance->joints == 0 && !kMoves; ++axis) {
+                const float kSide = kScale[axis] * (kBounds.high[axis] - kBounds.low[axis]) / 2;
+                half[axis] = {kTurn[axis][0] * kSide, kTurn[axis][1] * kSide, kTurn[axis][2] * kSide};
+            }
+            static_cast<void>(kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius, half));
         }
         for (const Chunked& kChunk : kBounds.chunks) {
             const Vector kCenter = kPlaced(kChunk.center);
             const float kRadius = kChunk.radius * kLargest;
             draw.mesh = kChunk.mesh;
             const DrawnLevel& kLevel = levelSeen(kChunk.levels, kCenter, kRadius, kLargest, kHalfLine);
-            const bool kIn = kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius);
+            const bool kIn = kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius, kAbout(kRadius));
             chunks += kIn ? 1 : 0;
             frame.chunksCulled += kIn ? 0 : 1;
         }
@@ -855,19 +867,13 @@ void Scene::State::castIntoCascades() {
     for (std::size_t at = 0; at < shadows.count; ++at) {
         ShadowCascade& cascade = shadows.cascades[at];
         const Matrix& kSeen = cascade.viewProjection;
-        // How far a meter reaches along each of the cascade's axes.
-        std::array<float, 3> reach{};
-        for (std::size_t row = 0; row < 3; ++row) {
-            reach[row] = std::sqrt((kSeen[row] * kSeen[row]) + (kSeen[4 + row] * kSeen[4 + row]) +
-                                   (kSeen[8 + row] * kSeen[8 + row]));
-        }
         cascade.firstCaster = static_cast<std::uint32_t>(shadows.casters.size());
         for (const ShadowCandidate& candidate : sunCandidates) {
             bool inside = true;
             for (std::size_t row = 0; row < 3; ++row) {
                 const float kAt = (kSeen[row] * candidate.center[0]) + (kSeen[4 + row] * candidate.center[1]) +
                                   (kSeen[8 + row] * candidate.center[2]) + kSeen[12 + row];
-                const float kMargin = candidate.radius * reach[row];
+                const float kMargin = candidate.along({kSeen[row], kSeen[4 + row], kSeen[8 + row]});
                 inside = inside && kAt >= (row == 2 ? 0.0F : -1.0F) - kMargin && kAt <= 1 + kMargin;
             }
             if (!inside) {
