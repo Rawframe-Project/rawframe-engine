@@ -201,7 +201,7 @@ result::Result<texture::Texture> cookTexture(const Image& image, const CookSetti
     } else if (settings.compression == Compression::Etc2Rgba8) {
         format = settings.srgb ? Format::Etc2Rgba8Srgb : Format::Etc2Rgba8;
     }
-    texture::Texture cooked{.format = format};
+    texture::Texture cooked{.format = format, .smooth = !settings.exact && !kWholeBlocks};
     RAWFRAME_TRY_ASSIGN(texture::Level first, levelOf(image, format));
     cooked.levels.push_back(std::move(first));
     Image current;

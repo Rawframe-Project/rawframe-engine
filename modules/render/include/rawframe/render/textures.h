@@ -142,7 +142,8 @@ public:
     [[nodiscard]] std::uint64_t bytes() const noexcept;
     /// What this frame's uploads take of it, once chosen.
     [[nodiscard]] UploadTakes takes() const noexcept;
-    /// Whether the texture `id` is not held, and `image` could be.
+    /// Whether the texture `id` is not held, and `image` could be: not one in a
+    /// format or of sides that this device never makes.
     [[nodiscard]] bool couldHold(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image) const;
     /// Whether the texture `id` is held whole.
     [[nodiscard]] bool holds(std::uint64_t id) const noexcept;
@@ -150,8 +151,9 @@ public:
     /// format the device does not sample or for want of room, each once:
     /// for the drawer to say which (`sayRefused`).
     [[nodiscard]] std::vector<RefusedTexture> refused();
-    /// Whether `choose` refused the texture `id` ever.
-    [[nodiscard]] bool refusedEver(std::uint64_t id) const noexcept;
+    /// Whether `choose` refused the texture `id` in the open frame: it is drawn
+    /// white, and nothing more of it is waited for.
+    [[nodiscard]] bool refusedNow(std::uint64_t id) const noexcept;
     /// Brings every chosen texture into the open frame.
     [[nodiscard]] result::Status import();
     /// Lends the drawer a texture another recorder made in the open frame,
@@ -166,10 +168,12 @@ public:
     /// Those of them whose levels this frame writes, for the pass `write`
     /// records into to declare as copy destinations.
     [[nodiscard]] std::vector<std::uint64_t> uploading() const;
-    /// The chosen texture `id`'s id in the open frame, and whether its
-    /// levels are block-compressed; 0 and false for one not chosen.
+    /// The chosen texture `id`'s id in the open frame, and whether it is
+    /// filtered where nothing else says how it is sampled: one that its author
+    /// did not keep exact (`texture::Texture::smooth`). 0 and false for one not
+    /// chosen.
     [[nodiscard]] std::uint64_t resource(std::uint64_t id) const noexcept;
-    [[nodiscard]] bool compressed(std::uint64_t id) const noexcept;
+    [[nodiscard]] bool smooth(std::uint64_t id) const noexcept;
     /// What the chosen texture `id` is drawn from in the open frame: the
     /// image it was chosen with, or the one before while that one is still
     /// on its way; none for one not chosen.

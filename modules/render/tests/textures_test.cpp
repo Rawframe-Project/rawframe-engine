@@ -366,7 +366,10 @@ RAWFRAME_TEST(ATextureInAFormatTheDeviceCannotSampleIsRefusedOnce) {
         // Sides that end within a block are refused where the format is not.
         texture::Texture odd{.format = kFormat};
         odd.levels.push_back({.width = 6, .height = 4, .bytes = std::vector<std::byte>(2 * 16)});
-        RAWFRAME_EXPECT(!held.choose(id + 50, std::make_shared<const texture::Texture>(std::move(odd))));
+        const auto kEndsWithin = std::make_shared<const texture::Texture>(std::move(odd));
+        RAWFRAME_EXPECT(!held.choose(id + 50, kEndsWithin) && held.refusedNow(id + 50) && !held.refusedNow(id + 60));
+        // And no room is made for them ahead.
+        RAWFRAME_EXPECT(!held.couldHold(id + 60, kEndsWithin) && held.prepare(id + 60, kEndsWithin) == 0);
         const std::vector<render::RefusedTexture> kOdd = held.refused();
         const render::RefusedTexture kNoBlocks{.id = id + 50, .format = kFormat, .notMade = kSampled};
         RAWFRAME_EXPECT(kOdd.size() == 1 && kOdd[0] == kNoBlocks);

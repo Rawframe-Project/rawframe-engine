@@ -316,15 +316,17 @@ RAWFRAME_TEST(PhoneFormsCookTheSameEveryTimeAndStayClose) {
     }
 }
 
-RAWFRAME_TEST(APictureOfNoWholeBlocksIsKeptExact) {
+RAWFRAME_TEST(APictureOfNoWholeBlocksIsKeptAsItIs) {
     // A device makes no block-compressed texture of it: it was never drawn.
     for (const auto& [kWidth, kHeight] : {std::pair{6U, 4U}, std::pair{4U, 3U}}) {
         const Image kImage{
             .width = kWidth, .height = kHeight, .rgba = std::vector<std::byte>(std::size_t{kWidth} * kHeight * 4)};
+        // One kept exact as its author asked is not filtered.
+        RAWFRAME_EXPECT(!cookTexture(kImage, {.exact = true})->smooth);
         for (const Compression kCompression : {Compression::Bc7, Compression::Astc4x4, Compression::Etc2Rgba8}) {
             const auto kMade = cookTexture(kImage, {.srgb = false, .compression = kCompression});
             RAWFRAME_EXPECT(kMade.has_value() && kMade->format == texture::Format::Rgba8 &&
-                            kMade->levels[0].bytes == kImage.rgba);
+                            kMade->levels[0].bytes == kImage.rgba && kMade->smooth);
         }
     }
 }

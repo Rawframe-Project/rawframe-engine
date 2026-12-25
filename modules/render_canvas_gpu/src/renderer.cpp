@@ -324,7 +324,13 @@ struct CanvasRenderer::State {
     /// nought for one that is still to come.
     [[nodiscard]] std::uint64_t shownOf(std::uint64_t id) const {
         const std::uint64_t kHeld = held->resource(id);
-        return kHeld == 0 && held->refusedEver(id) ? held->resource(0) : kHeld;
+        return kHeld == 0 && held->refusedNow(id) ? held->resource(0) : kHeld;
+    }
+
+    /// Chooses the texture `id`. Whether nothing more of it is to come: it is
+    /// there, or refused and drawn white.
+    bool settled(std::uint64_t id, const TextureSource& source) {
+        return held->choose(id, source ? source(id) : nullptr) || held->refusedNow(id);
     }
 
     /// Chooses the textures this frame draws from; a draw whose texture
@@ -338,7 +344,7 @@ struct CanvasRenderer::State {
         for (const render_canvas::CanvasDraw& draw : canvas.draws) {
             for (const std::uint64_t kId : {draw.texture, materialOf(canvas, draw).sampled.id}) {
                 if (kId != 0) {
-                    missing += held->choose(kId, source ? source(kId) : nullptr) ? 0 : 1;
+                    missing += settled(kId, source) ? 0 : 1;
                 }
             }
         }
@@ -353,7 +359,7 @@ struct CanvasRenderer::State {
         for (const std::uint32_t kMaterial : shown) {
             const std::uint64_t kId = kMaterial < canvas.materials.size() ? canvas.materials[kMaterial].sampled.id : 0;
             if (kId != 0) {
-                missing += held->choose(kId, source ? source(kId) : nullptr) ? 0 : 1;
+                missing += settled(kId, source) ? 0 : 1;
             }
         }
     }
@@ -688,7 +694,7 @@ struct CanvasRenderer::State {
                 block.size = sizeof(MaterialBlock);
                 const std::array<mrhiBinding, 5> kBindings = {
                     textureAt(0, resourceOf(kTexture)),
-                    samplerAt(1, held->compressed(draw.texture) ? linear : nearest),
+                    samplerAt(1, held->smooth(draw.texture) ? linear : nearest),
                     block,
                     textureAt(3, resourceOf(kSampled)),
                     samplerAt(4, materialSamplers.at(samplerOf(kMaterial.sampled.filter, kMaterial.sampled.address)))};

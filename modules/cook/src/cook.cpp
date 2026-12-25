@@ -921,6 +921,11 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         }
         for (const auto& [kName, kCount] : artifact->report) {
             report.variants += kName == "variants" ? kCount : 0;
+            if (kName == "uncompressedWidth") {
+                report.uncompressed[planned.source].width = kCount;
+            } else if (kName == "uncompressedHeight") {
+                report.uncompressed[planned.source].height = kCount;
+            }
         }
         input.add("key", Value::string("sha256:" + kKey));
         input.add("reused", Value::boolean(kReused));

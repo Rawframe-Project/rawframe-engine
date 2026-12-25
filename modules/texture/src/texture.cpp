@@ -296,6 +296,9 @@ result::Status validate(const Texture& texture, const TextureLimits& limits) {
         (texture.depth > 1 && (texture.faces != 1 || texture.levels.size() != 1 || compressed(texture.format)))) {
         return bad("a volume has one face, one level, and an uncompressed format");
     }
+    if (texture.smooth && texture.format != Format::Rgba8 && texture.format != Format::Rgba8Srgb) {
+        return bad("only an RGBA8 texture says that it is smooth");
+    }
     if (kWidth > limits.maximumSide || kHeight > limits.maximumSide || texture.depth > limits.maximumSide) {
         return overLimit("a texture's side is past its limits");
     }
@@ -327,8 +330,13 @@ result::Status validate(const Texture& texture, const TextureLimits& limits) {
     return {};
 }
 
-/// What `encode` writes besides the levels: the header, the level index
-/// and the descriptor (`head`), where each level starts, and where the
+/// The one key and value a texture may have, each ended by nought, and the
+/// nought that fills its last word.
+constexpr std::string_view kSmoothPair{"rawframe.filter\0linear\0\0", 24};
+constexpr std::uint32_t kSmoothPairBytes = 23;
+
+/// What `encode` writes besides the levels: the header, the level index,
+/// the descriptor and the key and value (`head`), where each level starts, and where the
 /// last ends. Between them is padding of nought.
 struct Layout {
     std::vector<std::byte> head;
@@ -343,7 +351,9 @@ Layout layoutOf(const Texture& texture) {
     const std::size_t kAlignment = alignmentOf(texture.format);
     // The levels go smallest first, each at its block's alignment.
     std::vector<std::size_t> offsets(kLevels);
-    std::size_t end = kDescriptorAt + (kDescriptor.size() * 4);
+    const std::size_t kPairAt = kDescriptorAt + (kDescriptor.size() * 4);
+    const std::size_t kPairBytes = texture.smooth ? 4 + kSmoothPair.size() : 0;
+    std::size_t end = kPairAt + kPairBytes;
     for (std::size_t index = kLevels; index-- > 0;) {
         offsets[index] = alignedUp(end, kAlignment);
         end = offsets[index] + texture.levels[index].bytes.size();
@@ -369,8 +379,8 @@ Layout layoutOf(const Texture& texture) {
     }
     putU32(out, static_cast<std::uint32_t>(kDescriptorAt));
     putU32(out, static_cast<std::uint32_t>(kDescriptor.size() * 4));
-    putU32(out, 0);
-    putU32(out, 0);
+    putU32(out, texture.smooth ? static_cast<std::uint32_t>(kPairAt) : 0U);
+    putU32(out, static_cast<std::uint32_t>(kPairBytes));
     putU64(out, 0);
     putU64(out, 0);
     for (std::size_t index = 0; index < kLevels; ++index) {
@@ -380,6 +390,12 @@ Layout layoutOf(const Texture& texture) {
     }
     for (const std::uint32_t kWord : kDescriptor) {
         putU32(out, kWord);
+    }
+    if (texture.smooth) {
+        putU32(out, kSmoothPairBytes);
+        for (const char kEach : kSmoothPair) {
+            out.push_back(static_cast<std::byte>(kEach));
+        }
     }
     return layout;
 }
@@ -437,7 +453,12 @@ result::Result<Texture> decode(std::span<const std::byte> bytes, const TextureLi
     if (bytes.size() < kHeaderBytes + (std::size_t{kLevels} * kLevelIndexBytes)) {
         return bad("a texture shorter than its level index");
     }
-    Texture texture{.format = *kFormat, .levels = std::vector<Level>(kLevels), .faces = kFaces, .depth = kDepth};
+    Texture texture{.format = *kFormat,
+                    .levels = std::vector<Level>(kLevels),
+                    .faces = kFaces,
+                    .depth = kDepth,
+                    // What it says there is compared below.
+                    .smooth = getU32(bytes, 60) != 0};
     for (std::size_t index = 0; index < kLevels; ++index) {
         const std::size_t kAt = kHeaderBytes + (index * kLevelIndexBytes);
         const std::uint64_t kOffset = getU64(bytes, kAt);
@@ -453,7 +474,7 @@ result::Result<Texture> decode(std::span<const std::byte> bytes, const TextureLi
         level.bytes.assign(kLevelBytes.begin(), kLevelBytes.end());
     }
     // Only what this format writes is read: the header, the index, the
-    // descriptor and the padding are the ones encode would write, byte for
+    // descriptor, the key and value and the padding are the ones encode would write, byte for
     // byte, and the levels were taken from where the index says. They are
     // compared where they lie, so no second encoding is made.
     RAWFRAME_TRY(validate(texture, limits));

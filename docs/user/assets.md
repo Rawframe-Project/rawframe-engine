@@ -222,7 +222,7 @@ The target profile says what the artifacts run on, and a texture not kept exact 
 | `android`, `ios` | ASTC 4x4 |
 | `android-etc2`, for phones without ASTC | ETC2 with EAC alpha |
 
-A picture whose width or height is no multiple of four is kept exact on every target, since a device takes no other in blocks. It takes four times the memory, so give large pictures sides that are.
+A picture whose width or height is no multiple of four stays uncompressed on every target, since a device takes no other in blocks. It is drawn as smoothly as a compressed one and takes four times the memory, so give large pictures sides that are: the cook names each that takes a megabyte more for it, and the nearest sides that would not.
 
 `rawframe-export` cooks for its own target: `android` and `ios` for a phone, `web` for a browser, `desktop` otherwise. A device that cannot sample a texture's form, or cannot make the texture, draws white in its place, and the log names it once (`scene_texture_refused`, `canvas_texture_refused`, `ui_texture_refused`).
 

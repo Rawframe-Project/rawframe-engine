@@ -365,8 +365,8 @@ struct UiRenderer::State {
             }
             requests.at(at) = render::requestKey(asked.index1, asked.generation);
         }
-        // Exact images (pixel art) sampled nearest, compressed ones
-        // smoothly, as the canvas samples its sprites.
+        // Exact images (pixel art) sampled nearest, all others smoothly, as
+        // the canvas samples its sprites.
         for (auto [filter, sampler] :
              {std::pair{mrhi_filterNearest, &nearest}, std::pair{mrhi_filterLinear, &linear}}) {
             mrhiSamplerDef samplerDef = mrhiDefaultSamplerDef();
@@ -501,7 +501,7 @@ struct UiRenderer::State {
                 kImage.image != 0 && images ? images(kImage.image) : nullptr;
             const bool kHeld = kTexture != nullptr && !kTexture->levels.empty() && held->choose(kImage.image, kTexture);
             const bool kWhite =
-                !kHeld && held->refusedEver(kImage.image) && kImage.image != 0 && held->chooseAlways(kWhiteId, white);
+                !kHeld && held->refusedNow(kImage.image) && kImage.image != 0 && held->chooseAlways(kWhiteId, white);
             imageTextures.push_back(kHeld ? kImage.image : kWhite ? kWhiteId : 0);
             const std::array<float, kImageFloats> kBlock = imageBlockOf(
                 kImage, list->scale, kHeld ? kTexture->levels[0].width : 1, kHeld ? kTexture->levels[0].height : 1);
@@ -677,7 +677,7 @@ struct UiRenderer::State {
                 bufferAt(2, clipsResource, clips.size() * sizeof(float)),
                 bufferAt(3, imagesResource, imageBlocks.size() * sizeof(float)),
                 textureAt(4, resourceOf(kHeld != 0 ? kHeld : held->resource(0))),
-                samplerAt(5, filtered || (texture != 0 && held->compressed(texture)) ? linear : nearest),
+                samplerAt(5, filtered || (texture != 0 && held->smooth(texture)) ? linear : nearest),
                 bufferAt(6, shadowsResource, shadowBlocks.size() * sizeof(float)),
                 bufferAt(7, gradientsResource, gradients.size() * sizeof(float)),
                 bufferAt(8, glyphsResource, glyphBlocks.size() * sizeof(float))};

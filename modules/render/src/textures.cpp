@@ -61,6 +61,17 @@ bool blocks(texture::Format format) noexcept {
     return texture::isBlockCompressed(format);
 }
 
+/// Whether no device makes a texture of `image`: a block-compressed one that
+/// ends within a block.
+bool partOfBlock(const texture::Texture& image) noexcept {
+    return blocks(image.format) && (image.levels[0].width % 4 != 0 || image.levels[0].height % 4 != 0);
+}
+
+/// Whether `device` may make a texture of `image`, if not now for want of room.
+bool canMake(const Device& device, const texture::Texture& image) noexcept {
+    return device.adapter().has_value() && samples(*device.adapter(), image.format) && !partOfBlock(image);
+}
+
 /// Whether a texture made for `held` can draw what `image` holds.
 bool sameShape(const texture::Texture& held, const texture::Texture& image) noexcept {
     return held.format == image.format && held.faces == image.faces && held.depth == image.depth &&
@@ -375,9 +386,12 @@ struct DeviceTextures::State {
     /// said once, and those not yet asked for.
     std::vector<RefusedTexture> refusedEver;
     std::vector<RefusedTexture> refusedNew;
+    /// Those of the frame being declared, by identity, however many.
+    std::set<std::uint64_t> refusedNow;
 
     /// Notes `refused` to be said, once; whether it was not noted before.
     bool refuseOnce(const RefusedTexture& refused) {
+        refusedNow.insert(refused.id);
         if (refusedEver.size() >= limits.maximumTextures || std::ranges::contains(refusedEver, refused)) {
             return false;
         }
@@ -571,8 +585,7 @@ void DeviceTextures::settle(UploadShare& share) {
         for (auto given = store.given.begin(); given != store.given.end() && image == nullptr; ++given) {
             image = **given ? (**given)(kEach.id) : nullptr;
         }
-        if (image != nullptr && !image->levels.empty() && store.device->adapter().has_value() &&
-            samples(*store.device->adapter(), image->format)) {
+        if (image != nullptr && !image->levels.empty() && canMake(*store.device, *image)) {
             ++drawn;
             ++fresh;
             lacking.emplace_back(kEach.id, std::move(image));
@@ -616,6 +629,7 @@ void DeviceTextures::begin(UploadShare& share) noexcept {
     state_->imported.clear();
     state_->lent.clear();
     state_->uploads.clear();
+    state_->refusedNow.clear();
     state_->share = &share;
     state_->given = share.left();
 }
@@ -658,8 +672,7 @@ bool chosenOf(DeviceTextures::State& state,
         state.statistics.formatsRefused += state.refuseOnce({.id = id, .format = image->format}) ? 1 : 0;
         return false;
     }
-    // Nor does any device make a block-compressed one that ends within a block.
-    if (blocks(image->format) && (image->levels[0].width % 4 != 0 || image->levels[0].height % 4 != 0)) {
+    if (partOfBlock(*image)) {
         static_cast<void>(state.refuseOnce({.id = id, .format = image->format, .notMade = true}));
         return false;
     }
@@ -796,8 +809,7 @@ bool DeviceTextures::chooseAlways(std::uint64_t id, const std::shared_ptr<const 
 
 std::size_t DeviceTextures::prepare(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image) {
     Store& store = *state_->store;
-    if (image == nullptr || image->levels.empty() || !store.device->adapter().has_value() ||
-        !samples(*store.device->adapter(), image->format)) {
+    if (image == nullptr || image->levels.empty() || !canMake(*store.device, *image)) {
         return 0;
     }
     auto found = store.held.find(id);
@@ -820,8 +832,7 @@ std::size_t DeviceTextures::prepare(std::uint64_t id, const std::shared_ptr<cons
 
 bool DeviceTextures::couldHold(std::uint64_t id, const std::shared_ptr<const texture::Texture>& image) const {
     const Store& store = *state_->store;
-    return !store.held.contains(id) && image != nullptr && !image->levels.empty() &&
-           store.device->adapter().has_value() && samples(*store.device->adapter(), image->format);
+    return !store.held.contains(id) && image != nullptr && !image->levels.empty() && canMake(*store.device, *image);
 }
 
 bool DeviceTextures::holds(std::uint64_t id) const noexcept {
@@ -904,8 +915,8 @@ bool DeviceTextures::volume(std::uint64_t id) const noexcept {
     return kFound != state_->chosen.end() && kFound->second->source->depth > 1;
 }
 
-bool DeviceTextures::refusedEver(std::uint64_t id) const noexcept {
-    return std::ranges::contains(state_->refusedEver, id, &RefusedTexture::id);
+bool DeviceTextures::refusedNow(std::uint64_t id) const noexcept {
+    return state_->refusedNow.contains(id);
 }
 
 std::vector<RefusedTexture> DeviceTextures::refused() {
@@ -936,9 +947,13 @@ void sayRefused(diagnostics::Emitter& emitter,
     }
 }
 
-bool DeviceTextures::compressed(std::uint64_t id) const noexcept {
+bool DeviceTextures::smooth(std::uint64_t id) const noexcept {
     const auto kFound = state_->chosen.find(id);
-    return kFound != state_->chosen.end() && blocks(kFound->second->source->format);
+    if (kFound == state_->chosen.end()) {
+        return false;
+    }
+    const texture::Texture& kSource = *kFound->second->source;
+    return kSource.smooth || blocks(kSource.format);
 }
 
 namespace {

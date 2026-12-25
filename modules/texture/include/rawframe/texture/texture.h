@@ -86,6 +86,10 @@ struct Texture {
     std::vector<Level> levels;
     std::uint32_t faces = 1;
     std::uint32_t depth = 1;
+    /// An uncompressed RGBA8 picture that nobody asked to keep exact, only its
+    /// sides end within a block: where nothing else says how it is sampled, it
+    /// is filtered as a compressed one is, and an exact one is not.
+    bool smooth = false;
     /// An environment's irradiance, where whoever read it took it
     /// (`irradianceOf`); not a part of the cooked form.
     std::optional<Irradiance> irradiance;
@@ -101,12 +105,13 @@ struct TextureLimits {
 /// Refuses (`BadTexture`) a texture without levels, with a side of nought,
 /// with levels that do not halve, with bytes that do not fill a level's
 /// faces (or a volume's slices) exactly, with faces neither one nor six of
-/// square sides, or a volume not as above; and (`OverLimit`) one past the
+/// square sides, a volume not as above, or `smooth` in another format; and (`OverLimit`) one past the
 /// limits, its depth a side.
 [[nodiscard]] result::Status validate(const Texture& texture, const TextureLimits& limits = {});
 
 /// The cooked form is KTX 2.0 without supercompression: the Vulkan format,
-/// the basic data format descriptor Khronos defines for it, its faces, no
+/// the basic data format descriptor Khronos defines for it, its faces, the
+/// key `rawframe.filter` with the value `linear` where it is smooth and no other
 /// key and value data, and the levels smallest first, each aligned to its
 /// block.
 /// Refuses what `validate` refuses, and R32Float, which is no cooked form.

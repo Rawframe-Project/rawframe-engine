@@ -61,6 +61,18 @@ RAWFRAME_TEST(AnImageCooksIntoATextureAsItsSettingsSay) {
                     std::ranges::any_of(textures, [](const texture::Texture& each) {
                         return each.format == texture::Format::Rgba8 && each.levels.size() == 1;
                     }));
+    // One a megabyte larger for its sides alone is told, cooked now or before.
+    RAWFRAME_EXPECT(kReport.uncompressed.empty());
+    std::string wide{"\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x03\x02\x02\x20\x08", 18};
+    wide.resize(wide.size() + (std::size_t{770} * 514 * 4));
+    writeText(kImages / "wide.tga", wide);
+    writeText(kImages / "wide.tga.rfmeta", sidecar("000000000000000000000000000000b3", "", "rawframe.texture"));
+    for (int again = 0; again < 2; ++again) {
+        const CookReport kTold = kCook();
+        const auto kWide = kTold.uncompressed.find("images/wide.tga");
+        RAWFRAME_EXPECT(kTold.failures.empty() && kTold.uncompressed.size() == 1 && kWide != kTold.uncompressed.end() &&
+                        kWide->second.width == 770 && kWide->second.height == 514);
+    }
     // A default written out, or a color neither, fails its sidecar.
     writeText(kImages / "mask.tga.rfmeta",
               sidecar("000000000000000000000000000000b2", "\"color\": \"srgb\"", "rawframe.texture"));

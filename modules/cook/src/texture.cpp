@@ -142,9 +142,15 @@ result::Result<Artifact> cookTexture(std::span<const std::byte> source, std::str
         RAWFRAME_TRY_ASSIGN(cooked, texture_import::cookTexture(kImage, kSettings));
     }
     RAWFRAME_TRY_ASSIGN(std::vector<std::byte> bytes, texture::encode(cooked));
-    return Artifact{.type = content::ResourceTypeId{texture::kTextureType},
-                    .representation = *content::RepresentationId::parse(texture::kTextureRepresentation),
-                    .bytes = std::move(bytes)};
+    Artifact made{.type = content::ResourceTypeId{texture::kTextureType},
+                  .representation = *content::RepresentationId::parse(texture::kTextureRepresentation),
+                  .bytes = std::move(bytes)};
+    // Its texels take four times what their blocks would.
+    constexpr std::size_t kWorthSaying = std::size_t{1} << 20U;
+    if (cooked.smooth && made.bytes.size() / 4 * 3 >= kWorthSaying) {
+        made.report = {{"uncompressedWidth", cooked.levels[0].width}, {"uncompressedHeight", cooked.levels[0].height}};
+    }
+    return made;
 }
 
 } // namespace
