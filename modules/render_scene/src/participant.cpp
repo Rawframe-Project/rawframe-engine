@@ -284,7 +284,7 @@ public:
             if (standing_ && scene_ != nullptr) {
                 extracted_ = true;
             } else {
-                extract();
+                extract(frame.now);
             }
             if (extracted_) {
                 layOut();
@@ -592,7 +592,7 @@ public:
 private:
     /// The client's World copied out, and the eye moved to its player,
     /// through the player's camera if it has one.
-    void extract() noexcept {
+    void extract(execution::MonotonicInstant now) noexcept {
         const std::size_t kClient = client_.value_or(clients_->playerClient().value_or(0));
         const world_replication::ClientView kView = clients_->client(kClient);
         gone_ = kView.gone;
@@ -615,7 +615,7 @@ private:
             ++viewed_;
         }
         if (kOwned) {
-            cameras_.clear(*kView.world, kView.owned, stills(), clearing_, camera_);
+            cameras_.clear(*kView.world, kView.owned, stills(), clearing_, now, camera_);
         }
         // A World with no player, an editor's, is seen only from where the
         // preview looks; a played one once its player is there.
@@ -745,7 +745,7 @@ private:
         }
         textureViews_.extract(
             *kView.world, settings_, shown_, stands_, wind_, cloudsWent_, posesOf(*kView.world), cameras_, emitter_);
-        extractPlayers();
+        extractPlayers(now);
     }
 
     /// The device drew none of the frames queued last: each scene that queued
@@ -831,7 +831,7 @@ private:
 
     /// The other local players' Worlds, each extracted into its own
     /// scene and its camera read from its player.
-    void extractPlayers() {
+    void extractPlayers(execution::MonotonicInstant now) {
         for (LocalPlayer& each : localPlayers_) {
             each.extracted = false;
             const world_replication::ClientView kView = clients_->client(each.client);
@@ -851,7 +851,7 @@ private:
             each.scene->extract(*kView.world, posesOf(*kView.world));
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
                 static_cast<void>(cameras_.read(*kView.world, kView.owned, each.camera));
-                cameras_.clear(*kView.world, kView.owned, stills(), each.clearing, each.camera);
+                cameras_.clear(*kView.world, kView.owned, stills(), each.clearing, now, each.camera);
             }
             each.extracted = true;
         }

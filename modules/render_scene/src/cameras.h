@@ -32,6 +32,7 @@ public:
                world::EntityHandle entity,
                const physics3d::StaticGeometrySource* among,
                Clearing& clearing,
+               execution::MonotonicInstant now,
                SceneCamera& camera) const;
 
 private:

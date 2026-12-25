@@ -84,6 +84,7 @@ void GameCameras::clear(world::World& world,
                         world::EntityHandle entity,
                         const physics3d::StaticGeometrySource* among,
                         Clearing& clearing,
+                        execution::MonotonicInstant now,
                         SceneCamera& camera) const {
     const Clearance* asked = nullptr;
     if (clearance_.has_value()) {
@@ -99,7 +100,7 @@ void GameCameras::clear(world::World& world,
         clearing.forget();
         return;
     }
-    camera.eye = clearing.keep(*asked, *kStands, camera.eye, *among, camera.elapsed);
+    camera.eye = clearing.keep(*asked, *kStands, camera.eye, *among, now);
 }
 
 } // namespace rawframe::render_scene

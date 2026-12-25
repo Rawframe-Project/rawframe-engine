@@ -3,6 +3,7 @@
 // A camera kept out of what stands still (rawframe.model's Clearance): private
 // to the module.
 
+#include "rawframe/execution/time.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/physics.h"
 #include "rawframe/render_scene/components.h"
@@ -19,13 +20,14 @@ namespace rawframe::render_scene {
 class Clearing {
 public:
     /// The eye, wanted at `eye` by a camera on an entity at `pose`, where
-    /// `among` lets it be `seconds` after the last. Across a cut nothing is
-    /// left of what held the eye before.
+    /// `among` lets it be at `now`. It is asked for more often than a picture
+    /// is made, so the time that went by is counted here. Across a cut nothing
+    /// is left of what held the eye before.
     [[nodiscard]] std::array<double, 3> keep(const Clearance& asked,
                                              const physics3d::Pose3D& pose,
                                              const std::array<double, 3>& eye,
                                              const physics3d::StaticGeometrySource& among,
-                                             float seconds) noexcept;
+                                             execution::MonotonicInstant now) noexcept;
     /// Nothing holds this view's eye.
     void forget() noexcept {
         *this = {};
@@ -33,6 +35,7 @@ public:
 
 private:
     std::optional<std::array<double, 3>> wanted_;
+    execution::MonotonicInstant asked_;
     /// How far before the wanted eye the last one was, in meters.
     double pulled_ = 0;
 };

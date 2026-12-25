@@ -299,8 +299,8 @@ struct ContactShadows {
 // A camera kept out of what stands still, on the same entity as its camera,
 // for a view of a player from outside in a game with 3D physics that predicts
 // that player. A sphere of `radius` meters goes from `height` meters above the
-// entity's pose toward the eye, and where a static body stops it, there the
-// eye is. It comes in at once, and once the way is free it goes back out,
+// entity's pose, a body's middle or a player's feet, toward the eye, and where
+// a static body stops it, there the eye is. It comes in at once, and once the way is free it goes back out,
 // nineteen twentieths of it in `settle` seconds; nought goes out at once. What
 // moves never holds it up: the player's own parts, others, a door, nor the
 // walls of a train or a lift one rides in, where the game keeps the offset

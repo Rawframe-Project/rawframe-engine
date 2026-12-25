@@ -45,7 +45,7 @@ fn lens(count: i32, orbits: [Orbit], hidden: [model.AmbientOcclusion], blooms: [
 
 ## A camera that stays out of walls
 
-A camera behind its player ends up inside a wall as soon as the player stands with their back to it. A `Clearance` beside the `Camera` prevents that: a ball of `radius` meters goes from `height` meters above the player's pose toward the eye, and where something stops it, there the eye is.
+A camera behind its player ends up inside a wall as soon as the player stands with their back to it. A `Clearance` beside the `Camera` prevents that: a ball of `radius` meters goes from `height` meters above the player's pose, which may be its middle or its feet, toward the eye, and where something stops it, there the eye is.
 
 ```text
 component 4c1e7a90-83d2-4f6b-a5c7-19e0b2d4f683 mygame.clearance rawframe.model.Clearance
@@ -56,11 +56,11 @@ presentation mygame.camera mygame.clearance on player
 clearances[i] = model.Clearance(0.25, 0.6, 0.5, 0)
 ```
 
-- **It comes in at once and goes out slowly:** nineteen twentieths of the way in `settle` seconds. A half is a good start. With nought it jumps out, and at every trunk one passes. After a cut it starts where it has to be.
+- **It comes in at once and goes out slowly:** nineteen twentieths of the way in `settle` seconds, however many pictures a second there are. A half is a good start. With nought it jumps out, and at every trunk one passes. After a cut it starts where it has to be.
 - **The radius** is to be no more than the player's own, or a wall at the player's shoulder holds the eye at the start. And it is to be at least 1.6 times the camera's `near`, or the corners of the picture reach into the wall; more for a wider view than a `fovY` of a radian.
 - **Only static bodies hold it:** walls, ground, terrain, the trunks of a stand. The player's own parts, other players, crates and doors do not, and neither do the walls of a train one rides in. There, keep the offset shorter than the carriage.
 - **What is to let it by** is said by a collision class. Give the camera one with `collisionClass`, and rule that it and the class of the thin posts `ignore` each other. A camera with a class is also stopped by a mesh with `sensor=true`, such as [the surface of a river](gameplay-in-kest.md#doors), unless its class ignores that too.
-- **It needs** a game with `physics3d` whose client predicts its player. Without that the client has no walls to ask, and the eye is where the `Camera` puts it.
+- **It needs** a game with `physics3d` whose client predicts its player. Without that the client has no walls to ask, and the eye is where the `Camera` puts it. The camera of a render texture is not kept clear either, and in a headset, where the eye is the player's own head, leave the component out.
 
 ## A cut to another place
 
