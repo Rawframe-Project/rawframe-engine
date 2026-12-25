@@ -194,6 +194,33 @@ RAWFRAME_TEST(ACascadeTakesWhatShadesThePartOfTheViewItIsFor) {
     }
     std::printf("slabs that shade a place in view %zu, casters %zu\n", shaded, casting);
     RAWFRAME_EXPECT(shaded > 1000 && casting < 900);
+
+    // A lit particle at the view's edge asks for the sun at corners past it: of
+    // two slabs that shade no place in view, the one over it casts.
+    Rig steaming;
+    steaming.scene = *Scene::create(*steaming.schema,
+                                    {.models = {kModelId},
+                                     .sun = kSunId,
+                                     .emitters = {kEmitterId},
+                                     .materials = {{.id = 0xa1, .blob = noMaterial()}}});
+    const auto kAt = [](double x, double y) {
+        return physics3d::Pose3D{.x = x, .y = y, .z = -10, .qw = 1};
+    };
+    particles::ParticleEmitter steam{.rate = 10, .lifetime = 1, .speed = 0, .sizeStart = 4};
+    steam.material = 0xa1;
+    const world::EntityHandle kSteam = *steaming.world.create();
+    RAWFRAME_EXPECT(steaming.world.insertErased(kSteam, *steaming.schema->find(kEmitterId), &steam).has_value());
+    RAWFRAME_EXPECT(steaming.world.insert(kSteam, *steaming.schema->key<physics3d::Pose3D>(), kAt(9, 0)).has_value());
+    Sun noon{.directionX = 0, .directionY = -1, .directionZ = 0, .illuminance = 1000};
+    RAWFRAME_EXPECT(
+        steaming.world.insertErased(*steaming.world.create(), *steaming.schema->find(kSunId), &noon).has_value());
+    const Model kSlab{.mesh = kBox, .scaleX = 0.25F, .scaleY = 0.25F, .scaleZ = 0.25F};
+    const world::EntityHandle kOver = steaming.spawn(kSlab, kAt(10.5, 20));
+    const world::EntityHandle kBeside = steaming.spawn(kSlab, kAt(16, 20));
+    const SceneFrame& kSteamed = steaming.frame({.fovY = 1, .near = 0.1F, .aspect = 1.5F, .elapsed = 0.2F});
+    RAWFRAME_EXPECT(kSteamed.particles.records.size() > 0 && kSteamed.particles.emitters[0].lit);
+    RAWFRAME_EXPECT(std::ranges::contains(kSteamed.shadows.casters, kOver, &SceneDraw::entity) &&
+                    !std::ranges::contains(kSteamed.shadows.casters, kBeside, &SceneDraw::entity));
 }
 
 RAWFRAME_TEST(PointAndSpotLightsLightInCandelaAndNameTheirClusters) {

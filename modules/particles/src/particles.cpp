@@ -12,6 +12,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <numbers>
 
 namespace rawframe::particles {
 
@@ -238,6 +239,17 @@ void Particles::update(Frame& frame,
     frame.emitters.reserve(drawn.size());
     std::ranges::transform(drawn, std::back_inserter(frame.emitters), &Placed::draw);
     makeRibbons(frame, trails, beams, viewer, materials, limits);
+}
+
+float asksAbout(const ParticleRecord& record) noexcept {
+    // As in particle.slang: how far light goes along a body before it comes out.
+    constexpr float kSpreads = 1.4F;
+    // Its own radius in its body's, two of 127ths.
+    const float kShare = 2 * static_cast<float>(record.body[3]) / 127;
+    const float kDisc = kShare > 0 ? 0.5F * kSpreads * record.size / kShare : 0.5F * record.size;
+    // A last point that is there in part lies up to that much past the disc.
+    constexpr float kLast = 1.12F;
+    return (record.size * std::numbers::sqrt2_v<float> / 2) + (kLast * kDisc);
 }
 
 } // namespace rawframe::particles

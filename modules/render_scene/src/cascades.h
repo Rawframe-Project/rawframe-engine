@@ -25,10 +25,10 @@ void fitCascades(const ShadowSettings& settings,
                  float near,
                  SceneShadows& shadows);
 
-/// The part of a view, from one distance ahead of its eye to another, whose
-/// shadows a cascade holds. The cascade's square is a good deal wider, so that
-/// it need not turn with the eye; what throws its shadow past this part is not
-/// asked for.
+/// A part of the World whose shadows a cascade holds: of a view, from one
+/// distance ahead of its eye to another, or a box about what asks for them out
+/// of view. The cascade's square is a good deal wider, so that it need not turn
+/// with the eye; what throws its shadow past these parts is not asked for.
 class ShadowedSlice {
 public:
     /// Of what `camera` sees from `from` to `to`, relative to `eye`; `margin` is
@@ -40,11 +40,17 @@ public:
                   float to,
                   float margin) noexcept;
 
+    /// Of all between `least` and `most`, relative to the eye.
+    ShadowedSlice(const Vector& toSun, const Vector& least, const Vector& most, float margin) noexcept;
+
     /// Whether the shadow of `caster` may fall into it: no way across the
     /// sunlight parts the two.
     [[nodiscard]] bool shadowedBy(const ShadowCandidate& caster) const noexcept;
 
 private:
+    /// Its ways across the sunlight, once its corners are known, one for each of
+    /// its `edges`.
+    void measure(const std::array<Vector, 6>& edges) noexcept;
     /// How far it reaches along a way, the least and the most.
     [[nodiscard]] std::array<float, 2> reachAlong(const Vector& way) const noexcept;
 

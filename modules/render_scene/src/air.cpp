@@ -2,6 +2,7 @@
 
 #include "gusts.h"
 #include "rawframe/render_scene/wind.h"
+#include "space.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,10 +28,6 @@ constexpr std::size_t kWakePoints = 7;
 /// `settle`, and to nothing after this.
 float lifeOf(const WindSource& source) noexcept {
     return source.settle * 2.5F;
-}
-
-float dotOf(const Vec& a, const Vec& b) noexcept {
-    return (a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]);
 }
 
 float lengthOf(const Vec& a) noexcept {

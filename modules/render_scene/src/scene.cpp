@@ -877,20 +877,67 @@ void Scene::State::namePlants() {
     }
 }
 
+std::vector<Scene::State::LitBox> Scene::State::litBoxes(const SceneCamera& camera) const {
+    const Vector kForward = axesOf(camera)[2];
+    const SceneShadows& kShadows = frame.shadows;
+    std::vector<LitBox> boxes;
+    for (const particles::EmitterDraw& emitter : frame.particles.emitters) {
+        // A streak shines and takes no light.
+        if (!emitter.lit || emitter.streak > 0) {
+            continue;
+        }
+        std::array<std::optional<LitBox>, std::tuple_size_v<decltype(kShadows.cascades)>> about;
+        for (const particles::ParticleRecord& record :
+             std::span{frame.particles.records}.subspan(emitter.first, emitter.count)) {
+            const float kAbout = particles::asksAbout(record);
+            const float kAhead = dotOf(kForward, record.place);
+            // The first cascade holds what is nearer than it, too.
+            for (std::size_t at = 0; at < kShadows.count; ++at) {
+                if ((at > 0 && kAhead + kAbout < kShadows.cascades[at - 1].far) ||
+                    kAhead - kAbout > kShadows.cascades[at].far) {
+                    continue;
+                }
+                LitBox& box =
+                    about[at].has_value()
+                        ? *about[at]
+                        : about[at].emplace(LitBox{.cascade = at, .least = record.place, .most = record.place});
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    box.least[axis] = std::min(box.least[axis], record.place[axis] - kAbout);
+                    box.most[axis] = std::max(box.most[axis], record.place[axis] + kAbout);
+                }
+            }
+        }
+        for (const std::optional<LitBox>& each : about) {
+            if (each.has_value()) {
+                boxes.push_back(*each);
+            }
+        }
+    }
+    return boxes;
+}
+
 void Scene::State::castIntoCascades(const SceneCamera& camera) {
     // The most a surface asks beside itself, in texels: nine across the square's
     // corner where shadows harden at contact, and one and a half off its face.
     constexpr float kBeside = 15;
     SceneShadows& shadows = frame.shadows;
+    const std::vector<LitBox> kLit = litBoxes(camera);
+    std::vector<ShadowedSlice> parts;
     float from = camera.near;
     for (std::size_t at = 0; at < shadows.count; ++at) {
         ShadowCascade& cascade = shadows.cascades[at];
         const auto kPartOf = [&](const SceneCamera& of) {
             return ShadowedSlice(frame.lights.toSun, of, camera.eye, from, cascade.far, cascade.texel * kBeside);
         };
-        const ShadowedSlice kPart = kPartOf(camera);
-        const std::optional<ShadowedSlice> kInMirror =
-            shadowedAlike.has_value() ? std::optional{kPartOf(*shadowedAlike)} : std::nullopt;
+        parts.assign(1, kPartOf(camera));
+        if (shadowedAlike.has_value()) {
+            parts.push_back(kPartOf(*shadowedAlike));
+        }
+        for (const LitBox& box : kLit) {
+            if (box.cascade == at) {
+                parts.emplace_back(frame.lights.toSun, box.least, box.most, cascade.texel * kBeside);
+            }
+        }
         from = cascade.far;
         const Matrix& kSeen = cascade.viewProjection;
         cascade.firstCaster = static_cast<std::uint32_t>(shadows.casters.size());
@@ -902,8 +949,9 @@ void Scene::State::castIntoCascades(const SceneCamera& camera) {
                 const float kMargin = candidate.along({kSeen[row], kSeen[4 + row], kSeen[8 + row]});
                 inside = inside && kAt >= (row == 2 ? 0.0F : -1.0F) - kMargin && kAt <= 1 + kMargin;
             }
-            if (!inside ||
-                (!kPart.shadowedBy(candidate) && !(kInMirror.has_value() && kInMirror->shadowedBy(candidate)))) {
+            if (!inside || std::ranges::none_of(parts, [&](const ShadowedSlice& part) {
+                    return part.shadowedBy(candidate);
+                })) {
                 continue;
             }
             if (shadows.casters.size() < settings.limits.maximumModels) {

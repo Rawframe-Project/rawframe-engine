@@ -280,9 +280,19 @@ struct Scene::State {
     /// Each cascade's casters: the models that reach its box, which runs from
     /// the shadows' distance toward the sun to past its slice, and whose shadow
     /// may fall where `camera`, whose view this is, or a mirror that reads the
-    /// same cascades sees it; in draw order, one after another, a model in two
-    /// cascades in both. Past the models' limit, the rest are left out.
+    /// same cascades sees it, or where a lit particle asks for it; in draw order,
+    /// one after another, a model in two cascades in both. Past the models'
+    /// limit, the rest are left out.
     void castIntoCascades(const SceneCamera& camera);
+    /// A box about all places where an emitter's particles ask a cascade.
+    struct LitBox {
+        std::size_t cascade = 0;
+        Vector least{};
+        Vector most{};
+    };
+    /// Those of the frame's lit emitters: a particle asks at its corners and a
+    /// good deal about them, also past the view's edge.
+    [[nodiscard]] std::vector<LitBox> litBoxes(const SceneCamera& camera) const;
 
     /// The temporal inputs: the jitter, and the frame before's view
     /// taking this frame's places, unless this is the first or the eye cut.
