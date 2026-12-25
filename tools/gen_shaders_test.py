@@ -278,6 +278,21 @@ class Blocks(unittest.TestCase):
                 {"table": 0, "slot": 1, "kind": "uniform_buffer", "min_size": uniform},
                 {"table": 0, "slot": 2, "kind": "read_only_storage_buffer", "min_size": listed}])))
 
+    def test_a_stage_that_reads_and_is_not_told_is_refused(self):
+        sys.path.insert(0, str(ROOT / "tools"))
+        self.addCleanup(sys.path.remove, str(ROOT / "tools"))
+        tool = __import__("gen_shaders")
+        words = [0x07230203, 0x10600, 0, 32, 0]
+        # Entries "vert", a name with a word of zeros behind it, and "fs".
+        for code, *rest in [(15, 0, 1, 0x74726576, 0, 20), (15, 4, 2, 0x7366, 10, 20), *self.MODULE]:
+            words += [(len(rest) + 1) << 16 | code, *rest]
+        reading = tool.stagesReading(words)
+        self.assertEqual(reading, {(0, 1): {"fragment"}, (0, 2): {"vertex", "fragment"}})
+        for listed, wrong in ((["vertex", "fragment"], 0), (["fragment"], 1)):
+            self.assertEqual(wrong, len(tool.stageProblems(reading, [
+                {"table": 0, "slot": 1, "stages": ["vertex", "fragment"]},
+                {"table": 0, "slot": 2, "stages": listed}])))
+
 
 @unittest.skipIf(os.name == "nt", "the stand-ins are shell scripts")
 class Tools(unittest.TestCase):

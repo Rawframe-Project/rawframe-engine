@@ -40,7 +40,8 @@
 #
 # A cook also reads the size of every block its shaders read out of the
 # SPIR-V and refuses an interface whose `min_size` is another: WebGPU alone
-# takes that number, and refuses the pipeline where it is wrong.
+# takes that number, and refuses the pipeline where it is wrong. It refuses
+# one whose `stages` leave out a stage that reads a resource, too.
 #
 # With `--material`, the three containers of each container linked with a
 # material, the scene's and the shadow's, are built linked with the
@@ -609,6 +610,42 @@ def blockProblems(sizes, bindings):
     return found
 
 
+def stagesReading(words):
+    """By table and slot, the stages whose entries reach each resource: an
+    entry of SPIR-V 1.4 and later names every one it does."""
+    if words[1] < 0x10400:
+        sys.exit("gen_shaders: SPIR-V before 1.4 does not say what an entry reaches")
+    tables, slots, entries = {}, {}, []
+    at = 5
+    while at < len(words):
+        code, count = words[at] & 0xFFFF, words[at] >> 16
+        if count == 0:
+            sys.exit(f"gen_shaders: an instruction of no words at {at}")
+        given = words[at + 1:at + count]
+        if code == 15:  # OpEntryPoint: its model, its function, its name to a zero byte, what it reaches.
+            name = 2
+            while given[name] >> 24:
+                name += 1
+            entries.append(({0: "vertex", 4: "fragment", 5: "compute"}[given[0]], given[name + 1:]))
+        elif code == 71 and given[1] in (33, 34):  # OpDecorate: Binding, DescriptorSet
+            (slots if given[1] == 33 else tables)[given[0]] = given[2]
+        at += count
+    made = {}
+    for stage, reached in entries:
+        for each in reached:
+            if each in tables:
+                made.setdefault((tables[each], slots[each]), set()).add(stage)
+    return made
+
+
+def stageProblems(reading, bindings):
+    """What the told stages leave out: Metal binds a resource to the stages
+    told alone, so another reads whatever lies there, without an error."""
+    return [f"table {each['table']}, slot {each['slot']}: the {stage} stage reads it, and stages does not say so"
+            for each in bindings
+            for stage in sorted(reading.get((each["table"], each["slot"]), set()) - set(each["stages"]))]
+
+
 def slangVersion():
     """The version SLANGC names, or nothing when it is missing or fails."""
     try:
@@ -813,8 +850,9 @@ def build(work, shaders, name, material=None):
     with open(linked, "rb") as file:
         data = file.read()
     with open(reflection, encoding="utf-8") as file:
-        wrong = blockProblems(blockSizes([word for word, in struct.iter_unpack("<I", data)]),
-                              json.load(file).get("bindings", []))
+        bindings = json.load(file).get("bindings", [])
+    words = [word for word, in struct.iter_unpack("<I", data)]
+    wrong = blockProblems(blockSizes(words), bindings) + stageProblems(stagesReading(words), bindings)
     if wrong:
         sys.exit("\n".join(f"gen_shaders: {name}.json: {each}" for each in wrong))
     metal = os.path.join(work, f"{name}_metal")

@@ -895,6 +895,22 @@ RAWFRAME_TEST(AMaterialBendsToTheWindTheProcessorKnows) {
     const int kRisen = kTop(kPicture(1, {}));
     std::printf("the box's top row %d, in the wind %d\n", kStill, kRisen);
     RAWFRAME_EXPECT(kStill < 32 && kRisen + 4 <= kStill && kRisen + 9 >= kStill);
+    // And as far in a source's air as in a wind as fast, for its vertices
+    // read the same rows as its pixels.
+    frame.wind = {};
+    const std::array<render_scene::AirPiece, 1> kFan = {
+        render_scene::AirPiece{.from = {frame.eye[0], frame.eye[1], frame.eye[2] - 20},
+                               .to = {frame.eye[0], frame.eye[1], frame.eye[2] + 20},
+                               .radius = 10,
+                               .reach = {6, 6},
+                               .life = 2,
+                               .flow = {5, 0, 0}}};
+    std::size_t leftOut = 0;
+    frame.moved[0] = render_scene::packedAir(kFan, frame.eye, leftOut);
+    frame.moved[1] = frame.moved[0];
+    const int kFanned = kTop(kPicture(1, {}));
+    std::printf("in a source's air %d\n", kFanned);
+    RAWFRAME_EXPECT(kFanned == kRisen);
 }
 
 RAWFRAME_TEST(AMaterialReadsItsModelsAndItsEyesSpaces) {
