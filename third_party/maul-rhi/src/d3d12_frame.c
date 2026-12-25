@@ -13,6 +13,7 @@
 // its end, where the heap's tier cannot mix buffers and textures, or
 // D3D12 makes no heap.
 
+#include "rf_ticks.h"
 #include "d3d12_frame.h"
 
 #include "allocator.h"
@@ -727,9 +728,11 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         .placeLimit = frames->placeLimit,
         .status = mrhi_success,
     };
+    uint64_t begun = mrhiRfNow();
     mrhiD3d12BeginSamplers(&frames->samplerRuns);
     mrhiD3d12Lanes* lanes = &frames->lanes;
     mrhiD3d12BeginLanes(lanes, &slot->lanes, slot->viewHeap, slot->samplerHeap, frames->submitted);
+    mrhiRfAdd(6, begun);
     for (uint32_t i = 0; i < frame->passCount && recorder->status == mrhi_success; ++i)
     {
         const mrhiDriverPass* pass = &frame->passes[i];
@@ -759,7 +762,10 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         MRHI_ASSERT(recorder->barrierAt == frame->barrierCount);
     }
     slot->readbackCount = recorder->readbackCount;
-    return mrhiD3d12CloseLanes(lanes) ? recorder->status : mrhi_errorDeviceLost;
+    uint64_t rf = mrhiRfNow();
+    bool closed = mrhiD3d12CloseLanes(lanes);
+    mrhiRfAdd(5, rf);
+    return closed ? recorder->status : mrhi_errorDeviceLost;
 }
 
 // Notes the device removed when D3D12 says so: whether it has.
@@ -818,7 +824,10 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
     }
     mrhiD3d12Slot* slot = &frames->slots[frames->submitted % frames->slotCount];
     MRHI_ASSERT(slot->tag == 0 && tag != 0);
-    if (!TakeObjects(frames, slot, frame))
+    uint64_t rf = mrhiRfNow();
+    bool took = TakeObjects(frames, slot, frame);
+    mrhiRfAdd(0, rf);
+    if (!took)
     {
         mrhiD3d12DropTransients(&slot->transients);
         bool removed = Removed(frames);
@@ -828,21 +837,30 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
     if (frame->stagingBytes > 0)
     {
         MRHI_ASSERT(frame->stagingBytes <= frames->uploadBytes);
+        rf = mrhiRfNow();
         memcpy(slot->stagingBytes, frame->staging, frame->stagingBytes);
+        mrhiRfAdd(1, rf);
     }
+    rf = mrhiRfNow();
     mrhiResult status = Record(frames, slot, frame);
+    mrhiRfAdd(2, rf);
     // A frame recorded whole may be queued in part when it fails after.
     bool queued = status == mrhi_success;
     if (status == mrhi_success)
     {
+        rf = mrhiRfNow();
         status = mrhiD3d12RunLanes(&frames->lanes, &slot->lanes, frames->fence, frame);
+        mrhiRfAdd(3, rf);
     }
     if (status == mrhi_success)
     {
         status = Present(frames, frame);
     }
-    if (status == mrhi_success &&
-        FAILED(ID3D12CommandQueue_Signal(frames->queue, frames->fence, frames->submitted + 1)))
+    rf = mrhiRfNow();
+    bool failedSignal = status == mrhi_success &&
+        FAILED(ID3D12CommandQueue_Signal(frames->queue, frames->fence, frames->submitted + 1));
+    mrhiRfAdd(4, rf);
+    if (failedSignal)
     {
         status = mrhi_errorDeviceLost;
     }

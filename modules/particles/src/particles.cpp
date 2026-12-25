@@ -2,6 +2,7 @@
 
 #include "body.h"
 #include "playback.h"
+#include "rawframe/base/rf_lap.h"
 #include "simulation.h"
 
 #include <algorithm>
@@ -230,9 +231,12 @@ void Particles::update(Frame& frame,
     // The effects first, and the emitters in the room they leave.
     std::vector<Placed> drawn;
     Limits left = limits;
+    base::RfPart part{"play the effects"};
     left.maximumParticles =
         playback_->update(frame, drawn, effects, viewer, materials, limits, simulation_->flying(), clock_, kElapsed);
+    part.next("play the emitters");
     simulation_->update(frame, drawn, emitters, viewer, materials, left, clock_, kElapsed);
+    part.next("light, sort, ribbons");
     lightBodies(frame, drawn, viewer);
     giveChannels(drawn);
     std::ranges::stable_sort(drawn, std::ranges::greater{}, &Placed::distance);

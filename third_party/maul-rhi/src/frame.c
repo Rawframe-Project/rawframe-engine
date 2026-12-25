@@ -6,6 +6,7 @@
 // GPU finishes. Taking in finished frames polls the driver; nothing here
 // blocks unless the program waits.
 
+#include "rf_ticks.h"
 #include "device_core.h"
 #include "invariant.h"
 #include "label.h"
@@ -16,6 +17,10 @@
 
 #include <stdatomic.h>
 #include <string.h>
+
+uint64_t mrhiRfTicks[24];
+uint32_t mrhiRfCounts[24];
+
 
 #define FRAME_DEF_COOKIE 0x6D726672u
 

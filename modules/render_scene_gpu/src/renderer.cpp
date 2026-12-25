@@ -253,8 +253,11 @@ struct SceneRenderer::State {
             textures->rest();
             return;
         }
+        base::RfPart part{"which meshes"};
         wantMeshes(*frame);
+        part.next("which textures");
         wantTextures(*frame);
+        part.next("how large each");
         std::map<std::uint64_t, float> sizes;
         std::map<std::uint64_t, float> textureSizes;
         for (const render_scene::SceneNamed& kNamed : frame->named) {
@@ -280,7 +283,9 @@ struct SceneRenderer::State {
             }
             return wanted;
         };
+        part.next("plan the meshes");
         held->plan(kSized(wantedMeshes, sizes), meshes);
+        part.next("plan the textures");
         std::vector<render::Wanted> sampledAll = kSized(sampledIds, textureSizes);
         for (const std::uint64_t kId : {frame->grading.table,
                                         frame->lights.environment,
@@ -438,7 +443,6 @@ struct SceneRenderer::State {
         for (const std::uint64_t kId : sampledIds) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
-        // Those of the grounds something grows on.
         clumps->choose(*textures, [this](std::uint64_t id) {
             return textureGiven(id);
         });
@@ -476,7 +480,9 @@ struct SceneRenderer::State {
     void plan(render::UploadBudget& uploads, std::uint32_t height) {
         needed = 0;
         if (frame != nullptr) {
+            base::RfPart part{"plan the covers"};
             clumps->plan(*frame, limits.maximumCoverGrounds, limits.maximumClumps);
+            part.next("plan the stands");
             stood->plan(*frame, limits.maximumPlants);
             needed = writtenBytesOf(*frame) + clumps->uploads() + stood->uploads();
         }
@@ -502,7 +508,6 @@ struct SceneRenderer::State {
     }
 
     result::Status declare(render::Frame& open) {
-        // The frame's passes timed while it is declared, none after.
         timer.declaring(&open);
         auto declaredNow = declareTimed(open);
         timer.declaring(nullptr);
@@ -524,12 +529,8 @@ struct SceneRenderer::State {
             pipelines->wantPrograms(*frame, !frame->decals.empty(), false);
             return {};
         }
-        // Each part of the frame says what it goes without.
         unfinished = false;
         Declared now;
-        // What the frame writes anew comes first (`plan`), then the particles
-        // that find room; the meshes, then the textures, take from this
-        // scene's share of what is left.
         const std::uint64_t kParticleBytes = particles_gpu::uploadBytesOf(frame->particles, open.uploads->needsLeft());
         open.uploads->needs(kParticleBytes);
         if (!together->share.has_value()) {
@@ -537,25 +538,28 @@ struct SceneRenderer::State {
                 together.get(), limits.uploadBytesPerFrame - std::min(limits.uploadBytesPerFrame, together->needed));
         }
         render::UploadShare& share = *together->share;
-        // The rooms first: they are small, and one that comes into view at a
-        // cut is then lit by place from its first frame.
+        base::RfPart part{"hold rooms and stands"};
         RAWFRAME_TRY(places->hold(*frame, share));
         unfinished = unfinished || places->waits();
         RAWFRAME_TRY(stood->hold(*frame, share));
+        part.next("meshes held");
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(meshes, share);
+        part.next("textures held");
         texturesOf(*frame, share);
+        part.next("blocks and placements");
         now.take(*frame, kUsable, open.width, open.height, statistics.modelsLeftOut);
+        part.next("covers and stands");
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || clumps->waiting();
         RAWFRAME_TRY(stood->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || stood->waits();
-        // Everything this frame uses: the meshes it draws, imported; its
-        // placements and view; and its targets.
         std::vector<mrhiAccess> meshWrites;
         std::vector<mrhiAccess> meshReads;
+        part.next("import meshes");
         RAWFRAME_TRY(held->import(meshWrites, meshReads));
+        part.next("import textures");
         RAWFRAME_TRY(textures->import());
-        // The render textures' pictures, drawn by the views before this one.
+        part.next("the sky");
         for (const TextureView* kView : views) {
             if (const std::optional<std::uint64_t> kPicture = kView->picture()) {
                 textures->lend(kView->id(), *kPicture);
@@ -566,9 +570,6 @@ struct SceneRenderer::State {
         }
         now.width = open.width;
         now.height = open.height;
-        // The sky's picture where it is held this frame, or the one it
-        // changes to where only that is: its levels, and the irradiance
-        // taken from it; and with both, what lies between them.
         const SkyPicture* kNext = frame->lights.nextShare > 0 ? skyHeld(frame->lights.nextEnvironment) : nullptr;
         const SkyPicture* kFirst = skyHeld(frame->lights.environment);
         const bool kLacked = unfinished;
@@ -580,8 +581,6 @@ struct SceneRenderer::State {
         unfinished = kLacked;
         const SkyPicture* kSky =
             kFirst == nullptr || (kNext != nullptr && frame->lights.nextShare >= 1) ? kNext : kFirst;
-        // In 256ths: a finer step than the eye tells, so an evening's sky is
-        // mixed again a few times a second rather than each frame.
         const auto kSteps = static_cast<std::uint32_t>(std::lround(frame->lights.nextShare * 256));
         const float kShare = kMixing ? static_cast<float>(kSteps) / 256 : 0;
         if (kSky != nullptr) {
@@ -627,26 +626,17 @@ struct SceneRenderer::State {
         }
         now.block.air = airBlockOf(*frame, now.block, horizon);
         now.sky = skyOf(*frame, now.block, inverseOf(now.block.viewProjection));
-        // The upload pass writes what the drawing reads.
+        part.next("declare buffers and targets");
         std::vector<mrhiAccess> writes;
         RAWFRAME_TRY(now.declare(native, writes));
-        // Posed models' vertices, skinned before anything draws them.
         RAWFRAME_TRY_ASSIGN(const bool kSkinning, made(!frame->palette.empty(), Effect::Skinning));
         RAWFRAME_TRY(skinning->declare(*frame, kUsable, kSkinning, writes));
         statistics.modelsSkinned += skinning->skinned();
         RAWFRAME_TRY(shadows->declare(*frame, now.block, writes));
-        // Antialiased over time, the temporal pass blends the frame with the
-        // picture before into the other kept picture.
         RAWFRAME_TRY(temporal->declare(*frame, open.width, open.height, writes));
-        // Multisampled where the view asks it, the device renders every
-        // target so, and the pipelines, asked for the first count a view
-        // asks, are made.
         if (pipelines->samples == 0 && frame->samples > 1 && (sampleCounts & frame->samples) != 0) {
             pipelines->samples = frame->samples;
         }
-        // No frame before smooths a pane's picture, as the reflections' pass does
-        // another mirror's: it takes as many samples a pixel as the views do,
-        // four where none asks. Another's would have the ground's inside, which
         // that pass tells by its alpha, mixed into what stands before it.
         const bool kPaned = frame->mirror.has_value() && frame->mirror->pane;
         if (pipelines->samples == 0 && kPaned && (sampleCounts & kPaneSamples) != 0) {
@@ -772,6 +762,7 @@ struct SceneRenderer::State {
         // models; until they are made, the engine's own draw them.
         // A model is drawn by its program when every pass it is
         // drawn in that runs a material's code has its program's pipeline.
+        part.next("the programs of the draws");
         const bool kDecaled = decalAtlas->drawn() > 0;
         const bool kSurfaced = models->surfaced();
         const bool kAsked = pipelines->wantPrograms(*frame, kDecaled, kSampling);
@@ -816,6 +807,7 @@ struct SceneRenderer::State {
                 (kOwn ? statistics.programModelsDrawn : statistics.programModelsWaiting) += kRun.count;
             }
         }
+        part.next("declare the post chain");
         RAWFRAME_TRY(motionBlur->declare(*frame, kBlurring, open.width, open.height, writes));
         RAWFRAME_TRY(focus->declare(*frame, kFocusing, open.width, open.height, writes));
         RAWFRAME_TRY(bloom->declare(*frame, kBlooming, open.width, open.height, writes));
@@ -837,6 +829,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(overlay->declare(*frame, kOverlaying, now.block.unjittered, open.width, open.height, writes));
         RAWFRAME_TRY(metering->declare(*frame, writes));
         writes.insert(writes.end(), meshWrites.begin(), meshWrites.end());
+        part.next("add the passes");
         mrhiPassDef uploadDef = mrhiDefaultPassDef();
         uploadDef.passClass = mrhi_passTransfer;
         uploadDef.accesses = writes.data();

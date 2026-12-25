@@ -15,6 +15,7 @@
 // span of its work. Discarding loads and stores keep the contents,
 // which D3D12 allows.
 
+#include "rf_ticks.h"
 #include "d3d12_record.h"
 
 #include "capabilities_core.h"
@@ -325,8 +326,11 @@ static void Forget(mrhiD3d12Recorder* recorder)
 
 void mrhiD3d12RecordPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
 {
+    uint64_t rf = mrhiRfNow();
     mrhiD3d12QueuePlanned(recorder, pass->id);
     mrhiD3d12UseDeclared(recorder, pass);
+    mrhiRfAdd(7, rf);
+    rf = mrhiRfNow();
     recorder->pass = pass;
     recorder->labelCount = 0;
     Forget(recorder);
@@ -350,15 +354,27 @@ void mrhiD3d12RecordPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass
     {
         StartTargets(recorder);
     }
+    mrhiRfAdd(8, rf);
     for (uint32_t chunk = pass->firstChunk; chunk != 0 && recorder->status == mrhi_success;
          chunk = recorder->frame->chunks[chunk - 1].next)
     {
         const mrhiCommandChunk* at = &recorder->frame->chunks[chunk - 1];
         for (uint32_t i = 0; i < at->count; i += 1u + at->commands[i].payload)
         {
+            rf = mrhiRfNow();
             Record(recorder, &at->commands[i]);
+            int type = (int)at->commands[i].type;
+            int kind = type == mrhiCommandGraphicsPipeline || type == mrhiCommandComputePipeline ? 10
+                       : type == mrhiCommandBindings || type == mrhiCommandRootBlock           ? 11
+                       : type == mrhiCommandVertexBuffer || type == mrhiCommandIndexBuffer     ? 12
+                       : type == mrhiCommandDraw || type == mrhiCommandDrawIndexed             ? 13
+                       : type >= mrhiCommandDispatch && type <= mrhiCommandDrawIndexedIndirectCount ? 14
+                       : type >= mrhiCommandCopyBuffer                                        ? 15
+                                                                                              : 16;
+            mrhiRfAdd(kind, rf);
         }
     }
+    rf = mrhiRfNow();
     for (; recorder->labelCount > 0; --recorder->labelCount)
     {
         ID3D12GraphicsCommandList_EndEvent(recorder->list);
@@ -372,4 +388,5 @@ void mrhiD3d12RecordPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass
     {
         ID3D12GraphicsCommandList_EndEvent(recorder->list);
     }
+    mrhiRfAdd(9, rf);
 }

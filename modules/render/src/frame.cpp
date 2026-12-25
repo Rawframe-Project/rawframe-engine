@@ -7,6 +7,7 @@
 #include "rawframe/render/timing.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <maul-rhi/device.h>
@@ -16,6 +17,10 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+
+extern "C" std::uint64_t mrhiRfTicks[24];
+extern "C" std::uint32_t mrhiRfCounts[24];
 
 namespace rawframe::render {
 
@@ -608,7 +613,29 @@ struct Framer::State {
         if (const mrhiResult kSubmitted =
                 [&] {
                     const base::RfLap kMark{"submit frame"};
-                    return mrhiDevice_SubmitFrame(native, &token);
+                    const mrhiResult kOutcome = mrhiDevice_SubmitFrame(native, &token);
+                    constexpr std::array kNames = {"take the objects",
+                                                   "copy the staging",
+                                                   "record the lists",
+                                                   "run the lists",
+                                                   "signal",
+                                                   "- close the lists",
+                                                   "- begin the lists",
+                                                   "- barriers",
+                                                   "- begin a pass",
+                                                   "- end a pass",
+                                                   "- pipelines",
+                                                   "- tables",
+                                                   "- buffers",
+                                                   "- draws",
+                                                   "- dispatches, indirect",
+                                                   "- copies",
+                                                   "- the rest"};
+                    for (std::size_t at = 0; at < kNames.size(); ++at) {
+                        base::rfGive(
+                            kNames.at(at), std::exchange(mrhiRfTicks[at], 0), std::exchange(mrhiRfCounts[at], 0));
+                    }
+                    return kOutcome;
                 }();
             kSubmitted != mrhi_success) {
             // Some limits leave it open, and none could begin after it.

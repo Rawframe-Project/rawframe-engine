@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #if defined(_M_X64) || defined(__x86_64__)
@@ -108,6 +109,43 @@ private:
     RfNode* node_ = nullptr;
     std::chrono::steady_clock::time_point began_;
 };
+
+/// One lap after another in one function, the last until its end.
+class RfPart {
+public:
+    explicit RfPart(const char* name) {
+        lap_.emplace(name);
+    }
+    void next(const char* name) {
+        lap_.emplace(name);
+    }
+
+private:
+    std::optional<RfLap> lap_;
+};
+
+/// A lap measured elsewhere, `ticks` long, under the open one.
+inline void rfGive(const char* name, std::uint64_t ticks, std::uint32_t entered) {
+    RfLaps& laps = rfLaps();
+    if (!laps.on || laps.firstTick == 0) {
+        return;
+    }
+    RfNode* node = nullptr;
+    for (const auto& each : laps.at->below) {
+        if (std::strcmp(each->name, name) == 0) {
+            node = each.get();
+        }
+    }
+    if (node == nullptr) {
+        node = laps.at->below.emplace_back(std::make_unique<RfNode>()).get();
+        node->name = name;
+    }
+    const double kMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - laps.firstTime).count();
+    node->now +=
+        static_cast<double>(ticks) * kMs / static_cast<double>(std::max<std::uint64_t>(1, rfTick() - laps.firstTick));
+    node->entered += entered;
+}
 
 inline void rfCount(RfCount what, std::uint64_t many = 1) {
     RfLaps& laps = rfLaps();
