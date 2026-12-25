@@ -219,7 +219,6 @@ struct Corner
     [[vk::location(0)]] float3 normal;
     [[vk::location(1)]] float4 color;
     [[vk::location(2)]] float3 placed;
-    [[vk::location(3)]] float3 now;
     [[vk::location(4)]] float3 before;
     // The model's material's place among the frame's materials
     // (`placeOf`); in the seven bits above which of its pixels a level of a
@@ -228,10 +227,7 @@ struct Corner
     [[vk::location(5)]] nointerpolation uint material;
     [[vk::location(6)]] float2 uv;
     [[vk::location(7)]] float4 tangent;
-    // The model's rows, which a material's transform reads.
-    [[vk::location(8)]] nointerpolation float4 model0;
-    [[vk::location(9)]] nointerpolation float4 model1;
-    [[vk::location(10)]] nointerpolation float4 model2;
+    // TRIAL: no model's rows; `tangent.w` is two and not one in a mirrored model.
 #if RAWFRAME_VALUES & 1
     // The mesh's values, where the material reads them there.
     [[vk::location(11)]] float4 values0;
@@ -339,7 +335,6 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
     there.spaces.model1 = vertex.previous1;
     there.spaces.model2 = vertex.previous2;
     const float3 was = stillThen + Material.offset(there);
-    corner.now = mul(frame.unjittered, float4(placed, 1.0)).xyw;
     corner.before = mul(frame.previous, float4(was, 1.0)).xyw;
     // A plant that changes its level says in its place's fraction which
     // pixels are this level's (cover_gpu's choose.slang).
@@ -357,10 +352,7 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
                                  dot(vertex.model1.xyz, tangent.xyz),
                                  dot(vertex.model2.xyz, tangent.xyz));
     const float mirror = dot(vertex.model0.xyz, cross(vertex.model1.xyz, vertex.model2.xyz)) < 0.0 ? -1.0 : 1.0;
-    corner.tangent = float4(turned, tangent.w * mirror);
-    corner.model0 = vertex.model0;
-    corner.model1 = vertex.model1;
-    corner.model2 = vertex.model2;
+    corner.tangent = float4(turned, tangent.w * mirror * (mirror < 0.0 ? 2.0 : 1.0));
 #if RAWFRAME_VALUES & 1
     corner.values0 = here.values0;
 #endif
@@ -376,9 +368,8 @@ Corner vs(Vertex vertex, uint which : SV_VulkanVertexID)
 // A point whose inputs are not numbers is dropped; a mesh's never are.
 bool unreadable(Corner corner)
 {
-    float read = corner.normal.x + corner.color.x + corner.placed.x + corner.now.x + corner.before.x +
-                 float(corner.material) + corner.uv.x + corner.tangent.x + corner.model0.x + corner.model1.x +
-                 corner.model2.x;
+    float read = corner.normal.x + corner.color.x + corner.placed.x + corner.before.x +
+                 float(corner.material) + corner.uv.x + corner.tangent.x;
 #if RAWFRAME_VALUES & 1
     read += corner.values0.x;
 #endif
@@ -406,7 +397,7 @@ void carry(Corner corner, inout Point point)
 // the other way, so the rasterizer has it wrong there.
 bool frontOf(Corner corner, bool front)
 {
-    return front != (dot(corner.model0.xyz, cross(corner.model1.xyz, corner.model2.xyz)) < 0.0);
+    return front != (abs(corner.tangent.w) > 1.5);
 }
 
 // A double-sided material's back is lit as a front of its own: its frame
@@ -430,7 +421,7 @@ Point pointOf(Corner corner, bool front)
     point.dx = ddx(corner.uv);
     point.dy = ddy(corner.uv);
     point.normal = normalize(corner.normal);
-    point.tangent = corner.tangent;
+    point.tangent = float4(corner.tangent.xyz, corner.tangent.w > 0.0 ? 1.0 : -1.0);
     point.color = corner.color;
     carry(corner, point);
     point.material = placeOf(corner);
@@ -441,7 +432,7 @@ Point pointOf(Corner corner, bool front)
     point.air = uint(frame.occlusion.z);
     point.view = normalize(-corner.placed);
     point.front = frontOf(corner, front);
-    point.spaces = spacesOf(corner.model0, corner.model1, corner.model2);
+    point.spaces = spacesOf(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0));
     turnBack(point);
     return point;
 }
@@ -1429,7 +1420,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     point.dx = dx;
     point.dy = dy;
     point.normal = normalize(corner.normal);
-    point.tangent = corner.tangent;
+    point.tangent = float4(corner.tangent.xyz, corner.tangent.w > 0.0 ? 1.0 : -1.0);
     point.color = corner.color;
     carry(corner, point);
     point.material = placeOf(corner);
@@ -1440,7 +1431,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     point.air = uint(frame.occlusion.z);
     point.view = toEye;
     point.front = frontOf(corner, front);
-    point.spaces = spacesOf(corner.model0, corner.model1, corner.model2);
+    point.spaces = spacesOf(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0));
     turnBack(point);
     const Evaluated evaluated = Material.evaluate(point);
     float3 color = evaluated.color;
@@ -1456,8 +1447,9 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const float occlusion = evaluated.occlusion;
     const float3 glowing = evaluated.glowing;
     Lit lit;
+    const float3 now = mul(frame.unjittered, float4(corner.placed, 1.0)).xyw;
     lit.motion = corner.before.z > 0.0
-                     ? (corner.now.xy / corner.now.z - corner.before.xy / corner.before.z) * float2(0.5, -0.5)
+                     ? (now.xy / now.z - corner.before.xy / corner.before.z) * float2(0.5, -0.5)
                      : float2(1000.0);
     // Unlit (KHR_materials_unlit): its color stands in the picture as it
     // is, whatever the exposure.
@@ -1664,7 +1656,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
         abs(dot(frame.mirroring.xyz, corner.placed) + frame.mirroring.w) < 0.02 &&
         dot(frame.mirroring.xyz, normal) > 0.99)
     {
-        const float2 on = corner.now.xy / corner.now.z * float2(-0.5, -0.5) + 0.5;
+        const float2 on = now.xy / now.z * float2(-0.5, -0.5) + 0.5;
         const float level = min(roughness * (frame.reflections.z - 1.0) * 2.0, frame.reflections.z - 1.0);
         const float4 there = reflectionTexture.SampleLevel(environmentSampler, on, level);
         asPane = frame.reflections.y;
