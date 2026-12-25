@@ -77,6 +77,7 @@ result::Result<Drives> Drives::resolve(const schema::SchemaRegistry& registry) {
     Drives drives;
     RAWFRAME_TRY_ASSIGN(drives.forces_, (world::Query<world::Read<Force3D>>::resolve(registry)));
     RAWFRAME_TRY_ASSIGN(drives.aligns_, (world::Query<world::Read<Align3D>>::resolve(registry)));
+    RAWFRAME_TRY_ASSIGN(drives.drags_, (world::Query<world::Read<AirDrag3D>>::resolve(registry)));
     return drives;
 }
 
@@ -84,14 +85,19 @@ std::vector<schema::ComponentRuntimeId> Drives::reads() const {
     std::vector<schema::ComponentRuntimeId> reads = forces_->reads();
     const std::vector<schema::ComponentRuntimeId> kAligns = aligns_->reads();
     reads.insert(reads.end(), kAligns.begin(), kAligns.end());
+    const std::vector<schema::ComponentRuntimeId> kDrags = drags_->reads();
+    reads.insert(reads.end(), kDrags.begin(), kDrags.end());
     return reads;
 }
 
 void Drives::apply(world::World& world,
                    m3World* physics,
-                   const std::map<world::EntityHandle, Mapped>& mapped,
+                   std::map<world::EntityHandle, Mapped>& mapped,
+                   const wind::Field* air,
+                   float seconds,
                    Physics3DStatistics& statistics) {
     push(world, physics, mapped, statistics);
+    drag(world, physics, mapped, air, seconds, statistics);
     align(world, physics, mapped, statistics);
 }
 
@@ -136,6 +142,46 @@ void Drives::push(world::World& world,
         }
         ++statistics.forcesApplied;
     }
+}
+
+void Drives::drag(world::World& world,
+                  m3World* physics,
+                  std::map<world::EntityHandle, Mapped>& mapped,
+                  const wind::Field* air,
+                  float seconds,
+                  Physics3DStatistics& statistics) {
+    // In no order: what the air does to one body hangs on no other.
+    drags_->forEach(world, [&](world::EntityHandle entity, const AirDrag3D& drag) {
+        const auto kFound = mapped.find(entity);
+        if (!(drag.area > 0) || !std::isfinite(drag.area) || kFound == mapped.end() || kFound->second.refused ||
+            kFound->second.made.motion != static_cast<std::uint8_t>(physics::Motion::Dynamic)) {
+            return;
+        }
+        Mapped& entry = kFound->second;
+        const float kMass = m3Body_GetMass(physics, entry.body);
+        if (!(kMass > 0)) {
+            return;
+        }
+        const m3Pos3 kAt = m3Body_GetPosition(physics, entry.body);
+        const m3Vec3 kGoes = m3Body_GetLinearVelocity(physics, entry.body);
+        const wind::Vec kAir = air != nullptr ? air->at({kAt.x, kAt.y, kAt.z}) : wind::Vec{};
+        const wind::Vec kGains =
+            wind::speedUp(drag.area, kMass, {kAir[0] - kGoes.x, kAir[1] - kGoes.y, kAir[2] - kGoes.z}, seconds);
+        const m3Vec3 kForce{kGains[0] * kMass, kGains[1] * kMass, kGains[2] * kMass};
+        if (!within(kForce.x, kForceLimit) || !within(kForce.y, kForceLimit) || !within(kForce.z, kForceLimit)) {
+            return;
+        }
+        if (!m3Body_IsAwake(physics, entry.body)) {
+            if (!wind::wakes(entry.air, kGains)) {
+                return;
+            }
+            m3Body_SetAwake(physics, entry.body, true);
+            ++statistics.airWoken;
+        }
+        m3Body_ApplyForceKeepAsleep(physics, entry.body, kForce);
+        entry.air = kGains;
+        ++statistics.airPushes;
+    });
 }
 
 void Drives::align(world::World& world,

@@ -201,7 +201,11 @@ constexpr std::array<ComponentField, 8> kAlignFields = {{
     {"maxTorque", offsetof(Align2D, maxTorque), FieldType::F32},
 }};
 
-const std::array<ComponentLayout, 12> kLayouts = {
+constexpr std::array<ComponentField, 1> kAirDragFields = {{
+    {"area", offsetof(AirDrag2D, area), FieldType::F32},
+}};
+
+const std::array<ComponentLayout, 13> kLayouts = {
     layoutOf<Body2D>("Body2D", kBodyFields),
     layoutOf<Pose2D>("Pose2D", kPoseFields),
     layoutOf<Velocity2D>("Velocity2D", kVelocityFields),
@@ -214,6 +218,7 @@ const std::array<ComponentLayout, 12> kLayouts = {
     layoutOf<Tiles2D>("Tiles2D", kTilesFields),
     layoutOf<Force2D>("Force2D", kForceFields),
     layoutOf<Align2D>("Align2D", kAlignFields),
+    layoutOf<AirDrag2D>("AirDrag2D", kAirDragFields),
 };
 
 } // namespace

@@ -313,7 +313,8 @@ RAWFRAME_TEST(ASensorIsEnteredAndLeftOnce) {
     RAWFRAME_EXPECT(entered == 1 && exited == 1 && visitor == kBallEntity);
     // Through a zone two meters across at 6 m/s: about twenty ticks inside.
     RAWFRAME_EXPECT(inside > 15 && inside < 30);
-    // A sensor pushes nothing.
+    // A sensor pushes nothing, and a ray stops at it.
+    RAWFRAME_EXPECT(scene.physics->castRay(0, 3, 0, 0, -4, 0, physics::kEveryClass).entity == kZone);
     RAWFRAME_EXPECT(std::abs(scene.velocity(kBallEntity).x - 6) < 0.001F);
     // A lift that stands in it is inside and touches nothing.
     const world::EntityHandle kLift = scene.body(Body3D{.motion = static_cast<std::uint8_t>(Motion::Kinematic),
@@ -1021,6 +1022,53 @@ RAWFRAME_TEST(AConstantForceActsEveryStepInTheFrameItIsGiven) {
     scene.run(10);
     RAWFRAME_EXPECT(scene.pose(kStill).y == 3 && scene.pose(kHuge).y < 3);
     RAWFRAME_EXPECT(scene.physics->statistics().forcesApplied - kBefore == 40);
+}
+
+RAWFRAME_TEST(TheAirTakesABodyUpToItsSpeedAndLetsItSleep) {
+    // A wind of 10 m/s along x and no gravity: of the ten, 10 / (1 + 0.6 * 10)
+    // are left between a crate of a kilogram and a square meter and the air
+    // after a second. One of ten grams comes up to the wind and never past it,
+    // and one that holds nothing against the air stands.
+    const auto kAir = std::make_shared<wind::Field>(wind::Wind{.velocityX = 10}, std::span<const wind::Placed>{});
+    Scene scene{Physics3DSettings{.gravityY = 0, .air = kAir}};
+    const auto kDragged = [](Scene& in, const Body3D& body, const Pose3D& pose, float area) {
+        const world::EntityHandle kMade = in.body(body, pose);
+        RAWFRAME_EXPECT(in.world.insert(kMade, *in.schema->key<AirDrag3D>(), AirDrag3D{.area = area}).has_value());
+        return kMade;
+    };
+    Body3D paper = kCrate;
+    paper.density = 0.01F;
+    const world::EntityHandle kLoaded = kDragged(scene, kCrate, {.qw = 1}, 1);
+    const world::EntityHandle kPaper = kDragged(scene, paper, {.z = 5, .qw = 1}, 1);
+    const world::EntityHandle kNothing = kDragged(scene, kCrate, {.z = 10, .qw = 1}, -1);
+    float most = 0;
+    for (int tick = 0; tick < 60; ++tick) {
+        scene.run(1);
+        most = std::max(most, scene.velocity(kPaper).x);
+    }
+    RAWFRAME_EXPECT(std::abs(scene.velocity(kLoaded).x - (10 - (10 / 7.0F))) < 0.01F && scene.pose(kNothing).x == 0);
+    RAWFRAME_EXPECT(most > 9.9F && most <= 10.0001F);
+
+    // In a wind that friction holds it against, a crate sleeps, and one that
+    // falls has a greatest speed. A little more wind lets the crate sleep on;
+    // a storm wakes it and takes it along.
+    const auto kShifting = std::make_shared<wind::Field>(wind::Wind{.velocityX = 2}, std::span<const wind::Placed>{});
+    Scene ground{Physics3DSettings{.air = kShifting}};
+    static_cast<void>(ground.body(kGround, {.y = -0.5, .qw = 1}));
+    const world::EntityHandle kRests = kDragged(ground, kCrate, {.y = 0.5, .qw = 1}, 1);
+    const world::EntityHandle kFalls = kDragged(ground, kCrate, {.x = 50, .y = 500, .qw = 1}, 1);
+    ground.run(180);
+    RAWFRAME_EXPECT(std::abs(ground.velocity(kFalls).y + std::sqrt(10 / 0.6F)) < 0.1F);
+    RAWFRAME_EXPECT(ground.world.destroy(kFalls).has_value());
+    ground.run(1);
+    const std::uint64_t kPushes = ground.physics->statistics().airPushes;
+    *kShifting = wind::Field{{.velocityX = 2.1F}, {}};
+    ground.run(60);
+    const Pose3D kSlept = ground.pose(kRests);
+    RAWFRAME_EXPECT(ground.physics->statistics().airPushes == kPushes && std::abs(kSlept.x) < 0.01);
+    *kShifting = wind::Field{{.velocityX = 12}, {}};
+    ground.run(60);
+    RAWFRAME_EXPECT(ground.physics->statistics().airWoken == 1 && ground.pose(kRests).x > kSlept.x + 1);
 }
 
 RAWFRAME_TEST(AnAlignDrivePullsABodyToItsPoseAndFollowsItWhenItMoves) {

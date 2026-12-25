@@ -40,26 +40,37 @@ public:
     [[nodiscard]] result::Status declareSystems(const schema::SchemaRegistry& registry,
                                                 std::vector<world::SystemDeclaration>& systems) noexcept override;
 
-    /// A source goes as fast as its entity's Velocity3D says, whoever writes
-    /// that. One that would drag air along and has none drags nothing, which
+    /// A source is where its entity's Pose3D or Pose2D says, and goes as fast
+    /// as its Velocity3D or Velocity2D says, whoever writes that. In two
+    /// dimensions its forward is the pose's own +x. One that would drag air along and has none drags nothing, which
     /// is told once, of the first, as `wind_source_without_velocity`.
     void gather(world::World& world, diagnostics::Emitter& emitter);
 
-    [[nodiscard]] const wind::Field& field() const noexcept;
+    /// The air as the last gathering found it, the same object for as long as
+    /// anyone holds it.
+    [[nodiscard]] const std::shared_ptr<const wind::Field>& field() const noexcept;
     /// How many sources that is.
     [[nodiscard]] std::size_t sources() const noexcept;
 
 private:
+    /// Where a source is, and how fast it goes; false where nothing says so.
+    [[nodiscard]] bool place(const world::World& world, world::EntityHandle entity, wind::Placed& placed) const;
+    [[nodiscard]] bool move(const world::World& world, world::EntityHandle entity, wind::Placed& placed) const;
+
     std::optional<schema::ComponentTypeId> windId_;
     std::vector<schema::ComponentTypeId> sourceIds_;
     std::optional<world::ColumnQuery> wind_;
     std::vector<world::ColumnQuery> sources_;
     std::optional<schema::ComponentRuntimeId> pose_;
     std::optional<schema::ComponentRuntimeId> velocity_;
+    /// The same in a World of two dimensions.
+    std::optional<schema::ComponentRuntimeId> flatPose_;
+    std::optional<schema::ComponentRuntimeId> flatVelocity_;
     std::vector<schema::ComponentRuntimeId> reads_;
     std::unique_ptr<world::System> system_;
     std::vector<wind::Placed> placed_;
-    wind::Field field_;
+    std::shared_ptr<wind::Field> made_ = std::make_shared<wind::Field>();
+    std::shared_ptr<const wind::Field> field_ = made_;
     bool told_ = false;
 };
 

@@ -560,10 +560,15 @@ struct Physics3D::State {
         }
     }
 
+    /// A tick's length.
+    static float secondsOf(world::TickRate rate) noexcept {
+        return static_cast<float>(static_cast<double>(rate.seconds) / static_cast<double>(rate.ticks));
+    }
+
     result::Status step(world::World& world, world::TickRate rate, world::TickIndex tick) {
         follow(world, true);
         followJoints(world);
-        drives->apply(world, physics, mapped, statistics);
+        drives->apply(world, physics, mapped, settings.air.get(), secondsOf(rate), statistics);
         stepFollowed(world, rate, tick);
         return {};
     }
@@ -704,7 +709,7 @@ struct Physics3D::State {
         // 4. Characters find their moves, in entity order and each against
         // the world as the last step left it; then one step of the tick's
         // length.
-        const auto kSeconds = static_cast<float>(static_cast<double>(rate.seconds) / static_cast<double>(rate.ticks));
+        const float kSeconds = secondsOf(rate);
         for (const Row& row : rows) {
             if (row.character != nullptr) {
                 moveCharacter(row, mapped.find(row.entity)->second, kSeconds);

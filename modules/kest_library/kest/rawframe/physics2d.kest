@@ -247,6 +247,16 @@ struct Force2D {
     atPoint: bool
 }
 
+// The drag of the air on a dynamic body, by the wind where it is
+// (rawframe.wind, at a z of nought) and by its own speed, as rawframe.physics3d
+// has it: `area` is the square meters it holds against the air, the face it
+// shows times its shape's drag coefficient, a meter deep where the game says
+// no other. It feels what goes in its plane, so of the World's wind the part
+// along x.
+struct AirDrag2D {
+    area: f32
+}
+
 // An align drive: a dynamic body pulled toward a pose (an angle as a cosine
 // and a sine, all noughts as none) by a spring of `hertz` and
 // `dampingRatio`, within `maxForce` toward the position and `maxTorque`

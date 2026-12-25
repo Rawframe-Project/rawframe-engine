@@ -113,6 +113,9 @@ struct Mapped {
     Body2D made;
     Pose2D pose;
     Velocity2D velocity;
+    /// How the air sped it up in the last step it was awake in, in meters a
+    /// second squared (AirDrag2D).
+    wind::Vec air{};
 };
 
 struct Row {
@@ -399,7 +402,7 @@ struct Physics2D::State {
     /// The query filter that sees the shapes of the class `among`, its
     /// solids and sensors by its two bits, or all.
     [[nodiscard]] std::optional<m2QueryFilter> amongFilter(std::uint64_t among) const noexcept {
-        m2QueryFilter filter{~std::uint64_t{0}, ~std::uint64_t{0}};
+        m2QueryFilter filter{.categoryBits = ~std::uint64_t{0}, .maskBits = ~std::uint64_t{0}, .sensorsBlock = true};
         if (among == physics::kEveryClass) {
             return filter;
         }
@@ -871,15 +874,15 @@ struct Physics2D::State {
 
         followJoints(world);
 
-        // 3b. Constant forces and align drives, on the dynamic bodies.
+        // 3b. Constant forces, the air and align drives, on the dynamic bodies.
         dynamicBodies.clear();
         for (const Row& row : rows) {
-            const Mapped& entry = mapped.find(row.entity)->second;
+            Mapped& entry = mapped.find(row.entity)->second;
             if (!entry.refused && entry.made.motion == static_cast<std::uint8_t>(physics::Motion::Dynamic)) {
-                dynamicBodies.emplace_back(row.entity, entry.body);
+                dynamicBodies.push_back({.entity = row.entity, .body = entry.body, .air = &entry.air});
             }
         }
-        drives->apply(world, physics, dynamicBodies, statistics);
+        drives->apply(world, physics, dynamicBodies, settings.air.get(), kSeconds, statistics);
 
         // 4. Characters find their moves, in entity order and each against
         // the world as the last step left it; then one step of the tick's

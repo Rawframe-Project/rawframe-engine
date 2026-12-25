@@ -296,6 +296,19 @@ struct Force3D {
     atPoint: bool
 }
 
+// The drag of the air on a dynamic body, by the wind where it is
+// (rawframe.wind) and by its own speed, so what falls has a greatest speed:
+// `area` is the square meters it holds against the air, the face it shows
+// times its shape's drag coefficient, about 1 for a box, 0.5 for a ball and
+// 1.4 for a parachute. A square meter in a wind of 10 meters a second takes 60
+// newtons. It acts through the center and turns nothing, and brings a body up
+// to the wind's speed, never past it. A body without one feels no air. One
+// asleep in a steady wind sleeps on, until the wind there changes by enough.
+// A `linearDamping` acts beside it, so such a body usually wants none.
+struct AirDrag3D {
+    area: f32
+}
+
 // An align drive: a dynamic body pulled toward a pose by a spring of `hertz`
 // and `dampingRatio`, within `maxForce` toward the position and `maxTorque`
 // toward the rotation (nought does not pull that way). Solved with the

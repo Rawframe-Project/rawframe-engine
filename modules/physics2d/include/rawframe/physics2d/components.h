@@ -341,6 +341,18 @@ struct Force2D {
     bool atPoint = false;
 };
 
+/// The drag of the air on a dynamic body, as physics3d's AirDrag3D: `area` is
+/// the square meters it holds against the air, the face it shows times its
+/// shape's drag coefficient, a meter deep where a game says no other. Of the
+/// air it feels what goes in its plane.
+struct AirDrag2D {
+    static constexpr schema::ComponentTypeId kComponentTypeId =
+        schema::ComponentTypeId::fromText("4c81f7e6-0b2d-49a3-b5d8-e72a96c04f1d");
+    static constexpr std::string_view kComponentName = "rawframe.physics2d.air_drag";
+
+    float area = 0;
+};
+
 /// An align drive: a dynamic body pulled toward a pose in the world (a
 /// position, and an angle as a cosine and a sine, all noughts as none) by a
 /// spring of `hertz` and `dampingRatio`, within `maxForce` newtons toward the

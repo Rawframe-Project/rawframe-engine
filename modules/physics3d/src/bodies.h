@@ -7,6 +7,7 @@
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/rewind.h"
 #include "rawframe/physics3d/components.h"
+#include "rawframe/wind/wind.h"
 #include "rawframe/world/entity.h"
 #include "rawframe/world/query.h"
 
@@ -214,6 +215,9 @@ struct Mapped {
     Body3D made;
     Pose3D pose;
     Velocity3D velocity;
+    /// How the air sped it up in the last step it was awake in, in meters a
+    /// second squared (AirDrag3D).
+    wind::Vec air{};
 };
 
 struct Row {

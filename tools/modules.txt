@@ -64,8 +64,8 @@ world_snapshot: world schema execution diagnostics result base
 world_save: world schema execution diagnostics result base
 physics: world schema execution diagnostics result base
 world_runtime: world_save world_snapshot world composition schema execution diagnostics result base
-physics2d: tilemap physics world_runtime world composition schema execution diagnostics result base
-physics3d: terrain mesh physics world_runtime world composition schema execution diagnostics result base
+physics2d: tilemap physics wind world_runtime world composition schema execution diagnostics result base
+physics3d: wind terrain mesh physics world_runtime world composition schema execution diagnostics result base
 navigation: result base
 world_animation: animation world_runtime world composition schema execution diagnostics result base
 world_kest: world_animation animation mesh tilemap scatter sequence vfx spline terrain scene game_content content kest_library navigation physics2d physics3d physics wind world_replication world_runtime world_save world_snapshot kest network world composition schema execution diagnostics document result base

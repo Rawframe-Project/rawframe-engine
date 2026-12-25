@@ -382,6 +382,23 @@ struct Force3D {
     bool atPoint = false;
 };
 
+/// The drag of the air on a dynamic body, by the wind where it is and by its
+/// own speed: `area` is the square meters it holds against the air, the face
+/// it shows times its shape's drag coefficient (about 1 for a box, 0.5 for a
+/// ball, 1.4 for a parachute). It acts through the center of mass, so it turns
+/// nothing, and brings a body up to the wind's speed and never past it. A body
+/// without one feels no air; one that is no number, or not above nought, is
+/// none. A body asleep in a steady wind sleeps on, and wakes when the push
+/// would speed it up by half a meter a second squared more or less than when
+/// it fell asleep.
+struct AirDrag3D {
+    static constexpr schema::ComponentTypeId kComponentTypeId =
+        schema::ComponentTypeId::fromText("b7e0a4d2-85c1-4f36-9a7e-1d64c2f8309b");
+    static constexpr std::string_view kComponentName = "rawframe.physics3d.air_drag";
+
+    float area = 0;
+};
+
 /// An align drive: a dynamic body pulled toward a pose in the world by a
 /// spring of `hertz` and `dampingRatio`, within `maxForce` newtons toward
 /// the position and `maxTorque` newton meters toward the rotation (nought
@@ -410,7 +427,7 @@ struct Align3D {
 };
 
 /// Body3D, Pose3D, Velocity3D, Impulse3D, Target3D, Contact3D, Character3D,
-/// Mesh3D, Joint3D, Attach3D, Force3D, and Align3D, in that order. An entity field appears as its two parts,
+/// Mesh3D, Joint3D, Attach3D, Force3D, Align3D, and AirDrag3D, in that order. An entity field appears as its two parts,
 /// `<name>.slot` and
 /// `<name>.generation`.
 [[nodiscard]] std::span<const schema::ComponentLayout> componentLayouts() noexcept;

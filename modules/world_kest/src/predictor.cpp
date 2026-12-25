@@ -188,12 +188,17 @@ public:
             RAWFRAME_TRY(timers_->declareSystems(*registry_, scheduled));
         }
         if (settings.physics.has_value()) {
-            RAWFRAME_TRY_ASSIGN(physics_, physics2d::Physics2D::create(*settings.physics));
+            // In the air of its own World, not the server's.
+            physics2d::Physics2DSettings flat = *settings.physics;
+            flat.air = winds_ != nullptr ? winds_->field() : nullptr;
+            RAWFRAME_TRY_ASSIGN(physics_, physics2d::Physics2D::create(flat));
             RAWFRAME_TRY(physics_->declareSystems(*registry_, scheduled));
             doorContext_.queries = physics_.get();
         }
         if (settings.physics3d.has_value()) {
-            RAWFRAME_TRY_ASSIGN(physics3d_, physics3d::Physics3D::create(*settings.physics3d));
+            physics3d::Physics3DSettings solid = *settings.physics3d;
+            solid.air = winds_ != nullptr ? winds_->field() : nullptr;
+            RAWFRAME_TRY_ASSIGN(physics3d_, physics3d::Physics3D::create(solid));
             RAWFRAME_TRY(physics3d_->declareSystems(*registry_, scheduled));
             doorContext_.queries3d = physics3d_.get();
             if (settings.statics != nullptr) {

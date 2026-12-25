@@ -1,11 +1,13 @@
 #include "winds.h"
 
+#include "rawframe/physics2d/components.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/world/world.h"
 #include "rawframe/world_kest/errors.h"
 #include "rawframe/world_kest/layouts.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <span>
@@ -26,7 +28,7 @@ void windDoor(kest::DoorCall& call, void* context) noexcept {
     const auto* const kWinds = static_cast<const GameWinds*>(context);
     call.spendFuel(kWinds != nullptr ? kWinds->sources() : 0);
     const wind::Vec kAir =
-        kWinds != nullptr ? kWinds->field().at({call.real(0), call.real(1), call.real(2)}) : wind::Vec{};
+        kWinds != nullptr ? kWinds->field()->at({call.real(0), call.real(1), call.real(2)}) : wind::Vec{};
     if (!call.answerValue(std::as_bytes(std::span{kAir}))) {
         call.fail("the program's Air is not the engine's");
     }
@@ -94,7 +96,9 @@ result::Status GameWinds::declareSystems(const schema::SchemaRegistry& registry,
         }
     }
     for (auto& [kId, into] : {std::pair{physics3d::Pose3D::kComponentTypeId, &pose_},
-                              std::pair{physics3d::Velocity3D::kComponentTypeId, &velocity_}}) {
+                              std::pair{physics3d::Velocity3D::kComponentTypeId, &velocity_},
+                              std::pair{physics2d::Pose2D::kComponentTypeId, &flatPose_},
+                              std::pair{physics2d::Velocity2D::kComponentTypeId, &flatVelocity_}}) {
         into->reset();
         if (const auto kFound = registry.find(kId); kFound.has_value()) {
             *into = *kFound;
@@ -108,6 +112,48 @@ result::Status GameWinds::declareSystems(const schema::SchemaRegistry& registry,
                                                .first = true,
                                                .system = system_.get()});
     return {};
+}
+
+bool GameWinds::place(const world::World& world, world::EntityHandle entity, wind::Placed& placed) const {
+    if (const auto* const kPose =
+            pose_ ? static_cast<const physics3d::Pose3D*>(world.getErased(entity, *pose_)) : nullptr;
+        kPose != nullptr) {
+        placed.place = {kPose->x, kPose->y, kPose->z};
+        placed.rotation = {kPose->qx, kPose->qy, kPose->qz, kPose->qw};
+        return true;
+    }
+    const auto* const kFlat =
+        flatPose_ ? static_cast<const physics2d::Pose2D*>(world.getErased(entity, *flatPose_)) : nullptr;
+    if (kFlat == nullptr) {
+        return false;
+    }
+    placed.place = {kFlat->x, kFlat->y, 0};
+    // The turn that takes a source's forward, -Z, to the pose's +x: a quarter
+    // about y, then by the pose's angle about z, of which this is twice the
+    // half angle's cosine and sine; of any length, as a source's turn may be.
+    const float kLength = std::sqrt((kFlat->c * kFlat->c) + (kFlat->s * kFlat->s));
+    const bool kBack = kFlat->s == 0 && kFlat->c < 0;
+    const float kCosine = kBack ? 0 : kLength > 0 ? kLength + kFlat->c : 1;
+    const float kSine = kBack ? 1 : kFlat->s;
+    placed.rotation = {kSine, -kCosine, kSine, kCosine};
+    return true;
+}
+
+bool GameWinds::move(const world::World& world, world::EntityHandle entity, wind::Placed& placed) const {
+    if (const auto* const kGoes =
+            velocity_ ? static_cast<const physics3d::Velocity3D*>(world.getErased(entity, *velocity_)) : nullptr;
+        kGoes != nullptr) {
+        placed.velocity = {kGoes->x, kGoes->y, kGoes->z};
+        return true;
+    }
+    if (const auto* const kFlat =
+            flatVelocity_ ? static_cast<const physics2d::Velocity2D*>(world.getErased(entity, *flatVelocity_))
+                          : nullptr;
+        kFlat != nullptr) {
+        placed.velocity = {kFlat->x, kFlat->y, 0};
+        return true;
+    }
+    return false;
 }
 
 void GameWinds::gather(world::World& world, diagnostics::Emitter& emitter) {
@@ -125,40 +171,32 @@ void GameWinds::gather(world::World& world, diagnostics::Emitter& emitter) {
     for (world::ColumnQuery& query : sources_) {
         query.forEachChunk(world, [&](const world::ColumnChunk& chunk) {
             for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
-                const auto* const kPose =
-                    pose_ ? static_cast<const physics3d::Pose3D*>(kWorld.getErased(chunk.entities[row], *pose_))
-                          : nullptr;
-                if (kPose == nullptr) {
+                const world::EntityHandle kEntity = chunk.entities[row];
+                wind::Placed placed;
+                if (!place(kWorld, kEntity, placed)) {
                     continue;
                 }
-                wind::Placed& placed = placed_.emplace_back();
                 std::memcpy(
                     &placed.source, chunk.columns[0] + (row * sizeof(wind::WindSource)), sizeof(wind::WindSource));
-                placed.place = {kPose->x, kPose->y, kPose->z};
-                placed.rotation = {kPose->qx, kPose->qy, kPose->qz, kPose->qw};
-                if (const auto* const kGoes = velocity_ ? static_cast<const physics3d::Velocity3D*>(
-                                                              kWorld.getErased(chunk.entities[row], *velocity_))
-                                                        : nullptr;
-                    kGoes != nullptr) {
-                    placed.velocity = {kGoes->x, kGoes->y, kGoes->z};
-                } else if (placed.source.carry > 0 && !told_) {
+                if (!move(kWorld, kEntity, placed) && placed.source.carry > 0 && !told_) {
                     told_ = true;
                     emitter.log(diagnostics::Severity::Warning,
                                 kNoVelocity,
-                                "a WindSource with a carry drags no air along: its entity has no "
-                                "rawframe.physics3d.velocity to say how fast it goes",
-                                {diagnostics::field("entity", std::uint64_t{chunk.entities[row].slot}),
-                                 diagnostics::field("x", kPose->x),
-                                 diagnostics::field("y", kPose->y),
-                                 diagnostics::field("z", kPose->z)});
+                                "a WindSource with a carry drags no air along: its entity has no velocity "
+                                "(rawframe.physics3d.velocity, or physics2d's) to say how fast it goes",
+                                {diagnostics::field("entity", std::uint64_t{kEntity.slot}),
+                                 diagnostics::field("x", placed.place[0]),
+                                 diagnostics::field("y", placed.place[1]),
+                                 diagnostics::field("z", placed.place[2])});
                 }
+                placed_.push_back(placed);
             }
         });
     }
-    field_ = wind::Field{blows.value_or(wind::Wind{}), placed_};
+    *made_ = wind::Field{blows.value_or(wind::Wind{}), placed_};
 }
 
-const wind::Field& GameWinds::field() const noexcept {
+const std::shared_ptr<const wind::Field>& GameWinds::field() const noexcept {
     return field_;
 }
 

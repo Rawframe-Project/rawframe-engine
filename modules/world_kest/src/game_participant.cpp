@@ -359,6 +359,12 @@ public:
         RAWFRAME_TRY(addWaypointDoors(doors, waypoints_.get()));
         winds_ = GameWinds::of(game_);
         RAWFRAME_TRY(addWindDoors(doors, winds_.get()));
+        if (winds_ != nullptr && physics3d_.has_value()) {
+            physics3d_->air = winds_->field();
+        }
+        if (winds_ != nullptr && physics2d_.has_value()) {
+            physics2d_->air = winds_->field();
+        }
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kHeap, configuration.unsignedInteger("kest.heap_bytes", 64U << 20U));
         // Half a million steps: about 3.5 ms of a spinning loop here, so a
         // system that runs away is stopped within the 8 ms

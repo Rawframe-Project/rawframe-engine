@@ -28,6 +28,7 @@ add_library(rawframe_maul2d_vendor STATIC
     src/geometry.c
     src/graph_color.c
     src/hash.c
+    src/integrate.c
     src/island.c
     src/joint.c
     src/joint_read.c
@@ -37,6 +38,7 @@ add_library(rawframe_maul2d_vendor STATIC
     src/joint_edges.c
     src/joint_filter.c
     src/joint_gear.c
+    src/joint_kernel.c
     src/joint_motor.c
     src/joint_mouse.c
     src/joint_prismatic.c
