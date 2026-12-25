@@ -1339,8 +1339,10 @@ void SceneRenderer::prepare(const render_scene::SceneFrame* frame,
     state_->views.assign(views.begin(), views.end());
 }
 
-void SceneRenderer::expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes) {
+void SceneRenderer::expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes, std::uint64_t textureBytes) {
     state_->together->meshes->expect(meshes);
+    // An eighth more, since each begins at an even place.
+    state_->device->reserve(textureBytes + (textureBytes / 8));
 }
 
 render::FrameRecorder& SceneRenderer::ahead() noexcept {

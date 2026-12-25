@@ -623,6 +623,7 @@ void mrhiDestroyDevice(mrhiDevice* device)
         }
         mrhiEndConfigurations(device);
         mrhiDestroyHeaps(device);
+        mrhiDestroyObjects(device);
         mrhiDestroyPipelines(device);
         mrhiDestroyShaders(device);
         device->driver.vtable->destroy(device->driver.self);

@@ -458,6 +458,22 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     *alignmentOut = 256;
 }
 
+// The browser places each resource itself and tells a page nothing of the
+// card's memory.
+static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
+{
+    (void)self;
+    (void)bufferBytes;
+    (void)textureBytes;
+    return mrhi_success;
+}
+
+static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
+{
+    (void)self;
+    (void)memoryOut;
+}
+
 // Reports finished frames in order, destroying the objects that waited
 // for them.
 static size_t PollFrames(WebGpuDevice* device, mrhiDriverEvent* events, size_t capacity)
@@ -708,6 +724,8 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .reserveMemory = ReserveMemory,
+    .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = Poll,
     .waitFrame = WaitFrame,

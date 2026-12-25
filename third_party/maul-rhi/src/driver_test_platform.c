@@ -19,6 +19,57 @@
 // nanoseconds.
 #define TEST_GIVE_UP_NS UINT64_C(1000000000)
 
+// A texture's bytes: 4 per texel and sample, doubled for mips; none for
+// a transient texture, as a tile GPU keeps it on chip.
+void mrhiTestTextureMemory(const void* self, const mrhiTextureDef* def, uint64_t* bytesOut,
+                           uint64_t* alignmentOut)
+{
+    (void)self;
+    uint64_t texels = (uint64_t)def->width * def->height * def->depthOrLayers * def->sampleCount;
+    bool transient = (def->usage & mrhi_textureTransient) != 0;
+    *bytesOut = transient ? 0 : texels * 4 * (def->mipLevels > 1 ? 2 : 1);
+    *alignmentOut = 256;
+}
+
+// A buffer's bytes, rounded up to its alignment of 256.
+void mrhiTestBufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* bytesOut,
+                          uint64_t* alignmentOut)
+{
+    (void)self;
+    MRHI_ASSERT(def->size > 0 && def->size % 4 == 0);
+    *bytesOut = (def->size + 255) & ~(uint64_t)255;
+    *alignmentOut = 256;
+}
+
+// The bytes of a block and the blocks there are.
+#define TEST_BLOCK_BYTES ((uint64_t)1 << 26)
+#define TEST_BLOCKS      16
+
+// The blocks some bytes take.
+static uint64_t BlocksOf(uint64_t bytes)
+{
+    return bytes / TEST_BLOCK_BYTES + (bytes % TEST_BLOCK_BYTES != 0 ? 1 : 0);
+}
+
+mrhiResult mrhiTestReserve(TestBlocks* blocks, uint64_t bufferBytes, uint64_t textureBytes)
+{
+    uint64_t buffers = BlocksOf(bufferBytes);
+    uint64_t textures = BlocksOf(textureBytes);
+    blocks->buffers = buffers < TEST_BLOCKS ? buffers : TEST_BLOCKS;
+    uint64_t left = TEST_BLOCKS - blocks->buffers;
+    blocks->textures = textures < left ? textures : left;
+    return blocks->buffers == buffers && blocks->textures == textures ? mrhi_success
+                                                                      : mrhi_errorCapacity;
+}
+
+void mrhiTestTellMemory(const TestBlocks* blocks, mrhiDeviceMemory* memoryOut)
+{
+    memoryOut->budgetBytes = TEST_BLOCKS * TEST_BLOCK_BYTES;
+    memoryOut->bufferBlockBytes = blocks->buffers * TEST_BLOCK_BYTES;
+    memoryOut->textureBlockBytes = blocks->textures * TEST_BLOCK_BYTES;
+    memoryOut->usedBytes = memoryOut->bufferBlockBytes + memoryOut->textureBlockBytes;
+}
+
 mrhiResult mrhiTestMakeSurface(TestSurfaces* surfaces, const mrhiChain* source, uint64_t* handleOut)
 {
     if (source->type != mrhi_structSurfaceSourceTest)

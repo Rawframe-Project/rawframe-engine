@@ -235,3 +235,25 @@ mrhiResult mrhiDestroyBuffer(mrhiDevice* device, mrhiBufferId buffer)
     mrhiPoolRelease(&device->buffers, buffer.index1);
     return mrhi_success;
 }
+
+void mrhiDestroyObjects(mrhiDevice* device)
+{
+    // The id of a free slot is stale, which its call answers and no more.
+    for (uint32_t i = 1; i <= device->textures.capacity; ++i)
+    {
+        (void)mrhiDestroyTexture(device, (mrhiTextureId){i, device->textures.generations[i - 1]});
+    }
+    for (uint32_t i = 1; i <= device->buffers.capacity; ++i)
+    {
+        (void)mrhiDestroyBuffer(device, (mrhiBufferId){i, device->buffers.generations[i - 1]});
+    }
+    for (uint32_t i = 1; i <= device->samplers.capacity; ++i)
+    {
+        (void)mrhiDestroySampler(device, (mrhiSamplerId){i, device->samplers.generations[i - 1]});
+    }
+    for (uint32_t i = 1; i <= device->querySets.capacity; ++i)
+    {
+        (void)mrhiDestroyQuerySet(device,
+                                  (mrhiQuerySetId){i, device->querySets.generations[i - 1]});
+    }
+}

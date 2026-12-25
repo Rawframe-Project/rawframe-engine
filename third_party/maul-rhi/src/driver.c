@@ -68,7 +68,8 @@ mrhiResult mrhiCheckDeviceVtable(const mrhiDeviceDriverVtable* vtable)
                     vtable->releaseImage != nullptr && vtable->timestampPeriod != nullptr &&
                     vtable->importPipelineCache != nullptr &&
                     vtable->exportPipelineCache != nullptr && vtable->textureMemory != nullptr &&
-                    vtable->bufferMemory != nullptr && vtable->submitFrame != nullptr &&
+                    vtable->bufferMemory != nullptr && vtable->reserveMemory != nullptr &&
+                    vtable->deviceMemory != nullptr && vtable->submitFrame != nullptr &&
                     vtable->poll != nullptr && vtable->waitFrame != nullptr;
     return complete ? mrhi_success : mrhi_errorInvalid;
 }

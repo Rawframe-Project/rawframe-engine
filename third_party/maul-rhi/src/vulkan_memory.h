@@ -15,7 +15,10 @@
 #include "tlsf.h"
 #include "vulkan_api.h"
 
-#include "maul-rhi/base.h"
+#include "maul-rhi/device.h"
+
+// The most blocks a program can have kept ahead: 32 GiB of 64 MiB each.
+#define MRHI_VULKAN_KEPT_BLOCKS 512
 
 // What a pool holds.
 typedef enum mrhiVulkanKind
@@ -24,11 +27,15 @@ typedef enum mrhiVulkanKind
     mrhiVulkanTextures = 1,
 } mrhiVulkanKind;
 
-// A pool: its free ranges and how many blocks it has.
+// A pool: its free ranges, its blocks, how many of them hold nothing, how
+// many it keeps even so, and the bytes its objects take.
 typedef struct mrhiVulkanPool
 {
     mrhiTlsf ranges;
     uint32_t blocks;
+    uint32_t empty;
+    uint32_t keptBlocks;
+    VkDeviceSize usedBytes;
 } mrhiVulkanPool;
 
 // A block of device memory, or an unused entry (memory VK_NULL_HANDLE).
@@ -36,6 +43,8 @@ typedef struct mrhiVulkanBlock
 {
     VkDeviceMemory memory;
     uint32_t pool;
+    // How many objects lie in it.
+    uint32_t objects;
 } mrhiVulkanBlock;
 
 // Where an object's memory lies; node 0 marks a dedicated allocation.
@@ -51,7 +60,14 @@ typedef struct mrhiVulkanMemory
 {
     const mrhiVulkanDevice* api;
     VkDevice device;
+    // What reads the memory's budget, VK_NULL_HANDLE where the adapter
+    // does not tell it.
+    PFN_vkGetPhysicalDeviceMemoryProperties2 readBudget;
+    VkPhysicalDevice physical;
     VkPhysicalDeviceMemoryProperties properties;
+    // By kind, the types a plain buffer and a sampled texture may take,
+    // which the blocks kept ahead are of.
+    uint32_t keptTypes[2];
     // Two per memory type, by mrhiVulkanKind.
     mrhiVulkanPool* pools;
     mrhiVulkanBlock* blocks;
@@ -86,9 +102,21 @@ uint32_t mrhiVulkanMemoryType(const VkPhysicalDeviceMemoryProperties* properties
 mrhiResult mrhiVulkanPlace(mrhiVulkanMemory* memory, VkBuffer buffer, VkImage image,
                            mrhiVulkanAllocation* allocationOut);
 
-// Gives an allocation back, freeing a block it leaves empty unless it is
-// its pool's last.
+// Gives an allocation back, freeing a block it leaves empty if another of
+// its pool is empty already: one empty block stays, so that a program on
+// the edge of a block does not make one again and again, and so do those
+// kept ahead.
 void mrhiVulkanRelease(mrhiVulkanMemory* memory, const mrhiVulkanAllocation* allocation);
+
+// Has the blocks for buffers and for textures, by mrhiVulkanKind, hold at
+// least some bytes from now on, of the memory type such an object takes,
+// as mrhiPlanBlocks settles it. mrhi_errorCapacity where the memory, its
+// budget or the bookkeeping has no more, or mrhi_errorPlatform; what was
+// made stays.
+mrhiResult mrhiVulkanKeepBlocks(mrhiVulkanMemory* memory, const uint64_t bytes[2]);
+
+// Fills in the budget, its use and the pools' bytes.
+void mrhiVulkanReportMemory(const mrhiVulkanMemory* memory, mrhiDeviceMemory* memoryOut);
 
 // Frees every block; the objects in them are gone.
 void mrhiVulkanMemoryDestroy(mrhiVulkanMemory* memory);

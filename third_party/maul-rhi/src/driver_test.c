@@ -151,6 +151,7 @@ typedef struct TestDevice
     uint32_t textures;
     uint32_t querySets;
     uint32_t heaps;
+    TestBlocks blocks;
     // The limits the device was opened with, which pipelines are walked
     // against.
     mrhiLimits limits;
@@ -642,26 +643,16 @@ static void UnconfigureSurface(void* self, uint64_t swapchain)
     EndSwapchain(device, swapchain);
 }
 
-// A texture's bytes: 4 per texel and sample, doubled for mips; none for
-// a transient texture, as a tile GPU keeps it on chip.
-static void TextureMemory(const void* self, const mrhiTextureDef* def, uint64_t* bytesOut,
-                          uint64_t* alignmentOut)
+static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
 {
-    (void)self;
-    uint64_t texels = (uint64_t)def->width * def->height * def->depthOrLayers * def->sampleCount;
-    bool transient = (def->usage & mrhi_textureTransient) != 0;
-    *bytesOut = transient ? 0 : texels * 4 * (def->mipLevels > 1 ? 2 : 1);
-    *alignmentOut = 256;
+    TestDevice* device = self;
+    return mrhiTestReserve(&device->blocks, bufferBytes, textureBytes);
 }
 
-// A buffer's bytes, rounded up to its alignment of 256.
-static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* bytesOut,
-                         uint64_t* alignmentOut)
+static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
 {
-    (void)self;
-    MRHI_ASSERT(def->size > 0 && def->size % 4 == 0);
-    *bytesOut = (def->size + 255) & ~(uint64_t)255;
-    *alignmentOut = 256;
+    const TestDevice* device = self;
+    mrhiTestTellMemory(&device->blocks, memoryOut);
 }
 
 // IsMade, as a frame walk checks handles.
@@ -826,8 +817,11 @@ static void LossReport(void* self, mrhiDeviceLossReport* reportOut)
 static void DestroyDevice(void* self)
 {
     TestDevice* device = self;
+    // The core destroys every object before the device.
     MRHI_ASSERT(device->swapchains == 0 && device->shaders == 0 && device->pipelines == 0 &&
-                device->imagesOut == 0);
+                device->imagesOut == 0 && device->heaps == 0 && device->buffers == 0 &&
+                device->textures == 0 && device->viewCount == 0 && device->samplers == 0 &&
+                device->querySets == 0);
     mrhiAllocator allocator = device->allocator;
     mrhiTestCloseDisplay(&device->display, &allocator);
     mrhiRelease(&allocator, device, sizeof(TestDevice), alignof(TestDevice));
@@ -865,8 +859,10 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .timestampPeriod = TimestampPeriod,
     .importPipelineCache = ImportPipelineCache,
     .exportPipelineCache = ExportPipelineCache,
-    .textureMemory = TextureMemory,
-    .bufferMemory = BufferMemory,
+    .textureMemory = mrhiTestTextureMemory,
+    .bufferMemory = mrhiTestBufferMemory,
+    .reserveMemory = ReserveMemory,
+    .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = PollDevice,
     .waitFrame = WaitFrame,

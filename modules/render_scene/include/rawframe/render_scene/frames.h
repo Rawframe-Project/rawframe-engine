@@ -144,6 +144,9 @@ public:
     [[nodiscard]] virtual std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const = 0;
     /// Every mesh a draw may name; none while the scene is idle.
     [[nodiscard]] virtual std::vector<std::shared_ptr<const mesh::Mesh>> meshes() const = 0;
+    /// The bytes of the textures the game declares, but for the largest, which
+    /// have memory of their own on a device; nought while the scene is idle.
+    [[nodiscard]] virtual std::uint64_t textureBytes() const noexcept = 0;
     /// The texture a material samples, decoded and held; none while
     /// it is not ready, for one the game does not declare, and while the
     /// scene is idle.
