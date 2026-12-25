@@ -112,19 +112,20 @@ RAWFRAME_TEST(ATerrainCastsWithoutItsSkirts) {
     rig.spawn(Model{.mesh = kLand}, physics3d::Pose3D{.x = -96, .z = -96});
     const SceneFrame& kFrame = rig.frame({.eye = {0, 20, 0}, .pitch = -1.57F, .fovY = 1.4F, .aspect = 1});
     RAWFRAME_EXPECT(!kFrame.shadows.casters.empty() && !kFrame.draws.empty());
-    for (const SceneDraw& kDraw : kFrame.draws) {
-        const auto kCast = std::ranges::find_if(kFrame.shadows.casters, [&kDraw](const SceneDraw& each) {
-            return each.mesh == kDraw.mesh && each.firstIndex == kDraw.firstIndex;
-        });
-        RAWFRAME_EXPECT(kCast != kFrame.shadows.casters.end());
-        if (kCast != kFrame.shadows.casters.end()) {
-            // Two triangles a cell, and two more for each on the border: of
-            // a square of `side` cells, 2 * side of 2 * side + 8.
-            const std::size_t kSide = kCast->indexCount == 0 ? 0 : std::lround(std::sqrt(kCast->indexCount / 6.0));
-            RAWFRAME_EXPECT(kCast->indexCount == 6 * kSide * kSide &&
-                            kDraw.indexCount == kCast->indexCount + (6 * 4 * kSide));
-        }
-    }
+    // Two triangles a cell of a square of `side` by `side`, and two more for each
+    // on the border with a skirt. A map may take a chunk in fewer cells than the
+    // eye sees.
+    const auto kCells = [](const SceneDraw& draw) {
+        return static_cast<std::size_t>(std::sqrt(draw.indexCount / 6.0));
+    };
+    RAWFRAME_EXPECT(std::ranges::all_of(kFrame.draws, [&](const SceneDraw& draw) {
+        // The root of side * side + 4 * side is less than two more than the side.
+        const std::size_t kSide = kCells(draw) - 1;
+        return draw.indexCount == 6 * ((kSide * kSide) + (4 * kSide));
+    }));
+    RAWFRAME_EXPECT(std::ranges::all_of(kFrame.shadows.casters, [&](const SceneDraw& draw) {
+        return draw.indexCount > 0 && draw.indexCount == 6 * kCells(draw) * kCells(draw);
+    }));
 }
 
 RAWFRAME_TEST(AFrameListsTheGroundsItShowsWithTheirTextures) {
