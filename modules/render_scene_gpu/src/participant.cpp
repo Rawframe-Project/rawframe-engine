@@ -33,6 +33,7 @@ namespace rawframe::render_scene_gpu {
 namespace {
 
 constexpr diagnostics::EventIdentity kDrawingSummary{"scene", "scene_drawing_summary"};
+constexpr diagnostics::EventIdentity kEffectsSummary{"scene", "scene_effects_summary"};
 constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kTextureRefused{"scene", "scene_texture_refused"};
 constexpr diagnostics::EventIdentity kProgramRefused{"scene", "scene_program_refused"};
@@ -542,36 +543,39 @@ public:
             {diagnostics::field("frames", statistics.frames),
              diagnostics::field("framesWaiting", statistics.framesWaiting),
              diagnostics::field("models", statistics.models),
+             diagnostics::field("modelsSkinned", statistics.modelsSkinned),
              diagnostics::field("drawCalls", statistics.drawCalls),
              diagnostics::field("modelsLeftOut", statistics.modelsLeftOut),
              diagnostics::field("meshesUploaded", given.meshesUploaded),
              diagnostics::field("texturesUploaded", given.texturesUploaded),
              diagnostics::field("uploadBytes", given.uploadBytes),
              diagnostics::field("uploadsDeferred", statistics.uploadsDeferred),
-             diagnostics::field("framesResolved", statistics.framesResolved),
-             diagnostics::field("historyReused", statistics.historyReused),
-             diagnostics::field("framesMetered", statistics.framesMetered),
-             diagnostics::field("framesSmoothed", statistics.framesSmoothed),
-             diagnostics::field("framesOccluded", statistics.framesOccluded),
-             diagnostics::field("framesBloomed", statistics.framesBloomed),
-             diagnostics::field("framesReflected", statistics.framesReflected),
-             diagnostics::field("framesMirrored", statistics.framesMirrored),
-             diagnostics::field("framesMotionBlurred", statistics.framesMotionBlurred),
-             diagnostics::field("framesFocused", statistics.framesFocused),
-             diagnostics::field("framesContactShadowed", statistics.framesContactShadowed),
              diagnostics::field("decalsDrawn", statistics.decalsDrawn),
              diagnostics::field("probesDrawn", statistics.probesDrawn),
-             diagnostics::field("framesMultisampled", statistics.framesMultisampled),
-             diagnostics::field("postProcessesRun", statistics.postProcessesRun),
-             diagnostics::field("postProcessesLeftOut", statistics.postProcessesLeftOut),
              diagnostics::field("emittersDrawn", statistics.emittersDrawn),
              diagnostics::field("particlesDrawn", statistics.particlesDrawn),
              diagnostics::field("particlesLeftOut", statistics.particlesLeftOut),
              diagnostics::field("ribbonsDrawn", statistics.ribbonsDrawn),
              diagnostics::field("viewFrames", viewFrames),
-             diagnostics::field("regionFrames", regionFrames),
-             diagnostics::field("modelsSkinned", statistics.modelsSkinned)});
-        // Apart, as the eyes are: the summary above is at its fields' limit.
+             diagnostics::field("regionFrames", regionFrames)});
+        emitter_.log(diagnostics::Severity::Info,
+                     kEffectsSummary,
+                     "in how many of those frames each effect was drawn, and the post processes run in them",
+                     {diagnostics::field("framesResolved", statistics.framesResolved),
+                      diagnostics::field("historyReused", statistics.historyReused),
+                      diagnostics::field("framesMetered", statistics.framesMetered),
+                      diagnostics::field("framesSmoothed", statistics.framesSmoothed),
+                      diagnostics::field("framesMultisampled", statistics.framesMultisampled),
+                      diagnostics::field("framesSoftlyLit", statistics.framesSoftlyLit),
+                      diagnostics::field("framesOccluded", statistics.framesOccluded),
+                      diagnostics::field("framesBloomed", statistics.framesBloomed),
+                      diagnostics::field("framesReflected", statistics.framesReflected),
+                      diagnostics::field("framesMirrored", statistics.framesMirrored),
+                      diagnostics::field("framesMotionBlurred", statistics.framesMotionBlurred),
+                      diagnostics::field("framesFocused", statistics.framesFocused),
+                      diagnostics::field("framesContactShadowed", statistics.framesContactShadowed),
+                      diagnostics::field("postProcessesRun", statistics.postProcessesRun),
+                      diagnostics::field("postProcessesLeftOut", statistics.postProcessesLeftOut)});
         const render::DeviceMemory kMemory =
             frames_->device() != nullptr ? frames_->device()->memory() : render::DeviceMemory{};
         emitter_.log(diagnostics::Severity::Info,

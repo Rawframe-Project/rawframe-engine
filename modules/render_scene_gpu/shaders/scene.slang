@@ -34,6 +34,7 @@
 import air;
 import ways;
 import light;
+import lamps;
 import lighting;
 import material;
 import mesh;
@@ -119,32 +120,6 @@ struct Frame
     Air air;
 }
 
-// A point or spot light: its place relative to the eye and its
-// range; its intensity in candela, and whether it is a spot; the way a spot
-// shines; the cosines of its cone's inner and outer edges; and its first
-// square of the shadows' atlas and how many, none without shadows.
-struct Light
-{
-    float4 placeRange;
-    float4 intensity;
-    float4 direction;
-    float4 cone;
-    float4 shadow;
-}
-
-// A square of the punctual shadows' atlas: where it lies in the
-// atlas and its side, as fractions of the atlas, and its near plane; the
-// light's axes across, up, and ahead, with how wide it sees; and the
-// light's place, with a texel's width a meter ahead.
-struct ShadowSlot
-{
-    float4 rect;
-    float4 right;
-    float4 up;
-    float4 forward;
-    float4 position;
-}
-
 // The exposure the device holds: its EV100 and the factor it scales
 // light by, a metered camera's moved from frame to frame.
 struct Exposure
@@ -218,7 +193,9 @@ struct Decal
 // The decals' normal textures, linear.
 [[vk::binding(27, 0)]] Texture2DArray decalNormals;
 // What the opaque models and the sky made, exposed, which a transmitting
-// model sees through itself; white where none transmits.
+// model sees through itself; for an opaque one what the soft shades leave of
+// the lamps' light, at half the target's size, each with how far ahead it lies,
+// where the frame has them; else white.
 [[vk::binding(28, 0)]] Texture2D behindTexture;
 
 // What the vertex half passes on.
@@ -836,16 +813,10 @@ float lightShadow(ShadowSlot slot, float3 placed, float3 normal)
 // probes.
 uint4 clusterOf(float3 placed)
 {
-    const float4 clip = mul(frame.unjittered, float4(placed, 1.0));
-    const float2 seen = clip.xy / clip.w;
-    const uint3 grid = uint3(frame.clusterGrid.xyz);
-    const uint x = min(uint(max((seen.x * 0.5 + 0.5) * frame.clusterGrid.x, 0.0)), grid.x - 1u);
-    const uint y = min(uint(max((0.5 - seen.y * 0.5) * frame.clusterGrid.y, 0.0)), grid.y - 1u);
-    const float ahead = dot(placed, frame.forward.xyz);
-    const uint slice = ahead <= frame.clusterDepth.x
-                           ? 0u
-                           : min(uint(log(ahead / frame.clusterDepth.x) * frame.clusterDepth.y), grid.z - 1u);
-    return ranges[(slice * grid.y + y) * grid.x + x];
+    return ranges[cellOf(mul(frame.unjittered, float4(placed, 1.0)),
+                         dot(placed, frame.forward.xyz),
+                         frame.clusterGrid.xyz,
+                         frame.clusterDepth.xy)];
 }
 
 // The side of a surface the light from `toward` falls on, its normal: its
@@ -856,57 +827,97 @@ float3 litSide(Surface surface, float3 normal, float3 toward)
     return surface.scatters && dot(normal, toward) < 0.0 ? -normal : normal;
 }
 
+// What the picture of the lamps' shades has for `placed`, by the four nearest
+// of it that lie in its plane, `up` its normal: what of their light is left, for
+// each channel.
+float3 leftOfLamps(float3 placed, float3 up, float2 pixel)
+{
+    const float ahead = dot(placed, frame.forward.xyz);
+    // The way from the eye goes on evenly from pixel to pixel, and where it
+    // meets the plane tells how far ahead a neighbor in it would lie.
+    const float3 way = placed / ahead;
+    const float3 across = ddx(way);
+    const float3 down = ddy(way);
+    uint width;
+    uint height;
+    behindTexture.GetDimensions(width, height);
+    const float2 at = floor(pixel) * 0.5;
+    const float2 low = floor(at);
+    float3 sum = float3(0.0);
+    float weight = 0.0;
+    for (int corner = 0; corner < 4; ++corner)
+    {
+        const float2 one = low + float2(float(corner & 1), float(corner >> 1));
+        const float4 seen = behindTexture.Load(int3(min(int2(one), int2(int(width) - 1, int(height) - 1)), 0));
+        const float2 off = one * 2.0 - floor(pixel);
+        const float leans = dot(way + across * off.x + down * off.y, up);
+        const float there = abs(leans) > 1e-4 ? dot(placed, up) / leans : ahead;
+        const float apart = (seen.a - there) / (0.004 * ahead);
+        const float2 near = max(1.0 - abs(at - one), float2(0.05));
+        const float counts = seen.a > 0.0 ? near.x * near.y * (exp(-apart * apart) + 1e-5) : 0.0;
+        sum += counts * seen.rgb;
+        weight += counts;
+    }
+    return weight > 0.0 ? sum / weight : float3(1.0);
+}
+
 // The illuminance the point and spot lights of the cluster `range` give
 // `placed`: each light's inverse square windowed to nought at its range, a
-// spot's also faded across its cone's edge.
-float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, float3 toEye)
+// spot's also faded across its cone's edge. Where the frame has the lamps'
+// shades and they are `shaded` by them, `left` is what gets past to there of all
+// that have a size, which is found for them together: their highlights, each of
+// one lamp, are held against its own square as a point's light is.
+float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, float3 toEye, bool shaded, float3 left)
 {
     float3 sum = float3(0.0);
+    float3 soft = float3(0.0);
     for (uint at = range.x; at < range.x + range.y; ++at)
     {
         const Light light = lights[indices[at]];
         const float3 toLight = light.placeRange.xyz - placed;
         const float square = dot(toLight, toLight);
         const float3 toward = toLight * rsqrt(max(square, 1e-8));
-        const float reached = square / (light.placeRange.w * light.placeRange.w);
-        const float window = clamp(1.0 - reached * reached, 0.0, 1.0);
-        float falloff = window * window / max(square, 1e-4);
-        if (light.intensity.w > 0.5)
-        {
-            const float cone =
-                clamp((dot(-toward, light.direction.xyz) - light.cone.y) / (light.cone.x - light.cone.y), 0.0, 1.0);
-            falloff *= cone * cone;
-        }
+        float falloff = falloffOf(light, toward, square);
         // Only a light that reaches the point adds to it, and it adds inside
         // the body: SPIRV-Cross's HLSL read a light's intensity for the sum
         // after the loop had moved to the next one, so Direct3D 12 lit each
         // light's place with the next one's color.
         if (falloff > 0.0)
         {
-            if (light.shadow.y > 0.5)
+            const bool sized = light.shadow.z > 0.0 || light.shadow.w < 1.0;
+            // The shades are those of the side the surface faces the eye with.
+            const bool softly = shaded && light.shadow.z > 0.0 && light.shadow.y > 0.5 &&
+                                !(surface.scatters && dot(normal, toward) < 0.0);
+            FromLamp given;
+            if (sized)
             {
-                // A point's face by the way the surface lies from it: +X,
-                // -X, +Y, -Y, +Z, -Z.
-                uint slot = uint(light.shadow.x);
-                if (light.shadow.y > 1.5)
-                {
-                    const float3 axes = abs(toLight);
-                    slot += axes.x >= axes.y && axes.x >= axes.z ? (toLight.x <= 0.0 ? 0u : 1u)
-                            : axes.y >= axes.z                   ? (toLight.y <= 0.0 ? 2u : 3u)
-                                                                 : (toLight.z <= 0.0 ? 4u : 5u);
-                }
+                given = fromLamp(surface, normal, toEye, toLight, light.shadow.z);
+                given.image *= light.shadow.w;
+            }
+            else
+            {
+                given.matt = reflected(surface, normal, toEye, toward);
+                given.image = float3(0.0);
+            }
+            given.matt += passed(surface, normal, toEye, toward) + scattered(surface, normal, toEye, toward);
+            // A highlight that is hardly seen is not worth the look, and is
+            // shaded as the rest.
+            const bool asks = !softly || dot(given.image, float3(1.0)) > 0.02 * dot(given.matt, float3(1.0));
+            float held = asks ? 1.0 : left.g;
+            if (light.shadow.y > 0.5 && asks)
+            {
                 // The squares are placed about the view's eye, which is not
                 // the mirror's.
-                falloff *= lightShadow(slots[slot],
-                                       placed - 2.0 * frame.mirror.w * frame.mirror.xyz,
-                                       litSide(surface, normal, toward));
+                held = lightShadow(slots[uint(light.shadow.x) + (light.shadow.y > 1.5 ? faceOf(-toLight) : 0u)],
+                                   placed - 2.0 * frame.mirror.w * frame.mirror.xyz,
+                                   litSide(surface, normal, toward));
             }
-            sum += light.intensity.rgb * falloff *
-                   (reflected(surface, normal, toEye, toward) + passed(surface, normal, toEye, toward) +
-                    scattered(surface, normal, toEye, toward));
+            const float3 gives = light.intensity.rgb * falloff;
+            soft += softly ? gives * given.matt : float3(0.0);
+            sum += gives * held * (softly ? given.image : given.matt + given.image);
         }
     }
-    return sum;
+    return sum + soft * left;
 }
 
 // The surface under the decals of its cluster, each in the
@@ -1586,10 +1597,13 @@ Lit shaded(Corner corner, bool decaled, bool front)
     byLamps.headOn *= 1.0 - inPane;
     byLamps.grazing *= 1.0 - inPane;
     byLamps.coat *= 1.0 - inPane;
+    // The lamps' soft shades were found for what the prepass saw as well.
+    const bool shaded = frame.contact.z > 0.5 && prepassed;
+    const float3 lampsLeft = shaded ? leftOfLamps(corner.placed, point.normal, pixel) : float3(1.0);
     float3 direct = sun * contact *
                         (reflected(surface, normal, toEye, frame.toSun.xyz) +
                          passed(surface, normal, toEye, frame.toSun.xyz)) +
-                    punctual(range, corner.placed, normal, byLamps, toEye);
+                    punctual(range, corner.placed, normal, byLamps, toEye, shaded, lampsLeft);
     // The contact shadows march from the side the eye sees, where a wall lit
     // from behind stands between the two: it takes what the far land and the
     // steam leave.

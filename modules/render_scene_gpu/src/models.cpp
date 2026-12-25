@@ -366,7 +366,7 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
     // The prepass, which the occlusion, the reflections, and the contact
     // shadows come after, reads white for them.
     std::array<mrhiBinding, kTableSlots> table = with.table;
-    for (const std::uint32_t kSlot : {21U, 22U, 23U}) {
+    for (const std::uint32_t kSlot : {21U, 22U, 23U, 28U}) {
         table[kSlot] = textureAt(kSlot, resourceOf(with.textures->resource(0)));
     }
     if (const mrhiResult kOutcome = mrhiPass_Begin(native_, prepass_); kOutcome != mrhi_success) {
@@ -439,7 +439,7 @@ result::Status ModelPasses::recordWaterPrepass(const Drawing& with) {
         return {};
     }
     std::array<mrhiBinding, kTableSlots> table = with.table;
-    for (const std::uint32_t kSlot : {21U, 22U, 23U}) {
+    for (const std::uint32_t kSlot : {21U, 22U, 23U, 28U}) {
         table[kSlot] = textureAt(kSlot, resourceOf(with.textures->resource(0)));
     }
     const mrhiTextureCopy kFrom{.resource = solidDepth_, .aspect = mrhi_aspectDepthOnly};

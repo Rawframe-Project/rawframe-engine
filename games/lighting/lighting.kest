@@ -149,7 +149,7 @@ fn point(count: i32, lamps: [Lamp], points: [model.PointLight]) {
         if lamps[i].kind == u8(3) {
             lumens = 0.0
         }
-        points[i] = model.PointLight(lumens, 8.0, color, true)
+        points[i] = model.PointLight(lumens, 8.0, color, true, 0.0, 0.0)
         i = i + 1
     }
 }
@@ -161,7 +161,7 @@ fn spot(count: i32, lamps: [Lamp], spots: [model.SpotLight]) {
         if lamps[i].kind == u8(3) {
             lumens = 12000.0
         }
-        spots[i] = model.SpotLight(lumens, 10.0, 0.25, 0.45, 0xFFFFFFFF, true)
+        spots[i] = model.SpotLight(lumens, 10.0, 0.25, 0.45, 0xFFFFFFFF, true, 0.0, 0.0)
         i = i + 1
     }
 }
