@@ -114,8 +114,12 @@ struct Reader {
         if (made.kinds.size() == limits.mostKinds) {
             return refused(line, "a stand has at most " + std::to_string(limits.mostKinds) + " kinds");
         }
-        made.kinds.push_back(
-            Kind{.name = std::string{words[1]}, .height = *kHeight, .reach = *kReach, .levels = {}, .shadow = {}});
+        made.kinds.push_back(Kind{.name = std::string{words[1]},
+                                  .height = *kHeight,
+                                  .reach = *kReach,
+                                  .levels = {},
+                                  .shadow = {},
+                                  .solid = {}});
         return {};
     }
 
@@ -156,6 +160,19 @@ struct Reader {
                 "a shadow is one of the kind's levels above it, from 0, and the distance it ends at, past nought");
         }
         kind.shadow = Shadow{.level = *kLevel, .to = *kTo};
+        return {};
+    }
+
+    result::Status solid(Words words, Kind& kind) {
+        const auto kRadius = words.size() == 3 ? within(words[1], 0.01, limits.mostSolidRadius) : std::nullopt;
+        const auto kHeight = words.size() == 3 ? within(words[2], 0.01, limits.mostSize) : std::nullopt;
+        if (!kRadius.has_value() || !kHeight.has_value() || kind.solid.has_value()) {
+            return refused(line,
+                           "what is solid of a kind is said once, its radius to " +
+                               base::numberText(limits.mostSolidRadius) + " and its height to " +
+                               base::numberText(limits.mostSize) + " meters, a centimeter at least");
+        }
+        kind.solid = Solid{.radius = *kRadius, .height = *kHeight};
         return {};
     }
 
@@ -217,8 +234,11 @@ struct Reader {
             if (kWord == "shadow") {
                 return shadow(words, made.kinds.back());
             }
+            if (kWord == "solid") {
+                return solid(words, made.kinds.back());
+            }
         }
-        return refused(line, "a stand's lines are kind, with its level and shadow, and then plant");
+        return refused(line, "a stand's lines are kind, with its level, shadow and solid, and then plant");
     }
 };
 
@@ -267,6 +287,12 @@ std::string writeStand(const Stand& stand) {
         if (kind.shadow.has_value()) {
             made += "shadow " + std::to_string(kind.shadow->level);
             kPut(made, kind.shadow->to);
+            made += '\n';
+        }
+        if (kind.solid.has_value()) {
+            made += "solid";
+            kPut(made, kind.solid->radius);
+            kPut(made, kind.solid->height);
             made += '\n';
         }
     }

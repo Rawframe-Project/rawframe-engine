@@ -58,6 +58,25 @@ struct BodyMesh {
     std::shared_ptr<const terrain::Ground> ground;
 };
 
+/// What of one thing in a stand stops others: a post from its foot at `at`,
+/// meters from the body, up to `height`, with a round top; or a dome where it
+/// is lower than its radius.
+struct Trunk {
+    std::array<float, 3> at{};
+    float radius = 0;
+    float height = 0;
+
+    friend bool operator==(const Trunk&, const Trunk&) = default;
+};
+
+/// Trunks bodies may be made of, all in one static body: the identity a
+/// Mesh3D names them by, no mesh's too, and each of them, none past 10 km.
+/// They stand upright however the body is turned.
+struct BodyStand {
+    std::uint64_t id = 0;
+    std::shared_ptr<const std::vector<Trunk>> trunks;
+};
+
 struct Physics3DSettings {
     /// Meters a second squared.
     float gravityX = 0;
@@ -74,6 +93,11 @@ struct Physics3DSettings {
     std::uint32_t meshCapacity = 64;
     /// Every mesh a body may be made of, each identity once.
     std::vector<BodyMesh> meshes;
+    /// Every stand a body may be made of, each identity once.
+    std::vector<BodyStand> stands;
+    /// Trunks in all of them together, some 6 KB each. There is room for
+    /// each once beside `shapeCapacity`.
+    std::uint32_t trunkCapacity = 65'536;
     bool sleeping = true;
     /// Ticks of every body's pose kept for casting back in time;
     /// nought keeps none.

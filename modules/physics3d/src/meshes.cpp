@@ -127,4 +127,27 @@ PreparedMesh prepare(const terrain::Ground& source) {
     return out;
 }
 
+std::optional<PreparedMesh> prepare(std::span<const Trunk> source) {
+    const auto kWithin = [](float value, float least) {
+        return value >= least && value <= M3_LOCAL_LIMIT;
+    };
+    PreparedMesh out;
+    out.posts.reserve(source.size());
+    for (const Trunk& kTrunk : source) {
+        const auto& [x, y, z] = kTrunk.at;
+        if (!kWithin(x, -M3_LOCAL_LIMIT) || !kWithin(y, -M3_LOCAL_LIMIT) || !kWithin(z, -M3_LOCAL_LIMIT) ||
+            !kWithin(kTrunk.radius, 0) || !kWithin(kTrunk.height, 0) || kTrunk.radius == 0 || kTrunk.height == 0) {
+            return std::nullopt;
+        }
+        // Its round foot is under the ground, so it is as wide at its foot as
+        // above; a dome's middle is under it too.
+        const float kTop = kTrunk.height - kTrunk.radius;
+        // Maul3D takes a capsule of next to no length for a sphere's mistake.
+        const float kLow = kTop > 0.01F ? 0 : kTop;
+        out.posts.push_back({.low = {x, y + kLow, z}, .top = {x, y + kTop, z}, .radius = kTrunk.radius});
+        out.reach = std::max(out.reach, lengthOf({x, y, z}) + std::max(kTrunk.height, kTrunk.radius));
+    }
+    return out;
+}
+
 } // namespace rawframe::physics3d

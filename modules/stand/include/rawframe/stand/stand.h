@@ -2,8 +2,8 @@
 
 // A stand document: plants at given places without being anyone's entity,
 // such as the trees of a wood, as text. A client draws them, each with the
-// mesh for its distance from the camera; a server never reads it, and the
-// simulation never asks it.
+// mesh for its distance from the camera. The simulation knows of it only what
+// is `solid`, where the game makes a body of it.
 //
 //     stand 1
 //     kind oak 14 6.5
@@ -11,6 +11,7 @@
 //     level 174 16 77aa1c02be4d9f35 a1e844c906888b94
 //     level 2900 300 0c1d2e3f40516273 d42b8d7ca0f22201
 //     shadow 1 660
+//     solid 0.4 9
 //     plant oak 12.5 0.25 -340
 //     plant oak 31 0.5 -322.25 90 1.2 1.1 e0ffd0
 //
@@ -19,7 +20,10 @@
 // material end, in meters from the camera, and the length before that over
 // which a plant changes to the next, fewer and fewer of its pixels the one's
 // and the others the next one's; past the last one nothing is drawn. `shadow` says which level casts, from 0, and
-// how far from the camera; without it a kind casts none.
+// how far from the camera; without it a kind casts none. `solid` is how wide
+// from its middle and how high what stops others is, in meters at a plant's
+// size of one: an upright post with a round top, or a dome where it is lower
+// than it is wide. Without it one passes through the kind.
 //
 // A `plant` is a kind and where its foot is, from the entity that shows the
 // stand; then, each left out with those after it, its turn about the
@@ -57,6 +61,14 @@ struct Shadow {
     friend bool operator==(const Shadow&, const Shadow&) = default;
 };
 
+/// What of a plant stops others, in meters at its size of one.
+struct Solid {
+    double radius = 0;
+    double height = 0;
+
+    friend bool operator==(const Solid&, const Solid&) = default;
+};
+
 struct Kind {
     std::string name;
     /// How high its mesh stands and how far it reaches from its foot.
@@ -64,6 +76,7 @@ struct Kind {
     double reach = 1;
     std::vector<Level> levels;
     std::optional<Shadow> shadow;
+    std::optional<Solid> solid;
 
     friend bool operator==(const Kind&, const Kind&) = default;
 };
@@ -102,6 +115,8 @@ struct StandLimits {
     double mostMeters = 100'000;
     /// How high or wide a kind's mesh may be.
     double mostSize = 200;
+    /// How wide from its middle what is solid of a kind may be.
+    double mostSolidRadius = 20;
     /// Times its mesh's size a plant may be.
     double leastTimes = 0.01;
     double mostTimes = 15;
@@ -110,7 +125,7 @@ struct StandLimits {
 /// Refuses (`BadSource`, naming the line) what is not a stand document of
 /// this form within `limits`: a kind at least, of distinct names, each with
 /// a level at least and each level past the one before it and its margin;
-/// a shadow by a level the kind has; and every number finite and in its
+/// a shadow by a level the kind has; what is solid of a kind said once; and every number finite and in its
 /// range.
 [[nodiscard]] result::Result<Stand> parseStand(std::string_view text, const StandLimits& limits = {});
 

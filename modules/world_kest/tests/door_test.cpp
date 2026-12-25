@@ -1195,7 +1195,7 @@ RAWFRAME_TEST(APredictorLendsItsStaticBodiesWhileItLives) {
                                           .game = &kGame,
                                           .descriptors = descriptors,
                                           .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000},
-                                          .physics3d = world_kest::physics3dSettingsOf(kGame, kFiles->meshes()),
+                                          .physics3d = world_kest::physics3dSettingsOf(kGame, *kFiles),
                                           .level = level,
                                           .statics = kStatics});
     };

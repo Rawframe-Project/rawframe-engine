@@ -1,6 +1,7 @@
 #include "rawframe/world_kest/game_files.h"
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -59,6 +60,20 @@ void GameFiles::seal() {
     for (const GameSequenceResource& each : sequences_) {
         field(digest, each.path);
         field(digest, sequence::writeSequence(*each.timeline));
+    }
+    // What of a stand the simulation meets, and nothing of how it looks.
+    for (const physics3d::BodyStand& each : bodyStands_) {
+        std::string trunks;
+        trunks.reserve(each.trunks->size() * 20);
+        for (const physics3d::Trunk& kTrunk : *each.trunks) {
+            for (const float kNumber : {kTrunk.at[0], kTrunk.at[1], kTrunk.at[2], kTrunk.radius, kTrunk.height}) {
+                for (std::uint32_t at = 0; at < 4; ++at) {
+                    trunks.push_back(static_cast<char>((std::bit_cast<std::uint32_t>(kNumber) >> (8U * at)) & 0xFFU));
+                }
+            }
+        }
+        field(digest, "solid");
+        field(digest, trunks);
     }
     for (const GameVfxResource& each : vfx_) {
         field(digest, each.path);

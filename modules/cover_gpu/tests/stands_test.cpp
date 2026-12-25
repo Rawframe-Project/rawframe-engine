@@ -54,8 +54,10 @@ std::shared_ptr<const stand::Packed> wood(std::uint32_t count) {
                           .height = 14,
                           .reach = 6.5,
                           .levels = {{52, 6, 0x01, 0xA1}, {174, 16, 0x02, 0xA1}, {600, 80, 0x03, 0xA2}},
-                          .shadow = stand::Shadow{1, 330}});
-    made.kinds.push_back({.name = "bush", .height = 1.5, .reach = 1, .levels = {{240, 60, 0x04, 0xA2}}, .shadow = {}});
+                          .shadow = stand::Shadow{1, 330},
+                          .solid = {}});
+    made.kinds.push_back(
+        {.name = "bush", .height = 1.5, .reach = 1, .levels = {{240, 60, 0x04, 0xA2}}, .shadow = {}, .solid = {}});
     std::uint32_t state = 11;
     const auto kDrawn = [&state] {
         state = (state * 1664525U) + 1013904223U;

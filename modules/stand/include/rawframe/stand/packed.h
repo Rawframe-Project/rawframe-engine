@@ -54,6 +54,10 @@ struct PackedKind {
     std::vector<PackedLevel> levels;
     std::optional<std::uint32_t> shadowLevel;
     float shadowTo = 0;
+    /// What of a plant stops others, both nought where nothing does. A
+    /// device is not told.
+    float solidRadius = 0;
+    float solidHeight = 0;
 
     friend bool operator==(const PackedKind&, const PackedKind&) = default;
 };

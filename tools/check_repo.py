@@ -100,7 +100,7 @@ RANDOM_DEVICE = re.compile(r"\bstd::random_device\b")
 DETERMINISTIC = {
     "animation", "animation_import", "audio_import", "blockout", "build", "content", "cook", "font_import",
     "game_content", "kest", "material", "mesh", "mesh_import", "navigation", "physics", "physics2d", "physics3d",
-    "scatter", "scene", "scene_bake", "sequence", "spline", "terrain", "texture", "texture_import", "tilemap",
+    "scatter", "scene", "scene_bake", "sequence", "spline", "stand", "terrain", "texture", "texture_import", "tilemap",
     "input_kest", "vfx", "wind", "world", "world_animation", "world_kest", "world_replication", "world_runtime", "world_save",
     "world_snapshot",
 }
@@ -133,7 +133,7 @@ NOT_IN_SERVER = {
     "audio", "world_audio", "localization", "world_localization", "authoring",
     "input", "input_kest", "network_loopback", "network_web", "window", "input_window", "window_host",
     "cook", "audio_import", "mesh_import", "animation_import", "texture_import", "font_import", "build", "render_canvas",
-    "render", "render_canvas_gpu", "render_scene", "render_scene_gpu", "cover", "cover_gpu", "stand", "particles", "particles_gpu", "view", "ui", "world_ui",
+    "render", "render_canvas_gpu", "render_scene", "render_scene_gpu", "cover", "cover_gpu", "particles", "particles_gpu", "view", "ui", "world_ui",
     "xr",
 }
 # Source formats are decoded in import tooling only: no process

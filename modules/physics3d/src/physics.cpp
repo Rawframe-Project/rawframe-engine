@@ -131,7 +131,9 @@ struct Physics3D::State {
         m3BodyDef definition = m3DefaultBodyDef();
         definition.type = body.motion;
         definition.position = m3Pos3{row.pose->x, row.pose->y, row.pose->z};
-        definition.rotation = rotationOf(*row.pose);
+        // What stands in a stand is upright, as it is drawn.
+        into.upright = kMesh != nullptr && !kMesh->posts.empty();
+        definition.rotation = into.upright ? m3Quat{0, 0, 0, 1} : rotationOf(*row.pose);
         definition.linearVelocity = m3Vec3{row.velocity->x, row.velocity->y, row.velocity->z};
         definition.angularVelocity = m3Vec3{row.velocity->angularX, row.velocity->angularY, row.velocity->angularZ};
         definition.linearDamping = body.linearDamping;
@@ -251,8 +253,9 @@ struct Physics3D::State {
         untold.clear();
     }
 
-    /// A mesh body's shapes, one a height field and one a piece. A mesh never
-    /// triggers: it has no twin.
+    /// A mesh body's shapes, one a height field, one a piece and one a
+    /// trunk, each in their order: which one was met says which it is. A mesh
+    /// never triggers: it has no twin.
     [[nodiscard]] bool makeMesh(world::EntityHandle entity,
                                 const PreparedMesh& prepared,
                                 m3BodyId body,
@@ -290,6 +293,18 @@ struct Physics3D::State {
                                         kPiece.indices.data(),
                                         static_cast<std::int32_t>(kPiece.indices.size() / 3),
                                         &made.emplace_back());
+        }
+        for (const PreparedMesh::Post& kPost : prepared.posts) {
+            if (outcome != m3_success) {
+                break;
+            }
+            if (kPost.low.y == kPost.top.y) {
+                const m3Sphere kDome{.center = kPost.top, .radius = kPost.radius};
+                outcome = m3CreateSphereShape(physics, body, &shape, &kDome, &made.emplace_back());
+            } else {
+                const m3Capsule kUpright{.point1 = kPost.low, .point2 = kPost.top, .radius = kPost.radius};
+                outcome = m3CreateCapsuleShape(physics, body, &shape, &kUpright, &made.emplace_back());
+            }
         }
         if (outcome != m3_success) {
             // A body made a moment ago, with nothing joined to it yet.
@@ -734,13 +749,16 @@ struct Physics3D::State {
             const m3Transform kTransform = m3Body_GetTransform(physics, entry.body);
             const m3Vec3 kLinear = m3Body_GetLinearVelocity(physics, entry.body);
             const m3Vec3 kAngular = m3Body_GetAngularVelocity(physics, entry.body);
-            entry.pose = Pose3D{.x = kTransform.p.x,
-                                .y = kTransform.p.y,
-                                .z = kTransform.p.z,
-                                .qx = kTransform.q.x,
-                                .qy = kTransform.q.y,
-                                .qz = kTransform.q.z,
-                                .qw = kTransform.q.w};
+            const Pose3D kStands{.x = kTransform.p.x,
+                                 .y = kTransform.p.y,
+                                 .z = kTransform.p.z,
+                                 .qx = kTransform.q.x,
+                                 .qy = kTransform.q.y,
+                                 .qz = kTransform.q.z,
+                                 .qw = kTransform.q.w};
+            if (!entry.upright) {
+                entry.pose = kStands;
+            }
             entry.velocity = Velocity3D{.x = kLinear.x,
                                         .y = kLinear.y,
                                         .z = kLinear.z,
@@ -751,7 +769,7 @@ struct Physics3D::State {
             row.velocity.set(entry.velocity);
             if (settings.historyTicks != 0) {
                 entry.history.resize(settings.historyTicks);
-                entry.history[tick.value % settings.historyTicks] = entry.pose;
+                entry.history[tick.value % settings.historyTicks] = kStands;
                 entry.since = entry.since.value_or(tick.value);
                 const auto* const kJumps =
                     jumps ? static_cast<const world::Jumps*>(std::as_const(world).getErased(row.entity, *jumps))
@@ -852,8 +870,8 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
     if (!std::isfinite(settings.gravityX) || !std::isfinite(settings.gravityY) || !std::isfinite(settings.gravityZ) ||
         settings.substeps == 0 || settings.substeps > 64 || settings.bodyCapacity == 0 ||
         settings.bodyCapacity > kMost || settings.shapeCapacity == 0 || settings.shapeCapacity > kMost ||
-        settings.jointCapacity == 0 || settings.jointCapacity > kMost || settings.meshCapacity == 0 ||
-        settings.meshCapacity > kMost) {
+        settings.jointCapacity == 0 || settings.jointCapacity > kMost || settings.trunkCapacity > kMost ||
+        settings.meshCapacity == 0 || settings.meshCapacity > kMost) {
         return refuse(result::ErrorClass::InvalidArgument,
                       Physics3DError::InvalidSettings,
                       "physics settings: finite gravity, 1 to 64 substeps, and capacities of 1 to 2^20");
@@ -893,10 +911,34 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
                 "physics settings: a ground past 254 cells a side needs a height field that starts past 10 km");
         }
     }
+    std::size_t trunks = 0;
+    for (const BodyStand& kStand : settings.stands) {
+        if (kStand.id == 0 || kStand.trunks == nullptr || state->meshes.contains(kStand.id)) {
+            return refuse(result::ErrorClass::InvalidArgument,
+                          Physics3DError::InvalidSettings,
+                          "physics settings: every stand's identity once, no mesh's, and not nought");
+        }
+        trunks += kStand.trunks->size();
+        if (trunks > settings.trunkCapacity) {
+            return refuse(result::ErrorClass::ResourceExhausted,
+                          Physics3DError::Capacity,
+                          "the stands have more solid plants than a World holds: " +
+                              std::to_string(settings.trunkCapacity));
+        }
+        std::optional<PreparedMesh> made = prepare(std::span<const Trunk>{*kStand.trunks});
+        if (!made.has_value()) {
+            return refuse(result::ErrorClass::InvalidArgument,
+                          Physics3DError::InvalidSettings,
+                          "physics settings: a solid plant has a size, and stands within 10 km of its stand's entity");
+        }
+        state->meshes.emplace(kStand.id, *std::move(made));
+    }
     m3WorldDef definition = m3DefaultWorldDef();
     definition.gravity = m3Vec3{settings.gravityX, settings.gravityY, settings.gravityZ};
     definition.bodyCapacity = static_cast<std::int32_t>(settings.bodyCapacity);
-    definition.shapeCapacity = static_cast<std::int32_t>(settings.shapeCapacity);
+    definition.shapeCapacity = static_cast<std::int32_t>(settings.shapeCapacity + trunks);
+    // As many as without the trunks, which never pair with one another.
+    definition.pairCapacity = static_cast<std::int32_t>(settings.shapeCapacity * 8);
     definition.jointCapacity = static_cast<std::int32_t>(settings.jointCapacity);
     definition.meshCapacity = static_cast<std::int32_t>(settings.meshCapacity);
     definition.enableSleep = settings.sleeping;
