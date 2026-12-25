@@ -107,6 +107,15 @@ RAWFRAME_TEST(AHeldGameRefusesWhatIsNotHeldOrTooLarge) {
     };
     RAWFRAME_EXPECT(kPadded((std::size_t{1} << 20U) + 1) && kPadded(std::size_t{8} << 20U));
     RAWFRAME_EXPECT(!kPadded((std::size_t{8} << 20U) + 1));
+    // A scene may be as large as the cook reads one: 16 MiB, and no more.
+    const auto kWide = [&](std::size_t bytes) {
+        Held held = files;
+        held.emplace_back("wide.game", game.substr(0, game.find("spawn 3")) + "scene wide.scene\n");
+        held.emplace_back("wide.scene", std::string{kEmptyScene} + std::string(bytes - kEmptyScene.size(), ' '));
+        return world_kest::GameFiles::fromHeld("wide.game", held).has_value();
+    };
+    RAWFRAME_EXPECT(kWide((std::size_t{1} << 20U) + 1) && kWide(std::size_t{16} << 20U));
+    RAWFRAME_EXPECT(!kWide((std::size_t{16} << 20U) + 1));
     // A Kest file over 1 MiB, as from a directory.
     files.emplace_back("large.kest", std::string((std::size_t{1} << 20U) + 1, ' '));
     RAWFRAME_EXPECT(!world_kest::GameFiles::fromHeld("movers.game", files).has_value());

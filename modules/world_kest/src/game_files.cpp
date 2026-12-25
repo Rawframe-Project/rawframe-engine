@@ -48,12 +48,32 @@ constexpr std::size_t kLargestFile = std::size_t{1} << 20U;
 /// line naming a mesh takes some 40.
 constexpr std::size_t kLargestDescription = kMaximumGameLines * 128;
 static_assert(kLargestDescription == std::size_t{8} << 20U);
+/// The largest scene: what the cook reads one up to, so that a game that
+/// cooks can be opened.
+constexpr std::size_t kLargestScene = document::ReadLimits{}.maximumBytes;
+
+/// The most bytes the file at `path`, relative to the game, may have.
+std::size_t mostOf(std::string_view path, std::string_view description) {
+    if (path == description) {
+        return kLargestDescription;
+    }
+    return path.ends_with(".scene") ? kLargestScene : kLargestFile;
+}
+
+result::Result<void> fits(std::string_view path, std::uintmax_t bytes, std::size_t most) {
+    if (bytes <= most) {
+        return {};
+    }
+    return unreadable("a game file is larger than it may be",
+                      std::string{path} + ", " + std::to_string(bytes) + " bytes where " + std::to_string(most) +
+                          " are the most");
+}
 
 } // namespace
 
 struct GameFiles::Reader {
-    /// A file by its path relative to the game's directory, at most
-    /// kLargestFile bytes, or kLargestDescription the description.
+    /// A file by its path relative to the game's directory, no larger than
+    /// `mostOf` says.
     std::function<result::Result<std::string>(std::string_view path)> bytes;
     std::function<bool(std::string_view path)> exists;
     /// Every file's relative path, `/` between parts.
@@ -118,11 +138,7 @@ result::Result<std::string> readText(const std::filesystem::path& path, std::siz
                                                                : "a game file does not exist",
                           path.string());
     }
-    if (kSize > most) {
-        return unreadable(most == kLargestFile ? "a game file is larger than 1 MiB"
-                                               : "a game's description is larger than 8 MiB",
-                          path.string());
-    }
+    RAWFRAME_TRY(fits(path.string(), kSize, most));
     std::ifstream file{path, std::ios::binary};
     std::string text{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
     if (!file.is_open() || text.size() != kSize) {
@@ -948,8 +964,7 @@ GameFiles::fromDirectory(const std::filesystem::path& path, game_content::GameCo
     const std::string kDescription = path.filename().string();
     const Reader kReader{.bytes =
                              [&kDirectory, &kDescription](std::string_view relative) {
-                                 return readText(kDirectory / std::string{relative},
-                                                 relative == kDescription ? kLargestDescription : kLargestFile);
+                                 return readText(kDirectory / std::string{relative}, mostOf(relative, kDescription));
                              },
                          .exists =
                              [&kDirectory](std::string_view relative) {
@@ -978,12 +993,7 @@ result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
                              if (file == nullptr) {
                                  return unreadable("a game file is not held", path);
                              }
-                             if (path == description ? file->second.size() > kLargestDescription
-                                                     : file->second.size() > kLargestFile) {
-                                 return unreadable(path == description ? "a game's description is larger than 8 MiB"
-                                                                       : "a game file is larger than 1 MiB",
-                                                   path);
-                             }
+                             RAWFRAME_TRY(fits(path, file->second.size(), mostOf(path, description)));
                              return file->second;
                          },
                          .exists =
