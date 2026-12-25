@@ -11,8 +11,13 @@ namespace rawframe::world_replication {
 
 namespace {
 
-/// How far back the server tick estimate looks for its least delayed state.
-constexpr std::int64_t kOffsetWindowNanoseconds = 2'000'000'000;
+/// How much later than the rest a state may come, in ticks, before the server is
+/// taken to have paused.
+constexpr double kLatest = 6;
+
+double perNanosecond(std::uint64_t ticks, std::uint64_t seconds) noexcept {
+    return seconds == 0 ? 0 : static_cast<double>(ticks) / (static_cast<double>(seconds) * 1e9);
+}
 
 /// Where the count of jumps is in the table, if it is among those `shown`.
 std::optional<std::size_t> jumpsIn(std::span<const ComponentCodec> table, const std::vector<bool>& shown) {
@@ -62,24 +67,11 @@ Interpolation::Interpolation(const InterpolationSettings& settings,
 }
 
 void Interpolation::admitted(std::uint64_t ticks, std::uint64_t seconds) noexcept {
-    ticksPerNanosecond_ = seconds == 0 ? 0 : static_cast<double>(ticks) / (static_cast<double>(seconds) * 1e9);
-}
-
-double Interpolation::nowTicks() const noexcept {
-    return static_cast<double>(settings_.clock->now().nanoseconds) * ticksPerNanosecond_;
+    clock_.admitted(perNanosecond(ticks, seconds));
 }
 
 void Interpolation::heard(std::uint64_t serverTick) {
-    newest_ = std::max(newest_, static_cast<double>(serverTick));
-    const std::int64_t kNow = settings_.clock->now().nanoseconds;
-    const double kOffset = static_cast<double>(serverTick) - nowTicks();
-    while (!offsets_.empty() && offsets_.back().second <= kOffset) {
-        offsets_.pop_back();
-    }
-    offsets_.emplace_back(kNow, kOffset);
-    while (offsets_.front().first < kNow - kOffsetWindowNanoseconds) {
-        offsets_.pop_front();
-    }
+    clock_.heard(serverTick, settings_.clock->now().nanoseconds, kLatest);
 }
 
 void Interpolation::sample(std::uint32_t net,
@@ -130,30 +122,21 @@ void Interpolation::retire(std::uint32_t net) {
 }
 
 void Interpolation::reset() noexcept {
-    offsets_.clear();
+    clock_.reset();
     moving_.clear();
     states_.clear();
     heard_.clear();
-    newest_ = 0;
-    shownAt_ = 0;
-}
-
-std::optional<double> Interpolation::perceivedTick() const noexcept {
-    if (offsets_.empty() || ticksPerNanosecond_ == 0) {
-        return std::nullopt;
-    }
-    return std::max(shownAt_, nowTicks() + offsets_.front().second - static_cast<double>(settings_.delay));
 }
 
 void Interpolation::show(world::World& world,
                          const std::map<std::uint32_t, world::EntityHandle>& mirrored,
                          std::span<const schema::ComponentRuntimeId> table) {
-    const std::optional<double> kPerceived = perceivedTick();
-    if (!kPerceived.has_value()) {
+    const std::optional<double> kShown =
+        clock_.advance(settings_.clock->now().nanoseconds, static_cast<double>(settings_.delay), 0);
+    if (!kShown.has_value()) {
         return;
     }
-    const double kAt = *kPerceived;
-    shownAt_ = std::max(shownAt_, std::min(kAt, newest_));
+    const double kAt = *kShown;
     // The walked entity's count of jumps, and whether it rose after one tick
     // and up to another.
     std::optional<std::uint32_t> counted;
@@ -225,15 +208,95 @@ TickBlend::TickBlend(const TickBlendSettings& settings,
 }
 
 void TickBlend::admitted(std::uint64_t ticks, std::uint64_t seconds) noexcept {
-    nanosecondsPerTick_ = ticks == 0 ? 0 : static_cast<double>(seconds) * 1e9 / static_cast<double>(ticks);
+    heardOf_.clock.admitted(perNanosecond(ticks, seconds));
+    predictedOf_.clock.admitted(perNanosecond(ticks, seconds));
+}
+
+void TickBlend::heard(std::uint64_t serverTick) {
+    heardOf_.clock.heard(serverTick, settings_.clock->now().nanoseconds, kLatest);
 }
 
 void TickBlend::sample(
     std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value, Kind kind) {
+    if (kind == Kind::Corrected) {
+        correct(net, component, tick, value);
+        return;
+    }
+    Side& side = sideOf(kind);
+    if (kind == Kind::Predicted && tick > side.newest) {
+        // Its input was moved ahead, or it had no player for a while.
+        if (side.newest != 0) {
+            side.clock.skip(tick - side.newest - 1);
+        }
+        side.newest = tick;
+        side.clock.heard(tick, settings_.clock->now().nanoseconds, kLatest);
+    }
+    // What an entity came with is shown at once. What it is given later waits
+    // like the rest, to be shown with what came beside it.
+    const auto kMoments = moments_.find(net);
+    const std::optional<Moment>* const kMoment =
+        kMoments == moments_.end() ? nullptr
+                                   : &(kind == Kind::Heard ? kMoments->second.heard : kMoments->second.predicted);
+    if (kMoment != nullptr && kMoment->has_value() && tick > (*kMoment)->firstTick) {
+        // It is there a tick after its own at the earliest.
+        side.through = std::max(side.through, static_cast<double>(tick + 1));
+        side.waiting.push_back(
+            Waiting{.net = net, .component = component, .tick = tick, .value = {value.begin(), value.end()}});
+        return;
+    }
+    take(net, component, tick, value, kind, side.clock.shown().value_or(0));
+}
+
+void TickBlend::correct(std::uint32_t net,
+                        std::size_t component,
+                        std::uint64_t tick,
+                        std::span<const std::byte> value) {
     const auto [kAt, kNew] = held_.try_emplace({net, component});
     Held& held = kAt->second;
-    const bool kJump = kind == Kind::Corrected;
-    if (!kNew && !kJump && tick < held.laterTick) {
+    // The rest of the entity stays on its way, unless this says it jumped.
+    if (component == jumps_ && !kNew && !std::ranges::equal(held.later, value)) {
+        if (std::optional<Moment>& moment = moments_[net].predicted; moment.has_value()) {
+            moment->jumped = true;
+        }
+    }
+    held.blending = false;
+    held.predicted = true;
+    held.earlier.clear();
+    held.later.assign(value.begin(), value.end());
+    held.laterTick = tick;
+    moving_.try_emplace({net, component}, &held);
+    ++shownAtOnce_;
+    // What waits for this tick is what it is now.
+    for (Waiting& each : predictedOf_.waiting) {
+        if (each.net == net && each.component == component && each.tick == tick) {
+            each.value = held.later;
+        }
+    }
+}
+
+void TickBlend::release(Kind kind, std::int64_t now) {
+    // Told to a thousandth of a tick, so one just come is not kept a turn for
+    // the last bit of a sum.
+    constexpr double kJust = 1e-3;
+    Side& side = sideOf(kind);
+    const double kAt = side.clock.advance(now, std::min(side.clock.spread(), 1.0), side.through)
+                           .value_or(std::numeric_limits<double>::max());
+    while (!side.waiting.empty() && static_cast<double>(side.waiting.front().tick) <= kAt + kJust) {
+        const Waiting kNext = std::move(side.waiting.front());
+        side.waiting.pop_front();
+        take(kNext.net, kNext.component, kNext.tick, kNext.value, kind, std::min(static_cast<double>(kNext.tick), kAt));
+    }
+}
+
+void TickBlend::take(std::uint32_t net,
+                     std::size_t component,
+                     std::uint64_t tick,
+                     std::span<const std::byte> value,
+                     Kind kind,
+                     double at) {
+    const auto [kAt, kNew] = held_.try_emplace({net, component});
+    Held& held = kAt->second;
+    if (!kNew && tick < held.laterTick) {
         return;
     }
     moving_.try_emplace({net, component}, &held);
@@ -250,20 +313,22 @@ void TickBlend::sample(
         moment = Moment{.firstTick = moment.has_value() ? moment->firstTick : tick,
                         .earlierTick = kNear ? moment->laterTick : tick - std::min<std::uint64_t>(tick, 1),
                         .laterTick = tick,
-                        .at = settings_.clock->now().nanoseconds};
+                        .at = at};
+        Side& side = sideOf(kind);
+        side.through = std::max(side.through, static_cast<double>(tick + (tick - moment->earlierTick)));
     }
     // What jumped is shown there at once, with all that came in that state.
     if (component == jumps_ && (kNew ? tick > moment->firstTick : !std::ranges::equal(held.later, value))) {
         moment->jumped = true;
     }
-    if (!kNew && !kJump && tick == held.laterTick) {
+    if (!kNew && tick == held.laterTick) {
         // The same tick again: what it is now, on the same blend.
         held.later.assign(value.begin(), value.end());
         return;
     }
-    // The first or a correction: shown at once, never slid towards; a
-    // respawned thing does not glide there.
-    held.blending = !kNew && !kJump && nanosecondsPerTick_ > 0;
+    // The first is shown at once, never slid towards: a respawned thing does
+    // not glide there.
+    held.blending = !kNew && sideOf(kind).clock.shown().has_value();
     if (held.blending) {
         held.earlier = std::move(held.later);
     } else {
@@ -274,6 +339,15 @@ void TickBlend::sample(
 }
 
 std::span<const std::byte> TickBlend::newest(std::uint32_t net, std::size_t component) const noexcept {
+    for (const Side* side : {&predictedOf_, &heardOf_}) {
+        const auto kWaits =
+            std::ranges::find_if(side->waiting.rbegin(), side->waiting.rend(), [&](const Waiting& each) {
+                return each.net == net && each.component == component;
+            });
+        if (kWaits != side->waiting.rend()) {
+            return kWaits->value;
+        }
+    }
     const auto kHeld = held_.find({net, component});
     return kHeld == held_.end() ? std::span<const std::byte>{} : std::span<const std::byte>{kHeld->second.later};
 }
@@ -285,12 +359,23 @@ void TickBlend::wake(std::uint32_t net, std::size_t component) {
 }
 
 void TickBlend::retire(std::uint32_t net) {
+    for (Side* side : {&heardOf_, &predictedOf_}) {
+        std::erase_if(side->waiting, [net](const Waiting& each) {
+            return each.net == net;
+        });
+    }
     eraseEntity(moving_, net);
     eraseEntity(held_, net);
     moments_.erase(net);
 }
 
 void TickBlend::reset() noexcept {
+    for (Side* side : {&heardOf_, &predictedOf_}) {
+        side->clock.reset();
+        side->newest = 0;
+        side->through = 0;
+        side->waiting.clear();
+    }
     moving_.clear();
     held_.clear();
     moments_.clear();
@@ -300,6 +385,8 @@ void TickBlend::show(world::World& world,
                      const std::map<std::uint32_t, world::EntityHandle>& mirrored,
                      std::span<const schema::ComponentRuntimeId> table) {
     const std::int64_t kNow = settings_.clock->now().nanoseconds;
+    release(Kind::Heard, kNow);
+    release(Kind::Predicted, kNow);
     std::erase_if(moving_, [&](const auto& moving) {
         const auto& [key, kHeld] = moving;
         Held& held = *kHeld;
@@ -310,17 +397,18 @@ void TickBlend::show(world::World& world,
         const ComponentCodec& codec = table_[key.second];
         std::span<const std::byte> value = held.later;
         if (held.blending) {
-            // A tick late: the earlier at the newest state's arrival, that
+            // A tick late: the earlier at the newest state's moment, that
             // state once the ticks between them have passed again. What did
             // not change in it is already as it was.
             // Each held value's entity has its moments.
             const Moments& kMoments = moments_.at(key.first);
             const Moment& kMoment = held.predicted ? *kMoments.predicted : *kMoments.heard;
-            const double kLength = static_cast<double>(kMoment.laterTick - kMoment.earlierTick) * nanosecondsPerTick_;
-            const double kFraction = held.laterTick < kMoment.laterTick || kMoment.jumped
-                                         ? 1
-                                         : static_cast<double>(kNow - kMoment.at) / kLength;
-            if (kFraction >= 1) {
+            const double kShown = (held.predicted ? predictedOf_ : heardOf_).clock.shown().value_or(0);
+            const double kLength = static_cast<double>(kMoment.laterTick - kMoment.earlierTick);
+            const double kFraction =
+                held.laterTick < kMoment.laterTick || kMoment.jumped ? 1 : (kShown - kMoment.at) / kLength;
+            // But for the last bit of a sum.
+            if (kFraction >= 1 - 1e-6) {
                 held.blending = false;
                 held.earlier.clear();
             } else {
