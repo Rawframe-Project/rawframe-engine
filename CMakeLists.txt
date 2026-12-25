@@ -9,6 +9,10 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 include(cmake/rawframe.cmake)
 
+# What this tree's programs are the version of, for who packs them beside others
+# (tools/package_studio.sh).
+file(WRITE "${PROJECT_BINARY_DIR}/version.txt" "${PROJECT_VERSION}\n")
+
 option(RAWFRAME_BUILD_TESTS "Build the tests" ON)
 
 enable_testing()
