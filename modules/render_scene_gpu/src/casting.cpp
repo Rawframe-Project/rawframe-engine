@@ -1,3 +1,4 @@
+#include "rawframe/base/texel_measuring.h"
 #include "casting.h"
 
 #include "tables.h"
@@ -18,6 +19,11 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
     std::optional<BufferFrom> placed;
     BoundMesh boundMesh;
     const auto kDraw = [&with, &placed, &boundMesh, native, pass](const Run& run) -> result::Status {
+        if (base::texel.on && !run.arguments.has_value()) {
+            const auto kTurn = static_cast<std::size_t>(base::texelTurn());
+            base::texel.triangles.at(kTurn).at(base::texel.counted[0] % 2) += run.indexCount / 3.0 * run.count;
+            base::texel.draws.at(kTurn).at(base::texel.counted[0] % 2) += 1;
+        }
         RAWFRAME_TRY(with.held->bind(pass, *run.mesh, posedOf(with.skinning, run), boundMesh));
         return drawRun(native, pass, run, boundMesh, with.instances, placed);
     };
@@ -334,7 +340,9 @@ result::Status ShadowPasses::record(const Casting& with, const Placed& placed) {
                                         .maxDepth = 1},
                            .casters = &placed.cascadeRuns[at]});
     }
+    base::texel.counted[0] = 0;
     RAWFRAME_TRY(cast(with, sunPass_, squares));
+    base::texel.counted[0] = 1;
     if (!lights_) {
         return {};
     }

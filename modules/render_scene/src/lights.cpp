@@ -1,3 +1,4 @@
+#include "rawframe/base/texel_measuring.h"
 #include "lights.h"
 
 #include <algorithm>
@@ -102,7 +103,7 @@ Casters::into(const ShadowCandidate& caster, float texel, std::size_t most, std:
     const Level* level = nullptr;
     for (const Level& kEach : kLevels) {
         // Each is at least as far off as the one before it.
-        if (level != nullptr && kEach.error > texel / 2) {
+        if (level != nullptr && (base::texelTurn() == 0 || kEach.error > texel / 2)) {
             break;
         }
         level = &kEach;
