@@ -1,5 +1,6 @@
 #include "diag.h"
 
+#include <assert.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -348,6 +349,8 @@ static void add_formatted(KestDiags *diags, KestSeverity severity,
     diag->source = diags->source;
     diag->note_count = 0;
     diag->left_out = 0;
+    diag->more_copies = 0;
+    diag->counted_in = 0;
     diag->after_the_room = after_the_room;
     diag->unwanted = false;
 
@@ -576,22 +579,39 @@ static bool says_the_same(const KestDiag *a, const KestDiag *b) {
 }
 
 // Where a diagnostic belongs among those already said: the place that holds one
-// like it, or the empty one it would take.
+// like it, or the empty one it would take. One that says the same is like it,
+// and so is one from before `from` with its code at its place.
 static uint32_t place_said(const KestDiags *diags, const KestSpoken *said,
-                           const KestDiag *one) {
+                           const KestDiag *one, uint32_t from) {
     uint32_t at = one->span.offset * 2654435761u ^ one->span.length;
+    uint32_t found = UINT32_MAX;
     for (;; at++) {
         at &= said->room - 1;
         if (said->at[at] == 0) {
+            return found != UINT32_MAX ? found : at;
+        }
+        uint32_t which = said->at[at] - 1;
+        const KestDiag *there = &diags->items[which];
+        if (there->source != one->source ||
+            there->span.offset != one->span.offset ||
+            there->span.length != one->span.length ||
+            !same_words(there->code, one->code)) {
+            continue;
+        }
+        if (same_words(there->message, one->message) &&
+            (which < from || says_the_same(there, one))) {
             return at;
         }
-        if (says_the_same(&diags->items[said->at[at] - 1], one)) {
-            return at;
+        if (which < from && found == UINT32_MAX) {
+            found = at;
         }
     }
 }
 
 void kest_diags_once(KestDiags *diags, KestSpoken *said, uint32_t from) {
+    if (said->copies++ == 0) {
+        said->bodies = from;
+    }
     if (diags->count == from) {
         return;
     }
@@ -606,14 +626,19 @@ void kest_diags_once(KestDiags *diags, KestSpoken *said, uint32_t from) {
             return;
         }
         memset(at, 0, sizeof(uint32_t) * room);
-        *said = (KestSpoken){at, room, 0};
+        *said = (KestSpoken){at, room, 0, said->copies, said->bodies};
     }
     uint32_t kept = said->upto;
     for (uint32_t i = kept; i < diags->count; i++) {
-        uint32_t at = place_said(diags, said, &diags->items[i]);
+        uint32_t at = place_said(diags, said, &diags->items[i], from);
         if (said->at[at] == 0) {
             said->at[at] = kept + 1;
         } else if (i >= from) {
+            KestDiag *first = &diags->items[said->at[at] - 1];
+            if (said->at[at] - 1 < from && first->counted_in != said->copies) {
+                first->counted_in = said->copies;
+                first->more_copies++;
+            }
             // The one said already is an error too, so there is still one.
             if (diags->items[i].severity == KEST_SEVERITY_ERROR) {
                 diags->error_count--;
@@ -627,6 +652,26 @@ void kest_diags_once(KestDiags *diags, KestSpoken *said, uint32_t from) {
     }
     diags->count = kept;
     said->upto = kept;
+}
+
+void kest_diags_say_copies(KestDiags *diags, const KestSpoken *said) {
+    for (uint32_t i = said->bodies; i < diags->count; i++) {
+        KestDiag *diag = &diags->items[i];
+        if (diag->more_copies == 0 || diag->note_count == 0) {
+            continue;
+        }
+        KestNote *note = &diag->notes[diag->note_count - 1];
+        size_t room = strlen(note->label) + 64;
+        char *label = kest_arena_alloc(diags->arena, room, 1);
+        if (label == NULL) {
+            kest_diags_starve(diags);
+            return;
+        }
+        kest_put(label, room, 0, "%s; %u more %s wrong here too", note->label,
+                 diag->more_copies,
+                 diag->more_copies == 1 ? "copy is" : "copies are");
+        note->label = label;
+    }
 }
 
 void kest_diags_unwanted(KestDiags *diags) {
@@ -777,6 +822,101 @@ static Shown shown_part(const KestSource *source, uint32_t line,
     return shown;
 }
 
+KestOut *kest_out_begin(KestOut *out, FILE *file, KestWrite write, void *own) {
+    out->write = write;
+    out->own = own;
+    out->file = write == NULL ? file : NULL;
+    out->used = 0;
+    return out;
+}
+
+static void hand_over(KestOut *out, size_t length) {
+    if (length == 0) {
+        return;
+    }
+    if (out->write != NULL) {
+        out->write(out->own, out->held, length);
+    } else if (out->file != NULL) {
+        fwrite(out->held, 1, length, out->file);
+    }
+    out->used -= length;
+    memmove(out->held, out->held + length, out->used);
+}
+
+void kest_out_end(KestOut *out) {
+    hand_over(out, out->used);
+}
+
+// Makes room for more. What is handed over ends where a character of UTF-8
+// does: one that is not all there yet stays for the next piece.
+static void make_room(KestOut *out) {
+    size_t whole = out->used;
+    for (size_t back = 1; back <= 3 && back <= out->used; back++) {
+        unsigned char byte = (unsigned char)out->held[out->used - back];
+        if ((byte & 0xc0) == 0x80) {
+            continue;
+        }
+        size_t wide = byte >= 0xf0   ? 4
+                      : byte >= 0xe0 ? 3
+                      : byte >= 0xc0 ? 2
+                                     : 1;
+        if (wide > back) {
+            whole = out->used - back;
+        }
+        break;
+    }
+    hand_over(out, whole);
+}
+
+static void out_bytes(KestOut *out, const char *bytes, size_t length) {
+    while (length > 0) {
+        if (out->used == sizeof out->held) {
+            make_room(out);
+        }
+        size_t takes = sizeof out->held - out->used;
+        takes = takes < length ? takes : length;
+        memcpy(out->held + out->used, bytes, takes);
+        out->used += takes;
+        bytes += takes;
+        length -= takes;
+    }
+}
+
+void kest_out_text(KestOut *out, const char *text) {
+    out_bytes(out, text, strlen(text));
+}
+
+static void out_byte(KestOut *out, char byte) {
+    out_bytes(out, &byte, 1);
+}
+
+static void out_says(KestOut *out, const char *format, ...) KEST_SAYS(2, 3);
+
+static void out_says(KestOut *out, const char *format, ...) {
+    char said[256];
+    va_list args;
+    va_start(args, format);
+    int length = vsnprintf(said, sizeof said, format, args);
+    va_end(args);
+    // What may be of any length goes through `kest_out_text`.
+    assert(length >= 0 && (size_t)length < sizeof said);
+    (void)length;
+    kest_out_text(out, said);
+}
+
+// What a program printed goes before what is said of it, where both may end in
+// one pipe.
+static void out_after(const KestOut *out) {
+    if (out->file != NULL && out->file != stdout) {
+        fflush(stdout);
+    }
+}
+
+static void json_bytes(const char *text, size_t length, KestOut *out);
+static void write_json(const KestDiags *diags, KestOut *out);
+static void say_one(KestOut *out, bool as_json, const char *code,
+                    const char *message);
+
 // A tab is shown as the spaces it stands for. A caret cannot be put under a
 // tab: the caret line would have to guess what the terminal does with one, and
 // be wrong wherever it guessed differently. Four is what this language is
@@ -787,11 +927,11 @@ static Shown shown_part(const KestSource *source, uint32_t line,
 // The column reached after showing the bytes between `from` and `to`, having
 // written them. With nowhere to write to, it measures and writes nothing.
 static uint32_t put_expanded(const KestSource *source, uint32_t from,
-                             uint32_t to, uint32_t column, FILE *out) {
+                             uint32_t to, uint32_t column, KestOut *out) {
     for (uint32_t i = from; i < to; i++) {
         if (source->text[i] != '\t') {
             if (out != NULL) {
-                fputc(source->text[i], out);
+                out_byte(out, source->text[i]);
             }
             // A continuation byte is the rest of the character before it and
             // is shown where that one is, so it is not a column of its own.
@@ -804,7 +944,7 @@ static uint32_t put_expanded(const KestSource *source, uint32_t from,
         }
         uint32_t width = TAB_COLUMNS - column % TAB_COLUMNS;
         for (uint32_t n = 0; n < width && out != NULL; n++) {
-            fputc(' ', out);
+            out_byte(out, ' ');
         }
         column += width;
     }
@@ -821,22 +961,24 @@ static int line_width(const KestSource *source, KestSpan span) {
 // The location, the source line and a caret under the span, with whatever is
 // being said about it beside the caret.
 static void render_frame(const KestSource *source, KestSpan span,
-                         const char *label, int gutter, FILE *out) {
+                         const char *label, int gutter, KestOut *out) {
     uint32_t line = 0;
     uint32_t column = 0;
     kest_source_locate(source, span.offset, &line, &column);
 
-    fprintf(out, "%*s--> %s:%u:%u\n", gutter, "", source->path, line, column);
-    fprintf(out, "%*s|\n", gutter + 1, "");
+    out_says(out, "%*s--> ", gutter, "");
+    kest_out_text(out, source->path);
+    out_says(out, ":%u:%u\n", line, column);
+    out_says(out, "%*s|\n", gutter + 1, "");
     Shown shown = shown_part(source, line, span);
-    fprintf(out, "%*u | ", gutter, line);
+    out_says(out, "%*u | ", gutter, line);
     uint32_t indent = shown.cut_before ? (uint32_t)strlen(CUT_MARK) : 0;
     if (shown.cut_before) {
-        fputs(CUT_MARK, out);
+        kest_out_text(out, CUT_MARK);
     }
     put_expanded(source, shown.start, shown.end, indent, out);
     if (shown.cut_after) {
-        fputs(CUT_MARK, out);
+        kest_out_text(out, CUT_MARK);
     }
 
     uint32_t at = span.offset < shown.start ? shown.start : span.offset;
@@ -844,7 +986,10 @@ static void render_frame(const KestSource *source, KestSpan span,
         at = shown.end;
     }
     indent = put_expanded(source, shown.start, at, indent, NULL);
-    fprintf(out, "\n%*s| %*s", gutter + 1, "", (int)indent, "");
+    out_says(out, "\n%*s| ", gutter + 1, "");
+    for (uint32_t space = 0; space < indent; space++) {
+        out_byte(out, ' ');
+    }
 
     uint32_t width = span.length == 0 ? 1 : span.length;
     // A caret stops where the line does. A span over more than one line used
@@ -863,12 +1008,13 @@ static void render_frame(const KestSource *source, KestSpan span,
         width = put_expanded(source, at, at + width, indent, NULL) - indent;
     }
     for (uint32_t caret = 0; caret < width; caret++) {
-        fputc('^', out);
+        out_byte(out, '^');
     }
     if (label != NULL) {
-        fprintf(out, " %s", label);
+        out_byte(out, ' ');
+        kest_out_text(out, label);
     }
-    fputc('\n', out);
+    out_byte(out, '\n');
 }
 
 // Which of the two ran out, and what to say about it. Running out is one bit
@@ -945,16 +1091,14 @@ const char *kest_diags_starved_words(const KestDiags *diags, const char **code,
     return starved_says(diags, room, space);
 }
 
-void kest_diags_render(const KestDiags *diags, FILE *out) {
+static void render(const KestDiags *diags, KestOut *out) {
     // What a program printed before this happened goes first. The two streams
     // are kept apart on purpose -- what a program says is an answer and what
     // went wrong is not -- and a shell that puts both in one pipe reads a
     // buffer that empties when the run ends, so the failure would arrive
     // before the lines that led to it. Which is a lie about the order things
     // happened in, told by the machine that watched them happen.
-    if (out != stdout) {
-        fflush(stdout);
-    }
+    out_after(out);
     for (uint32_t i = 0; i < diags->count; i++) {
         const KestDiag *diag = &diags->items[i];
         if (!worth_saying(diags, diag)) {
@@ -962,8 +1106,9 @@ void kest_diags_render(const KestDiags *diags, FILE *out) {
         }
         const KestSource *source = diag->source;
 
-        fprintf(out, "%s[%s]: %s\n", severity_name(diag->severity), diag->code,
-                diag->message);
+        out_says(out, "%s[%s]: ", severity_name(diag->severity), diag->code);
+        kest_out_text(out, diag->message);
+        out_byte(out, '\n');
 
         // One gutter for every frame of one diagnostic, so the source lines
         // line up with each other rather than each with itself.
@@ -987,10 +1132,14 @@ void kest_diags_render(const KestDiags *diags, FILE *out) {
             // worse. Its notes have their own places and are the whole of what
             // it has to show.
             if (source != NULL) {
-                fprintf(out, "  --> %s\n", source->path);
+                kest_out_text(out, "  --> ");
+                kest_out_text(out, source->path);
+                out_byte(out, '\n');
             }
             if (diag->suggestion != NULL) {
-                fprintf(out, "      %s\n", diag->suggestion);
+                kest_out_text(out, "      ");
+                kest_out_text(out, diag->suggestion);
+                out_byte(out, '\n');
             }
         }
         for (uint8_t n = 0; n < diag->note_count; n++) {
@@ -1001,10 +1150,10 @@ void kest_diags_render(const KestDiags *diags, FILE *out) {
                          diag->notes[n].label, gutter, out);
         }
         if (diag->left_out > 0) {
-            fprintf(out, "%*sand %u more place%s\n", gutter + 1, "",
-                    diag->left_out, diag->left_out == 1 ? "" : "s");
+            out_says(out, "%*sand %u more place%s\n", gutter + 1, "",
+                     diag->left_out, diag->left_out == 1 ? "" : "s");
         }
-        fputc('\n', out);
+        out_byte(out, '\n');
     }
     // Last, because it is about the ones above it: what a run says when it ran
     // out is what it managed to say, and then that there was more. When there
@@ -1015,19 +1164,19 @@ void kest_diags_render(const KestDiags *diags, FILE *out) {
         // this machine's second, and the second without the first is a reader
         // sent to buy memory for a program that was over its own ceiling.
         if (diags->last_code[0] != '\0') {
-            kest_diags_say_one(out, false, diags->last_code, diags->last_words);
+            say_one(out, false, diags->last_code, diags->last_words);
         }
         char room[160];
-        kest_diags_say_one(out, false, starved_code(diags),
-                           starved_says(diags, room, sizeof room));
+        say_one(out, false, starved_code(diags),
+                starved_says(diags, room, sizeof room));
     }
     // And what was not kept, for the same reason and in the same place: a
     // machine holds so much of what nobody has asked for and counts the rest,
     // and a list that stopped where a reader would take it for the end would
     // be the one thing a report must not be.
     if (diags->not_said > 0) {
-        fprintf(out, "and %u more since, which this machine did not keep\n\n",
-                diags->not_said);
+        out_says(out, "and %u more since, which this machine did not keep\n\n",
+                 diags->not_said);
     }
 }
 
@@ -1075,84 +1224,80 @@ size_t kest_utf8_width(const char *bytes, size_t length, bool *whole) {
     return follow + 1;
 }
 
-void kest_json_text(const char *text, FILE *out) {
-    kest_json_bytes(text, strlen(text), out);
+static void json_text(const char *text, KestOut *out) {
+    json_bytes(text, strlen(text), out);
 }
 
-void kest_json_bytes(const char *text, size_t length, FILE *out) {
-    fputc('"', out);
+static void json_bytes(const char *text, size_t length, KestOut *out) {
+    out_byte(out, '"');
     const unsigned char *end = (const unsigned char *)text + length;
     for (const unsigned char *p = (const unsigned char *)text; p < end; p++) {
         switch (*p) {
         case '"':
-            fputs("\\\"", out);
+            kest_out_text(out, "\\\"");
             break;
         case '\\':
-            fputs("\\\\", out);
+            kest_out_text(out, "\\\\");
             break;
         case '\n':
-            fputs("\\n", out);
+            kest_out_text(out, "\\n");
             break;
         case '\t':
-            fputs("\\t", out);
+            kest_out_text(out, "\\t");
             break;
         default:
             if (*p < 0x20) {
-                fprintf(out, "\\u%04x", *p);
+                out_says(out, "\\u%04x", *p);
             } else if (*p < 0x80) {
-                fputc(*p, out);
+                out_byte(out, (char)*p);
             } else {
                 bool whole = false;
                 size_t width =
                     kest_utf8_width((const char *)p, (size_t)(end - p), &whole);
                 if (whole) {
-                    fwrite(p, 1, width, out);
+                    out_bytes(out, (const char *)p, width);
                 } else {
-                    fputs("\\ufffd", out);
+                    kest_out_text(out, "\\ufffd");
                 }
                 p += width - 1;
             }
         }
     }
-    fputc('"', out);
+    out_byte(out, '"');
 }
 
-void kest_diags_say_one(FILE *out, bool as_json, const char *code,
-                        const char *message) {
-    if (out == NULL) {
-        return;
-    }
-    if (out != stdout) {
-        fflush(stdout);
-    }
+static void say_one(KestOut *out, bool as_json, const char *code,
+                    const char *message) {
+    out_after(out);
     if (!as_json) {
-        fprintf(out, "%s[%s]: %s\n", severity_name(KEST_SEVERITY_ERROR), code,
-                message);
+        out_says(out, "%s[%s]: ", severity_name(KEST_SEVERITY_ERROR), code);
+        kest_out_text(out, message);
+        out_byte(out, '\n');
         return;
     }
-    fprintf(out,
-            "{\"schema\":%d,\"diagnostics\":[{\"severity\":\"%s\""
-            ",\"code\":\"%s\"",
-            KEST_JSON_SCHEMA, severity_name(KEST_SEVERITY_ERROR), code);
-    fputs(",\"message\":", out);
-    kest_json_text(message, out);
-    fputs("}],\"errors\":1}\n", out);
+    out_says(out,
+             "{\"schema\":%d,\"diagnostics\":[{\"severity\":\"%s\""
+             ",\"code\":\"%s\"",
+             KEST_JSON_SCHEMA, severity_name(KEST_SEVERITY_ERROR), code);
+    kest_out_text(out, ",\"message\":");
+    json_text(message, out);
+    kest_out_text(out, "}],\"errors\":1}\n");
 }
 
-void kest_diags_render_json(const KestDiags *diags, FILE *out) {
-    fputc('{', out);
-    kest_diags_write_json(diags, out);
-    fputs("}\n", out);
+static void render_json(const KestDiags *diags, KestOut *out) {
+    out_byte(out, '{');
+    write_json(diags, out);
+    kest_out_text(out, "}\n");
 }
 
-void kest_diags_write_json(const KestDiags *diags, FILE *out) {
+static void write_json(const KestDiags *diags, KestOut *out) {
     // First, and in every object every command writes, because this is the one
     // field a tool reads before it knows what the rest of them mean. It is
     // written here rather than at each command because every one of those goes
     // through this door: a command that wrote its own would be a command that
     // could forget.
-    fprintf(out, "\"schema\":%d,", KEST_JSON_SCHEMA);
-    fputs("\"diagnostics\":[", out);
+    out_says(out, "\"schema\":%d,", KEST_JSON_SCHEMA);
+    kest_out_text(out, "\"diagnostics\":[");
     uint32_t said = 0;
     for (uint32_t i = 0; i < diags->count; i++) {
         const KestDiag *diag = &diags->items[i];
@@ -1162,13 +1307,13 @@ void kest_diags_write_json(const KestDiags *diags, FILE *out) {
         const KestSource *source = diag->source;
 
         if (said++ > 0) {
-            fputc(',', out);
+            out_byte(out, ',');
         }
-        fprintf(out, "{\"severity\":\"%s\",\"code\":\"%s\"",
-                severity_name(diag->severity), diag->code);
+        out_says(out, "{\"severity\":\"%s\",\"code\":\"%s\"",
+                 severity_name(diag->severity), diag->code);
         if (source != NULL) {
-            fputs(",\"file\":", out);
-            kest_json_text(source->path, out);
+            kest_out_text(out, ",\"file\":");
+            json_text(source->path, out);
             // A span with nothing in it is a diagnostic about the whole file,
             // which the words show as a path and no line. Saying `1:1` here
             // would be a place nobody chose, and a tool would draw it.
@@ -1176,43 +1321,43 @@ void kest_diags_write_json(const KestDiags *diags, FILE *out) {
                 uint32_t line = 0;
                 uint32_t column = 0;
                 kest_source_locate(source, diag->span.offset, &line, &column);
-                fprintf(out,
-                        ",\"line\":%u,\"column\":%u,\"offset\":%u,"
-                        "\"length\":%u",
-                        line, column, diag->span.offset, diag->span.length);
+                out_says(out,
+                         ",\"line\":%u,\"column\":%u,\"offset\":%u,"
+                         "\"length\":%u",
+                         line, column, diag->span.offset, diag->span.length);
             }
         }
-        fputs(",\"message\":", out);
-        kest_json_text(diag->message, out);
+        kest_out_text(out, ",\"message\":");
+        json_text(diag->message, out);
         if (diag->suggestion != NULL) {
-            fputs(",\"suggestion\":", out);
-            kest_json_text(diag->suggestion, out);
+            kest_out_text(out, ",\"suggestion\":");
+            json_text(diag->suggestion, out);
         }
         if (diag->note_count > 0) {
-            fputs(",\"notes\":[", out);
+            kest_out_text(out, ",\"notes\":[");
             for (uint8_t n = 0; n < diag->note_count; n++) {
                 const KestNote *note = &diag->notes[n];
-                fprintf(out, "%s{", n > 0 ? "," : "");
+                out_says(out, "%s{", n > 0 ? "," : "");
                 if (note->source != NULL) {
                     uint32_t note_line = 0;
                     uint32_t note_column = 0;
                     kest_source_locate(note->source, note->span.offset,
                                        &note_line, &note_column);
-                    fputs("\"file\":", out);
-                    kest_json_text(note->source->path, out);
-                    fprintf(out, ",\"line\":%u,\"column\":%u,", note_line,
-                            note_column);
+                    kest_out_text(out, "\"file\":");
+                    json_text(note->source->path, out);
+                    out_says(out, ",\"line\":%u,\"column\":%u,", note_line,
+                             note_column);
                 }
-                fputs("\"message\":", out);
-                kest_json_text(note->label, out);
-                fputc('}', out);
+                kest_out_text(out, "\"message\":");
+                json_text(note->label, out);
+                out_byte(out, '}');
             }
-            fputc(']', out);
+            out_byte(out, ']');
         }
         if (diag->left_out > 0) {
-            fprintf(out, ",\"leftOut\":%u", diag->left_out);
+            out_says(out, ",\"leftOut\":%u", diag->left_out);
         }
-        fputc('}', out);
+        out_byte(out, '}');
     }
     if (diags->starved) {
         // Written out here rather than made and put in the list, because
@@ -1221,24 +1366,104 @@ void kest_diags_write_json(const KestDiags *diags, FILE *out) {
         // nowhere to say it.
         char room[160];
         if (diags->last_code[0] != '\0') {
-            fprintf(out,
-                    "%s{\"severity\":\"error\",\"code\":\"%s\",\"message\":",
-                    diags->count > 0 ? "," : "", diags->last_code);
-            kest_json_text(diags->last_words, out);
-            fputc('}', out);
-            fputc(',', out);
+            out_says(out,
+                     "%s{\"severity\":\"error\",\"code\":\"%s\",\"message\":",
+                     diags->count > 0 ? "," : "", diags->last_code);
+            json_text(diags->last_words, out);
+            out_byte(out, '}');
+            out_byte(out, ',');
         } else {
-            fputs(diags->count > 0 ? "," : "", out);
+            kest_out_text(out, diags->count > 0 ? "," : "");
         }
-        fprintf(out, "{\"severity\":\"error\",\"code\":\"%s\",\"message\":",
-                starved_code(diags));
-        kest_json_text(starved_says(diags, room, sizeof room), out);
-        fputc('}', out);
+        out_says(out, "{\"severity\":\"error\",\"code\":\"%s\",\"message\":",
+                 starved_code(diags));
+        json_text(starved_says(diags, room, sizeof room), out);
+        out_byte(out, '}');
     }
-    fprintf(out, "],\"errors\":%u", diags->error_count);
+    out_says(out, "],\"errors\":%u", diags->error_count);
     if (diags->not_said > 0) {
-        fprintf(out, ",\"notKept\":%u", diags->not_said);
+        out_says(out, ",\"notKept\":%u", diags->not_said);
     }
+}
+
+void kest_diags_out(const KestDiags *diags, KestOut *out, KestForm form) {
+    if (form == KEST_FORM_JSON) {
+        render_json(diags, out);
+    } else {
+        render(diags, out);
+    }
+    kest_out_end(out);
+}
+
+void kest_diags_say_out(KestOut *out, KestForm form, const char *code,
+                        const char *message) {
+    say_one(out, form == KEST_FORM_JSON, code, message);
+    kest_out_end(out);
+}
+
+void kest_diags_render(const KestDiags *diags, FILE *file) {
+    KestOut out;
+    kest_diags_out(diags, kest_out_begin(&out, file, NULL, NULL),
+                   KEST_FORM_TEXT);
+}
+
+void kest_diags_write_json(const KestDiags *diags, FILE *file) {
+    KestOut out;
+    write_json(diags, kest_out_begin(&out, file, NULL, NULL));
+    kest_out_end(&out);
+}
+
+void kest_diags_say_one(FILE *file, bool as_json, const char *code,
+                        const char *message) {
+    KestOut out;
+    kest_diags_say_out(kest_out_begin(&out, file, NULL, NULL),
+                       as_json ? KEST_FORM_JSON : KEST_FORM_TEXT, code,
+                       message);
+}
+
+void kest_json_text(const char *text, FILE *file) {
+    kest_json_bytes(text, strlen(text), file);
+}
+
+void kest_json_bytes(const char *text, size_t length, FILE *file) {
+    KestOut out;
+    json_bytes(text, length, kest_out_begin(&out, file, NULL, NULL));
+    kest_out_end(&out);
+}
+
+bool kest_diags_said(const KestDiags *diags, uint32_t from, bool starving,
+                     uint32_t which, char *room, size_t space, KestSaid *said) {
+    memset(said, 0, sizeof *said);
+    for (uint32_t i = from; i < diags->count; i++) {
+        const KestDiag *diag = &diags->items[i];
+        if ((starving && diag->after_the_room) || which-- > 0) {
+            continue;
+        }
+        said->code = diag->code;
+        said->message = diag->message;
+        if (diag->source != NULL) {
+            said->file = diag->source->path;
+            if (diag->span.length > 0) {
+                kest_source_locate(diag->source, diag->span.offset, &said->line,
+                                   &said->column);
+            }
+        }
+        return true;
+    }
+    if (!starving) {
+        return false;
+    }
+    if (diags->last_code[0] != '\0' && which-- == 0) {
+        said->code = diags->last_code;
+        said->message = diags->last_words;
+        return true;
+    }
+    if (which != 0) {
+        return false;
+    }
+    said->code = starved_code(diags);
+    said->message = starved_says(diags, room, space);
+    return true;
 }
 
 FILE *kest_scratch_file(void) {

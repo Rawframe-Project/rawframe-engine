@@ -724,6 +724,10 @@ typedef struct {
     uint64_t puts_from;
     uint64_t puts_into;
     uint64_t puts_made_into;
+    // The types of what it was handed that it may give back, and whether it
+    // may reach an array or a store that the host kept.
+    uint64_t puts_back;
+    bool reaches_kept;
     bool no_host;
     bool deterministic;
     // The same body, compiled by the host's compiler out of the C this

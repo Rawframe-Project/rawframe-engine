@@ -371,8 +371,12 @@ bool kest_build_check_bodies(KestBuild *build) {
 // 1.x release adds makes the two differ, and then this asserts that `sizeof`
 // is where the new last field ends and the 1.0 size stays the least a host
 // may hand over.
-_Static_assert(sizeof(KestBuildOptions) == KEST_BUILD_OPTIONS_SIZE_1_0,
-               "KestBuildOptions ends where its last field does, as at 1.0");
+_Static_assert(sizeof(KestBuildOptions) ==
+                   offsetof(KestBuildOptions, own) + sizeof(void *),
+               "KestBuildOptions ends where its last field does");
+_Static_assert(KEST_BUILD_OPTIONS_SIZE_1_0 < sizeof(KestBuildOptions),
+               "KestBuildOptions of 1.0's size is still the least a host may "
+               "hand over");
 _Static_assert(sizeof(KestStartOptions) ==
                    offsetof(KestStartOptions, walk_floor) + sizeof(uint64_t),
                "KestStartOptions ends where its last field does");
@@ -388,18 +392,27 @@ _Static_assert(sizeof(KestTelemetry) == KEST_TELEMETRY_SIZE_1_0,
 _Static_assert(sizeof(KestPause) == KEST_PAUSE_SIZE_1_0,
                "KestPause ends where its last field does, as at 1.0");
 
-static KestBuild *finished(KestBuild *build, FILE *errors, KestForm form,
-                           size_t room);
+static KestBuild *finished(KestBuild *build, const KestBuildOptions *o);
+
+// One thing said where a build's errors go, before there is a build.
+static void say_there(const KestBuildOptions *o, const char *code,
+                      const char *message) {
+    KestOut out;
+    kest_diags_say_out(kest_out_begin(&out, o->errors, o->write, o->own),
+                       o->form, code, message);
+}
 
 // A build handed no path has no program to read, said the way a build handed
 // no files is: there is no build to ask what went wrong, and reading the path
 // was reading through nothing.
-static bool pathless(const char *path, FILE *errors, KestForm form) {
+static void report_out(KestBuild *build, FILE *file, KestWrite write, void *own,
+                       KestForm form);
+
+static bool pathless(const char *path, const KestBuildOptions *o) {
     if (path != NULL) {
         return false;
     }
-    kest_diags_say_one(errors, form == KEST_FORM_JSON, "K0701",
-                       "a build handed no path has no program to read");
+    say_there(o, "K0701", "a build handed no path has no program to read");
     return true;
 }
 
@@ -425,8 +438,7 @@ static bool build_options(const KestBuildOptions *given,
                  "library reads %zu, and the rest are set or are more than a "
                  "later header could add",
                  into->size, sizeof *into);
-        kest_diags_say_one(into->errors, into->form == KEST_FORM_JSON, "K0669",
-                           said);
+        say_there(into, "K0669", said);
         return false;
     }
     }
@@ -435,12 +447,12 @@ static bool build_options(const KestBuildOptions *given,
 
 KestBuild *kest_build(const char *path, const KestBuildOptions *options) {
     KestBuildOptions o;
-    if (!build_options(options, &o) || pathless(path, o.errors, o.form)) {
+    if (!build_options(options, &o) || pathless(path, &o)) {
         return NULL;
     }
     char *paths[1] = {(char *)path};
     return finished(kest_build_open_within(o.library, paths, 1, o.room, o.work),
-                    o.errors, o.form, o.room);
+                    &o);
 }
 
 KestBuild *kest_build_from(const KestFile *files, uint32_t count,
@@ -450,12 +462,9 @@ KestBuild *kest_build_from(const KestFile *files, uint32_t count,
         return NULL;
     }
     const char *library = o.library;
-    FILE *errors = o.errors;
-    KestForm form = o.form;
-    size_t room = o.room;
     if (files == NULL || count == 0) {
-        kest_diags_say_one(errors, form == KEST_FORM_JSON, "K0701",
-                           "a build handed no files has no program to read");
+        say_there(&o, "K0701",
+                  "a build handed no files has no program to read");
         return NULL;
     }
     // And a path at every one of them, counted from nought. The first is the
@@ -468,7 +477,7 @@ KestBuild *kest_build_from(const KestFile *files, uint32_t count,
             snprintf(said, sizeof said,
                      "file %u of the %u a build was handed has no path", i,
                      count);
-            kest_diags_say_one(errors, form == KEST_FORM_JSON, "K0701", said);
+            say_there(&o, "K0701", said);
             return NULL;
         }
     }
@@ -476,12 +485,11 @@ KestBuild *kest_build_from(const KestFile *files, uint32_t count,
     // A library a build was not told of is looked for on no disk: everything
     // it reads is what it was handed.
     return finished(opened(library == NULL ? "" : library, paths, 1, files,
-                           count, NULL, 0, room, o.work),
-                    errors, form, room);
+                           count, NULL, 0, o.room, o.work),
+                    &o);
 }
 
-static KestBuild *finished(KestBuild *build, FILE *errors, KestForm form,
-                           size_t room) {
+static KestBuild *finished(KestBuild *build, const KestBuildOptions *o) {
     if (build == NULL) {
         // Nothing was made, so there is nothing to ask what went wrong: a
         // host that got NULL here and called `kest_build_report` would be
@@ -494,25 +502,22 @@ static KestBuild *finished(KestBuild *build, FILE *errors, KestForm form,
         // anything: a build given a ceiling and refused before it had a list
         // to write in was refused by the ceiling, and the arena that would
         // have said so is already gone.
-        if (room > 0) {
+        if (o->room > 0) {
             char said[120];
-            snprintf(said, sizeof said, KEST_CRAMPED_START, room);
-            kest_diags_say_one(errors, form == KEST_FORM_JSON,
-                               KEST_CRAMPED_CODE, said);
+            snprintf(said, sizeof said, KEST_CRAMPED_START, o->room);
+            say_there(o, KEST_CRAMPED_CODE, said);
             return NULL;
         }
-        kest_diags_say_one(errors, form == KEST_FORM_JSON, "K0705",
-                           "there is not enough memory to read a program");
+        say_there(o, "K0705", "there is not enough memory to read a program");
         return NULL;
     }
     if (!kest_build_emit(build)) {
-        if (errors != NULL) {
+        if (o->errors != NULL || o->write != NULL) {
+            KestOut out;
             kest_diags_sort(&build->diags);
-            if (form == KEST_FORM_JSON) {
-                kest_diags_render_json(&build->diags, errors);
-            } else {
-                kest_diags_render(&build->diags, errors);
-            }
+            kest_diags_out(&build->diags,
+                           kest_out_begin(&out, o->errors, o->write, o->own),
+                           o->form);
         }
         kest_build_free(build);
         return NULL;
@@ -597,8 +602,20 @@ size_t kest_build_source(const KestBuild *build) {
     return bytes;
 }
 
-void kest_build_report(KestBuild *build, FILE *out, KestForm form) {
-    if (build == NULL || out == NULL) {
+void kest_build_report(KestBuild *build, FILE *file, KestForm form) {
+    if (file != NULL) {
+        report_out(build, file, NULL, NULL, form);
+    }
+}
+
+void kest_build_report_to(KestBuild *build, KestWrite write, void *own,
+                          KestForm form) {
+    report_out(build, NULL, write, own, form);
+}
+
+static void report_out(KestBuild *build, FILE *file, KestWrite write, void *own,
+                       KestForm form) {
+    if (build == NULL || build->saying) {
         return;
     }
     // A run that ran out has one thing to say and nowhere it was written down,
@@ -624,13 +641,14 @@ void kest_build_report(KestBuild *build, FILE *out, KestForm form) {
     }
     tail.starved = starving;
     tail.error_count += starving ? 1 : 0;
-    if (form == KEST_FORM_JSON) {
-        kest_diags_render_json(&tail, out);
-    } else {
-        kest_diags_render(&tail, out);
-    }
     build->reported = build->diags.count;
     build->starve_said = build->starve_said || starving;
+    if (file != NULL || write != NULL) {
+        KestOut out;
+        build->saying = true;
+        kest_diags_out(&tail, kest_out_begin(&out, file, write, own), form);
+        build->saying = false;
+    }
 }
 
 // The same rule the frame questions follow, one crossing over. What a host is
@@ -764,6 +782,15 @@ bool kest_build_free(KestBuild *build) {
     // went.
     unsigned standing =
         atomic_load_explicit(&build->module.machines, memory_order_acquire);
+    if (build->saying) {
+        KestSpan nowhere = {0, 0};
+        kest_diags_in(&build->diags, NULL);
+        kest_diags_add(&build->diags, KEST_SEVERITY_ERROR, "K0640", nowhere,
+                       "this build cannot be freed while what it said is being "
+                       "written");
+        kest_diags_suggest(&build->diags, "free it after the report returns");
+        return false;
+    }
     if (standing > 0) {
         // The program is in here and the machines are standing on it: what
         // they run, what their layouts say, and every piece of text a

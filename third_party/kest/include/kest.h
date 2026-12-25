@@ -19,13 +19,13 @@ extern "C" {
 #define KEST_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define KEST_VERSION_MINOR 22
+#define KEST_VERSION_MINOR 23
 // x-release-please-end
 // x-release-please-start-patch
 #define KEST_VERSION_PATCH 0
 // x-release-please-end
 // x-release-please-start-version
-#define KEST_VERSION_STRING "0.22.0"
+#define KEST_VERSION_STRING "0.23.0"
 // x-release-please-end
 
 // What shape the JSON every command writes is in, which is a different thing
@@ -580,6 +580,9 @@ bool kest_bound_from(KestBuild *build, const char *name, uint32_t frames,
 // can give the program a view of memory the host owns.
 typedef struct KestRuntime KestRuntime;
 
+// Takes a piece of a report: `length` bytes at `bytes`. See `kest_report_to`.
+typedef void (*KestWrite)(void *own, const char *bytes, size_t length);
+
 // A function the host provides. Its arguments are the slots at `frame`, laid
 // out the way the declaration says, and it writes its result over them. A
 // value of more than one slot occupies that many, so a `Vec3` argument is
@@ -1101,7 +1104,49 @@ uint32_t kest_frame_slots(KestRuntime *runtime, int32_t entry);
 // either form, because that is what it has to say. `KEST_FORM_JSON` writes one
 // object per call for the run of diagnostics that call is about, so a host
 // asking after every call gets one line each.
+//
+// With `out` as NULL nothing is written and it waits to be asked for again.
 void kest_report(KestRuntime *runtime, FILE *out, KestForm form);
+
+// The same handed to a function of the host's, for a host that wants no file:
+// `write` is called with `own` and a piece of the text at a time, in order, as
+// often as it takes. A piece is not ended with a nought and never ends inside a
+// character of UTF-8, and is the host's only until `write` returns.
+//
+// With `write` as NULL nothing is written and what was said is let go, with the
+// count of what was not kept.
+//
+// `write` cannot stop a report half way. It may call this machine: what is said
+// meanwhile waits for the next report. A report asked for from inside it writes
+// nothing, and the machine cannot be freed there, which is `K0613`. Room for
+// what is unread is made by a report during which nothing new is said, so a
+// `write` that has the machine refuse something every time hears in the end
+// only how many more there were.
+void kest_report_to(KestRuntime *runtime, KestWrite write, void *own,
+                    KestForm form);
+
+// One thing a report would say: its code, its sentence without what is shown
+// under it, and the first place it shows. `file` is NULL for what is about no
+// file, and `line` and `column`, counted from one, are nought there and for
+// what is about a whole file.
+typedef struct {
+    const char *code;
+    const char *message;
+    const char *file;
+    uint32_t line;
+    uint32_t column;
+} KestSaid;
+
+// What `kest_report` would say, at `which` counted from nought, without writing
+// or taking anything: for a host that wants to know a refusal it has seen by
+// its code and its place. False past the last, with everything in `said`
+// nought. Memory that ran out is the last, and it is `file` NULL.
+//
+// Nothing is allocated. What `said` points at stands until the next report is
+// taken, `kest_report_to` with nowhere to write to included, or the machine is
+// freed; the sentence about memory that ran out until the next time this is
+// asked for it.
+bool kest_said(KestRuntime *runtime, uint32_t which, KestSaid *said);
 
 // The most places one diagnostic shows: the declaration it is about, the other
 // declaration of that name, the calls between a promise and the body that broke
@@ -1847,6 +1892,11 @@ typedef struct {
     // says how much it was given; the count one that got through took is in
     // `kest_build_work`.
     uint64_t work;
+    // Where what could not be compiled goes in place of `errors`, a piece at a
+    // time as `kest_report_to` says it, and what `write` is handed. NULL is
+    // `errors`.
+    KestWrite write;
+    void *own;
 } KestBuildOptions;
 
 // Options with their size filled in, made where they are handed over: a host
@@ -1913,6 +1963,13 @@ bool kest_build_free(KestBuild *build);
 // Nothing is written twice: what was written when it was said is not written
 // again.
 void kest_build_report(KestBuild *build, FILE *out, KestForm form);
+
+// The same handed to a function of the host's, as `kest_report_to` does it:
+// with `write` as NULL it is let go unwritten, a report of this build asked for
+// from inside `write` writes nothing, and the build cannot be freed there,
+// which is `K0640`.
+void kest_build_report_to(KestBuild *build, KestWrite write, void *own,
+                          KestForm form);
 
 // What this build cost: how many bytes reading, checking and compiling the
 // program took. Nought for no build.
@@ -2171,12 +2228,15 @@ typedef struct KestHeld KestHeld;
 // Builds `path` with `options` (NULL as `kest_build` takes it) and starts a
 // machine over it with `host`, which has to outlive what this answers: a
 // reload starts another machine with it and builds with the same options. What
-// would not build goes to `options->errors`. NULL when it did not build or
-// start, and then there is nothing to free.
+// would not build, and what a call below was refused for, goes to
+// `options->write`, or to `options->errors` where there is none. NULL when it
+// did not build or start, and then there is nothing to free.
 KestHeld *kest_held_new(const char *path, const KestHost *host,
                         const KestBuildOptions *options);
 
-// Frees the machine and the build. True when there is nothing held now.
+// Frees the machine and the build. True when there is nothing held now. False,
+// with everything as it was, from inside a call or a reload of it: from a
+// function the program called, or from `options->write`.
 bool kest_held_free(KestHeld *held);
 
 // The machine being held, for everything the doors above do with one: a lend,
@@ -2226,7 +2286,8 @@ bool kest_held_changed(KestHeld *held);
 // Nothing replaces the running machine until the new one has made its world
 // and every door this host has called is there and takes what it took. What
 // happened is written into `said` either way, the stage it stopped at when it
-// did, and what would not build goes to the errors this was made with.
+// did, and what would not build goes to the errors this was made with. Refused
+// from where `kest_held_free` is.
 bool kest_held_reload(KestHeld *held, const char *path, char *said,
                       size_t room);
 

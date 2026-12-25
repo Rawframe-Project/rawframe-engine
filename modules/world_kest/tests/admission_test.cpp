@@ -3,6 +3,7 @@
 // and a rule of the wrong shape stops the game loading.
 
 #include "game_harness.h"
+#include "rawframe/diagnostics/router.h"
 #include "rawframe/test/executors.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world_kest/game.h"
@@ -64,7 +65,7 @@ struct Run {
     std::optional<composition::Configuration> configuration;
     std::optional<composition::Composition> composition;
 
-    result::Status start(std::string_view game) {
+    result::Status start(std::string_view game, diagnostics::Emitter emitter = {}) {
         std::vector<composition::Problem> problems;
         auto made = composition::compose(
             composition::CompositionRequest{.registrars = kAsked,
@@ -78,6 +79,7 @@ struct Run {
                                                       .scope = &root,
                                                       .cpu = &test::cpuExecutor(),
                                                       .blockingIo = &test::blockingIoExecutor(),
+                                                      .emitter = emitter,
                                                       .configuration = &*configuration,
                                                       .files = &game_test::heldGames()});
         return composition->start();
@@ -98,8 +100,22 @@ RAWFRAME_TEST(AnAdmissionLineIsParsedAndChecked) {
 }
 
 RAWFRAME_TEST(AGamesRuleDecidesWhoJoins) {
+    class Reasons final : public diagnostics::Sink {
+    public:
+        void accept(const diagnostics::Record& record) noexcept override {
+            for (const diagnostics::Field& field : record.fields) {
+                if (record.identity.code == "admission_rule_failed" && field.key.text == "report") {
+                    said.emplace_back(field.value.text);
+                }
+            }
+        }
+        std::vector<std::string> said;
+    };
+    Reasons reasons;
+    const std::array<diagnostics::Sink*, 1> kSinks = {&reasons};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
     Run run;
-    const auto kStarted = run.start("gate.game");
+    const auto kStarted = run.start("gate.game", router.emitter());
     RAWFRAME_EXPECT(kStarted.has_value() && plan != nullptr);
     if (!kStarted.has_value() || plan == nullptr) {
         return;
@@ -110,10 +126,12 @@ RAWFRAME_TEST(AGamesRuleDecidesWhoJoins) {
     RAWFRAME_EXPECT(verdict("full", "pass") == network::RejectReason::Capacity);
     RAWFRAME_EXPECT(verdict("late", "pass") == network::RejectReason::Unavailable);
     // A rule that runs out of fuel, or answers what it may not, keeps the
-    // client out; the next hello is asked afresh.
+    // client out, and the log says why; the next hello is asked afresh.
     RAWFRAME_EXPECT(verdict("loop", "pass") == network::RejectReason::Unavailable);
     RAWFRAME_EXPECT(verdict("odd ", "pass") == network::RejectReason::Unavailable);
     RAWFRAME_EXPECT(verdict("solo", "pass") == std::nullopt);
+    RAWFRAME_EXPECT(reasons.said.size() == 2 && reasons.said[0].contains("gate.kest") &&
+                    reasons.said[1].contains("does not name"));
     run.composition->stop();
     plan = nullptr;
 }

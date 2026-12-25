@@ -252,6 +252,33 @@ RAWFRAME_TEST(ADoorThatFailsRefusesTheCallWithItsWords) {
     RAWFRAME_EXPECT(machine->call(*run, frame).hasValue() && frame[0].integer == 15);
 }
 
+// Taking a refusal's report gives memory back; until Kest 0.23.0 the list of
+// open `scratch` blocks was in it, and the second refusal ended the process.
+RAWFRAME_TEST(AMachineRefusedTwiceInsideScratchRunsOn) {
+    auto machine = start("module t\n"
+                         "\n"
+                         "fn half(of: i32) -> i32 {\n"
+                         "    let got = 0\n"
+                         "    scratch {\n"
+                         "        let kept = [1, 2, 3]\n"
+                         "        got = kept[of]\n"
+                         "    }\n"
+                         "    return got\n"
+                         "}\n");
+    auto half = machine->entry("half");
+    const auto kAsk = [&](std::int64_t of) {
+        std::array<Value, 1> frame{};
+        frame[0].integer = of;
+        const auto kOutcome = machine->call(*half, frame);
+        return kOutcome.hasValue() ? frame[0].integer : failedWith(kOutcome, KestError::ScriptFailed) ? -1 : -2;
+    };
+    RAWFRAME_EXPECT(kAsk(1) == 2);
+    for (int turn = 0; turn < 3; ++turn) {
+        RAWFRAME_EXPECT(kAsk(9) == -1);
+    }
+    RAWFRAME_EXPECT(kAsk(2) == 3);
+}
+
 RAWFRAME_TEST(DoorsAreCheckedBeforeAnythingRuns) {
     const auto kProgram = compile(kDoors);
     Doorway doorway;

@@ -527,7 +527,7 @@ void kest_wire_send(FILE *out, const char *body, size_t length) {
     fflush(out);
 }
 
-static void said_bytes(KestSaid *said, const char *bytes, size_t length) {
+static void said_bytes(KestWireSaid *said, const char *bytes, size_t length) {
     if (said->broke) {
         return;
     }
@@ -549,15 +549,15 @@ static void said_bytes(KestSaid *said, const char *bytes, size_t length) {
     said->bytes[said->used] = '\0';
 }
 
-void kest_wire_say(KestSaid *said, const char *text) {
+void kest_wire_say(KestWireSaid *said, const char *text) {
     said_bytes(said, text, strlen(text));
 }
 
-void kest_wire_char(KestSaid *said, char c) {
+void kest_wire_char(KestWireSaid *said, char c) {
     said_bytes(said, &c, 1);
 }
 
-void kest_wire_sayf(KestSaid *said, const char *format, ...) {
+void kest_wire_sayf(KestWireSaid *said, const char *format, ...) {
     char room[512];
     va_list args;
     va_start(args, format);
@@ -583,14 +583,14 @@ void kest_wire_sayf(KestSaid *said, const char *format, ...) {
     free(wider);
 }
 
-void kest_wire_let_go(KestSaid *said) {
+void kest_wire_let_go(KestWireSaid *said) {
     free(said->bytes);
     said->bytes = NULL;
     said->used = 0;
     said->room = 0;
 }
 
-void kest_wire_escaped(KestSaid *out, const char *text, size_t length) {
+void kest_wire_escaped(KestWireSaid *out, const char *text, size_t length) {
     kest_wire_char(out, '"');
     for (size_t i = 0; i < length; i++) {
         unsigned char c = (unsigned char)text[i];
@@ -633,7 +633,7 @@ void kest_wire_escaped(KestSaid *out, const char *text, size_t length) {
     kest_wire_char(out, '"');
 }
 
-void kest_wire_text(KestSaid *out, const char *text) {
+void kest_wire_text(KestWireSaid *out, const char *text) {
     kest_wire_escaped(out, text == NULL ? "" : text,
                       text == NULL ? 0 : strlen(text));
 }

@@ -33,8 +33,7 @@ public:
     /// as unavailable, and is counted.
     [[nodiscard]] std::optional<network::Reject> admit(const network::Hello& hello) noexcept;
 
-    /// Rule calls that failed or answered out of turn, and what the
-    /// machine said about the last.
+    /// Rule calls that failed or answered out of turn, and why the last did.
     [[nodiscard]] std::uint64_t failures() const noexcept {
         return failures_;
     }
@@ -45,8 +44,8 @@ public:
 private:
     KestAdmission(std::unique_ptr<kest::Machine> machine, kest::Entry entry) noexcept;
 
-    /// The rule's answer for these bytes, or none if the call failed.
-    std::optional<std::int64_t> ask(std::span<const std::byte> session, std::span<const std::byte> ticket);
+    /// The rule's answer for these bytes.
+    result::Result<std::int64_t> ask(std::span<const std::byte> session, std::span<const std::byte> ticket);
 
     std::unique_ptr<kest::Machine> machine_;
     kest::Entry entry_;

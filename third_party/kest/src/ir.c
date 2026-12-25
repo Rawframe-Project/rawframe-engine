@@ -860,13 +860,6 @@ static unsigned handle_if(uint64_t types) {
     return types != 0 ? HOLDS_HANDLE : 0;
 }
 
-// Which kinds the arrays and stores of the types in `into` take, of those that
-// something holds.
-static unsigned taken_by(KestInside held, uint64_t into) {
-    return ((held.itself_types & into) != 0 ? held.first : 0u) |
-           ((held.within_types & into) != 0 ? held.further : 0u);
-}
-
 // What is inside a value goes inside those of a class too, of `kinds`; `deep`
 // where it may be from further in.
 static void goes_across(Ages *ages, uint32_t from, bool deep, uint32_t into,
@@ -949,11 +942,11 @@ static void call_flows(Ages *ages, const KestIrOp *op, uint32_t depth) {
         uint64_t handed = (slots & puts.into) != 0 ? puts.handed : 0;
         uint64_t made = makes && (slots & puts.made_into) != 0 ? puts.made : 0;
         uint64_t into = handed | made;
-        if (ref == KEST_IR_NONE || taken_by(held, into) == 0) {
+        if (ref == KEST_IR_NONE || kest_inside_taken(held, into) == 0) {
             continue;
         }
-        taken |= taken_by(held, handed);
-        filled |= taken_by(held, made);
+        taken |= kest_inside_taken(held, handed);
+        filled |= kest_inside_taken(held, made);
         taken_types |= held.within_types;
         uint32_t mine = class_of(ages, ref);
         if ((held.itself_types & into) != 0 && held.first != 0) {
@@ -1188,8 +1181,11 @@ static bool may_be_old(const Ages *ages, KestIrRef ref) {
     uint32_t by = body->values[ref].made_by;
     if (by > 0 && by <= body->op_count) {
         uint16_t kind = body->ops[by - 1u].kind;
+        // What is put together holds what its parts do, which was said of it
+        // then. Of noughts alone it is an empty one: the element that an array
+        // is made for.
         if (kind == KEST_IR_CONST || kind == KEST_IR_TRUE ||
-            kind == KEST_IR_FALSE) {
+            kind == KEST_IR_FALSE || kind == KEST_IR_MAKE) {
             return false;
         }
     }
@@ -1429,7 +1425,7 @@ static Handed handed(const Ages *ages, const KestIrOp *op, uint64_t types,
                             (held.further & bit) != 0 ? in.further[k] : 0);
                 all.inner[k] = younger(all.inner[k], older(young, inner));
             }
-            if ((taken_by(held, into) & bit) != 0) {
+            if ((kest_inside_taken(held, into) & bit) != 0) {
                 all.first[k] = older(all.first[k], ages->old[ref]);
             }
             if ((held.further & bit) != 0 && (held.within_types & into) != 0) {
@@ -1521,7 +1517,8 @@ static void put_by(KestIrPuts *caller, const KestIrPuts *callee,
             caller->from |= from;
             caller->made |= made ? handed : 0;
             caller->made_into |= made ? one->into : 0;
-            if ((taken_by(one->held, callee->handed) & HOLDS_HANDLE) != 0) {
+            if ((kest_inside_taken(one->held, callee->handed) & HOLDS_HANDLE) !=
+                0) {
                 caller->laid |= laid;
             }
         }
@@ -1597,7 +1594,8 @@ static void told_of(const Ages *ages, const KestIrOp *op,
         if ((held.further & 1u << kind) != 0) {
             old = older(old, contents_of(ages, ref, true).old);
         }
-        if ((slots & into) != 0 && (taken_by(held, types) & 1u << kind) != 0 &&
+        if ((slots & into) != 0 &&
+            (kest_inside_taken(held, types) & 1u << kind) != 0 &&
             old < oldest) {
             oldest = old;
             takes = types & (held.itself_types | held.within_types);

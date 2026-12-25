@@ -109,6 +109,18 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, KestError e
     return result::fail(errorClass, kKestDomain, code(error), description);
 }
 
+/// What a machine has said since last asked.
+std::string reportOf(KestRuntime* runtime) {
+    Report said;
+    kest_report_to(runtime, &Report::write, &said, KEST_FORM_TEXT);
+    return std::string{said.text()};
+}
+
+/// The same thrown away, for what the engine says in its own words.
+void letReportGo(KestRuntime* runtime) noexcept {
+    kest_report_to(runtime, nullptr, nullptr, KEST_FORM_TEXT);
+}
+
 /// Whether two paths name one file: the same, or either the other's
 /// end after a separator, a backslash read as `/`.
 bool sameFile(std::string_view built, std::string_view asked) {
@@ -535,12 +547,12 @@ result::Result<std::unique_ptr<Machine>> Machine::start(std::shared_ptr<const Pr
     state->runtime = kest_start(kBuild, kHost, &options);
     kest_host_free(kHost);
     if (state->runtime == nullptr) {
-        ReportFile said;
-        kest_build_report(kBuild, said.file(), KEST_FORM_TEXT);
-        const std::string kText = said.text();
+        Report said;
+        kest_build_report_to(kBuild, &Report::write, &said, KEST_FORM_TEXT);
+        const std::string_view kText = said.text();
         return refuse(result::ErrorClass::FailedPrecondition,
                       KestError::DidNotStart,
-                      kText.empty() ? std::string_view{"the machine did not start"} : std::string_view{kText});
+                      kText.empty() ? std::string_view{"the machine did not start"} : kText);
     }
     program->state().machines.fetch_add(1, std::memory_order_acq_rel);
     state->program = std::move(program);
@@ -552,7 +564,7 @@ result::Result<Entry> Machine::entry(std::string_view name) {
     const std::string kName{name};
     std::int32_t index = -1;
     if (!kest_entry(state_->runtime, kName.c_str(), &index)) {
-        static_cast<void>(takeReport());
+        letReportGo(state_->runtime);
         return refuse(result::ErrorClass::NotFound,
                       KestError::UnknownEntry,
                       "the program defines no one function of this name to call");
@@ -568,7 +580,7 @@ result::Status Machine::checkArguments(Entry entry, std::span<const Argument> ta
                isOne(kest_frame_layout(state_->runtime, entry.index, which),
                      takes[which].lent ? static_cast<std::uint8_t>(KEST_L_WORD) : kindOf(takes[which].slot));
     }
-    static_cast<void>(takeReport());
+    letReportGo(state_->runtime);
     if (!same) {
         return refuse(result::ErrorClass::InvalidArgument,
                       KestError::EntryShapeMismatch,
@@ -581,7 +593,7 @@ result::Status Machine::checkAnswer(Entry entry, std::optional<Slot> gives) {
     const KestLayout* const kGives = entry.index >= 0 ? kest_frame_gives(state_->runtime, entry.index) : nullptr;
     const bool kSame = entry.index >= 0 &&
                        (gives.has_value() ? *gives != Slot::Value && isOne(kGives, kindOf(*gives)) : kGives == nullptr);
-    static_cast<void>(takeReport());
+    letReportGo(state_->runtime);
     if (!kSame) {
         return refuse(result::ErrorClass::InvalidArgument,
                       KestError::EntryShapeMismatch,
@@ -629,10 +641,10 @@ execution::TaskOutcome<void> Machine::call(Entry entry, std::span<Value> frame, 
         return Outcome::success();
     }
     if (state_->cancelRequested.load(std::memory_order_acquire) && kest_cancelled(state_->runtime)) {
-        static_cast<void>(takeReport());
+        letReportGo(state_->runtime);
         return Outcome::cancelled(state_->cancelReason.load(std::memory_order_relaxed));
     }
-    const std::string kReport = takeReport();
+    const std::string kReport = reportOf(state_->runtime);
     // Nothing left is running out: a refusal leaves fuel behind.
     if (kest_fuel_left(state_->runtime) == 0) {
         return Outcome::failed(
@@ -650,7 +662,7 @@ Machine::lend(void* data, std::uint32_t length, std::string_view element, std::s
     const std::string kElement{element};
     const KestValue kLent = kest_borrow(state_->runtime, data, length, kElement.c_str(), elementSize);
     if (kLent.object == nullptr) {
-        const std::string kReport = takeReport();
+        const std::string kReport = reportOf(state_->runtime);
         return refuse(result::ErrorClass::InvalidArgument, KestError::LendRefused, kReport);
     }
     Value lent{};
@@ -754,7 +766,7 @@ Breaks Machine::breakAt(std::span<const std::string> functions, std::span<const 
     if (stoppedAt(state.runtime) >= 0) {
         state.takeOutWhereItStands();
     }
-    static_cast<void>(takeReport());
+    letReportGo(state_->runtime);
     return breaks;
 }
 
@@ -816,12 +828,6 @@ std::uint64_t Machine::fuelLeft() const noexcept {
 
 std::size_t Machine::heapUsed() const noexcept {
     return kest_heap_used(state_->runtime);
-}
-
-std::string Machine::takeReport() {
-    ReportFile said;
-    kest_report(state_->runtime, said.file(), KEST_FORM_TEXT);
-    return said.text();
 }
 
 } // namespace rawframe::kest

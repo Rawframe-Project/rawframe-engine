@@ -7645,8 +7645,8 @@ bool kest_check_bodies(KestProgram *program, KestUnits *units) {
             checker.asking.length = 0;
             checker.asking_source = NULL;
             kest_unbind_types(program);
-            // What the body says of itself is said once, however many copies
-            // of it there are.
+            // What is wrong at one place is said once, however many copies of
+            // the body there are.
             kest_diags_once(program->diags, &spoken, before);
             // Everything this copy's body had to say is about this copy, so
             // each of them is told which copy and where it was asked for. A
@@ -7704,6 +7704,8 @@ bool kest_check_bodies(KestProgram *program, KestUnits *units) {
             }
         }
     }
+
+    kest_diags_say_copies(program->diags, &spoken);
 
     // An `extern` nothing calls is not asked of any host: what starting holds
     // a host to is what the program can reach, and a declaration nobody

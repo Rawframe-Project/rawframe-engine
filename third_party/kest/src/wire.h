@@ -112,15 +112,16 @@ typedef struct {
     const char *text;
     size_t at;
     uint32_t line;
-} KestSaid;
+} KestWireSaid;
 
-void kest_wire_say(KestSaid *said, const char *text);
-void kest_wire_char(KestSaid *said, char c);
-void kest_wire_sayf(KestSaid *said, const char *format, ...) KEST_SAYS(2, 3);
+void kest_wire_say(KestWireSaid *said, const char *text);
+void kest_wire_char(KestWireSaid *said, char c);
+void kest_wire_sayf(KestWireSaid *said, const char *format, ...)
+    KEST_SAYS(2, 3);
 // A piece of text as a JSON string, escaped; NULL is the empty one.
-void kest_wire_escaped(KestSaid *out, const char *text, size_t length);
-void kest_wire_text(KestSaid *out, const char *text);
+void kest_wire_escaped(KestWireSaid *out, const char *text, size_t length);
+void kest_wire_text(KestWireSaid *out, const char *text);
 // What was written, given back.
-void kest_wire_let_go(KestSaid *said);
+void kest_wire_let_go(KestWireSaid *said);
 
 #endif

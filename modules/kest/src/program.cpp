@@ -4,50 +4,11 @@
 #include "state.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <limits>
 #include <string>
 #include <vector>
 
 namespace rawframe::kest {
-
-ReportFile::ReportFile() noexcept {
-#if defined(__unix__) || defined(__APPLE__) || defined(__wasi__)
-    file_ = ::open_memstream(&buffer_, &size_);
-#else
-    file_ = std::tmpfile();
-#endif
-}
-
-ReportFile::~ReportFile() {
-    if (file_ != nullptr) {
-        std::fclose(file_);
-    }
-    std::free(buffer_);
-}
-
-std::string ReportFile::text() {
-    if (file_ == nullptr) {
-        return {};
-    }
-    std::string text;
-#if defined(__unix__) || defined(__APPLE__) || defined(__wasi__)
-    std::fflush(file_);
-    text.assign(buffer_ != nullptr ? buffer_ : "", size_);
-#else
-    std::fflush(file_);
-    std::rewind(file_);
-    char chunk[512];
-    std::size_t got = 0;
-    while ((got = std::fread(chunk, 1, sizeof chunk, file_)) != 0) {
-        text.append(chunk, got);
-    }
-#endif
-    while (!text.empty() && text.back() == '\n') {
-        text.pop_back();
-    }
-    return text;
-}
 
 namespace {
 
@@ -96,19 +57,20 @@ result::Status checkAbi() {
     return {};
 }
 
-/// What a build is handed: the library named, if one is, its report written
-/// into `errors` as text, and the room and the work it may take.
-KestBuildOptions buildOptions(const CompileSettings& settings, ReportFile& errors) {
+/// What a build is handed: the library named, if one is, `errors` to take its
+/// report as text, and the room and the work it may take.
+KestBuildOptions buildOptions(const CompileSettings& settings, Report& errors) {
     KestBuildOptions options = kest_build_options();
     options.library = settings.library.empty() ? nullptr : settings.library.c_str();
-    options.errors = errors.file();
+    options.write = &Report::write;
+    options.own = &errors;
     options.form = KEST_FORM_TEXT;
     options.room = settings.roomBytes;
     options.work = settings.work;
     return options;
 }
 
-result::Result<std::shared_ptr<const Program>> finish(KestBuild* build, ReportFile& errors, std::string* report) {
+result::Result<std::shared_ptr<const Program>> finish(KestBuild* build, const Report& errors, std::string* report) {
     if (build == nullptr) {
         if (report != nullptr) {
             *report = errors.text();
@@ -171,7 +133,7 @@ Program::compile(std::span<const SourceFile> files, const CompileSettings& setti
     for (const SourceFile& file : files) {
         handed.push_back(KestFile{.path = file.path.c_str(), .text = file.text.c_str(), .length = file.text.size()});
     }
-    ReportFile errors;
+    Report errors;
     const KestBuildOptions kOptions = buildOptions(settings, errors);
     KestBuild* const kBuild = kest_build_from(handed.data(), static_cast<std::uint32_t>(handed.size()), &kOptions);
     return finish(kBuild, errors, report);
@@ -186,7 +148,7 @@ Program::compileFile(const std::string& path, const CompileSettings& settings, s
                             code(KestError::DoesNotCompile),
                             "a program needs a path, and finite room and work to compile in");
     }
-    ReportFile errors;
+    Report errors;
     const KestBuildOptions kOptions = buildOptions(settings, errors);
     KestBuild* const kBuild = kest_build(path.c_str(), &kOptions);
     return finish(kBuild, errors, report);
