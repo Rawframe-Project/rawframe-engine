@@ -178,14 +178,15 @@ result::Status Clumps::declare(const render_scene::SceneFrame& frame,
             return cover.materials.contains(kRange.material);
         });
         const std::uint32_t kMaterial = kPlace == frame.covers.end() ? 0 : kPlace->materials.at(kRange.material);
-        const bool kMasked = kMaterial < frame.materials.size() && frame.materials[kMaterial][14] > 0;
-        (kMasked ? placed.maskedRuns : placed.runs)
+        const Look kLook = plantLookOf(frame, kMaterial);
+        (kLook.kind == Kind::Cut ? placed.maskedRuns : placed.runs)
             .push_back({.mesh = usable.at(kRange.mesh),
                         .firstIndex = indices[at].first,
                         .indexCount = indices[at].count,
                         .texture = kMaterial < frame.textures.size() ? frame.textures[kMaterial]
                                                                      : render_scene::SceneTextures{},
                         .program = kMaterial < frame.programs.size() ? frame.programs[kMaterial].get() : nullptr,
+                        .side = kLook.side,
                         .instances = BufferFrom{.buffer = resourceOf(covers_->instances()),
                                                 .offset = std::uint64_t{kRange.first} * cover_gpu::kInstanceBytes},
                         .arguments = BufferFrom{.buffer = resourceOf(covers_->arguments()),

@@ -798,52 +798,15 @@ struct SceneRenderer::State {
                                       .translucent = !now.placed.translucentRuns.empty()}));
         // Each material's own program's pipelines, as this frame draws its
         // models; until they are made, the engine's own draw them.
-        // A model is drawn by its program when every pass it is
-        // drawn in that runs a material's code has its program's pipeline.
         const bool kDecaled = decalAtlas->drawn() > 0;
-        const bool kSurfaced = models->surfaced();
         const bool kAsked = pipelines->wantPrograms(*frame, kDecaled, kSampling);
+        pipelines->wantSides(now.placed, kDecaled, kSampling);
+        models->settleSides(now.placed, *pipelines, kDecaled);
+        mirroring->settleSides(*pipelines, kSampled && kPaned);
         unfinished = unfinished || !kAsked || pipelines->programsWaiting();
         pipelines->forgetPrograms();
         pipelines->tellRefused(statistics);
-        for (const Runs* kRuns :
-             {&now.placed.runs, &now.placed.maskedRuns, &now.placed.waterRuns, &now.placed.translucentRuns}) {
-            const bool kOpaque = kRuns == &now.placed.runs;
-            const bool kMasked = kRuns == &now.placed.maskedRuns;
-            const bool kWater = kRuns == &now.placed.waterRuns;
-            const Shade kShade = kOpaque ? Shade::Lit : kMasked ? Shade::Masked : kWater ? Shade::Water : Shade::Glass;
-            for (const Run& kRun : *kRuns) {
-                if (kRun.program == nullptr) {
-                    continue;
-                }
-                // The prepass's pipeline running the material's code, if
-                // any: an opaque model's depth only where it moves its
-                // vertices.
-                const bool kMoves = kRun.program->moves;
-                const std::optional<Shade> kPrepass =
-                    kMasked ? std::optional{!kSurfaced    ? Shade::Cut
-                                            : kReflecting ? Shade::CutBentSurfaces
-                                                          : Shade::CutSurfaces}
-                    : (kOpaque || kWater) && kSurfaced
-                        ? std::optional{kReflecting ? Shade::BentSurfaces : Shade::Surfaces}
-                    : (kOpaque || kWater) && kMoves ? std::optional{Shade::Depth}
-                                                    : std::nullopt;
-                // A masked model casting shadows is cut by its program there
-                // too, as is a translucent one by what it covers,
-                // and a moving one is moved there.
-                const std::optional<Shade> kCast = kMasked || kWater || kShade == Shade::Glass
-                                                       ? std::optional{Shade::CutCasting}
-                                                   : kMoves ? std::optional{Shade::Casting}
-                                                            : std::nullopt;
-                const bool kOwn =
-                    pipelines->programPipeline(kRun.program, kShade, kDecaled, kSampling) != nullptr &&
-                    (!kPrepass.has_value() ||
-                     pipelines->programPipeline(kRun.program, *kPrepass, false, kSampling && !kWater) != nullptr) &&
-                    (!kCast.has_value() || frame->shadows.count == 0 ||
-                     pipelines->programPipeline(kRun.program, *kCast, false, false) != nullptr);
-                (kOwn ? statistics.programModelsDrawn : statistics.programModelsWaiting) += kRun.count;
-            }
-        }
+        models->countPrograms(now.placed, *pipelines, kDecaled, frame->shadows.count > 0, statistics);
         RAWFRAME_TRY(motionBlur->declare(*frame, kBlurring, open.width, open.height, writes));
         RAWFRAME_TRY(focus->declare(*frame, kFocusing, open.width, open.height, writes));
         RAWFRAME_TRY(bloom->declare(*frame, kBlooming, open.width, open.height, writes));

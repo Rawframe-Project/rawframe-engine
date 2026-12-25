@@ -60,6 +60,16 @@ box(float z, float half, std::array<float, 4> color, std::uint64_t mesh = render
     return draw;
 }
 
+/// The last `count` of a frame's draws seen through, told as the scene tells
+/// it: by their place, and by their materials, which are set before.
+inline void seenThrough(render_scene::SceneFrame& frame, std::size_t count = 1) {
+    frame.translucent = count;
+    for (std::size_t at = frame.draws.size() - count; at < frame.draws.size(); ++at) {
+        render_scene::MaterialBlob& blob = frame.materials.at(frame.draws[at].material);
+        blob = render_scene::blending(blob);
+    }
+}
+
 /// A leaf two meters wide, its one face and its normals toward `z`, one for
 /// the eye and minus one away from it.
 inline std::shared_ptr<const mesh::Mesh> leaf(float z) {
@@ -150,6 +160,21 @@ inline std::optional<std::vector<std::byte>> drawnWith(render::Framer& framer,
     for (int attempt = 0; attempt < 1000 && renderer.statistics().*counted == kBefore; ++attempt) {
         pixels = drawn(framer, renderer, frame, meshes, textures);
     }
+    return pixels;
+}
+
+/// One frame drawn and read back once it lacks nothing it asked for, its
+/// models' own pipelines among it.
+inline std::optional<std::vector<std::byte>> drawnWhole(render::Framer& framer,
+                                                        render_scene_gpu::SceneRenderer& renderer,
+                                                        const render_scene::SceneFrame& frame,
+                                                        const render_scene_gpu::MeshSource& meshes,
+                                                        const render_scene_gpu::TextureSource& textures = {}) {
+    std::optional<std::vector<std::byte>> pixels = drawn(framer, renderer, frame, meshes, textures);
+    for (int attempt = 0; attempt < 1000 && !renderer.settled(); ++attempt) {
+        pixels = drawn(framer, renderer, frame, meshes, textures);
+    }
+    RAWFRAME_EXPECT(renderer.settled());
     return pixels;
 }
 

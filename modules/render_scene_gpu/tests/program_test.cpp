@@ -639,11 +639,11 @@ RAWFRAME_TEST(AMaterialKnowsTheFaceItIsDrawnOn) {
     // facing.material as rawframe.material writes it (facing_graph.slang),
     // unlit: green where the face drawn is the front, red where it
     // is the back. A box ahead shows its fronts; a box round the eye, its
-    // backs alone.
+    // backs alone, which a double-sided material has.
     SceneFrame frame = looking();
     frame.shadows.count = 0;
     render_scene::MaterialBlob states = render_scene::noMaterial();
-    states[15] = 1;
+    states[render_scene::kFlagsAt] = static_cast<float>(render_scene::kUnlitFlag | render_scene::kDoubleSidedFlag);
     frame.materials = {render_scene::noMaterial(), states};
     frame.programs = {nullptr, programOf(kFacingGraphScene, kFacingGraphShadow, material::Shading::Unlit)};
     const auto kCenter = [&](SceneDraw draw) -> std::array<int, 3> {
@@ -660,6 +660,60 @@ RAWFRAME_TEST(AMaterialKnowsTheFaceItIsDrawnOn) {
     // Tone mapped, so neither is pure: each well past its other channels.
     RAWFRAME_EXPECT(kAhead[1] > kAhead[0] + 50 && kAhead[1] > kAhead[2] + 50);
     RAWFRAME_EXPECT(kAround[0] > kAround[1] + 50 && kAround[0] > kAround[2] + 50);
+}
+
+RAWFRAME_TEST(AFaceIsSeenFromBehindOnlyWhereItsMaterialIsDoubleSided) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    constexpr std::uint64_t kToward = 1;
+    constexpr std::uint64_t kAway = 2;
+    const std::array<std::shared_ptr<const mesh::Mesh>, 2> kHeld = {leaf(1), leaf(-1)};
+    const render_scene_gpu::MeshSource kMeshes = [&kHeld](std::uint64_t id) {
+        return kHeld.at(id - 1);
+    };
+    // Drawn by the engine's own pipelines and by a program's, each with the
+    // prepass's depth alone, with its surfaces, and at four samples a pixel.
+    for (const bool kOwn : {false, true}) {
+        for (const int kPass : {0, 1, 2}) {
+            const auto kSeen = [&](std::uint64_t mesh, float across, bool doubled) {
+                SceneFrame frame = looking();
+                frame.shadows.count = 0;
+                frame.dither = false;
+                frame.occlusion = {.enabled = kPass == 1, .radius = 1, .intensity = 1};
+                frame.samples = kPass == 2 ? 4 : 1;
+                render_scene::MaterialBlob states = render_scene::noMaterial();
+                states[render_scene::kFlagsAt] =
+                    static_cast<float>(render_scene::kUnlitFlag | (doubled ? render_scene::kDoubleSidedFlag : 0));
+                frame.materials = {render_scene::noMaterial(), states};
+                frame.programs = {nullptr,
+                                  kOwn ? programOf(kFacingGraphScene, kFacingGraphShadow, material::Shading::Unlit)
+                                       : nullptr};
+                SceneDraw one = box(4, 1, {1, 1, 1, 1}, mesh);
+                one.model[0] = across;
+                one.material = 1;
+                frame.draws = {one};
+                return drawnWhole(**framer, **made, frame, kMeshes)
+                    .value_or(std::vector<std::byte>(std::size_t{kSide} * kSide * 4));
+            };
+            const std::vector<std::byte> kFront = kSeen(kToward, 1, false);
+            const std::vector<std::byte> kBack = kSeen(kAway, 1, false);
+            // The leaf hides the sky, or it is all there is.
+            RAWFRAME_EXPECT(at(kFront, 32, 32) != at(kBack, 32, 32));
+            RAWFRAME_EXPECT(at(kBack, 32, 32) == at(kBack, 32, 4));
+            RAWFRAME_EXPECT(at(kSeen(kAway, 1, true), 32, 32) != at(kBack, 32, 32));
+            // A mirrored model shows the faces it would unmirrored.
+            RAWFRAME_EXPECT(kSeen(kToward, -1, false) == kFront);
+            RAWFRAME_EXPECT(kSeen(kAway, -1, false) == kBack);
+        }
+    }
 }
 
 RAWFRAME_TEST(AMirroredModelsFrontCastsTheShadowItsDrawnFrontShould) {
@@ -1047,6 +1101,98 @@ RAWFRAME_TEST(AMeshIsPaintedAndGivesItsMaterialItsValues) {
 }
 
 #if RAWFRAME_THREADS
+
+RAWFRAME_TEST(ABackIsNeverBlackWhileItsPipelinesAreMade) {
+    // What a game names before it shows is drawn right at once: a leaf seen from
+    // behind by its own program. Then it comes under a decal: until its lit pass
+    // has a pipeline for that, what lies behind it shows, and not depth without
+    // color.
+    constexpr execution::OwnerId kOwner{1};
+    std::atomic<bool> released = false; // outlives the workers that read it
+    execution::Executor workers{{.kind = execution::ExecutorKind::BlockingIo, .workers = 2}};
+    RAWFRAME_EXPECT(workers.admitOwner(kOwner, {.maximumPendingTasks = 64}).has_value());
+    const auto kDevice = opened({.adapters = render::Adapters::Any, .builders = &workers, .builder = kOwner});
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    const auto kLeaf = leaf(-1);
+    const render_scene_gpu::MeshSource kMeshes = [&kLeaf](std::uint64_t) {
+        return kLeaf;
+    };
+    texture::Texture flat{.format = texture::Format::Rgba8Srgb};
+    flat.levels.push_back({.width = 1, .height = 1, .bytes = std::vector<std::byte>(4, std::byte{255})});
+    const auto kFlat = std::make_shared<const texture::Texture>(std::move(flat));
+    const render_scene_gpu::TextureSource kTextures = [&kFlat](std::uint64_t) {
+        return kFlat;
+    };
+    const auto kMiddle = [&](const SceneFrame& frame) {
+        const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures);
+        return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{};
+    };
+    const auto kWhole = [&](const SceneFrame& frame) {
+        for (int wait = 0; wait < 60'000 && ((**made).statistics().frames == 0 || !(**made).settled()); ++wait) {
+            kMiddle(frame);
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        return kMiddle(frame);
+    };
+    render_scene::MaterialBlob both = render_scene::noMaterial();
+    both[render_scene::kFlagsAt] = static_cast<float>(render_scene::kUnlitFlag | render_scene::kDoubleSidedFlag);
+    // The engine's own pipelines first, those under decals among them.
+    SceneFrame decaled = looking();
+    decaled.shadows.count = 0;
+    decaled.draws = {box(4, 1.5F, {1, 1, 1, 1}, 0x1eaf)};
+    decaled.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, 0, 1, 0}, .indices = {0}};
+    render_scene::SceneDecal decal{.color = {0, 1, 0, 1}, .texture = 0xde};
+    // Beside the leaf's middle.
+    decal.toBox = {4, 0, 0, 0, 0, 4, 0, 0, 0, 0, 1, 0, 4, 0, 4, 1};
+    decaled.decals = {decal};
+    const std::array<int, 3> kSky = kWhole(decaled);
+    // Then the leaf's from both sides, without a decal and before it is seen.
+    SceneFrame plain = decaled;
+    plain.decals.clear();
+    plain.materials = {render_scene::noMaterial(), both};
+    plain.programs = {nullptr, programOf(kFacingGraphScene, kFacingGraphShadow, material::Shading::Unlit)};
+    kMiddle(plain);
+    kWhole(plain);
+    plain.draws[0].material = 1;
+    for (int worker = 0; worker < 2; ++worker) {
+        RAWFRAME_EXPECT(workers
+                            .submit(kOwner,
+                                    execution::Priority::Normal,
+                                    [&released]() noexcept {
+                                        while (!released) {
+                                            std::this_thread::yield();
+                                        }
+                                    })
+                            .has_value());
+    }
+    const std::array<int, 3> kLeafs = kMiddle(plain);
+    SceneFrame under = plain;
+    under.decals = {decal};
+    const std::array<int, 3> kMeanwhile = kMiddle(under);
+    const bool kWaited = !(**made).settled();
+    released = true;
+    const std::array<int, 3> kThen = kWhole(under);
+    std::printf("the sky %d %d %d, the leaf %d %d %d; under the decal %d %d %d, then %d %d %d\n",
+                kSky[0],
+                kSky[1],
+                kSky[2],
+                kLeafs[0],
+                kLeafs[1],
+                kLeafs[2],
+                kMeanwhile[0],
+                kMeanwhile[1],
+                kMeanwhile[2],
+                kThen[0],
+                kThen[1],
+                kThen[2]);
+    RAWFRAME_EXPECT(kWaited && kMeanwhile == kSky);
+    RAWFRAME_EXPECT(kLeafs != kSky && kThen == kLeafs);
+}
 
 RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     // Of a hundred materials each asks for its program's pipelines in the same

@@ -17,35 +17,54 @@ namespace {
 /// its model the frame before, and its material's place.
 constexpr std::size_t kInstance = 12 + 4 + 12 + 1;
 
+/// Whether a model placed by `model` is mirrored, its faces winding the other
+/// way.
+bool turned(const std::array<float, 16>& model) noexcept {
+    return (model[0] * ((model[5] * model[10]) - (model[6] * model[9]))) -
+               (model[4] * ((model[1] * model[10]) - (model[2] * model[9]))) +
+               (model[8] * ((model[1] * model[6]) - (model[2] * model[5]))) <
+           0;
+}
+
 /// What the draws of a frame are placed from and into.
 struct Placing {
     const render_scene::SceneFrame& scene;
     const std::map<std::uint64_t, const HeldMesh*>& usable;
-    /// Of each material, whether what is drawn with it is cut: one with a
-    /// cutoff, and, among casters, one that blends, which casts as much shadow
-    /// as it covers.
-    std::vector<bool> masked;
+    /// Each material's.
+    std::vector<Look> looks;
     Placed& placed;
     std::uint32_t count = 0;
+    /// Whether the draws are a shadow's casters.
+    bool casting = false;
 
-    [[nodiscard]] bool cut(std::uint32_t material) const {
-        return material < masked.size() && masked[material];
+    [[nodiscard]] Side side(const render_scene::SceneDraw& draw) const noexcept {
+        if (casting) {
+            return Side::Both;
+        }
+        const Side kSide = look(draw.material).side;
+        return kSide == Side::Front && turned(draw.model) ? Side::Turned : kSide;
+    }
+
+    [[nodiscard]] Look look(std::uint32_t material) const {
+        return material < looks.size() ? looks[material] : Look{};
     }
 };
 
-/// Which of the draws are placed.
-enum class Part : std::uint8_t {
-    All,
-    Solid,
-    Masked
-};
+/// Which of the draws are placed: those of the kinds it has a bit for. Of the
+/// casters all but the whole are cut, one that blends too, which casts as much
+/// shadow as it covers.
+using Kinds = std::uint32_t;
+constexpr Kinds bitOf(Kind kind) noexcept {
+    return 1U << static_cast<std::uint32_t>(kind);
+}
+constexpr Kinds kNotWhole = bitOf(Kind::Cut) | bitOf(Kind::Water) | bitOf(Kind::Glass);
 
-/// The placements of `part` of `draws`, and their runs, `solidCasters`' by
+/// The placements of `kinds` of `draws`, and their runs, `solidCasters`' by
 /// mesh and program alone, but where the program moves their vertices; how
 /// many were left out for their mesh.
 std::uint64_t append(Placing& placing,
                      std::span<const render_scene::SceneDraw> draws,
-                     Part part,
+                     Kinds kinds,
                      Runs& runs,
                      bool solidCasters = false) {
     const render_scene::SceneTextures kNone;
@@ -55,7 +74,7 @@ std::uint64_t append(Placing& placing,
     auto lastMesh = placing.usable.end();
     std::uint32_t lastMaterial = 0;
     for (const render_scene::SceneDraw& draw : draws) {
-        if (part != Part::All && placing.cut(draw.material) != (part == Part::Masked)) {
+        if ((kinds & bitOf(placing.look(draw.material).kind)) == 0) {
             continue;
         }
         if (lastMesh == placing.usable.end() || lastMesh->first != draw.mesh) {
@@ -79,9 +98,11 @@ std::uint64_t append(Placing& placing,
         placing.placed.instances.insert(placing.placed.instances.end(), instance.begin(), instance.end());
         const auto kIndices = static_cast<std::uint32_t>(kMesh->source->indices.size());
         const std::uint32_t kCount = draw.indexCount != 0 ? draw.indexCount : kIndices - draw.firstIndex;
-        const bool kLike = !runs.empty() && runs.back().mesh == kMesh && runs.back().firstIndex == draw.firstIndex &&
-                           runs.back().indexCount == kCount && runs.back().palette == draw.palette &&
-                           runs.back().joints == draw.joints && runs.back().previousPalette == draw.previousPalette;
+        const Side kSide = placing.side(draw);
+        const bool kLike = !runs.empty() && runs.back().mesh == kMesh && runs.back().side == kSide &&
+                           runs.back().firstIndex == draw.firstIndex && runs.back().indexCount == kCount &&
+                           runs.back().palette == draw.palette && runs.back().joints == draw.joints &&
+                           runs.back().previousPalette == draw.previousPalette;
         if (!kLike || draw.material != lastMaterial) {
             const material::ProgramMaterial* kProgram =
                 draw.material < placing.scene.programs.size() ? placing.scene.programs[draw.material].get() : nullptr;
@@ -98,6 +119,7 @@ std::uint64_t append(Placing& placing,
                                 .count = 0,
                                 .texture = kTexture,
                                 .program = kProgram,
+                                .side = kSide,
                                 .palette = draw.palette,
                                 .joints = draw.joints,
                                 .previousPalette = draw.previousPalette});
@@ -112,8 +134,10 @@ std::uint64_t append(Placing& placing,
 
 /// The placements of a shadow's casters, and their runs.
 void appendCasters(Placing& placing, std::span<const render_scene::SceneDraw> draws, Casters& casters) {
-    static_cast<void>(append(placing, draws, Part::Solid, casters.solid, true));
-    static_cast<void>(append(placing, draws, Part::Masked, casters.masked));
+    placing.casting = true;
+    static_cast<void>(append(placing, draws, bitOf(Kind::Whole), casters.solid, true));
+    static_cast<void>(append(placing, draws, kNotWhole, casters.masked));
+    placing.casting = false;
 }
 
 } // namespace
@@ -150,30 +174,49 @@ result::Status drawRun(mrhiDevice* native,
     return {};
 }
 
+Look plantLookOf(const render_scene::SceneFrame& scene, std::uint32_t material, bool shared) noexcept {
+    if (shared) {
+        return {.kind = Kind::Cut, .side = Side::Both};
+    }
+    if (material >= scene.materials.size()) {
+        return {};
+    }
+    const render_scene::MaterialBlob& kBlob = scene.materials[material];
+    const auto kFlags = static_cast<std::uint32_t>(kBlob[render_scene::kFlagsAt]);
+    return {.kind = kBlob[render_scene::kCutoffAt] > 0 ? Kind::Cut : Kind::Whole,
+            .side = (kFlags & render_scene::kDoubleSidedFlag) != 0 ? Side::Both : Side::Front};
+}
+
+Look lookOf(const render_scene::SceneFrame& scene, std::uint32_t material) noexcept {
+    Look look = plantLookOf(scene, material);
+    if (material < scene.materials.size() && render_scene::blends(scene.materials[material])) {
+        const material::ProgramMaterial* const kProgram =
+            material < scene.programs.size() ? scene.programs[material].get() : nullptr;
+        look.kind = kProgram != nullptr && kProgram->reachesBehind ? Kind::Water : Kind::Glass;
+    }
+    return look;
+}
+
 Placed placeDraws(const render_scene::SceneFrame& scene,
                   const std::map<std::uint64_t, const HeldMesh*>& usable,
                   std::uint64_t& modelsLeftOut) {
     Placed placed;
-    std::vector<bool> masked;
-    masked.reserve(scene.materials.size());
-    for (const render_scene::MaterialBlob& kBlob : scene.materials) {
-        masked.push_back(kBlob[14] > 0 ||
-                         (static_cast<std::uint32_t>(kBlob[render_scene::kFlagsAt]) & render_scene::kBlendsFlag) != 0);
+    std::vector<Look> looks;
+    looks.reserve(scene.materials.size());
+    for (std::uint32_t material = 0; material < scene.materials.size(); ++material) {
+        looks.push_back(lookOf(scene, material));
     }
-    Placing placing{.scene = scene, .usable = usable, .masked = std::move(masked), .placed = placed};
+    Placing placing{.scene = scene, .usable = usable, .looks = std::move(looks), .placed = placed};
     const std::span<const render_scene::SceneDraw> kDraws = scene.draws;
     const std::span<const render_scene::SceneDraw> kSunCasters = scene.shadows.casters;
     const std::span<const render_scene::SceneDraw> kCasters = scene.lightShadows.casters;
     placed.instances.reserve((kDraws.size() + kSunCasters.size() + kCasters.size()) * kInstance);
-    const std::size_t kOpaque = kDraws.size() - std::min(scene.translucent, kDraws.size());
-    modelsLeftOut += append(placing, kDraws.first(kOpaque), Part::Solid, placed.runs);
-    modelsLeftOut += append(placing, kDraws.first(kOpaque), Part::Masked, placed.maskedRuns);
-    modelsLeftOut += append(placing, kDraws.subspan(kOpaque), Part::All, placed.translucentRuns);
-    const auto kWaters = std::ranges::stable_partition(placed.translucentRuns, [](const Run& run) {
-        return run.program == nullptr || !run.program->reachesBehind;
-    });
-    placed.waterRuns.assign(kWaters.begin(), kWaters.end());
-    placed.translucentRuns.erase(kWaters.begin(), kWaters.end());
+    for (const auto& [kKind, kRuns] : {std::pair{Kind::Whole, &placed.runs},
+                                       std::pair{Kind::Cut, &placed.maskedRuns},
+                                       std::pair{Kind::Water, &placed.waterRuns},
+                                       std::pair{Kind::Glass, &placed.translucentRuns}}) {
+        modelsLeftOut += append(placing, kDraws, bitOf(kKind), *kRuns);
+    }
     for (std::size_t at = 0; at < scene.shadows.count && at < placed.cascadeRuns.size(); ++at) {
         const render_scene::ShadowCascade& kCascade = scene.shadows.cascades[at];
         appendCasters(placing, kSunCasters.subspan(kCascade.firstCaster, kCascade.casterCount), placed.cascadeRuns[at]);

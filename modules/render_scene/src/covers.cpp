@@ -64,7 +64,7 @@ result::Result<CoverFeed> CoverFeed::create(const schema::SchemaRegistry& regist
         for (const cover::Kind& kKind : kDocument.cover->kinds) {
             for (const cover::Draw& kDraw : kKind.draws) {
                 const auto kMaterial = std::ranges::find(settings.materials, kDraw.material, &SceneMaterial::id);
-                if (kMaterial != settings.materials.end() && kMaterial->translucent) {
+                if (kMaterial != settings.materials.end() && blends(kMaterial->blob)) {
                     return std::unexpected<result::Error>{
                         result::fail(result::ErrorClass::InvalidArgument,
                                      kRenderSceneDomain,

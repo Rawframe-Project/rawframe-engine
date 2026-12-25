@@ -1032,22 +1032,17 @@ void placeMaterials(Scene::State& state, std::span<const SceneMaterial> material
         }
         const auto [kAt, kNew] =
             state.materials.try_emplace(kMaterial.id, static_cast<std::uint32_t>(state.frame.materials.size()));
-        // A material that blends says so to the device too.
-        MaterialBlob blob = kMaterial.blob;
-        if (kMaterial.translucent) {
-            blob[kFlagsAt] = static_cast<float>(static_cast<std::uint32_t>(blob[kFlagsAt]) | kBlendsFlag);
-        }
         if (kNew) {
-            state.frame.materials.push_back(blob);
+            state.frame.materials.push_back(kMaterial.blob);
             state.frame.textures.push_back(kMaterial.textures);
             state.frame.programs.push_back(kMaterial.program);
             state.frame.materialIds.push_back(kMaterial.id);
-            state.translucent.push_back(kMaterial.translucent);
+            state.translucent.push_back(blends(kMaterial.blob));
         } else {
-            state.frame.materials[kAt->second] = blob;
+            state.frame.materials[kAt->second] = kMaterial.blob;
             state.frame.textures[kAt->second] = kMaterial.textures;
             state.frame.programs[kAt->second] = kMaterial.program;
-            state.translucent[kAt->second] = kMaterial.translucent;
+            state.translucent[kAt->second] = blends(kMaterial.blob);
         }
     }
 }

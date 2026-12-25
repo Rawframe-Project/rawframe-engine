@@ -143,12 +143,16 @@ Pipelines::~Pipelines() {
           overlayShader, overlaidShader,  placesShader, reexposeShader, localShader,   landShader}) {
         static_cast<void>(mrhiDestroyShader(native, kShader));
     }
-    for (auto& [kProgram, shading] : programs) {
+    const auto kDestroy = [this](const ProgramShading& shading) {
         for (std::size_t at = 0; at < shading.variants.size(); ++at) {
             if (shading.asked.at(at)) {
                 static_cast<void>(mrhiDestroyGraphicsPipeline(native, shading.variants.at(at).pipeline));
             }
         }
+    };
+    kDestroy(sided);
+    for (auto& [kProgram, shading] : programs) {
+        kDestroy(shading);
         static_cast<void>(mrhiDestroyShader(native, shading.shader));
         static_cast<void>(mrhiDestroyShader(native, shading.shadowShader));
     }
@@ -232,8 +236,9 @@ result::Status Pipelines::make() {
     models.vertexBufferCount = static_cast<std::uint32_t>(kBuffers.size());
     models.vertexAttributes = kAttributes.data();
     models.vertexAttributeCount = static_cast<std::uint32_t>(kAttributes.size());
-    // A model scaled negatively turns inside out, so no face is culled.
-    models.cullMode = mrhi_cullNone;
+    // Backs are culled: a double-sided material's models and mirrored ones have
+    // pipelines of their own (`Side`).
+    models.cullMode = mrhi_cullBack;
     models.depthStencilFormat = kDepthFormat;
     // The depth prepass: nearer is greater (reversed-Z).
     mrhiGraphicsPipelineDef prepass = models;
@@ -263,6 +268,7 @@ result::Status Pipelines::make() {
     casters.label = kCastingLabel.data();
     casters.labelLength = kCastingLabel.size();
     casters.shader = shadowShader;
+    casters.cullMode = mrhi_cullNone;
     casters.vertexBufferCount = 3;
     casters.vertexAttributeCount = kCasterAttributes;
     casters.depthStencilFormat = kShadowFormat;

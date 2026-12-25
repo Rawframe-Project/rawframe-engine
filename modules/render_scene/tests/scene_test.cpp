@@ -831,7 +831,7 @@ RAWFRAME_TEST(TranslucentModelsComeLastFarthestFirst) {
     auto scene = *Scene::create(
         *schema,
         {.models = {kModelId},
-         .materials = {{.id = 0xa1, .blob = noMaterial(), .translucent = true}, {.id = 0xa2, .blob = noMaterial()}}});
+         .materials = {{.id = 0xa1, .blob = blending(noMaterial())}, {.id = 0xa2, .blob = noMaterial()}}});
     // Glass at 5, 15, and 10 meters; opaque boxes at 20 and 8, one of them
     // with an opaque material.
     const auto kPlace = [&](std::uint64_t material, double away) {
@@ -854,12 +854,6 @@ RAWFRAME_TEST(TranslucentModelsComeLastFarthestFirst) {
     RAWFRAME_EXPECT(kFrame.draws[0].material != 1 && kFrame.draws[1].material != 1);
     RAWFRAME_EXPECT(near(kFrame.draws[2].model[14], -15) && near(kFrame.draws[3].model[14], -10) &&
                     near(kFrame.draws[4].model[14], -5));
-    // The glass's blob says it blends, so its shadow is cut by what it
-    // covers; the opaque material's does not.
-    const auto kBlends = [&kFrame](std::uint32_t at) {
-        return (static_cast<std::uint32_t>(kFrame.materials[at][kFlagsAt]) & kBlendsFlag) != 0;
-    };
-    RAWFRAME_EXPECT(kFrame.materials.size() == 3 && kBlends(1) && !kBlends(2) && !kBlends(0));
 }
 
 RAWFRAME_TEST(OpaqueModelsAreGroupedByTheirMaterialsTexture) {

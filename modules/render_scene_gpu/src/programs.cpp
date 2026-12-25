@@ -30,36 +30,40 @@ namespace {
 constexpr std::size_t kContainer = RAWFRAME_PROGRAM_CONTAINER;
 static_assert(kContainer < material::kProgramContainers);
 
-constexpr std::array<std::string_view, 30> kLabels = {"rawframe.scene.program.lit",
-                                                      "rawframe.scene.program.masked",
-                                                      "rawframe.scene.program.glass",
-                                                      "rawframe.scene.program.lit.decaled",
-                                                      "rawframe.scene.program.masked.decaled",
-                                                      "rawframe.scene.program.glass.decaled",
-                                                      "rawframe.scene.program.lit.multisampled",
-                                                      "rawframe.scene.program.masked.multisampled",
-                                                      "rawframe.scene.program.glass.multisampled",
-                                                      "rawframe.scene.program.lit.decaled.multisampled",
-                                                      "rawframe.scene.program.masked.decaled.multisampled",
-                                                      "rawframe.scene.program.glass.decaled.multisampled",
-                                                      "rawframe.scene.program.depth.masked",
-                                                      "rawframe.scene.program.depth.surfaces",
-                                                      "rawframe.scene.program.depth.surfaces.masked",
-                                                      "rawframe.scene.program.depth.masked.multisampled",
-                                                      "rawframe.scene.program.depth.surfaces.multisampled",
-                                                      "rawframe.scene.program.depth.surfaces.masked.multisampled",
-                                                      "rawframe.scene.program.shadows.masked",
-                                                      "rawframe.scene.program.depth",
-                                                      "rawframe.scene.program.depth.multisampled",
-                                                      "rawframe.scene.program.shadows",
-                                                      "rawframe.scene.program.depth.surfaces.bent",
-                                                      "rawframe.scene.program.depth.surfaces.bent.masked",
-                                                      "rawframe.scene.program.depth.surfaces.bent.multisampled",
-                                                      "rawframe.scene.program.depth.surfaces.bent.masked.multisampled",
-                                                      "rawframe.scene.program.water",
-                                                      "rawframe.scene.program.water.decaled",
-                                                      "rawframe.scene.program.water.multisampled",
-                                                      "rawframe.scene.program.water.decaled.multisampled"};
+constexpr std::array<std::string_view, kVariants> kLabels = {
+    "rawframe.scene.program.lit",
+    "rawframe.scene.program.masked",
+    "rawframe.scene.program.glass",
+    "rawframe.scene.program.lit.decaled",
+    "rawframe.scene.program.masked.decaled",
+    "rawframe.scene.program.glass.decaled",
+    "rawframe.scene.program.lit.multisampled",
+    "rawframe.scene.program.masked.multisampled",
+    "rawframe.scene.program.glass.multisampled",
+    "rawframe.scene.program.lit.decaled.multisampled",
+    "rawframe.scene.program.masked.decaled.multisampled",
+    "rawframe.scene.program.glass.decaled.multisampled",
+    "rawframe.scene.program.depth.masked",
+    "rawframe.scene.program.depth.surfaces",
+    "rawframe.scene.program.depth.surfaces.masked",
+    "rawframe.scene.program.depth.masked.multisampled",
+    "rawframe.scene.program.depth.surfaces.multisampled",
+    "rawframe.scene.program.depth.surfaces.masked.multisampled",
+    "rawframe.scene.program.shadows.masked",
+    "rawframe.scene.program.depth",
+    "rawframe.scene.program.depth.multisampled",
+    "rawframe.scene.program.shadows",
+    "rawframe.scene.program.depth.surfaces.bent",
+    "rawframe.scene.program.depth.surfaces.bent.masked",
+    "rawframe.scene.program.depth.surfaces.bent.multisampled",
+    "rawframe.scene.program.depth.surfaces.bent.masked.multisampled",
+    "rawframe.scene.program.water",
+    "rawframe.scene.program.water.decaled",
+    "rawframe.scene.program.water.multisampled",
+    "rawframe.scene.program.water.decaled.multisampled"};
+
+/// The engine's own of another side than the fronts.
+constexpr std::string_view kSidedLabel = "rawframe.scene.sided";
 
 /// What the device said refusing a program's `part`: the error and what it
 /// names, one line.
@@ -88,24 +92,46 @@ constexpr std::array<Shade, kLabels.size()> kShadeOf = [] {
     return made;
 }();
 
-/// What a pass before the lit one draws of a whole surface.
-constexpr std::uint32_t kBeside = bitOf(Shade::Depth) | bitOf(Shade::Surfaces) | bitOf(Shade::BentSurfaces);
+/// The shades of the shadows' passes, whose casters cull no face.
+constexpr std::uint32_t kCasts = bitOf(Shade::Casting) | bitOf(Shade::CutCasting);
 
-/// The shades a surface is drawn in that nothing shows through, `cut` by its
-/// coverage or whole, and its shadow.
-constexpr std::uint32_t shadesOf(bool cut) noexcept {
-    return cut ? bitOf(Shade::Masked) | bitOf(Shade::Cut) | bitOf(Shade::CutSurfaces) | bitOf(Shade::CutBentSurfaces) |
-                     bitOf(Shade::CutCasting)
-               : bitOf(Shade::Lit) | kBeside | bitOf(Shade::Casting);
+/// The faces a pipeline for `side` leaves out. The winding stays what it is:
+/// the scene's shaders find a mirrored model's front themselves.
+constexpr mrhiCullMode cullOf(std::size_t side) noexcept {
+    return side == static_cast<std::size_t>(Side::Front)    ? mrhi_cullBack
+           : side == static_cast<std::size_t>(Side::Turned) ? mrhi_cullFront
+                                                            : mrhi_cullNone;
 }
 
-/// The shades the models of `program` are drawn in, as `placeDraws` tells them
-/// apart.
-std::uint32_t shadesOf(const material::ProgramMaterial& program, bool cut) noexcept {
-    if (program.blend != material::Blend::Translucent && !program.transmits) {
-        return shadesOf(cut);
+/// Where the variant `shade` is drawn with from `side` lies.
+constexpr std::size_t placeOf(Shade shade, Side side, bool decaled, bool sampled) noexcept {
+    const Side kSide = (bitOf(shade) & kCasts) != 0 ? Side::Both : side;
+    return variantOf(shade, decaled, sampled) + (kVariants * static_cast<std::size_t>(kSide));
+}
+
+/// `shades` drawn from `side`, told to `shading`; whether any is new to it.
+bool tell(ProgramShading& shading, Side side, std::uint32_t shades) noexcept {
+    const std::array<std::uint32_t, kSides> kBefore = shading.shades;
+    shading.shades.at(static_cast<std::size_t>(side)) |= shades & ~kCasts;
+    shading.shades.at(static_cast<std::size_t>(Side::Both)) |= shades & kCasts;
+    return shading.shades != kBefore;
+}
+
+/// Every shade a model of `kind` is drawn in, whatever a view's passes read,
+/// and its shadow.
+constexpr std::uint32_t shadesOf(Kind kind) noexcept {
+    std::uint32_t shades = bitOf(castOf(kind));
+    for (const auto& [kSurfaced, kBends] : {std::pair{false, false}, std::pair{true, false}, std::pair{true, true}}) {
+        const Passes kPasses = passesOf(kind, kSurfaced, kBends);
+        shades |= bitOf(kPasses.lit) | (kPasses.before.has_value() ? bitOf(*kPasses.before) : 0);
     }
-    return bitOf(Shade::CutCasting) | (program.reachesBehind ? bitOf(Shade::Water) | kBeside : bitOf(Shade::Glass));
+    return shades;
+}
+
+/// Which of `shades` the engine's own draw for a model of `program`: the depth
+/// of a whole surface that no code moves.
+std::uint32_t leftOf(const material::ProgramMaterial& program, std::uint32_t shades) noexcept {
+    return program.moves ? 0 : shades & bitOf(Shade::Depth);
 }
 
 /// Whether a pipeline of it is asked for and not made.
@@ -132,13 +158,127 @@ base::Bits128 programScene() noexcept {
     return kDigest;
 }
 
+void Pipelines::askVariants(ProgramShading& shading,
+                            const material::ProgramMaterial* program,
+                            bool decaled,
+                            bool sampled) {
+    // The prepass's surfaces are wanted once a view wants them.
+    const bool kSurfaced = asked_.at(static_cast<std::size_t>(Effect::Surfaces));
+    const bool kReflecting = asked_.at(static_cast<std::size_t>(Effect::Reflections));
+    const bool kMirrorSampled = asked_.at(static_cast<std::size_t>(Effect::MultisampledMirror));
+    const std::array<mrhiGraphicsPipelineDef, 2> kSurfacing = surfacing(prepass_);
+    for (std::size_t at = 0; at < shading.variants.size() && !shading.refused; ++at) {
+        const std::size_t kSide = at / kVariants;
+        const std::size_t variant = at % kVariants;
+        // The lit twelve, the prepass's six, then the masked casters';
+        // then a moving material's depth, two, and its solid casters';
+        // then the surfaces with the bent normals, four; then the lit
+        // ones of a thickness that reaches behind, four (`variantOf`).
+        const bool kLit = variant < 12;
+        const bool kCasting = variant == 18 || variant == 21;
+        const bool kWater = variant >= 26;
+        const bool kBent = variant >= 22 && !kWater;
+        const bool kMoving = variant > 18 && !kBent && !kWater;
+        const bool kDepth = variant == 19 || variant == 20;
+        const std::size_t kPrepass = kLit || variant >= 18 ? 0 : (variant - 12) % 3;
+        const bool kDecaled = kWater ? variant % 2 == 1 : kLit && (variant % 6) >= 3;
+        const bool kMultisampled = kLit     ? variant >= 6
+                                   : kWater ? variant >= 28
+                                   : kDepth ? variant == 20
+                                   : kBent  ? variant >= 24
+                                            : !kCasting && variant >= 15;
+        if (shading.asked.at(at) || (shading.shades.at(kSide) & bitOf(kShadeOf.at(variant))) == 0 ||
+            (kDecaled && !decaled) || (kMultisampled && !sampled) ||
+            (!kLit && variant < 18 && kPrepass > 0 && !kSurfaced) ||
+            (kMoving && program != nullptr && !program->moves) ||
+            (kWater && program != nullptr && !program->reachesBehind) ||
+            (kBent && (kMultisampled ? !kMirrorSampled : !kReflecting))) {
+            continue;
+        }
+        mrhiGraphicsPipelineDef def = kLit            ? shading_.at(variant % 3)
+                                      : kWater        ? shading_[0]
+                                      : variant == 18 ? cutCasting_
+                                      : variant == 21 ? casting_
+                                      : kDepth        ? prepass_
+                                      : kBent         ? bentOf(kSurfacing.at(variant % 2), kLabels.at(variant))
+                                      : kPrepass == 0 ? cut_
+                                                      : kSurfacing.at(kPrepass - 1);
+        const std::string_view kLabel = program != nullptr ? kLabels.at(variant) : kSidedLabel;
+        if (program != nullptr) {
+            def.shader = kCasting ? shading.shadowShader : shading.shader;
+        }
+        def.label = kLabel.data();
+        def.labelLength = kLabel.size();
+        def.cullMode = cullOf(kSide);
+        // A surface to all that is drawn after it.
+        def.depthWrite = def.depthWrite || kWater;
+        if (kDecaled) {
+            def = decaledOf(def, kLabel);
+        }
+        if (kMultisampled) {
+            def.sampleCount = samples;
+        }
+        shading.asked.at(at) = true;
+        if (const result::Status kAsked = ask(def, shading.variants.at(at)); !kAsked.has_value()) {
+            shading.refused = true;
+            shading.refusal = refusalOf(kAsked.error(), kLabel);
+        }
+    }
+}
+
+void Pipelines::tellLook(ProgramShading* shading, const material::ProgramMaterial* program, Look look) {
+    const std::uint32_t kShades = shadesOf(look.kind);
+    const bool kOwned = shading != nullptr && !shading->refused;
+    if (kOwned) {
+        static_cast<void>(tell(*shading, look.side, kShades));
+    }
+    // The engine's own first ones draw fronts and cast every shadow.
+    if (look.side != Side::Front) {
+        static_cast<void>(tell(sided, look.side, (kOwned ? leftOf(*program, kShades) : kShades) & ~kCasts));
+    }
+}
+
+void Pipelines::wantSides(const Placed& placed, bool decaled, bool sampled) {
+    for (const auto& [kKind, kRuns] : {std::pair{Kind::Whole, &placed.runs},
+                                       std::pair{Kind::Cut, &placed.maskedRuns},
+                                       std::pair{Kind::Water, &placed.waterRuns},
+                                       std::pair{Kind::Glass, &placed.translucentRuns}}) {
+        for (const Run& run : *kRuns) {
+            const auto kHeld = programs.find(run.program);
+            // Not held yet, it is told of by `wantPrograms`, which holds it.
+            ProgramShading* const kOwn = kHeld != programs.end() ? &kHeld->second : nullptr;
+            const std::array<std::uint32_t, kSides> kBefore =
+                kOwn != nullptr ? kOwn->shades : std::array<std::uint32_t, kSides>{};
+            tellLook(kOwn, run.program, {.kind = kKind, .side = run.side});
+            if (kOwn != nullptr && kOwn->shades != kBefore) {
+                askVariants(*kOwn, run.program, decaled, sampled);
+                poll(*kOwn);
+            }
+        }
+    }
+    askVariants(sided, nullptr, decaled, sampled);
+    poll(sided);
+}
+
+void Pipelines::poll(ProgramShading& shading) {
+    for (std::size_t at = 0; at < shading.variants.size() && !shading.refused; ++at) {
+        if (shading.asked.at(at) && !shading.variants.at(at).ready) {
+            const auto kAnswered = answered({&shading.variants.at(at)});
+            if (!kAnswered.has_value()) {
+                shading.refused = true;
+                shading.refusal = refusalOf(kAnswered.error(), kLabels.at(at % kVariants));
+            }
+        }
+    }
+}
+
 bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled) {
     const auto kBegan = std::chrono::steady_clock::now();
     const std::chrono::milliseconds kLongest = device->compilesWide() ? kLongestAskingCovered : kLongestAsking;
     bool full = false;
     bool all = true;
-    // A cover's and a stand's plants are never seen through, and what several of
-    // a stand's materials share is cut whatever each of them says.
+    // The materials of covers' and stands' plants, and whether of a stand's,
+    // several of which may be drawn together.
     std::map<std::uint32_t, bool> plants;
     for (const render_scene::SceneCover& kCover : frame.covers) {
         for (const auto& [kNamed, kPlace] : kCover.materials) {
@@ -150,9 +290,20 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
             plants[kPlace] = true;
         }
     }
+    const auto kTellLooks =
+        [&](std::uint32_t place, ProgramShading* shading, const material::ProgramMaterial* program) {
+            tellLook(shading, program, lookOf(frame, place));
+            if (const auto kPlants = plants.find(place); kPlants != plants.end()) {
+                tellLook(shading, program, plantLookOf(frame, place));
+                if (kPlants->second) {
+                    tellLook(shading, program, plantLookOf(frame, place, true));
+                }
+            }
+        };
     for (std::size_t place = 0; place < frame.programs.size(); ++place) {
         const std::shared_ptr<const material::ProgramMaterial>& kProgram = frame.programs[place];
         if (kProgram == nullptr) {
+            kTellLooks(static_cast<std::uint32_t>(place), nullptr, nullptr);
             continue;
         }
         if (full && !programs.contains(kProgram.get())) {
@@ -186,89 +337,26 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
         }
         // Only those its models are drawn in: a shader takes long to compile,
         // and most of a program's are for models it never has.
-        const bool kCut = place < frame.materials.size() && frame.materials[place][14] > 0;
-        shading.shades |= shadesOf(*kProgram, kCut);
-        if (const auto kPlants = plants.find(static_cast<std::uint32_t>(place)); kPlants != plants.end()) {
-            shading.shades |= shadesOf(kCut) | (kPlants->second ? shadesOf(true) : 0);
-        }
-        // The prepass's surfaces are wanted once a view wants them.
-        const bool kSurfaced = asked_.at(static_cast<std::size_t>(Effect::Surfaces));
-        const bool kReflecting = asked_.at(static_cast<std::size_t>(Effect::Reflections));
-        const bool kMirrorSampled = asked_.at(static_cast<std::size_t>(Effect::MultisampledMirror));
-        const std::array<mrhiGraphicsPipelineDef, 2> kSurfacing = surfacing(prepass_);
-        for (std::size_t variant = 0; variant < shading.variants.size() && !shading.refused; ++variant) {
-            // The lit twelve, the prepass's six, then the masked casters';
-            // then a moving material's depth, two, and its solid casters';
-            // then the surfaces with the bent normals, four; then the lit
-            // ones of a thickness that reaches behind, four (`variantOf`).
-            const bool kLit = variant < 12;
-            const bool kCasting = variant == 18 || variant == 21;
-            const bool kWater = variant >= 26;
-            const bool kBent = variant >= 22 && !kWater;
-            const bool kMoving = variant > 18 && !kBent && !kWater;
-            const bool kDepth = variant == 19 || variant == 20;
-            const std::size_t kPrepass = kLit || variant >= 18 ? 0 : (variant - 12) % 3;
-            const bool kDecaled = kWater ? variant % 2 == 1 : kLit && (variant % 6) >= 3;
-            const bool kMultisampled = kLit     ? variant >= 6
-                                       : kWater ? variant >= 28
-                                       : kDepth ? variant == 20
-                                       : kBent  ? variant >= 24
-                                                : !kCasting && variant >= 15;
-            if (shading.asked.at(variant) || (shading.shades & bitOf(kShadeOf.at(variant))) == 0 ||
-                (kDecaled && !decaled) || (kMultisampled && !sampled) ||
-                (!kLit && variant < 18 && kPrepass > 0 && !kSurfaced) || (kMoving && !kProgram->moves) ||
-                (kWater && !kProgram->reachesBehind) || (kBent && (kMultisampled ? !kMirrorSampled : !kReflecting))) {
-                continue;
-            }
-            mrhiGraphicsPipelineDef def = kLit            ? shading_.at(variant % 3)
-                                          : kWater        ? shading_[0]
-                                          : variant == 18 ? cutCasting_
-                                          : variant == 21 ? casting_
-                                          : kDepth        ? prepass_
-                                          : kBent         ? bentOf(kSurfacing.at(variant % 2), kLabels.at(variant))
-                                          : kPrepass == 0 ? cut_
-                                                          : kSurfacing.at(kPrepass - 1);
-            def.shader = kCasting ? shading.shadowShader : shading.shader;
-            def.label = kLabels.at(variant).data();
-            def.labelLength = kLabels.at(variant).size();
-            // A surface to all that is drawn after it.
-            def.depthWrite = def.depthWrite || kWater;
-            if (kDecaled) {
-                def = decaledOf(def, kLabels.at(variant));
-            }
-            if (kMultisampled) {
-                def.sampleCount = samples;
-            }
-            shading.asked.at(variant) = true;
-            if (const result::Status kAsked = ask(def, shading.variants.at(variant)); !kAsked.has_value()) {
-                shading.refused = true;
-                shading.refusal = refusalOf(kAsked.error(), kLabels.at(variant));
-            }
-        }
+        kTellLooks(static_cast<std::uint32_t>(place), &shading, kProgram.get());
+        askVariants(shading, kProgram.get(), decaled, sampled);
         // Where each is compiled as it is asked for, all are: such a run's
         // pictures hold the same whatever a compiler took.
         full = full || (made && device->builds() != nullptr && std::chrono::steady_clock::now() - kBegan >= kLongest);
     }
     // Those of a material that changed meanwhile too, which nothing names now:
     // one never answered would be held, and waited for, for good.
+    askVariants(sided, nullptr, decaled, sampled);
+    poll(sided);
     for (auto& [program, shading] : programs) {
-        for (std::size_t variant = 0; variant < shading.variants.size() && !shading.refused; ++variant) {
-            if (shading.asked.at(variant) && !shading.variants.at(variant).ready) {
-                const auto kAnswered = answered({&shading.variants.at(variant)});
-                if (!kAnswered.has_value()) {
-                    shading.refused = true;
-                    shading.refusal = refusalOf(kAnswered.error(), kLabels.at(variant));
-                }
-            }
-        }
+        poll(shading);
     }
     return all;
 }
 
 bool Pipelines::programsWaiting() const {
-    return std::ranges::any_of(programs, [](const auto& each) {
-        return waits(each.second);
-    });
+    return waits(sided) || std::ranges::any_of(programs, [](const auto& each) {
+               return waits(each.second);
+           });
 }
 
 void Pipelines::forgetPrograms() {
@@ -299,6 +387,9 @@ void Pipelines::forgetPrograms() {
 void Pipelines::tellRefused(RendererStatistics& statistics) const {
     statistics.programsHeld = programs.size();
     statistics.programsRefused = 0;
+    if (sided.refused && statistics.programRefusal.empty()) {
+        statistics.programRefusal = sided.refusal;
+    }
     for (const auto& [kProgram, kShading] : programs) {
         if (kShading.refused) {
             ++statistics.programsRefused;
@@ -323,14 +414,19 @@ std::vector<RefusedProgram> Pipelines::refusedPrograms() {
     return refused;
 }
 
-const Asked*
-Pipelines::programPipeline(const material::ProgramMaterial* program, Shade shade, bool decaled, bool sampled) const {
+const Asked* Pipelines::programPipeline(
+    const material::ProgramMaterial* program, Shade shade, Side side, bool decaled, bool sampled) const {
     const auto kAt = programs.find(program);
     if (kAt == programs.end() || kAt->second.refused) {
         return nullptr;
     }
-    const Asked& kVariant = kAt->second.variants.at(variantOf(shade, decaled, sampled));
+    const Asked& kVariant = kAt->second.variants.at(placeOf(shade, side, decaled, sampled));
     return kVariant.ready ? &kVariant : nullptr;
+}
+
+const Asked* Pipelines::sidedPipeline(Shade shade, Side side, bool decaled, bool sampled) const {
+    const Asked& kVariant = sided.variants.at(placeOf(shade, side, decaled, sampled));
+    return side != Side::Front && kVariant.ready ? &kVariant : nullptr;
 }
 
 } // namespace rawframe::render_scene_gpu

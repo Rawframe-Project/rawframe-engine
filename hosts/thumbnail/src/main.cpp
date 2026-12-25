@@ -374,7 +374,7 @@ int main(int argc, char** argv) {
             frame.programs.resize(frame.materials.size());
             frame.programs.back() = made->program;
             draw.material = static_cast<std::uint32_t>(frame.materials.size() - 1);
-            frame.translucent = made->translucent ? 1 : 0;
+            frame.translucent = render_scene::blends(made->blob) ? 1 : 0;
             frame.draws.push_back(draw);
             program = made->program != nullptr;
         }

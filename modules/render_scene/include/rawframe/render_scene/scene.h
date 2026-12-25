@@ -69,19 +69,31 @@ inline constexpr std::uint32_t kGridCells = 128;
 
 /// A mesh the scene may draw, by the identity a Model names it by.
 /// A compiled material as a device reads it (`material::blobOf`),
-/// then its interface inputs' values. A frame's copy of a material
-/// that blends also carries `kBlendsFlag` among its flags.
+/// then its interface inputs' values. That of a material that blends
+/// also carries `kBlendsFlag` among its flags (`blending`).
 using MaterialBlob = std::array<float, material::kBlobFloats + material::kParameterFloats>;
 
-/// The flag a frame's material carries where it blends over what is behind
-/// it (SceneMaterial's `translucent`), so a shadow is cut by what it covers:
-/// beside `material::blobOf`'s flags, in the same float.
+/// The flag of a material that blends over what is behind it, or lets it
+/// through: beside `material::blobOf`'s flags, in the same float. It alone
+/// says how the material's models are drawn and how their shadow is cut, so
+/// whoever makes a frame by hand has it with the blob.
 inline constexpr std::uint32_t kBlendsFlag = 32;
 /// The flag `material::blobOf` gives a material no light falls on.
 inline constexpr std::uint32_t kUnlitFlag = 1;
+/// The flag it gives one whose faces are seen from behind too.
+inline constexpr std::uint32_t kDoubleSidedFlag = 64;
 inline constexpr std::size_t kFlagsAt = 15;
 /// Where a masked material's cutoff is; nought for any other.
 inline constexpr std::size_t kCutoffAt = 14;
+
+[[nodiscard]] constexpr bool blends(const MaterialBlob& blob) noexcept {
+    return (static_cast<std::uint32_t>(blob[kFlagsAt]) & kBlendsFlag) != 0;
+}
+/// `blob`, of a material that blends.
+[[nodiscard]] constexpr MaterialBlob blending(MaterialBlob blob) noexcept {
+    blob[kFlagsAt] = static_cast<float>(static_cast<std::uint32_t>(blob[kFlagsAt]) | kBlendsFlag);
+    return blob;
+}
 
 /// A material's blob and its parameters as a device reads them.
 [[nodiscard]] MaterialBlob sceneBlobOf(const std::array<float, material::kBlobFloats>& blob,
@@ -149,8 +161,6 @@ struct SceneTextures {
 struct SceneMaterial {
     std::uint64_t id = 0;
     MaterialBlob blob{};
-    /// Whether it blends over what is behind it (`translucent`).
-    bool translucent = false;
     SceneTextures textures;
     /// Its own program, where the blob cannot say it: the
     /// scene's containers linked with it, its models lit by them. Its blob

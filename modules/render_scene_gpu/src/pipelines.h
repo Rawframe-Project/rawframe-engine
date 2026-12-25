@@ -4,6 +4,7 @@
 #include "rawframe/render/device.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/result/result.h"
+#include "runs.h"
 
 #include <array>
 #include <chrono>
@@ -115,20 +116,52 @@ enum class Shade : std::uint8_t {
     Water
 };
 
+/// The shades a view's passes draw a model in: the lit one, and the one of
+/// the prepass before it, with its surfaces (`surfaced`) and the normals its
+/// material bends (`bends`) or its depth alone; none for glass.
+struct Passes {
+    Shade lit = Shade::Lit;
+    std::optional<Shade> before;
+};
+
+[[nodiscard]] constexpr Passes passesOf(Kind kind, bool surfaced, bool bends) noexcept {
+    if (kind == Kind::Glass) {
+        return {.lit = Shade::Glass};
+    }
+    if (kind == Kind::Cut) {
+        return {.lit = Shade::Masked,
+                .before = bends      ? Shade::CutBentSurfaces
+                          : surfaced ? Shade::CutSurfaces
+                                     : Shade::Cut};
+    }
+    return {.lit = kind == Kind::Water ? Shade::Water : Shade::Lit,
+            .before = bends      ? Shade::BentSurfaces
+                      : surfaced ? Shade::Surfaces
+                                 : Shade::Depth};
+}
+
+/// The shade its shadow is cast in.
+[[nodiscard]] constexpr Shade castOf(Kind kind) noexcept {
+    return kind == Kind::Whole ? Shade::Casting : Shade::CutCasting;
+}
+
 /// A material's own program's pipelines: the engine's own
 /// models' but for the shader, by what they draw; lit, plain and under
 /// decals; each single- and multisampled; each asked for when a frame first
 /// wants it (`variantOf`); refused where its shader or a pipeline could not
 /// be made, its models then drawn by the engine's own.
+inline constexpr std::size_t kVariants = 30;
+
 struct ProgramShading {
     std::shared_ptr<const material::ProgramMaterial> program;
     mrhiShaderId shader{};
     /// The shadow's shader, which its masked casters are cut by.
     mrhiShaderId shadowShader{};
-    std::array<Asked, 30> variants{};
-    std::array<bool, 30> asked{};
-    /// The shades its models are drawn in, a bit each.
-    std::uint32_t shades = 0;
+    /// Each side's `kVariants`, the fronts' first.
+    std::array<Asked, kVariants * kSides> variants{};
+    std::array<bool, kVariants * kSides> asked{};
+    /// The shades its models are drawn in, a bit each, by their side.
+    std::array<std::uint32_t, kSides> shades{};
     bool refused = false;
     /// What refused it, as the device said, and whether that was told.
     std::string refusal;
@@ -341,6 +374,10 @@ struct Pipelines {
     /// Every material's own program a frame has named, by its program,
     /// held so no other takes its place while its pipelines live.
     std::map<const material::ProgramMaterial*, ProgramShading> programs;
+    /// The engine's own models' pipelines for mirrored and double-sided models,
+    /// asked for once a frame draws one no program does; every other of the
+    /// engine's own culls backs.
+    ProgramShading sided;
 
     Pipelines() = default;
     Pipelines(const Pipelines&) = delete;
@@ -383,11 +420,17 @@ struct Pipelines {
     /// while a loading covers the picture, `Device::compilesWide`): whether none
     /// is left for the next frame.
     bool wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled);
+    /// Those of the sides `placed`'s models are seen from asked for, of their
+    /// programs `wantPrograms` holds and of the engine's own; polled.
+    void wantSides(const Placed& placed, bool decaled, bool sampled);
 
     /// The pipeline `program` draws `shade` with, made; none before, and
-    /// for a program refused.
+    /// for a program refused. A caster's is one for every side.
     [[nodiscard]] const Asked*
-    programPipeline(const material::ProgramMaterial* program, Shade shade, bool decaled, bool sampled) const;
+    programPipeline(const material::ProgramMaterial* program, Shade shade, Side side, bool decaled, bool sampled) const;
+    /// The engine's own for models seen from another side than their fronts,
+    /// made; none before, and for the fronts, which its first ones draw.
+    [[nodiscard]] const Asked* sidedPipeline(Shade shade, Side side, bool decaled, bool sampled) const;
 
     /// Whether a program's pipelines are asked for and not all made: its
     /// models are drawn by the engine's own until they are.
@@ -407,6 +450,16 @@ struct Pipelines {
 
 private:
     result::Status askFor(Effect effect);
+    /// The pipelines that models of `look` are drawn with told to be wanted:
+    /// those of `shading`, `program`'s own, unless it is refused or there is none,
+    /// and those the engine's own draw beside it.
+    void tellLook(ProgramShading* shading, const material::ProgramMaterial* program, Look look);
+    /// The variants of `shading` its shades name asked for; `program` none for
+    /// the engine's own.
+    void askVariants(ProgramShading& shading, const material::ProgramMaterial* program, bool decaled, bool sampled);
+    /// Those asked for and not answered polled; `shading` refused by one that
+    /// could not be made.
+    void poll(ProgramShading& shading);
     result::Result<bool> answered(std::initializer_list<Asked*> pipelines);
     result::Status makeShader(std::span<const std::uint8_t> container, mrhiShaderId& shader);
     result::Status ask(const mrhiGraphicsPipelineDef& def, Asked& asked);
