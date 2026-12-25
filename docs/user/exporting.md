@@ -6,7 +6,7 @@
 rawframe-export <game directory> <output directory> [options]
 ```
 
-The game is `<directory name>.game` unless `--game` names it. The tools (`rawframe-cook`, `rawframe-build`, `rawframe-server`, `rawframe-client`, `rawframe-play`) are found beside `rawframe-export` unless `--tools <directory>` or `--cook`, `--build`, `--server`, `--client` and `--play` name them. The output directory must not exist or be empty.
+The game is `<directory name>.game` unless `--game` names it. The tools (`rawframe-cook`, `rawframe-build`, `rawframe-server`, `rawframe-client`, `rawframe-play`) are found beside `rawframe-export` unless `--tools <directory>` or `--cook`, `--build`, `--server`, `--client` and `--play` name them. The programs a player gets come from `player/` beside the tools where the package has it: the shipping build, without what serves development alone. The output directory must not exist or be empty.
 
 ## A native folder
 
