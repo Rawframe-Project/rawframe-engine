@@ -297,7 +297,10 @@ std::vector<LightBlock> lightsOf(const render_scene::SceneFrame& frame) {
              .intensity = {light.intensity[0], light.intensity[1], light.intensity[2], light.spot ? 1.0F : 0.0F},
              .direction = {light.direction[0], light.direction[1], light.direction[2], 0},
              .cone = {light.cosInner, light.cosOuter, 0, 0},
-             .shadow = {static_cast<float>(light.shadowSlot), static_cast<float>(light.shadowSlots), 0, 0}});
+             .shadow = {static_cast<float>(light.shadowSlot),
+                        static_cast<float>(light.shadowSlots),
+                        light.radius,
+                        light.shine}});
     }
     if (made.empty()) {
         made.emplace_back();

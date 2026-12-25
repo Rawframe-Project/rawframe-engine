@@ -714,12 +714,20 @@ struct Decal {
 // `range` meters, where it has faded to nought, in `color` (0xRRGGBBAA,
 // sRGB; alpha unused). Lumens or a range of nought light nothing. With
 // `shadows`, what stands between it and a surface shades it, for as many
-// lights as the view's budget holds, those covering most of it first.
+// lights as the view's budget holds, those covering most of it first. `radius`
+// is how large what burns is, in meters: the edge of a shadow widens by it
+// with the distance from what casts it, and a smooth thing mirrors the lamp as
+// large as it is seen from there; nought for a point. `drawn` is how much of
+// what burns a model shows, from nought to one: mirrors and probes have that
+// model in their pictures, so as much is left out of the light's own mirror
+// image, or it would be there twice.
 struct PointLight {
     lumens: f32
     range: f32
     color: u32
     shadows: bool
+    radius: f32
+    drawn: f32
 }
 
 // A spot light, on any entity, at its pose, shining along the
@@ -727,7 +735,8 @@ struct PointLight {
 // if all of them lay in its cone (a lumen over π is a candela, a
 // documented approximation), full within `inner` radians of its axis and
 // fading to nought at `outer`, reaching `range` meters, in `color`; with
-// `shadows`, shadowed as a point light is.
+// `shadows`, shadowed as a point light is; `radius` and `drawn` as a point
+// light's.
 struct SpotLight {
     lumens: f32
     range: f32
@@ -735,6 +744,8 @@ struct SpotLight {
     outer: f32
     color: u32
     shadows: bool
+    radius: f32
+    drawn: f32
 }
 
 // A post process (the typed component in a camera's stack),

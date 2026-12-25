@@ -26,9 +26,9 @@ You may edit a scene by hand. `rawframe-author` edits it for you, checked agains
 
 ```sh
 rawframe-author describe games/mygame/mygame.game          # every operation, and the game's components
-rawframe-author apply games/mygame/mygame.game level.scene request.json [--dry-run]
-rawframe-author read games/mygame/mygame.game level.scene queries.json
-rawframe-author migrate games/mygame/mygame.game level.scene   # to the components' current layouts
+rawframe-author apply games/mygame/mygame.game games/mygame/level.scene request.json [--dry-run]
+rawframe-author read games/mygame/mygame.game games/mygame/level.scene queries.json
+rawframe-author migrate games/mygame/mygame.game games/mygame/level.scene   # to the components' current layouts
 ```
 
 A request is a batch of operations, applied together or not at all:

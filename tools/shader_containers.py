@@ -26,6 +26,7 @@ CONTAINERS = (
     ("render_scene_gpu", "motion"),
     ("render_scene_gpu", "focus"),
     ("render_scene_gpu", "contact"),
+    ("render_scene_gpu", "shades"),
     ("render_scene_gpu", "decal"),
     ("render_scene_gpu", "probe"),
     ("render_scene_gpu", "places"),

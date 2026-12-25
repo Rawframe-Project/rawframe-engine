@@ -36,8 +36,8 @@ class PicturePass {
 public:
     explicit PicturePass(mrhiDevice* native) noexcept;
 
-    /// Joins the open frame, at `width` by `height`, with the bloom's
-    /// `bloomLevels` (nought for none) and the grading `table` its colors
+    /// Joins the open frame, at `width` by `height`, with the bloom where
+    /// it `blooms`, and with the grading `table` its colors
     /// are looked up in where `tabled` (the plain one otherwise),
     /// graded first where `gradedFirst`, and lifted by the local exposure
     /// where `local`: its grade declared, and what the
@@ -46,7 +46,7 @@ public:
                            bool made,
                            std::uint32_t width,
                            std::uint32_t height,
-                           std::size_t bloomLevels,
+                           bool blooms,
                            mrhiResourceId table,
                            bool tabled,
                            bool gradedFirst,

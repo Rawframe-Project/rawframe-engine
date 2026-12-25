@@ -100,10 +100,6 @@ mrhiResourceId BloomPass::spread() const noexcept {
     return levels_.empty() ? mrhiResourceId{} : levels_[finest()];
 }
 
-std::size_t BloomPass::levels() const noexcept {
-    return levels_.size() - finest();
-}
-
 std::size_t BloomPass::finest() const noexcept {
     return levels_.size() > kBloomLevels ? levels_.size() - kBloomLevels : 0;
 }

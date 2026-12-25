@@ -155,6 +155,8 @@ struct RendererStatistics {
     /// of field, and with contact shadows.
     std::uint64_t framesOccluded = 0;
     std::uint64_t framesBloomed = 0;
+    /// Frames whose lamps with a size had soft shadows.
+    std::uint64_t framesSoftlyLit = 0;
     std::uint64_t framesLocallyExposed = 0;
     std::uint64_t framesReflected = 0;
     /// Frames with a mirror.
