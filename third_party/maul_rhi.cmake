@@ -1,9 +1,10 @@
-# Maul RHI, vendored at the exact revision recorded in third_party/README.md
+# Maul RHI, vendored at the exact revision docs/operations/dependencies.md records
 # and built by its own CMake, unchanged: the one device layer (ADR-0029).
 # On Linux and Android its Vulkan driver is loaded at run time from the
 # system's Vulkan loader, so nothing links a GPU library; on Android it draws
 # to the activity's native window (D550). On Windows its Direct3D 12
-# driver, the engine's shader containers carrying each entry's DXIL (D415).
+# driver, the engine's shader containers carrying each entry's DXIL (D415), or
+# its Vulkan driver where RAWFRAME_WINDOWS_VULKAN asks for it.
 # On macOS and iOS its Metal driver, the engine's shader containers carrying
 # each entry in Metal's language (D406, D586). On the web its WebGPU driver's JavaScript is imports the page gives
 # from the maul-rhi.mjs this build writes (mrhi-0016, D282). Only a client

@@ -27,7 +27,7 @@ tools/remote_build.sh rawframe_host_arena rawframe_render_scene_gpu_tests
 out/windows-remote/modules/render_scene_gpu/rawframe_render_scene_gpu_tests.exe Barrier
 ```
 
-Run them from the worktree's root, where the tests read the engine's files. A program that a test starts is not found that way, so such tests want a build of your own. `built.txt` beside the programs names their commit and compiler: a time is compared only with one of a build made the same way.
+Run them from the worktree's root, where the tests read the engine's files. A program that a test starts is not found that way, so such tests want a build of your own. With `--vulkan` before the targets the programs draw through Vulkan in place of Direct3D 12, and land in `out/windows-remote-vulkan`. `built.txt` beside the programs names their commit, driver and compiler: a time is compared only with one of a build made the same way.
 
 ## Android
 
