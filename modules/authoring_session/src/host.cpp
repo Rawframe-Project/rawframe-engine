@@ -286,6 +286,17 @@ constexpr std::size_t kLargestLine = authoring::kMaximumSessionRecordBytes + 1;
 /// much more, of what is said unasked, before one who takes nothing is let go.
 constexpr std::size_t kMostWaiting = 2 * kLargestLine;
 constexpr std::size_t kMostUnasked = std::size_t{1} << 20U;
+/// The most held for all collaborators together, of what waits for them and of
+/// lines still coming from them.
+constexpr std::size_t kMostInAll = std::size_t{256} << 20U;
+/// A hello with the longest token there may be: what one that is not admitted
+/// yet may send.
+constexpr std::size_t kLongestHello = std::size_t{8} << 10U;
+/// How long what waits for a collaborator may stand still.
+constexpr auto kMovesWithin = execution::MonotonicDuration::fromSeconds(30);
+/// What a connection holds of what came and is not read yet; more waits with
+/// whoever sends it (`QuicSettings::receivingWaits`).
+constexpr std::size_t kMostUnread = std::size_t{1} << 20U;
 
 network::ProviderProfile authoringProfile(std::size_t collaborators) noexcept {
     return network::ProviderProfile{.application = network::kAuthoringApplication,
@@ -294,7 +305,7 @@ network::ProviderProfile authoringProfile(std::size_t collaborators) noexcept {
                                     .maximumStreamSend = kLargestLine,
                                     .maximumDatagram = 1,
                                     .maximumQueuedEvents = 1024,
-                                    .maximumQueuedBytes = kLargestLine};
+                                    .maximumQueuedBytes = kMostUnread};
 }
 
 struct AuthoringHost::State {
@@ -305,7 +316,9 @@ struct AuthoringHost::State {
         Outbox outbox;
         /// Who is present, where that is still to be said: only the last of it,
         /// once nothing else waits.
-        std::string presence;
+        std::shared_ptr<const std::string> presence;
+        /// Since when what waits for it stands still.
+        std::optional<execution::MonotonicInstant> stillSince;
         /// The collaborator its hello named, once admitted.
         std::optional<Collaborator> admitted;
         bool closing = false;
@@ -342,18 +355,35 @@ struct AuthoringHost::State {
         }
     }
 
-    /// Hands every connection what it takes now of what was said.
-    void flush() {
+    /// What is held for every collaborator together.
+    [[nodiscard]] std::size_t held() const noexcept {
+        std::size_t bytes = 0;
+        for (const auto& [kConnection, kEach] : connected) {
+            bytes += kEach.outbox.bytes() + kEach.pending.size();
+        }
+        return bytes;
+    }
+
+    /// Hands every connection what it takes now of what was said, and lets go
+    /// of one that has taken no byte for long: a slow line goes on.
+    void flush(execution::MonotonicInstant now) {
         for (auto& [kConnection, client] : connected) {
             if (!client.stream.has_value()) {
                 continue;
             }
-            if (client.outbox.bytes() == 0 && !client.presence.empty() && !client.closing) {
-                client.outbox.push(std::exchange(client.presence, {}));
+            if (client.outbox.bytes() == 0 && client.presence != nullptr && !client.closing) {
+                client.outbox.push(*std::exchange(client.presence, nullptr));
             }
+            const std::size_t kWaited = client.outbox.bytes();
             if (!client.outbox.flush(*provider, network::ConnectionId{kConnection}, *client.stream)) {
                 client.closing = true;
             }
+            if (client.outbox.bytes() == 0 || client.outbox.bytes() != kWaited) {
+                client.stillSince.reset();
+                continue;
+            }
+            client.stillSince = client.stillSince.value_or(now);
+            client.closing = client.closing || now - *client.stillSince > kMovesWithin;
         }
     }
 
@@ -467,6 +497,15 @@ struct AuthoringHost::State {
                  refusalLine(kAnswerId, authoring::AuthoringError::CapabilityDenied, "a record is its sender's own"));
             return;
         }
+        // Room for the largest answer is asked for before anything is done, so
+        // that a record refused for want of it may be sent again as it is.
+        if (client.outbox.bytes() > kMostWaiting - kLargestLine || held() > kMostInAll - kLargestLine) {
+            send(client,
+                 refusalLine(kAnswerId,
+                             authoring::AuthoringError::LimitExceeded,
+                             "nothing was done: too many answers wait to be taken, ask again once they are"));
+            return;
+        }
         std::string asked{text};
         if (kNamed == "authoring.cook" || kNamed == "authoring.cooked_file") {
             // A collaborator names its cook's output and cache by plain
@@ -499,18 +538,14 @@ struct AuthoringHost::State {
         }
         // The other side holds no line longer than a record: an answer past that
         // is refused by itself, and the collaborator goes on.
-        const bool kTooLarge = kReply.size() > kLargestLine;
-        if (kTooLarge || client.outbox.bytes() + kReply.size() > kMostWaiting) {
-            send(client,
-                 refusalLine(kAnswerId,
-                             authoring::AuthoringError::LimitExceeded,
-                             "the answer is " + std::to_string(kReply.size()) + " bytes, " +
-                                 (kTooLarge ? "and a session record is at most 16 MiB: ask for less at a time"
-                                            : "and too many before it are not taken yet: ask again once they are") +
-                                 (kNeeds->changes ? "; what was asked for is done" : "")));
-        } else {
-            send(client, kReply);
-        }
+        send(client,
+             kReply.size() <= kLargestLine
+                 ? kReply
+                 : refusalLine(kAnswerId,
+                               authoring::AuthoringError::LimitExceeded,
+                               "the answer is " + std::to_string(kReply.size()) +
+                                   " bytes, and a session record is at most 16 MiB: " +
+                                   (kNeeds->changes ? "what was asked for is done" : "ask for less at a time")));
         if (kNeeds->presence) {
             presenceChanged = true;
         }
@@ -550,7 +585,7 @@ struct AuthoringHost::State {
     /// The others told of each document a record changed, by the digest it
     /// now has.
     void told(std::uint64_t from, const std::string& author, const Value& record, std::string_view reply) {
-        const auto kParsed = document::parse(reply);
+        const auto kParsed = document::parse(reply, document::ReadLimits{.maximumBytes = kLargestLine});
         const Value* kAnswer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
         if (kAnswer == nullptr) {
             return;
@@ -622,6 +657,15 @@ struct AuthoringHost::State {
                   kId != nullptr ? *kId : Value{});
         }
         client.pending.erase(0, start);
+        if (!client.closing && !client.admitted.has_value() && client.pending.size() > kLongestHello) {
+            refuse(client, Value{}, authoring::AuthoringError::LimitExceeded, "a hello is at most 8 KiB");
+        }
+        if (!client.closing && held() > kMostInAll) {
+            refuse(client,
+                   Value{},
+                   authoring::AuthoringError::LimitExceeded,
+                   "the host holds too much for its collaborators: join again and send it later");
+        }
         if (!client.closing && client.pending.size() > authoring::kMaximumSessionRecordBytes) {
             refuse(client, Value{}, authoring::AuthoringError::LimitExceeded, "a session record is at most 16 MiB");
         }
@@ -673,7 +717,7 @@ struct AuthoringHost::State {
         const auto kParsed = document::parse(kReply);
         const Value* kAnswer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
         if (kAnswer != nullptr) {
-            const std::string kSaid = line(*kAnswer);
+            const auto kSaid = std::make_shared<const std::string>(line(*kAnswer));
             for (auto& [kConnection, client] : connected) {
                 if (client.admitted.has_value() && client.admitted->grants.read && !client.closing) {
                     client.presence = kSaid;
@@ -775,7 +819,7 @@ void AuthoringHost::serve(execution::MonotonicInstant now) {
         }
     }
     state.sayPresence(now);
-    state.flush();
+    state.flush(now);
 }
 
 AuthoringHost::Statistics AuthoringHost::statistics() const noexcept {
@@ -791,10 +835,11 @@ result::Status hostSession(Session& session, const HostSettings& settings, const
     RAWFRAME_TRY_ASSIGN(const network_quic::Fingerprint kFingerprint, network_quic::fingerprintOf(certificate));
     // Buffered: its records to collaborators run to megabytes. What is pending is
     // then what MsQuic has not copied yet, by which `Outbox` hands it the next
-    // piece; nobody here asks what the other side has received.
+    // piece; nobody here asks what the other side has received. And what comes
+    // faster than it is read waits with who sends it.
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<network_quic::QuicNetwork> network,
-                        network_quic::QuicNetwork::create(
-                            network_quic::QuicSettings{.certificate = std::move(certificate), .sendBuffering = true}));
+                        network_quic::QuicNetwork::create(network_quic::QuicSettings{
+                            .certificate = std::move(certificate), .sendBuffering = true, .receivingWaits = true}));
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<network::Provider> provider,
                         network->provider(authoringProfile(settings.collaborators)));
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<AuthoringHost> host,

@@ -11,9 +11,12 @@
 //   {"kind":"authoring.reply","id":1,"answer":{"kind":"authoring.welcome",
 //    "surfaceGeneration":1,"author":"ada","grants":["read","edit"]}}
 //
-// A record is at most 16 MiB in either direction. An answer past that is refused
-// with `limit_exceeded`, and so is one that finds two of the largest still waiting
-// to be taken; the change it answers, where it is one, is done all the same.
+// A record is at most 16 MiB in either direction, and a hello 8 KiB. An answer
+// past that is refused with `limit_exceeded`, and the change it answers, where it
+// is one, is done all the same. A record that comes while more than 16 MiB of
+// answers wait for its sender, or some 240 MiB for all collaborators, is refused
+// the same way before anything is done: it may be sent again. A collaborator who
+// takes no byte for half a minute of what waits is disconnected.
 //
 // A token holds a name and grants, each of a kind of record: `read` (what
 // reads: describe, read, history, assets, presence, and the like, and

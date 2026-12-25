@@ -58,6 +58,12 @@ struct QuicSettings {
     /// more of `pendingBytes` than how much MsQuic has not copied yet, and
     /// sends large records in bursts, which the buffer then absorbs.
     bool sendBuffering = false;
+    /// Whether a stream's bytes wait with the peer that sends them where the
+    /// queue has no room, held by QUIC's own flow control until the Runtime has
+    /// read on. Off, they end the connection: a game's server lets a peer go that
+    /// sends more than it is to. On for peers that are trusted with long
+    /// records. A browser's connection ends either way.
+    bool receivingWaits = false;
 };
 
 class QuicNetwork {

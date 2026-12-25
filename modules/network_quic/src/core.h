@@ -52,6 +52,9 @@ struct Stream {
     /// The owner's bytes handed to MsQuic on it and not yet released, which
     /// MsQuic does once the peer acknowledges them.
     std::size_t sendingBytes = 0;
+    /// Whether MsQuic holds bytes that came on it until there is room
+    /// (`QuicSettings::receivingWaits`).
+    bool waits = false;
 };
 
 /// Bytes MsQuic reads until it says it is done with them.
@@ -134,6 +137,16 @@ struct Core {
         return connection.queuedEvents + 1 <= profile.maximumQueuedEvents &&
                connection.queuedBytes + bytes <= profile.maximumQueuedBytes &&
                queuedBytesInAll + bytes <= settings->maximumQueuedBytesInAll;
+    }
+
+    /// How many bytes of one more event the queue takes now.
+    [[nodiscard]] std::size_t roomToReceive(const Connection& connection) const noexcept {
+        if (connection.queuedEvents + 1 > profile.maximumQueuedEvents) {
+            return 0;
+        }
+        return std::min(profile.maximumQueuedBytes - std::min(profile.maximumQueuedBytes, connection.queuedBytes),
+                        settings->maximumQueuedBytesInAll -
+                            std::min(settings->maximumQueuedBytesInAll, queuedBytesInAll));
     }
 
     /// Whether `bytes` more may be handed to MsQuic for `connection`.

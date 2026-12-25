@@ -36,7 +36,8 @@ public:
     [[nodiscard]] bool connected(std::string_view endpoint);
 
     /// Sends one record and waits for its reply line; none when the
-    /// endpoint closed or kept silent. A line that is no reply, which the
+    /// endpoint closed or kept silent, which it does not while a long line is on
+    /// its way either way. A line that is no reply, which the
     /// endpoint said unasked meanwhile, is kept for `heard`.
     [[nodiscard]] std::optional<std::string> ask(std::string_view record);
     /// The same, waiting at most `within` for the reply: a last record to an
@@ -83,6 +84,8 @@ public:
 
 private:
     void pump();
+    [[nodiscard]] std::optional<std::string>
+    ask(std::string_view record, std::chrono::milliseconds within, bool whileItMoves);
     /// `record` numbered `id` in place of its own, as a line.
     static std::string numbered(const document::Value& record, std::int64_t id);
     /// `line` with `id` its id in place of the number it came under.

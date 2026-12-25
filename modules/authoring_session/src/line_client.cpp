@@ -93,10 +93,15 @@ std::string LineClient::renumbered(const document::Value& line, const document::
 }
 
 std::optional<std::string> LineClient::ask(std::string_view record) {
-    return ask(record, std::chrono::duration_cast<std::chrono::milliseconds>(kReplyWithin));
+    return ask(record, std::chrono::duration_cast<std::chrono::milliseconds>(kReplyWithin), true);
 }
 
 std::optional<std::string> LineClient::ask(std::string_view record, std::chrono::milliseconds within) {
+    return ask(record, within, false);
+}
+
+std::optional<std::string>
+LineClient::ask(std::string_view record, std::chrono::milliseconds within, bool whileItMoves) {
     // Each question numbered afresh, and only the reply with its number
     // taken: one that came after its asker stopped waiting is left behind,
     // not read as the next question's answer.
@@ -112,10 +117,15 @@ std::optional<std::string> LineClient::ask(std::string_view record, std::chrono:
     // Where the connection is going, its close, reported once MsQuic is done with
     // it, says how: closed, or silent by the idle timeout. It is waited for within
     // the reply's own wait, never longer.
-    const auto kUntil = std::chrono::steady_clock::now() + within;
+    auto until = std::chrono::steady_clock::now() + within;
     outbox_.push(kLine);
-    while (std::chrono::steady_clock::now() < kUntil) {
+    while (std::chrono::steady_clock::now() < until) {
+        const std::size_t kWaited = outbox_.bytes();
+        const std::size_t kCame = open_;
         pump();
+        if (whileItMoves && (outbox_.bytes() < kWaited || open_ > kCame)) {
+            until = std::chrono::steady_clock::now() + within;
+        }
         if (auto reply = take(kNumbered ? std::optional{kId} : std::nullopt); reply.has_value()) {
             silent_ = false;
             if (!kNumbered) {
