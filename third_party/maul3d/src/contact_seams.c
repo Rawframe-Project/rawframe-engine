@@ -54,7 +54,7 @@
 // ground. Scratch, for one prepare.
 typedef struct SeamContacts
 {
-    int32_t* first; // per shape, or -1, or UNLISTED
+    int32_t* first; // per shape of a contact, or -1, or UNLISTED
     int32_t* next;  // per entry, or -1
     int32_t* pairs; // per listed contact
     float dt;       // of the step
@@ -201,7 +201,7 @@ static float LevelHeight(const m3World* world, const GroundContact* edge, const 
 // How far a hull reaches over the plane of one of its contacts.
 static float HullHeight(const m3World* world, const GroundContact* g, m3Vec3 on)
 {
-    const m3HullData* hull = &world->hulls.hullData[world->shapes.shapeHullIndex[g->shape]];
+    const m3HullData* hull = m3ShapeHull(world, g->shape);
     m3Transform xf = m3ShapeWorldTransform(world, g->shape);
     m3Pos3 body = world->bodies.transforms[g->body].p;
     m3Vec3 at = {(float)(xf.p.x - body.x), (float)(xf.p.y - body.y), (float)(xf.p.z - body.z)};
@@ -381,9 +381,9 @@ static int32_t StandingShape(const m3World* world, const SeamContacts* seams, in
 // that can be with the side of a floor.
 static void OpenLists(const m3World* world, SeamContacts* seams, int32_t count)
 {
-    for (int32_t i = 0; i < world->shapes.shapePool.maxIndex; ++i)
+    for (int32_t entry = 0; entry < 2 * count; ++entry)
     {
-        seams->first[i] = UNLISTED;
+        seams->first[StandingShape(world, seams, entry)] = UNLISTED;
     }
     const uint8_t* types = world->shapes.shapeType;
     for (int32_t i = 0; i < count; ++i)

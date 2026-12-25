@@ -13,6 +13,7 @@
 #include "cpu.h"
 #include "fpenv.h"
 #include "further.h"
+#include "hull.h"
 #include "journal.h"
 #include "misuse.h"
 #include "snapshot_walk.h"
@@ -68,6 +69,10 @@ static void FreeWorldContent(m3World* world)
     {
         m3MeshDataFree(&world->heap, &world->meshes.meshData[m]);
         m3MeshBvhFree(&world->heap, &world->meshes.meshBvh[m]);
+    }
+    for (int32_t h = 0; world->hulls.hullData != NULL && h < world->shapes.shapeCapacity; ++h)
+    {
+        m3Free(&world->heap, world->hulls.hullData[h]);
     }
     for (int32_t v = 0; world->voxels.voxelTrees != NULL && v < world->voxels.voxelCapacity; ++v)
     {
@@ -170,6 +175,7 @@ static m3Result CheckWorldDef(const m3WorldDef* def)
     result = m3BothChecks(result, m3CheckCount(def->shapeCapacity, M3_MAX_SHAPE_CAPACITY));
     result = m3BothChecks(result, m3CheckCount(def->pairCapacity, M3_MAX_PAIR_CAPACITY));
     result = m3BothChecks(result, m3CheckCount(def->furtherCapacity, M3_MAX_PAIR_CAPACITY));
+    result = m3BothChecks(result, m3CheckCount(def->hullReserve, def->shapeCapacity));
     result = m3BothChecks(result, m3CheckCount(def->voxelCapacity, M3_MAX_VOXEL_CAPACITY));
     result = m3BothChecks(result, m3GravityCheck(def->gravity));
     result = m3BothChecks(result, m3ContactTuningCheck(def->contactHertz, def->contactDampingRatio,
@@ -213,51 +219,6 @@ static void ApplyWorldDef(m3World* world, const m3WorldDef* def)
 static int32_t TreeCapacity(int32_t shapeCapacity)
 {
     return 2 * shapeCapacity;
-}
-
-// Sets every link and back-reference of fresh state to "none".
-static void ClearLinks(m3World* world)
-{
-    for (int32_t i = 0; i < world->bodies.bodyCapacity; ++i)
-    {
-        world->bodies.bodyIsland[i] = -1; // observer label, no island yet
-        world->bodies.bodyShapeHead[i] = -1;
-        world->joints.bodyJointHead[i] = -1;
-    }
-    for (int32_t i = 0; i < world->shapes.shapeCapacity; ++i)
-    {
-        world->shapes.shapeBody[i] = -1;
-        world->shapes.shapeNext[i] = -1;
-        world->shapes.shapeHullIndex[i] = -1;
-        world->shapes.shapeHfIndex[i] = -1;
-        world->shapes.shapeVoxelIndex[i] = -1;
-        world->shapes.shapeMeshIndex[i] = -1;
-        world->broadphase.proxyIds[i] = M3_TREE_NULL;
-    }
-    for (int32_t v = 0; v < world->vehicles.vehicleCapacity; ++v)
-    {
-        world->vehicles.vehChassis[v] = -1;
-    }
-    for (int32_t i = 0; i < world->characters.characterCapacity; ++i)
-    {
-        world->characters.charBody[i] = -1;
-    }
-    for (int32_t i = 0; i < world->joints.jointCapacity; ++i)
-    {
-        world->joints.jointBodyA[i] = -1;
-        world->joints.jointBodyB[i] = -1;
-        world->joints.jointNextA[i] = -1;
-        world->joints.jointNextB[i] = -1;
-    }
-    for (int32_t i = 0; i < world->voxels.voxelCapacity; ++i)
-    {
-        world->voxels.voxelShape[i] = -1;
-        world->voxels.voxelTwin[i] = -1;
-    }
-    for (int32_t i = 0; i < world->voxels.voxelCapacity * 6; ++i)
-    {
-        world->voxels.voxelNeighbors[i] = -1;
-    }
 }
 
 // The slot pools, the proxy tree and the step scratch live outside the
@@ -307,6 +268,17 @@ M3_NODISCARD static bool CreatePools(m3World* world)
            world->voxels.voxelStage != NULL;
 }
 
+// The first slots of the hull pool, which it hands out in ascending order.
+M3_NODISCARD static bool ReserveHulls(m3World* world, int32_t count)
+{
+    bool ok = true;
+    for (int32_t h = 0; h < count && ok; ++h)
+    {
+        ok = m3ReserveHull(world, h);
+    }
+    return ok;
+}
+
 static M3_NOINLINE m3Result CreateWorldWorker(const m3WorldDef* def, m3World** worldOut)
 {
     if (worldOut == NULL)
@@ -352,14 +324,13 @@ static M3_NOINLINE m3Result CreateWorldWorker(const m3WorldDef* def, m3World** w
     world->heap = heap;
     ApplyWorldDef(world, def);
     bool ok = m3StateAllocate(world);
-    ok = ok && CreatePools(world);
+    ok = ok && CreatePools(world) && ReserveHulls(world, def->hullReserve);
     if (!ok)
     {
         // Out of memory or an unrepresentable size: release what exists.
         FreeWorldStorage(world);
         return m3_errorCapacity;
     }
-    ClearLinks(world);
     *worldOut = world;
     return m3_success;
 }

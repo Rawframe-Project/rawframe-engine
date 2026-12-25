@@ -12,10 +12,21 @@
 // ascending key order from fat AABBs; the dynamic tree replaces the
 // scan in 2b behind this same contract. A table too small for every
 // pair keeps the lowest keys and counts the rest in pairsDropped.
-void m3UpdatePairs(m3World* world);
+// False on a short scratch, which the world's sizing rules out.
+M3_NODISCARD bool m3UpdatePairs(m3World* world);
 // The step scratch the pair update takes for a world of shapeCapacity
 // shapes.
 int64_t m3PairUpdateScratchBytes(int32_t shapeCapacity, int32_t pairCapacity);
+
+// Whether the leaf of every shape on a static body holds its fresh bounds, as
+// the calls that move or change one leave it. For an assertion.
+M3_NODISCARD bool m3StandingLeavesHold(const m3World* world);
+
+// Brings every leaf that does not hold its shape's bounds along. A world built
+// by the API has none, awake bodies included, whose leaves follow them at the
+// end of a step, so nothing moves; a snapshot from outside may have one, and
+// a step does not look for it.
+void m3MendLeaves(m3World* world);
 
 void m3FreezeDiscoverPairs(m3World* world, int32_t body);
 
@@ -65,24 +76,18 @@ void m3ForgetFrozenPairs(m3World* world, int32_t shape);
 // path must produce the identical pair list (a test gate).
 void m3UpdatePairsBruteForce(m3World* world);
 
-// Fat world bounds of a sphere shape (double, margin included).
-// A proxy's kind bits in the tree: its body's type, and whether it is a
-// static surface (mesh or voxel chunk) that sweeps must always see.
-#define M3_PROXY_STATIC    1u
-#define M3_PROXY_KINEMATIC 2u
-#define M3_PROXY_DYNAMIC   4u
-#define M3_PROXY_SURFACE   8u
+// The kind bits of a shape's leaf.
 uint32_t m3ProxyMask(const m3World* world, int32_t shape);
 
+// The same by the types of the body and the shape.
+uint32_t m3ProxyKind(uint8_t bodyType, uint8_t type);
+
+// Fat world bounds of a shape (double, margin included).
 void m3ShapeFatAabb(const m3World* world, int32_t shape, double lo[3], double hi[3]);
 
 // Brings the tree's boxes of a body's shapes along. Whatever moves a body or
 // changes its shapes calls it, since every query finds a shape by its box: the
 // step, a teleport, a character's move and stance, a new geometry.
 void m3RefreshBodyProxies(m3World* world, int32_t body);
-
-// Whether shapes i and j may touch: the one pair rule the broadphase and
-// the continuous phase both ask, so they cannot drift apart.
-M3_NODISCARD bool m3PairAllowed(const m3World* world, int32_t i, int32_t j);
 
 #endif // MAUL3D_SRC_BROAD_PHASE_H
