@@ -38,7 +38,7 @@ std::int32_t createPipeline(Device& device,
                                         ? std::string_view{def.fragmentEntry, def.fragmentEntryLength}
                                         : std::string_view{def.vertexEntry, def.vertexEntryLength};
     // The outcome is the request's answer; one destroyed meanwhile has none.
-    kBuilds->add(entryOf(def.shader, kEntry), [kNative, id = pipeline] {
+    kBuilds->add(entryOf(def.shader, kEntry), {def.label, def.labelLength}, [kNative, id = pipeline] {
         static_cast<void>(mrhiGraphicsPipeline_Build(kNative, id));
     });
     return mrhi_success;
@@ -60,9 +60,10 @@ std::int32_t createPipeline(Device& device,
     if (kBuilds == nullptr) {
         return mrhi_success;
     }
-    kBuilds->add(entryOf(def.shader, {def.entry, def.entryLength}), [kNative, id = pipeline] {
-        static_cast<void>(mrhiComputePipeline_Build(kNative, id));
-    });
+    kBuilds->add(
+        entryOf(def.shader, {def.entry, def.entryLength}), {def.label, def.labelLength}, [kNative, id = pipeline] {
+            static_cast<void>(mrhiComputePipeline_Build(kNative, id));
+        });
     return mrhi_success;
 }
 

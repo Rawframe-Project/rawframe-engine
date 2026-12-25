@@ -19,9 +19,9 @@ Builds::~Builds() {
     });
 }
 
-void Builds::add(std::uint64_t shader, std::function<void()> build) {
+void Builds::add(std::uint64_t shader, std::string_view name, std::function<void()> build) {
     const std::lock_guard kLock{mutex_};
-    waiting_.push_back({.shader = shader, .run = std::move(build)});
+    waiting_.push_back({.shader = shader, .name = std::string{name}, .run = std::move(build)});
     beginLocked();
 }
 
@@ -34,6 +34,19 @@ void Builds::allow(std::size_t atOnce) noexcept {
     const std::lock_guard kLock{mutex_};
     atOnce_ = atOnce;
     beginLocked();
+}
+
+std::vector<std::string> Builds::overdue(execution::MonotonicInstant now, execution::MonotonicDuration longest) {
+    std::vector<std::string> names;
+    const std::lock_guard kLock{mutex_};
+    for (Build& each : running_) {
+        if (!each.told && !(now - each.seen.value_or(now) < longest)) {
+            each.told = true;
+            names.push_back(each.name);
+        }
+        each.seen = each.seen.value_or(now);
+    }
+    return names;
 }
 
 void Builds::beginLocked() noexcept {
