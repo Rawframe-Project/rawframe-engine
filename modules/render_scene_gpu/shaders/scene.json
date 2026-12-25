@@ -368,7 +368,7 @@
         "vertex",
         "fragment"
       ],
-      "min_size": 3712
+      "min_size": 4000
     },
     {
       "table": 0,
@@ -563,7 +563,7 @@
       "stages": [
         "fragment"
       ],
-      "min_size": 240
+      "min_size": 272
     },
     {
       "table": 0,
