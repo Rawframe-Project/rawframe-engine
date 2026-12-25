@@ -197,10 +197,11 @@ struct GameModProgram {
     std::vector<ModReplacement> replacements;
 };
 
-/// Whether a game read from its sources reads its meshes: cooked,
-/// from the Runtime's content, as a Runtime must; or named only, each found
-/// by its sidecar and none read, for a tool that edits the game's scenes and
-/// draws or collides with nothing, so `meshes()` is empty.
+/// Whether a game read from its sources reads its meshes and its stands:
+/// cooked, from the Runtime's content, and whole, as a Runtime must; or named
+/// only, each found by its sidecar and none read, for a tool that edits the
+/// game's scenes and draws or collides with nothing, so `meshes()` and
+/// `stands()` are empty.
 enum class MeshReading : std::uint8_t {
     Cooked,
     Named,
