@@ -1,8 +1,10 @@
 #include "codec.h"
+#include "rawframe/world/errors.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <numeric>
 #include <optional>
 #include <string>
@@ -228,6 +230,64 @@ result::Result<StagedLifecycle> readLifecycle(std::span<const std::byte> payload
     return read;
 }
 
+/// How the World held its entities, its tables naming components by their
+/// numbers in the projection's stable order and entities by their places.
+struct StagedStructure {
+    struct Table {
+        std::vector<std::uint32_t> components;
+        std::vector<std::uint32_t> places;
+    };
+    std::uint32_t usedSlots = 0;
+    std::vector<std::uint32_t> freeSlots;
+    std::vector<Table> tables;
+};
+
+/// So many numbers, no more than what is left holds.
+bool readNumbers(Input& in, std::vector<std::uint32_t>& into) {
+    std::uint32_t count = 0;
+    if (!in.u32(count) || in.remaining() / sizeof(std::uint32_t) < count) {
+        return false;
+    }
+    into.resize(count);
+    return std::ranges::all_of(into, [&in](std::uint32_t& number) {
+        return in.u32(number);
+    });
+}
+
+/// The structure's payload, as capture writes it. That each slot and each set
+/// of components is there once is the World's to say.
+result::Result<StagedStructure>
+readStructure(std::span<const std::byte> payload, std::size_t components, std::uint64_t entities) {
+    Input in{payload};
+    StagedStructure read;
+    std::uint32_t tables = 0;
+    if (!in.u32(read.usedSlots) || !readNumbers(in, read.freeSlots) || !in.u32(tables) || tables == 0 ||
+        tables > detail::kMaximumTables) {
+        return detail::malformed("a structure is short, or has no table or too many");
+    }
+    std::uint64_t rows = 0;
+    for (std::uint32_t index = 0; index < tables; ++index) {
+        StagedStructure::Table& table = read.tables.emplace_back();
+        if (!readNumbers(in, table.components) || !readNumbers(in, table.places)) {
+            return detail::malformed("a structure's table is short");
+        }
+        if ((!table.components.empty() && table.components.back() >= components) ||
+            std::ranges::adjacent_find(table.components, std::greater_equal{}) != table.components.end()) {
+            return detail::malformed("a table's components are not the projection's, each once and in order");
+        }
+        if (std::ranges::any_of(table.places, [entities](std::uint32_t place) {
+                return place == 0 || place > entities;
+            })) {
+            return detail::malformed("a table's row names no entity");
+        }
+        rows += table.places.size();
+    }
+    if (rows != entities || in.remaining() != 0) {
+        return detail::malformed("a structure is not its exact length, or its rows are not the entities");
+    }
+    return read;
+}
+
 /// Every chunk from the prologue to the footer, in order, each checked
 /// against its digest, with the manifest checked against them all.
 result::Result<std::vector<ChunkHeader>> walkChunks(std::span<const std::byte> artifact,
@@ -262,17 +322,20 @@ result::Result<std::vector<ChunkHeader>> walkChunks(std::span<const std::byte> a
         kLast.recordCount != chunks.size() - 1) {
         return detail::malformed("the first chunk is not the world header or the last is not the manifest");
     }
-    // Kinds in file order: header, directory, rows, streams, manifest; rows
-    // of one component together and components in stable order, and states the
-    // same, each chunk of one full but its last.
+    // Kinds in file order: header, directory, rows, streams, structure,
+    // manifest; rows of one component together and components in stable order,
+    // and states the same. Each chunk of the structure and of a state is full
+    // but its last.
     for (std::size_t index = 1; index + 1 < chunks.size(); ++index) {
         const ChunkHeader& kChunk = chunks[index];
         const ChunkHeader& kBefore = chunks[index - 1];
         const bool kState = kChunk.kind == ChunkKind::State;
+        // What is one run of bytes, cut into chunks.
+        const bool kWhole = kState || kChunk.kind == ChunkKind::Structure;
         const bool kSubjectless = kChunk.kind != ChunkKind::ComponentRows && !kState;
         if (kChunk.kind == ChunkKind::WorldHeader || kChunk.kind == ChunkKind::Manifest || kChunk.kind < kBefore.kind ||
-            (kState && (generation < 2 || kChunk.recordCount != 1 || kChunk.storedSize == 0 ||
-                        (kBefore.kind == ChunkKind::State &&
+            (kWhole && (generation < 2 || kChunk.recordCount != 1 || kChunk.storedSize == 0 ||
+                        (kBefore.kind == kChunk.kind &&
                          (kChunk.subject < kBefore.subject ||
                           (kChunk.subject == kBefore.subject && kBefore.storedSize != limits.maximumChunkBytes))))) ||
             (kSubjectless && kChunk.subject != detail::Subject{}) ||
@@ -422,6 +485,8 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
 
     // Decode everything into cold staging; the candidate is not touched yet.
     std::uint64_t directory = 0;
+    std::vector<std::uint32_t> slots;
+    std::vector<std::byte> structureBytes;
     std::uint64_t rows = 0;
     std::uint64_t references = 0;
     std::uint64_t decoded = 0;
@@ -445,7 +510,7 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
         const ChunkHeader& kBefore = kChunks[index - 1];
         const bool kGrouped = kChunk.kind != ChunkKind::RandomStreams && kChunk.kind != ChunkKind::ModSet &&
                               kChunk.kind != ChunkKind::Queue && kChunk.kind != ChunkKind::Lifecycle &&
-                              kChunk.kind != ChunkKind::State;
+                              kChunk.kind != ChunkKind::Structure && kChunk.kind != ChunkKind::State;
         std::size_t group = limits.rowsPerChunk;
         if (kChunk.kind == ChunkKind::ComponentRows) {
             const auto kComponent = std::find_if(
@@ -464,6 +529,17 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
         }
         switch (kChunk.kind) {
         case ChunkKind::EntityDirectory:
+            if (kGeneration >= 2) {
+                for (std::uint64_t record = 0; record < kChunk.recordCount; ++record) {
+                    std::uint32_t slot = 0;
+                    if (!in.u32(slot) || (!slots.empty() && slot <= slots.back())) {
+                        return detail::malformed("the entity directory is not slots in rising order");
+                    }
+                    slots.push_back(slot);
+                }
+                directory += kChunk.recordCount;
+                break;
+            }
             for (std::uint64_t record = 0; record < kChunk.recordCount; ++record) {
                 std::uint64_t place = 0;
                 if (!in.u64(place) || place != ++directory) {
@@ -539,6 +615,12 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
             queues.push_back(std::move(queue));
             break;
         }
+        case ChunkKind::Structure: {
+            std::span<const std::byte> read;
+            static_cast<void>(in.take(kPayload.size(), read));
+            structureBytes.insert(structureBytes.end(), read.begin(), read.end());
+            break;
+        }
         case ChunkKind::State:
             // Read by its part, once the candidate is whole.
         case ChunkKind::ModSet: {
@@ -566,21 +648,57 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
         return detail::malformed("the totals in the header are not what the chunks hold");
     }
 
+    // The projection's components in their stable order, and of a structure
+    // that each table's rows are the rows the components have.
+    std::vector<const SnapshotComponent*> ordered;
+    std::optional<StagedStructure> structure;
+    if (kGeneration >= 2) {
+        for (const SnapshotComponent& component : projection.components) {
+            ordered.push_back(&component);
+        }
+        std::ranges::sort(ordered, {}, &SnapshotComponent::id);
+        RAWFRAME_TRY_ASSIGN(structure, readStructure(structureBytes, ordered.size(), kTotals.entities));
+        std::uint64_t valued = 0;
+        for (const StagedStructure::Table& table : structure->tables) {
+            for (const std::uint32_t kComponent : table.components) {
+                if (ordered[kComponent]->size == 0) {
+                    continue;
+                }
+                const auto kStaged = std::ranges::find(staged, ordered[kComponent], &StagedComponent::component);
+                if (!table.places.empty() &&
+                    (kStaged == staged.end() || !std::ranges::all_of(table.places, [&](std::uint32_t place) {
+                         return std::ranges::binary_search(kStaged->places, std::uint64_t{place});
+                     }))) {
+                    return detail::malformed("a table has an entity whose component has no row");
+                }
+                valued += table.places.size();
+            }
+        }
+        if (valued != rows) {
+            return detail::malformed("a component has a row whose entity's table is without it");
+        }
+    }
+
     // The candidate: empty, and with every projected component as projected.
     if (candidate.entityCount() != 0) {
         return detail::fail(
             result::ErrorClass::InvalidArgument, SnapshotError::InvalidCandidate, "a restore needs an empty World");
     }
-    std::vector<schema::ComponentRuntimeId> runtimes;
-    for (const StagedComponent& component : staged) {
-        const auto kRuntime = candidate.registry().find(component.component->id);
+    const auto kRuntimeOf =
+        [&candidate](const SnapshotComponent& component) -> result::Result<schema::ComponentRuntimeId> {
+        const auto kRuntime = candidate.registry().find(component.id);
         if (!kRuntime.has_value() || !candidate.registry().descriptor(*kRuntime).plainData ||
-            candidate.registry().descriptor(*kRuntime).size != component.component->size) {
+            candidate.registry().descriptor(*kRuntime).size != component.size) {
             return detail::fail(result::ErrorClass::InvalidArgument,
                                 SnapshotError::InvalidCandidate,
                                 "the candidate's registry does not have a projected component as projected");
         }
-        runtimes.push_back(*kRuntime);
+        return *kRuntime;
+    };
+    std::vector<schema::ComponentRuntimeId> runtimes;
+    for (const StagedComponent& component : staged) {
+        RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kRuntime, kRuntimeOf(*component.component));
+        runtimes.push_back(kRuntime);
     }
 
     // Two passes: every entity first, so a reference can name any of them,
@@ -588,6 +706,10 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
     std::vector<world::EntityHandle> handles;
     handles.reserve(static_cast<std::size_t>(kTotals.entities));
     for (std::uint64_t place = 0; place < kTotals.entities; ++place) {
+        if (structure.has_value()) {
+            handles.push_back({slots[static_cast<std::size_t>(place)], candidate.firstGeneration()});
+            continue;
+        }
         RAWFRAME_TRY_ASSIGN(const world::EntityHandle kEntity, candidate.create());
         handles.push_back(kEntity);
     }
@@ -606,8 +728,39 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
                     place == 0 ? world::EntityHandle{} : handles[static_cast<std::size_t>(place - 1)];
                 std::memcpy(kValue + field.offset, &kHandle, sizeof kHandle);
             }
-            RAWFRAME_TRY(candidate.insertErased(
-                handles[static_cast<std::size_t>(component.places[row] - 1)], runtimes[index], kValue));
+            if (!structure.has_value()) {
+                RAWFRAME_TRY(candidate.insertErased(
+                    handles[static_cast<std::size_t>(component.places[row] - 1)], runtimes[index], kValue));
+            }
+        }
+    }
+    if (structure.has_value()) {
+        world::WorldStructure made{.usedSlots = structure->usedSlots, .freeSlots = {}, .tables = {}};
+        made.freeSlots = std::move(structure->freeSlots);
+        for (const StagedStructure::Table& table : structure->tables) {
+            world::TableStructure& held = made.tables.emplace_back();
+            for (const std::uint32_t kComponent : table.components) {
+                RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kRuntime, kRuntimeOf(*ordered[kComponent]));
+                held.components.push_back(kRuntime);
+            }
+            std::ranges::sort(held.components);
+            for (const std::uint32_t kPlace : table.places) {
+                held.rows.push_back(slots[kPlace - 1]);
+            }
+        }
+        const auto kValueOf = [&](schema::ComponentRuntimeId component, std::uint32_t slot) -> void* {
+            const auto kIndex = static_cast<std::size_t>(std::ranges::find(runtimes, component) - runtimes.begin());
+            StagedComponent& held = staged[kIndex];
+            const auto kPlace = static_cast<std::uint64_t>(std::ranges::lower_bound(slots, slot) - slots.begin()) + 1;
+            const auto kRow =
+                static_cast<std::size_t>(std::ranges::lower_bound(held.places, kPlace) - held.places.begin());
+            return held.values.data() + (kRow * held.component->size);
+        };
+        if (result::Status restored = candidate.restoreStructure(made, kValueOf); !restored.has_value()) {
+            if (restored.error().code() != world::code(world::WorldError::InvalidStructure)) {
+                return std::unexpected<result::Error>{std::move(restored).error()};
+            }
+            return detail::malformed("the structure is not one a World has");
         }
     }
     for (StagedStream& stream : streams) {
@@ -640,7 +793,7 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
         const auto kHandleOf = [&](std::uint64_t place) {
             return place == 0 ? world::EntityHandle{} : handles[static_cast<std::size_t>(place - 1)];
         };
-        const auto kRuntimeOf = [&](const SnapshotComponent* component) -> std::optional<schema::ComponentRuntimeId> {
+        const auto kWatched = [&](const SnapshotComponent* component) -> std::optional<schema::ComponentRuntimeId> {
             if (component == nullptr) {
                 return std::nullopt;
             }
@@ -652,7 +805,7 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
                 world::LifecycleReader{.identity = std::move(reader.identity), .cursor = reader.cursor, .watches = {}});
             for (const StagedLifecycle::Watch& watch : reader.watches) {
                 made.watches.push_back(
-                    world::LifecycleWatch{.kind = watch.kind, .component = kRuntimeOf(watch.component)});
+                    world::LifecycleWatch{.kind = watch.kind, .component = kWatched(watch.component)});
             }
         }
         std::vector<world::LifecycleChange> changes;
@@ -670,7 +823,7 @@ result::Result<CheckpointFacts> restore(std::span<const std::byte> artifact,
             }
             changes.push_back(world::LifecycleChange{.sequence = change.sequence,
                                                      .kind = change.kind,
-                                                     .component = kRuntimeOf(change.component),
+                                                     .component = kWatched(change.component),
                                                      .entity = kHandleOf(change.place),
                                                      .value = std::move(change.value)});
         }

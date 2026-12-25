@@ -9,10 +9,11 @@
 // The container is generation 2: a prologue, a world header, the
 // entity directory, component rows by type in row groups, the World's random
 // streams, the mods it ran with when there are any, each of its message
-// queues, its lifecycle when it has readers, the states of its parts
-// (part.h) when there are any, a manifest, and a completion footer, with
-// SHA-256 over every chunk and the whole. Generation 1, which has no states,
-// is read too. Its records are Rawframe's canonical field records rather than FlatBuffers.
+// queues, its lifecycle when it has readers, how it holds its entities
+// (world::WorldStructure), the states of its parts (part.h) when there are
+// any, a manifest, and a completion footer, with SHA-256 over every chunk and
+// the whole. Generation 1, which has neither states nor the structure, is read
+// too. Its records are Rawframe's canonical field records rather than FlatBuffers.
 
 #include "rawframe/base/sha256.h"
 #include "rawframe/result/result.h"

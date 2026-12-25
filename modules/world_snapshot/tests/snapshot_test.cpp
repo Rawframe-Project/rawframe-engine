@@ -4,8 +4,10 @@
 // groups; refusal of every damaged, foreign, or oversized artifact; and
 // hostile artifacts with matching digests restored only as they capture;
 // and a capture staged at the safe point and sealed after the World ran on;
-// a state kept beside the World; and both generations read.
+// a state kept beside the World; both generations read; and a restored World
+// that steps as the original does.
 
+#include "generation1.h"
 #include "rawframe/test/mutations.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world_snapshot/checkpoint.h"
@@ -15,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -187,7 +190,7 @@ RAWFRAME_TEST(AStateIsKeptBesideTheWorld) {
 
 RAWFRAME_TEST(BothGenerationsAreRead) {
     const Sample kSample;
-    std::vector<std::byte> artifact = *world_snapshot::capture(kSample.world, projection(), settings());
+    const std::vector<std::byte> kArtifact = *world_snapshot::capture(kSample.world, projection(), settings());
     const auto kGolden = [](std::span<const std::byte> bytes) {
         std::uint64_t word = 0;
         for (const std::byte kByte : base::sha256(bytes)) {
@@ -195,15 +198,83 @@ RAWFRAME_TEST(BothGenerationsAreRead) {
         }
         return word;
     };
-    RAWFRAME_EXPECT(kGolden(artifact) == 0x8f1e7b3bda4962c2ULL);
-    // The first generation has no states and is otherwise the same bytes.
-    const std::size_t kFooter = artifact.size() - 128;
-    artifact[4] = std::byte{1};
-    artifact[kFooter + 6] = std::byte{1};
-    artifact = resealed(artifact, artifact);
-    RAWFRAME_EXPECT(kGolden(artifact) == 0x29305ee18e82215dULL);
+    RAWFRAME_EXPECT(kGolden(kArtifact) == 0x5ea40d471b371c7bULL);
+    // The first generation's entities are all there, numbered from the first
+    // slot on; captured again they are a checkpoint of this one.
+    std::vector<std::byte> first;
+    for (std::size_t at = 0; at < kFirstGenerationArtifact.size(); at += 2) {
+        std::uint8_t byte = 0;
+        std::from_chars(kFirstGenerationArtifact.data() + at, kFirstGenerationArtifact.data() + at + 2, byte, 16);
+        first.push_back(std::byte{byte});
+    }
+    RAWFRAME_EXPECT(kGolden(first) == 0x29305ee18e82215dULL);
     world::World candidate{kSample.schema};
-    RAWFRAME_EXPECT(world_snapshot::restore(artifact, projection(), kIdentity, {}, candidate).has_value());
+    const auto kFacts = world_snapshot::restore(first, projection(), kIdentity, {}, candidate);
+    RAWFRAME_EXPECT(kFacts.has_value() && kFacts->entities == 6 && kFacts->rows == 8 && kFacts->references == 5 &&
+                    candidate.usedSlots() == 6 && candidate.freeSlots().empty());
+    RAWFRAME_EXPECT(kFacts.has_value() && world_snapshot::capture(candidate, projection(), settings()).has_value());
+}
+
+RAWFRAME_TEST(ARestoredWorldStepsAsTheOriginal) {
+    // What a tick does hangs on the order the entities are walked in and on
+    // the slot the next one gets: it counts them as it goes, destroys some,
+    // makes others, which link to the one walked before, and gives and takes
+    // components, so tables are made and emptied on the way.
+    const auto kSchema = registry();
+    const auto kBody = *kSchema->key<Body>();
+    const auto kLink = *kSchema->key<Link>();
+    const auto kStep = [&](world::World& world, std::uint64_t tick) {
+        std::vector<world::EntityHandle> walked;
+        for (const auto& archetype : world.archetypes()) {
+            walked.insert(walked.end(), archetype->entities().begin(), archetype->entities().end());
+        }
+        std::uint64_t turn = tick;
+        world::EntityHandle before;
+        for (const world::EntityHandle kEach : walked) {
+            turn = (turn * 6364136223846793005ULL) + kEach.slot + 1442695040888963407ULL;
+            if (Body* const kHeld = world.get(kEach, kBody); kHeld != nullptr) {
+                kHeld->score = static_cast<std::int64_t>(turn >> 1U);
+            }
+            const std::uint64_t kChance = turn >> 58U;
+            if (kChance < 4) {
+                must(world.destroy(kEach).has_value());
+                continue;
+            }
+            if (kChance < 8) {
+                must(world.insert(kEach, kLink, Link{.target = before, .other = kEach, .strength = 1}).has_value());
+            } else if (kChance < 11) {
+                must(world.remove(kEach, kLink).has_value());
+            } else if (kChance < 13) {
+                must(world.remove(kEach, kBody).has_value());
+            }
+            before = kEach;
+        }
+        while (world.entityCount() < 60 + (tick % 7)) {
+            const world::EntityHandle kMade = *world.create();
+            must(world.insert(kMade, kBody, Body{.score = static_cast<std::int64_t>(kMade.slot)}).has_value());
+        }
+    };
+    world::World original{kSchema};
+    for (std::uint64_t tick = 0; tick < 300; ++tick) {
+        kStep(original, tick);
+    }
+    must(original
+             .destroy(original.archetypes().back()->entities().empty() ? original.archetypes()[1]->entity(0)
+                                                                       : original.archetypes().back()->entity(0))
+             .has_value());
+    const auto kArtifact = world_snapshot::capture(original, projection(), settings());
+    world::World restored{kSchema};
+    RAWFRAME_EXPECT(kArtifact.has_value() && original.freeSlots().size() > 1 &&
+                    world_snapshot::restore(*kArtifact, projection(), kIdentity, {}, restored).has_value());
+    std::uint64_t parted = 0;
+    for (std::uint64_t tick = 300; tick < 2300 && parted == 0; ++tick) {
+        kStep(original, tick);
+        kStep(restored, tick);
+        const auto kOriginal = world_snapshot::capture(original, projection(), settings());
+        const auto kRestored = world_snapshot::capture(restored, projection(), settings());
+        parted = kOriginal.has_value() && kRestored.has_value() && *kOriginal == *kRestored ? 0 : tick;
+    }
+    RAWFRAME_EXPECT(parted == 0);
 }
 
 RAWFRAME_TEST(AStagedCaptureSealsAsTheWorldWasWhenStaged) {

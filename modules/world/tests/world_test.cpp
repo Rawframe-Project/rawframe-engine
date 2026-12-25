@@ -1,4 +1,5 @@
-// Entities and storage: handle validity, slot reuse and retirement, capacity,
+// Entities and storage: handle validity, slot reuse and retirement, capacity, a
+// structure taken back,
 // component values through archetype moves, and churn; and the lifecycle of
 // what came and went, as readers watch it.
 
@@ -68,6 +69,59 @@ RAWFRAME_TEST(ASlotRetiresAtItsLastGeneration) {
     const auto kFresh = world.create();
     RAWFRAME_EXPECT(kFresh.has_value() && kFresh->slot != kOld->slot);
     RAWFRAME_EXPECT(!world.alive(*kLastLife) && !world.alive(*kOld));
+}
+
+RAWFRAME_TEST(AWorldTakesAStructureWholeOrNotAtAll) {
+    const auto kSchema = makeRegistry();
+    const Keys kKeys = keysOf(*kSchema);
+    // Slot 1 is retired, 4 is reused next and then 0.
+    const WorldStructure kGiven{
+        .usedSlots = 6,
+        .freeSlots = {0, 4},
+        .tables = {{.components = {}, .rows = {5}}, {.components = {kKeys.position.id}, .rows = {3, 2}}}};
+    std::array<Position, 6> values{};
+    const World::ValueOf kValueOf = [&values](rawframe::schema::ComponentRuntimeId, std::uint32_t slot) {
+        values[slot] = Position{static_cast<std::int32_t>(slot), 7};
+        return &values[slot];
+    };
+    World world{kSchema, WorldSettings{.maximumEntities = 6}};
+    const auto kRefused = [&](auto change) {
+        WorldStructure wrong = kGiven;
+        change(wrong);
+        return !world.restoreStructure(wrong, kValueOf).has_value() && world.usedSlots() == 0 &&
+               world.archetypes().size() == 1;
+    };
+    RAWFRAME_EXPECT(kRefused([](WorldStructure& each) {
+        each.freeSlots = {0, 0};
+    }));
+    RAWFRAME_EXPECT(kRefused([](WorldStructure& each) {
+        each.freeSlots = {3};
+    }));
+    RAWFRAME_EXPECT(kRefused([](WorldStructure& each) {
+        each.tables[1].rows = {3, 6};
+    }));
+    RAWFRAME_EXPECT(kRefused([](WorldStructure& each) {
+        each.tables[1].rows = {3, 5};
+    }));
+    RAWFRAME_EXPECT(kRefused([](WorldStructure& each) {
+        each.tables[1].components = {};
+    }));
+    RAWFRAME_EXPECT(kRefused([](WorldStructure& each) {
+        each.tables[1].components[0].value = 1000;
+    }));
+    RAWFRAME_EXPECT(kRefused([](WorldStructure& each) {
+        each.tables.erase(each.tables.begin());
+    }));
+    RAWFRAME_EXPECT(kRefused([](WorldStructure& each) {
+        each.usedSlots = 7;
+    }));
+    RAWFRAME_EXPECT(world.restoreStructure(kGiven, kValueOf).has_value() && world.entityCount() == 3);
+    const auto kRows = world.archetypes()[1]->entities();
+    RAWFRAME_EXPECT(kRows.size() == 2 && kRows[0].slot == 3 && kRows[1].slot == 2 &&
+                    world.get(kRows[1], kKeys.position)->x == 2);
+    RAWFRAME_EXPECT(world.create()->slot == 4 && world.create()->slot == 0);
+    RAWFRAME_EXPECT(failedWith(world.create(), WorldError::EntityCapacity));
+    RAWFRAME_EXPECT(!world.restoreStructure(kGiven, kValueOf).has_value());
 }
 
 RAWFRAME_TEST(CreationStopsAtTheEntityCeiling) {
