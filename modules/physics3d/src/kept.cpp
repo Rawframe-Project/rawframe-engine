@@ -598,9 +598,14 @@ result::Result<std::optional<Kept>> takeBack(const world::World& world,
     for (const m3BodyId kGone : gone) {
         static_cast<void>(m3DestroyBody(kept.physics, kGone));
     }
-    // Those let go took their shapes with them.
-    if (static_cast<std::size_t>(m3World_GetCounters(kept.physics).shapeCount) != kept.owners.size()) {
+    // Those let go took their shapes with them. The world has room for more
+    // than the step ever makes in it.
+    const m3Counters kHolds = m3World_GetCounters(kept.physics);
+    if (static_cast<std::size_t>(kHolds.shapeCount) != kept.owners.size()) {
         return malformed("a physics state's snapshot has a shape that is no one's");
+    }
+    if (kHolds.characterCount != 0 || kHolds.vehicleCount != 0 || kHolds.softBodyCount != 0) {
+        return malformed("a physics state's snapshot has a character, a vehicle or a soft body of the library's own");
     }
     std::optional<Kept> made{std::move(kept)};
     kept.physics = nullptr;
