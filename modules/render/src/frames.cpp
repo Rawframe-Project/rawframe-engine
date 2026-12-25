@@ -3,6 +3,7 @@
 #include "rawframe/base/platform.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
+#include "rawframe/render/builds.h"
 #include "rawframe/render/capture.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render/headset.h"
@@ -35,6 +36,7 @@ namespace {
 
 constexpr diagnostics::EventIdentity kFrameSummary{"render", "frame_summary"};
 constexpr diagnostics::EventIdentity kFramesMade{"render", "frames_made"};
+constexpr diagnostics::EventIdentity kPipelineSlow{"render", "pipeline_slow"};
 constexpr diagnostics::EventIdentity kFailed{"render", "frame_failed"};
 constexpr diagnostics::EventIdentity kLeftOut{"render", "frame_left_out"};
 constexpr diagnostics::EventIdentity kLeftOutSummary{"render", "frames_left_out"};
@@ -55,6 +57,11 @@ constexpr std::string_view kPresentationFailed = "presentation_failed";
 /// Of the pictures read back only to be streamed, the one in this many
 /// scanned for the records: the first, then one a second at 60.
 constexpr std::uint64_t kScannedEvery = 60;
+
+/// How long one pipeline may be compiled before it is told: far past what any
+/// takes, so that a driver that never ends one is known from a server that does
+/// not answer.
+constexpr execution::MonotonicDuration kLongestForAPipeline = execution::MonotonicDuration::fromSeconds(60);
 
 /// A frame's budget where `render.frame_rate` sets none.
 constexpr execution::MonotonicDuration kSixtieth{1'000'000'000 / 60};
@@ -245,6 +252,7 @@ public:
         }
         // Nothing else wants the processor as much until a picture is whole.
         device->compileWide(!loading_.over());
+        tellSlowPipelines(*device, frame.now);
         if (framer_ == nullptr) {
             auto made = Framer::create(*device, framesRunning_);
             if (!made.has_value()) {
@@ -778,6 +786,20 @@ private:
                           diagnostics::field("made", submitted_)});
         }
         return true;
+    }
+
+    /// Names each pipeline that a compiler does not end, once.
+    void tellSlowPipelines(const Device& device, execution::MonotonicInstant now) {
+        if (device.builds() == nullptr || !device.compiling()) {
+            return;
+        }
+        for (const std::string& kName : device.builds()->overdue(now, kLongestForAPipeline)) {
+            emitter_.log(diagnostics::Severity::Warning,
+                         kPipelineSlow,
+                         "a pipeline has been compiled for a minute and is not done: what it draws is missing, and a "
+                         "loading waits for it",
+                         {diagnostics::field("pipeline", kName), diagnostics::field("open", device.pipelinesOpen())});
+        }
     }
 
     /// Reported once; no more frames are made.

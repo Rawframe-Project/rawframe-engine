@@ -6,7 +6,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <string>
 #include <thread>
+#include <vector>
 
 #if RAWFRAME_THREADS
 
@@ -39,19 +41,27 @@ RAWFRAME_TEST(PipelinesThatShareAShaderWaitForItsFirst) {
     std::atomic<bool> secondWaited = false;
     std::atomic<bool> secondRan = false;
     std::atomic<bool> otherRan = false;
-    builds.add(1, [&] {
+    builds.add(1, "one", [&] {
         waitFor(release);
         firstEnded = true;
     });
-    builds.add(1, [&] {
+    builds.add(1, "after one", [&] {
         secondWaited = firstEnded.load();
         secondRan = true;
     });
     // Another shader's goes past the one that waits, beside the first.
-    builds.add(2, [&] {
+    builds.add(2, "two", [&] {
         otherRan = true;
     });
     RAWFRAME_EXPECT(!otherRan);
+    // The first is compiled alone: a minute after it was seen to be it is named,
+    // once, and the ones that wait are not.
+    constexpr auto kMinute = execution::MonotonicDuration::fromSeconds(60);
+    const auto kAt = [&](std::int64_t seconds) {
+        return builds.overdue({.nanoseconds = seconds * 1'000'000'000}, kMinute);
+    };
+    RAWFRAME_EXPECT(kAt(5).empty() && kAt(64).empty());
+    RAWFRAME_EXPECT((kAt(65) == std::vector<std::string>{"one"}) && kAt(200).empty());
     builds.allow(3);
     waitFor(otherRan);
     release = true;
@@ -66,12 +76,12 @@ RAWFRAME_TEST(TheEndOfTheBuildsWaitsForWhatRunsAlone) {
     std::atomic<bool> dropped = true;
     {
         render::Builds builds{workers.executor, kOwner, 3};
-        builds.add(1, [&] {
+        builds.add(1, "one", [&] {
             begun = true;
             std::this_thread::sleep_for(std::chrono::milliseconds{20});
             ended = true;
         });
-        builds.add(1, [&] {
+        builds.add(1, "one", [&] {
             dropped = false;
         });
         waitFor(begun);

@@ -6,12 +6,17 @@
 
 #include "rawframe/base/threads.h"
 #include "rawframe/execution/executor.h"
+#include "rawframe/execution/time.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <list>
 #include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace rawframe::render {
 
@@ -28,18 +33,26 @@ public:
     /// What has not begun never does; what runs is waited for.
     ~Builds();
 
-    /// `build` is run on a worker; `shader` tells what it shares.
-    void add(std::uint64_t shader, std::function<void()> build);
+    /// `build` is run on a worker; `shader` tells what it shares, and `name` who
+    /// it is for.
+    void add(std::uint64_t shader, std::string_view name, std::function<void()> build);
     /// Begins what an executor without room refused before.
     void pump() noexcept;
     /// From now on `atOnce` at a time, no more than the executor admitted for.
     /// What runs already ends as it would have.
     void allow(std::size_t atOnce) noexcept;
+    /// The names of what has run for `longest` and is not done at `now`, each
+    /// told once; a build counts from the first time this sees it run.
+    [[nodiscard]] std::vector<std::string> overdue(execution::MonotonicInstant now,
+                                                   execution::MonotonicDuration longest);
 
 private:
     struct Build {
         std::uint64_t shader = 0;
+        std::string name;
         std::function<void()> run;
+        std::optional<execution::MonotonicInstant> seen = std::nullopt;
+        bool told = false;
     };
 
     /// Begins as many as may run. Requires mutex_.
