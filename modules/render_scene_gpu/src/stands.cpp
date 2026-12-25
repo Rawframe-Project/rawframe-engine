@@ -4,7 +4,10 @@
 #include "environment.h"
 #include "tables.h"
 
+#include "rawframe/base/texel_measuring.h"
+
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <utility>
 
@@ -64,7 +67,8 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
         mostPlants);
     // A headset's eyes share their cascades, and so may a mirror and its view;
     // the depth of several samples has one of them alone.
-    askable_ = !frame.headset && frame.samples == 1 &&
+    static const char* const kAsk = std::getenv("RF_ASK"); // MEASURING
+    askable_ = (kAsk == nullptr || std::atoi(kAsk) != 0) && (!base::texel.on || base::texelTurn() == 1) && !frame.headset && frame.samples == 1 &&
                (!frame.mirror.has_value() || frame.mirror->frame->shadows.count > 0) &&
                std::ranges::any_of(plan_.batches, [this](const cover_gpu::StandBatch& batch) {
                    return batch.view > 0 && batch.view < mirror_;
