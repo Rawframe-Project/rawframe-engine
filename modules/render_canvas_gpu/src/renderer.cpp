@@ -508,7 +508,8 @@ struct CanvasRenderer::State {
                                          .exposure = std::nullopt,
                                          .depth = std::nullopt,
                                          .region = region,
-                                         .uploadBytes = kParticleBytes}));
+                                         .uploadBytes = kParticleBytes,
+                                         .draws = open.uploads}));
         declared = true;
         return {};
     }

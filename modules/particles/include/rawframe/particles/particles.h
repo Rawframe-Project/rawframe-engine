@@ -319,17 +319,15 @@ using ShadowCell = std::array<std::uint16_t, 2>;
 inline constexpr std::size_t kMostBodyShadows = 8;
 
 /// A particle in the order a frame draws them in: its place among the frame's
-/// records, and its emitter's among the emitters.
+/// records, its emitter's among the emitters, and how far ahead of the eye it
+/// is, in meters.
 struct Turn {
     std::uint32_t record = 0;
     std::uint32_t emitter = 0;
+    float ahead = 0;
 
     friend bool operator==(const Turn&, const Turn&) = default;
 };
-
-/// The most stretches of the way ahead that particles of unlike pictures are
-/// drawn in turn over (`Frame::order`).
-inline constexpr std::size_t kMostStretches = 128;
 
 /// What a view's frame draws of them: the emitters with particles that
 /// reach the view, at most the limit and as many past it that spawn no more,
@@ -355,11 +353,9 @@ struct Frame {
     std::vector<EmitterDraw> unseen;
     std::vector<ParticleRecord> records;
     /// The emitters' particles farthest first, whichever emitter's they are, so
-    /// one within another's smoke lies where it is. Those of one material are
-    /// drawn together; of unlike ones, those of a stretch of the way are, a
-    /// `kMostStretches`th of all particles long, so the device is never told
-    /// of each particle by itself. Empty where the emitters follow one
-    /// another: in a flat view, and where there is one.
+    /// one within another's smoke lies where it is; who draws them joins them
+    /// (`joinTurns`). Empty where the emitters follow one another: in a flat
+    /// view, and where there is one.
     std::vector<Turn> order;
     /// The shadows of the lit bodies that are largest as seen, in view or
     /// not, and their cells.
@@ -378,6 +374,22 @@ struct Frame {
 
     friend bool operator==(const Frame&, const Frame&) = default;
 };
+
+/// How the particles of an emitter are drawn, for `joinTurns`: those alike in
+/// `picture` that follow one another are one run, which is drawn `draws` times,
+/// once for each picture it adds to.
+struct Drawn {
+    std::uint32_t picture = 0;
+    std::uint32_t draws = 1;
+};
+
+/// Puts `turns`, farthest first, in an order whose runs take at most `most`
+/// draws, by how each emitter's are drawn. An order that takes no more stays as
+/// it is. Else the way ahead is cut into stretches, in each of which those alike
+/// are together: each as long a share of its distance as the next, and no longer
+/// than it must be, so what changes places is what lies nearest to one another.
+/// Each picture there is takes one run whatever `most` is. Returns the draws.
+std::size_t joinTurns(std::vector<Turn>& turns, std::span<const Drawn> emitters, std::size_t most);
 
 /// `frame`, written for one eye, as an eye `offset` meters from that one draws
 /// it: every place from there. Which particles there are, their order and

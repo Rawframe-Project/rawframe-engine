@@ -153,6 +153,12 @@ struct Drawing {
     std::optional<std::array<std::uint32_t, 4>> region;
     /// The most to upload of the emitters and ribbons (`uploadBytesOf`).
     std::uint64_t uploadBytes = std::numeric_limits<std::uint64_t>::max();
+    /// What the views of the open frame share, which the emitters' particles
+    /// take their draws from, all their passes' together: past what there is for
+    /// them, particles of unlike materials near one another are drawn out of
+    /// their order (`particles::joinTurns`), one run a material at the least.
+    /// None for as many as the order takes.
+    render::UploadBudget* draws = nullptr;
     /// The open frame, whose timed passes the drawing is one of, as
     /// `particles`; none to leave it untimed.
     render::Frame* timed = nullptr;

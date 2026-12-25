@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <utility>
@@ -308,31 +309,29 @@ void Particles::giveTurns(Frame& frame, const Viewer& viewer) {
         return;
     }
     const Vector& kForward = *viewer.forward;
-    struct Deep {
-        float ahead = 0;
-        Turn turn;
-    };
-    std::vector<Deep> deep;
+    std::vector<Turn>& turns = frame.order;
     // Each emitter's are in order; where each one's end.
     std::vector<std::size_t> ends = {0};
     for (std::uint32_t at = 0; at < frame.emitters.size(); ++at) {
         const EmitterDraw& kDraw = frame.emitters[at];
         for (std::uint32_t record = kDraw.first; record < kDraw.first + kDraw.count; ++record) {
             const std::array<float, 3>& kPlace = frame.records[record].place;
-            deep.push_back({.ahead = (kPlace[0] * kForward[0]) + (kPlace[1] * kForward[1]) + (kPlace[2] * kForward[2]),
-                            .turn = {.record = record, .emitter = at}});
+            turns.push_back(
+                {.record = record,
+                 .emitter = at,
+                 .ahead = (kPlace[0] * kForward[0]) + (kPlace[1] * kForward[1]) + (kPlace[2] * kForward[2])});
         }
-        ends.push_back(deep.size());
+        ends.push_back(turns.size());
     }
-    const auto kAt = [&deep](std::size_t place) {
-        return deep.begin() + static_cast<std::ptrdiff_t>(place);
+    const auto kAt = [&turns](std::size_t place) {
+        return turns.begin() + static_cast<std::ptrdiff_t>(place);
     };
     // Two and two made one, until one is left.
     while (ends.size() > 2) {
         std::vector<std::size_t> fewer = {0};
         for (std::size_t at = 2; at < ends.size(); at += 2) {
             std::ranges::inplace_merge(
-                kAt(ends[at - 2]), kAt(ends[at - 1]), kAt(ends[at]), std::ranges::greater{}, &Deep::ahead);
+                kAt(ends[at - 2]), kAt(ends[at - 1]), kAt(ends[at]), std::ranges::greater{}, &Turn::ahead);
             fewer.push_back(ends[at]);
         }
         if (fewer.back() != ends.back()) {
@@ -340,20 +339,93 @@ void Particles::giveTurns(Frame& frame, const Viewer& viewer) {
         }
         ends = std::move(fewer);
     }
-    const auto kPicture = [&frame](const Deep& each) {
-        const EmitterDraw& kDraw = frame.emitters[each.turn.emitter];
-        return std::pair{kDraw.material, kDraw.streak > 0};
+}
+
+std::size_t joinTurns(std::vector<Turn>& turns, std::span<const Drawn> emitters, std::size_t most) {
+    // Those alike that follow one another already.
+    struct Run {
+        std::size_t first = 0;
+        std::uint32_t picture = 0;
+        std::uint32_t draws = 0;
+        float far = 0;
+        float near = 0;
     };
-    if (std::ranges::adjacent_find(frame.emitters, [](const EmitterDraw& a, const EmitterDraw& b) {
-            return a.material != b.material || (a.streak > 0) != (b.streak > 0);
-        }) != frame.emitters.end()) {
-        const std::size_t kLong = (deep.size() + kMostStretches - 1) / kMostStretches;
-        for (std::size_t first = 0; first < deep.size(); first += kLong) {
-            std::ranges::stable_sort(kAt(first), kAt(std::min(first + kLong, deep.size())), {}, kPicture);
+    // Nearer than this all are as near: shares of nought tell nothing apart.
+    constexpr float kNearest = 0.1F;
+    std::vector<Run> runs;
+    std::uint32_t pictures = 0;
+    std::size_t draws = 0;
+    for (std::size_t at = 0; at < turns.size(); ++at) {
+        const Drawn& kDrawn = emitters[turns[at].emitter];
+        const float kAhead = std::max(turns[at].ahead, kNearest);
+        if (runs.empty() || runs.back().picture != kDrawn.picture) {
+            runs.push_back({.first = at, .picture = kDrawn.picture, .far = kAhead});
+        }
+        Run& run = runs.back();
+        draws += kDrawn.draws - std::min(run.draws, kDrawn.draws);
+        run.draws = std::max(run.draws, kDrawn.draws);
+        run.near = kAhead;
+        pictures = std::max(pictures, kDrawn.picture + 1);
+    }
+    if (draws <= most) {
+        return draws;
+    }
+    // What each picture's run in the stretch at hand is drawn, and which
+    // stretch that was.
+    struct Seen {
+        std::size_t stretch = 0;
+        std::uint32_t draws = 0;
+    };
+    std::vector<Seen> seen(pictures);
+    // The draws of stretches whose near end is at least `share` of their far
+    // one, and where they begin among the runs.
+    std::vector<std::size_t> begins;
+    const auto kCut = [&](float share) {
+        std::ranges::fill(seen, Seen{});
+        begins.clear();
+        std::size_t made = 0;
+        float far = 0;
+        for (std::size_t at = 0; at < runs.size(); ++at) {
+            const Run& kRun = runs[at];
+            if (begins.empty() || kRun.near < share * far) {
+                begins.push_back(at);
+                far = kRun.far;
+            }
+            Seen& its = seen[kRun.picture];
+            if (its.stretch != begins.size()) {
+                its = {.stretch = begins.size()};
+            }
+            made += kRun.draws - std::min(its.draws, kRun.draws);
+            its.draws = std::max(its.draws, kRun.draws);
+        }
+        return made;
+    };
+    // The shortest stretches that are few enough: one of all of them is.
+    float enough = 0;
+    float tooMany = 1;
+    for (int step = 0; step < 12; ++step) {
+        const float kShare = (enough + tooMany) / 2;
+        (kCut(kShare) <= most ? enough : tooMany) = kShare;
+    }
+    draws = kCut(enough);
+    begins.push_back(runs.size());
+    // Each stretch written over by picture, in the order they have.
+    const std::vector<Turn> kGiven = turns;
+    std::vector<std::size_t> places(pictures + 1);
+    for (std::size_t at = 1; at < begins.size(); ++at) {
+        const std::size_t kFirst = runs[begins[at - 1]].first;
+        const std::size_t kEnd = begins[at] < runs.size() ? runs[begins[at]].first : turns.size();
+        const std::span kStretch = std::span{kGiven}.subspan(kFirst, kEnd - kFirst);
+        std::ranges::fill(places, 0);
+        for (const Turn& kTurn : kStretch) {
+            ++places[emitters[kTurn.emitter].picture + 1];
+        }
+        std::partial_sum(places.begin(), places.end(), places.begin());
+        for (const Turn& kTurn : kStretch) {
+            turns[kFirst + places[emitters[kTurn.emitter].picture]++] = kTurn;
         }
     }
-    frame.order.reserve(deep.size());
-    std::ranges::transform(deep, std::back_inserter(frame.order), &Deep::turn);
+    return draws;
 }
 
 void Particles::update(Frame& frame,

@@ -648,7 +648,20 @@ struct Particles::State {
         records.push_back(record);
     }
 
-    void declareEmitters(const particles::Frame& frame, const Fitting& fits) {
+    /// How often what is drawn as `each` is, over all passes.
+    template <typename Each> [[nodiscard]] static std::uint32_t drawsOf(const Each& each) noexcept {
+        return 1 + (each.hazy ? 1 : 0) + (each.sunned ? static_cast<std::uint32_t>(kSunPasses) : 0);
+    }
+
+    [[nodiscard]] std::size_t draws() const noexcept {
+        std::size_t made = 0;
+        for (const Together& kThese : together) {
+            made += drawsOf(kThese);
+        }
+        return made + (kSunPasses * shading.size());
+    }
+
+    void declareEmitters(const particles::Frame& frame, const Fitting& fits, std::size_t most) {
         // Where each of the frame's emitters is among the drawn.
         std::vector<std::optional<std::uint32_t>> places(frame.emitters.size());
         for (std::size_t at = 0; at < frame.emitters.size(); ++at) {
@@ -669,14 +682,27 @@ struct Particles::State {
             drawing.push_back(take(emitter, kCount));
         }
         // By the frame's turns, or one emitter after another.
+        std::vector<particles::Turn> turns;
         for (const particles::Turn& kTurn : frame.order) {
             if (kTurn.emitter >= places.size() || !places[kTurn.emitter].has_value()) {
                 continue;
             }
-            const Drawn& kDrawn = drawing[*places[kTurn.emitter]];
+            const std::uint32_t kPlace = *places[kTurn.emitter];
+            const Drawn& kDrawn = drawing[kPlace];
             if (kTurn.record >= kDrawn.first && kTurn.record - kDrawn.first < kDrawn.count) {
-                append(frame.records[kTurn.record], *places[kTurn.emitter], kDrawn, together);
+                turns.push_back({.record = kTurn.record, .emitter = kPlace, .ahead = kTurn.ahead});
             }
+        }
+        std::vector<particles::Drawn> alike;
+        std::ranges::transform(drawing, std::back_inserter(alike), [](const Drawn& each) {
+            return particles::Drawn{.picture = (each.material * 2) + (each.corners == kStreakCorners ? 1 : 0),
+                                    .draws = drawsOf(each)};
+        });
+        // What only shades takes its own first.
+        const std::size_t kShading = (kSunPasses * frame.unseen.size());
+        particles::joinTurns(turns, alike, most - std::min(most, kShading));
+        for (const particles::Turn& kTurn : turns) {
+            append(frame.records[kTurn.record], kTurn.emitter, drawing[kTurn.emitter], together);
         }
         for (std::uint32_t at = 0; at < drawing.size() && frame.order.empty(); ++at) {
             appendAll(frame, at, drawing[at], together);
@@ -840,7 +866,13 @@ struct Particles::State {
             RAWFRAME_TRY_ASSIGN(wearing, programs->wears());
         }
         const Fitting kFits = fittingOf(frame, drawingWith.uploadBytes);
-        declareEmitters(frame, kFits);
+        declareEmitters(frame,
+                        kFits,
+                        drawingWith.draws != nullptr ? drawingWith.draws->particleDrawsLeft()
+                                                     : std::numeric_limits<std::size_t>::max());
+        if (drawingWith.draws != nullptr) {
+            drawingWith.draws->takeParticleDraws(draws());
+        }
         declareRibbons(frame, kFits);
         if (!emitting && !ribboned) {
             return {};

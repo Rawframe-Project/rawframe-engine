@@ -370,6 +370,47 @@ RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
     constexpr std::uint64_t kBeside = 8192;
     std::printf("particles drawn by five full views: %d of %d\n", static_cast<int>(kNow), static_cast<int>(kMost));
     RAWFRAME_EXPECT(kNow > kMost - kBeside && kNow <= kMost && kNow + kLeft == std::uint64_t{5} * kFull);
+    // Twelve lit materials in each view, all through one another: some
+    // thousands of draws a view if every one kept its place. All five take no
+    // more than a frame's particles may, each material a run at the least.
+    SceneFrame many = seen(red(), 0, 1);
+    constexpr std::uint32_t kKinds = 12;
+    constexpr std::uint32_t kEach = 200;
+    many.materials.resize(kKinds, many.materials[0]);
+    many.textures.resize(kKinds, many.textures[0]);
+    many.particles.records.resize(std::size_t{kKinds} * kEach, many.particles.records[0]);
+    const particles::EmitterDraw kOne = many.particles.emitters[0];
+    many.particles.emitters.clear();
+    for (std::uint32_t kind = 0; kind < kKinds; ++kind) {
+        particles::EmitterDraw some = kOne;
+        some.material = kind;
+        some.first = kind * kEach;
+        some.count = kEach;
+        some.lit = true;
+        some.sun = {.middle = many.particles.records[0].place, .width = 4};
+        many.particles.emitters.push_back(some);
+    }
+    for (std::uint32_t at = 0; at < kKinds * kEach; ++at) {
+        many.particles.order.push_back({.record = ((at % kKinds) * kEach) + (at / kKinds),
+                                        .emitter = at % kKinds,
+                                        .ahead = 10 - (static_cast<float>(at) / 1000)});
+    }
+    const std::uint32_t kPlain = (*framer)->statistics().mostUsed.commandBytes;
+    const std::uint64_t kLit = kDrawn();
+    full = many;
+    for (int attempt = 0; attempt < 1000 && kDrawn() < kLit + (std::uint64_t{5} * kKinds * kEach); ++attempt) {
+        if (!kDraw()) {
+            return;
+        }
+    }
+    static_cast<void>(kDraw());
+    const std::uint32_t kMany = (*framer)->statistics().mostUsed.commandBytes;
+    std::printf("commands of five views: %u bytes, with twelve materials through one another %u\n", kPlain, kMany);
+    // Six draws to a chunk of four kilobytes.
+    RAWFRAME_EXPECT(kMany > kPlain && kMany - kPlain < (1024 + (5 * 4 * kKinds)) / 6 * 4096);
+    full = seen(red(), 0, 0.001F);
+    full.particles.records.resize(kFull, full.particles.records[0]);
+    full.particles.emitters[0].count = kFull;
     // A view alone draws all of its own.
     const std::uint64_t kBefore = (**scene).statistics().particlesDrawn;
     static_cast<void>(litWith(**framer, **scene, full, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));

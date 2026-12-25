@@ -453,13 +453,58 @@ RAWFRAME_TEST(ParticlesTakeTurnsByWhereTheyAreWhosesoeverTheyAre) {
         }
     }
     RAWFRAME_EXPECT(sorted && told.size() == kFrame.records.size() && changes > 20);
-    // Of two pictures the device is told of few more than the stretches.
-    const Rig kUnlike = kPlayed(1);
-    changes = 0;
-    for (std::size_t at = 1; at < kUnlike.frame.order.size(); ++at) {
-        changes += kUnlike.frame.order[at - 1].emitter != kUnlike.frame.order[at].emitter ? 1 : 0;
+    // The same of two pictures: who draws them joins them.
+    RAWFRAME_EXPECT(kPlayed(1).frame.order == kFrame.order);
+}
+
+RAWFRAME_TEST(TurnsOfManyMaterialsTakeNoMoreDrawsThanTheyMay) {
+    // Twelve lit materials all through one another, three thousand particles
+    // from thirty meters off to three.
+    constexpr std::uint32_t kKinds = 12;
+    constexpr std::uint32_t kAll = 3000;
+    std::vector<Drawn> kinds;
+    for (std::uint32_t kind = 0; kind < kKinds; ++kind) {
+        kinds.push_back({.picture = kind, .draws = 4});
     }
-    RAWFRAME_EXPECT(changes > 20 && changes < 2 * kMostStretches && kUnlike.frame.order.size() == told.size());
+    std::vector<Turn> turns;
+    for (std::uint32_t at = 0; at < kAll; ++at) {
+        turns.push_back({.record = at,
+                         .emitter = (at * 7) % kKinds,
+                         .ahead = 30 - (27 * static_cast<float>(at) / static_cast<float>(kAll))});
+    }
+    struct Made {
+        std::size_t draws = 0;
+        std::size_t told = 0;
+        bool whole = false;
+        float worst = 1;
+    };
+    const auto kJoined = [&](std::size_t most) {
+        std::vector<Turn> order = turns;
+        Made made{.draws = joinTurns(order, kinds, most)};
+        std::set<std::uint32_t> records;
+        float nearest = order.front().ahead;
+        for (std::size_t at = 0; at < order.size(); ++at) {
+            records.insert(order[at].record);
+            made.told += at == 0 || order[at - 1].emitter != order[at].emitter ? 4 : 0;
+            // How much farther off one is than one drawn before it.
+            made.worst = std::max(made.worst, order[at].ahead / nearest);
+            nearest = std::min(nearest, order[at].ahead);
+        }
+        made.whole = records.size() == kAll;
+        return made;
+    };
+    // With room for all, not one leaves its place.
+    const Made kFree = kJoined(std::size_t{4} * kAll);
+    RAWFRAME_EXPECT(kFree.draws == std::size_t{4} * kAll && kFree.worst == 1 && kFree.whole);
+    // Half a thousand draws: most of them used, and what changes places is
+    // nowhere farther off by a third than what it is drawn after.
+    const Made kHeld = kJoined(512);
+    std::printf("drawn %zu of 512, the worst out of place by %.2f\n", kHeld.draws, static_cast<double>(kHeld.worst));
+    RAWFRAME_EXPECT(kHeld.draws <= 512 && kHeld.draws > 384 && kHeld.told <= kHeld.draws && kHeld.whole);
+    RAWFRAME_EXPECT(kHeld.worst > 1 && kHeld.worst < 1.34F);
+    // And with none, one run each.
+    const Made kLeast = kJoined(0);
+    RAWFRAME_EXPECT(kLeast.draws == std::size_t{4} * kKinds && kLeast.told == kLeast.draws && kLeast.whole);
 }
 
 RAWFRAME_TEST(WhatAnEffectHasInTheAirStaysWhenANearerOneStarts) {
