@@ -22,6 +22,10 @@ set(MAUL_RHI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(MAUL_RHI_BUILD_BENCH OFF CACHE BOOL "" FORCE)
 set(MAUL_RHI_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
 set(MAUL_RHI_INSTALL OFF CACHE BOOL "" FORCE)
+# Windows draws through Direct3D 12. This has a build draw through Vulkan
+# there instead, to try on NVIDIA's and AMD's cards what other systems use: a
+# build has one driver, so it cannot be a program's own choice.
+option(RAWFRAME_WINDOWS_VULKAN "Draw through Vulkan on Windows, in place of Direct3D 12" OFF)
 # The one driver a build takes, and with it the shader containers it embeds
 # (RAWFRAME_SHADER_SUFFIX, read by rawframe_shader_containers, D416): Vulkan
 # and WebGPU read the same.
@@ -33,7 +37,7 @@ elseif(APPLE)
     set(MAUL_RHI_VULKAN_DRIVER OFF CACHE BOOL "" FORCE)
     set(MAUL_RHI_METAL_DRIVER ON CACHE BOOL "" FORCE)
     set(RAWFRAME_SHADER_SUFFIX .metal)
-elseif(WIN32)
+elseif(WIN32 AND NOT RAWFRAME_WINDOWS_VULKAN)
     set(MAUL_RHI_VULKAN_DRIVER OFF CACHE BOOL "" FORCE)
     set(MAUL_RHI_D3D12_DRIVER ON CACHE BOOL "" FORCE)
     set(RAWFRAME_SHADER_SUFFIX .d3d12)
