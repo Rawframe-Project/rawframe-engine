@@ -80,22 +80,26 @@ RAWFRAME_TEST(WhatStartsAheadRunsBeforeTheRestIsConstructed) {
     RAWFRAME_EXPECT(!kPlan({"c"}, problems).has_value());
     RAWFRAME_EXPECT(kinds(problems) == std::vector{ProblemKind::AheadOfItsProvider});
     problems.clear();
-    // The rest constructed beside their start, whatever of it fails.
-    for (const std::string_view kFails : {"", "b", "c"}) {
+    // The rest constructed beside their start, whatever of it fails, or none of
+    // it once a stop was asked for.
+    for (const std::string_view kFails : {"", "b", "c", "stop"}) {
         const auto kMade = kPlan({"a", "c"}, problems);
         RAWFRAME_EXPECT(kMade.has_value());
         if (!kMade.has_value()) {
             return;
         }
         RAWFRAME_EXPECT(kMade->ahead() == 2 && identities(*kMade) == (std::vector<std::string>{"a", "c", "b"}));
-        const bool kRest = kFails != "b";
+        const bool kRest = kFails.empty() || kFails == "c";
         const bool kAhead = kFails != "c";
-        fixture().failConstruct = kRest ? "" : "b";
+        fixture().failConstruct = kFails == "b" ? "b" : "";
         fixture().failStart = kAhead ? "" : "c";
         ManualClock clock;
         CancellationScope root{clock};
         Composition composition{*kMade, HostServices{.clock = &clock, .scope = &root}};
         RAWFRAME_EXPECT(composition.constructAhead().has_value());
+        if (kFails == "stop") {
+            root.cancel(rawframe::execution::CancelReason::OwnerStopping);
+        }
         RAWFRAME_EXPECT(composition.constructRest().has_value() == kRest);
         RAWFRAME_EXPECT(composition.startAhead().has_value() == kAhead && !composition.running());
         std::vector<std::string> expected = {"construct a", "construct c"};
