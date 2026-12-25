@@ -146,6 +146,7 @@ RAWFRAME_TEST(ACookToldEachSourceStopsWhereItIsToldToPublishingNothing) {
 RAWFRAME_TEST(TheCacheIsKeyedOnEveryInputAndVerified) {
     const Project kProject;
     static_cast<void>(kProject.cook());
+    writeText(kProject.output / "objects" / "notes", "x");
     // A setting changed: that source again, the other reused.
     writeText(kProject.sources / "sounds" / "tone.ogg.rfmeta",
               sidecar(kToneId, "\"tier\": \"opus\",\n    \"bitrate\": 32000"));
@@ -157,6 +158,10 @@ RAWFRAME_TEST(TheCacheIsKeyedOnEveryInputAndVerified) {
                   fs::copy_options::overwrite_existing);
     const CookReport kEdited = kProject.cook();
     RAWFRAME_EXPECT(kEdited.cooked == 1 && kEdited.reused == 1);
+    // The output holds what this cook's manifest names and the one's before it,
+    // not the first one's; and no file of another's is deleted.
+    RAWFRAME_EXPECT(fs::exists(kProject.output / "objects" / "notes") &&
+                    std::ranges::distance(fs::directory_iterator{kProject.output / "objects"}) == 4);
     // Every cached object corrupted: none is trusted, all are cooked anew.
     for (const auto& object : fs::directory_iterator{kProject.cache / "objects"}) {
         writeText(object.path(), "corrupt");

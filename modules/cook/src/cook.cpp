@@ -15,6 +15,10 @@
 #include <iterator>
 #include <mutex>
 #include <numeric>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -376,6 +380,37 @@ void boundCache(const std::filesystem::path& cache, std::uintmax_t most) {
         std::error_code ignored;
         std::filesystem::remove(kFile.path, ignored);
         held -= kFile.bytes;
+    }
+}
+
+/// Deletes the artifacts of `output` that neither of two manifests names. Only
+/// files named as a cook names them: another's are not for it to delete.
+void boundOutput(const std::filesystem::path& output,
+                 std::span<const content::ManifestEntry> before,
+                 std::span<const content::ManifestEntry> now) {
+    std::set<std::string, std::less<>> named;
+    for (const auto& kEntries : {before, now}) {
+        for (const content::ManifestEntry& kEntry : kEntries) {
+            named.insert(kEntry.locator);
+        }
+    }
+    std::vector<std::filesystem::path> left;
+    std::error_code ended;
+    for (std::filesystem::directory_iterator each{output / "objects", ended};
+         !ended && each != std::filesystem::directory_iterator{};
+         each.increment(ended)) {
+        const std::string kName = each->path().filename().string();
+        const bool kDigest = kName.size() == 2 * sizeof(base::Sha256Digest) &&
+                             kName.find_first_not_of("0123456789abcdef") == std::string::npos;
+        std::error_code unknown;
+        if (kDigest && !named.contains("objects/" + kName) && each->is_regular_file(unknown)) {
+            left.push_back(each->path());
+        }
+    }
+    for (const std::filesystem::path& kPath : left) {
+        // One that is still being read stays, for the next cook.
+        std::error_code ignored;
+        std::filesystem::remove(kPath, ignored);
     }
 }
 
@@ -949,6 +984,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     receipt.add("inputs", std::move(inputs));
     receipt.add("artifacts", std::move(artifacts));
     receipt.add("failures", Value::integer(0));
+    const auto kLast = readFile(kOutput / "content.manifest");
     // The old receipt out, the manifest in, the receipt last: a receipt is
     // only ever beside the manifest it proves.
     std::filesystem::remove(kOutput / "cook.receipt", error);
@@ -956,6 +992,16 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         !writeText(kOutput / "cook.receipt", document::write(receipt))) {
         report.failures.push_back(failure(CookError::WriteFailed, "the manifest or receipt cannot be written", ""));
         kTellFrom(kKnown);
+        return report;
+    }
+    // What the manifest before this one names stays: a running game may still
+    // read it. One that says the same is no other manifest.
+    if (kLast.has_value() && !std::ranges::equal(*kLast, kManifestBytes)) {
+        const auto kBefore =
+            content::readManifest(std::string_view{reinterpret_cast<const char*>(kLast->data()), kLast->size()});
+        if (kBefore.has_value()) {
+            boundOutput(kOutput, *kBefore, entries);
+        }
     }
     return report;
 }

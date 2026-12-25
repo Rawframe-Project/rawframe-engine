@@ -274,7 +274,8 @@ struct CookReport {
 /// writes each artifact and subasset to `objects/<digest>` under the output
 /// (each subasset under the resource its sidecar maps it to, and refused as
 /// `UnmappedSubasset` when it maps it to none), and, only if nothing failed,
-/// publishes `content.manifest` and `cook.receipt` there. Errors are the
+/// publishes `content.manifest` and `cook.receipt` there, and then deletes the
+/// objects that neither this manifest nor the one before it names. Errors are the
 /// request's own (an unreadable sources directory, an output inside it);
 /// what failed while cooking is in the report, each failure's last `path`
 /// its file and one before that the place in it.
