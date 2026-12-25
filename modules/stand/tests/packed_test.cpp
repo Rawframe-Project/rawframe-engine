@@ -24,10 +24,10 @@ Stand wood(std::uint32_t count) {
                           .height = 14,
                           .reach = 6.5,
                           .levels = {{52, 6, 1, 2}, {174, 16, 3, 2}},
-                          .shadow = Shadow{1, 660},
+                          .shadows = {{200, 3, 2, false}, {660, 7, 8, true}},
                           .solid = Solid{0.4, 9}});
     made.kinds.push_back(
-        {.name = "reed", .height = 1.5, .reach = 0.4, .levels = {{90, 90, 5, 6}}, .shadow = {}, .solid = {}});
+        {.name = "reed", .height = 1.5, .reach = 0.4, .levels = {{90, 90, 5, 6}}, .shadows = {}, .solid = {}});
     std::uint32_t state = 7;
     const auto kDrawn = [&state] {
         state = (state * 1664525U) + 1013904223U;
@@ -101,9 +101,9 @@ RAWFRAME_TEST(EveryPlantIsFoundInItsChunk) {
 RAWFRAME_TEST(APackedStandIsReadBackFromItsBytes) {
     const Packed kPacked = packed(wood(130));
     std::vector<std::byte> bytes = bytesOf(kPacked);
-    // The head; two kinds, of two levels and of one; three chunks; and
-    // sixteen bytes a plant.
-    RAWFRAME_EXPECT(bytes.size() == 16 + (2 * 28) + (3 * 24) + (3 * 16) + (130 * 16));
+    // The head; two kinds, of two levels and of one, the first with two
+    // shadows; three chunks; and sixteen bytes a plant.
+    RAWFRAME_EXPECT(bytes.size() == 16 + (2 * 24) + (3 * 24) + (2 * 24) + (3 * 16) + (130 * 16));
     const auto kRead = packedFrom(bytes);
     RAWFRAME_EXPECT(kRead.has_value() && *kRead == kPacked);
     RAWFRAME_EXPECT(packedFrom(bytesOf(packed(wood(0)))).has_value());
@@ -120,18 +120,22 @@ RAWFRAME_TEST(APackedStandIsReadBackFromItsBytes) {
         }
         return changed;
     };
-    constexpr std::size_t kFirstChunk = 16 + (2 * 28) + (3 * 24);
+    constexpr std::size_t kFirstShadow = 16 + 20 + (2 * 24) + 4;
+    constexpr std::size_t kFirstChunk = 16 + (2 * 24) + (3 * 24) + (2 * 24);
     constexpr std::size_t kFirstPlant = kFirstChunk + (3 * 16);
     RAWFRAME_EXPECT(refused(kWith(4, 1)));
     // The second level beginning to change before the first one ends; more
     // levels in all than a stand may have.
-    RAWFRAME_EXPECT(refused(kWith(16 + 28 + 24 + 4, 0x42F60000)) && refused(bytes, {.mostLevelsInAll = 2}));
+    RAWFRAME_EXPECT(refused(kWith(16 + 20 + 24 + 4, 0x42F60000)) && refused(bytes, {.mostLevelsInAll = 2}));
     // Solid without a height, and wider than a stand's kind may be.
-    RAWFRAME_EXPECT(refused(kWith(16 + 20, 0)) && refused(kWith(16 + 16, 0x42000000)));
-    // A height that is not a number, a shadow by a third level of two, an
-    // origin without end, no step, a plant of a third kind, and one of no
-    // height.
-    RAWFRAME_EXPECT(refused(kWith(16, 0x7FC00000)) && refused(kWith(24, 2)));
+    RAWFRAME_EXPECT(refused(kWith(16 + 12, 0)) && refused(kWith(16 + 8, 0x42000000)));
+    // A shadow that ends past the next one, and one that is neither an outline
+    // nor none; more than a kind may have.
+    RAWFRAME_EXPECT(refused(kWith(kFirstShadow, 0x44480000)) && refused(kWith(kFirstShadow + 20, 2)) &&
+                    refused(bytes, {.mostShadows = 1}));
+    // A height that is not a number, an origin without end, no step, a plant of
+    // a third kind, and one of no height.
+    RAWFRAME_EXPECT(refused(kWith(16, 0x7FC00000)));
     RAWFRAME_EXPECT(refused(kWith(kFirstChunk, 0x7F800000)) && refused(kWith(kFirstChunk + 12, 0)));
     RAWFRAME_EXPECT(refused(kWith(kFirstPlant + 12, 0x02000000)) && refused(kWith(kFirstPlant + 8, 0x10000000)));
 }
@@ -148,7 +152,7 @@ RAWFRAME_TEST(ACookedStandsBytesAreTheSameEverywhere) {
         first = (first << 8U) | std::to_integer<std::uint64_t>(kDigest.at(each));
     }
     // Another number is another generation of the form.
-    RAWFRAME_EXPECT(first == 0xa4bf82e94ee5f1f2ULL);
+    RAWFRAME_EXPECT(first == 0xdb8a0232d75cdebbULL);
 }
 
 RAWFRAME_TEST(APlantGivesItsPixelsToTheNextLevelOverTheMargin) {

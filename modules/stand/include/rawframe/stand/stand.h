@@ -10,7 +10,8 @@
 //     level 52 6 b0c3f1a2d4e59687 a1e844c906888b94
 //     level 174 16 77aa1c02be4d9f35 a1e844c906888b94
 //     level 2900 300 0c1d2e3f40516273 d42b8d7ca0f22201
-//     shadow 1 660
+//     shadow 200 77aa1c02be4d9f35 a1e844c906888b94
+//     outline 660 5b6c7d8e9fa0b1c2 e53c9e8db1a33302
 //     solid 0.4 9
 //     plant oak 12.5 0.25 -340
 //     plant oak 31 0.5 -322.25 90 1.2 1.1 e0ffd0
@@ -19,8 +20,11 @@
 // reaches from its foot, in meters. A `level` is where the kind's mesh and
 // material end, in meters from the camera, and the length before that over
 // which a plant changes to the next, fewer and fewer of its pixels the one's
-// and the others the next one's; past the last one nothing is drawn. `shadow` says which level casts, from 0, and
-// how far from the camera; without it a kind casts none. `solid` is how wide
+// and the others the next one's; past the last one nothing is drawn. A `shadow` is
+// what casts where the shadow falls up to that many meters from the camera, a
+// mesh and a material of its own, and an `outline` a flat one that is turned
+// about the vertical square to the sun; a plant farther off than the last of
+// them casts none, nor does a kind without any. `solid` is how wide
 // from its middle and how high what stops others is, in meters at a plant's
 // size of one: an upright post with a round top, or a dome where it is lower
 // than it is wide. Without it one passes through the kind.
@@ -55,8 +59,12 @@ struct Level {
 };
 
 struct Shadow {
-    std::uint32_t level = 0;
+    /// Meters from the camera the shadows it casts fall at the farthest.
     double to = 0;
+    std::uint64_t mesh = 0;
+    std::uint64_t material = 0;
+    /// A flat shape, turned about the vertical square to the sun.
+    bool outline = false;
 
     friend bool operator==(const Shadow&, const Shadow&) = default;
 };
@@ -75,7 +83,8 @@ struct Kind {
     double height = 1;
     double reach = 1;
     std::vector<Level> levels;
-    std::optional<Shadow> shadow;
+    /// The nearest first.
+    std::vector<Shadow> shadows;
     std::optional<Solid> solid;
 
     friend bool operator==(const Kind&, const Kind&) = default;
@@ -106,6 +115,7 @@ struct Stand {
 struct StandLimits {
     std::size_t mostKinds = 64;
     std::size_t mostLevels = 4;
+    std::size_t mostShadows = 4;
     /// The levels of all kinds together, each a draw of its own in every pass
     /// that draws the stand.
     std::size_t mostLevelsInAll = 192;
@@ -125,7 +135,7 @@ struct StandLimits {
 /// Refuses (`BadSource`, naming the line) what is not a stand document of
 /// this form within `limits`: a kind at least, of distinct names, each with
 /// a level at least and each level past the one before it and its margin;
-/// a shadow by a level the kind has; what is solid of a kind said once; and every number finite and in its
+/// each shadow past the one before it; what is solid of a kind said once; and every number finite and in its
 /// range.
 [[nodiscard]] result::Result<Stand> parseStand(std::string_view text, const StandLimits& limits = {});
 

@@ -22,8 +22,8 @@ struct Choosing
     uint4 what;
     // The ranges' place among the words; for a shadow map whose plants are
     // chosen by what is asked of it, one more than its grid's first word,
-    // nought for any other; and how far beside itself a place asks, in meters,
-    // as a float.
+    // nought for any other; how far beside itself a place asks, in meters, as a
+    // float; and the turn of what is square to a shadow map's light, as one.
     uint4 where;
     // What is in view is on the inside of each: a direction, and how far
     // the eye is inside.
@@ -121,12 +121,13 @@ void choose(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
     const float3 foot = float3(real(chunk), real(chunk + 1), real(chunk + 2)) + (steps * real(chunk + 3));
     const float tall = float(plant.z & 0xFFFFu) / 4096.0;
     const float wide = float(plant.z >> 16u) / 4096.0;
-    // A kind: its height, how far it reaches, how many levels, and theirs.
+    // A kind: its height, how far it reaches, how many levels, with the highest
+    // bit where its shadow is an outline, and theirs.
     const uint kind = words[choosing.what.y + (plant.w >> 24u)];
     const float high = real(kind) * tall;
     const float reach = real(kind + 1) * wide;
     const float away = length(foot);
-    const uint levels = words[kind + 2];
+    const uint levels = words[kind + 2] & 0x7FFFFFFFu;
     uint level = 0;
     while (level < levels && away >= real(kind + 3 + (level * 3)))
     {
@@ -151,7 +152,10 @@ void choose(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
     {
         return;
     }
-    const float turn = float(plant.y >> 16u) * (6.28318530717958647692 / 65536.0);
+    // A flat shape stands square to the light, whatever the plant's own turn.
+    const bool outline = (words[kind + 2] >> 31u) != 0u;
+    const float turn =
+        outline ? asfloat(choosing.where.w) : float(plant.y >> 16u) * (6.28318530717958647692 / 65536.0);
     Placed placed;
     placed.at = foot;
     placed.cosine = cos(turn);

@@ -15,8 +15,7 @@ namespace rawframe::stand {
 namespace {
 
 constexpr std::uint32_t kMagic = 0x54534652; // RFST
-constexpr std::uint32_t kGeneration = 2;
-constexpr std::uint32_t kNoShadow = 0xFFFFFFFF;
+constexpr std::uint32_t kGeneration = 3;
 constexpr float kTimes = 4096;
 constexpr double kSteps = 65535;
 constexpr double kWholeTurn = 65536;
@@ -149,6 +148,26 @@ std::optional<Shown> shownAt(const PackedKind& kind, float meters) noexcept {
     return std::nullopt;
 }
 
+const PackedShadow* castAt(const PackedKind& kind, float meters) noexcept {
+    for (const PackedShadow& each : kind.shadows) {
+        if (meters <= each.to) {
+            return &each;
+        }
+    }
+    return kind.shadows.empty() ? nullptr : &kind.shadows.back();
+}
+
+std::vector<std::pair<std::uint64_t, std::uint64_t>> drawnBy(const PackedKind& kind) {
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> drawn;
+    for (const PackedLevel& level : kind.levels) {
+        drawn.emplace_back(level.mesh, level.material);
+    }
+    for (const PackedShadow& shadow : kind.shadows) {
+        drawn.emplace_back(shadow.mesh, shadow.material);
+    }
+    return drawn;
+}
+
 Packed packed(const Stand& stand) {
     Packed made;
     for (const Kind& kind : stand.kinds) {
@@ -161,9 +180,11 @@ Packed packed(const Stand& stand) {
                                    .mesh = level.mesh,
                                    .material = level.material});
         }
-        if (kind.shadow.has_value()) {
-            into.shadowLevel = kind.shadow->level;
-            into.shadowTo = static_cast<float>(kind.shadow->to);
+        for (const Shadow& shadow : kind.shadows) {
+            into.shadows.push_back({.to = static_cast<float>(shadow.to),
+                                    .mesh = shadow.mesh,
+                                    .material = shadow.material,
+                                    .outline = shadow.outline});
         }
         if (kind.solid.has_value()) {
             into.solidRadius = static_cast<float>(kind.solid->radius);
@@ -224,8 +245,6 @@ std::vector<std::byte> bytesOf(const Packed& packed) {
     for (const PackedKind& kind : packed.kinds) {
         into.put(kind.height);
         into.put(kind.reach);
-        into.put(kind.shadowLevel.value_or(kNoShadow));
-        into.put(kind.shadowTo);
         into.put(kind.solidRadius);
         into.put(kind.solidHeight);
         into.put(static_cast<std::uint32_t>(kind.levels.size()));
@@ -234,6 +253,13 @@ std::vector<std::byte> bytesOf(const Packed& packed) {
             into.put(level.margin);
             into.put(level.mesh);
             into.put(level.material);
+        }
+        into.put(static_cast<std::uint32_t>(kind.shadows.size()));
+        for (const PackedShadow& shadow : kind.shadows) {
+            into.put(shadow.to);
+            into.put(shadow.mesh);
+            into.put(shadow.material);
+            into.put(shadow.outline ? 1U : 0U);
         }
     }
     for (const Chunk& chunk : packed.chunks) {
@@ -267,17 +293,13 @@ result::Result<Packed> packedFrom(std::span<const std::byte> bytes, const StandL
         PackedKind kind;
         kind.height = from.number(0, limits.mostSize);
         kind.reach = from.number(0, limits.mostSize);
-        const std::uint32_t kShadow = from.word();
-        kind.shadowTo = from.number(0, limits.mostMeters);
         kind.solidRadius = from.number(0, limits.mostSolidRadius);
         kind.solidHeight = from.number(0, limits.mostSize);
         const std::uint32_t kLevels = from.word();
         if (!from.whole || kLevels == 0 || kLevels > limits.mostLevels ||
-            (kShadow != kNoShadow ? kShadow >= kLevels : kind.shadowTo != 0) ||
             (kind.solidRadius == 0) != (kind.solidHeight == 0)) {
             return refused("a cooked stand's kind is not one a stand can have");
         }
-        kind.shadowLevel = kShadow != kNoShadow ? std::optional{kShadow} : std::nullopt;
         for (std::uint32_t at = 0; at < kLevels; ++at) {
             PackedLevel level;
             level.to = from.number(0, limits.mostMeters);
@@ -290,6 +312,20 @@ result::Result<Packed> packedFrom(std::span<const std::byte> bytes, const StandL
                 return refused("a cooked stand's level is not one a stand can have");
             }
             kind.levels.push_back(level);
+        }
+        const std::uint32_t kShadows = from.word();
+        for (std::uint32_t at = 0; at < kShadows; ++at) {
+            PackedShadow shadow;
+            shadow.to = from.number(0, limits.mostMeters);
+            shadow.mesh = from.identity();
+            shadow.material = from.identity();
+            const std::uint32_t kOutline = from.word();
+            shadow.outline = kOutline == 1;
+            if (!from.whole || kShadows > limits.mostShadows || shadow.mesh == 0 || shadow.material == 0 ||
+                kOutline > 1 || !(shadow.to > (kind.shadows.empty() ? 0 : kind.shadows.back().to))) {
+                return refused("a cooked stand's shadow is not one a stand can have");
+            }
+            kind.shadows.push_back(shadow);
         }
         made.kinds.push_back(std::move(kind));
     }

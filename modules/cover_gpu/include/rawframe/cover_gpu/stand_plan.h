@@ -29,6 +29,10 @@ struct StandAt {
 struct StandView {
     View view;
     bool shadow = false;
+    /// How far from the camera the shadows of a shadow map fall, in meters, by
+    /// which it takes what a kind casts; and the way to its light.
+    float falls = 0;
+    std::array<float, 3> toLight{};
     /// How many times as large the view shows a thing as one 60 degrees high
     /// does, for which a stand's distances are: each level reaches as many
     /// times as far. A shadow's own distance is as it is.

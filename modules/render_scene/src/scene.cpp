@@ -912,8 +912,8 @@ void Scene::State::namePlants() {
     }
     for (const SceneStand& kStand : frame.stands) {
         for (const stand::PackedKind& kKind : kStand.stand->kinds) {
-            for (const stand::PackedLevel& kLevel : kKind.levels) {
-                kName(kLevel.mesh, kLevel.material);
+            for (const auto& [kMesh, kMaterialId] : stand::drawnBy(kKind)) {
+                kName(kMesh, kMaterialId);
             }
         }
     }

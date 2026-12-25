@@ -2,7 +2,8 @@ stand 1
 kind oak 14 6.5
 level 52 6 b0c3f1a2d4e59687 a1e844c906888b94
 level 174 16 77aa1c02be4d9f35 a1e844c906888b94
-shadow 1 660
+shadow 200 77aa1c02be4d9f35 a1e844c906888b94
+outline 660 5b6c7d8e9fa0b1c2 e53c9e8db1a33302
 solid 0.4 9
 kind reed 1.5 0.4
 level 90 30 0c1d2e3f40516273 d42b8d7ca0f22201
