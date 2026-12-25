@@ -77,8 +77,13 @@ constexpr std::array<rawframe::composition::RegistrarEntry, 19> kRegistrars = {
 } // namespace
 
 int main(int argc, char** argv) {
-    return rawframe::host::hostMain(
-        argc,
-        argv,
-        {.name = "rawframe-bake", .role = rawframe::composition::TargetRole::Tool, .registrars = kRegistrars});
+    return rawframe::host::hostMain(argc,
+                                    argv,
+                                    {.name = "rawframe-bake",
+                                     .role = rawframe::composition::TargetRole::Tool,
+                                     .registrars = kRegistrars,
+                                     // A probe's side is read back whole, its light and its depth: twelve
+                                     // bytes a pixel, 24 MB at 1080p. Nobody looks at the frame's own
+                                     // picture, so that is not read back beside it.
+                                     .defaults = "render.frame_transfer_mib = 48\nrender.read_every = 0\n"});
 }
