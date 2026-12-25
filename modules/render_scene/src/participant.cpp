@@ -5,6 +5,7 @@
 #include "overlays.h"
 #include "pictures.h"
 #include "rawframe/composition/composition.h"
+#include "rawframe/execution/parallelism.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/graph/graph.h"
 #include "rawframe/material/material.h"
@@ -584,6 +585,10 @@ public:
     }
 
 private:
+    /// Beside the Host's thread, the one that draws and the one that hands a
+    /// frame to the device there is a fourth to work on the scene.
+    const bool kQueuesBeside = execution::effectiveParallelism() >= 4;
+
     /// The client's World copied out, and the eye moved to its player,
     /// through the player's camera if it has one.
     void extract() noexcept {
@@ -601,6 +606,9 @@ private:
             }
             scene_ = std::move(*made);
             scene_->show(lines_);
+            if (kQueuesBeside) {
+                scene_->queueBeside();
+            }
         }
         // The camera first: a headset's hands are placed in the World by
         // it before the models that follow them are extracted.
@@ -768,6 +776,10 @@ private:
                 }
                 eyeScenes_.push_back(std::move(*made));
                 eyeScenes_.back()->show(lines_);
+                // The first plays the particles for the others.
+                if (at == 0 && kQueuesBeside) {
+                    eyeScenes_.back()->queueBeside();
+                }
                 if (preview_ != nullptr) {
                     eyeScenes_.back()->showGizmo(preview_->marked(), preview_->lit());
                 }

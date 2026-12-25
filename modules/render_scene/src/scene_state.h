@@ -9,6 +9,7 @@
 #include "covers.h"
 #include "lights.h"
 #include "placements.h"
+#include "rawframe/execution/companion.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/world/column_query.h"
@@ -215,6 +216,9 @@ struct Scene::State {
     /// The scene as the view's mirror shows it, made when one is first in
     /// view, and the mirror the frame before had.
     std::unique_ptr<State> reflecting;
+    /// Whose models, poses, lamps, probes and volumes a mirror's view shows in
+    /// place of its own, which are none.
+    const State* lender = nullptr;
     struct MirrorHeld {
         world::EntityHandle entity;
         Mirror mirror;
@@ -230,8 +234,12 @@ struct Scene::State {
     std::optional<SceneCamera> shadowedAlike;
 
     /// The frame's mirror, chosen and queued: of the flat surfaces in view
-    /// that have one, that which fills most of the picture (mirror.cpp).
+    /// that have one, that which fills most of the picture (mirror.cpp). Only
+    /// after `open`, and beside `choose`: neither reads what the other writes.
     void reflect(const SceneCamera& camera);
+    /// Gives the mirror's lamps the shadows they have in the view, once both are
+    /// chosen.
+    void lendShadows();
     /// Whether all of a model lets through what is behind it.
     [[nodiscard]] bool seenThrough(const ModelInstance& instance, const Bounded& mesh) const;
 
@@ -240,7 +248,12 @@ struct Scene::State {
 
     void lights();
 
-    /// The sun's cascades for this view: the view from the near
+    /// A frame begun: what the one before leaves it, whether the eye went on,
+    /// and the lights.
+    void open(const SceneCamera& camera);
+    /// What the camera sees of the models, the lights and all that stands, in the
+    /// frame begun. The sun's cascades for this view, their casters still to
+    /// come: the view from the near
     /// plane to the shadows' distance split between them, the logarithmic
     /// and uniform schemes blended; each a square in the sun's axes around
     /// its slice's bounding sphere, whose radius depends only on the lens so
@@ -248,9 +261,21 @@ struct Scene::State {
     /// of the World, not the eye, so it does not shimmer as the eye moves.
     /// Its depth reaches the shadows' distance toward the sun, for casters
     /// between the sun and the view.
-    const SceneFrame& queue(const SceneCamera& camera, const HeadsEyes& eyes = {});
-    /// The frame's particles, as `Scene::queueEye` has them.
+    void choose(const SceneCamera& camera);
+    /// The frame's particles, as `Scene::queueEye` has them. Only after `open`,
+    /// and beside `choose`: neither reads what the other writes.
     void playParticles(const SceneCamera& camera, const HeadsEyes& eyes);
+    /// What is drawn over the rest, once the particles are played.
+    void close(const SceneCamera& camera);
+    /// A whole frame, its mirror's view and its casters with it: the particles
+    /// and the mirror on `beside` where there is one.
+    const SceneFrame& queue(const SceneCamera& camera, const HeadsEyes& eyes = {});
+    /// The thread, and the frame it works for.
+    struct Beside {
+        const SceneCamera* camera = nullptr;
+        const HeadsEyes* eyes = nullptr;
+        std::optional<execution::Companion> thread;
+    } beside;
 
     /// Names `mesh` drawn with `material` for the frame, `size` large.
     void name(std::uint64_t mesh, std::uint32_t material, float size, NamedFor why);
