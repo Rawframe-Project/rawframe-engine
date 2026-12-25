@@ -267,7 +267,16 @@ static mrhiVulkanTakes NeedOf(const mrhiVulkanRecording* recording, const mrhiDr
         }
     }
     const mrhiDriverFrame* frame = recording->frame;
-    mrhiVulkanTakes need = mrhiVulkanTakesTransfer;
+    if ((pass->commandTypes & MRHI_COMMAND_BIT(mrhiCommandClearTexture)) != 0)
+    {
+        return mrhiVulkanTakesCompute;
+    }
+    const uint64_t sides = MRHI_COMMAND_BIT(mrhiCommandCopyBufferToTexture) |
+                           MRHI_COMMAND_BIT(mrhiCommandCopyTextureToBuffer);
+    if ((pass->commandTypes & sides) == 0)
+    {
+        return mrhiVulkanTakesTransfer;
+    }
     for (uint32_t chunk = pass->firstChunk; chunk != 0; chunk = frame->chunks[chunk - 1].next)
     {
         const mrhiCommandChunk* at = &frame->chunks[chunk - 1];
@@ -281,13 +290,13 @@ static mrhiVulkanTakes NeedOf(const mrhiVulkanRecording* recording, const mrhiDr
                 bool first = command->type == mrhiCommandCopyBufferToTexture;
                 memcpy(&side, &command[first ? 1 : 2], sizeof(side));
             }
-            if (command->type == mrhiCommandClearTexture || side.offset % 4 != 0)
+            if (side.offset % 4 != 0)
             {
-                need = mrhiVulkanTakesCompute;
+                return mrhiVulkanTakesCompute;
             }
         }
     }
-    return need;
+    return mrhiVulkanTakesTransfer;
 }
 
 // The lane a pass runs on: its class's, or where that lane's queue does

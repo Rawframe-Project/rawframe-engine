@@ -52,6 +52,9 @@ typedef struct mrhiPending
     mrhiPowerPreference preference;
     bool allowSoftware;
     mrhiSurfaceId compatibleSurface;
+    mrhiFeatures features;
+    mrhiLimits limits;
+    uint32_t maxAdapters;
     mrhiDevice* device;
 } mrhiPending;
 

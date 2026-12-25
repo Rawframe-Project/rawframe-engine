@@ -224,6 +224,7 @@ static void WalkCommands(Walk* walk, const mrhiDriverPass* pass)
 {
     const mrhiDriverFrame* frame = walk->frame;
     uint32_t visited = 0;
+    uint64_t types = 0;
     for (uint32_t chunk = pass->firstChunk; chunk != 0; chunk = frame->chunks[chunk - 1].next)
     {
         if (!Holds(walk, chunk <= frame->chunkCount && ++visited <= frame->chunkCount))
@@ -244,6 +245,7 @@ static void WalkCommands(Walk* walk, const mrhiDriverPass* pass)
                 return;
             }
             CheckCommand(walk, command);
+            types |= command->type < mrhiCommandTypeEnd ? MRHI_COMMAND_BIT(command->type) : 0;
             ++walk->counts.commands;
             walk->counts.records += 1u + command->payload;
             const uint8_t* bytes = (const uint8_t*)command;
@@ -255,6 +257,7 @@ static void WalkCommands(Walk* walk, const mrhiDriverPass* pass)
         }
         ++walk->counts.chunks;
     }
+    WALK_CHECK(types == pass->commandTypes);
 }
 
 // Checks a pass's label, targets, query sets and declared resources,

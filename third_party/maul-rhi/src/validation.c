@@ -111,10 +111,11 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
     return moved;
 }
 
-static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t capacity)
+static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
+                          size_t capacity)
 {
-    const Layer* layer = self;
-    size_t total = layer->inner.vtable->getAdapters(layer->inner.self, adapters, capacity);
+    Layer* layer = self;
+    size_t total = layer->inner.vtable->getAdapters(layer->inner.self, search, adapters, capacity);
     size_t listed = total <= capacity ? total : capacity;
     for (size_t i = 0; i < listed; ++i)
     {

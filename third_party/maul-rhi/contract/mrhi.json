@@ -357,7 +357,7 @@
             {
               "name": "diagnostic_adapter_request_def",
               "value": 3,
-              "doc": "An adapter request def is NULL, lacks its cookie or names an unknown power preference."
+              "doc": "An adapter request def is NULL, lacks its cookie, names an unknown power preference or asks for limits below the floor."
             },
             {
               "name": "diagnostic_instance_has_devices",
@@ -1364,544 +1364,6 @@
           "name": "surface_id",
           "doc": "A surface of an instance: a window's drawable area, for one generation of the window's surface."
         },
-        {
-          "kind": "struct",
-          "name": "adapter_request_def",
-          "def": true,
-          "doc": "Which adapters a request looks for. Build it with mrhiDefaultAdapterRequestDef.",
-          "members": [
-            {
-              "name": "preference",
-              "type": "enum.power_preference"
-            },
-            {
-              "name": "allow_software",
-              "type": "bool",
-              "doc": "Whether software rasterizers may answer."
-            },
-            {
-              "name": "compatible_surface",
-              "type": "id.surface_id",
-              "doc": "A surface every adapter found must present to, or a null id for none."
-            }
-          ],
-          "mapping": {
-            "vulkan": {
-              "class": "direct",
-              "note": "vkEnumeratePhysicalDevices, sorted by the preference"
-            },
-            "d3d12": {
-              "class": "direct",
-              "note": "IDXGIFactory6::EnumAdapterByGpuPreference"
-            },
-            "metal": {
-              "class": "direct",
-              "note": "MTLCopyAllDevices, sorted by the preference"
-            },
-            "web_gpu": {
-              "class": "direct",
-              "note": "navigator.gpu.requestAdapter with powerPreference"
-            }
-          }
-        },
-        {
-          "kind": "enum",
-          "name": "instance_notification_kind",
-          "doc": "What an instance notification reports.",
-          "values": [
-            {
-              "name": "instance_adapters_found",
-              "value": 0,
-              "doc": "An adapter request is answered: its outcome is mrhi_success, and mrhiInstance_GetAdapters lists the adapters, mrhi_errorStale when its compatible surface ended before the answer, or another error."
-            },
-            {
-              "name": "instance_device_ready",
-              "value": 1,
-              "doc": "A device finished opening: its outcome is mrhi_success and the device is ready, or an error and the device failed. A device destroyed while opening answers mrhi_errorStale."
-            }
-          ],
-          "library": "kinds of the library's own notification queue"
-        },
-        {
-          "kind": "struct",
-          "name": "instance_notification",
-          "doc": "A record from an instance's notification queue.",
-          "members": [
-            {
-              "name": "kind",
-              "type": "enum.instance_notification_kind"
-            },
-            {
-              "name": "request",
-              "type": "id.request_id",
-              "doc": "The request the record answers."
-            },
-            {
-              "name": "outcome",
-              "type": "result",
-              "doc": "How the request ended."
-            }
-          ],
-          "library": "a record of the library's own notification queue"
-        },
-        {
-          "kind": "struct",
-          "name": "instance_limits",
-          "doc": "The named limits of an instance.",
-          "members": [
-            {
-              "name": "chain_depth",
-              "type": "uint32",
-              "doc": "Chained structs one def may carry; 8 by default."
-            },
-            {
-              "name": "notifications",
-              "type": "uint32",
-              "doc": "Records the notification queue holds; 64 by default."
-            },
-            {
-              "name": "adapters",
-              "type": "uint32",
-              "doc": "Adapters the instance keeps; 16 by default."
-            },
-            {
-              "name": "surfaces",
-              "type": "uint32",
-              "doc": "Surfaces the instance holds at once; 16 by default."
-            },
-            {
-              "name": "diagnostics",
-              "type": "uint32",
-              "doc": "Records the diagnostic queue holds; 0 by default, keeping none."
-            }
-          ],
-          "library": "sizes of the library's own tables"
-        },
-        {
-          "kind": "struct",
-          "name": "external_driver_def",
-          "chained": true,
-          "doc": "A driver made outside the library against its SPI headers (maul-rhi/spi), chained on an instance def with the type mrhi_structExternalDriver. The instance starts it instead of the build's own driver. From a successful create the instance owns it and destroys it at its end; when the create fails, the program still owns it.",
-          "members": [
-            {
-              "name": "vtable",
-              "type": "void",
-              "pointer": "const",
-              "doc": "The driver's mrhiInstanceDriverVtable, of this library's MRHI_SPI_VERSION."
-            },
-            {
-              "name": "driver",
-              "type": "void",
-              "pointer": "mutable",
-              "doc": "The driver's own pointer, passed to each of its functions."
-            }
-          ],
-          "library": "hands the library a driver of its SPI, whatever API that driver speaks"
-        },
-        {
-          "kind": "struct",
-          "name": "instance_def",
-          "def": true,
-          "doc": "How an instance is made. Build it with mrhiDefaultInstanceDef.",
-          "members": [
-            {
-              "name": "abi_version",
-              "type": "uint32",
-              "doc": "MRHI_ABI_VERSION, as the program was built: the release whose binary interface it expects."
-            },
-            {
-              "name": "allocator",
-              "type": "struct.allocator"
-            },
-            {
-              "name": "limits",
-              "type": "struct.instance_limits"
-            }
-          ],
-          "mapping": {
-            "vulkan": {
-              "class": "direct",
-              "note": "VkInstanceCreateInfo"
-            },
-            "d3d12": {
-              "class": "direct",
-              "note": "the DXGI factory's flags"
-            },
-            "metal": {
-              "class": "direct",
-              "note": "nothing: devices are found directly"
-            },
-            "web_gpu": {
-              "class": "direct",
-              "note": "the navigator.gpu object"
-            }
-          }
-        },
-        {
-          "kind": "constant",
-          "name": "instance_def_cookie",
-          "value": 1836214638,
-          "doc": "The cookie of an instance def, which mrhiDefaultInstanceDef sets and the instance checks."
-        },
-        {
-          "kind": "function",
-          "name": "default_instance_def",
-          "doc": "Returns the default instance def, built in the program from the headers it includes: their ABI version, the C library's allocator and the default limits (8 chained structs per def, 64 notifications, 16 adapters, 16 surfaces). Being the program's own, it lets the instance refuse a program built against another release rather than read a def of another layout.",
-          "returns": {
-            "type": "struct.instance_def",
-            "doc": "The def, with a valid cookie."
-          },
-          "args": [],
-          "thread_safety": {
-            "class": "any"
-          },
-          "library": "fills a def in the program's build",
-          "inline_body": [
-            "#ifdef __cplusplus",
-            "mrhiInstanceDef def = {};",
-            "#else",
-            "mrhiInstanceDef def = {0};",
-            "#endif",
-            "def.cookie = MRHI_INSTANCE_DEF_COOKIE;",
-            "def.abiVersion = MRHI_ABI_VERSION;",
-            "def.limits.chainDepth = 8;",
-            "def.limits.notifications = 64;",
-            "def.limits.adapters = 16;",
-            "def.limits.surfaces = 16;",
-            "return def;"
-          ]
-        },
-        {
-          "kind": "function",
-          "name": "create_instance",
-          "doc": "Makes an instance.",
-          "returns": {
-            "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a zero limit, an allocator with one function, an external driver without a vtable or with one smaller than the library knows or lacking a function, or an external driver beside the test driver or Vulkan structs; `mrhi_errorVersion` when the def carries its cookie but was stamped by another release's headers (its abiVersion is not MRHI_ABI_VERSION), checked before anything else of the def is read, or an external driver's SPI version is not the library's; `mrhi_errorUnsupported` for a critical extension the library does not know, such as mrhiTestDriverDef in a build without the test driver; `mrhi_errorCapacity` when the chain is deeper than the limit or the allocator fails."
-          },
-          "args": [
-            {
-              "name": "def",
-              "type": "struct.instance_def",
-              "pointer": "const",
-              "doc": "The instance to make."
-            },
-            {
-              "name": "instance_out",
-              "type": "opaque.instance",
-              "pointer": "out",
-              "doc": "Receives the instance; set to NULL on failure."
-            }
-          ],
-          "thread_safety": {
-            "class": "any"
-          },
-          "mapping": {
-            "vulkan": {
-              "class": "direct",
-              "note": "vkCreateInstance"
-            },
-            "d3d12": {
-              "class": "direct",
-              "note": "CreateDXGIFactory2"
-            },
-            "metal": {
-              "class": "direct",
-              "note": "nothing to make: the driver keeps its own state"
-            },
-            "web_gpu": {
-              "class": "direct",
-              "note": "navigator.gpu, checked present"
-            }
-          }
-        },
-        {
-          "kind": "function",
-          "name": "destroy_instance",
-          "doc": "Destroys an instance. While any of its devices exists, or from inside its allocator, it refuses, counting the call as misuse and destroying nothing.",
-          "args": [
-            {
-              "name": "instance",
-              "type": "opaque.instance",
-              "pointer": "mutable",
-              "doc": "The instance, or NULL for nothing."
-            }
-          ],
-          "thread_safety": {
-            "class": "any_exclusive",
-            "object": "the instance"
-          },
-          "mapping": {
-            "vulkan": {
-              "class": "direct",
-              "note": "vkDestroyInstance"
-            },
-            "d3d12": {
-              "class": "direct",
-              "note": "releasing the factory"
-            },
-            "metal": {
-              "class": "direct",
-              "note": "releasing the driver's state"
-            },
-            "web_gpu": {
-              "class": "direct",
-              "note": "dropping the references"
-            }
-          }
-        },
-        {
-          "kind": "function",
-          "name": "instance_get_misuse",
-          "object": "instance",
-          "doc": "Returns how many calls the instance has refused as invalid input (mrhi_errorInvalid), past a fixed bound (mrhi_errorLimit) or from inside its allocator (mrhi_errorBusy): a count release builds can watch to catch a caller's bugs. Stale ids are not misuse.",
-          "returns": {
-            "type": "uint64",
-            "doc": "The count; 0 for a NULL instance."
-          },
-          "args": [
-            {
-              "name": "instance",
-              "type": "opaque.instance",
-              "pointer": "mutable",
-              "doc": "The instance."
-            }
-          ],
-          "thread_safety": {
-            "class": "any_exclusive",
-            "object": "the instance"
-          },
-          "library": "reads the library's misuse count"
-        },
-        {
-          "kind": "function",
-          "name": "instance_take_diagnostic",
-          "object": "instance",
-          "doc": "Takes the oldest record from the instance's diagnostic queue, which holds a record for each call the instance refused as invalid input and, in a build with the validation layer, for each rule of the driver SPI its driver or its devices' drivers broke, up to the diagnostics limit; those past it are counted but not recorded.",
-          "returns": {
-            "type": "result",
-            "doc": "`mrhi_success` with a record; `mrhi_empty` when the queue is drained or keeps none; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorBusy` for a call from inside the instance's allocator."
-          },
-          "args": [
-            {
-              "name": "instance",
-              "type": "opaque.instance",
-              "pointer": "mutable",
-              "doc": "The instance."
-            },
-            {
-              "name": "diagnostic_out",
-              "type": "struct.diagnostic",
-              "pointer": "mutable",
-              "doc": "Receives the record; zeros unless one is taken, but left as it was on `mrhi_errorBusy`."
-            }
-          ],
-          "thread_safety": {
-            "class": "any_exclusive",
-            "object": "the instance"
-          },
-          "library": "reads the library's own diagnostic queue"
-        },
-        {
-          "kind": "function",
-          "name": "instance_get_driver_fault_count",
-          "object": "instance",
-          "doc": "Returns how many breaches of the driver SPI the validation layer has found on the instance and its devices: frames no driver could translate, and driver answers no core could trust. Builds without the layer (MAUL_RHI_VALIDATION) find none.",
-          "returns": {
-            "type": "uint64",
-            "doc": "The count; 0 for a NULL instance or a build without the layer."
-          },
-          "args": [
-            {
-              "name": "instance",
-              "type": "opaque.instance",
-              "pointer": "const",
-              "doc": "The instance."
-            }
-          ],
-          "thread_safety": {
-            "class": "any"
-          },
-          "library": "reads the library's validation layer count"
-        },
-        {
-          "kind": "function",
-          "name": "default_adapter_request_def",
-          "doc": "Returns the default adapter request def: the driver's own order, software rasterizers allowed.",
-          "returns": {
-            "type": "struct.adapter_request_def",
-            "doc": "The def, with a valid cookie."
-          },
-          "args": [],
-          "thread_safety": {
-            "class": "any"
-          },
-          "library": "fills a def with the library's defaults"
-        },
-        {
-          "kind": "function",
-          "name": "instance_request_adapters",
-          "object": "instance",
-          "doc": "Asks the instance's drivers for adapters. The request is answered by one mrhi_instanceAdaptersFound record; until then, mrhiInstance_GetAdapters lists the adapters found before.",
-          "returns": {
-            "type": "result",
-            "doc": "`mrhi_success` with the request accepted; `mrhi_errorInvalid` for a NULL argument or a def without its cookie; `mrhi_errorStale` for a compatible surface the instance no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorCapacity` when the notification queue has no room for the answer; `mrhi_errorBusy` for a call from inside the instance's allocator; or the status a driver refuses the search with, in which case no answer follows."
-          },
-          "args": [
-            {
-              "name": "instance",
-              "type": "opaque.instance",
-              "pointer": "mutable",
-              "doc": "The instance."
-            },
-            {
-              "name": "def",
-              "type": "struct.adapter_request_def",
-              "pointer": "const",
-              "doc": "The adapters to look for."
-            },
-            {
-              "name": "request_out",
-              "type": "id.request_id",
-              "pointer": "mutable",
-              "doc": "Receives the request's id; the null id on any failure."
-            }
-          ],
-          "thread_safety": {
-            "class": "any_exclusive",
-            "object": "the instance"
-          },
-          "mapping": {
-            "vulkan": {
-              "class": "direct",
-              "note": "vkEnumeratePhysicalDevices at the next poll"
-            },
-            "d3d12": {
-              "class": "direct",
-              "note": "EnumAdapterByGpuPreference at the next poll"
-            },
-            "metal": {
-              "class": "direct",
-              "note": "MTLCopyAllDevices at the next poll"
-            },
-            "web_gpu": {
-              "class": "direct",
-              "note": "requestAdapter, answered when its promise settles"
-            }
-          }
-        },
-        {
-          "kind": "function",
-          "name": "instance_take_notification",
-          "object": "instance",
-          "doc": "Takes the oldest record from the instance's notification queue, first polling its drivers for finished work.",
-          "returns": {
-            "type": "result",
-            "doc": "`mrhi_success` with a record; `mrhi_empty` when the queue is drained; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorBusy` for a call from inside the instance's allocator."
-          },
-          "args": [
-            {
-              "name": "instance",
-              "type": "opaque.instance",
-              "pointer": "mutable",
-              "doc": "The instance."
-            },
-            {
-              "name": "notification_out",
-              "type": "struct.instance_notification",
-              "pointer": "mutable",
-              "doc": "Receives the record; zeros unless one is taken, but left as it was on `mrhi_errorBusy`."
-            }
-          ],
-          "thread_safety": {
-            "class": "any_exclusive",
-            "object": "the instance"
-          },
-          "library": "reads the library's own notification queue"
-        },
-        {
-          "kind": "function",
-          "name": "instance_get_adapters",
-          "object": "instance",
-          "doc": "Lists the adapters the last answered request found, best first by its preference.",
-          "returns": {
-            "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL instance or count, or a NULL array with a capacity."
-          },
-          "args": [
-            {
-              "name": "instance",
-              "type": "opaque.instance",
-              "pointer": "mutable",
-              "doc": "The instance."
-            },
-            {
-              "name": "adapters_out",
-              "type": "id.adapter_id",
-              "pointer": "mutable",
-              "doc": "Receives up to capacity ids; zeros, as many as capacity, on any failure. May be NULL when capacity is 0."
-            },
-            {
-              "name": "capacity",
-              "type": "size",
-              "doc": "The ids adapters holds."
-            },
-            {
-              "name": "count_out",
-              "type": "size",
-              "pointer": "mutable",
-              "doc": "Receives the number of adapters, which may exceed capacity; 0 on any failure."
-            }
-          ],
-          "thread_safety": {
-            "class": "any_exclusive",
-            "object": "the instance"
-          },
-          "library": "reads the adapters the library found"
-        },
-        {
-          "kind": "function",
-          "name": "adapter_get_info",
-          "object": "adapter",
-          "doc": "Reads what an adapter is.",
-          "returns": {
-            "type": "result",
-            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorStale` for an adapter the instance no longer has."
-          },
-          "args": [
-            {
-              "name": "instance",
-              "type": "opaque.instance",
-              "pointer": "mutable",
-              "doc": "The instance."
-            },
-            {
-              "name": "adapter",
-              "type": "id.adapter_id",
-              "doc": "The adapter."
-            },
-            {
-              "name": "info_out",
-              "type": "struct.adapter_info",
-              "pointer": "mutable",
-              "doc": "Receives the facts; zeros on any failure."
-            }
-          ],
-          "thread_safety": {
-            "class": "any_exclusive",
-            "object": "the instance"
-          },
-          "library": "reads what the library kept of an adapter"
-        }
-      ]
-    },
-    {
-      "name": "capabilities",
-      "doc": "What an adapter can do: the optional features and the limits, each mapped onto the four APIs in docs/contract/mappings.md.",
-      "includes": [
-        "instance"
-      ],
-      "items": [
         {
           "kind": "struct",
           "name": "features",
@@ -3177,6 +2639,573 @@
             }
           ]
         },
+        {
+          "kind": "struct",
+          "name": "adapter_request_def",
+          "def": true,
+          "doc": "Which adapters a request looks for. Build it with mrhiDefaultAdapterRequestDef.",
+          "members": [
+            {
+              "name": "preference",
+              "type": "enum.power_preference"
+            },
+            {
+              "name": "allow_software",
+              "type": "bool",
+              "doc": "Whether software rasterizers may answer."
+            },
+            {
+              "name": "compatible_surface",
+              "type": "id.surface_id",
+              "doc": "A surface every adapter found must present to, or a null id for none."
+            },
+            {
+              "name": "features",
+              "type": "struct.features",
+              "doc": "The optional features every adapter found must grant."
+            },
+            {
+              "name": "limits",
+              "type": "struct.limits",
+              "doc": "The limits every adapter found must grant, at least the floor."
+            },
+            {
+              "name": "max_adapters",
+              "type": "uint32",
+              "doc": "The most adapters to list, the best by the preference; 0 for all. An adapter that does not suit the request leaves its place to the next. On Direct3D 12, where reading an adapter takes a tenth of a second and more, a search with a number looks at no more adapters than it needs, and holds what it opened until the program opens a device, searches again or ends the instance."
+            }
+          ],
+          "mapping": {
+            "vulkan": {
+              "class": "direct",
+              "note": "vkEnumeratePhysicalDevices, sorted by the preference"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "IDXGIFactory6::EnumAdapterByGpuPreference, and a D3D12 device made on each adapter looked at"
+            },
+            "metal": {
+              "class": "direct",
+              "note": "MTLCopyAllDevices, sorted by the preference"
+            },
+            "web_gpu": {
+              "class": "direct",
+              "note": "navigator.gpu.requestAdapter with powerPreference"
+            }
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "instance_notification_kind",
+          "doc": "What an instance notification reports.",
+          "values": [
+            {
+              "name": "instance_adapters_found",
+              "value": 0,
+              "doc": "An adapter request is answered: its outcome is mrhi_success, and mrhiInstance_GetAdapters lists the adapters, mrhi_errorCapacity when one the instance has no room for may belong among them, mrhi_errorStale when its compatible surface ended before the answer, or another error."
+            },
+            {
+              "name": "instance_device_ready",
+              "value": 1,
+              "doc": "A device finished opening: its outcome is mrhi_success and the device is ready, or an error and the device failed. A device destroyed while opening answers mrhi_errorStale."
+            }
+          ],
+          "library": "kinds of the library's own notification queue"
+        },
+        {
+          "kind": "struct",
+          "name": "instance_notification",
+          "doc": "A record from an instance's notification queue.",
+          "members": [
+            {
+              "name": "kind",
+              "type": "enum.instance_notification_kind"
+            },
+            {
+              "name": "request",
+              "type": "id.request_id",
+              "doc": "The request the record answers."
+            },
+            {
+              "name": "outcome",
+              "type": "result",
+              "doc": "How the request ended."
+            }
+          ],
+          "library": "a record of the library's own notification queue"
+        },
+        {
+          "kind": "struct",
+          "name": "instance_limits",
+          "doc": "The named limits of an instance.",
+          "members": [
+            {
+              "name": "chain_depth",
+              "type": "uint32",
+              "doc": "Chained structs one def may carry; 8 by default."
+            },
+            {
+              "name": "notifications",
+              "type": "uint32",
+              "doc": "Records the notification queue holds; 64 by default."
+            },
+            {
+              "name": "adapters",
+              "type": "uint32",
+              "doc": "Adapters the instance keeps; 16 by default."
+            },
+            {
+              "name": "surfaces",
+              "type": "uint32",
+              "doc": "Surfaces the instance holds at once; 16 by default."
+            },
+            {
+              "name": "diagnostics",
+              "type": "uint32",
+              "doc": "Records the diagnostic queue holds; 0 by default, keeping none."
+            }
+          ],
+          "library": "sizes of the library's own tables"
+        },
+        {
+          "kind": "struct",
+          "name": "external_driver_def",
+          "chained": true,
+          "doc": "A driver made outside the library against its SPI headers (maul-rhi/spi), chained on an instance def with the type mrhi_structExternalDriver. The instance starts it instead of the build's own driver. From a successful create the instance owns it and destroys it at its end; when the create fails, the program still owns it.",
+          "members": [
+            {
+              "name": "vtable",
+              "type": "void",
+              "pointer": "const",
+              "doc": "The driver's mrhiInstanceDriverVtable, of this library's MRHI_SPI_VERSION."
+            },
+            {
+              "name": "driver",
+              "type": "void",
+              "pointer": "mutable",
+              "doc": "The driver's own pointer, passed to each of its functions."
+            }
+          ],
+          "library": "hands the library a driver of its SPI, whatever API that driver speaks"
+        },
+        {
+          "kind": "struct",
+          "name": "instance_def",
+          "def": true,
+          "doc": "How an instance is made. Build it with mrhiDefaultInstanceDef.",
+          "members": [
+            {
+              "name": "abi_version",
+              "type": "uint32",
+              "doc": "MRHI_ABI_VERSION, as the program was built: the release whose binary interface it expects."
+            },
+            {
+              "name": "allocator",
+              "type": "struct.allocator"
+            },
+            {
+              "name": "limits",
+              "type": "struct.instance_limits"
+            }
+          ],
+          "mapping": {
+            "vulkan": {
+              "class": "direct",
+              "note": "VkInstanceCreateInfo"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "the DXGI factory's flags"
+            },
+            "metal": {
+              "class": "direct",
+              "note": "nothing: devices are found directly"
+            },
+            "web_gpu": {
+              "class": "direct",
+              "note": "the navigator.gpu object"
+            }
+          }
+        },
+        {
+          "kind": "constant",
+          "name": "instance_def_cookie",
+          "value": 1836214638,
+          "doc": "The cookie of an instance def, which mrhiDefaultInstanceDef sets and the instance checks."
+        },
+        {
+          "kind": "function",
+          "name": "default_instance_def",
+          "doc": "Returns the default instance def, built in the program from the headers it includes: their ABI version, the C library's allocator and the default limits (8 chained structs per def, 64 notifications, 16 adapters, 16 surfaces). Being the program's own, it lets the instance refuse a program built against another release rather than read a def of another layout.",
+          "returns": {
+            "type": "struct.instance_def",
+            "doc": "The def, with a valid cookie."
+          },
+          "args": [],
+          "thread_safety": {
+            "class": "any"
+          },
+          "library": "fills a def in the program's build",
+          "inline_body": [
+            "#ifdef __cplusplus",
+            "mrhiInstanceDef def = {};",
+            "#else",
+            "mrhiInstanceDef def = {0};",
+            "#endif",
+            "def.cookie = MRHI_INSTANCE_DEF_COOKIE;",
+            "def.abiVersion = MRHI_ABI_VERSION;",
+            "def.limits.chainDepth = 8;",
+            "def.limits.notifications = 64;",
+            "def.limits.adapters = 16;",
+            "def.limits.surfaces = 16;",
+            "return def;"
+          ]
+        },
+        {
+          "kind": "function",
+          "name": "create_instance",
+          "doc": "Makes an instance.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument, a def without its cookie, a zero limit, an allocator with one function, an external driver without a vtable or with one smaller than the library knows or lacking a function, or an external driver beside the test driver or Vulkan structs; `mrhi_errorVersion` when the def carries its cookie but was stamped by another release's headers (its abiVersion is not MRHI_ABI_VERSION), checked before anything else of the def is read, or an external driver's SPI version is not the library's; `mrhi_errorUnsupported` for a critical extension the library does not know, such as mrhiTestDriverDef in a build without the test driver; `mrhi_errorCapacity` when the chain is deeper than the limit or the allocator fails."
+          },
+          "args": [
+            {
+              "name": "def",
+              "type": "struct.instance_def",
+              "pointer": "const",
+              "doc": "The instance to make."
+            },
+            {
+              "name": "instance_out",
+              "type": "opaque.instance",
+              "pointer": "out",
+              "doc": "Receives the instance; set to NULL on failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "direct",
+              "note": "vkCreateInstance"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "CreateDXGIFactory2"
+            },
+            "metal": {
+              "class": "direct",
+              "note": "nothing to make: the driver keeps its own state"
+            },
+            "web_gpu": {
+              "class": "direct",
+              "note": "navigator.gpu, checked present"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "destroy_instance",
+          "doc": "Destroys an instance. While any of its devices exists, or from inside its allocator, it refuses, counting the call as misuse and destroying nothing.",
+          "args": [
+            {
+              "name": "instance",
+              "type": "opaque.instance",
+              "pointer": "mutable",
+              "doc": "The instance, or NULL for nothing."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the instance"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "direct",
+              "note": "vkDestroyInstance"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "releasing the factory"
+            },
+            "metal": {
+              "class": "direct",
+              "note": "releasing the driver's state"
+            },
+            "web_gpu": {
+              "class": "direct",
+              "note": "dropping the references"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "instance_get_misuse",
+          "object": "instance",
+          "doc": "Returns how many calls the instance has refused as invalid input (mrhi_errorInvalid), past a fixed bound (mrhi_errorLimit) or from inside its allocator (mrhi_errorBusy): a count release builds can watch to catch a caller's bugs. Stale ids are not misuse.",
+          "returns": {
+            "type": "uint64",
+            "doc": "The count; 0 for a NULL instance."
+          },
+          "args": [
+            {
+              "name": "instance",
+              "type": "opaque.instance",
+              "pointer": "mutable",
+              "doc": "The instance."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the instance"
+          },
+          "library": "reads the library's misuse count"
+        },
+        {
+          "kind": "function",
+          "name": "instance_take_diagnostic",
+          "object": "instance",
+          "doc": "Takes the oldest record from the instance's diagnostic queue, which holds a record for each call the instance refused as invalid input and, in a build with the validation layer, for each rule of the driver SPI its driver or its devices' drivers broke, up to the diagnostics limit; those past it are counted but not recorded.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success` with a record; `mrhi_empty` when the queue is drained or keeps none; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorBusy` for a call from inside the instance's allocator."
+          },
+          "args": [
+            {
+              "name": "instance",
+              "type": "opaque.instance",
+              "pointer": "mutable",
+              "doc": "The instance."
+            },
+            {
+              "name": "diagnostic_out",
+              "type": "struct.diagnostic",
+              "pointer": "mutable",
+              "doc": "Receives the record; zeros unless one is taken, but left as it was on `mrhi_errorBusy`."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the instance"
+          },
+          "library": "reads the library's own diagnostic queue"
+        },
+        {
+          "kind": "function",
+          "name": "instance_get_driver_fault_count",
+          "object": "instance",
+          "doc": "Returns how many breaches of the driver SPI the validation layer has found on the instance and its devices: frames no driver could translate, and driver answers no core could trust. Builds without the layer (MAUL_RHI_VALIDATION) find none.",
+          "returns": {
+            "type": "uint64",
+            "doc": "The count; 0 for a NULL instance or a build without the layer."
+          },
+          "args": [
+            {
+              "name": "instance",
+              "type": "opaque.instance",
+              "pointer": "const",
+              "doc": "The instance."
+            }
+          ],
+          "thread_safety": {
+            "class": "any"
+          },
+          "library": "reads the library's validation layer count"
+        },
+        {
+          "kind": "function",
+          "name": "default_limits",
+          "doc": "Returns the floor limits, which every adapter of every driver meets: WebGPU's defaults, 64 root block bytes, no heaps and 2 frames in flight.",
+          "returns": {
+            "type": "struct.limits",
+            "doc": "The floor."
+          },
+          "args": [],
+          "thread_safety": {
+            "class": "any"
+          },
+          "library": "returns the floor the library promises, WebGPU's defaults"
+        },
+        {
+          "kind": "function",
+          "name": "default_adapter_request_def",
+          "doc": "Returns the default adapter request def: the driver's own order, software rasterizers allowed.",
+          "returns": {
+            "type": "struct.adapter_request_def",
+            "doc": "The def, with a valid cookie."
+          },
+          "args": [],
+          "thread_safety": {
+            "class": "any"
+          },
+          "library": "fills a def with the library's defaults"
+        },
+        {
+          "kind": "function",
+          "name": "instance_request_adapters",
+          "object": "instance",
+          "doc": "Asks the instance's drivers for adapters. The request is answered by one mrhi_instanceAdaptersFound record; until then, mrhiInstance_GetAdapters lists the adapters found before.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success` with the request accepted; `mrhi_errorInvalid` for a NULL argument or a def without its cookie, with an unknown preference or with limits below the floor; `mrhi_errorStale` for a compatible surface the instance no longer has; `mrhi_errorUnsupported` for a critical extension the library does not know; `mrhi_errorCapacity` when the notification queue has no room for the answer; `mrhi_errorBusy` for a call from inside the instance's allocator; or the status a driver refuses the search with, in which case no answer follows."
+          },
+          "args": [
+            {
+              "name": "instance",
+              "type": "opaque.instance",
+              "pointer": "mutable",
+              "doc": "The instance."
+            },
+            {
+              "name": "def",
+              "type": "struct.adapter_request_def",
+              "pointer": "const",
+              "doc": "The adapters to look for."
+            },
+            {
+              "name": "request_out",
+              "type": "id.request_id",
+              "pointer": "mutable",
+              "doc": "Receives the request's id; the null id on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the instance"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "direct",
+              "note": "vkEnumeratePhysicalDevices at the next poll"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "EnumAdapterByGpuPreference at the next poll"
+            },
+            "metal": {
+              "class": "direct",
+              "note": "MTLCopyAllDevices at the next poll"
+            },
+            "web_gpu": {
+              "class": "direct",
+              "note": "requestAdapter, answered when its promise settles"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "instance_take_notification",
+          "object": "instance",
+          "doc": "Takes the oldest record from the instance's notification queue, first polling its drivers for finished work.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success` with a record; `mrhi_empty` when the queue is drained; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorBusy` for a call from inside the instance's allocator."
+          },
+          "args": [
+            {
+              "name": "instance",
+              "type": "opaque.instance",
+              "pointer": "mutable",
+              "doc": "The instance."
+            },
+            {
+              "name": "notification_out",
+              "type": "struct.instance_notification",
+              "pointer": "mutable",
+              "doc": "Receives the record; zeros unless one is taken, but left as it was on `mrhi_errorBusy`."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the instance"
+          },
+          "library": "reads the library's own notification queue"
+        },
+        {
+          "kind": "function",
+          "name": "instance_get_adapters",
+          "object": "instance",
+          "doc": "Lists the adapters the last answered request found, best first by its preference.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL instance or count, or a NULL array with a capacity."
+          },
+          "args": [
+            {
+              "name": "instance",
+              "type": "opaque.instance",
+              "pointer": "mutable",
+              "doc": "The instance."
+            },
+            {
+              "name": "adapters_out",
+              "type": "id.adapter_id",
+              "pointer": "mutable",
+              "doc": "Receives up to capacity ids; zeros, as many as capacity, on any failure. May be NULL when capacity is 0."
+            },
+            {
+              "name": "capacity",
+              "type": "size",
+              "doc": "The ids adapters holds."
+            },
+            {
+              "name": "count_out",
+              "type": "size",
+              "pointer": "mutable",
+              "doc": "Receives the number of adapters, which may exceed capacity; 0 on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the instance"
+          },
+          "library": "reads the adapters the library found"
+        },
+        {
+          "kind": "function",
+          "name": "adapter_get_info",
+          "object": "adapter",
+          "doc": "Reads what an adapter is.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorStale` for an adapter the instance no longer has."
+          },
+          "args": [
+            {
+              "name": "instance",
+              "type": "opaque.instance",
+              "pointer": "mutable",
+              "doc": "The instance."
+            },
+            {
+              "name": "adapter",
+              "type": "id.adapter_id",
+              "doc": "The adapter."
+            },
+            {
+              "name": "info_out",
+              "type": "struct.adapter_info",
+              "pointer": "mutable",
+              "doc": "Receives the facts; zeros on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the instance"
+          },
+          "library": "reads what the library kept of an adapter"
+        }
+      ]
+    },
+    {
+      "name": "capabilities",
+      "doc": "What an adapter can do: the optional features and the limits, each mapped onto the four APIs in docs/contract/mappings.md.",
+      "includes": [
+        "instance"
+      ],
+      "items": [
         {
           "kind": "enum",
           "name": "format",
@@ -6570,20 +6599,6 @@
               }
             }
           ]
-        },
-        {
-          "kind": "function",
-          "name": "default_limits",
-          "doc": "Returns the floor limits, which every adapter of every driver meets: WebGPU's defaults, 64 root block bytes, no heaps and 2 frames in flight.",
-          "returns": {
-            "type": "struct.limits",
-            "doc": "The floor."
-          },
-          "args": [],
-          "thread_safety": {
-            "class": "any"
-          },
-          "library": "returns the floor the library promises, WebGPU's defaults"
         },
         {
           "kind": "function",
@@ -23880,5 +23895,5 @@
       ]
     }
   ],
-  "contract_version": 60
+  "contract_version": 61
 }

@@ -271,7 +271,7 @@ mrhiResult mrhiPass_BeginOcclusionQuery(mrhiDevice* device, mrhiPassId id, uint3
     }
     // Open even when refused for capacity, so that its end is not misuse.
     pass->occlusionOpen = true;
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommand* record = mrhiTakeCommands(device, pass, mrhiCommandBeginOcclusionQuery, 1);
     if (record == nullptr)
     {
         return mrhi_errorCapacity;
@@ -297,7 +297,7 @@ mrhiResult mrhiPass_EndOcclusionQuery(mrhiDevice* device, mrhiPassId id)
         return mrhiDeviceMisuse(device, mrhi_diagnosticOcclusionQuery);
     }
     pass->occlusionOpen = false;
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommand* record = mrhiTakeCommands(device, pass, mrhiCommandEndOcclusionQuery, 1);
     if (record == nullptr)
     {
         return mrhi_errorCapacity;
@@ -336,7 +336,7 @@ mrhiResult mrhiPass_BeginStatisticsQuery(mrhiDevice* device, mrhiPassId id, mrhi
     pass->statisticsOpen = true;
     pass->statisticsQuery = query;
     pass->statisticsSet = slot->handle;
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommand* record = mrhiTakeCommands(device, pass, mrhiCommandBeginStatisticsQuery, 1);
     if (record == nullptr)
     {
         return mrhi_errorCapacity;
@@ -362,7 +362,7 @@ mrhiResult mrhiPass_EndStatisticsQuery(mrhiDevice* device, mrhiPassId id)
         return mrhiDeviceMisuse(device, mrhi_diagnosticStatisticsQuery);
     }
     pass->statisticsOpen = false;
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommand* record = mrhiTakeCommands(device, pass, mrhiCommandEndStatisticsQuery, 1);
     if (record == nullptr)
     {
         return mrhi_errorCapacity;
@@ -412,7 +412,7 @@ mrhiResult mrhiPass_ResolveQueries(mrhiDevice* device, mrhiPassId id, mrhiQueryS
     {
         return mrhiDeviceMisuse(device, fault);
     }
-    mrhiCommand* record = mrhiTakeCommands(device, pass, 1);
+    mrhiCommand* record = mrhiTakeCommands(device, pass, mrhiCommandResolveQueries, 1);
     if (record == nullptr)
     {
         return mrhi_errorCapacity;

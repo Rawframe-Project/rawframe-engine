@@ -93,6 +93,12 @@ static void Check(const mrhiVulkanRecording* recording, const mrhiVulkanPipeline
 
 void mrhiVulkanGuardPass(mrhiVulkanRecording* recording)
 {
+    const uint64_t types = recording->pass->commandTypes;
+    recording->guardedAt = recording->slot->guardUsed;
+    if ((types & MRHI_COMMAND_BIT(mrhiCommandDispatchIndirect)) == 0)
+    {
+        return;
+    }
     const Walk first = {.recording = recording, .chunk = recording->pass->firstChunk};
     VkDeviceSize bytes = 0;
     Walk walk = first;
@@ -102,11 +108,6 @@ void mrhiVulkanGuardPass(mrhiVulkanRecording* recording)
     }
     const mrhiVulkanFrames* frames = recording->frames;
     mrhiVulkanSlot* slot = recording->slot;
-    recording->guardedAt = slot->guardUsed;
-    if (bytes == 0)
-    {
-        return;
-    }
     if (frames->guardBytes - slot->guardUsed < bytes)
     {
         recording->status = mrhi_errorCapacity;

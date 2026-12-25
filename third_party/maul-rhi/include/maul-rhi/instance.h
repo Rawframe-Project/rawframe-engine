@@ -111,6 +111,138 @@ extern "C"
         uint32_t generation;
     } mrhiSurfaceId;
 
+    // The optional features. The floor (compute, indirect draws, instancing,
+    // the texture kinds, independent blend, occlusion queries) needs no
+    // request.
+    typedef struct mrhiFeatures
+    {
+        // Timestamps at pass boundaries, and nowhere else: no query is written
+        // at a draw or a dispatch.
+        bool timestampQuery;
+        // Pipeline statistics queries (query_pipeline_statistics).
+        bool pipelineStatisticsQuery;
+        // BC1 to BC7 textures.
+        bool textureCompressionBc;
+        // ETC2 and EAC textures.
+        bool textureCompressionEtc2;
+        // ASTC LDR textures.
+        bool textureCompressionAstc;
+        // Filtering of 32-bit float textures.
+        bool float32Filterable;
+        // Rendering to rg11b10ufloat, blended or multisampled at 4 samples and
+        // resolved.
+        bool rg11b10Renderable;
+        // Blending with a second fragment output.
+        bool dualSourceBlending;
+        // Depth clamped instead of clipped, for shadow pancaking.
+        bool unclippedDepth;
+        // 16-bit floats in shaders.
+        bool shaderF16;
+        // Subgroup operations.
+        bool subgroups;
+        // 64-bit integers in shaders.
+        bool shaderInt64;
+        // A first instance other than zero in indirect draws.
+        bool indirectFirstInstance;
+        // Counted multi-draw indirect (mrhiPass_DrawIndirectCount,
+        // mrhiPass_DrawIndexedIndirectCount): up to a maximum of indirect
+        // draws, the number drawn written on the GPU.
+        bool multiDrawIndirectCount;
+        // Rendering several views in one pass (mrhiPassDef's viewCount), each
+        // into a layer of the targets.
+        bool multiview;
+        // A heap of sampled textures and samplers.
+        bool bindlessSampling;
+        // A heap of every resource kind but uniform buffers.
+        bool bindlessHeterogeneous;
+        // When surface images reach the screen
+        // (mrhiResource_RequestPresentTime).
+        bool presentTiming;
+        // Surface images shown no earlier than a time the program sets
+        // (mrhiResource_SetTargetTime).
+        bool presentTimingTarget;
+        // Textures shared with a device in another process, the two taking
+        // turns on each (mrhi_textureShared, mrhiTexture_ExportShared,
+        // mrhiImportSharedTexture).
+        bool sharedTextures;
+    } mrhiFeatures;
+
+    // The limits: WebGPU's floor in the contract's terms. An adapter reports
+    // its values; a device def requests values, the defaults being the floor.
+    typedef struct mrhiLimits
+    {
+        // The width and height of a 2D or cube texture.
+        uint32_t textureDimension2d;
+        // Each dimension of a 3D texture.
+        uint32_t textureDimension3d;
+        // The layers of an array texture.
+        uint32_t textureArrayLayers;
+        // Binding tables a pipeline declares.
+        uint32_t bindingTables;
+        // Slots in one binding table.
+        uint32_t bindingsPerTable;
+        // Sampled textures one shader stage binds.
+        uint32_t sampledTexturesPerStage;
+        // Samplers one shader stage binds.
+        uint32_t samplersPerStage;
+        // Storage buffers one shader stage binds.
+        uint32_t storageBuffersPerStage;
+        // Storage textures one shader stage binds.
+        uint32_t storageTexturesPerStage;
+        // Uniform buffers one shader stage binds.
+        uint32_t uniformBuffersPerStage;
+        // The bytes of one uniform buffer binding.
+        uint32_t uniformBindingBytes;
+        // The bytes of one storage buffer binding.
+        uint64_t storageBindingBytes;
+        // The alignment of a uniform binding's offset, a power of two; lower is
+        // better.
+        uint32_t uniformOffsetAlignment;
+        // The alignment of a storage binding's offset, a power of two; lower is
+        // better.
+        uint32_t storageOffsetAlignment;
+        // Vertex buffers a pipeline reads.
+        uint32_t vertexBuffers;
+        // Binding tables and vertex buffers together.
+        uint32_t tablesPlusVertexBuffers;
+        // The bytes of one buffer.
+        uint64_t bufferBytes;
+        // Vertex attributes a pipeline reads.
+        uint32_t vertexAttributes;
+        // The stride of one vertex buffer.
+        uint32_t vertexStride;
+        // Four-component variables passed between shader stages.
+        uint32_t interStageVariables;
+        // Color targets of one render pass.
+        uint32_t colorAttachments;
+        // The bytes of all color targets in one sample.
+        uint32_t colorBytesPerSample;
+        // The workgroup memory of one compute pipeline.
+        uint32_t workgroupStorageBytes;
+        // The invocations of one workgroup.
+        uint32_t workgroupInvocations;
+        // A workgroup's size in x.
+        uint32_t workgroupSizeX;
+        // A workgroup's size in y.
+        uint32_t workgroupSizeY;
+        // A workgroup's size in z.
+        uint32_t workgroupSizeZ;
+        // Workgroups one dispatch has in each dimension.
+        uint32_t workgroupsPerDimension;
+        // The bytes of the root block each draw or dispatch sets.
+        uint32_t rootBlockBytes;
+        // Entries of the resource heap; 0 without a bindless feature, at most
+        // 65536 portably.
+        uint32_t heapSize;
+        // Entries of the sampler heap; 0 without a bindless feature.
+        uint32_t samplerHeapSize;
+        // Frames recorded while earlier ones still run on the GPU.
+        uint32_t framesInFlight;
+        // The views a multiview pass renders at most (mrhiPassDef's viewCount);
+        // 1 without the multiview feature.
+        uint32_t multiviewViews;
+    } mrhiLimits;
+
     // Which adapters a request looks for. Build it with
     // mrhiDefaultAdapterRequestDef.
     typedef struct mrhiAdapterRequestDef
@@ -123,6 +255,17 @@ extern "C"
         bool allowSoftware;
         // A surface every adapter found must present to, or a null id for none.
         mrhiSurfaceId compatibleSurface;
+        // The optional features every adapter found must grant.
+        mrhiFeatures features;
+        // The limits every adapter found must grant, at least the floor.
+        mrhiLimits limits;
+        // The most adapters to list, the best by the preference; 0 for all. An
+        // adapter that does not suit the request leaves its place to the next.
+        // On Direct3D 12, where reading an adapter takes a tenth of a second
+        // and more, a search with a number looks at no more adapters than it
+        // needs, and holds what it opened until the program opens a device,
+        // searches again or ends the instance.
+        uint32_t maxAdapters;
     } mrhiAdapterRequestDef;
 
     // What an instance notification reports.
@@ -131,8 +274,10 @@ extern "C"
     enum
     {
         // An adapter request is answered: its outcome is mrhi_success, and
-        // mrhiInstance_GetAdapters lists the adapters, mrhi_errorStale when its
-        // compatible surface ended before the answer, or another error.
+        // mrhiInstance_GetAdapters lists the adapters, mrhi_errorCapacity when
+        // one the instance has no room for may belong among them,
+        // mrhi_errorStale when its compatible surface ended before the answer,
+        // or another error.
         mrhi_instanceAdaptersFound = 0,
         // A device finished opening: its outcome is mrhi_success and the device
         // is ready, or an error and the device failed. A device destroyed while
@@ -292,6 +437,14 @@ extern "C"
     /// Safe from any thread.
     MRHI_API uint64_t mrhiInstance_GetDriverFaultCount(const mrhiInstance* instance);
 
+    /// Returns the floor limits, which every adapter of every driver meets:
+    /// WebGPU's defaults, 64 root block bytes, no heaps and 2 frames in flight.
+    ///
+    /// @return The floor.
+    /// @par Thread safety
+    /// Safe from any thread.
+    MRHI_API mrhiLimits mrhiDefaultLimits(void);
+
     /// Returns the default adapter request def: the driver's own order,
     /// software rasterizers allowed.
     ///
@@ -309,7 +462,8 @@ extern "C"
     /// @param requestOut  Receives the request's id; the null id on any
     ///                    failure.
     /// @return `mrhi_success` with the request accepted; `mrhi_errorInvalid`
-    /// for a NULL argument or a def without its cookie; `mrhi_errorStale` for a
+    /// for a NULL argument or a def without its cookie, with an unknown
+    /// preference or with limits below the floor; `mrhi_errorStale` for a
     /// compatible surface the instance no longer has; `mrhi_errorUnsupported`
     /// for a critical extension the library does not know; `mrhi_errorCapacity`
     /// when the notification queue has no room for the answer; `mrhi_errorBusy`

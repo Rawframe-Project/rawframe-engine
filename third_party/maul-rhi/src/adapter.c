@@ -8,6 +8,7 @@
 #include "capabilities_core.h"
 #include "chain.h"
 #include "instance_core.h"
+#include "invariant.h"
 #include "label.h"
 #include "outputs.h"
 
@@ -21,6 +22,7 @@ mrhiAdapterRequestDef mrhiDefaultAdapterRequestDef(void)
     def.cookie = ADAPTER_REQUEST_DEF_COOKIE;
     def.preference = mrhi_powerDefault;
     def.allowSoftware = true;
+    def.limits = mrhiDefaultLimits();
     return def;
 }
 
@@ -36,38 +38,45 @@ static int Rank(mrhiAdapterKind kind, mrhiPowerPreference preference)
     return preference == mrhi_powerHigh ? high[kind] : low[kind];
 }
 
-static void SortListing(mrhiInstance* instance, mrhiPowerPreference preference)
+// Orders the adapters found by the preference, keeping the driver's order
+// among equals.
+static void SortFound(mrhiInstance* instance, size_t count, mrhiPowerPreference preference)
 {
-    uint32_t* listing = instance->listing;
-    for (uint32_t i = 1; i < instance->listed; ++i)
+    mrhiDriverAdapter* found = instance->found;
+    for (size_t i = 1; i < count; ++i)
     {
-        uint32_t slot = listing[i];
-        int rank = Rank(instance->slots[slot].adapter.info.kind, preference);
-        uint32_t j = i;
-        while (j > 0 && Rank(instance->slots[listing[j - 1]].adapter.info.kind, preference) > rank)
+        const mrhiDriverAdapter adapter = found[i];
+        int rank = Rank(adapter.info.kind, preference);
+        size_t j = i;
+        while (j > 0 && Rank(found[j - 1].info.kind, preference) > rank)
         {
-            listing[j] = listing[j - 1];
+            found[j] = found[j - 1];
             --j;
         }
-        listing[j] = slot;
+        found[j] = adapter;
     }
 }
 
-static uint32_t SlotFor(mrhiInstance* instance, uint64_t handle)
+// The slot of the adapter a handle names: limits.adapters when none has it.
+static uint32_t SlotOf(const mrhiInstance* instance, uint64_t handle)
 {
-    uint32_t free = instance->limits.adapters;
-    for (uint32_t i = 0; i < instance->limits.adapters; ++i)
+    uint32_t slot = 0;
+    while (slot < instance->limits.adapters &&
+           !(instance->slots[slot].inUse && instance->slots[slot].adapter.handle == handle))
     {
-        if (instance->slots[i].inUse && instance->slots[i].adapter.handle == handle)
-        {
-            return i;
-        }
-        if (!instance->slots[i].inUse && free == instance->limits.adapters)
-        {
-            free = i;
-        }
+        ++slot;
     }
-    return free;
+    return slot;
+}
+
+static uint32_t FreeSlot(const mrhiInstance* instance)
+{
+    uint32_t slot = 0;
+    while (slot < instance->limits.adapters && instance->slots[slot].inUse)
+    {
+        ++slot;
+    }
+    return slot;
 }
 
 // Rebuilds the table and the listing from what the driver found. An
@@ -123,56 +132,102 @@ MRHI_NODISCARD static bool Presents(const mrhiInstance* instance, const mrhiPend
     return caps.presentable;
 }
 
-mrhiResult mrhiRefreshAdapters(mrhiInstance* instance, const mrhiPending* search)
+// Puts an adapter's facts into what the contract promises, then tells
+// whether it suits the search.
+MRHI_NODISCARD static bool Suits(const mrhiInstance* instance, const mrhiPending* search,
+                                 mrhiDriverAdapter* adapter)
 {
-    // A surface that ended before the answer leaves no adapter to list.
-    bool ended = search->compatibleSurface.index1 != 0 &&
-                 mrhiFindSurface(instance, search->compatibleSurface) == 0;
-    size_t total = 0;
-    if (instance->driver.vtable != nullptr)
+    if (instance->external)
     {
-        total = instance->driver.vtable->getAdapters(instance->driver.self, instance->found,
-                                                     instance->limits.adapters);
+        adapter->info.driver = mrhi_driverExternal;
     }
-    size_t count = total < instance->limits.adapters ? total : instance->limits.adapters;
-    count = ended ? 0 : count;
-    for (uint32_t i = 0; i < instance->limits.adapters; ++i)
+    // The program reads a kind the contract lists, and the name within its
+    // room up to its first byte that is not well-formed UTF-8.
+    if ((uint32_t)adapter->info.kind > mrhi_adapterSoftware)
+    {
+        adapter->info.kind = mrhi_adapterUnknown;
+    }
+    size_t room = adapter->info.nameLength <= MRHI_ADAPTER_NAME_BYTES ? adapter->info.nameLength
+                                                                      : MRHI_ADAPTER_NAME_BYTES;
+    adapter->info.nameLength = mrhiValidTextLength(adapter->info.name, room);
+    mrhiMaskFeatures(&adapter->features, adapter->info.driver);
+    adapter->features.presentTiming = adapter->features.presentTiming && MRHI_PRESENT_TIMES;
+    adapter->features.presentTimingTarget =
+        adapter->features.presentTimingTarget && MRHI_PRESENT_TIMES;
+    return (search->allowSoftware || adapter->info.kind != mrhi_adapterSoftware) &&
+           mrhiFeaturesWithin(&search->features, &adapter->features) &&
+           mrhiLimitsWithin(&search->limits, &adapter->limits) && MeetsFloor(instance, adapter) &&
+           Presents(instance, search, adapter);
+}
+
+// Fills the instance's found adapters with those that suit the search,
+// best first and no more than it asks for: how many, and whether some that
+// the instance has no room for may belong among them.
+static size_t Gather(mrhiInstance* instance, const mrhiPending* search, bool* fullOut)
+{
+    *fullOut = false;
+    if (instance->driver.vtable == nullptr)
+    {
+        return 0;
+    }
+    const uint32_t room = instance->limits.adapters;
+    const uint32_t wanted = search->maxAdapters;
+    mrhiDriverSearch asked = {
+        .preference = search->preference,
+        .allowSoftware = search->allowSoftware,
+        .most = wanted <= room ? wanted : room + 1,
+    };
+    for (;;)
+    {
+        size_t total = instance->driver.vtable->getAdapters(instance->driver.self, &asked,
+                                                            instance->found, room);
+        size_t count = total < room ? total : room;
+        size_t kept = 0;
+        for (size_t i = 0; i < count; ++i)
+        {
+            if (Suits(instance, search, &instance->found[i]))
+            {
+                instance->found[kept++] = instance->found[i];
+            }
+        }
+        // A driver that found as many as it was asked for may know more, in
+        // place of those that did not suit. One past the room tells that
+        // there are some.
+        if (kept < wanted && total == asked.most && asked.most <= room)
+        {
+            const uint32_t missing = wanted - (uint32_t)kept;
+            asked.most = missing <= room - asked.most ? asked.most + missing : room + 1;
+            continue;
+        }
+        SortFound(instance, kept, search->preference);
+        // One that was not read may be better than those kept, unless the
+        // driver's own order is the one asked for.
+        *fullOut = total > room &&
+                   (wanted == 0 || kept < wanted || search->preference != mrhi_powerDefault);
+        return wanted > 0 && kept > wanted ? wanted : kept;
+    }
+}
+
+// Lists the first count adapters found, each in the slot it had or a free
+// one, and makes the ids of all others stale.
+static void PlaceFound(mrhiInstance* instance, size_t count)
+{
+    const uint32_t slots = instance->limits.adapters;
+    for (uint32_t i = 0; i < slots; ++i)
     {
         instance->slots[i].seen = false;
     }
-    instance->listed = 0;
     for (size_t i = 0; i < count; ++i)
     {
-        mrhiDriverAdapter* adapter = &instance->found[i];
-        if (instance->external)
+        uint32_t slot = SlotOf(instance, instance->found[i].handle);
+        if (slot < slots)
         {
-            adapter->info.driver = mrhi_driverExternal;
+            instance->slots[slot].seen = true;
         }
-        // The program reads a kind the contract lists, and the name within
-        // its room up to its first byte that is not well-formed UTF-8.
-        if ((uint32_t)adapter->info.kind > mrhi_adapterSoftware)
-        {
-            adapter->info.kind = mrhi_adapterUnknown;
-        }
-        size_t room = adapter->info.nameLength <= MRHI_ADAPTER_NAME_BYTES ? adapter->info.nameLength
-                                                                          : MRHI_ADAPTER_NAME_BYTES;
-        adapter->info.nameLength = mrhiValidTextLength(adapter->info.name, room);
-        mrhiMaskFeatures(&adapter->features, adapter->info.driver);
-        adapter->features.presentTiming = adapter->features.presentTiming && MRHI_PRESENT_TIMES;
-        adapter->features.presentTimingTarget =
-            adapter->features.presentTimingTarget && MRHI_PRESENT_TIMES;
-        if ((!search->allowSoftware && adapter->info.kind == mrhi_adapterSoftware) ||
-            !MeetsFloor(instance, adapter) || !Presents(instance, search, adapter))
-        {
-            continue;
-        }
-        uint32_t slot = SlotFor(instance, adapter->handle);
-        instance->slots[slot].inUse = true;
-        instance->slots[slot].seen = true;
-        instance->slots[slot].adapter = *adapter;
-        instance->listing[instance->listed++] = slot;
     }
-    for (uint32_t i = 0; i < instance->limits.adapters; ++i)
+    // The adapters gone leave their slots first: only then is there one
+    // for each adapter found.
+    for (uint32_t i = 0; i < slots; ++i)
     {
         if (instance->slots[i].inUse && !instance->slots[i].seen)
         {
@@ -180,12 +235,37 @@ mrhiResult mrhiRefreshAdapters(mrhiInstance* instance, const mrhiPending* search
             ++instance->slots[i].generation;
         }
     }
-    SortListing(instance, search->preference);
+    instance->listed = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        uint32_t slot = SlotOf(instance, instance->found[i].handle);
+        slot = slot < slots ? slot : FreeSlot(instance);
+        MRHI_ASSERT(slot < slots);
+        instance->slots[slot].inUse = true;
+        instance->slots[slot].adapter = instance->found[i];
+        instance->listing[instance->listed++] = slot;
+    }
+}
+
+mrhiResult mrhiRefreshAdapters(mrhiInstance* instance, const mrhiPending* search)
+{
+    // A surface that ended before the answer leaves no adapter to list.
+    bool ended = search->compatibleSurface.index1 != 0 &&
+                 mrhiFindSurface(instance, search->compatibleSurface) == 0;
+    bool full = false;
+    PlaceFound(instance, ended ? 0 : Gather(instance, search, &full));
     if (ended)
     {
         return mrhi_errorStale;
     }
-    return total > count ? mrhi_errorCapacity : mrhi_success;
+    return full ? mrhi_errorCapacity : mrhi_success;
+}
+
+// Whether a program may ask for the limits, as for a device.
+MRHI_NODISCARD static bool LimitsAskable(const mrhiLimits* limits)
+{
+    const mrhiLimits floor = mrhiDefaultLimits();
+    return mrhiLimitsWithin(&floor, limits) && mrhiAlignmentsValid(limits);
 }
 
 mrhiResult mrhiInstance_RequestAdapters(mrhiInstance* instance, const mrhiAdapterRequestDef* def,
@@ -204,7 +284,7 @@ mrhiResult mrhiInstance_RequestAdapters(mrhiInstance* instance, const mrhiAdapte
         return mrhiInstanceBusy(instance);
     }
     if (def == nullptr || requestOut == nullptr || def->cookie != ADAPTER_REQUEST_DEF_COOKIE ||
-        (uint32_t)def->preference > mrhi_powerHigh)
+        (uint32_t)def->preference > mrhi_powerHigh || !LimitsAskable(&def->limits))
     {
         return mrhiMisuse(instance, mrhi_diagnosticAdapterRequestDef);
     }
@@ -238,6 +318,9 @@ mrhiResult mrhiInstance_RequestAdapters(mrhiInstance* instance, const mrhiAdapte
                                  .preference = def->preference,
                                  .allowSoftware = def->allowSoftware,
                                  .compatibleSurface = def->compatibleSurface,
+                                 .features = def->features,
+                                 .limits = def->limits,
+                                 .maxAdapters = def->maxAdapters,
                              });
     if (instance->driver.vtable == nullptr)
     {
