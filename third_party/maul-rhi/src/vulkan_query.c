@@ -64,9 +64,7 @@ void mrhiVulkanResetQueries(const mrhiVulkanRecording* recording)
         {
             Reset(recording, pass->occlusionSet);
         }
-        // Looking through every command of a frame takes long, so not where
-        // no set of the kind exists.
-        if (recording->frames->objects->statisticsSets != 0)
+        if ((pass->commandTypes & MRHI_COMMAND_BIT(mrhiCommandBeginStatisticsQuery)) != 0)
         {
             ResetStatistics(recording, pass);
         }

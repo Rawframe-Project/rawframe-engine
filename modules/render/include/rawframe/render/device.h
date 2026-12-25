@@ -19,6 +19,7 @@
 #include "rawframe/window/handles.h"
 #include "rawframe/window/surfaces.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -173,6 +174,30 @@ struct VulkanObjects {
 /// The place among `names` of the first that has `part` in it, whatever the case
 /// of its letters; none for an empty `part`.
 [[nodiscard]] std::optional<std::size_t> adapterNamed(std::span<const std::string> names, std::string_view part);
+
+/// What a device holds of the system's memory in blocks, for what is small, and
+/// how much of it buffers and textures take. Large ones have memory of their own.
+struct DeviceMemory {
+    std::uint64_t bufferBlockBytes = 0;
+    std::uint64_t bufferBytes = 0;
+    std::uint64_t textureBlockBytes = 0;
+    std::uint64_t textureBytes = 0;
+};
+
+/// The card's memory that is left for the pictures' own targets, the shadows and
+/// what comes later, before any is taken ahead.
+inline constexpr std::uint64_t kLeftForTargets = std::uint64_t{512} << 20U;
+/// What is taken ahead at most where the driver tells no budget.
+inline constexpr std::uint64_t kAheadWithoutBudget = std::uint64_t{128} << 20U;
+
+/// How many of `bytes` may be asked for ahead on a card whose system lets this
+/// process use `budget`, nought where it does not tell, of which `used` are: half
+/// of what is left past `kLeftForTargets`.
+[[nodiscard]] constexpr std::uint64_t
+reservable(std::uint64_t bytes, std::uint64_t budget, std::uint64_t used) noexcept {
+    const std::uint64_t kLeft = budget - std::min(budget, used);
+    return std::min(bytes, budget == 0 ? kAheadWithoutBudget : (kLeft - std::min(kLeft, kLeftForTargets)) / 2);
+}
 
 /// What the device was opened on.
 struct AdapterDescription {
@@ -385,6 +410,14 @@ public:
     /// Whether the device was lost: the terminal failure of
     /// presentation in generation 1.
     [[nodiscard]] bool lost() const noexcept;
+
+    /// Asks the system for room for textures of `bytes` in all, those there
+    /// counted, before they come: it takes tens of milliseconds at once, so
+    /// before the first picture. As much of it as is `reservable`: whatever finds
+    /// no room there has some made as it comes. Meshes ask for theirs themselves.
+    void reserve(std::uint64_t bytes) noexcept;
+    /// How the memory it holds in blocks stands now.
+    [[nodiscard]] DeviceMemory memory() const noexcept;
 
     /// The bytes one frame may upload, as its settings asked.
     [[nodiscard]] std::uint32_t frameTransferBytes() const noexcept;

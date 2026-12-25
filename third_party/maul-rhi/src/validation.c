@@ -111,10 +111,11 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
     return moved;
 }
 
-static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t capacity)
+static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
+                          size_t capacity)
 {
-    const Layer* layer = self;
-    size_t total = layer->inner.vtable->getAdapters(layer->inner.self, adapters, capacity);
+    Layer* layer = self;
+    size_t total = layer->inner.vtable->getAdapters(layer->inner.self, search, adapters, capacity);
     size_t listed = total <= capacity ? total : capacity;
     for (size_t i = 0; i < listed; ++i)
     {
@@ -471,6 +472,18 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
            mrhi_diagnosticDriverMemoryAlignment);
 }
 
+static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
+{
+    const DeviceLayer* device = self;
+    return device->inner.vtable->reserveMemory(device->inner.self, bufferBytes, textureBytes);
+}
+
+static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
+{
+    const DeviceLayer* device = self;
+    device->inner.vtable->deviceMemory(device->inner.self, memoryOut);
+}
+
 // Handles a frame names are never zero; the layer does not track which
 // are live.
 MRHI_NODISCARD static bool IsHandle(const void* handles, uint64_t handle)
@@ -606,6 +619,8 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .reserveMemory = ReserveMemory,
+    .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = PollDevice,
     .waitFrame = WaitFrame,

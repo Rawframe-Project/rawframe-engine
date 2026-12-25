@@ -251,27 +251,16 @@ static void Write(mrhiD3d12Recorder* recorder, Walk walk, uint64_t to)
     }
 }
 
-// Whether a pass may read indirect arguments, by what it declares: a sealed
-// buffer may hold them too. It saves most passes a walk of their commands.
-MRHI_NODISCARD static bool ReadsArguments(const mrhiD3d12Recorder* recorder,
-                                          const mrhiDriverPass* pass)
-{
-    for (uint32_t i = 0; i < pass->accessCount; ++i)
-    {
-        const mrhiDriverAccess* access = &pass->accesses[i];
-        if (access->state == mrhi_stateIndirect ||
-            (access->state == mrhi_stateSealed &&
-             recorder->table[access->resource - 1].texture == nullptr))
-        {
-            return true;
-        }
-    }
-    return false;
-}
+// The draws that take their arguments from a buffer.
+#define INDIRECT_DRAWS                                                                             \
+    (MRHI_COMMAND_BIT(mrhiCommandDrawIndirect) |                                                   \
+     MRHI_COMMAND_BIT(mrhiCommandDrawIndexedIndirect) |                                            \
+     MRHI_COMMAND_BIT(mrhiCommandDrawIndirectCount) |                                              \
+     MRHI_COMMAND_BIT(mrhiCommandDrawIndexedIndirectCount))
 
 void mrhiD3d12ExpandPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
 {
-    if (!ReadsArguments(recorder, pass))
+    if ((pass->commandTypes & INDIRECT_DRAWS) == 0)
     {
         return;
     }
@@ -338,7 +327,7 @@ static const mrhiCommand* NextDispatch(Walk* walk)
 
 void mrhiD3d12GuardPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
 {
-    if (!ReadsArguments(recorder, pass))
+    if ((pass->commandTypes & MRHI_COMMAND_BIT(mrhiCommandDispatchIndirect)) == 0)
     {
         return;
     }

@@ -610,14 +610,19 @@ MRHI_NODISCARD static bool TakeObjects(const mrhiD3d12Frames* frames, mrhiD3d12S
         {
             const mrhiD3d12Texture* texture = &frames->objects->textures[resource->handle - 1];
             object->resource = texture->resource;
+            object->activate = texture->fresh;
             object->number = texture->number;
             object->texture = &texture->def;
             break;
         }
         case mrhiDriverDeviceBuffer:
-            object->resource = frames->objects->buffers[resource->handle - 1].resource;
-            object->number = frames->objects->buffers[resource->handle - 1].number;
+        {
+            const mrhiD3d12Buffer* buffer = &frames->objects->buffers[resource->handle - 1];
+            object->resource = buffer->resource;
+            object->number = buffer->number;
+            object->activate = buffer->fresh;
             break;
+        }
         default:
             MRHI_ASSERT(resource->kind == mrhiDriverSurfaceImage);
             object->resource =
@@ -785,6 +790,25 @@ static mrhiResult Present(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame)
     return presented ? mrhi_success : mrhi_errorDeviceLost;
 }
 
+// Notes that the device's resources a submitted frame used are what their
+// memory holds now. A frame that failed leaves them fresh, as its barriers
+// may never have run.
+static void NoteUsed(const mrhiD3d12Frames* frames, const mrhiDriverFrame* frame)
+{
+    for (uint32_t i = 0; i < frame->resourceCount; ++i)
+    {
+        const mrhiDriverResource* resource = &frame->resources[i];
+        if (resource->needed && resource->kind == mrhiDriverDeviceTexture)
+        {
+            frames->objects->textures[resource->handle - 1].fresh = false;
+        }
+        else if (resource->needed && resource->kind == mrhiDriverDeviceBuffer)
+        {
+            frames->objects->buffers[resource->handle - 1].fresh = false;
+        }
+    }
+}
+
 mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame, uint64_t tag,
                            mrhiDiagnosticCode* budgetOut)
 {
@@ -841,6 +865,7 @@ mrhiResult mrhiD3d12Submit(mrhiD3d12Frames* frames, const mrhiDriverFrame* frame
         return status;
     }
     mrhiD3d12NoteTransients(&slot->transients, frames->table);
+    NoteUsed(frames, frame);
     ++frames->submitted;
     slot->serial = frames->submitted;
     slot->tag = tag;

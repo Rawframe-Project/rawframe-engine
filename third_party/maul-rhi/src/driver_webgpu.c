@@ -276,8 +276,10 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
     return moved;
 }
 
-static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t capacity)
+static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
+                          size_t capacity)
 {
+    (void)search;
     const WebGpuDriver* driver = self;
     if (driver->found && capacity > 0)
     {

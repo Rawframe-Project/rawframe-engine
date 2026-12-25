@@ -141,6 +141,11 @@ RAWFRAME_TEST(ADeviceClearsATargetAndReadsItBack) {
     RAWFRAME_EXPECT(kAgain.has_value() && *kAgain);
     mrhiDevice* device = kDevice->native();
     RAWFRAME_EXPECT(device != nullptr);
+    // Room asked for ahead is there, where the driver shares memory out itself.
+    constexpr std::uint64_t kAhead = 48ULL << 20U;
+    kDevice->reserve(kAhead);
+    const std::uint64_t kHeld = kDevice->memory().textureBlockBytes;
+    RAWFRAME_EXPECT(kHeld >= kAhead || (kHeld == 0 && !kDevice->vulkan().has_value()));
 
     constexpr std::uint32_t kSide = 8;
     const mrhiFrameDef kFrame = mrhiDefaultFrameDef();
@@ -292,10 +297,24 @@ RAWFRAME_TEST(EveryAdapterIsTriedBeforeTheDeviceFails) {
         return;
     }
     RAWFRAME_EXPECT(!openToTheEnd(**device).has_value());
-    const std::vector<std::string>& found = kDevice->adapter()->found;
+    // One that names its card has looked at them all.
+    auto named = render::Device::request({.adapters = render::Adapters::Any, .adapter = kDevice->adapter()->name});
+    RAWFRAME_EXPECT(named.has_value() && openToTheEnd(**named).has_value());
+    if (!named.has_value() || !(*named)->adapter().has_value()) {
+        return;
+    }
+    const std::vector<std::string>& found = (*named)->adapter()->found;
     const auto kRefused = (*device)->refusedAdapters();
     RAWFRAME_EXPECT(kRefused.size() == found.size() && kRefused.back().name == found.back() &&
                     !kRefused.back().why.empty());
+}
+
+RAWFRAME_TEST(MemoryIsTakenAheadOnlyPastWhatThePicturesNeed) {
+    constexpr std::uint64_t kGiB = std::uint64_t{1} << 30U;
+    RAWFRAME_EXPECT(render::reservable(kGiB, 16 * kGiB, kGiB) == kGiB);
+    RAWFRAME_EXPECT(render::reservable(2 * kGiB, 2 * kGiB, kGiB) == kGiB / 4);
+    RAWFRAME_EXPECT(render::reservable(kGiB, kGiB, 2 * kGiB) == 0);
+    RAWFRAME_EXPECT(render::reservable(kGiB, 0, 0) == render::kAheadWithoutBudget);
 }
 
 RAWFRAME_TEST(AnAdapterIsNamedByAPartOfItsName) {

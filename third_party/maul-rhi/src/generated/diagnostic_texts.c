@@ -25,7 +25,7 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
     case mrhi_diagnosticDefHeader:
         return TEXT(mrhi_diagnosticDefHeader, "A def lacks its cookie (start from its default def), carries a malformed extension chain or one deeper than the chainDepth limit, or a label that is not UTF-8 of at most MRHI_MAX_LABEL_BYTES.");
     case mrhi_diagnosticAdapterRequestDef:
-        return TEXT(mrhi_diagnosticAdapterRequestDef, "An adapter request def is NULL, lacks its cookie or names an unknown power preference.");
+        return TEXT(mrhi_diagnosticAdapterRequestDef, "An adapter request def is NULL, lacks its cookie, names an unknown power preference or asks for limits below the floor.");
     case mrhi_diagnosticInstanceHasDevices:
         return TEXT(mrhi_diagnosticInstanceHasDevices, "An instance was destroyed while devices made on it live; nothing was destroyed.");
     case mrhi_diagnosticSurfaceSource:

@@ -16,6 +16,12 @@ static bool mrhiMetalIsCounted(const mrhiCommand* command)
            (uint32_t)command->b != 0;
 }
 
+// The types of the draws and dispatches this file takes the arguments of.
+#define COUNTED_DRAWS                                                                              \
+    (MRHI_COMMAND_BIT(mrhiCommandDrawIndirectCount) |                                              \
+     MRHI_COMMAND_BIT(mrhiCommandDrawIndexedIndirectCount))
+#define GUARDED_DISPATCHES MRHI_COMMAND_BIT(mrhiCommandDispatchIndirect)
+
 uint64_t mrhiMetalRecordBytes(const mrhiCommand* command)
 {
     return command->type == mrhiCommandDrawIndexedIndirectCount ? 20 : 16;
@@ -26,6 +32,10 @@ uint64_t mrhiMetalClampedBytes(const mrhiDriverFrame* frame)
     uint64_t bytes = 0;
     for (uint32_t p = 0; p < frame->passCount; ++p)
     {
+        if ((frame->passes[p].commandTypes & (COUNTED_DRAWS | GUARDED_DISPATCHES)) == 0)
+        {
+            continue;
+        }
         for (uint32_t chunk = frame->passes[p].firstChunk; chunk != 0;
              chunk = frame->chunks[chunk - 1].next)
         {
@@ -47,6 +57,10 @@ uint64_t mrhiMetalClampedBytes(const mrhiDriverFrame* frame)
 
 void mrhiMetalClampPass(const mrhiMetalEncoder* encoder)
 {
+    if ((encoder->pass->commandTypes & COUNTED_DRAWS) == 0)
+    {
+        return;
+    }
     id<MTLComputeCommandEncoder> compute = nil;
     uint64_t clampedAt = encoder->clampedAt;
     for (uint32_t chunk = encoder->pass->firstChunk; chunk != 0;
@@ -85,6 +99,10 @@ void mrhiMetalClampPass(const mrhiMetalEncoder* encoder)
 
 void mrhiMetalGuardPass(const mrhiMetalEncoder* encoder)
 {
+    if ((encoder->pass->commandTypes & GUARDED_DISPATCHES) == 0)
+    {
+        return;
+    }
     id<MTLComputeCommandEncoder> compute = nil;
     uint64_t guardedAt = encoder->clampedAt;
     // The pipeline each dispatch runs: the last one set before it.

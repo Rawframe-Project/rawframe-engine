@@ -23,6 +23,9 @@ constexpr diagnostics::EventIdentity kPictureUnknown{"scene", "picture_unknown"}
 constexpr diagnostics::EventIdentity kPictureUnread{"scene", "picture_unavailable"};
 constexpr diagnostics::EventIdentity kTextureFollowed{"scene", "texture_followed"};
 
+/// A larger texture has memory of its own on a device.
+constexpr std::uint64_t kMostShared = 32ULL << 20U;
+
 } // namespace
 
 result::Status ScenePictures::read(composition::ParticipantContext& context,
@@ -85,6 +88,16 @@ result::Status ScenePictures::read(composition::ParticipantContext& context,
         return {};
     }
     RAWFRAME_TRY(content->admit(game_textures::textureRepresentations()));
+    if (const std::shared_ptr<const content::ContentCatalog> kCatalog = content->store().catalog();
+        kCatalog != nullptr) {
+        for (const world_kest::GameTextureResource& each : files.textures()) {
+            const auto kFound = kCatalog->lookup(content::ResourceId{each.texture});
+            const std::uint64_t kBytes = kFound.has_value() && *kFound != nullptr ? (*kFound)->byteLength : 0;
+            bytes_ += kBytes <= kMostShared ? kBytes : 0;
+        }
+        // No more than the materials' may take, and a World's pictures as much.
+        bytes_ = std::min(bytes_, 2 * budgetBytes);
+    }
     // What reading the sky's picture needs, when the World names one.
     pictures_ = game_textures::AskedTextures{game_textures::TextureReading{.store = &content->store(),
                                                                            .cpu = context.cpuExecutor(),

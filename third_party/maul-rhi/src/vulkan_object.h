@@ -90,8 +90,6 @@ typedef struct mrhiVulkanObjects
     mrhiVulkanSlots samplerSlots;
     mrhiVulkanQuerySet* querySets;
     mrhiVulkanSlots querySetSlots;
-    // How many of the query sets hold pipeline statistics.
-    uint32_t statisticsSets;
 } mrhiVulkanObjects;
 
 // The layout a texture of a format is only sampled in: for one with depth
@@ -105,6 +103,12 @@ void mrhiVulkanSlotsInit(mrhiVulkanSlots* slots, uint32_t* next, uint32_t capaci
 // A free slot's handle, or 0 for none; and a slot given back.
 uint32_t mrhiVulkanTakeSlot(mrhiVulkanSlots* slots);
 void mrhiVulkanGiveSlot(mrhiVulkanSlots* slots, uint64_t handle);
+
+// Notes what blocks kept ahead need: the memory types of a buffer and of a
+// texture that is sampled and copied to, and whether the adapter tells its
+// memory's budget, for which it need not be enabled on the device.
+void mrhiVulkanReadKept(const mrhiVulkanObjects* objects, const mrhiVulkan* vulkan,
+                        const mrhiAllocator* allocator, VkPhysicalDevice physical);
 
 // Makes an object from a def the core has checked: its handle, never
 // zero; mrhi_errorCapacity when memory or the table runs out, or

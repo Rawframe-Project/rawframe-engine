@@ -26,10 +26,10 @@ extern "C"
 #define MRHI_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define MRHI_VERSION_MINOR 43
+#define MRHI_VERSION_MINOR 45
 // x-release-please-end
 // x-release-please-start-patch
-#define MRHI_VERSION_PATCH 2
+#define MRHI_VERSION_PATCH 0
 // x-release-please-end
 
 // The binary interface the headers describe, which the root def carries: the
@@ -264,8 +264,8 @@ extern "C"
         // malformed extension chain or one deeper than the chainDepth limit, or
         // a label that is not UTF-8 of at most MRHI_MAX_LABEL_BYTES.
         mrhi_diagnosticDefHeader = 2,
-        // An adapter request def is NULL, lacks its cookie or names an unknown
-        // power preference.
+        // An adapter request def is NULL, lacks its cookie, names an unknown
+        // power preference or asks for limits below the floor.
         mrhi_diagnosticAdapterRequestDef = 3,
         // An instance was destroyed while devices made on it live; nothing was
         // destroyed.

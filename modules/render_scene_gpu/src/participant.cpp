@@ -155,8 +155,8 @@ public:
             }
             renderer_ = std::move(*made);
             // Room for all the game may show, while nothing is drawn yet: asking
-            // the system for it at a mesh that comes into view holds a picture up.
-            renderer_->expect(scene_->meshes());
+            // the system for it at one that comes into view holds a picture up.
+            renderer_->expect(scene_->meshes(), scene_->textureBytes());
             prewarm();
             // The render textures' views first, so the scene samples what
             // they drew in the same frame.
@@ -570,6 +570,8 @@ public:
              diagnostics::field("regionFrames", regionFrames),
              diagnostics::field("modelsSkinned", statistics.modelsSkinned)});
         // Apart, as the eyes are: the summary above is at its fields' limit.
+        const render::DeviceMemory kMemory =
+            frames_->device() != nullptr ? frames_->device()->memory() : render::DeviceMemory{};
         emitter_.log(diagnostics::Severity::Info,
                      kHeldSummary,
                      "what of one client's scene lay on the device at the end, for all its views together, what was "
@@ -580,6 +582,10 @@ public:
                       diagnostics::field("slowestMeshBlock",
                                          std::chrono::duration<double, std::micro>(given.slowestMeshBlock).count()),
                       diagnostics::field("textureBytesHeld", given.textureBytesHeld),
+                      diagnostics::field("textureBlockBytes", kMemory.textureBlockBytes),
+                      diagnostics::field("textureBlockBytesUsed", kMemory.textureBytes),
+                      diagnostics::field("bufferBlockBytes", kMemory.bufferBlockBytes),
+                      diagnostics::field("bufferBlockBytesUsed", kMemory.bufferBytes),
                       diagnostics::field("uploadsAhead", given.uploadsAhead),
                       diagnostics::field("framesNoRoomAhead", given.framesNoRoomAhead),
                       diagnostics::field("meshesLetGo", given.meshesLetGo)});

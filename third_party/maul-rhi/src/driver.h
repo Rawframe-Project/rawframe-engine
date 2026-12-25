@@ -20,10 +20,10 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 28
+#define MRHI_SPI_VERSION 30
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: e25ce64a193c4e9be1c94fd74bda237f855b0841d97c07c2e02cbae85cfcd46f
+// SPI digest: b0be8c65aba94b33a48fa3ee001cd60e613238ecd11cd737ff6f9d48eca41216
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -48,6 +48,16 @@ typedef struct mrhiDriverAdapter
     mrhiFeatures features;
     mrhiLimits limits;
 } mrhiDriverAdapter;
+
+// What a search asks of a driver: the order of its adapters, whether
+// software ones may answer, and how many the core needs at most, 0 for
+// all.
+typedef struct mrhiDriverSearch
+{
+    mrhiPowerPreference preference;
+    bool allowSoftware;
+    uint32_t most;
+} mrhiDriverSearch;
 
 // Finished work: the tag the core gave the request, and its outcome; or,
 // with tag 0 and mrhi_errorDeviceLost, the device's loss.
@@ -215,7 +225,11 @@ typedef struct mrhiDriverPass
     uint64_t heap;
     const mrhiDriverAccess* accesses;
     uint32_t accessCount;
+    // Its first chunk of commands, an index plus one, 0 for a pass without
+    // any; and the types of the commands in its chunks, a MRHI_COMMAND_BIT
+    // for each, so that a driver looks for a kind only where there is one.
     uint32_t firstChunk;
+    uint64_t commandTypes;
     // A native pass's command buffer, which the driver runs in its place
     // instead of a command stream; 0 for any other pass, and for a native
     // pass the program gave none (NULL).
@@ -275,7 +289,8 @@ typedef struct mrhiDeviceDriverVtable
     uint32_t spiVersion;
     uint32_t size;
     // First in every SPI version, so that the core can destroy a device
-    // whose vtable fails the handshake.
+    // whose vtable fails the handshake. The core destroys everything it
+    // had the device make before it.
     void (*destroy)(void* self);
     // Makes a sampler the core has checked; its handle, never zero.
     mrhiResult (*createSampler)(void* self, const mrhiSamplerDef* def, uint64_t* handleOut);
@@ -369,6 +384,19 @@ typedef struct mrhiDeviceDriverVtable
     // alignment, a power of two.
     void (*bufferMemory)(const void* self, const mrhiBufferDef* def, uint64_t* bytesOut,
                          uint64_t* alignmentOut);
+    // Has the blocks that buffers and textures are placed in hold at least
+    // these bytes, those in use included, until the next call. A kind asked
+    // for less than before frees its empty blocks past that first, then what
+    // is missing is made; blocks that are there count, and asking again
+    // changes nothing, a spare empty block included. mrhi_errorCapacity when
+    // memory, the system's budget for it or the driver's own room for blocks
+    // runs out, or mrhi_errorPlatform, with the blocks made until then kept.
+    // A resource made later is not held to the budget. A driver that places
+    // nothing itself succeeds and does nothing.
+    mrhiResult (*reserveMemory)(void* self, uint64_t bufferBytes, uint64_t textureBytes);
+    // Fills in how the card's memory stands, given as zeros: what the
+    // driver cannot tell stays 0. A frame may be open.
+    void (*deviceMemory)(void* self, mrhiDeviceMemory* memoryOut);
     // Runs a frame on the GPU; finished, it is reported by poll with the
     // tag. A refusal for capacity names the budget that ran out in
     // budgetOut, one of the mrhi_diagnosticSubmit codes; any other
@@ -438,9 +466,15 @@ typedef struct mrhiInstanceDriverVtable
     // Moves up to capacity finished requests into events and returns
     // how many it moved.
     size_t (*poll)(void* self, mrhiDriverEvent* events, size_t capacity);
-    // Copies up to capacity adapters the last finished search found and
-    // returns how many it found.
-    size_t (*getAdapters)(const void* self, mrhiDriverAdapter* adapters, size_t capacity);
+    // Copies up to capacity adapters of the last finished search and returns
+    // how many it found. A driver that must open an adapter to read it, and
+    // knows the order of the preference before, may stop at the first most
+    // of them and hold what it opened for createDevice until the next
+    // search, the next opening or its end. When some of those do not suit
+    // the core, it asks again for more. Any other driver lists all, and the
+    // core orders and cuts them.
+    size_t (*getAdapters)(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
+                          size_t capacity);
     // Fills what a format can do on an adapter.
     void (*getFormatCaps)(const void* self, uint64_t adapter, mrhiFormat format,
                           mrhiFormatCaps* capsOut);

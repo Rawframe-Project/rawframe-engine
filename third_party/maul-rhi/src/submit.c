@@ -87,6 +87,7 @@ static mrhiDriverPass ViewPass(const mrhiDevice* device, uint32_t index, uint32_
         .timestampBegin = pass->timestampBegin,
         .timestampEnd = pass->timestampEnd,
         .firstChunk = pass->firstChunk,
+        .commandTypes = pass->commandTypes,
         .native = pass->native,
         .nativeCommands = pass->nativeCommands,
     };

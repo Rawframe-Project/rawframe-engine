@@ -77,7 +77,12 @@ static void Lower(mrhiD3d12Lanes* lanes, mrhiPassId pass, mrhiD3d12Lane most)
 static mrhiD3d12Lane ClearLane(const mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass)
 {
     const mrhiDriverFrame* frame = recorder->frame;
-    mrhiD3d12Lane lane = mrhiD3d12LaneCopy;
+    const uint64_t clears =
+        MRHI_COMMAND_BIT(mrhiCommandClearBuffer) | MRHI_COMMAND_BIT(mrhiCommandClearTexture);
+    if ((pass->commandTypes & clears) == 0)
+    {
+        return mrhiD3d12LaneCopy;
+    }
     for (uint32_t chunk = pass->firstChunk; chunk != 0; chunk = frame->chunks[chunk - 1].next)
     {
         const mrhiCommandChunk* at = &frame->chunks[chunk - 1];
@@ -89,13 +94,9 @@ static mrhiD3d12Lane ClearLane(const mrhiD3d12Recorder* recorder, const mrhiDriv
             {
                 return mrhiD3d12LaneDirect;
             }
-            if (command->type == mrhiCommandClearBuffer || command->type == mrhiCommandClearTexture)
-            {
-                lane = mrhiD3d12LaneCompute;
-            }
         }
     }
-    return lane;
+    return mrhiD3d12LaneCompute;
 }
 
 // Places each pass on its class's lane, or an earlier one where its
@@ -166,11 +167,10 @@ static void Place(mrhiD3d12Lanes* lanes)
             Lower(lanes, barrier->pass, mrhiD3d12LaneDirect);
         }
     }
-    // The commands of a pass on the direct lane, which makes every clear,
-    // need no look: a frame has thousands, nearly all in such passes.
     for (uint32_t p = 0; p < frame->passCount; ++p)
     {
         const mrhiDriverPass* pass = &frame->passes[p];
+        // The direct lane makes every clear.
         if (lanes->passLanes[pass->id.index1] != mrhiD3d12LaneDirect)
         {
             Lower(lanes, pass->id, ClearLane(recorder, pass));

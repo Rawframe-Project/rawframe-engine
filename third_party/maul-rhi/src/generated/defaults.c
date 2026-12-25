@@ -6,7 +6,7 @@
 
 // clang-format off
 
-#include "maul-rhi/capabilities.h"
+#include "maul-rhi/instance.h"
 
 mrhiLimits mrhiDefaultLimits(void)
 {

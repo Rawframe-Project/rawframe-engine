@@ -423,7 +423,8 @@ typedef struct mrhiFramePass
     mrhiStoreOp depthStore;
     mrhiStoreOp stencilStore;
     // Its recording: an mrhiRecording, claimed atomically by the thread
-    // that begins it; its chunks (indices plus one, 0 for none); its open
+    // that begins it; its chunks (indices plus one, 0 for none) and the
+    // types of the commands in them, by MRHI_COMMAND_BIT; its open
     // debug groups; the code of the limit a command or an upload found
     // full (0 for none); for a render pass, its targets' layout and size;
     // the pipeline last set (a slot plus one and its generation, 0 for
@@ -435,6 +436,7 @@ typedef struct mrhiFramePass
     _Atomic uint32_t recording;
     uint32_t firstChunk;
     uint32_t lastChunk;
+    uint64_t commandTypes;
     uint32_t debugDepth;
     mrhiDiagnosticCode overflow;
     mrhiRenderLayout layout;
@@ -1048,6 +1050,10 @@ void mrhiDestroyShaders(mrhiDevice* device);
 // Checks the pipeline cache a def gives and hands its blob to the
 // driver: what became of it, for mrhiDevice_GetPipelineCacheOutcome.
 mrhiResult mrhiImportPipelineCache(mrhiDevice* device, const void* bytes, size_t size);
+
+// Destroys every texture with its views, buffer, sampler and query set the
+// device holds, once its heaps are gone.
+void mrhiDestroyObjects(mrhiDevice* device);
 
 // Destroys every pipeline the device holds, answering none.
 void mrhiDestroyPipelines(mrhiDevice* device);

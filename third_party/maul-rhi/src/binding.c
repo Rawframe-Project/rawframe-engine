@@ -365,7 +365,7 @@ mrhiResult mrhiPass_SetBindings(mrhiDevice* device, mrhiPassId id, uint32_t tabl
     // no place for one.
     if (count > 0)
     {
-        mrhiCommand* records = mrhiTakeCommands(device, pass, 1 + count);
+        mrhiCommand* records = mrhiTakeCommands(device, pass, mrhiCommandBindings, 1 + count);
         if (records == nullptr)
         {
             return mrhi_errorCapacity;

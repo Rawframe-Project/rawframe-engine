@@ -277,9 +277,11 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
 }
 
 // Lists every device; the core leaves out those below the floor.
-static size_t GetAdapters(const void* self, mrhiDriverAdapter* adapters, size_t capacity)
+static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
+                          size_t capacity)
 {
     (void)self;
+    (void)search;
     size_t found = 0;
     @autoreleasepool
     {

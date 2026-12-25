@@ -466,6 +466,25 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     mrhiMetalBufferMemory(device->device, def, bytesOut, alignmentOut);
 }
 
+// Metal places each resource itself, so there is nothing to make ahead.
+static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
+{
+    (void)self;
+    (void)bufferBytes;
+    (void)textureBytes;
+    return mrhi_success;
+}
+
+static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
+{
+    const MetalDevice* device = self;
+    if (@available(macOS 10.12, iOS 16.0, *))
+    {
+        memoryOut->budgetBytes = device->device.recommendedMaxWorkingSetSize;
+    }
+    memoryOut->usedBytes = device->device.currentAllocatedSize;
+}
+
 static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t tag,
                               mrhiDiagnosticCode* budgetOut)
 {
@@ -567,6 +586,8 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .reserveMemory = ReserveMemory,
+    .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = Poll,
     .waitFrame = WaitFrame,

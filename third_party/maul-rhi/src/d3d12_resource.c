@@ -2,13 +2,14 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // The D3D12 driver's tables, buffers, textures and query sets; views
-// and samplers are in d3d12_view.c. Buffers and textures are committed
-// resources in the GPU's default heap, as the frame graph fills and
-// reads them, and start in the common state. A buffer's size rounds up
-// to 256 bytes, so that a uniform binding's constant buffer view,
-// whose size D3D12 rounds up alike, stays inside it. A texture whose
-// views see it in other formats, or a depth texture, which views read
-// as a color format, is made in its typeless family.
+// and samplers are in d3d12_view.c. Buffers and textures lie in the GPU's
+// default memory, as the frame graph fills and reads them, placed in the
+// device's heaps (d3d12_memory.c) or committed, and start in the common
+// state. A buffer's size rounds up to 256 bytes, so that a uniform
+// binding's constant buffer view, whose size D3D12 rounds up alike, stays
+// inside it. A texture whose views see it in other formats, or a depth
+// texture, which views read as a color format, is made in its typeless
+// family.
 
 #include "d3d12_resource.h"
 
@@ -41,6 +42,7 @@ mrhiD3d12ObjectRoom mrhiD3d12PlanObjects(mrhiLayout* layout, const mrhiDeviceBud
         .slots = mrhiLayoutAdd(layout, (size_t)slots, sizeof(uint32_t), alignof(uint32_t)),
         .kept = mrhiLayoutAdd(layout, mrhiD3d12KeptCount(limits), sizeof(mrhiD3d12KeptView),
                               alignof(mrhiD3d12KeptView)),
+        .memory = mrhiD3d12PlanMemory(layout, (uint64_t)limits->buffers + limits->textures),
     };
 }
 
@@ -64,6 +66,7 @@ void mrhiD3d12LayObjects(mrhiD3d12Objects* objects, unsigned char* block,
     (void)mrhiD3d12InitSlots(&objects->heapSlots, next, limits->heaps);
     mrhiD3d12LayKept(&objects->kept, (mrhiD3d12KeptView*)(block + room->kept),
                      mrhiD3d12KeptCount(limits));
+    mrhiD3d12LayMemory(&objects->memory, objects->device, block, &room->memory);
 }
 
 // A CPU-only descriptor heap of count descriptors, and where it starts.
@@ -115,6 +118,7 @@ void mrhiD3d12CloseObjects(mrhiD3d12Objects* objects)
     objects->viewHeap = nullptr;
     objects->samplerHeap = nullptr;
     mrhiD3d12CloseKept(&objects->kept);
+    mrhiD3d12CloseMemory(&objects->memory);
 }
 
 // A committed resource in the default heap, shared with other devices
@@ -137,6 +141,19 @@ static ID3D12Resource* Commit(const mrhiD3d12Objects* objects, const D3D12_RESOU
                               const char* label, size_t labelLength)
 {
     return CommitIn(objects, desc, D3D12_HEAP_FLAG_NONE, label, labelLength);
+}
+
+// A resource in the device's memory, placed in a range or committed.
+static ID3D12Resource* Make(mrhiD3d12Objects* objects, const D3D12_RESOURCE_DESC* desc,
+                            const char* label, size_t labelLength, mrhiD3d12Allocation* rangeOut)
+{
+    ID3D12Resource* resource = mrhiD3d12PlaceResource(&objects->memory, desc, rangeOut);
+    if (resource == nullptr)
+    {
+        return Commit(objects, desc, label, labelLength);
+    }
+    mrhiD3d12Label((ID3D12Object*)resource, label, labelLength);
+    return resource;
 }
 
 D3D12_RESOURCE_DESC mrhiD3d12DescribeBuffer(const mrhiD3d12Objects* objects,
@@ -169,14 +186,18 @@ mrhiResult mrhiD3d12CreateBuffer(mrhiD3d12Objects* objects, const mrhiBufferDef*
         return mrhi_errorCapacity;
     }
     D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(objects, def);
-    ID3D12Resource* resource = Commit(objects, &desc, def->label, def->labelLength);
+    mrhiD3d12Allocation range;
+    ID3D12Resource* resource = Make(objects, &desc, def->label, def->labelLength, &range);
     if (resource == nullptr)
     {
         mrhiD3d12GiveSlot(&objects->bufferSlots, handle);
         return mrhi_errorCapacity;
     }
-    objects->buffers[handle - 1] =
-        (mrhiD3d12Buffer){.resource = resource, .number = ++objects->numbers, .size = def->size};
+    objects->buffers[handle - 1] = (mrhiD3d12Buffer){.resource = resource,
+                                                     .number = ++objects->numbers,
+                                                     .size = def->size,
+                                                     .range = range,
+                                                     .fresh = range.node != 0};
     *handleOut = handle;
     return mrhi_success;
 }
@@ -234,9 +255,10 @@ mrhiResult mrhiD3d12CreateTexture(mrhiD3d12Objects* objects, const mrhiTextureDe
     // its timeline, which starts at 0, the maker's first turn.
     bool shared = (def->usage & mrhi_textureShared) != 0;
     D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeTexture(def);
+    mrhiD3d12Allocation range = {0};
     ID3D12Resource* resource =
-        CommitIn(objects, &desc, shared ? D3D12_HEAP_FLAG_SHARED : D3D12_HEAP_FLAG_NONE, def->label,
-                 def->labelLength);
+        shared ? CommitIn(objects, &desc, D3D12_HEAP_FLAG_SHARED, def->label, def->labelLength)
+               : Make(objects, &desc, def->label, def->labelLength, &range);
     ID3D12Fence* fence = nullptr;
     if (resource != nullptr && shared &&
         FAILED(ID3D12Device_CreateFence(objects->device, 0, D3D12_FENCE_FLAG_SHARED,
@@ -251,6 +273,8 @@ mrhiResult mrhiD3d12CreateTexture(mrhiD3d12Objects* objects, const mrhiTextureDe
         return mrhi_errorCapacity;
     }
     *handleOut = mrhiD3d12HoldTexture(objects, handle, resource, def, fence);
+    objects->textures[handle - 1].range = range;
+    objects->textures[handle - 1].fresh = range.node != 0;
     return mrhi_success;
 }
 
@@ -341,10 +365,12 @@ void mrhiD3d12ReleaseObject(mrhiD3d12Objects* objects, mrhiD3d12Kind kind, uint6
     {
     case mrhiD3d12KindBuffer:
         ID3D12Resource_Release(objects->buffers[handle - 1].resource);
+        mrhiD3d12GiveRange(&objects->memory, objects->buffers[handle - 1].range);
         mrhiD3d12GiveSlot(&objects->bufferSlots, handle);
         break;
     case mrhiD3d12KindTexture:
         ID3D12Resource_Release(objects->textures[handle - 1].resource);
+        mrhiD3d12GiveRange(&objects->memory, objects->textures[handle - 1].range);
         if (objects->textures[handle - 1].fence != nullptr)
         {
             ID3D12Fence_Release(objects->textures[handle - 1].fence);

@@ -279,6 +279,12 @@ static void ClearSet(id<MTLCommandBuffer> commands, id<MTLBlitCommandEncoder>* b
     [*blit fillBuffer:results range:NSMakeRange(0, results.length) value:0];
 }
 
+// Whether a pass resolves queries.
+static bool Resolves(const mrhiDriverPass* pass)
+{
+    return (pass->commandTypes & MRHI_COMMAND_BIT(mrhiCommandResolveQueries)) != 0;
+}
+
 // Clears every query set the frame resolves: a query the frame has not
 // written reads 0, and a set's results are seen only through a resolve.
 static void ClearQueries(id<MTLCommandBuffer> commands, const mrhiDriverFrame* frame)
@@ -287,6 +293,10 @@ static void ClearQueries(id<MTLCommandBuffer> commands, const mrhiDriverFrame* f
     for (uint32_t p = 0; p < frame->passCount; ++p)
     {
         const mrhiDriverPass* pass = &frame->passes[p];
+        if (!Resolves(pass))
+        {
+            continue;
+        }
         for (uint32_t chunk = pass->firstChunk; chunk != 0; chunk = frame->chunks[chunk - 1].next)
         {
             const mrhiCommandChunk* at = &frame->chunks[chunk - 1];
@@ -308,6 +318,10 @@ static void ClearQueries(id<MTLCommandBuffer> commands, const mrhiDriverFrame* f
 // Whether a pass resolves a timestamp set.
 static bool ResolvesTimestamps(const mrhiDriverFrame* frame, const mrhiDriverPass* pass)
 {
+    if (!Resolves(pass))
+    {
+        return false;
+    }
     for (uint32_t chunk = pass->firstChunk; chunk != 0; chunk = frame->chunks[chunk - 1].next)
     {
         const mrhiCommandChunk* at = &frame->chunks[chunk - 1];

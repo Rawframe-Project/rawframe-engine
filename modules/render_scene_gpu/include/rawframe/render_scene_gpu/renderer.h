@@ -245,11 +245,12 @@ public:
 
     ~SceneRenderer() override;
 
-    /// Makes room on the device for all of `meshes` together, for every view that
-    /// shares this one's: said before the first picture, a mesh that comes into
-    /// view later finds its place there. What finds none has room made for it as
-    /// it comes (`RendererStatistics::meshBlocksLate`).
-    void expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes);
+    /// Makes room on the device for all of `meshes` together, and for textures of
+    /// so many bytes, for every view that shares this one's: said before the first
+    /// picture, one that comes into view later finds its place there. What finds
+    /// none has room made for it as it comes
+    /// (`RendererStatistics::meshBlocksLate`).
+    void expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes, std::uint64_t textureBytes = 0);
     /// What the next frame draws: `frame`'s draws, the meshes they name
     /// and the textures their materials sample uploaded if they must be;
     /// nothing for none; and `views`' pictures, which recorders before it

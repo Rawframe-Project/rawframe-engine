@@ -94,40 +94,6 @@ static mrhiResult StatusOf(VkResult result)
     }
 }
 
-// Destroys the objects the core leaves to the device's end: buffers and
-// textures with their memory, dedicated memory too, and shared
-// textures' timelines, but never an adopted image, which stays the
-// program's.
-static void DestroyObjects(mrhiVulkanObjects* objects)
-{
-    for (uint32_t i = 0; i < objects->viewSlots.capacity; ++i)
-    {
-        objects->api->vkDestroyImageView(objects->device, objects->views[i].view, nullptr);
-    }
-    for (uint32_t i = 0; i < objects->samplerSlots.capacity; ++i)
-    {
-        objects->api->vkDestroySampler(objects->device, objects->samplers[i], nullptr);
-    }
-    for (uint32_t i = 0; i < objects->querySetSlots.capacity; ++i)
-    {
-        objects->api->vkDestroyQueryPool(objects->device, objects->querySets[i].pool, nullptr);
-    }
-    for (uint32_t i = 0; i < objects->bufferSlots.capacity; ++i)
-    {
-        if (objects->buffers[i].buffer != VK_NULL_HANDLE)
-        {
-            mrhiVulkanDestroyBuffer(objects, i + 1);
-        }
-    }
-    for (uint32_t i = 0; i < objects->textureSlots.capacity; ++i)
-    {
-        if (objects->textures[i].image != VK_NULL_HANDLE)
-        {
-            mrhiVulkanDestroyTexture(objects, i + 1);
-        }
-    }
-}
-
 static void Destroy(void* self)
 {
     VulkanDevice* device = self;
@@ -136,10 +102,10 @@ static void Destroy(void* self)
     (void)device->api.vkDeviceWaitIdle(device->device);
     mrhiVulkanCloseViews(&device->views);
     mrhiVulkanSwapchainsDestroy(&device->swapchains);
+    // The core has destroyed every object, which retires with the frames.
     mrhiVulkanFramesDestroy(&device->frames);
     mrhiVulkanPipelinesDestroy(&device->pipelines);
     mrhiVulkanHeapsEnd(&device->heaps);
-    DestroyObjects(&device->objects);
     mrhiVulkanMemoryDestroy(&device->memory);
     device->api.vkDestroySemaphore(device->device, device->timeline, nullptr);
     if (!device->adopted)
@@ -287,6 +253,22 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     VkDeviceSize alignment = needs.memoryRequirements.alignment;
     *bytesOut = needs.memoryRequirements.size;
     *alignmentOut = alignment > device->granularity ? alignment : device->granularity;
+}
+
+static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
+{
+    VulkanDevice* device = self;
+    const uint64_t bytes[2] = {
+        [mrhiVulkanBuffers] = bufferBytes,
+        [mrhiVulkanTextures] = textureBytes,
+    };
+    return mrhiVulkanKeepBlocks(&device->memory, bytes);
+}
+
+static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
+{
+    const VulkanDevice* device = self;
+    mrhiVulkanReportMemory(&device->memory, memoryOut);
 }
 
 static mrhiResult ExportTexture(void* self, uint64_t texture, mrhiSharedTexture* sharedOut)
@@ -488,6 +470,8 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .reserveMemory = ReserveMemory,
+    .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = Poll,
     .waitFrame = WaitFrame,
@@ -854,6 +838,7 @@ mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulk
         return status == mrhi_errorDeviceLost ? mrhi_errorPlatform : status;
     }
     PlaceTables(device, &at, &def->budgets, &properties);
+    mrhiVulkanReadKept(&device->objects, device->vulkan, allocator, device->physical);
     PlaceViews(device, &at);
     PlaceSwapchains(device, &at, def->budgets.surfaces);
     // A swapchain's queue holds reports of presents given up on until

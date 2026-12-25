@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <numeric>
 
 namespace rawframe::render_scene_gpu {
 
@@ -18,6 +19,10 @@ constexpr std::uint64_t kMostAhead = 1ULL << 30U;
 
 std::uint64_t unitBytesOf(Kept kept) noexcept {
     return kUnitBytes.at(static_cast<std::size_t>(kept));
+}
+
+std::uint64_t mostUnitsOf(Kept kept) noexcept {
+    return kMostBlock / unitBytesOf(kept);
 }
 
 } // namespace
@@ -101,22 +106,61 @@ std::optional<std::uint32_t> MeshBlocks::make(Kept kept, std::uint64_t units, bo
     return kAt;
 }
 
-void MeshBlocks::expect(const std::array<std::uint64_t, kKept>& units) {
+void MeshBlocks::expect(std::span<const std::array<std::uint64_t, kKept>> meshes) {
+    // What each kind lacks: units in blocks, and the meshes that get their own.
+    struct Lacking {
+        std::uint64_t units = 0;
+        std::vector<std::uint64_t> alone;
+        std::uint64_t bytes = 0;
+    };
+    std::array<Lacking, kKept> lacking;
+    std::uint64_t all = 0;
     for (std::size_t at = 0; at < kKept; ++at) {
         const auto kThis = static_cast<Kept>(at);
-        std::uint64_t left = units.at(at) + (units.at(at) / 8);
-        for (const std::optional<Block>& kBlock : blocks_) {
-            if (kBlock.has_value() && kBlock->kept == kThis && !kBlock->alone) {
-                left -= std::min(left, kBlock->units);
+        Lacking& its = lacking.at(at);
+        for (const auto& kMesh : meshes) {
+            if (kMesh.at(at) > mostUnitsOf(kThis)) {
+                its.alone.push_back(kMesh.at(at));
+            } else {
+                its.units += kMesh.at(at);
             }
         }
-        while (left > 0 && bytes_ < kMostAhead) {
-            const std::uint64_t kUnits =
-                std::clamp(left, kLeastBlock / unitBytesOf(kThis), kMostBlock / unitBytesOf(kThis));
+        its.units += its.units / 8;
+        for (const std::optional<Block>& kBlock : blocks_) {
+            if (!kBlock.has_value() || kBlock->kept != kThis) {
+                continue;
+            }
+            if (!kBlock->alone) {
+                its.units -= std::min(its.units, kBlock->units);
+            } else if (const auto kIts = std::ranges::find(its.alone, kBlock->units); kIts != its.alone.end()) {
+                its.alone.erase(kIts);
+            }
+        }
+        its.bytes = std::accumulate(its.alone.begin(), its.alone.end(), its.units) * unitBytesOf(kThis);
+        all += its.bytes;
+    }
+    const std::uint64_t kRoom = kMostAhead - std::min(kMostAhead, bytes_);
+    const double kShare = all > kRoom ? static_cast<double>(kRoom) / static_cast<double>(all) : 1;
+    for (std::size_t at = 0; at < kKept; ++at) {
+        const auto kThis = static_cast<Kept>(at);
+        const std::uint64_t kUnit = unitBytesOf(kThis);
+        Lacking& its = lacking.at(at);
+        std::uint64_t may = static_cast<std::uint64_t>(static_cast<double>(its.bytes) * kShare) / kUnit;
+        // The blocks many meshes share before one mesh's own.
+        for (std::uint64_t left = std::min(its.units, may); left > 0;) {
+            const std::uint64_t kUnits = std::clamp(left, kLeastBlock / kUnit, mostUnitsOf(kThis));
             if (!make(kThis, kUnits, false).has_value()) {
                 return;
             }
+            // What a small block has beyond that takes none of another's share.
+            may -= std::min(left, kUnits);
             left -= std::min(left, kUnits);
+        }
+        for (const std::uint64_t kUnits : its.alone) {
+            // One past what a buffer may be keeps no other from its own.
+            if (kUnits <= may && make(kThis, kUnits, true).has_value()) {
+                may -= kUnits;
+            }
         }
     }
 }
@@ -126,15 +170,17 @@ std::optional<MeshPlace> MeshBlocks::take(Kept kept, std::uint64_t units) {
     std::uint64_t largest = 0;
     for (std::uint32_t at = 0; at < blocks_.size(); ++at) {
         std::optional<Block>& block = blocks_[at];
-        if (!block.has_value() || block->kept != kept || block->alone) {
+        if (!block.has_value() || block->kept != kept || (block->alone && block->units != units)) {
             continue;
         }
-        largest = std::max(largest, block->units);
+        if (!block->alone) {
+            largest = std::max(largest, block->units);
+        }
         if (const std::optional<std::uint64_t> kFirst = block->runs.take(units); kFirst.has_value()) {
             return MeshPlace{.block = at, .first = *kFirst, .units = units};
         }
     }
-    const std::uint64_t kMost = kMostBlock / unitBytesOf(kept);
+    const std::uint64_t kMost = mostUnitsOf(kept);
     const bool kAlone = units > kMost;
     const std::uint64_t kUnits =
         kAlone ? units : std::max(units, std::clamp(largest * 2, kLeastBlock / unitBytesOf(kept), kMost));

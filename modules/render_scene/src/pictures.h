@@ -65,6 +65,12 @@ public:
     /// Texture or picture `id` as it is at `tick`; none before it is read.
     [[nodiscard]] std::shared_ptr<const texture::Texture> texture(std::uint64_t id, std::uint64_t tick) const;
 
+    /// What the textures the game declares take of the memory a device shares
+    /// among them, those no material samples too, since a World may come to name
+    /// one: what the catalog says of each, before any is read.
+    [[nodiscard]] std::uint64_t bytes() const noexcept {
+        return bytes_;
+    }
     /// The materials' textures sampled and ready; the pictures asked for
     /// and ready.
     [[nodiscard]] std::uint64_t sampled() const noexcept {
@@ -82,6 +88,7 @@ private:
     diagnostics::Emitter emitter_;
     std::unique_ptr<game_textures::GameTextures> textures_;
     std::uint64_t sampled_ = 0;
+    std::uint64_t bytes_ = 0;
     /// The textures load read for the materials.
     std::set<std::uint64_t> read_;
     /// The materials naming a texture the game does not declare, and why

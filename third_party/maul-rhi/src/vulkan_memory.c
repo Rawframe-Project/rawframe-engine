@@ -7,6 +7,7 @@
 
 #include "vulkan_memory.h"
 
+#include "block_plan.h"
 #include "invariant.h"
 
 // The most bytes a block takes.
@@ -15,9 +16,11 @@
 void mrhiVulkanMemoryCounts(mrhiLayout* layout, uint64_t objects, uint32_t* blocksOut,
                             uint32_t* nodesOut)
 {
-    // A block but a pool's last holds an allocation; a block's free range
-    // and each allocation's used and split ranges take a node each.
-    *blocksOut = mrhiLayoutPlus32(layout, objects, 2 * VK_MAX_MEMORY_TYPES);
+    // A block but one empty one a pool and the kept ones holds an
+    // allocation; a block's free range and each allocation's used and split
+    // ranges take a node each.
+    *blocksOut =
+        mrhiLayoutPlus32(layout, objects, 2 * VK_MAX_MEMORY_TYPES + MRHI_VULKAN_KEPT_BLOCKS);
     *nodesOut = mrhiLayoutPlus32(layout, mrhiLayoutTimes32(layout, 3, objects), *blocksOut);
 }
 
@@ -37,6 +40,9 @@ void mrhiVulkanMemoryInit(mrhiVulkanMemory* memory, const mrhiVulkanDevice* api,
     for (uint32_t i = 0; i < 2 * VK_MAX_MEMORY_TYPES; ++i)
     {
         pools[i].blocks = 0;
+        pools[i].empty = 0;
+        pools[i].keptBlocks = 0;
+        pools[i].usedBytes = 0;
         mrhiTlsfInit(&pools[i].ranges);
     }
     for (uint32_t i = 0; i < blockCapacity; ++i)
@@ -81,6 +87,26 @@ static VkDeviceSize BlockBytes(const mrhiVulkanMemory* memory, uint32_t type)
     return eighth < BLOCK_BYTES ? eighth : BLOCK_BYTES;
 }
 
+// What the system lets the process use of a heap, and what it uses: zeros
+// where it does not tell.
+static void ReadBudget(const mrhiVulkanMemory* memory, uint32_t heap, VkDeviceSize* budgetOut,
+                       VkDeviceSize* usedOut)
+{
+    *budgetOut = 0;
+    *usedOut = 0;
+    if (memory->readBudget == nullptr)
+    {
+        return;
+    }
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 properties = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &budget};
+    memory->readBudget(memory->physical, &properties);
+    *budgetOut = budget.heapBudget[heap];
+    *usedOut = budget.heapUsage[heap];
+}
+
 // Adds a block to a pool: mrhi_errorCapacity when memory runs out.
 static mrhiResult AddBlock(mrhiVulkanMemory* memory, uint32_t pool, uint32_t type,
                            VkDeviceSize bytes)
@@ -110,6 +136,7 @@ static mrhiResult AddBlock(mrhiVulkanMemory* memory, uint32_t pool, uint32_t typ
     }
     memory->blocks[slot] = (mrhiVulkanBlock){.memory = block, .pool = pool};
     ++memory->pools[pool].blocks;
+    ++memory->pools[pool].empty;
     return mrhi_success;
 }
 
@@ -134,6 +161,9 @@ static mrhiResult Suballocate(mrhiVulkanMemory* memory, uint32_t pool, uint32_t 
                                 &offset);
         MRHI_ASSERT(node != 0);
     }
+    memory->pools[pool].empty -= memory->blocks[block].objects == 0 ? 1 : 0;
+    ++memory->blocks[block].objects;
+    memory->pools[pool].usedBytes += memory->nodes.nodes[node - 1].size;
     *allocationOut = (mrhiVulkanAllocation){
         .memory = memory->blocks[block].memory,
         .offset = offset,
@@ -200,8 +230,13 @@ mrhiResult mrhiVulkanPlace(mrhiVulkanMemory* memory, VkBuffer buffer, VkImage im
     uint32_t pool = 2 * type + (buffer != VK_NULL_HANDLE ? mrhiVulkanBuffers : mrhiVulkanTextures);
     bool apart = alone.prefersDedicatedAllocation || alone.requiresDedicatedAllocation ||
                  size->size > BlockBytes(memory, type) / 2;
-    mrhiResult status = apart ? Dedicate(memory, buffer, image, type, size->size, allocationOut)
-                              : Suballocate(memory, pool, type, size, allocationOut);
+    mrhiResult status =
+        apart ? mrhi_errorCapacity : Suballocate(memory, pool, type, size, allocationOut);
+    // Where the system refuses a block, its own bytes may still fit.
+    if (status == mrhi_errorCapacity)
+    {
+        status = Dedicate(memory, buffer, image, type, size->size, allocationOut);
+    }
     if (status != mrhi_success)
     {
         return status;
@@ -221,6 +256,16 @@ mrhiResult mrhiVulkanPlace(mrhiVulkanMemory* memory, VkBuffer buffer, VkImage im
     return mrhi_success;
 }
 
+// Frees an empty block by its free node.
+static void FreeBlock(mrhiVulkanMemory* memory, mrhiVulkanPool* pool, uint32_t node)
+{
+    mrhiVulkanBlock* block = &memory->blocks[memory->nodes.nodes[node - 1].block];
+    mrhiTlsfRemoveBlock(&pool->ranges, &memory->nodes, node);
+    memory->api->vkFreeMemory(memory->device, block->memory, nullptr);
+    *block = (mrhiVulkanBlock){0};
+    --pool->blocks;
+}
+
 void mrhiVulkanRelease(mrhiVulkanMemory* memory, const mrhiVulkanAllocation* allocation)
 {
     if (allocation->node == 0)
@@ -229,14 +274,110 @@ void mrhiVulkanRelease(mrhiVulkanMemory* memory, const mrhiVulkanAllocation* all
         return;
     }
     mrhiVulkanPool* pool = &memory->pools[allocation->pool];
+    pool->usedBytes -= memory->nodes.nodes[allocation->node - 1].size;
     uint32_t node = mrhiTlsfFree(&pool->ranges, &memory->nodes, allocation->node);
-    if (pool->blocks > 1 && mrhiTlsfIsBlockEmpty(&memory->nodes, node))
+    if (--memory->blocks[memory->nodes.nodes[node - 1].block].objects > 0)
     {
-        uint32_t block = memory->nodes.nodes[node - 1].block;
-        mrhiTlsfRemoveBlock(&pool->ranges, &memory->nodes, node);
-        memory->api->vkFreeMemory(memory->device, memory->blocks[block].memory, nullptr);
-        memory->blocks[block] = (mrhiVulkanBlock){0};
-        --pool->blocks;
+        return;
+    }
+    MRHI_ASSERT(mrhiTlsfIsBlockEmpty(&memory->nodes, node));
+    if (pool->empty > 0 && pool->blocks > pool->keptBlocks)
+    {
+        FreeBlock(memory, pool, node);
+        return;
+    }
+    ++pool->empty;
+}
+
+// Frees as many of a pool's empty blocks.
+static void GiveBlocks(mrhiVulkanMemory* memory, mrhiVulkanPool* pool, VkDeviceSize size,
+                       uint32_t count)
+{
+    MRHI_ASSERT(count <= pool->empty);
+    for (; count > 0; --count)
+    {
+        // Only an empty block has a range as long as itself.
+        uint32_t block = 0;
+        uint64_t offset = 0;
+        uint32_t whole = mrhiTlsfAllocate(&pool->ranges, &memory->nodes, size, 1, &block, &offset);
+        MRHI_ASSERT(whole != 0);
+        FreeBlock(memory, pool, mrhiTlsfFree(&pool->ranges, &memory->nodes, whole));
+        --pool->empty;
+    }
+}
+
+mrhiResult mrhiVulkanKeepBlocks(mrhiVulkanMemory* memory, const uint64_t bytes[MRHI_BLOCK_KINDS])
+{
+    uint32_t types[MRHI_BLOCK_KINDS];
+    uint32_t heaps[MRHI_BLOCK_KINDS];
+    VkDeviceSize sizes[MRHI_BLOCK_KINDS];
+    int64_t room[MRHI_BLOCK_KINDS];
+    mrhiBlockCount counts[MRHI_BLOCK_KINDS];
+    for (uint32_t i = 0; i < MRHI_BLOCK_KINDS; ++i)
+    {
+        types[i] = mrhiVulkanMemoryType(&memory->properties, memory->keptTypes[i],
+                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0,
+                                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+        if (types[i] == UINT32_MAX)
+        {
+            return mrhi_errorPlatform;
+        }
+        heaps[i] = memory->properties.memoryTypes[types[i]].heapIndex;
+        sizes[i] = BlockBytes(memory, types[i]);
+        VkDeviceSize budget = 0;
+        VkDeviceSize used = 0;
+        ReadBudget(memory, heaps[i], &budget, &used);
+        room[i] = mrhiBlockRoom(budget, used, sizes[i]);
+        const mrhiVulkanPool* pool = &memory->pools[2 * types[i] + i];
+        counts[i] = (mrhiBlockCount){
+            .held = pool->blocks,
+            .used = pool->blocks - pool->empty,
+            .kept = pool->keptBlocks,
+            .asked = mrhiBlocksOf(bytes[i], sizes[i]),
+        };
+    }
+    mrhiBlockStep steps[MRHI_BLOCK_KINDS];
+    mrhiPlanBlocks(counts, MRHI_VULKAN_KEPT_BLOCKS, room, heaps[0] != heaps[1], steps);
+    for (uint32_t i = 0; i < MRHI_BLOCK_KINDS; ++i)
+    {
+        GiveBlocks(memory, &memory->pools[2 * types[i] + i], sizes[i], steps[i].give);
+    }
+    bool all = true;
+    mrhiResult status = mrhi_success;
+    for (uint32_t i = 0; i < MRHI_BLOCK_KINDS; ++i)
+    {
+        uint32_t from = 2 * types[i] + i;
+        uint32_t missing = steps[i].make;
+        while (missing > 0 && status == mrhi_success)
+        {
+            status = AddBlock(memory, from, types[i], sizes[i]);
+            missing -= status == mrhi_success ? 1 : 0;
+        }
+        memory->pools[from].keptBlocks = steps[i].keep - missing;
+        all = all && memory->pools[from].keptBlocks == counts[i].asked;
+    }
+    return status == mrhi_success && !all ? mrhi_errorCapacity : status;
+}
+
+void mrhiVulkanReportMemory(const mrhiVulkanMemory* memory, mrhiDeviceMemory* memoryOut)
+{
+    uint32_t type = mrhiVulkanMemoryType(&memory->properties, memory->keptTypes[mrhiVulkanTextures],
+                                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0,
+                                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+    if (type != UINT32_MAX)
+    {
+        ReadBudget(memory, memory->properties.memoryTypes[type].heapIndex, &memoryOut->budgetBytes,
+                   &memoryOut->usedBytes);
+    }
+    for (uint32_t i = 0; i < memory->properties.memoryTypeCount; ++i)
+    {
+        const mrhiVulkanPool* buffers = &memory->pools[2 * i + mrhiVulkanBuffers];
+        const mrhiVulkanPool* textures = &memory->pools[2 * i + mrhiVulkanTextures];
+        VkDeviceSize size = BlockBytes(memory, i);
+        memoryOut->bufferBlockBytes += buffers->blocks * size;
+        memoryOut->bufferUsedBytes += buffers->usedBytes;
+        memoryOut->textureBlockBytes += textures->blocks * size;
+        memoryOut->textureUsedBytes += textures->usedBytes;
     }
 }
 

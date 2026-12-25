@@ -570,6 +570,10 @@ public:
     std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const override {
         return scene_ != nullptr ? scene_->mesh(id) : nullptr;
     }
+    std::uint64_t textureBytes() const noexcept override {
+        return clients_ != nullptr ? pictures_.bytes() : 0;
+    }
+
     std::vector<std::shared_ptr<const mesh::Mesh>> meshes() const override {
         return scene_ != nullptr ? scene_->meshes() : std::vector<std::shared_ptr<const mesh::Mesh>>{};
     }
