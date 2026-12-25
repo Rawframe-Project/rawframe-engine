@@ -315,6 +315,8 @@ struct Device::State {
     std::size_t next = 0;
     std::vector<std::string> names;
     std::vector<RefusedAdapter> refused;
+    /// Whether the last search was for every adapter, not the best alone.
+    bool searchedAll = false;
     /// The first surface associated before the adapters were asked for.
     std::optional<mrhiSurfaceId> compatible;
     std::optional<result::Error> failure;
@@ -429,6 +431,12 @@ struct Device::State {
                 serving.push_back({.id = kEach, .name = names.back()});
             }
         }
+        // One refused before, by a search for the best alone, is not tried again.
+        for (const RefusedAdapter& kRefused : refused) {
+            if (const auto kAt = std::ranges::find(serving, kRefused.name, &Serving::name); kAt != serving.end()) {
+                serving.erase(kAt);
+            }
+        }
         if (const auto kNamed = adapterNamed(names, settings.adapter); kNamed.has_value()) {
             const auto kPlace = serving.begin() + static_cast<std::ptrdiff_t>(*kNamed);
             std::rotate(serving.begin(), kPlace, kPlace + 1);
@@ -436,10 +444,37 @@ struct Device::State {
         return !serving.empty();
     }
 
+    /// Asks for the adapters: the best one alone at first, where nothing asks
+    /// for another, since on Direct3D 12 each is opened to be looked at, a tenth
+    /// of a second and more; and for all where that one makes no device.
+    result::Status search() {
+        searchedAll = phase != Phase::Asking || settings.vulkan != nullptr || !settings.adapter.empty() ||
+                      settings.adapters == Adapters::Software;
+        mrhiAdapterRequestDef def = mrhiDefaultAdapterRequestDef();
+        def.preference = mrhi_powerHigh;
+        def.allowSoftware = settings.adapters != Adapters::Hardware;
+        def.maxAdapters = searchedAll ? 0 : 1;
+        if (compatible.has_value()) {
+            def.compatibleSurface = *compatible;
+        }
+        names.clear();
+        serving.clear();
+        next = 0;
+        mrhiRequestId request{};
+        if (const mrhiResult kAsked = mrhiInstance_RequestAdapters(instance, &def, &request); kAsked != mrhi_success) {
+            return fail(failed("the adapters could not be asked for", kAsked).error());
+        }
+        phase = Phase::Finding;
+        return {};
+    }
+
     /// Opens the next of those that may serve, past each that refuses at once;
     /// the last one's refusal where there is no other.
     result::Status openNext() {
         for (;;) {
+            if (next == serving.size()) {
+                return search();
+            }
             chosen = serving[next++].id;
             result::Status opening = openChosen();
             if (opening.has_value() || !refuses(opening.error())) {
@@ -458,7 +493,8 @@ struct Device::State {
         }
         refused.push_back({.name = serving[next - 1].name, .why = std::move(reason)});
         adapter.reset();
-        if (next < serving.size()) {
+        if (next < serving.size() || !searchedAll) {
+            failure = why.clone();
             return true;
         }
         static_cast<void>(fail(why.clone()));
@@ -497,6 +533,9 @@ struct Device::State {
             return opening.has_value() ? std::move(opening) : fail(std::move(opening.error()));
         }
         if (!list()) {
+            if (!refused.empty()) {
+                return fail(failure->clone());
+            }
             result::Error none = refuse(result::ErrorClass::NotFound, RenderError::NoAdapter, noneWhy()).error();
             if (const std::string kSeen = vulkanDevicesSeen(); !kSeen.empty()) {
                 none = std::move(none).withContext("vulkan", kSeen);
@@ -650,18 +689,7 @@ result::Result<bool> Device::open() {
         return std::unexpected<result::Error>{state.failure->clone()};
     }
     if (state.phase == Phase::Asking) {
-        mrhiAdapterRequestDef def = mrhiDefaultAdapterRequestDef();
-        def.preference = mrhi_powerHigh;
-        def.allowSoftware = state.settings.adapters != Adapters::Hardware;
-        if (state.compatible.has_value()) {
-            def.compatibleSurface = *state.compatible;
-        }
-        mrhiRequestId request{};
-        if (const mrhiResult kAsked = mrhiInstance_RequestAdapters(state.instance, &def, &request);
-            kAsked != mrhi_success) {
-            RAWFRAME_TRY(state.fail(failed("the adapters could not be asked for", kAsked).error()));
-        }
-        state.phase = Phase::Finding;
+        RAWFRAME_TRY(state.search());
     }
     mrhiInstanceNotification record{};
     while (state.phase != Phase::Ready && mrhiInstance_TakeNotification(state.instance, &record) == mrhi_success) {
