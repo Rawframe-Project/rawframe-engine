@@ -15,6 +15,8 @@ namespace rawframe::world_kest {
 
 namespace {
 
+constexpr diagnostics::EventIdentity kNoVelocity{"world_kest", "wind_source_without_velocity"};
+
 constexpr kest::Parameter kReal{kest::Slot::F64};
 constexpr std::array<kest::Parameter, 3> kPlaceTakes = {kReal, kReal, kReal};
 constexpr std::array<kest::Parameter, 1> kAirGives = {kest::Parameter{kest::Slot::Value, "rawframe.wind.Air"}};
@@ -22,6 +24,7 @@ constexpr std::array<kest::Parameter, 1> kAirGives = {kest::Parameter{kest::Slot
 /// `Wind.at(x, y, z)`.
 void windDoor(kest::DoorCall& call, void* context) noexcept {
     const auto* const kWinds = static_cast<const GameWinds*>(context);
+    call.spendFuel(kWinds != nullptr ? kWinds->sources() : 0);
     const wind::Vec kAir =
         kWinds != nullptr ? kWinds->field().at({call.real(0), call.real(1), call.real(2)}) : wind::Vec{};
     if (!call.answerValue(std::as_bytes(std::span{kAir}))) {
@@ -34,7 +37,7 @@ public:
     explicit WindSystem(GameWinds& owner) noexcept : owner_(&owner) {
     }
     result::Status run(world::SystemContext& context) noexcept override {
-        owner_->gather(context.world);
+        owner_->gather(context.world, context.emitter);
         return {};
     }
 
@@ -99,12 +102,15 @@ result::Status GameWinds::declareSystems(const schema::SchemaRegistry& registry,
         }
     }
     system_ = std::make_unique<WindSystem>(*this);
-    systems.push_back(world::SystemDeclaration{
-        .identity = kWindSystem, .phase = world::Phase::BeginTick, .reads = reads_, .system = system_.get()});
+    systems.push_back(world::SystemDeclaration{.identity = kWindSystem,
+                                               .phase = world::Phase::BeginTick,
+                                               .reads = reads_,
+                                               .first = true,
+                                               .system = system_.get()});
     return {};
 }
 
-void GameWinds::gather(world::World& world) {
+void GameWinds::gather(world::World& world, diagnostics::Emitter& emitter) {
     // The first in the World's order, as the picture takes it.
     std::optional<wind::Wind> blows;
     if (wind_.has_value()) {
@@ -135,6 +141,16 @@ void GameWinds::gather(world::World& world) {
                                                         : nullptr;
                     kGoes != nullptr) {
                     placed.velocity = {kGoes->x, kGoes->y, kGoes->z};
+                } else if (placed.source.carry > 0 && !told_) {
+                    told_ = true;
+                    emitter.log(diagnostics::Severity::Warning,
+                                kNoVelocity,
+                                "a WindSource with a carry drags no air along: its entity has no "
+                                "rawframe.physics3d.velocity to say how fast it goes",
+                                {diagnostics::field("entity", std::uint64_t{chunk.entities[row].slot}),
+                                 diagnostics::field("x", kPose->x),
+                                 diagnostics::field("y", kPose->y),
+                                 diagnostics::field("z", kPose->z)});
                 }
             }
         });
@@ -144,6 +160,10 @@ void GameWinds::gather(world::World& world) {
 
 const wind::Field& GameWinds::field() const noexcept {
     return field_;
+}
+
+std::size_t GameWinds::sources() const noexcept {
+    return placed_.size();
 }
 
 result::Status addWindDoors(kest::DoorTable& doors, const GameWinds* winds) {

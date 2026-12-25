@@ -24,7 +24,7 @@ RAWFRAME_TEST(TheAirAtAPlaceIsTheWorldsWindAndTheSourcesNearIt) {
                .place = {1, 2, -2},
                .rotation = {0.6F, 0, 0, 0.8F},
                .velocity = {7, 0, 0}},
-        Placed{.source = {.radius = 1, .reach = 9, .along = 9}, .place = {0, 0, 0}, .rotation = {kNone, 0, 0, 1}}};
+        Placed{.source = {.radius = 1, .reach = 9, .along = 9}, .place = {0, kNone, 0}}};
     const std::array<Placed, 4> kOtherWay = {kSources[3], kSources[2], kSources[1], kSources[0]};
     const Wind kWind{.velocityX = 3, .velocityZ = kNone, .gust = 1, .gustSize = 5};
     const Field kField{kWind, kSources};
@@ -46,4 +46,38 @@ RAWFRAME_TEST(TheAirAtAPlaceIsTheWorldsWindAndTheSourcesNearIt) {
     RAWFRAME_EXPECT(std::abs(kFan.at({0, 1, -0.5})[2] + 8) < 1e-5F && std::abs(kFan.at({4, 1, 0})[2] + 1) < 1e-4F);
     RAWFRAME_EXPECT(kFan.at({0, 1, -7.1}) == Vec{} && kFan.at({kNone, 1, 0}) == Vec{});
     RAWFRAME_EXPECT((Field{kWind, {}}.at({9, 9, 9}) == Vec{3, 0, 0}));
+    // Whatever a source says of itself, a rule is told a number: a turn far
+    // from a unit turns as the unit one, and what is no number is held.
+    constexpr std::array<float, 8> kOdd = {
+        kNone, std::numeric_limits<float>::infinity(), -1e38F, 1e38F, 1e10F, 1e-30F, 0, 1};
+    const Vec kTurned =
+        Field{{}, std::array{Placed{.source = kSources[2].source, .rotation = {0, 1, 0, 1}}}}.at({1, 1, 1});
+    const Vec kLonger =
+        Field{{}, std::array{Placed{.source = kSources[2].source, .rotation = {0, 1e30F, 0, 1e30F}}}}.at({1, 1, 1});
+    RAWFRAME_EXPECT(kTurned == kLonger && kTurned != Vec{});
+    std::uint32_t drawn = 1;
+    const auto kNext = [&] {
+        drawn = (drawn * 1664525U) + 1013904223U;
+        return kOdd.at((drawn >> 20U) % kOdd.size());
+    };
+    bool numbers = true;
+    for (int trial = 0; trial < 20'000; ++trial) {
+        const Placed kDrawn{.source = {.radius = kNext(),
+                                       .length = kNext(),
+                                       .reach = kNext(),
+                                       .along = kNext(),
+                                       .outward = kNext(),
+                                       .around = kNext(),
+                                       .carry = kNext()},
+                            .place = {kNext(), kNext(), kNext()},
+                            .rotation = {kNext(), kNext(), kNext(), kNext()},
+                            .velocity = {kNext(), kNext(), kNext()}};
+        const Field kThere{{.velocityX = kNext(), .velocityZ = kNext()}, std::span{&kDrawn, 1}};
+        for (const Place& kAt : {kDrawn.place, Place{0, 0, 0}, Place{kNext(), 1, kNext()}}) {
+            for (const float kEach : kThere.at(kAt)) {
+                numbers = numbers && std::isfinite(kEach);
+            }
+        }
+    }
+    RAWFRAME_EXPECT(numbers);
 }

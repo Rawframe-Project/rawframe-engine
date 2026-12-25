@@ -75,6 +75,9 @@ struct SystemDeclaration {
     /// Systems in the same phase this one runs after, or before.
     std::span<const std::string_view> after;
     std::span<const std::string_view> before;
+    /// Runs before every system of its phase that is not `first` too: what
+    /// the engine reads for the whole tick, whatever a game names its own.
+    bool first = false;
     /// Runs alone for its World: conflicts with every other system.
     bool exclusive = false;
     /// The random streams it draws from, by lower_snake_case name; at most

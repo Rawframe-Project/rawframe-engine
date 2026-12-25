@@ -299,7 +299,20 @@ RAWFRAME_TEST(AWalkerAsksItsWayAcrossTheWaypoints) {
 }
 
 RAWFRAME_TEST(ARuleAsksHowTheAirMoves) {
-    play("breeze.game", 2, [](world::World& world) {
+    // A sink keeping where a source was told of that has no velocity.
+    class Unmoved final : public diagnostics::Sink {
+    public:
+        void accept(const diagnostics::Record& record) noexcept override {
+            told += record.identity.code == "wind_source_without_velocity" ? 1U : 0U;
+        }
+        std::size_t told = 0;
+    };
+    Unmoved unmoved;
+    const std::array<diagnostics::Sink*, 1> kSinks = {&unmoved};
+    diagnostics::Router router{diagnostics::RouterSettings{}, kSinks};
+    // One tick alone: a rule that runs as it begins, before the gathering by
+    // its name, is told of the air of this one.
+    const auto kCheck = [](world::World& world) {
         const auto kFelt =
             world.registry().find(schema::ComponentTypeId::fromText("c83b16d4-50f9-47e2-a1d8-f4092e7b6c15"));
         const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kFelt, world::Access::Read}};
@@ -316,7 +329,15 @@ RAWFRAME_TEST(ARuleAsksHowTheAirMoves) {
         RAWFRAME_EXPECT(std::abs(felt[0][0] - 3) < 0.01F && felt[0][1] > 0.1F && felt[0][1] < 0.5F);
         RAWFRAME_EXPECT(felt[0][2] < -2 && felt[0][2] > -3);
         RAWFRAME_EXPECT((felt[1] == std::array<float, 3>{3, 0, 0}) && (felt[2] == std::array<float, 3>{3, 0, 0}));
-    });
+        // A velocity with no body is what a game says it is: it moves nothing.
+        auto poses = world::Query<world::Read<physics3d::Pose3D>>::resolve(world.registry());
+        poses->forEach(world, [](world::EntityHandle, const physics3d::Pose3D& pose) {
+            RAWFRAME_EXPECT(pose.y == (pose.x == 10 ? 1 : 0));
+        });
+    };
+    play("breeze.game", 1, kCheck, router.emitter());
+    play("breeze.game", 3, kCheck);
+    RAWFRAME_EXPECT(unmoved.told == 1);
     // A client that predicts feels the wind it was sent as a neighbor.
     const auto kFiles = world_kest::GameFiles::fromHeld(
         "sail.game",

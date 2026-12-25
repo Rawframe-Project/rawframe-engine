@@ -68,8 +68,10 @@ struct Stretch {
 /// `velocity`.
 [[nodiscard]] Vec draggedBy(const WindSource& held, const Vec& velocity) noexcept;
 
-/// The air round a source of `held` values at `place`, turned by the unit
+/// The air round a source of `held` values at `place`, turned by the
 /// quaternion `rotation` (x, y, z, w; its forward is -Z), dragging `dragged`.
+/// A rotation of any length turns as a unit one does, and one of none, or
+/// that is no number, not at all.
 [[nodiscard]] Stretch stretchOf(const WindSource& held,
                                 const Place& place,
                                 const std::array<float, 4>& rotation,

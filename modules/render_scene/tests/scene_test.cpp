@@ -134,6 +134,15 @@ RAWFRAME_TEST(AFrameIsDrawnInTheWindItsWorldNames) {
     const std::optional<Wind>& kSeen = rig.scene->extractedWind();
     RAWFRAME_EXPECT(kSeen.has_value() && kSeen->velocityX == 3 && kSeen->velocityZ == -4 && kSeen->gust == 0.25F &&
                     kSeen->gustSize == 32);
+    // A source goes as fast as the World says, as a rule is told.
+    WindSource coach{.radius = 1, .reach = 4, .carry = 0.5F};
+    physics3d::Pose3D at{.x = 7, .qw = 1};
+    physics3d::Velocity3D goes{.z = -18};
+    RAWFRAME_EXPECT(rig.world.insertErased(kEntity, *rig.schema->find(kSourceId), &coach).has_value());
+    RAWFRAME_EXPECT(rig.world.insert(kEntity, *rig.schema->key<physics3d::Pose3D>(), at).has_value());
+    RAWFRAME_EXPECT(rig.world.insert(kEntity, *rig.schema->key<physics3d::Velocity3D>(), goes).has_value());
+    static_cast<void>(rig.frame({}));
+    RAWFRAME_EXPECT(rig.scene->extractedSources().size() == 1 && rig.scene->extractedSources()[0].velocity[2] == -18);
     const SceneWind kFirst = windFrom(named, 1);
     const SceneWind kNext = windAfter(kFirst, named, 1);
     Rig other;

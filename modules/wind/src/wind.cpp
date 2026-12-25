@@ -70,7 +70,18 @@ Stretch stretchOf(const WindSource& held,
                   const Place& place,
                   const std::array<float, 4>& rotation,
                   const Vec& dragged) noexcept {
-    const auto& [kX, kY, kZ, kW] = rotation;
+    // In doubles, where the square of no float is past what one holds.
+    const double kSquared = (double{rotation[0]} * rotation[0]) + (double{rotation[1]} * rotation[1]) +
+                            (double{rotation[2]} * rotation[2]) + (double{rotation[3]} * rotation[3]);
+    const bool kTurns = kSquared > 0 && std::isfinite(kSquared);
+    const double kLength = kTurns ? std::sqrt(kSquared) : 1;
+    const auto kPart = [&](std::size_t part) {
+        return kTurns ? static_cast<float>(rotation.at(part) / kLength) : 0;
+    };
+    const float kX = kPart(0);
+    const float kY = kPart(1);
+    const float kZ = kPart(2);
+    const float kW = kTurns ? kPart(3) : 1;
     const Vec kForward = {
         -2 * ((kX * kZ) + (kY * kW)), -2 * ((kY * kZ) - (kX * kW)), (2 * ((kX * kX) + (kY * kY))) - 1};
     const float kHalf = std::max(held.length / 2, 0.01F);

@@ -60,14 +60,10 @@ void MovedAir::follow(Known& known, const PlacedSource& placed, double seconds) 
         // Eased over some frames, so one that came late does not show.
         const float kStill = std::exp(-kPast / 0.05F);
         for (std::size_t axis = 0; axis < 3; ++axis) {
-            // Past the fastest by far, so what is no number of a float is none
-            // here.
-            const auto kNow =
-                static_cast<float>(std::clamp((placed.position.at(axis) - known.position.at(axis)) / kPast, -1e4, 1e4));
+            const float kNow = std::isfinite(placed.velocity.at(axis)) ? placed.velocity.at(axis) : 0;
             known.velocity.at(axis) = kNow + ((known.velocity.at(axis) - kNow) * kStill);
         }
     }
-    known.position = placed.position;
     known.there = true;
     const WindSource kSource = wind::heldTo(placed.source);
     const Vec kDragged = wind::draggedBy(kSource, known.velocity);
@@ -167,7 +163,6 @@ const std::vector<AirPiece>& MovedAir::at(std::span<const PlacedSource> sources,
         }
         if (fresh || known.jumps != kPlaced.jumps) {
             known.jumps = kPlaced.jumps;
-            known.position = kPlaced.position;
             known.now.last.seconds = at_;
         }
         follow(known, kPlaced, at_);

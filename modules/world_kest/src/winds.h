@@ -5,6 +5,7 @@
 // `Wind.at` door answers from them. A server, a predicting client and a
 // presenting one each gather from their own World.
 
+#include "rawframe/diagnostics/emitter.h"
 #include "rawframe/kest/doors.h"
 #include "rawframe/schema/registry.h"
 #include "rawframe/wind/wind.h"
@@ -13,6 +14,7 @@
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_runtime/simulation.h"
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -38,9 +40,14 @@ public:
     [[nodiscard]] result::Status declareSystems(const schema::SchemaRegistry& registry,
                                                 std::vector<world::SystemDeclaration>& systems) noexcept override;
 
-    void gather(world::World& world);
+    /// A source goes as fast as its entity's Velocity3D says, whoever writes
+    /// that. One that would drag air along and has none drags nothing, which
+    /// is told once, of the first, as `wind_source_without_velocity`.
+    void gather(world::World& world, diagnostics::Emitter& emitter);
 
     [[nodiscard]] const wind::Field& field() const noexcept;
+    /// How many sources that is.
+    [[nodiscard]] std::size_t sources() const noexcept;
 
 private:
     std::optional<schema::ComponentTypeId> windId_;
@@ -53,10 +60,12 @@ private:
     std::unique_ptr<world::System> system_;
     std::vector<wind::Placed> placed_;
     wind::Field field_;
+    bool told_ = false;
 };
 
 /// Adds `Wind.at(x, y, z)`, answered from `winds`, and nought for null. Safe
-/// for untrusted code: it reads, and only the World's wind.
+/// for untrusted code: it reads, and only the World's wind, and it charges the
+/// program for the sources it looks through.
 [[nodiscard]] result::Status addWindDoors(kest::DoorTable& doors, const GameWinds* winds);
 
 } // namespace rawframe::world_kest

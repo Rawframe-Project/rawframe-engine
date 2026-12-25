@@ -273,6 +273,12 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                                     .position = {kPose->x, kPose->y, kPose->z},
                                     .rotation = {kPose->qx, kPose->qy, kPose->qz, kPose->qw}};
                 std::memcpy(&source.source, chunk.columns[0] + (row * sizeof(WindSource)), sizeof(WindSource));
+                if (state.velocity) {
+                    if (const auto* const kGoes =
+                            static_cast<const physics3d::Velocity3D*>(world.getErased(kEntity, *state.velocity))) {
+                        source.velocity = {kGoes->x, kGoes->y, kGoes->z};
+                    }
+                }
                 if (state.jumps) {
                     if (const auto* const kJumps =
                             static_cast<const world::Jumps*>(world.getErased(kEntity, *state.jumps))) {

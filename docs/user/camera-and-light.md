@@ -92,7 +92,7 @@ A game declares at most one of each. Without a `Sun` and a `Sky` it is a clear n
 | `SkyChange` | `environment`, `share` | The picture the sky changes to and how far it has gone, for an evening without a step. |
 | `Fog` | `visibility`, `depth`, `mist`, `mistDepth`, `height`, `start`, `color`, `glow` | The air: a haze and a mist, each by how many meters one sees through it and by how it thins upward. `glow`, up to 0.95, makes it brighter toward the sun. |
 | `Wind` | `velocityX`, `velocityZ`, `gust`, `gustSize` | What bends plants and carries smoke. |
-| `WindSource` | `radius`, `length`, `reach`, `along`, `outward`, `around`, `carry`, `settle`, `spread`, `rough` | Air moved at a place, over the wind: a fan, a blast, an eddy, or the wake of what goes by. Any number of entities may have one; put it on a coach or a runner, give it a `carry`, and the plants beside it bow as it passes and settle behind it. Particles feel the World's wind alone. |
+| `WindSource` | `radius`, `length`, `reach`, `along`, `outward`, `around`, `carry`, `settle`, `spread`, `rough` | Air moved at a place, over the wind: a fan, a blast, an eddy, or the wake of what goes by. Any number of entities may have one; put it on a coach or a runner, give it a `carry` and a `rawframe.physics3d.velocity`, and the plants beside it bow as it passes and settle behind it. Physics writes the velocity of a body; a system that moves the entity by its pose writes it too. Particles feel the World's wind alone. |
 
 Rooms have light of their own from a `ReflectionProbe`, a box with a picture of what is seen from its middle, and a `LightVolume`, by which a room is bright at its window and dim at its back. Lamps are `PointLight` and `SpotLight`, in lumens.
 

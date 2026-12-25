@@ -363,7 +363,9 @@ struct Wind {
 // any of them less than nought for the other way. Of its own speed it gives
 // the air the share `carry`, nought to one: the wake of what passes, and
 // where it goes along its forward or back, air pushed away before it and
-// drawn in behind. A third of that is left after `settle` seconds and
+// drawn in behind. That speed is its entity's rawframe.physics3d.velocity,
+// which physics writes for a body, and a system that moves it by its pose
+// writes too; without one it drags nothing. A third of that is left after `settle` seconds and
 // nothing after two and a half times as long; meanwhile it widens by
 // `spread` meters a second. Eddies swing it by `rough`, nought to one.
 //
