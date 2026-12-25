@@ -69,7 +69,8 @@ result::Status LampShades::sized(std::uint32_t width, std::uint32_t height) {
 }
 
 bool LampShades::wanted(const render_scene::SceneFrame& frame) noexcept {
-    return frame.temporal.enabled && std::ranges::any_of(frame.lights3d, [](const render_scene::SceneLight& light) {
+    return render_scene::shadesSoftly(frame) &&
+           std::ranges::any_of(frame.lights3d, [](const render_scene::SceneLight& light) {
                return light.radius > 0 && light.shadowSlots > 0;
            });
 }

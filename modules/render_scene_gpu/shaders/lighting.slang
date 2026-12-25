@@ -157,7 +157,9 @@ float3 mirroredPart(float3 normal, float3 toEye, float3 toLamp, float radius)
 {
     const float3 ray = 2.0 * dot(normal, toEye) * normal - toEye;
     const float3 aside = dot(toLamp, ray) * ray - toLamp;
-    return normalize(toLamp + aside * saturate(radius / max(length(aside), 1e-6)));
+    // Nought where the way lies across the lamp's and the lamp reaches here.
+    const float3 part = toLamp + aside * saturate(radius / max(length(aside), 1e-6));
+    return part / max(length(part), 1e-6);
 }
 
 // What is left of a lobe of `roughness` for a lamp that looks `half` as wide

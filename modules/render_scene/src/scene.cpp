@@ -178,6 +178,7 @@ void Scene::State::lights() {
 
 const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes& eyes) {
     frame.eye = camera.eye;
+    frame.headset = camera.head.has_value();
     frame.air = airOf(fogNow, camera.eye[1]);
     // The frame queued last is the one before this, unless it was not drawn:
     // the picture kept is then still the one's before it.
