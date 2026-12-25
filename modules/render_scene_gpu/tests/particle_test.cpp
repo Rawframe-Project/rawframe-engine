@@ -675,8 +675,12 @@ RAWFRAME_TEST(LightFallsOnALitParticle) {
     RAWFRAME_EXPECT(kOpen > kShaded + 3 && kShaded > 0);
     RAWFRAME_EXPECT(kOfAWideOne - kSmall > (kOpen - kSmall) / 2);
     // Low over the ground it loses nothing to the shadow within the ground.
-    frame.shadows.casters.clear();
-    const int kInTheOpen = kShown(frame);
+    SceneFrame open = frame;
+    open.shadows.casters.clear();
+    for (render_scene::ShadowCascade& cascade : open.shadows.cascades) {
+        cascade.casterCount = 0;
+    }
+    const int kInTheOpen = kShown(open);
     render_scene::SceneDraw ground = box(5, 40, {1, 1, 1, 1});
     ground.model[13] -= 40.5F;
     frame.shadows.casters = {ground};
