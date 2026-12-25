@@ -58,6 +58,11 @@ class Meets(unittest.TestCase):
             with mock.patch.object(affected, "ROOT", root), redirect_stdout(io.StringIO()) as said:
                 affected.print_meets("request", "line")
             self.assertIn("audio", said.getvalue().split())
+            # What the graph cannot place is named by its file.
+            commit({"tools/some_test.py": "\n", "third_party/lib/a.h": body})
+            with mock.patch.object(affected, "ROOT", root), redirect_stdout(io.StringIO()) as said:
+                affected.print_meets("request", "line")
+            self.assertEqual(said.getvalue(), "everything third_party/lib/a.h\n")
 
 
 if __name__ == "__main__":

@@ -21,7 +21,8 @@ With --meets it says instead where <head> and what <main> (origin/main unless
 named) has taken since <head> left it can break each other, each being right
 alone: the modules and hosts, `scenarios` and `games` that one of the two
 changed and the other's change reaches, one per line, or nothing. `everything`
-stands for a change the graph cannot place. The graph is that of both sides
+stands for a change the graph cannot place, and the line goes on with the first
+file that made it so, of each side that has one. The graph is that of both sides
 together, whatever is checked out. Where it prints nothing, no build of the two
 together can fail that did not fail for one of them; the rules that count
 lines or read documents still can.
@@ -36,7 +37,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Read by no test: the full check, which CI runs after every merge,
 # covers them.
-UNREAD = re.compile(r"^(tools/(check\.sh|bench\.sh|web_budget\.sh|soak\.sh|setup_ci\.sh|affected\.py|package_studio\.sh)"
+UNREAD = re.compile(r"^(tools/(check\.sh|bench\.sh|web_budget\.sh|soak\.sh|setup_ci\.sh|affected\.py|package_studio\.sh"
+                    r"|check_repo\.py|remote_build\.sh|update_\w+\.sh|check_wgsl\.mjs|\w+_test\.py)$"
                     r"|tools/hooks/|\.github/|bench/|README\.md|CHANGELOG\.md|.*\.md$)")
 
 
@@ -134,6 +136,11 @@ def reaching(names, depends):
     return reached
 
 
+def unplaced(paths, depends, programs):
+    """The first of `paths` that the graph cannot place, if there is one."""
+    return next((path for path in paths if "everything" in touched([path], depends, programs)), None)
+
+
 def meets(ours, theirs, depends):
     """Where one side's change is in what the other's reaches."""
     if not ours or not theirs:
@@ -155,13 +162,16 @@ def print_meets(head, main_line):
     # A host that is not checked out counts as everything.
     programs = hosts()
     changes = []
+    reasons = []
     for side, its in ((head, graphs[1]), (main_line, graphs[2])):
-        names = touched(run("git", "diff", "--name-only", "--no-renames", base, side).split(), depends, programs)
+        paths = run("git", "diff", "--name-only", "--no-renames", base, side).split()
+        names = touched(paths, depends, programs)
+        reasons.append(unplaced(paths, depends, programs))
         # A module whose line changed is changed itself.
         changes.append(names | {name for name in depends if graphs[0].get(name) != its.get(name)})
     ours, theirs = changes
     for name in sorted(meets(ours, theirs, depends)):
-        print(name)
+        print(*([name, *filter(None, reasons)] if name == "everything" else [name]))
 
 
 def main():
