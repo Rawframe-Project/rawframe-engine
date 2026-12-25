@@ -18,6 +18,23 @@ namespace rawframe::world_ui {
 
 namespace {
 
+/// How large `design` is drawn so that it fits the smallest of `views`.
+[[nodiscard]] float zoomOf(const std::optional<UiDesign>& design, std::span<const UiView> views) noexcept {
+    if (!design.has_value()) {
+        return 1;
+    }
+    std::optional<float> fits;
+    for (const UiView& kView : views) {
+        const auto& [kTop, kRight, kBottom, kLeft] = kView.covered;
+        const float kFits =
+            std::min((kView.width + kLeft + kRight) / design->width, (kView.height + kTop + kBottom) / design->height);
+        if (kFits > 0) {
+            fits = std::min(fits.value_or(kFits), kFits);
+        }
+    }
+    return std::max(fits.value_or(1), design->least);
+}
+
 std::unexpected<result::Error> refuse(std::string_view why) {
     return std::unexpected<result::Error>{
         result::fail(result::ErrorClass::InvalidArgument, kWorldUiDomain, code(WorldUiError::BadNodes), why).error()};
@@ -631,6 +648,8 @@ result::Result<std::unique_ptr<WorldUi>> WorldUi::create(UiSettings settings) {
 
 result::Status WorldUi::update(std::span<const UiView> views, float width, float height, float scale, double seconds) {
     State& state = *state_;
+    state.zoom = zoomOf(state.settings.design, views);
+    const float kZoom = state.zoom;
     // A view's root placed in the window over its rectangle, its roots in a
     // column from its top left, each its own size.
     while (state.views.size() > views.size()) {
@@ -648,7 +667,15 @@ result::Status WorldUi::update(std::span<const UiView> views, float width, float
     state.thumbs.clear();
     std::unordered_map<std::uint64_t, std::vector<Placed>> wanted;
     for (std::size_t at = 0; at < views.size(); ++at) {
-        const UiView& kView = views[at];
+        // In the tree's pixels.
+        UiView placed = views[at];
+        for (float* const kLength : {&placed.x, &placed.y, &placed.width, &placed.height}) {
+            *kLength /= kZoom;
+        }
+        for (float& covered : placed.covered) {
+            covered /= kZoom;
+        }
+        const UiView& kView = placed;
         ViewState& view = state.views[at];
         if (!view.root.has_value()) {
             // The whole view's root first, drawn under the safe one's.
@@ -701,8 +728,8 @@ result::Status WorldUi::update(std::span<const UiView> views, float width, float
     state.giveStates();
     state.noteKept();
     state.seconds = seconds;
-    RAWFRAME_TRY(state.tree->layOut(state.window, width, height, seconds));
-    RAWFRAME_TRY(state.tree->draw(state.window, scale, state.drawn));
+    RAWFRAME_TRY(state.tree->layOut(state.window, width / kZoom, height / kZoom, seconds));
+    RAWFRAME_TRY(state.tree->draw(state.window, scale * kZoom, state.drawn));
     // The field holding the keyboard: its caret and selection drawn over
     // the tree, and where the caret is told for the input method.
     if (state.focus.has_value() && state.focus->edit != nullptr) {
@@ -834,7 +861,22 @@ result::Status WorldUi::seatIn(ui::AccessSeat& seat) {
 }
 
 std::array<float, 4> WorldUi::safeAreaOf(std::size_t player) const noexcept {
-    return player < state_->views.size() ? state_->views[player].covered : std::array<float, 4>{};
+    std::array<float, 4> covered =
+        player < state_->views.size() ? state_->views[player].covered : std::array<float, 4>{};
+    for (float& each : covered) {
+        each *= state_->zoom;
+    }
+    return covered;
+}
+
+std::array<float, 2> WorldUi::fromView(std::size_t player, const std::array<float, 2>& point) const noexcept {
+    const std::array<float, 4> kCovered =
+        player < state_->views.size() ? state_->views[player].covered : std::array<float, 4>{};
+    return {(point[0] / state_->zoom) - kCovered[3], (point[1] / state_->zoom) - kCovered[0]};
+}
+
+float WorldUi::zoom() const noexcept {
+    return state_->zoom;
 }
 
 const ui::DrawList& WorldUi::drawn() const noexcept {

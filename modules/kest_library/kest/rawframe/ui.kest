@@ -340,9 +340,16 @@ struct SafeArea {
     left: f32
 }
 
+// Where a node lies: its `xOffset` and `yOffset`.
+struct Spot {
+    x: f32
+    y: f32
+}
+
 extern fn UI.hovered() -> i64
 extern fn UI.value(press: i64) -> f32
 extern fn UI.safeArea() -> SafeArea
+extern fn UI.fromView(x: f32, y: f32) -> Spot
 
 // The `press` of the UI node under the client's mouse, where a press would
 // land, or nought for none: a present system lights it. Nought in
@@ -368,4 +375,15 @@ fn value(press: i64) -> f32 {
 // covered.
 fn safeArea() -> SafeArea {
     return UI.safeArea()
+}
+
+// Where a point of the player's view lies for an `absolute` node that is in
+// no other and names no covered edge: write it into the node's offsets, and
+// the node's top left is there. The view's points are logical pixels; a node's
+// are the UI's own, which are larger or smaller where the `ui` line says
+// `designed`, and begin inside what the platform covers. Two points apart by a
+// length give that length. In a simulation and in the sample function, the
+// point as it is.
+fn fromView(x: f32, y: f32) -> Spot {
+    return UI.fromView(x, y)
 }

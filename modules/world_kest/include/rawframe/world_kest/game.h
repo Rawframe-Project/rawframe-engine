@@ -123,9 +123,11 @@
 //
 // A `ui` line names the game's UI document, which puts UI nodes
 // inside others, starts them, and has them show typed words; a
-// client's UI reads it:
+// client's UI reads it. It may say which view it is designed for, in
+// logical pixels, and is then drawn larger or smaller with the view, but
+// never less than `least` times its size:
 //
-//   ui game.ui
+//   ui game.ui designed 1920 1080 least 0.6
 
 #include "rawframe/base/bits128.h"
 #include "rawframe/physics/collision.h"
@@ -600,6 +602,15 @@ struct RegionPixels {
 /// edge tile the window exactly; a region too small for a pixel has none.
 [[nodiscard]] RegionPixels pixelsOf(const GameRegion& region, std::uint32_t width, std::uint32_t height) noexcept;
 
+/// The view a game's UI is designed for, in logical pixels: in a larger or
+/// a smaller one it is drawn as much larger or smaller as fits both ways,
+/// but never less than `least` times its size.
+struct GameUiDesign {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    float least = 0;
+};
+
 /// The `constrained` aspect policy: each local player's view
 /// is the largest rectangle of `width` by `height`'s shape centered in its
 /// region, the rest of the region bars (letterbox or pillarbox) of the
@@ -833,6 +844,8 @@ struct GameDescription {
     /// says which words they show, from a `ui <file>` line; empty
     /// for none.
     std::string ui;
+    /// From the same line's `designed <width> <height> [least <times>]`.
+    std::optional<GameUiDesign> uiDesign;
     /// From `label <16 hex digits> <table> <key> [<argument>]` lines, each
     /// table one a `text` line names.
     std::vector<GameLabel> labels;

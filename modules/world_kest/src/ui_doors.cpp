@@ -13,6 +13,10 @@ constexpr std::array<kest::Parameter, 1> kTakesCode = {kest::Parameter{kest::Slo
 constexpr std::array<kest::Parameter, 1> kGivesValue = {kest::Parameter{kest::Slot::F32}};
 constexpr std::array<kest::Parameter, 1> kGivesSides = {kest::Parameter{kest::Slot::Value, "rawframe.ui.SafeArea"}};
 
+constexpr std::array<kest::Parameter, 2> kTakesPoint = {kest::Parameter{kest::Slot::F32},
+                                                        kest::Parameter{kest::Slot::F32}};
+constexpr std::array<kest::Parameter, 1> kGivesSpot = {kest::Parameter{kest::Slot::Value, "rawframe.ui.Spot"}};
+
 void hoveredDoor(kest::DoorCall& call, void* context) noexcept {
     const auto* const kContext = static_cast<const UiDoorContext*>(context);
     call.answerInteger(kContext != nullptr ? kContext->hovered : 0);
@@ -37,6 +41,18 @@ void safeAreaDoor(kest::DoorCall& call, void* context) noexcept {
     }
 }
 
+void fromViewDoor(kest::DoorCall& call, void* context) noexcept {
+    const auto* const kContext = static_cast<const UiDoorContext*>(context);
+    const std::array<float, 2> kPoint = {static_cast<float>(call.real(0)), static_cast<float>(call.real(1))};
+    // rawframe.ui.Spot: x and y, each an f32.
+    const std::array<float, 2> kSpot = kContext != nullptr && kContext->queries != nullptr
+                                           ? kContext->queries->fromViewOf(kContext->player, kPoint)
+                                           : kPoint;
+    if (!call.answerValue(std::as_bytes(std::span{kSpot}))) {
+        call.fail("the program's rawframe.ui.Spot is not the engine's");
+    }
+}
+
 } // namespace
 
 result::Status addUiDoors(kest::DoorTable& doors, const UiDoorContext* context) {
@@ -51,10 +67,16 @@ result::Status addUiDoors(kest::DoorTable& doors, const UiDoorContext* context) 
                                       .takes = kTakesCode,
                                       .gives = kGivesValue,
                                       .safeForUntrusted = true}));
-    return doors.add(kest::Door{.name = "UI.safeArea",
-                                .function = &safeAreaDoor,
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "UI.safeArea",
+                                      .function = &safeAreaDoor,
+                                      .context = const_cast<UiDoorContext*>(context),
+                                      .gives = kGivesSides,
+                                      .safeForUntrusted = true}));
+    return doors.add(kest::Door{.name = "UI.fromView",
+                                .function = &fromViewDoor,
                                 .context = const_cast<UiDoorContext*>(context),
-                                .gives = kGivesSides,
+                                .takes = kTakesPoint,
+                                .gives = kGivesSpot,
                                 .safeForUntrusted = true});
 }
 

@@ -197,6 +197,11 @@ settingsOf(const world_kest::GameFiles& files, const kest::Program& program, std
         return refuse("the game's rawframe.ui.Node is not as the engine reads it");
     }
     settings.parents.resize(settings.nodes.size());
+    if (kGame.uiDesign.has_value()) {
+        settings.design = UiDesign{.width = static_cast<float>(kGame.uiDesign->width),
+                                   .height = static_cast<float>(kGame.uiDesign->height),
+                                   .least = kGame.uiDesign->least};
+    }
     if (!kGame.ui.empty()) {
         RAWFRAME_TRY_ASSIGN(const std::string_view kText, files.document(kGame.ui));
         auto document = documentOf(kGame, program, kText);
