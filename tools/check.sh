@@ -333,15 +333,22 @@ web_page() {
 
 # Every engine shader's WGSL compiled by the browser's WebGPU, which takes a
 # few seconds and nothing built. A shader that every device here draws with can
-# still be one that no browser compiles.
+# still be one that no browser compiles. Skipped without Node, Puppeteer or its
+# browser, unless RAWFRAME_REQUIRE_BROWSER says the machine has them.
 web_shaders() {
     step "web shaders"
     local status=0
-    RAWFRAME_NODE_MODULES="${RAWFRAME_NODE_MODULES:-/opt/webtest/node_modules}" \
-        PUPPETEER_CACHE_DIR="${PUPPETEER_CACHE_DIR:-/opt/webtest/cache}" \
-        tools/node_page.sh tools/check_wgsl.mjs "$root" >out/web-shaders.log 2>&1 || status=$?
-    if [ "$status" -eq 77 ]; then
-        echo "web shaders skipped: no Puppeteer or no browser for it"
+    mkdir -p out
+    if ! command -v node >/dev/null; then
+        echo "no Node" >out/web-shaders.log
+        status=77
+    else
+        RAWFRAME_NODE_MODULES="${RAWFRAME_NODE_MODULES:-/opt/webtest/node_modules}" \
+            PUPPETEER_CACHE_DIR="${PUPPETEER_CACHE_DIR:-/opt/webtest/cache}" \
+            tools/node_page.sh tools/check_wgsl.mjs "$root" >out/web-shaders.log 2>&1 || status=$?
+    fi
+    if [ "$status" -eq 77 ] && [ -z "${RAWFRAME_REQUIRE_BROWSER:-}" ]; then
+        echo "web shaders skipped: $(tail -1 out/web-shaders.log)"
     elif [ "$status" -ne 0 ]; then
         tail -30 out/web-shaders.log
         fail "web shaders"

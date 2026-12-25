@@ -8,7 +8,7 @@
 // without either it is skipped (77).
 //
 // usage: check_wgsl.mjs <repository>
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -23,7 +23,13 @@ try {
     console.log('page: puppeteer not found through RAWFRAME_NODE_MODULES: skipped');
     process.exit(77);
 }
-const browserPath = await puppeteer.executablePath();
+const browserPath = await Promise.resolve()
+    .then(() => puppeteer.executablePath())
+    .catch(() => '');
+if (!existsSync(browserPath)) {
+    console.log('page: puppeteer has no browser in PUPPETEER_CACHE_DIR: skipped');
+    process.exit(77);
+}
 // A container (Maul RHI's mrhi_container.py): 64 bytes of head, then a
 // table of sections, each its kind, an offset, and a length, 24 bytes;
 // the WGSL is the section of kind nine.
