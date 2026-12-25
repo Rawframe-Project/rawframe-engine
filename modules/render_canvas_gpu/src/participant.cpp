@@ -1,6 +1,7 @@
 #include "loading_participant.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/render/frame.h"
+#include "rawframe/render/textures.h"
 #include "rawframe/render_canvas/frames.h"
 #include "rawframe/render_canvas_gpu/registrar.h"
 #include "rawframe/render_canvas_gpu/renderer.h"
@@ -14,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -27,6 +29,8 @@ constexpr diagnostics::EventIdentity kDrawingSummary{"canvas", "drawing_summary"
 constexpr diagnostics::EventIdentity kFailed{"canvas", "drawing_failed"};
 constexpr diagnostics::EventIdentity kUiDrawingSummary{"ui", "ui_drawing_summary"};
 constexpr diagnostics::EventIdentity kUiFailed{"ui", "ui_drawing_failed"};
+constexpr diagnostics::EventIdentity kTextureRefused{"canvas", "canvas_texture_refused"};
+constexpr diagnostics::EventIdentity kUiTextureRefused{"ui", "ui_texture_refused"};
 constexpr std::string_view kMaybe[] = {render::kFrames.name, render_canvas::kCanvasFrames.name};
 constexpr std::string_view kMaybeUi[] = {render::kFrames.name, ui::kUiFrames.name, view::kPreviewCamera.name};
 constexpr std::uint32_t kServer = composition::only(composition::TargetRole::DedicatedServer);
@@ -122,6 +126,10 @@ public:
         }
         frames_->ready(*renderer_);
         canvas_->taken();
+        render::sayRefused(emitter_, kTextureRefused, renderer_->refusedTextures(), texturesSaid_);
+        for (const std::unique_ptr<CanvasRenderer>& other : others_) {
+            render::sayRefused(emitter_, kTextureRefused, other->refusedTextures(), texturesSaid_);
+        }
     }
 
     void stop() noexcept override {
@@ -192,6 +200,8 @@ private:
     /// In split-screen, the other local players' renderers; the
     /// first player's is `renderer_`.
     std::vector<std::unique_ptr<CanvasRenderer>> others_;
+    /// The refused textures said.
+    std::set<std::uint64_t> texturesSaid_;
     bool failed_ = false;
     diagnostics::Emitter emitter_;
 };
@@ -263,6 +273,10 @@ public:
         };
         renderer_->prepare(drawn != nullptr && !drawn->commands.empty() ? drawn : nullptr, kImages, kDeviceImages);
         prepareAsides(kImages);
+        render::sayRefused(emitter_, kUiTextureRefused, renderer_->refusedTextures(), texturesSaid_);
+        for (auto& [kWindow, aside] : asides_) {
+            render::sayRefused(emitter_, kUiTextureRefused, aside.renderer->refusedTextures(), texturesSaid_);
+        }
         if (same(seen_, drawn)) {
             frames_->unchanged(*renderer_);
         } else {
@@ -393,6 +407,8 @@ private:
     std::unique_ptr<UiRenderer> renderer_;
     Seen seen_;
     std::map<std::uint64_t, Aside> asides_;
+    /// The refused textures said.
+    std::set<std::uint64_t> texturesSaid_;
     bool failed_ = false;
     diagnostics::Emitter emitter_;
 };

@@ -681,23 +681,7 @@ private:
     /// a frame had no room for.
     void sayLeftOut() {
         const auto kSay = [this](auto& view) {
-            for (const render::RefusedTexture& kRefused : view.refusedTextures()) {
-                if (!texturesSaid_.insert(kRefused.id).second) {
-                    continue;
-                }
-                char id[17];
-                std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(kRefused.id));
-                emitter_.log(
-                    diagnostics::Severity::Error,
-                    kTextureRefused,
-                    kRefused.noRoom ? "the scene has more textures than are held at once: this one is sampled as white"
-                    : kRefused.notMade
-                        ? "the graphics device could not make a texture, so it is sampled as white: its memory "
-                          "may be full"
-                        : "a texture's format is one this device cannot sample: cook it for this target",
-                    {diagnostics::field("texture", std::string_view{id}),
-                     diagnostics::field("format", texture::nameOf(kRefused.format))});
-            }
+            render::sayRefused(emitter_, kTextureRefused, view.refusedTextures(), texturesSaid_);
             if (const std::optional<MeshesPast> kPast = view.meshesPast(); kPast.has_value() && !meshesSaid_) {
                 meshesSaid_ = true;
                 char id[17];

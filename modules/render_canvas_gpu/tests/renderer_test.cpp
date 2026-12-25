@@ -495,8 +495,8 @@ RAWFRAME_TEST(SplitScreenCanvasesDrawInTheirRegions) {
 // A phone's block forms where the device samples them: a texture of one
 // constant-color block, an ASTC void-extent block and an ETC2 block of one
 // color, is uploaded, sampled and read back as that color. Where the
-// device does not sample the form, as on lavapipe and a desktop GPU, the
-// draw is left out, never drawn as garbage. Metal on Apple GPUs grants
+// device does not sample the form, as on lavapipe and a desktop GPU, it is
+// drawn white, never as garbage. Metal on Apple GPUs grants
 // both, where this test draws them.
 RAWFRAME_TEST(APhoneBlockOfOneColorIsSampledWhereTheDeviceTakesIt) {
     const auto kDevice = opened();
@@ -563,8 +563,8 @@ RAWFRAME_TEST(APhoneBlockOfOneColorIsSampledWhereTheDeviceTakesIt) {
             RAWFRAME_EXPECT(near(*kPixels, 32, 32, kCase.red) && near(*kPixels, 2, 61, kCase.red));
             std::printf("%s sampled\n", std::string{texture::nameOf(kCase.format)}.c_str());
         } else {
-            RAWFRAME_EXPECT(renderer.statistics().drawsLeftOut == 1 && near(*kPixels, 32, 32, {0, 0, 0, 255}));
-            std::printf("%s not sampled here: left out\n", std::string{texture::nameOf(kCase.format)}.c_str());
+            RAWFRAME_EXPECT(renderer.refusedTextures().size() == 1 && near(*kPixels, 32, 32, {255, 255, 255, 255}));
+            std::printf("%s not sampled here: white\n", std::string{texture::nameOf(kCase.format)}.c_str());
         }
     }
 }

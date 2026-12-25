@@ -101,6 +101,9 @@ public:
     /// What its last frame lacked: its pipelines, textures not there, and the
     /// picture itself. Nothing once one was drawn whole.
     [[nodiscard]] render::Lacking lacking() const noexcept;
+    /// The textures refused since it was last asked, each once: they are drawn
+    /// as white.
+    [[nodiscard]] std::vector<render::RefusedTexture> refusedTextures();
     [[nodiscard]] const RendererStatistics& statistics() const noexcept;
 
     struct State;

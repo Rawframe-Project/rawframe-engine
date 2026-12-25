@@ -8,6 +8,7 @@
 // each hold theirs in one of these, a scene's views together in one. Ids of
 // the open frame are named as `requestKey` names them.
 
+#include "rawframe/diagnostics/emitter.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/uploads.h"
 #include "rawframe/result/result.h"
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -37,8 +39,9 @@ struct TextureLimits {
 
 /// A texture `choose` refused for a format the device does not sample, for
 /// want of room among those held, or because the device could not make it,
-/// as when its memory is full: the drawer's identity for it, its format,
-/// and which.
+/// as when its memory is full or a block-compressed one has no whole blocks:
+/// the drawer's identity for it, its format, and which. Whoever draws it draws
+/// white in its place.
 struct RefusedTexture {
     std::uint64_t id = 0;
     texture::Format format = texture::Format::Rgba8;
@@ -46,6 +49,13 @@ struct RefusedTexture {
     bool notMade = false;
     friend bool operator==(const RefusedTexture&, const RefusedTexture&) noexcept = default;
 };
+
+/// Says each of `refused` that is not among those `said` yet, as `event`, by
+/// its identity; the drawer's to call after each frame.
+void sayRefused(diagnostics::Emitter& emitter,
+                const diagnostics::EventIdentity& event,
+                std::span<const RefusedTexture> refused,
+                std::set<std::uint64_t>& said);
 
 /// What uploads take of a frame: their writes, each a command, and the bytes
 /// staged.
@@ -138,7 +148,7 @@ public:
     [[nodiscard]] bool holds(std::uint64_t id) const noexcept;
     /// The textures `choose` refused since this was last asked, for a
     /// format the device does not sample or for want of room, each once:
-    /// drawn as nothing, never as garbage, for the drawer to say which.
+    /// for the drawer to say which (`sayRefused`).
     [[nodiscard]] std::vector<RefusedTexture> refused();
     /// Whether `choose` refused the texture `id` ever.
     [[nodiscard]] bool refusedEver(std::uint64_t id) const noexcept;

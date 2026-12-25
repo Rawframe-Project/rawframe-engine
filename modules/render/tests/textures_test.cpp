@@ -330,7 +330,7 @@ RAWFRAME_TEST(ATextureIsMadeInTheFrameThatBeginsToUploadIt) {
 }
 
 // A texture of each block-compressed format is drawn where the device
-// samples it, and otherwise refused, drawn as nothing and said once.
+// samples it, and otherwise refused and said once.
 RAWFRAME_TEST(ATextureInAFormatTheDeviceCannotSampleIsRefusedOnce) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
@@ -362,6 +362,14 @@ RAWFRAME_TEST(ATextureInAFormatTheDeviceCannotSampleIsRefusedOnce) {
         const std::vector<render::RefusedTexture> kSaid = held.refused();
         const render::RefusedTexture kExpected{.id = id, .format = kFormat};
         RAWFRAME_EXPECT(kSampled ? kSaid.empty() : (kSaid.size() == 1 && kSaid[0] == kExpected));
+        refused += kSampled ? 0 : 1;
+        // Sides that end within a block are refused where the format is not.
+        texture::Texture odd{.format = kFormat};
+        odd.levels.push_back({.width = 6, .height = 4, .bytes = std::vector<std::byte>(2 * 16)});
+        RAWFRAME_EXPECT(!held.choose(id + 50, std::make_shared<const texture::Texture>(std::move(odd))));
+        const std::vector<render::RefusedTexture> kOdd = held.refused();
+        const render::RefusedTexture kNoBlocks{.id = id + 50, .format = kFormat, .notMade = kSampled};
+        RAWFRAME_EXPECT(kOdd.size() == 1 && kOdd[0] == kNoBlocks);
         refused += kSampled ? 0 : 1;
         held.ended(true);
         ++id;

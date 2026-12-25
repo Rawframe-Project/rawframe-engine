@@ -72,6 +72,8 @@ constexpr std::uint64_t kAtlasId = ~std::uint64_t{0};
 constexpr std::uint64_t kFieldsId = ~std::uint64_t{1};
 /// And the color atlas.
 constexpr std::uint64_t kColorsId = ~std::uint64_t{2};
+/// What stands in for an image the device refuses.
+constexpr std::uint64_t kWhiteId = ~std::uint64_t{3};
 
 /// A texture's binding, its every level.
 mrhiBinding textureAt(std::uint32_t slot, mrhiResourceId resource) noexcept {
@@ -267,6 +269,7 @@ struct UiRenderer::State {
     /// What an image whose texture is not held samples: none drawn, but a
     /// binding all the same.
     std::shared_ptr<const texture::Texture> clear;
+    std::shared_ptr<const texture::Texture> white;
     UiStatistics statistics;
     const ui::DrawList* list = nullptr;
     ImageSource images;
@@ -382,6 +385,10 @@ struct UiRenderer::State {
         clearTexture.levels.push_back(
             texture::Level{.width = 1, .height = 1, .bytes = std::vector<std::byte>(4, std::byte{0})});
         clear = std::make_shared<const texture::Texture>(std::move(clearTexture));
+        texture::Texture whiteTexture{.format = texture::Format::Rgba8Srgb};
+        whiteTexture.levels.push_back(
+            texture::Level{.width = 1, .height = 1, .bytes = std::vector<std::byte>(4, std::byte{0xFF})});
+        white = std::make_shared<const texture::Texture>(std::move(whiteTexture));
         return {};
     }
 
@@ -493,11 +500,13 @@ struct UiRenderer::State {
             const std::shared_ptr<const texture::Texture> kTexture =
                 kImage.image != 0 && images ? images(kImage.image) : nullptr;
             const bool kHeld = kTexture != nullptr && !kTexture->levels.empty() && held->choose(kImage.image, kTexture);
-            imageTextures.push_back(kHeld ? kImage.image : 0);
+            const bool kWhite =
+                !kHeld && held->refusedEver(kImage.image) && kImage.image != 0 && held->chooseAlways(kWhiteId, white);
+            imageTextures.push_back(kHeld ? kImage.image : kWhite ? kWhiteId : 0);
             const std::array<float, kImageFloats> kBlock = imageBlockOf(
                 kImage, list->scale, kHeld ? kTexture->levels[0].width : 1, kHeld ? kTexture->levels[0].height : 1);
             imageBlocks.insert(imageBlocks.end(), kBlock.begin(), kBlock.end());
-            if (kHeld) {
+            if (kHeld || kWhite) {
                 ++statistics.images;
             } else {
                 ++statistics.imagesWaiting;
@@ -848,6 +857,10 @@ void UiRenderer::ended(bool submitted) noexcept {
         state_->held->ended(submitted);
     }
     state_->declared = false;
+}
+
+std::vector<render::RefusedTexture> UiRenderer::refusedTextures() {
+    return state_->held->refused();
 }
 
 const UiStatistics& UiRenderer::statistics() const noexcept {

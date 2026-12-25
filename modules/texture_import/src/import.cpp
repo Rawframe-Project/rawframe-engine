@@ -192,7 +192,9 @@ result::Result<texture::Texture> cookTexture(const Image& image, const CookSetti
         return bad("an image's bytes do not fill its sides");
     }
     Format format = settings.srgb ? Format::Bc7Srgb : Format::Bc7;
-    if (settings.exact) {
+    // A device makes a block-compressed texture of whole blocks alone.
+    const bool kWholeBlocks = image.width % 4 == 0 && image.height % 4 == 0;
+    if (settings.exact || !kWholeBlocks) {
         format = settings.srgb ? Format::Rgba8Srgb : Format::Rgba8;
     } else if (settings.compression == Compression::Astc4x4) {
         format = settings.srgb ? Format::Astc4x4Srgb : Format::Astc4x4;

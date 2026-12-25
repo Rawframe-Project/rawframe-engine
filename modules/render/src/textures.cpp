@@ -3,6 +3,7 @@
 #include "rawframe/render/errors.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <limits>
 #include <map>
 #include <maul-rhi/encoder.h>
@@ -657,6 +658,11 @@ bool chosenOf(DeviceTextures::State& state,
         state.statistics.formatsRefused += state.refuseOnce({.id = id, .format = image->format}) ? 1 : 0;
         return false;
     }
+    // Nor does any device make a block-compressed one that ends within a block.
+    if (blocks(image->format) && (image->levels[0].width % 4 != 0 || image->levels[0].height % 4 != 0)) {
+        static_cast<void>(state.refuseOnce({.id = id, .format = image->format, .notMade = true}));
+        return false;
+    }
     const auto kPast = [&] {
         static_cast<void>(state.refuseOnce({.id = id, .format = image->format, .noRoom = true}));
         return false;
@@ -904,6 +910,30 @@ bool DeviceTextures::refusedEver(std::uint64_t id) const noexcept {
 
 std::vector<RefusedTexture> DeviceTextures::refused() {
     return std::exchange(state_->refusedNew, {});
+}
+
+void sayRefused(diagnostics::Emitter& emitter,
+                const diagnostics::EventIdentity& event,
+                std::span<const RefusedTexture> refused,
+                std::set<std::uint64_t>& said) {
+    for (const RefusedTexture& kRefused : refused) {
+        if (!said.insert(kRefused.id).second) {
+            continue;
+        }
+        char id[17];
+        std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(kRefused.id));
+        emitter.log(
+            diagnostics::Severity::Error,
+            event,
+            kRefused.noRoom ? "more textures are drawn than are held at once: this one is drawn as white"
+            : kRefused.notMade
+                ? "the graphics device could not make a texture, so it is drawn as white: its memory may be full, or "
+                  "the texture is compressed in blocks and its sides are no multiples of four"
+                : "a texture's format is one this device cannot sample, so it is drawn as white: cook it for this "
+                  "target",
+            {diagnostics::field("texture", std::string_view{id}),
+             diagnostics::field("format", texture::nameOf(kRefused.format))});
+    }
 }
 
 bool DeviceTextures::compressed(std::uint64_t id) const noexcept {

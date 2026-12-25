@@ -320,8 +320,15 @@ struct CanvasRenderer::State {
                       particles_gpu::besideBytesOf(frame->particles, frame->materials.size()));
     }
 
+    /// The texture `id` as held this frame, white for one the device refuses;
+    /// nought for one that is still to come.
+    [[nodiscard]] std::uint64_t shownOf(std::uint64_t id) const {
+        const std::uint64_t kHeld = held->resource(id);
+        return kHeld == 0 && held->refusedEver(id) ? held->resource(0) : kHeld;
+    }
+
     /// Chooses the textures this frame draws from; a draw whose texture
-    /// is not chosen is left out.
+    /// is still to come is left out.
     void
     texturesOf(const render_canvas::CanvasFrame& canvas, const TextureSource& source, render::UploadBudget& uploads) {
         render::UploadShare share = uploads.share(this, limits.uploadBytesPerFrame);
@@ -661,8 +668,8 @@ struct CanvasRenderer::State {
             std::optional<material::CanvasBlend> blending;
             for (const render_canvas::CanvasDraw& draw : frame->draws) {
                 const material::CanvasMaterial& kMaterial = materialOf(*frame, draw);
-                const std::uint64_t kTexture = held->resource(draw.texture);
-                const std::uint64_t kSampled = held->resource(kMaterial.sampled.id);
+                const std::uint64_t kTexture = shownOf(draw.texture);
+                const std::uint64_t kSampled = shownOf(kMaterial.sampled.id);
                 if (kTexture == 0 || kSampled == 0) {
                     ++leftOut;
                     continue;
@@ -789,6 +796,10 @@ render::Lacking CanvasRenderer::lacking() const noexcept {
     return {.things = state_->whole ? 0 : 1 + state_->missing + kOpen,
             .come = state_->device->pipelinesCome() + state_->statistics.uploadBytes,
             .making = kOpen > 0};
+}
+
+std::vector<render::RefusedTexture> CanvasRenderer::refusedTextures() {
+    return state_->held->refused();
 }
 
 const RendererStatistics& CanvasRenderer::statistics() const noexcept {

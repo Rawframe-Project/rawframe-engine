@@ -274,10 +274,9 @@ RAWFRAME_TEST(PhoneFormsCookTheSameEveryTimeAndStayClose) {
             }
         }
     }
-    // Pure red, half opaque, over five by three: a partial block at each
-    // edge, and every channel told apart.
-    Image red{.width = 5, .height = 3};
-    for (std::size_t texel = 0; texel < 15; ++texel) {
+    // Pure red, half opaque: every channel told apart.
+    Image red{.width = 8, .height = 4};
+    for (std::size_t texel = 0; texel < 32; ++texel) {
         for (const std::uint8_t kValue : {255, 0, 0, 128}) {
             red.rgba.push_back(static_cast<std::byte>(kValue));
         }
@@ -309,10 +308,23 @@ RAWFRAME_TEST(PhoneFormsCookTheSameEveryTimeAndStayClose) {
             const double kPsnr = psnrOf(kImage, *kBack);
             std::printf("%s %ux%u: %.2f dB\n", kName, kImage.width, kImage.height, kPsnr);
             if (kEach == &red) {
-                const std::array<std::uint8_t, 4> kTexel = texel(*kBack, 4, 2);
+                const std::array<std::uint8_t, 4> kTexel = texel(*kBack, 7, 3);
                 RAWFRAME_EXPECT(kTexel[0] >= 250 && kTexel[1] <= 5 && kTexel[2] <= 5 && kTexel[3] >= 120 &&
                                 kTexel[3] <= 136);
             }
+        }
+    }
+}
+
+RAWFRAME_TEST(APictureOfNoWholeBlocksIsKeptExact) {
+    // A device makes no block-compressed texture of it: it was never drawn.
+    for (const auto& [kWidth, kHeight] : {std::pair{6U, 4U}, std::pair{4U, 3U}}) {
+        const Image kImage{
+            .width = kWidth, .height = kHeight, .rgba = std::vector<std::byte>(std::size_t{kWidth} * kHeight * 4)};
+        for (const Compression kCompression : {Compression::Bc7, Compression::Astc4x4, Compression::Etc2Rgba8}) {
+            const auto kMade = cookTexture(kImage, {.srgb = false, .compression = kCompression});
+            RAWFRAME_EXPECT(kMade.has_value() && kMade->format == texture::Format::Rgba8 &&
+                            kMade->levels[0].bytes == kImage.rgba);
         }
     }
 }
