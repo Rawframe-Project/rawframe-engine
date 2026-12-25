@@ -161,20 +161,35 @@ struct Framer::State {
                             PassTime{.pass = kDone.timesNamed[at],
                                      .nanoseconds = static_cast<std::uint64_t>(static_cast<double>(kTicks) * period)});
                     }
-                    // MEASURING: from the first pass's begin to the last one's end, and what
-                    // lies between the last end of the frame before and this first begin.
+                    // MEASURING: from the first pass's begin to the last one's end, what lies
+                    // between the last end of the frame before and this first begin, and from
+                    // one first begin to the next; of what runs on the one queue alone, since
+                    // another's clock is its own.
                     static std::uint64_t endedBefore = 0;
-                    if (!ticks.empty()) {
-                        const auto [kLeast, kMost] = std::ranges::minmax(ticks);
+                    static std::uint64_t begunBefore = 0;
+                    std::uint64_t least = ~std::uint64_t{0};
+                    std::uint64_t most = 0;
+                    for (std::size_t at = 0; at < kDone.timesNamed.size(); ++at) {
+                        if (!kDone.timesNamed[at].contains("upload")) {
+                            least = std::min(least, ticks[2 * at]);
+                            most = std::max(most, ticks[2 * at + 1]);
+                        }
+                    }
+                    if (most > least) {
                         const auto kSpan = [&](std::uint64_t many) {
                             return static_cast<std::uint64_t>(static_cast<double>(many) * period);
                         };
                         passTimes.push_back(
-                            PassTime{.pass = "(whole on the card)", .nanoseconds = kSpan(kMost - kLeast)});
-                        passTimes.push_back(PassTime{
-                            .pass = "(card idle before)",
-                            .nanoseconds = endedBefore != 0 && kLeast > endedBefore ? kSpan(kLeast - endedBefore) : 0});
-                        endedBefore = kMost;
+                            PassTime{.pass = "(whole on the card)", .nanoseconds = kSpan(most - least)});
+                        if (endedBefore != 0 && least > begunBefore) {
+                            passTimes.push_back(
+                                PassTime{.pass = "(card idle before)",
+                                         .nanoseconds = least > endedBefore ? kSpan(least - endedBefore) : 0});
+                            passTimes.push_back(
+                                PassTime{.pass = "(picture to picture)", .nanoseconds = kSpan(least - begunBefore)});
+                        }
+                        endedBefore = most;
+                        begunBefore = least;
                     }
                 }
             }
