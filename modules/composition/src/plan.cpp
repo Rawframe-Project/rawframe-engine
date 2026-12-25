@@ -84,6 +84,8 @@ std::string_view describe(ProblemKind kind) noexcept {
         return "budget_not_nested";
     case ProblemKind::PresentationInDedicatedServer:
         return "presentation_in_dedicated_server";
+    case ProblemKind::AheadOfItsProvider:
+        return "ahead_of_its_provider";
     }
     return "unknown";
 }
@@ -129,6 +131,7 @@ void ParticipantRegistrar::submit(const ParticipantDeclaration& declaration) noe
                 .observabilityIdentity = std::string{declaration.observabilityIdentity},
                 .budgetOwner = std::string{declaration.budgetOwner},
                 .hostPhases = declaration.hostPhases,
+                .ahead = declaration.ahead,
             },
         .eligibility = declaration.eligibility,
     });
@@ -248,6 +251,11 @@ result::Result<Plan> compose(const CompositionRequest& request, std::vector<Prob
                                  participant.identity,
                                  "depends on " + dependency.identity + ", which has a shorter lifetime");
             }
+            if (participant.ahead && !dependency.ahead) {
+                collector.report(ProblemKind::AheadOfItsProvider,
+                                 participant.identity,
+                                 "starts ahead and depends on " + dependency.identity + ", which does not");
+            }
             if (std::find(participant.dependencies.begin(), participant.dependencies.end(), provider) ==
                 participant.dependencies.end()) {
                 participant.dependencies.push_back(provider);
@@ -301,10 +309,15 @@ result::Result<Plan> compose(const CompositionRequest& request, std::vector<Prob
     }
 
     // Kahn's algorithm, draining ready participants by scope, then identity.
+    // One that starts ahead waits for such alone, so all of them come first.
     std::vector<std::size_t> waitingOn(kCount, 0);
     std::vector<std::vector<std::size_t>> dependents(kCount);
-    using ReadyKey = std::tuple<int, std::string_view, std::size_t>;
+    using ReadyKey = std::tuple<bool, int, std::string_view, std::size_t>;
     std::set<ReadyKey> ready;
+    const auto kReady = [&](std::size_t index) {
+        const PlannedParticipant& participant = collected[index].participant;
+        ready.emplace(!participant.ahead, rank(participant.scope), participant.identity, index);
+    };
     for (std::size_t index = 0; index < kCount; ++index) {
         if (!included[index]) {
             continue;
@@ -315,18 +328,17 @@ result::Result<Plan> compose(const CompositionRequest& request, std::vector<Prob
             dependents[kProvider].push_back(index);
         }
         if (waitingOn[index] == 0) {
-            ready.emplace(rank(participant.scope), participant.identity, index);
+            kReady(index);
         }
     }
     std::vector<std::size_t> order;
     while (!ready.empty()) {
-        const std::size_t kNext = std::get<2>(*ready.begin());
+        const std::size_t kNext = std::get<3>(*ready.begin());
         ready.erase(ready.begin());
         order.push_back(kNext);
         for (const std::size_t kDependent : dependents[kNext]) {
             if (--waitingOn[kDependent] == 0) {
-                const PlannedParticipant& dependent = collected[kDependent].participant;
-                ready.emplace(rank(dependent.scope), dependent.identity, kDependent);
+                kReady(kDependent);
             }
         }
     }
@@ -372,6 +384,7 @@ result::Result<Plan> compose(const CompositionRequest& request, std::vector<Prob
                 resolved.provider = position[resolved.provider];
             }
         }
+        plan.ahead_ += participant.ahead ? 1 : 0;
         plan.participants_.push_back(std::move(participant));
     }
     return plan;

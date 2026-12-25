@@ -586,6 +586,8 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .hostPhases =
             static_cast<std::uint16_t>(composition::hostPhaseBit(composition::HostPhase::PresentationExtract) |
                                        composition::hostPhaseBit(composition::HostPhase::FrameEnd)),
+        // What draws ahead asks it for its device.
+        .ahead = true,
     });
 }
 

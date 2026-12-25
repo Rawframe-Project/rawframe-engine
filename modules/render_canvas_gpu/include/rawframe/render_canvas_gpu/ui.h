@@ -21,6 +21,7 @@
 #include "rawframe/ui/frames.h"
 #include "rawframe/ui/tree.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -76,6 +77,10 @@ public:
     /// and nothing where the frame has none of it, rather than over
     /// the picture; none draws over the picture again.
     void aim(std::optional<std::uint64_t> window) noexcept;
+    /// What a picture nothing else draws into is while this one's pipelines are
+    /// compiled, in linear light: the ground of a list that covers all, so that
+    /// no black comes before it.
+    void meanwhile(const std::array<float, 3>& ground) noexcept;
 
     void plan(render::UploadBudget& uploads, std::uint32_t height) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;

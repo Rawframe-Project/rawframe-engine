@@ -157,7 +157,8 @@ enum class ParticipantState : std::uint8_t {
 
 /// A running instance of a plan. `start` constructs every participant in plan
 /// order, then starts them in the same order; any failure rolls back exactly
-/// what was done, in reverse, and returns the original Error. `stop` quiesces,
+/// what was done, in reverse, and returns the original Error. Those that start
+/// ahead come first in plan order. `stop` quiesces,
 /// stops, and destroys in reverse start order. A stopped composition may start
 /// again, with new participant instances.
 class Composition {
@@ -169,6 +170,20 @@ public:
     ~Composition();
 
     [[nodiscard]] result::Status start();
+    /// The same in four steps, for a Host that shows something meanwhile. Where
+    /// one of them fails, or the last does not follow, `stop` takes down what
+    /// there is. This constructs those that start ahead.
+    [[nodiscard]] result::Status constructAhead();
+    /// Whether one of those shows something until the rest runs.
+    [[nodiscard]] bool showsLoading() const noexcept;
+    /// Starts them: their phases run from here on.
+    [[nodiscard]] result::Status startAhead();
+    /// Constructs the others, on any thread, beside the start and the phases of
+    /// those ahead.
+    [[nodiscard]] result::Status constructRest();
+    /// Starts the others, on the Host's thread between two iterations, once they
+    /// are constructed.
+    [[nodiscard]] result::Status startRest();
     void stop() noexcept;
 
     [[nodiscard]] bool running() const noexcept {
@@ -263,6 +278,14 @@ private:
     /// Whether what `slot` reports now comes from the thread beside.
     [[nodiscard]] bool reportsBeside(const Slot& slot) const noexcept;
 
+    /// Constructs, or starts, the slots from `from` to `to`.
+    [[nodiscard]] result::Status construct(std::size_t from, std::size_t to);
+    [[nodiscard]] result::Status begin(std::size_t from, std::size_t to);
+    /// Those whose phases run.
+    [[nodiscard]] std::span<const Slot> run() const noexcept {
+        return std::span{slots_}.first(started_);
+    }
+
     /// Undoes a partial or complete start: quiesce and stop the first
     /// `started` slots in reverse, then destroy every constructed one.
     void unwind(std::size_t started) noexcept;
@@ -271,6 +294,9 @@ private:
     const Plan* plan_;
     HostServices services_;
     std::vector<Slot> slots_;
+    /// How many started, and whether all did. While another thread constructs
+    /// the rest, that one alone touches the slots past the started ones.
+    std::size_t started_ = 0;
     bool running_ = false;
     /// Written by the Host's thread before the one beside begins and after it
     /// ended, so both read it as it stands.

@@ -221,11 +221,11 @@ public:
         made_ = false;
         ready_.clear();
         unchanged_.clear();
-        // Of the iteration before: who draws says it after this.
+        // Of the iteration before: who draws says it after this, once it is there.
         if (judges_) {
             loading_.judge(frame.now);
         }
-        judges_ = true;
+        judges_ = !frame.loading;
         now_ = frame.now;
         if (devices_ == nullptr || failed_ || joined_.recorders().empty()) {
             return;
@@ -850,7 +850,7 @@ private:
     /// Of `render.tell_frames`, those still to be made; nought once said.
     std::uint64_t tellFrames_ = 0;
     /// Whether what the frames show is whole, judged from the second iteration
-    /// on, as nobody has said anything before.
+    /// that all take part in, as nobody has said anything before.
     Loading loading_;
     bool judges_ = false;
     std::optional<std::string> capture_;
@@ -934,6 +934,7 @@ void registerFrames(composition::ParticipantRegistrar& registrar) noexcept {
         .observabilityIdentity = "render.frame",
         .budgetOwner = "render",
         .hostPhases = composition::hostPhaseBit(composition::HostPhase::Present),
+        .ahead = true,
     });
 }
 

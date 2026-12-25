@@ -46,6 +46,9 @@ struct HostFrame {
     /// nothing: it runs on, but nothing reaches a person, neither
     /// pictures nor sound.
     bool suspended = false;
+    /// The participants that do not start ahead are still being constructed:
+    /// only those that do run.
+    bool loading = false;
 };
 
 namespace detail {
@@ -128,6 +131,11 @@ public:
     /// (`ParticipantContext::keepInRow`). An iteration whose picture before is
     /// still being made runs neither `presentation_extract` nor `present`.
     virtual void runHostPhase(HostPhase phase, const HostFrame& frame) noexcept;
+
+    /// Of one that starts ahead, once constructed: whether it has something to show
+    /// while the rest is constructed. Where none has, a Host constructs the rest
+    /// at once instead.
+    [[nodiscard]] virtual bool showsLoading() const noexcept;
 
     /// The object behind one of the capabilities this participant declared it
     /// provides, via `provideAs`, or an empty object for any other name.

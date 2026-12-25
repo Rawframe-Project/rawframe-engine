@@ -27,6 +27,10 @@ void Participant::stop() noexcept {
 void Participant::runHostPhase(HostPhase, const HostFrame&) noexcept {
 }
 
+bool Participant::showsLoading() const noexcept {
+    return false;
+}
+
 CapabilityObject Participant::provide(std::string_view) noexcept {
     return {};
 }
@@ -191,59 +195,87 @@ result::Status Composition::admit(Slot& slot) {
     return {};
 }
 
-result::Status Composition::start() {
-    RAWFRAME_CHECK(!running_ && slots_.empty(), "start on a composition that is already running");
-    const auto kParticipants = plan_->participants();
-    slots_.resize(kParticipants.size());
-    undone_.reset();
-
-    // Construction, in plan order. Nothing starts work yet.
-    for (std::size_t index = 0; index < kParticipants.size(); ++index) {
+result::Status Composition::construct(std::size_t from, std::size_t to) {
+    for (std::size_t index = from; index < to; ++index) {
         Slot& slot = slots_[index];
-        slot.planned = &kParticipants[index];
+        slot.planned = &plan_->participants()[index];
         slot.scope = std::make_unique<ScopeHolder>(*services_.scope, slot.planned->cancellation.failure);
         if (!slot.scope->scope.has_value()) {
             auto error = std::move(slot.scope->scope).error();
             slot.scope.reset();
-            unwind(0);
             return std::unexpected<result::Error>{std::move(error)};
         }
         slot.context = std::make_unique<ParticipantContext>(*this, index);
-        if (auto admitted = admit(slot); !admitted.has_value()) {
-            unwind(0);
-            return admitted;
-        }
-        auto constructed = slot.planned->factory(*slot.context);
-        if (!constructed.has_value()) {
-            unwind(0);
-            return std::unexpected<result::Error>{std::move(constructed).error()};
-        }
-        slot.object = std::move(*constructed);
+        RAWFRAME_TRY(admit(slot));
+        RAWFRAME_TRY_ASSIGN(slot.object, slot.planned->factory(*slot.context));
         slot.state = ParticipantState::Constructed;
     }
+    return {};
+}
 
-    // Start, in the same order. A participant whose start fails may already
-    // own work, so it is unwound with the ones before it.
-    for (std::size_t index = 0; index < slots_.size(); ++index) {
+result::Status Composition::begin(std::size_t from, std::size_t to) {
+    for (std::size_t index = from; index < to; ++index) {
         Slot& slot = slots_[index];
         slot.state = ParticipantState::Starting;
-        if (auto started = slot.object->start(*slot.context); !started.has_value()) {
-            unwind(index + 1);
-            return started;
-        }
+        // One whose start fails may already own work, so it is unwound with the
+        // ones before.
+        started_ = index + 1;
+        RAWFRAME_TRY(slot.object->start(*slot.context));
         slot.state = ParticipantState::Running;
     }
+    return {};
+}
+
+result::Status Composition::start() {
+    RAWFRAME_CHECK(!running_ && slots_.empty(), "start on a composition that is already running");
+    slots_.resize(plan_->participants().size());
+    undone_.reset();
+    // Construction of all, in plan order: nothing starts work before it is done.
+    result::Status done = construct(0, slots_.size());
+    if (done.has_value()) {
+        done = begin(0, slots_.size());
+    }
+    if (!done.has_value()) {
+        unwind(started_);
+    }
+    running_ = done.has_value();
+    return done;
+}
+
+result::Status Composition::constructAhead() {
+    RAWFRAME_CHECK(!running_ && slots_.empty(), "start on a composition that is already running");
+    slots_.resize(plan_->participants().size());
+    undone_.reset();
+    return construct(0, plan_->ahead());
+}
+
+bool Composition::showsLoading() const noexcept {
+    return std::ranges::any_of(std::span{slots_}.first(plan_->ahead()), [](const Slot& slot) {
+        return slot.object->showsLoading();
+    });
+}
+
+result::Status Composition::startAhead() {
+    return begin(0, plan_->ahead());
+}
+
+result::Status Composition::constructRest() {
+    return construct(plan_->ahead(), slots_.size());
+}
+
+result::Status Composition::startRest() {
+    RAWFRAME_TRY(begin(plan_->ahead(), slots_.size()));
     running_ = true;
     return {};
 }
 
 void Composition::stop() noexcept {
-    if (!running_) {
+    if (slots_.empty()) {
         return;
     }
     running_ = false;
     const execution::MonotonicInstant kBegin = services_.clock->now();
-    unwind(slots_.size());
+    unwind(started_);
     overran_ = services_.clock->now() - kBegin > plan_->shutdownBudget();
 }
 
@@ -310,15 +342,13 @@ void Composition::unwind(std::size_t started) noexcept {
         slot.scope.reset();
     }
     slots_.clear();
+    started_ = 0;
 }
 
 void Composition::runHostPhase(HostPhase phase, const HostFrame& frame) noexcept {
-    if (!running_) {
-        return;
-    }
     const std::uint16_t kBit = hostPhaseBit(phase);
     execution::MonotonicInstant begun = services_.clock->now();
-    for (Slot& slot : slots_) {
+    for (Slot& slot : std::span{slots_}.first(started_)) {
         if ((slot.planned->hostPhases & kBit) != 0) {
             slot.object->runHostPhase(phase, frame);
             const execution::MonotonicInstant kEnded = services_.clock->now();
@@ -337,9 +367,9 @@ void Composition::beginBeside() noexcept {
 void Composition::endBeside() noexcept {
     beside_ = false;
     constexpr std::uint16_t kPresent = hostPhaseBit(HostPhase::Present);
-    for (std::size_t index = 0; index < slots_.size(); ++index) {
+    for (std::size_t index = 0; index < started_; ++index) {
         Slot& slot = slots_[index];
-        if (slot.planned == nullptr || (slot.planned->hostPhases & kPresent) == 0) {
+        if ((slot.planned->hostPhases & kPresent) == 0) {
             continue;
         }
         slot.took[static_cast<std::size_t>(HostPhase::Present)] = slot.besideTook;
@@ -364,14 +394,14 @@ bool Composition::reportsBeside(const Slot& slot) const noexcept {
 }
 
 bool Composition::keepsInRow() const noexcept {
-    return std::ranges::any_of(slots_, &Slot::inRow);
+    return std::ranges::any_of(run(), &Slot::inRow);
 }
 
 void Composition::phaseTimes(std::vector<PhaseTime>& into) const {
     into.clear();
     for (std::size_t phase = 0; phase < kHostPhaseCount; ++phase) {
-        for (const Slot& slot : slots_) {
-            if (slot.planned != nullptr && (slot.planned->hostPhases & (1U << phase)) != 0) {
+        for (const Slot& slot : run()) {
+            if ((slot.planned->hostPhases & (1U << phase)) != 0) {
                 into.push_back(PhaseTime{.participant = slot.planned->identity,
                                          .phase = static_cast<HostPhase>(phase),
                                          .took = slot.took[phase]});
@@ -391,7 +421,7 @@ ParticipantState Composition::state(std::string_view identity) const noexcept {
 
 std::size_t Composition::connections() const noexcept {
     std::size_t total = 0;
-    for (const Slot& slot : slots_) {
+    for (const Slot& slot : run()) {
         total += slot.connections;
     }
     return total;
@@ -399,8 +429,8 @@ std::size_t Composition::connections() const noexcept {
 
 void Composition::memory(std::vector<MemoryReport>& into) const {
     into.clear();
-    for (const Slot& slot : slots_) {
-        if (slot.planned != nullptr && slot.memory != 0) {
+    for (const Slot& slot : run()) {
+        if (slot.memory != 0) {
             into.push_back(MemoryReport{.participant = slot.planned->identity, .bytes = slot.memory});
         }
     }
@@ -408,8 +438,8 @@ void Composition::memory(std::vector<MemoryReport>& into) const {
 
 HealthReport Composition::health() const noexcept {
     HealthReport worst;
-    for (const Slot& slot : slots_) {
-        if (slot.planned != nullptr && slot.health > worst.health) {
+    for (const Slot& slot : run()) {
+        if (slot.health > worst.health) {
             worst =
                 HealthReport{.health = slot.health, .reason = slot.healthReason, .participant = slot.planned->identity};
         }

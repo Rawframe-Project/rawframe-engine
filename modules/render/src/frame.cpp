@@ -358,13 +358,13 @@ struct Framer::State {
             }
             asidesClearing.push_back(cleared);
         }
-        // A frame nothing drew in is black.
         if (!open.drawn) {
             mrhiPassDef def = mrhiDefaultPassDef();
             def.colorTargets[0].resource = picture;
             def.colorTargets[0].load = mrhi_loadClear;
             def.colorTargets[0].store = mrhi_storeKeep;
-            def.colorTargets[0].clear = mrhiColor{.red = 0, .green = 0, .blue = 0, .alpha = 1};
+            def.colorTargets[0].clear =
+                mrhiColor{.red = open.empty[0], .green = open.empty[1], .blue = open.empty[2], .alpha = 1};
             def.colorTargetCount = 1;
             def.neverCull = true;
             mrhiPassId cleared{};

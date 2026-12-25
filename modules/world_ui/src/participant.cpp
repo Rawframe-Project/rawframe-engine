@@ -670,10 +670,6 @@ public:
         return drawn_;
     }
 
-    bool ofAGame() const noexcept override {
-        return true;
-    }
-
     void resize(std::uint32_t width, std::uint32_t height, bool panel) noexcept override {
         if (width != 0 && height != 0) {
             width_ = width;
