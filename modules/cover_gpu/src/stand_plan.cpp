@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace rawframe::cover_gpu {
 
@@ -36,14 +37,34 @@ struct Drawn {
     std::uint32_t range = 0;
 };
 
-/// A chunk in a view.
+/// A chunk as an eye has it, whichever way it looks: how near and how far its
+/// plants may be, and the box they fill, relative to the eye.
 struct Near {
     std::uint32_t stand = 0;
     std::uint32_t chunk = 0;
     double from = 0;
     double to = 0;
-    std::array<double, 3> origin{};
+    std::array<double, 3> middle{};
+    std::array<double, 3> half{};
 };
+
+/// How many times as large `view` shows a thing: one that says nothing it
+/// could be is as any other.
+float largerOf(const StandView& view) noexcept {
+    return view.larger > 0 && std::isfinite(view.larger) ? view.larger : 1;
+}
+
+/// Whether any of a chunk may be in `view`.
+bool sees(const View& view, const Near& near) noexcept {
+    return std::ranges::all_of(std::span{view.planes}.first(view.planeCount), [&](const std::array<float, 4>& plane) {
+        double inside = static_cast<double>(plane[3]) + kSlack;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const auto kAlong = static_cast<double>(plane[axis]);
+            inside += (kAlong * near.middle[axis]) + (std::abs(kAlong) * near.half[axis]);
+        }
+        return inside >= 0;
+    });
+}
 
 struct Planner {
     std::span<const StandAt> stands;
@@ -54,6 +75,13 @@ struct Planner {
     /// place among the words.
     std::vector<std::vector<std::vector<Drawn>>> drawn;
     std::vector<std::uint32_t> kinds;
+    /// As far as the view at hand draws any plant, and any view does.
+    double reach = 0;
+    double farthest = 0;
+    /// The chunks any view may draw a plant of from `eye`, nearest first: a
+    /// view and its shadows have one eye, and a World any number of chunks.
+    std::optional<std::array<double, 3>> eye;
+    std::vector<Near> about;
 
     std::uint32_t rangeFor(std::uint32_t view, const stand::PackedLevel& level, bool shared) {
         plan.ranges.push_back({.view = view, .mesh = level.mesh, .material = level.material, .shared = shared});
@@ -66,6 +94,7 @@ struct Planner {
     void writeKinds(std::uint32_t view, bool shadow, float larger) {
         drawn.assign(stands.size(), {});
         kinds.assign(stands.size(), 0);
+        reach = 0;
         for (std::size_t at = 0; at < stands.size(); ++at) {
             std::vector<std::uint32_t> places;
             for (const stand::PackedKind& kind : stands[at].stand->kinds) {
@@ -74,6 +103,7 @@ struct Planner {
                 plan.words.insert(plan.words.end(), {wordOf(kind.height), wordOf(kind.reach), 0});
                 const std::size_t kCount = plan.words.size() - 1;
                 const auto kAdd = [&](const stand::PackedLevel& level, float to, float margin) {
+                    reach = std::max(reach, static_cast<double>(to));
                     const Drawn kBefore = levels.empty() ? Drawn{} : levels.back();
                     levels.push_back({.from = kBefore.until,
                                       .whole = kBefore.to,
@@ -99,55 +129,53 @@ struct Planner {
         }
     }
 
-    /// The chunks of every stand that `view` may see any plant of, nearest
-    /// first.
-    [[nodiscard]] std::vector<Near> chunksIn(const View& view) const {
-        std::vector<Near> made;
+    void measureFrom(const std::array<double, 3>& from) {
+        if (eye == from) {
+            return;
+        }
+        eye = from;
+        about.clear();
         for (std::uint32_t at = 0; at < stands.size(); ++at) {
             const StandAt& stand = stands[at];
             for (std::uint32_t each = 0; each < stand.stand->chunks.size(); ++each) {
                 const stand::Chunk& chunk = stand.stand->chunks[each];
                 Near near{.stand = at, .chunk = each};
-                std::array<double, 3> middle{};
-                std::array<double, 3> half{};
-                double from = 0;
-                double to = 0;
+                double least = 0;
+                double most = 0;
                 for (std::size_t axis = 0; axis < 3; ++axis) {
-                    const double kApart = stand.position[axis] - view.eye[axis];
+                    const double kApart = stand.position[axis] - from[axis];
                     const double kLeast = static_cast<double>(chunk.least[axis]) + kApart;
                     const double kMost = static_cast<double>(chunk.most[axis]) + kApart;
                     const double kNear = std::max({kLeast, -kMost, 0.0});
                     const double kFar = std::max(std::abs(kLeast), std::abs(kMost));
-                    from += kNear * kNear;
-                    to += kFar * kFar;
-                    middle[axis] = (kLeast + kMost) / 2;
-                    half[axis] = (kMost - kLeast) / 2;
-                    near.origin[axis] = static_cast<double>(chunk.origin[axis]) + kApart;
+                    least += kNear * kNear;
+                    most += kFar * kFar;
+                    near.middle[axis] = (kLeast + kMost) / 2;
+                    near.half[axis] = (kMost - kLeast) / 2;
                 }
-                near.from = std::sqrt(from) - kSlack;
-                near.to = std::sqrt(to) + kSlack;
-                const auto kPlanes = std::span{view.planes}.first(view.planeCount);
-                if (std::ranges::all_of(kPlanes, [&](const std::array<float, 4>& plane) {
-                        double inside = static_cast<double>(plane[3]) + kSlack;
-                        for (std::size_t axis = 0; axis < 3; ++axis) {
-                            const auto kAlong = static_cast<double>(plane[axis]);
-                            inside += (kAlong * middle[axis]) + (std::abs(kAlong) * half[axis]);
-                        }
-                        return inside >= 0;
-                    })) {
-                    made.push_back(near);
+                near.from = std::sqrt(least) - kSlack;
+                near.to = std::sqrt(most) + kSlack;
+                if (near.from < farthest) {
+                    about.push_back(near);
                 }
             }
         }
-        std::ranges::stable_sort(made, {}, &Near::from);
-        return made;
+        std::ranges::stable_sort(about, {}, &Near::from);
     }
 
     void view(std::uint32_t at, const StandView& given, std::uint32_t mostInstances) {
-        writeKinds(at, given.shadow, given.larger > 0 && std::isfinite(given.larger) ? given.larger : 1);
+        writeKinds(at, given.shadow, largerOf(given));
+        measureFrom(given.view.eye);
         std::vector<std::vector<std::uint32_t>> listed(stands.size());
         bool full = false;
-        for (const Near& near : chunksIn(given.view)) {
+        for (const Near& near : about) {
+            // Each one after it is as far or farther.
+            if (near.from >= reach) {
+                break;
+            }
+            if (!sees(given.view, near)) {
+                continue;
+            }
             const stand::Packed& packed = *stands[near.stand].stand;
             const stand::Chunk& chunk = packed.chunks[near.chunk];
             const auto kLevels = [&](auto&& each) {
@@ -186,13 +214,13 @@ struct Planner {
             kLevels([this](std::uint32_t range, std::uint32_t count) {
                 asked[range] += count;
             });
-            listed[near.stand].insert(listed[near.stand].end(),
-                                      {wordOf(near.origin[0]),
-                                       wordOf(near.origin[1]),
-                                       wordOf(near.origin[2]),
-                                       wordOf(chunk.step),
-                                       kFirst,
-                                       kPlants});
+            const auto kFromEye = [&](std::size_t axis) {
+                return static_cast<double>(chunk.origin[axis]) +
+                       (stands[near.stand].position[axis] - given.view.eye[axis]);
+            };
+            listed[near.stand].insert(
+                listed[near.stand].end(),
+                {wordOf(kFromEye(0)), wordOf(kFromEye(1)), wordOf(kFromEye(2)), wordOf(chunk.step), kFirst, kPlants});
         }
         constexpr std::uint32_t kChunkWords = 6;
         for (std::uint32_t stand = 0; stand < stands.size(); ++stand) {
@@ -216,7 +244,17 @@ StandPlan standsPlanned(std::span<const StandAt> stands,
                         std::span<const StandView> views,
                         const MaterialPlace& materials,
                         std::uint32_t mostInstances) {
-    Planner planner{.stands = stands, .plan = {}, .asked = {}, .drawn = {}, .kinds = {}};
+    Planner planner{.stands = stands, .plan = {}, .asked = {}, .drawn = {}, .kinds = {}, .eye = {}, .about = {}};
+    for (const StandAt& stand : stands) {
+        for (const stand::PackedKind& kind : stand.stand->kinds) {
+            for (const StandView& view : views) {
+                for (const stand::PackedLevel& level : kind.levels) {
+                    planner.farthest = std::max(planner.farthest, static_cast<double>(level.to * largerOf(view)));
+                }
+            }
+            planner.farthest = std::max(planner.farthest, static_cast<double>(kind.shadowTo));
+        }
+    }
     for (std::uint32_t at = 0; at < views.size(); ++at) {
         planner.view(at, views[at], mostInstances);
     }
