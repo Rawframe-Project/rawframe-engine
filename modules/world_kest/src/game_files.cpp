@@ -5,6 +5,7 @@
 #include "rawframe/animation/mask.h"
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/composition/composition.h"
+#include "rawframe/content/reads_ahead.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/document/json.h"
 #include "rawframe/document/source_text.h"
@@ -266,10 +267,10 @@ std::string hexOf(base::Bits128 id) {
     return std::string{digits.data(), digits.size()};
 }
 
-/// One resource's verified bytes, read and waited for.
-result::Result<content::VerifiedContent> readVerified(content::ContentStore& store,
-                                                      const content::ResourceRef& reference) {
-    RAWFRAME_TRY_ASSIGN(execution::AsyncHandle<content::VerifiedContent> read, store.read(reference));
+/// One resource's verified bytes, waited for where its read began.
+result::Result<content::VerifiedContent>
+waitedFor(result::Result<execution::AsyncHandle<content::VerifiedContent>> started) {
+    RAWFRAME_TRY_ASSIGN(execution::AsyncHandle<content::VerifiedContent> read, std::move(started));
     // Cancelled only when the Runtime is stopping as it composes.
     return execution::toResult(read.wait(),
                                execution::CancellationMapping{.errorClass = result::ErrorClass::Unavailable,
@@ -280,7 +281,7 @@ result::Result<content::VerifiedContent> readVerified(content::ContentStore& sto
 
 /// Those bytes as text.
 result::Result<std::string> readResource(content::ContentStore& store, const content::ResourceRef& reference) {
-    RAWFRAME_TRY_ASSIGN(const content::VerifiedContent kRead, readVerified(store, reference));
+    RAWFRAME_TRY_ASSIGN(const content::VerifiedContent kRead, waitedFor(store.read(reference)));
     const std::span<const std::byte> kBytes = kRead.bytes();
     return std::string{reinterpret_cast<const char*>(kBytes.data()), kBytes.size()};
 }
@@ -534,10 +535,15 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content, const s
         content::AdmittedRepresentation{
             .type = kMeshType, .representation = *content::RepresentationId::parse(terrain::kGroundRepresentation)}};
     RAWFRAME_TRY(content->admit(kAdmitted));
+    std::vector<content::ResourceRef> references;
+    references.reserve(resources.size());
+    for (const base::Bits128 kMesh : resources) {
+        references.push_back({.id = content::ResourceId{kMesh}, .type = kMeshType});
+    }
+    content::ReadsAhead reads{content->store(), std::move(references)};
     for (std::size_t at = 0; at < resources.size(); ++at) {
         const GameMesh& declared = description_.meshes[at];
-        auto read = readVerified(content->store(),
-                                 content::ResourceRef{.id = content::ResourceId{resources[at]}, .type = kMeshType});
+        auto read = waitedFor(reads.next());
         if (!read.has_value()) {
             return std::unexpected<result::Error>{std::move(read).error().withContext("name", declared.path)};
         }
@@ -558,7 +564,8 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content, const s
         meshes_.push_back(physics3d::BodyMesh{.id = declared.id,
                                               .mesh = std::make_shared<const mesh::Mesh>(std::move(*decoded)),
                                               .ground = std::move(ground)});
-        meshDigests_.push_back(base::sha256(read->bytes()));
+        // What the store has just checked the bytes against.
+        meshDigests_.push_back(read->descriptor().digest.bytes);
     }
     return {};
 }
