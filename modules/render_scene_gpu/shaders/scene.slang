@@ -1642,11 +1642,12 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const int2 texel = int2(pixel);
     // What of the sun's light the contact shadows let through, for
     // an opaque model the prepass saw, which a transmitting one is not, nor one
-    // that blends, however solid it is here.
+    // that blends, however solid it is here. A masked one it saw wherever it is
+    // not cut away, whatever its opacity there.
     // What the passes found of a model whose thickness reaches behind it is the
     // opaque one's beneath it, but for the reflection.
     const bool blends = (uint(materials[blobOf(placeOf(corner)) + 3u].w) & 32u) != 0u;
-    const bool prepassed = RAWFRAME_BEHIND == 0 && opacity >= 0.999 && transmission <= 0.0 && !blends;
+    const bool prepassed = RAWFRAME_BEHIND == 0 && transmission <= 0.0 && !blends;
     const float2 contacts = frame.contact.x > 0.5 && prepassed ? contactTexture.Load(int3(texel, 0)).rg : float2(1.0);
     const float contact = contacts.x;
     const float3 sun = frame.sun.rgb * sunlit(corner.placed, litSide(surface, normal, frame.toSun.xyz), pixel);
