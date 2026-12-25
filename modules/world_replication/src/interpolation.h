@@ -242,8 +242,10 @@ private:
               std::span<const std::byte> value,
               Kind kind,
               double at);
-    /// Takes what waited for its moment, and with `all` the rest as well.
-    void release(Kind kind, std::int64_t now, bool all);
+    /// Takes what waited for its moment.
+    void release(Kind kind, std::int64_t now);
+    /// Shows `value` at once: what was predicted for `tick` was not so.
+    void correct(std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value);
 
     TickBlendSettings settings_;
     std::vector<ComponentCodec> table_;

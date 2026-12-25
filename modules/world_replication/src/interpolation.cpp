@@ -218,21 +218,26 @@ void TickBlend::heard(std::uint64_t serverTick) {
 
 void TickBlend::sample(
     std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value, Kind kind) {
-    Side& side = sideOf(kind);
-    const std::int64_t kNow = settings_.clock->now().nanoseconds;
-    if (kind != Kind::Heard && tick > side.newest) {
-        side.newest = tick;
-        side.clock.heard(tick, kNow, kLatest);
+    if (kind == Kind::Corrected) {
+        correct(net, component, tick, value);
+        return;
     }
-    // A correction is shown at once, and so is what an entity came with. What it
-    // is given later waits like the rest, to be shown with what came beside it.
+    Side& side = sideOf(kind);
+    if (kind == Kind::Predicted && tick > side.newest) {
+        // Its input was moved ahead, or it had no player for a while.
+        if (side.newest != 0) {
+            side.clock.skip(tick - side.newest - 1);
+        }
+        side.newest = tick;
+        side.clock.heard(tick, settings_.clock->now().nanoseconds, kLatest);
+    }
+    // What an entity came with is shown at once. What it is given later waits
+    // like the rest, to be shown with what came beside it.
     const auto kMoments = moments_.find(net);
     const std::optional<Moment>* const kMoment =
         kMoments == moments_.end() ? nullptr
                                    : &(kind == Kind::Heard ? kMoments->second.heard : kMoments->second.predicted);
-    if (kind == Kind::Corrected) {
-        release(kind, kNow, true);
-    } else if (kMoment != nullptr && kMoment->has_value() && tick > (*kMoment)->firstTick) {
+    if (kMoment != nullptr && kMoment->has_value() && tick > (*kMoment)->firstTick) {
         // It is there a tick after its own at the earliest.
         side.through = std::max(side.through, static_cast<double>(tick + 1));
         side.waiting.push_back(
@@ -242,22 +247,44 @@ void TickBlend::sample(
     take(net, component, tick, value, kind, side.clock.shown().value_or(0));
 }
 
-void TickBlend::release(Kind kind, std::int64_t now, bool all) {
+void TickBlend::correct(std::uint32_t net,
+                        std::size_t component,
+                        std::uint64_t tick,
+                        std::span<const std::byte> value) {
+    const auto [kAt, kNew] = held_.try_emplace({net, component});
+    Held& held = kAt->second;
+    // The rest of the entity stays on its way, unless this says it jumped.
+    if (component == jumps_ && !kNew && !std::ranges::equal(held.later, value)) {
+        if (std::optional<Moment>& moment = moments_[net].predicted; moment.has_value()) {
+            moment->jumped = true;
+        }
+    }
+    held.blending = false;
+    held.predicted = true;
+    held.earlier.clear();
+    held.later.assign(value.begin(), value.end());
+    held.laterTick = tick;
+    moving_.try_emplace({net, component}, &held);
+    ++shownAtOnce_;
+    // What waits for this tick is what it is now.
+    for (Waiting& each : predictedOf_.waiting) {
+        if (each.net == net && each.component == component && each.tick == tick) {
+            each.value = held.later;
+        }
+    }
+}
+
+void TickBlend::release(Kind kind, std::int64_t now) {
     // Told to a thousandth of a tick, so one just come is not kept a turn for
     // the last bit of a sum.
     constexpr double kJust = 1e-3;
     Side& side = sideOf(kind);
     const double kAt = side.clock.advance(now, std::min(side.clock.spread(), 1.0), side.through)
                            .value_or(std::numeric_limits<double>::max());
-    while (!side.waiting.empty() && (all || static_cast<double>(side.waiting.front().tick) <= kAt + kJust)) {
+    while (!side.waiting.empty() && static_cast<double>(side.waiting.front().tick) <= kAt + kJust) {
         const Waiting kNext = std::move(side.waiting.front());
         side.waiting.pop_front();
-        take(kNext.net,
-             kNext.component,
-             kNext.tick,
-             kNext.value,
-             kind == Kind::Heard ? Kind::Heard : Kind::Predicted,
-             std::min(static_cast<double>(kNext.tick), kAt));
+        take(kNext.net, kNext.component, kNext.tick, kNext.value, kind, std::min(static_cast<double>(kNext.tick), kAt));
     }
 }
 
@@ -269,8 +296,7 @@ void TickBlend::take(std::uint32_t net,
                      double at) {
     const auto [kAt, kNew] = held_.try_emplace({net, component});
     Held& held = kAt->second;
-    const bool kJump = kind == Kind::Corrected;
-    if (!kNew && !kJump && tick < held.laterTick) {
+    if (!kNew && tick < held.laterTick) {
         return;
     }
     moving_.try_emplace({net, component}, &held);
@@ -295,14 +321,14 @@ void TickBlend::take(std::uint32_t net,
     if (component == jumps_ && (kNew ? tick > moment->firstTick : !std::ranges::equal(held.later, value))) {
         moment->jumped = true;
     }
-    if (!kNew && !kJump && tick == held.laterTick) {
+    if (!kNew && tick == held.laterTick) {
         // The same tick again: what it is now, on the same blend.
         held.later.assign(value.begin(), value.end());
         return;
     }
-    // The first or a correction: shown at once, never slid towards; a
-    // respawned thing does not glide there.
-    held.blending = !kNew && !kJump && sideOf(kind).clock.shown().has_value();
+    // The first is shown at once, never slid towards: a respawned thing does
+    // not glide there.
+    held.blending = !kNew && sideOf(kind).clock.shown().has_value();
     if (held.blending) {
         held.earlier = std::move(held.later);
     } else {
@@ -359,8 +385,8 @@ void TickBlend::show(world::World& world,
                      const std::map<std::uint32_t, world::EntityHandle>& mirrored,
                      std::span<const schema::ComponentRuntimeId> table) {
     const std::int64_t kNow = settings_.clock->now().nanoseconds;
-    release(Kind::Heard, kNow, false);
-    release(Kind::Predicted, kNow, false);
+    release(Kind::Heard, kNow);
+    release(Kind::Predicted, kNow);
     std::erase_if(moving_, [&](const auto& moving) {
         const auto& [key, kHeld] = moving;
         Held& held = *kHeld;

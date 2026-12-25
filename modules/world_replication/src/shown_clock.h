@@ -14,7 +14,12 @@ namespace rawframe::world_replication {
 ///
 /// Where it should be is told by the ticks heard of: each says how far its tick
 /// was from the time it came at, and the least delayed of the last two seconds
-/// how far it is without the way.
+/// how far it is without the way. Once it had to stand for want of a tick, it
+/// goes by how late that one came, until one comes less late: it would run
+/// into the newest again with every tick.
+///
+/// What a picture longer than a tick stood through is no unevenness: where the
+/// ticks for it come after the picture, the next one is where they put it.
 class ShownClock {
 public:
     /// At this tick rate; nought where there is none.
@@ -27,6 +32,8 @@ public:
     /// `latest` ticks is a pause of who counts them and not of the way: what
     /// came before it says nothing any more.
     void heard(std::uint64_t tick, std::int64_t now, double latest);
+    /// Who counts the ticks left `ticks` of them out: it leaves them out too.
+    void skip(std::uint64_t ticks) noexcept;
 
     /// Goes on to `now`, `behind` ticks behind the estimate, and no further than
     /// the newest tick heard or than `through`, where what is shown ends later;
@@ -58,6 +65,12 @@ private:
     std::deque<std::pair<std::int64_t, double>> most_;
     double newest_ = 0;
     double shown_ = 0;
+    /// How much later than the least delayed they come that it goes by, and
+    /// whether it had to stand since the last came.
+    double late_ = 0;
+    bool stands_ = false;
+    /// What the last picture stood through, in ticks.
+    double stood_ = 0;
     /// When it was last gone on to.
     std::optional<std::int64_t> at_;
 };
