@@ -32,7 +32,7 @@ From the first frame of its window until the first whole picture, a player sees 
 
 It covers joining a server too, until the server refuses, the connection is lost, or nothing comes for five seconds. From then on the game's own UI can say what it knows of the connection.
 
-While the screen is up, neither the game nor its UI gets the player's keys, presses or pointer: nobody can press what cannot be seen. They begin as it fades.
+While the screen is up, neither the game nor its UI gets the player's keys, presses or pointer: nobody can press what cannot be seen. They begin as it fades, a stick or a trigger held by then included. Input that a tool or an editor sends into a preview is refused with the error `loading` meanwhile.
 
 - The bar never goes back. When more turns out to be needed, it goes slower.
 - A picture that lacks something for good, such as a mesh that cannot be read, is shown once nothing more has come for five seconds. A render texture is not waited for: it fills in as it is drawn.

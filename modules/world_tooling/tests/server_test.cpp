@@ -260,6 +260,9 @@ public:
         ++holds_;
         return true;
     }
+    Input input(const std::vector<WindowInput>& /*events*/) override {
+        return Input::Loading;
+    }
     std::optional<Look> kept;
     std::optional<Held> held_;
     std::size_t holds_ = 0;
@@ -285,8 +288,12 @@ RAWFRAME_TEST(LookingMovesThePreviewUnderTheViewGrant) {
                      R"({"kind":"tooling.look","id":4,"view":{"eye":[0,1,0],"target":[0,0,0]}})"
                      "\n"
                      R"({"kind":"tooling.status","id":5})"
+                     "\n"
+                     R"({"kind":"tooling.input","id":6,"events":[]})"
                      "\n");
     server->serve(nullptr, {}, {});
+    // Input while the game loads: refused, and why.
+    RAWFRAME_EXPECT(provider.sent[1].find(R"("id":6,"error":{"code":"loading","message":)") != std::string::npos);
     RAWFRAME_EXPECT(provider.sent[1].find(R"("grants":["view"])") != std::string::npos);
     RAWFRAME_EXPECT(
         provider.sent[1].find(R"("id":2,"answer":{"kind":"tooling.looking","previewing":true,"split":0})") !=

@@ -143,10 +143,16 @@ public:
         return false;
     }
     /// Takes what an author did in an editor's viewport showing the
-    /// preview as its own window's, in order; whether the Runtime
-    /// takes such input.
-    virtual bool input(const std::vector<WindowInput>& /*events*/) {
-        return false;
+    /// preview as its own window's, in order; what became of it.
+    enum class Input : std::uint8_t {
+        Taken,
+        /// The Runtime takes no such input.
+        Untaken,
+        /// It takes some once the game has loaded: none of these.
+        Loading,
+    };
+    virtual Input input(const std::vector<WindowInput>& /*events*/) {
+        return Input::Untaken;
     }
     /// Leaves out the entities of `layers` (`rawframe.world.layer`) from
     /// what the preview draws, none for none; whether the Runtime

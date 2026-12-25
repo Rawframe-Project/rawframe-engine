@@ -127,10 +127,11 @@ private:
     bool forwardedOver_ = false;
     /// Whether `event` was handed over, in place of acted on.
     bool forwarded(const window::Event& event);
-    /// Told while a loading's screen covers the game, and where the pointer went
-    /// meanwhile. What a player lets go of still arrives.
+    /// Told while a loading's screen covers the game, and the last record of
+    /// where the pointer and each stick and trigger went meanwhile, at most one
+    /// of each. What a player lets go of still arrives.
     view::Covering covering_;
-    std::optional<window::Event> pointedCovered_;
+    std::vector<window::Event> heldCovered_;
     /// Whether `event` is withheld while the game is covered.
     bool coveredFrom(const window::Event& event);
     view::UiTyping typing_;

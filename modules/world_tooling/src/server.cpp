@@ -510,9 +510,18 @@ struct ToolingServer::State {
                 say(client, errorLine(id, ToolingError::Malformed, "events are at most 64 input events that read"));
                 return;
             }
+            const Previewer::Input kInput =
+                settings.previewer != nullptr ? settings.previewer->input(*kRead) : Previewer::Input::Untaken;
+            if (kInput == Previewer::Input::Loading) {
+                say(client,
+                    errorLine(id,
+                              ToolingError::Loading,
+                              "the game is loading: it takes input from its first whole picture on"));
+                return;
+            }
             Value made = Value::object();
             made.add("kind", Value::string("tooling.inputted"));
-            made.add("taken", Value::boolean(settings.previewer != nullptr && settings.previewer->input(*kRead)));
+            made.add("taken", Value::boolean(kInput == Previewer::Input::Taken));
             say(client, replyLine(id, "answer", std::move(made)));
             return;
         }

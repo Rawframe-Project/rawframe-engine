@@ -27,6 +27,8 @@ std::string_view codeName(ToolingError error) noexcept {
         return "not_found";
     case ToolingError::Stopped:
         return "stopped";
+    case ToolingError::Loading:
+        return "loading";
     }
     return "malformed";
 }
