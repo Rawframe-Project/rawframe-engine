@@ -956,7 +956,16 @@ RAWFRAME_TEST(AHeadsetsEyesDrawTheSameParticles) {
     const particles::Frame& kRight = frames[1]->particles;
     // Either sees both, and the same particles in the same order, each from
     // its own place.
-    RAWFRAME_EXPECT(kLeft.emitters.size() == 2 && kLeft.emitters == kRight.emitters);
+    std::vector<particles::EmitterDraw> emitters = kRight.emitters;
+    RAWFRAME_EXPECT(kLeft.emitters.size() == 2 && emitters.size() == 2);
+    for (std::size_t at = 0; at < std::min(emitters.size(), kLeft.emitters.size()); ++at) {
+        // A lit one's square toward the sun as well.
+        const std::array<float, 3>& kMiddle = kLeft.emitters[at].sun.middle;
+        RAWFRAME_EXPECT(near(kMiddle[0] - emitters[at].sun.middle[0], 0.065F, 1e-5F));
+        emitters[at].sun.middle[0] = kMiddle[0];
+    }
+    RAWFRAME_EXPECT(kLeft.emitters == emitters);
+    RAWFRAME_EXPECT(!kLeft.order.empty() && kLeft.order == kRight.order);
     RAWFRAME_EXPECT(kLeft.records.size() > 20 && kLeft.records.size() == kRight.records.size());
     for (std::size_t at = 0; at < std::min(kLeft.records.size(), kRight.records.size()); ++at) {
         particles::ParticleRecord moved = kRight.records[at];

@@ -212,15 +212,27 @@ RAWFRAME_TEST(ACascadeTakesWhatShadesThePartOfTheViewItIsFor) {
     RAWFRAME_EXPECT(steaming.world.insertErased(kSteam, *steaming.schema->find(kEmitterId), &steam).has_value());
     RAWFRAME_EXPECT(steaming.world.insert(kSteam, *steaming.schema->key<physics3d::Pose3D>(), kAt(9, 0)).has_value());
     Sun noon{.directionX = 0, .directionY = -1, .directionZ = 0, .illuminance = 1000};
-    RAWFRAME_EXPECT(
-        steaming.world.insertErased(*steaming.world.create(), *steaming.schema->find(kSunId), &noon).has_value());
+    const world::EntityHandle kSunlight = *steaming.world.create();
+    RAWFRAME_EXPECT(steaming.world.insertErased(kSunlight, *steaming.schema->find(kSunId), &noon).has_value());
     const Model kSlab{.mesh = kBox, .scaleX = 0.25F, .scaleY = 0.25F, .scaleZ = 0.25F};
     const world::EntityHandle kOver = steaming.spawn(kSlab, kAt(10.5, 20));
     const world::EntityHandle kBeside = steaming.spawn(kSlab, kAt(16, 20));
     const SceneFrame& kSteamed = steaming.frame({.fovY = 1, .near = 0.1F, .aspect = 1.5F, .elapsed = 0.2F});
     RAWFRAME_EXPECT(kSteamed.particles.records.size() > 0 && kSteamed.particles.emitters[0].lit);
+    // It has a picture toward the sun, which that one shines on.
+    std::printf("steam of %.2f m, its square %.2f m\n",
+                kSteamed.particles.records[0].size,
+                kSteamed.particles.emitters[0].sun.width);
+    RAWFRAME_EXPECT(kSteamed.particles.emitters[0].sun.width > kSteamed.particles.records[0].size);
     RAWFRAME_EXPECT(std::ranges::contains(kSteamed.shadows.casters, kOver, &SceneDraw::entity) &&
                     !std::ranges::contains(kSteamed.shadows.casters, kBeside, &SceneDraw::entity));
+    // By night, the sun in its place and without light, the steam is lit by the
+    // sky and has no such picture.
+    noon.illuminance = 0;
+    RAWFRAME_EXPECT(steaming.world.insertErased(kSunlight, *steaming.schema->find(kSunId), &noon).has_value());
+    const SceneFrame& kNight = steaming.frame({.fovY = 1, .near = 0.1F, .aspect = 1.5F, .elapsed = 0.2F});
+    RAWFRAME_EXPECT(kNight.particles.emitters.size() == 1 && kNight.particles.emitters[0].lit &&
+                    kNight.particles.emitters[0].sun == particles::SunSquare{});
 }
 
 RAWFRAME_TEST(PointAndSpotLightsLightInCandelaAndNameTheirClusters) {

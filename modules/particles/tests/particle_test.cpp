@@ -544,6 +544,30 @@ RAWFRAME_TEST(ValuesThatSettleHaveAllTheirRoom) {
     }
 }
 
+RAWFRAME_TEST(ASizeOfAScriptsIsHeldAsItsOtherLengthsAre) {
+    // As large as a number may be, and twice that by its variation.
+    Rig rig;
+    ParticleEmitter vast = fountain();
+    vast.sizeStart = 3e38F;
+    vast.sizeEnd = 3e38F;
+    vast.variation = 1;
+    static_cast<void>(rig.place(vast, -5));
+    rig.viewer.sun = Vector{0.6F, 0.8F, 0};
+    rig.viewer.lit = [](std::uint32_t) {
+        return Falls::Haze;
+    };
+    static_cast<void>(rig.update(kEighth));
+    static_cast<void>(rig.update(kEighth));
+    RAWFRAME_EXPECT(!rig.of(0).empty());
+    float largest = 0;
+    for (const ParticleRecord& kRecord : rig.of(0)) {
+        RAWFRAME_EXPECT(kRecord.size >= 0 && kRecord.size <= 2e6F);
+        largest = std::max(largest, kRecord.size);
+    }
+    const SunSquare& kSun = rig.frame.emitters.at(0).sun;
+    RAWFRAME_EXPECT(largest > 1e5F && kSun.width >= largest && kSun.width < 1e7F);
+}
+
 RAWFRAME_TEST(ParticlesAreDrawnFarthestFirst) {
     Rig rig;
     ParticleEmitter emitter = sparks(50);

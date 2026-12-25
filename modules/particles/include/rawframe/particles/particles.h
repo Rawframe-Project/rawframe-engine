@@ -192,6 +192,20 @@ struct WearDraw {
 /// The lit bodies of a view whose thicknesses are told apart.
 inline constexpr std::uint32_t kBodyChannels = 4;
 
+/// The square a body's picture toward the sun covers, facing the sun: its
+/// middle relative to the eye, and its width in meters; nought where no sun
+/// shines on it.
+struct SunSquare {
+    std::array<float, 3> middle{};
+    float width = 0;
+
+    friend bool operator==(const SunSquare&, const SunSquare&) = default;
+};
+
+/// The texels a side of that picture. The square moves by whole ones and its
+/// width goes by steps, so that none slides under what it shows.
+inline constexpr std::uint32_t kSunTexels = 128;
+
 /// An emitter a frame draws: its material's place among the view's
 /// materials; its particles among the frame's, at least one, in the order to
 /// draw; its flipbook's columns and rows, one each for none; and the
@@ -224,6 +238,8 @@ struct EmitterDraw {
     /// same for as long as the body is lit, and shared by two only where more
     /// bodies are lit than there are.
     std::uint32_t channel = 0;
+    /// What its body's picture toward the sun covers, all of the body's.
+    SunSquare sun;
     std::optional<WearDraw> wear;
 
     friend bool operator==(const EmitterDraw&, const EmitterDraw&) = default;
@@ -275,6 +291,12 @@ struct Limits {
     /// hiding the light from one another, in cells of their covers: at the
     /// very most some three and a half milliseconds of a desktop's processor.
     std::uint64_t maximumCoverCells = 4'194'304;
+    /// The most draws a view's emitters may take in all the passes they are
+    /// drawn in (`joinTurns`): what one view alone may, with what each draw
+    /// binds a sixth of the bytes a frame's commands may be. Views that share a
+    /// frame have an even part each, whichever of them are drawn, so a view's
+    /// order hangs on nothing but its own particles.
+    std::size_t maximumDraws = 1024;
 };
 
 /// The shadow the body of an effect's lit particles casts, as the device
@@ -302,6 +324,17 @@ using ShadowCell = std::array<std::uint16_t, 2>;
 /// The most bodies of a view that cast a shadow.
 inline constexpr std::size_t kMostBodyShadows = 8;
 
+/// A particle in the order a frame draws them in: its place among the frame's
+/// records, its emitter's among the emitters, and how far ahead of the eye it
+/// is, in meters.
+struct Turn {
+    std::uint32_t record = 0;
+    std::uint32_t emitter = 0;
+    float ahead = 0;
+
+    friend bool operator==(const Turn&, const Turn&) = default;
+};
+
 /// What a view's frame draws of them: the emitters with particles that
 /// reach the view, at most the limit and as many past it that spawn no more,
 /// farthest first by where the emitters are, so one drawn after another
@@ -321,7 +354,15 @@ inline constexpr std::size_t kMostBodyShadows = 8;
 /// or a beam's segments).
 struct Frame {
     std::vector<EmitterDraw> emitters;
+    /// Those of the lit bodies among them that do not reach the view: not
+    /// drawn, and their bodies' others lie in their shade.
+    std::vector<EmitterDraw> unseen;
     std::vector<ParticleRecord> records;
+    /// The emitters' particles farthest first, whichever emitter's they are, so
+    /// one within another's smoke lies where it is, but for what the limit on
+    /// draws puts together (`joinTurns`). Empty where the emitters follow one
+    /// another: in a flat view, and where there is one.
+    std::vector<Turn> order;
     /// The shadows of the lit bodies that are largest as seen, in view or
     /// not, and their cells.
     std::vector<BodyShadow> shadows;
@@ -339,6 +380,22 @@ struct Frame {
 
     friend bool operator==(const Frame&, const Frame&) = default;
 };
+
+/// How the particles of an emitter are drawn, for `joinTurns`: those alike in
+/// `picture` that follow one another are one run, which is drawn `draws` times,
+/// once for each picture it adds to.
+struct Drawn {
+    std::uint32_t picture = 0;
+    std::uint32_t draws = 1;
+};
+
+/// Puts `turns`, farthest first, in an order whose runs take at most `most`
+/// draws, by how each emitter's are drawn. An order that takes no more stays as
+/// it is. Else the way ahead is cut into stretches, in each of which those alike
+/// are together: each as long a share of its distance as the next, and no longer
+/// than it must be, so what changes places is what lies nearest to one another.
+/// Each picture there is takes one run whatever `most` is. Returns the draws.
+std::size_t joinTurns(std::vector<Turn>& turns, std::span<const Drawn> emitters, std::size_t most);
 
 /// `frame`, written for one eye, as an eye `offset` meters from that one draws
 /// it: every place from there. Which particles there are, their order and
@@ -396,6 +453,9 @@ struct Viewer {
     /// with a material, by its place among the view's. Without either,
     /// nothing is lit.
     std::optional<Vector> sun;
+    /// Whether that sun has any light: without, nothing is worked out of how
+    /// deep a body lies toward it.
+    bool sunShines = true;
     std::function<Falls(std::uint32_t material)> lit;
 };
 
@@ -455,6 +515,10 @@ private:
     /// Each lit body's channel: a new one takes the one fewest have, and
     /// none changes while it is lit, which would be seen.
     void giveChannels(std::span<Placed> drawn);
+    /// Each channel's square toward the sun, about all of its bodies.
+    void faceSun(const Frame& frame, std::span<Placed> drawn, const Viewer& viewer);
+    /// The order the frame's particles are drawn in.
+    static void giveTurns(Frame& frame, const Viewer& viewer, std::size_t most);
     void makeRibbons(Frame& frame,
                      std::span<const TrailInstance> trails,
                      std::span<const BeamInstance> beams,
@@ -471,6 +535,8 @@ private:
     std::map<Key, std::deque<TrailPoint>> trails_;
     /// The channel of each body that was lit last.
     std::map<std::uint64_t, std::uint32_t> channels_;
+    /// Each channel's step of its square's width in the last frame.
+    std::array<std::optional<int>, kBodyChannels> sunSteps_{};
 };
 
 } // namespace rawframe::particles

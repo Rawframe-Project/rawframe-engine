@@ -13,6 +13,8 @@ namespace {
 
 constexpr diagnostics::EventIdentity kViewRefused{"scene", "view_refused"};
 constexpr diagnostics::EventIdentity kViewsSummary{"scene", "scene_views_summary"};
+/// The most draws the particles of a texture's view take.
+constexpr std::size_t kMostParticleDraws = 64;
 
 } // namespace
 
@@ -119,7 +121,11 @@ void TextureViews::extract(world::World& world,
         }
         each.resend = false;
         if (each.scene == nullptr) {
-            auto made = Scene::create(world.registry(), settings);
+            // A few draws of its own for its particles, however many textures
+            // there are.
+            SceneSettings own = settings;
+            own.limits.particles.maximumDraws = std::min(own.limits.particles.maximumDraws, kMostParticleDraws);
+            auto made = Scene::create(world.registry(), std::move(own));
             if (!made.has_value()) {
                 each.entity.reset();
                 continue;

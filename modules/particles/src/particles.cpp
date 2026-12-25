@@ -10,11 +10,25 @@
 #include <cstddef>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
+#include <numeric>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace rawframe::particles {
+namespace {
+
+/// Whether it is a part of a lit body: a surface is none, nor a streak.
+bool isHaze(const EmitterDraw& draw) noexcept {
+    return draw.lit && !draw.surface && draw.streak <= 0;
+}
+
+} // namespace
 
 std::span<const Field> emitterFields() noexcept {
     static constexpr std::array<Field, 22> kFields = {{{"material", offsetof(ParticleEmitter, material)},
@@ -208,6 +222,227 @@ void Particles::giveChannels(std::span<Placed> drawn) {
     channels_ = std::move(kept);
 }
 
+void Particles::faceSun(const Frame& frame, std::span<Placed> drawn, const Viewer& viewer) {
+    if (!viewer.sun.has_value() || !viewer.sunShines) {
+        sunSteps_ = {};
+        return;
+    }
+    // Two ways across the one to the sun, as sunAcross() in particle.slang has
+    // them, and that way.
+    const Vector& kSun = *viewer.sun;
+    const std::array<double, 3> kTo = {kSun[0], kSun[1], kSun[2]};
+    const std::array<double, 3> kUp =
+        std::abs(kTo[1]) < 0.9 ? std::array<double, 3>{0, 1, 0} : std::array<double, 3>{1, 0, 0};
+    const auto kCross = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
+        return std::array<double, 3>{
+            (a[1] * b[2]) - (a[2] * b[1]), (a[2] * b[0]) - (a[0] * b[2]), (a[0] * b[1]) - (a[1] * b[0])};
+    };
+    std::array<double, 3> beside = kCross(kTo, kUp);
+    const double kLong = std::hypot(beside[0], beside[1], beside[2]);
+    if (!(kLong > 0)) {
+        return;
+    }
+    for (double& each : beside) {
+        each /= kLong;
+    }
+    const std::array<std::array<double, 3>, 3> kAxes = {beside, kCross(beside, kTo), kTo};
+    for (std::uint32_t channel = 0; channel < kBodyChannels; ++channel) {
+        constexpr float kFar = std::numeric_limits<float>::max();
+        std::array<std::array<float, 2>, 3> ends{};
+        ends.fill({kFar, -kFar});
+        for (const Placed& kEach : drawn) {
+            if (kEach.draw.channel != channel || !isHaze(kEach.draw)) {
+                continue;
+            }
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                const Vector kAxis = {static_cast<float>(kAxes.at(axis)[0]),
+                                      static_cast<float>(kAxes.at(axis)[1]),
+                                      static_cast<float>(kAxes.at(axis)[2])};
+                std::array<float, 2>& reach = ends.at(axis);
+                for (const ParticleRecord& kRecord :
+                     std::span{frame.records}.subspan(kEach.draw.first, kEach.draw.count)) {
+                    const float kAt =
+                        (kAxis[0] * kRecord.place[0]) + (kAxis[1] * kRecord.place[1]) + (kAxis[2] * kRecord.place[2]);
+                    reach[0] = std::min(reach[0], kAt - (kRecord.size / 2));
+                    reach[1] = std::max(reach[1], kAt + (kRecord.size / 2));
+                }
+            }
+        }
+        std::optional<int>& step = sunSteps_.at(channel);
+        if (!(ends[0][1] >= ends[0][0])) {
+            step.reset();
+            continue;
+        }
+        // Two texels to spare on every side, and one that the middle moves by.
+        // Four steps are twice the width. It widens at once and narrows only
+        // by two, so a body that breathes about a step stays with one.
+        // Past the most, which no sound game reaches, a texel tells nothing.
+        constexpr double kMost = 1e9;
+        const double kWide =
+            std::clamp(std::max(double{ends[0][1]} - ends[0][0], double{ends[1][1]} - ends[1][0]), 0.01, kMost);
+        const int kWants = static_cast<int>(std::ceil(std::log2(kWide / (kSunTexels - 5)) * 4));
+        step = step.has_value() && kWants <= *step && kWants > *step - 2 ? *step : kWants;
+        const double kTexel = std::exp2(*step / 4.0);
+        SunSquare square{.width = static_cast<float>(kTexel * kSunTexels)};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            double middle = (double{ends.at(axis)[0]} + ends.at(axis)[1]) / 2;
+            if (axis < 2) {
+                const std::array<double, 3>& kAxis = kAxes.at(axis);
+                const double kEye =
+                    (kAxis[0] * viewer.eye[0]) + (kAxis[1] * viewer.eye[1]) + (kAxis[2] * viewer.eye[2]);
+                middle = (std::round((middle + kEye) / kTexel) * kTexel) - kEye;
+            }
+            for (std::size_t each = 0; each < 3; ++each) {
+                square.middle.at(each) += static_cast<float>(middle * kAxes.at(axis).at(each));
+            }
+        }
+        for (Placed& each : drawn) {
+            if (each.draw.channel == channel && isHaze(each.draw)) {
+                each.draw.sun = square;
+            }
+        }
+    }
+}
+
+void Particles::giveTurns(Frame& frame, const Viewer& viewer, std::size_t most) {
+    if (!viewer.forward.has_value() || frame.emitters.size() < 2) {
+        return;
+    }
+    const Vector& kForward = *viewer.forward;
+    std::vector<Turn>& turns = frame.order;
+    // Each emitter's are in order; where each one's end.
+    std::vector<std::size_t> ends = {0};
+    for (std::uint32_t at = 0; at < frame.emitters.size(); ++at) {
+        const EmitterDraw& kDraw = frame.emitters[at];
+        for (std::uint32_t record = kDraw.first; record < kDraw.first + kDraw.count; ++record) {
+            const std::array<float, 3>& kPlace = frame.records[record].place;
+            turns.push_back(
+                {.record = record,
+                 .emitter = at,
+                 .ahead = (kPlace[0] * kForward[0]) + (kPlace[1] * kForward[1]) + (kPlace[2] * kForward[2])});
+        }
+        ends.push_back(turns.size());
+    }
+    const auto kAt = [&turns](std::size_t place) {
+        return turns.begin() + static_cast<std::ptrdiff_t>(place);
+    };
+    // Two and two made one, until one is left.
+    while (ends.size() > 2) {
+        std::vector<std::size_t> fewer = {0};
+        for (std::size_t at = 2; at < ends.size(); at += 2) {
+            std::ranges::inplace_merge(
+                kAt(ends[at - 2]), kAt(ends[at - 1]), kAt(ends[at]), std::ranges::greater{}, &Turn::ahead);
+            fewer.push_back(ends[at]);
+        }
+        if (fewer.back() != ends.back()) {
+            fewer.push_back(ends.back());
+        }
+        ends = std::move(fewer);
+    }
+    // A lit one is drawn into its body's thickness too, and one of a body that
+    // the sun shines on into both pictures of that body as the sun sees it.
+    std::vector<Drawn> drawn;
+    std::ranges::transform(frame.emitters, std::back_inserter(drawn), [](const EmitterDraw& each) {
+        const bool kHaze = isHaze(each);
+        return Drawn{.picture = (each.material * 2) + (each.streak > 0 ? 1 : 0),
+                     .draws = 1U + (kHaze ? 1U : 0U) + (kHaze && each.sun.width > 0 ? 2U : 0U)};
+    });
+    // What only shades is drawn into the last two, a run a material.
+    std::vector<std::uint32_t> shading;
+    std::ranges::transform(frame.unseen, std::back_inserter(shading), &EmitterDraw::material);
+    std::ranges::sort(shading);
+    const auto kTwice = std::ranges::unique(shading);
+    shading.erase(kTwice.begin(), kTwice.end());
+    joinTurns(turns, drawn, most - std::min(most, 2 * shading.size()));
+}
+
+std::size_t joinTurns(std::vector<Turn>& turns, std::span<const Drawn> emitters, std::size_t most) {
+    // Those alike that follow one another already.
+    struct Run {
+        std::size_t first = 0;
+        std::uint32_t picture = 0;
+        std::uint32_t draws = 0;
+        float far = 0;
+        float near = 0;
+    };
+    // Nearer than this all are as near: shares of nought tell nothing apart.
+    constexpr float kNearest = 0.1F;
+    std::vector<Run> runs;
+    std::uint32_t pictures = 0;
+    std::size_t draws = 0;
+    for (std::size_t at = 0; at < turns.size(); ++at) {
+        const Drawn& kDrawn = emitters[turns[at].emitter];
+        const float kAhead = std::max(turns[at].ahead, kNearest);
+        if (runs.empty() || runs.back().picture != kDrawn.picture) {
+            runs.push_back({.first = at, .picture = kDrawn.picture, .far = kAhead});
+        }
+        Run& run = runs.back();
+        draws += kDrawn.draws - std::min(run.draws, kDrawn.draws);
+        run.draws = std::max(run.draws, kDrawn.draws);
+        run.near = kAhead;
+        pictures = std::max(pictures, kDrawn.picture + 1);
+    }
+    if (draws <= most) {
+        return draws;
+    }
+    // What each picture's run in the stretch at hand is drawn, and which
+    // stretch that was.
+    struct Last {
+        std::size_t stretch = 0;
+        std::uint32_t draws = 0;
+    };
+    std::vector<Last> last(pictures);
+    // The draws of stretches whose near end is at least `share` of their far
+    // one, and where they begin among the runs.
+    std::vector<std::size_t> begins;
+    const auto kCut = [&](float share) {
+        std::ranges::fill(last, Last{});
+        begins.clear();
+        std::size_t made = 0;
+        float far = 0;
+        for (std::size_t at = 0; at < runs.size(); ++at) {
+            const Run& kRun = runs[at];
+            if (begins.empty() || kRun.near < share * far) {
+                begins.push_back(at);
+                far = kRun.far;
+            }
+            Last& its = last[kRun.picture];
+            if (its.stretch != begins.size()) {
+                its = {.stretch = begins.size()};
+            }
+            made += kRun.draws - std::min(its.draws, kRun.draws);
+            its.draws = std::max(its.draws, kRun.draws);
+        }
+        return made;
+    };
+    // The shortest stretches that are few enough: one of all of them is.
+    float enough = 0;
+    float tooMany = 1;
+    for (int step = 0; step < 12; ++step) {
+        const float kShare = (enough + tooMany) / 2;
+        (kCut(kShare) <= most ? enough : tooMany) = kShare;
+    }
+    draws = kCut(enough);
+    begins.push_back(runs.size());
+    // Each stretch written over by picture, in the order they have.
+    const std::vector<Turn> kGiven = turns;
+    std::vector<std::size_t> places(pictures + 1);
+    for (std::size_t at = 1; at < begins.size(); ++at) {
+        const std::size_t kFirst = runs[begins[at - 1]].first;
+        const std::size_t kEnd = begins[at] < runs.size() ? runs[begins[at]].first : turns.size();
+        const std::span kStretch = std::span{kGiven}.subspan(kFirst, kEnd - kFirst);
+        std::ranges::fill(places, 0);
+        for (const Turn& kTurn : kStretch) {
+            ++places[emitters[kTurn.emitter].picture + 1];
+        }
+        std::partial_sum(places.begin(), places.end(), places.begin());
+        for (const Turn& kTurn : kStretch) {
+            turns[kFirst + places[emitters[kTurn.emitter].picture]++] = kTurn;
+        }
+    }
+    return draws;
+}
+
 void Particles::update(Frame& frame,
                        std::span<const EmitterInstance> emitters,
                        std::span<const TrailInstance> trails,
@@ -220,7 +455,9 @@ void Particles::update(Frame& frame,
     const double kElapsed = std::isfinite(elapsed) ? std::max(elapsed, 0.0F) : 0.0F;
     clock_ += kElapsed;
     frame.emitters.clear();
+    frame.unseen.clear();
     frame.records.clear();
+    frame.order.clear();
     frame.shadows.clear();
     frame.shadowCells.clear();
     frame.emittersLeftOut = 0;
@@ -234,10 +471,19 @@ void Particles::update(Frame& frame,
         playback_->update(frame, drawn, effects, viewer, materials, limits, simulation_->flying(), clock_, kElapsed);
     simulation_->update(frame, drawn, emitters, viewer, materials, left, clock_, kElapsed);
     lightBodies(frame, drawn, viewer);
+    // What is out of the view matters to what lies in its shade alone.
+    std::erase_if(drawn, [&drawn](const Placed& each) {
+        return each.unseen && !(isHaze(each.draw) && std::ranges::any_of(drawn, [&each](const Placed& other) {
+                                    return other.body == each.body && !other.unseen && isHaze(other.draw);
+                                }));
+    });
     giveChannels(drawn);
+    faceSun(frame, drawn, viewer);
     std::ranges::stable_sort(drawn, std::ranges::greater{}, &Placed::distance);
-    frame.emitters.reserve(drawn.size());
-    std::ranges::transform(drawn, std::back_inserter(frame.emitters), &Placed::draw);
+    for (const Placed& kEach : drawn) {
+        (kEach.unseen ? frame.unseen : frame.emitters).push_back(kEach.draw);
+    }
+    giveTurns(frame, viewer, limits.maximumDraws);
     makeRibbons(frame, trails, beams, viewer, materials, limits);
 }
 

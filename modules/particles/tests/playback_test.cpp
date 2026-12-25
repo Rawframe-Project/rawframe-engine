@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -418,6 +419,100 @@ RAWFRAME_TEST(EffectsAndEmittersShareOneViewsRoomAndOrder) {
     RAWFRAME_EXPECT(rig.frame.records.size() <= 600);
 }
 
+RAWFRAME_TEST(ParticlesTakeTurnsByWhereTheyAreWhosesoeverTheyAre) {
+    // Two emitters in one place, whose puffs lie among one another's.
+    vfx::Emitter one = steam();
+    one.angle = {.minimum = -1, .maximum = 1, .parameter = std::nullopt};
+    one.shape = {.kind = vfx::ShapeKind::Sphere, .radius = 2};
+    vfx::Emitter other = one;
+    other.name = "other";
+    other.material = 5;
+    const auto kPlayed = [&](std::uint32_t otherPicture, std::size_t draws) {
+        Rig rig{effectOf({one, other}), {.maximumDraws = draws}};
+        static_cast<void>(rig.place(-10));
+        rig.materials = {{5, otherPicture}};
+        static_cast<void>(rig.run(12, 0.125F));
+        return rig;
+    };
+    // Every particle once, and of one picture each no nearer than the next.
+    const Rig kAlike = kPlayed(0, 1);
+    const Frame& kFrame = kAlike.frame;
+    RAWFRAME_EXPECT(kFrame.emitters.size() == 2 && kFrame.order.size() == kFrame.records.size());
+    std::set<std::uint32_t> told;
+    std::size_t changes = 0;
+    bool sorted = true;
+    for (std::size_t at = 0; at < kFrame.order.size(); ++at) {
+        const Turn& kTurn = kFrame.order[at];
+        const EmitterDraw& kDraw = kFrame.emitters.at(kTurn.emitter);
+        told.insert(kTurn.record);
+        sorted = sorted && kTurn.record >= kDraw.first && kTurn.record < kDraw.first + kDraw.count;
+        if (at > 0) {
+            const Turn& kLast = kFrame.order[at - 1];
+            sorted = sorted && kFrame.records.at(kLast.record).place[2] <= kFrame.records.at(kTurn.record).place[2];
+            changes += kLast.emitter != kTurn.emitter ? 1 : 0;
+        }
+    }
+    RAWFRAME_EXPECT(sorted && told.size() == kFrame.records.size() && changes > 20);
+    // The same of two pictures, as long as there are draws for it.
+    RAWFRAME_EXPECT(kPlayed(1, 1024).frame.order == kFrame.order);
+    const std::vector<Turn> kHeld = kPlayed(1, 20).frame.order;
+    std::size_t runs = 1;
+    for (std::size_t at = 1; at < kHeld.size(); ++at) {
+        runs += kHeld[at - 1].emitter != kHeld[at].emitter ? 1 : 0;
+    }
+    RAWFRAME_EXPECT(kHeld.size() == told.size() && runs > 2 && runs <= 20);
+}
+
+RAWFRAME_TEST(TurnsOfManyMaterialsTakeNoMoreDrawsThanTheyMay) {
+    // Twelve lit materials all through one another, three thousand particles
+    // from thirty meters off to three.
+    constexpr std::uint32_t kKinds = 12;
+    constexpr std::uint32_t kAll = 3000;
+    std::vector<Drawn> kinds;
+    for (std::uint32_t kind = 0; kind < kKinds; ++kind) {
+        kinds.push_back({.picture = kind, .draws = 4});
+    }
+    std::vector<Turn> turns;
+    for (std::uint32_t at = 0; at < kAll; ++at) {
+        turns.push_back({.record = at,
+                         .emitter = (at * 7) % kKinds,
+                         .ahead = 30 - (27 * static_cast<float>(at) / static_cast<float>(kAll))});
+    }
+    struct Made {
+        std::size_t draws = 0;
+        std::size_t told = 0;
+        bool whole = false;
+        float worst = 1;
+    };
+    const auto kJoined = [&](std::size_t most) {
+        std::vector<Turn> order = turns;
+        Made made{.draws = joinTurns(order, kinds, most)};
+        std::set<std::uint32_t> records;
+        float nearest = order.front().ahead;
+        for (std::size_t at = 0; at < order.size(); ++at) {
+            records.insert(order[at].record);
+            made.told += at == 0 || order[at - 1].emitter != order[at].emitter ? 4 : 0;
+            // How much farther off one is than one drawn before it.
+            made.worst = std::max(made.worst, order[at].ahead / nearest);
+            nearest = std::min(nearest, order[at].ahead);
+        }
+        made.whole = records.size() == kAll;
+        return made;
+    };
+    // With room for all, not one leaves its place.
+    const Made kFree = kJoined(std::size_t{4} * kAll);
+    RAWFRAME_EXPECT(kFree.draws == std::size_t{4} * kAll && kFree.worst == 1 && kFree.whole);
+    // Half a thousand draws: most of them used, and what changes places is
+    // nowhere farther off by a third than what it is drawn after.
+    const Made kHeld = kJoined(512);
+    std::printf("drawn %zu of 512, the worst out of place by %.2f\n", kHeld.draws, static_cast<double>(kHeld.worst));
+    RAWFRAME_EXPECT(kHeld.draws <= 512 && kHeld.draws > 384 && kHeld.told <= kHeld.draws && kHeld.whole);
+    RAWFRAME_EXPECT(kHeld.worst > 1 && kHeld.worst < 1.34F);
+    // And with none, one run each.
+    const Made kLeast = kJoined(0);
+    RAWFRAME_EXPECT(kLeast.draws == std::size_t{4} * kKinds && kLeast.told == kLeast.draws && kLeast.whole);
+}
+
 RAWFRAME_TEST(WhatAnEffectHasInTheAirStaysWhenANearerOneStarts) {
     // A view with room for one effect of two hundred and fifty-six, and for
     // an emitter's particles that fill the rest.
@@ -715,6 +810,65 @@ RAWFRAME_TEST(ALitEffectKnowsItsBody) {
     turned.viewer = rig.viewer;
     static_cast<void>(turned.run(12, 0.125F));
     RAWFRAME_EXPECT(turned.frame.shadowCells == rig.frame.shadowCells);
+}
+
+RAWFRAME_TEST(ABodyIsWholeToTheSunWhateverTheEyeSees) {
+    vfx::Emitter low = steam();
+    low.gravity = {0, 0, 0};
+    vfx::Emitter high = low;
+    high.name = "high";
+    high.shape.at = {0, 30, 0};
+    Rig rig{effectOf({low, high})};
+    static_cast<void>(rig.place(-5));
+    rig.viewer.sun = Vector{0, 1, 0};
+    rig.viewer.lit = [](std::uint32_t) {
+        return Falls::Haze;
+    };
+    static_cast<void>(rig.run(12, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 2 && rig.frame.unseen.empty());
+    const SunSquare kWhole = rig.frame.emitters[0].sun;
+    // The eye sees the lower alone, no time gone by: the upper is still told,
+    // and the square is the same.
+    rig.viewer.sees = [](const Vector& center, float) {
+        return center[1] < 10;
+    };
+    static_cast<void>(rig.update(0));
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 1 && rig.frame.unseen.size() == 1);
+    if (rig.frame.emitters.size() == 1 && rig.frame.unseen.size() == 1) {
+        RAWFRAME_EXPECT(kWhole.width > 1 && rig.frame.emitters[0].sun == kWhole && rig.frame.unseen[0].sun == kWhole);
+        RAWFRAME_EXPECT(rig.frame.unseen[0].count > 0 && rig.frame.records.at(rig.frame.unseen[0].first).place[1] > 20);
+    }
+    // As the effect goes on its way the square goes by whole texels, and not
+    // off what it shows.
+    rig.viewer.sees = [](const Vector&, float) {
+        return true;
+    };
+    float worst = 0;
+    int steps = 0;
+    float width = kWhole.width;
+    for (int at = 0; at < 60; ++at) {
+        rig.effects[0].position[0] += 0.0371;
+        static_cast<void>(rig.update(1.0F / 60));
+        const SunSquare& kNow = rig.frame.emitters[0].sun;
+        steps += kNow.width != width ? 1 : 0;
+        width = kNow.width;
+        const float kTexels = kNow.middle[0] * static_cast<float>(kSunTexels) / kNow.width;
+        worst = std::max(worst, std::abs(kTexels - std::round(kTexels)));
+    }
+    std::printf(
+        "%.3f m wide and then %.3f in %d steps, off the whole texels by %.4f\n", kWhole.width, width, steps, worst);
+    RAWFRAME_EXPECT(steps < 8 && worst < 0.01F && rig.frame.emitters[0].sun.middle[0] > 0.5F);
+    // Nothing of a body that the eye does not see at all, and none by night.
+    rig.viewer.sees = [](const Vector&, float) {
+        return false;
+    };
+    RAWFRAME_EXPECT(rig.update(0).emitters.empty() && rig.frame.unseen.empty());
+    rig.viewer.sees = [](const Vector&, float) {
+        return true;
+    };
+    rig.viewer.sun = std::nullopt;
+    static_cast<void>(rig.update(0));
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 2 && rig.frame.emitters[0].sun == SunSquare{});
 }
 
 RAWFRAME_TEST(ASurfaceIsNoPartOfAnyBody) {

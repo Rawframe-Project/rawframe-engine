@@ -38,6 +38,13 @@ using particles::Trail;
 
 namespace {
 
+/// Whether the sun has any light.
+bool shines(const SceneLights& lights) noexcept {
+    return std::ranges::any_of(lights.sun, [](float channel) {
+        return channel > 0;
+    });
+}
+
 std::unexpected<result::Error> refuse(result::ErrorClass errorClass, RenderSceneError error, std::string_view why) {
     return std::unexpected<result::Error>{result::fail(errorClass, kRenderSceneDomain, code(error), why).error()};
 }
@@ -288,8 +295,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                            : Tonemapper::Agx;
     frame.forward = kForward;
     const ShadowSettings kAsked = shadowsOf(sunShadowsNow, settings.shadows);
-    const bool kShadows = kSees && kAsked.cascades > 0 && kAsked.side > 0 && kAsked.distance > kNear &&
-                          (frame.lights.sun[0] > 0 || frame.lights.sun[1] > 0 || frame.lights.sun[2] > 0);
+    const bool kShadows =
+        kSees && kAsked.cascades > 0 && kAsked.side > 0 && kAsked.distance > kNear && shines(frame.lights);
     if (kShadows) {
         fitCascades(kAsked, frame.lights.toSun, camera, {kRight, kUp, kForward}, kHalf, kAspect, kNear, frame.shadows);
     }
@@ -758,6 +765,7 @@ void Scene::State::playParticles(const SceneCamera& camera, const HeadsEyes& eye
                  return Vector{kWind[0], 0, kWind[1]};
              },
          .sun = frame.lights.toSun,
+         .sunShines = shines(frame.lights),
          // Light falls on what a game's material does not say
          // is unlit; one with no material is its color. A masked
          // one is there or it is not, as a leaf and a stone are.

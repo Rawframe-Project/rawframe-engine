@@ -58,9 +58,9 @@ constexpr std::int64_t kRoomsHeld = 16;
 /// The most seconds toward its next birth a new instance is taken through.
 constexpr double kMostWaited = 1000;
 
-/// The most columns or rows a flipbook has: the device reads both in one
-/// word.
-constexpr std::uint32_t kMostCells = 0xFFFF;
+/// The most cells of a flipbook, as of a document's: the device reads a
+/// particle's in half a word.
+constexpr std::uint32_t kMostCells = 0x10000;
 
 /// Room for bursts beside the particles of the last: a burst past it plays
 /// in an instance of its own.
@@ -84,6 +84,12 @@ std::array<float, 4> turnTo(const Vector& way) noexcept {
 std::uint32_t firstOf(const std::map<std::uint64_t, std::uint32_t>& materials, std::uint64_t material) noexcept {
     const auto kFound = materials.find(material);
     return kFound != materials.end() ? kFound->second : 0;
+}
+
+/// A size as a particle has it: as far as a document's may go, as an emitter's
+/// other lengths are held to.
+float heldSize(float size) noexcept {
+    return std::clamp(size, 0.0F, MVFX_MAX_EXTENT);
 }
 
 /// Whether every value of an emitter is a number its simulation takes.
@@ -252,7 +258,7 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
         // How far its particles may reach from where it is: its sphere,
         // the farthest they travel, and their size.
         const float kAcceleration = std::hypot(kEmitter.accelerationX, kEmitter.accelerationY, kEmitter.accelerationZ);
-        const float kWidest = std::max(kEmitter.sizeStart, kEmitter.sizeEnd) * (1 + kVariation);
+        const float kWidest = std::max(heldSize(kEmitter.sizeStart), heldSize(kEmitter.sizeEnd)) * (1 + kVariation);
         const auto kReach =
             static_cast<float>(std::max(kEmitter.radius, 0.0F) +
                                (((std::abs(kEmitter.speed) * (1 + kVariation)) + kInherited) * kLongest) +
@@ -790,10 +796,10 @@ void Particles::Simulation::draw(Frame& frame,
         // What the emitter shows its particles as.
         const std::array<float, 4> kStart = base::colorAndAlphaOf(kEmitter.colorStart);
         const std::array<float, 4> kEnd = base::colorAndAlphaOf(kEmitter.colorEnd);
-        const float kSizeStart = std::max(kEmitter.sizeStart, 0.0F);
-        const float kSizeEnd = std::max(kEmitter.sizeEnd, 0.0F);
+        const float kSizeStart = heldSize(kEmitter.sizeStart);
+        const float kSizeEnd = heldSize(kEmitter.sizeEnd);
         const std::uint32_t kColumns = std::clamp(kEmitter.columns, 1U, kMostCells);
-        const std::uint32_t kRows = std::clamp(kEmitter.rows, 1U, kMostCells);
+        const std::uint32_t kRows = std::clamp(kEmitter.rows, 1U, kMostCells / kColumns);
         const std::uint32_t kCells = kColumns * kRows;
         for (ParticleRecord& record : kMade) {
             const float kThrough = record.through;
