@@ -349,8 +349,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         const std::array<Vector, 3> kTurn = turnOf(kTurned ? instance->rotation : std::array<float, 4>{0, 0, 0, 1});
         const Vector kScale = {kModel.scaleX, kModel.scaleY, kModel.scaleZ};
         const Bounded& kBounds = kMesh->second;
-        // Nothing grows on a ground that is drawn nowhere.
-        if (kBounds.ground.has_value() && instance->casts != Casts::Unseen) {
+        if (kBounds.ground.has_value()) {
             // Turned by nothing, or by the unit quaternion either way.
             const bool kLevel =
                 !kTurned || (instance->rotation[0] == 0 && instance->rotation[1] == 0 && instance->rotation[2] == 0);
@@ -358,6 +357,11 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                 SceneGround& shown = frame.grounds.emplace_back(*kBounds.ground);
                 shown.entity = instance->entity;
                 shown.position = {instance->position[0], instance->position[1], instance->position[2]};
+                shown.casts = instance->casts != Casts::Nothing;
+                // Nothing grows on a ground that is drawn nowhere.
+                if (instance->casts == Casts::Unseen) {
+                    shown.weights = {};
+                }
             } else {
                 ++frame.groundsAskew;
             }

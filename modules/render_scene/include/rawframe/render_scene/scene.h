@@ -705,6 +705,8 @@ inline constexpr float kOverlayBehind = 1.0F;
 /// (terrain::Pictures), nought past the last; `holes` tells its cells that are
 /// holes, nought for a terrain without one. `ground` is what they were made of: its layers' names, in the textures'
 /// order, and its samples for the CPU (`terrain::heightAt`).
+/// `casts` is whether its hills shade; one drawn nowhere is here to shade alone,
+/// its `weights` nought, so nothing grows on it.
 struct SceneGround {
     world::EntityHandle entity;
     std::array<double, 3> position{0, 0, 0};
@@ -714,6 +716,7 @@ struct SceneGround {
     std::uint64_t height = 0;
     std::array<std::uint64_t, 4> weights{};
     std::uint64_t holes = 0;
+    bool casts = true;
     std::shared_ptr<const terrain::Ground> ground;
 
     friend bool operator==(const SceneGround&, const SceneGround&) = default;

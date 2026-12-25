@@ -32,25 +32,30 @@ float apart(const std::array<float, 3>& one, const std::array<float, 3>& other) 
 
 LandMap landMapOf(const std::vector<render_scene::SceneGround>& grounds) {
     LandMap made;
+    std::vector<const render_scene::SceneGround*> sound;
     std::vector<const render_scene::SceneGround*> kept;
     for (const render_scene::SceneGround& each : grounds) {
         const bool kSound = each.height != 0 && each.columns > 1 && each.rows > 1 && std::isfinite(each.cell) &&
                             each.cell > 0 && std::ranges::all_of(each.position, [](double axis) {
                                 return std::isfinite(axis);
                             });
-        if (!kSound || kept.size() == LandShadow::kMostGrounds) {
+        if (!kSound || (each.casts && kept.size() == LandShadow::kMostGrounds)) {
             made.leftOut += kSound ? 1 : 0;
             continue;
         }
-        kept.push_back(&each);
+        sound.push_back(&each);
+        if (each.casts) {
+            kept.push_back(&each);
+        }
     }
     if (kept.empty()) {
         return made;
     }
-    made.corner = kept.front()->position;
+    // One that casts nothing is shaded all the same, so the map reaches over it.
+    made.corner = sound.front()->position;
     std::array<double, 2> far{made.corner[0], made.corner[2]};
-    double finest = kept.front()->cell;
-    for (const render_scene::SceneGround* each : kept) {
+    double finest = sound.front()->cell;
+    for (const render_scene::SceneGround* each : sound) {
         const double kCell = each->cell;
         for (std::size_t axis = 0; axis < 3; ++axis) {
             made.corner[axis] = std::min(made.corner[axis], each->position[axis]);
@@ -70,6 +75,9 @@ LandMap landMapOf(const std::vector<render_scene::SceneGround>& grounds) {
     made.cell = static_cast<float>(kCell);
     made.columns = kTexels(kWide);
     made.rows = kTexels(kLong);
+    // Where two lie over one another the one laid last holds: the finer, which
+    // knows the ground better than one that stands in for far hills.
+    std::ranges::stable_sort(kept, std::ranges::greater{}, &render_scene::SceneGround::cell);
     for (const render_scene::SceneGround* each : kept) {
         made.grounds.push_back({.place = {static_cast<float>(each->position[0] - made.corner[0]),
                                           static_cast<float>(each->position[2] - made.corner[2]),

@@ -299,6 +299,23 @@ RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {
     frame.grounds[1].height = kComing;
     RAWFRAME_EXPECT(kLook(0.4F).first == kHigh && (*made)->statistics().landShadowsMade == kMade + 1);
     frame.grounds[1].height = kFlat;
+    // A ridge that casts nothing shades nothing.
+    frame.grounds[0].casts = false;
+    RAWFRAME_EXPECT(std::abs(kLook(0.2F).first[kAt(-180)] - kOpen) < 0.02F);
+    frame.grounds[0].casts = true;
+    // Land that casts nothing is shaded by its neighbor all the same: twice as
+    // low, the sun leaves the ridge a shadow of 400 meters, half of it there.
+    frame.grounds[1].casts = false;
+    RAWFRAME_EXPECT(kLook(0.1F).first[kAt(100)] == 0);
+    frame.grounds[1].casts = true;
+    // A coarse terrain over the same place, listed after it, does not
+    // flatten the finer ridge.
+    render_scene::SceneGround coarse = frame.grounds[1];
+    coarse.position = frame.grounds[0].position;
+    coarse.cell = 20;
+    frame.grounds.push_back(coarse);
+    RAWFRAME_EXPECT(kLook(0.2F).first[kAt(-100)] == 0);
+    frame.grounds.pop_back();
 
     // A slab high over the ridge that leans back from the sun, whose disc goes
     // under the horizon: it has half of its light, then none.

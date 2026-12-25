@@ -45,8 +45,9 @@ struct LandMap {
     friend bool operator==(const LandMap&, const LandMap&) = default;
 };
 
-/// The map that holds all of `grounds`, as fine as the finest of them where
-/// that many texels are enough; no texels for none.
+/// The map over all of `grounds`, as fine as the finest of them where that many
+/// texels are enough, and those of them that cast, the finest last; no texels
+/// where none casts.
 [[nodiscard]] LandMap landMapOf(const std::vector<render_scene::SceneGround>& grounds);
 
 /// The land's shadow past the cascades: for each place of the terrains the

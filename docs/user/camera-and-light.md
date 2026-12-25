@@ -108,5 +108,6 @@ Every model that is drawn casts shadows, of the sun and of each lamp whose `shad
 
 - **A lamp in its shade:** a silk shade lets light through, and to a shadow it is a wall. With `model.CASTS_NOTHING` on the shade alone, the lamp's shadows can be on, and the table under it holds the light back while the silk does not.
 - **A stand-in:** a finely modelled chair that casts nothing, and a few plain boxes at its place that cast unseen. The shadow is plainer and costs less.
+- **Hills in the distance:** a terrain shades far past the sun's shadow maps, by its heights alone. Hills that are drawn as models do not; a coarse terrain at their place that casts unseen does it for them. The shade reaches over the box about all of a view's terrains and no farther, so the valley must lie in it. Where two terrains lie over one another, the finer one's hills count. Keep the coarse one a little under hills that are drawn as models, or they stand in its shadow.
 - A system may change the `kind` at any time, as for a car's own body that casts nothing while the eye sits inside.
 - The view's `ContactShadows` go by what is drawn. A model that casts nothing is passed over there too, and what stands behind it, which nobody sees, casts nothing in them either.
