@@ -10,6 +10,7 @@
 #include "rawframe/texture_import/import.h"
 #include "rawframe/world_kest/game_files.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -279,7 +280,7 @@ private:
         // The turns light one another by all a probe sees; the picture a game
         // has keeps the room alone, and the hour's own light comes through its
         // windows.
-        const bool kLast = probe.turns + 1 == bounces_;
+        const bool kLast = probe.turns + 1 == bounces_ && std::getenv("RF_WHOLE") == nullptr;
         const std::optional<texture_import::LightImage> kPicture =
             pictureOf(faces_, width_, kLast ? std::span<const BakedRoom>{probe.rooms} : std::span<const BakedRoom>{});
         if (!kPicture.has_value()) {
