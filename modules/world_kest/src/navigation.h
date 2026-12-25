@@ -20,6 +20,7 @@
 #include "rawframe/schema/layout.h"
 #include "rawframe/world/entity.h"
 #include "rawframe/world/query.h"
+#include "rawframe/world/schedule.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/kest_systems.h"
@@ -43,6 +44,10 @@ inline constexpr std::string_view kNavigationBakeSystem = "rawframe.navigation.b
 /// physics step: a game's own system that sets their velocities runs
 /// before it.
 inline constexpr std::string_view kNavigationAvoidSystem = "rawframe.navigation.avoid";
+/// The two as the schedule orders them, without what they read, write and run:
+/// what `GameNavmesh` declares, and what a client, which runs neither, puts its
+/// own systems in order by.
+[[nodiscard]] std::array<world::SystemDeclaration, 2> navigationOrder() noexcept;
 
 /// An agent, `rawframe.navigation.Agent` in Kest, on an entity with a
 /// 3D pose and velocity: the velocity a game's systems write is where the

@@ -353,6 +353,11 @@ void GameNavmesh::attach(const physics3d::Physics3DQueries* queries) noexcept {
     queries_ = queries;
 }
 
+std::array<world::SystemDeclaration, 2> navigationOrder() noexcept {
+    return {{{.identity = kNavigationBakeSystem, .phase = world::Phase::Simulation, .after = kAfter},
+             {.identity = kNavigationAvoidSystem, .phase = world::Phase::Simulation, .before = kBeforeTheStep}}};
+}
+
 result::Status GameNavmesh::declareSystems(const schema::SchemaRegistry& registry,
                                            std::vector<world::SystemDeclaration>& systems) noexcept {
     // The surfaces, where the game names areas.
@@ -372,11 +377,10 @@ result::Status GameNavmesh::declareSystems(const schema::SchemaRegistry& registr
             }
         }
     }
-    systems.push_back(world::SystemDeclaration{.identity = kNavigationBakeSystem,
-                                               .phase = world::Phase::Simulation,
-                                               .reads = bakeReads_,
-                                               .after = kAfter,
-                                               .system = system_.get()});
+    auto [bake, avoid] = navigationOrder();
+    bake.reads = bakeReads_;
+    bake.system = system_.get();
+    systems.push_back(bake);
     // Agents, where the game has them.
     if (!registry.find(NavigationAgent::kComponentTypeId).has_value()) {
         return {};
@@ -398,12 +402,10 @@ result::Status GameNavmesh::declareSystems(const schema::SchemaRegistry& registr
         return std::ranges::find(avoidWrites_, read) != avoidWrites_.end();
     });
     avoidSystem_ = std::make_unique<AvoidSystem>(*this);
-    systems.push_back(world::SystemDeclaration{.identity = kNavigationAvoidSystem,
-                                               .phase = world::Phase::Simulation,
-                                               .reads = avoidReads_,
-                                               .writes = avoidWrites_,
-                                               .before = kBeforeTheStep,
-                                               .system = avoidSystem_.get()});
+    avoid.reads = avoidReads_;
+    avoid.writes = avoidWrites_;
+    avoid.system = avoidSystem_.get();
+    systems.push_back(avoid);
     return {};
 }
 
