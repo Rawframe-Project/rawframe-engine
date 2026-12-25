@@ -299,13 +299,13 @@ const std::array<composition::RegistrarEntry, 1> kShowing = {composition::Regist
 std::vector<std::array<float, 2>> pressedAt;
 /// How often the game below ran.
 int iterationsRun = 0;
-/// What its player's stick and trigger read then.
-std::array<float, 3> held{};
+/// What its player's stick and triggers read then.
+std::array<float, 4> held{};
 
-/// A stick and a trigger, as they are.
+/// A stick and the triggers, as they are.
 input::ActionSet stickAndTrigger() {
     input::ActionSet set;
-    for (const std::string_view kName : {"stick_left", "trigger_right"}) {
+    for (const std::string_view kName : {"stick_left", "trigger_right", "trigger_left"}) {
         input::Binding binding;
         binding.controls[0] = *input::controlNamed(input::DeviceClass::Gamepad, kName);
         binding.device = input::DeviceClass::Gamepad;
@@ -315,11 +315,11 @@ input::ActionSet stickAndTrigger() {
                                .type = kName == "stick_left" ? input::ValueType::Axis2D : input::ValueType::Axis1D,
                                .bindings = {binding}});
     }
-    set.contexts.push_back({.id = 1, .name = "playing", .actions = {0, 1}});
+    set.contexts.push_back({.id = 1, .name = "playing", .actions = {0, 1, 2}});
     return set;
 }
 
-/// A game covered for its first iterations.
+/// A game covered from its first iteration on, for a few.
 class Covering final : public composition::Participant {
 public:
     result::Status start(composition::ParticipantContext& context) noexcept override {
@@ -328,7 +328,6 @@ public:
         RAWFRAME_TRY_ASSIGN(feed_, context.capability(input_kest::kFeed));
         RAWFRAME_TRY_ASSIGN(mapper_, input::Mapper::create(stickAndTrigger(), {.players = 1}));
         RAWFRAME_TRY(mapper_->activate(input::PlayerSlot{0}, 0));
-        covering_->tell(true);
         pointing_->onPress([](float x, float y) {
             pressedAt.push_back({x, y});
         });
@@ -342,7 +341,10 @@ public:
         feed_->deliver(*mapper_, input::PlayerSlot{0});
         mapper_->update();
         const input::ActionState& kStick = mapper_->current(input::PlayerSlot{0}, 0);
-        held = {kStick.x, kStick.y, mapper_->current(input::PlayerSlot{0}, 1).x};
+        held = {kStick.x,
+                kStick.y,
+                mapper_->current(input::PlayerSlot{0}, 1).x,
+                mapper_->current(input::PlayerSlot{0}, 2).x};
         if (const auto kAt = pointing_->pointer(); kAt.has_value() && pressedAt.empty()) {
             pressedAt.push_back(*kAt);
         }
@@ -379,12 +381,17 @@ const std::array<composition::RegistrarEntry, 1> kCovering = {composition::Regis
 /// The window host, its platform reporting a press, the pointer moved, a stick
 /// pushed to the right and a trigger held while the game is covered, and another
 /// press and the stick a little further up once it no longer is; and a tool's
-/// press at both times.
+/// press at both times. At last what lets go of all that is held, while the
+/// stick and the trigger stay where they are.
+constexpr std::array kLettingGo = {window::EventKind::FocusLost, window::EventKind::FocusGained};
 struct Covered final : window::Program {
     window_host::WindowHost& host;
     world_tooling::Injection& injection;
     int frames = 0;
     bool pressedAgain = false;
+    std::size_t lettingGo = 0;
+    /// What the game read before any of it.
+    std::array<float, 4> uncovered{};
     window::GamepadId pad;
     std::vector<bool> injected;
 
@@ -400,6 +407,9 @@ struct Covered final : window::Program {
     }
 
     result::Status start(window::Windows& windows) override {
+        // Held since before the game was covered, and let go of meanwhile.
+        pad = window::testing::addGamepad(windows).value_or(window::GamepadId{});
+        push(windows, window::GamepadAxis::TriggerLeft, 1);
         return host.start(windows);
     }
     window::FrameOutcome frame(window::Windows& windows) override {
@@ -408,7 +418,6 @@ struct Covered final : window::Program {
         event.pointer = {.position = {.x = 10, .y = 10}, .buttons = 1, .button = window::MouseButton::Left};
         if (frames == 3) {
             event.kind = window::EventKind::ButtonDown;
-            pad = window::testing::addGamepad(windows).value_or(window::GamepadId{});
             inject();
         } else if (frames == 4) {
             event.kind = window::EventKind::CursorMoved;
@@ -416,11 +425,15 @@ struct Covered final : window::Program {
             push(windows, window::GamepadAxis::StickLeftX, 0.5F);
             push(windows, window::GamepadAxis::StickLeftX, 0.75F);
             push(windows, window::GamepadAxis::TriggerRight, 1);
+            push(windows, window::GamepadAxis::TriggerLeft, 0);
         } else if (iterationsRun >= 9 && !std::exchange(pressedAgain, true)) {
             event.kind = window::EventKind::ButtonDown;
             event.pointer.position = {.x = 60, .y = 70};
             push(windows, window::GamepadAxis::StickLeftY, 0.25F);
             inject();
+        } else if (pressedAgain && lettingGo < kLettingGo.size() && iterationsRun >= 11) {
+            uncovered = lettingGo == 0 ? held : uncovered;
+            event.kind = kLettingGo[lettingGo++];
         }
         if (event.kind != window::EventKind::None && host.window().valid()) {
             RAWFRAME_EXPECT(window::testing::post(windows, event).has_value());
@@ -624,10 +637,13 @@ RAWFRAME_TEST(a_press_while_the_game_is_covered_reaches_nobody) {
     Covered covered{player, injection};
     RAWFRAME_EXPECT(window::testing::run(covered, window::RunSettings{}).has_value());
     // The pointer is where it went meanwhile, once the cover is off, and what is
-    // held since then counts. A tool is told that its press was refused.
+    // held since then counts, also after the window had lost the focus. A tool is
+    // told that its press was refused.
     RAWFRAME_EXPECT((covered.injected == std::vector<bool>{false, true}));
     RAWFRAME_EXPECT((pressedAt == std::vector<std::array<float, 2>>{{30, 40}, {80, 90}, {60, 70}}));
-    RAWFRAME_EXPECT(std::abs(held[0] - 0.75F) < 0.001F && std::abs(held[1] + 0.25F) < 0.001F && held[2] == 1);
+    RAWFRAME_EXPECT(covered.lettingGo == kLettingGo.size() && covered.uncovered == held);
+    RAWFRAME_EXPECT(std::abs(held[0] - 0.75F) < 0.001F && std::abs(held[1] + 0.25F) < 0.001F && held[2] == 1 &&
+                    held[3] == 0);
 }
 
 RAWFRAME_TEST(a_press_outlives_the_pointer_leaving_a_previews_window_but_not_its_focus) {
