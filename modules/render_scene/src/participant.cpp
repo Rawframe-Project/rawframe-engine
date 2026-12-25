@@ -4,6 +4,7 @@
 #include "loading.h"
 #include "overlays.h"
 #include "pictures.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/graph/graph.h"
@@ -304,9 +305,11 @@ public:
             }
         } else if (phase == composition::HostPhase::Present && extracted_) {
             extracted_ = false;
+            base::RfPart part{"asking whether to rest"};
             if (resting_ && resting_(frame)) {
                 return;
             }
+            part.next("texture views and regions");
             if (splits_ > 0) {
                 presentSplits(frame.now);
             } else if (!regions_.empty()) {
@@ -318,7 +321,9 @@ public:
                 presented_.has_value() ? static_cast<float>((frame.now - *presented_).nanoseconds) / 1e9F : 0.0F;
             presented_ = frame.now;
             textureViews_.present(frame.now, pictures_);
+            part.next("queue");
             const SceneFrame& kFrame = scene_->queue(camera_);
+            part.next("asking for the pictures");
             pictures_.askAll(kFrame);
             queued_ = &kFrame;
             // What it drew, for the editor whose preview this is.
@@ -329,6 +334,7 @@ public:
             if (!regionFrames_.empty() && regionFrames_[0].width != 0) {
                 regionFrames_[0].frame = &kFrame;
             }
+            part.next("eyes and figures");
             presentEyes();
             ++frames_;
             drawn_ += kFrame.drawn;

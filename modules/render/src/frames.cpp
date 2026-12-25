@@ -764,7 +764,9 @@ private:
             frame.now + execution::MonotonicDuration{framePeriod_->nanoseconds / 4} < *dueAt_) {
             rest_ = Rest::Limited;
         } else if (framer_ != nullptr && !framer_->hasRoom()) {
+            base::RfPart part{"settled"};
             const Handed kHanded = settled();
+            part.next("what the card is done with");
             if (kHanded == Handed::Taken) {
                 // A failure is told where the frame is planned.
                 const auto kDone = framer_->done();
