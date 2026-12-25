@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <span>
 
@@ -375,21 +376,33 @@ result::Result<std::optional<Chunk>> chunkOf(const Ground& ground, const Square&
 
 } // namespace
 
-result::Result<std::vector<Chunk>> chunksOf(const Ground& ground) {
+std::uint32_t chunkRows(const Ground& ground) noexcept {
+    return (std::max(ground.terrain.rows, 1U) - 1 + kChunkCells - 1) / kChunkCells;
+}
+
+result::Result<std::vector<Chunk>> chunksOf(const Ground& ground, std::uint32_t row) {
     const Terrain& kTerrain = ground.terrain;
+    const std::uint32_t kRow = row * kChunkCells;
     std::vector<Chunk> made;
-    for (std::uint32_t row = 0; row + 1 < kTerrain.rows; row += kChunkCells) {
-        for (std::uint32_t column = 0; column + 1 < kTerrain.columns; column += kChunkCells) {
-            RAWFRAME_TRY_ASSIGN(std::optional<Chunk> chunk,
-                                chunkOf(ground,
-                                        Square{.column = column,
-                                               .row = row,
-                                               .columns = std::min(kChunkCells, kTerrain.columns - 1 - column),
-                                               .rows = std::min(kChunkCells, kTerrain.rows - 1 - row)}));
-            if (chunk.has_value()) {
-                made.push_back(std::move(*chunk));
-            }
+    for (std::uint32_t column = 0; column + 1 < kTerrain.columns; column += kChunkCells) {
+        RAWFRAME_TRY_ASSIGN(std::optional<Chunk> chunk,
+                            chunkOf(ground,
+                                    Square{.column = column,
+                                           .row = kRow,
+                                           .columns = std::min(kChunkCells, kTerrain.columns - 1 - column),
+                                           .rows = std::min(kChunkCells, kTerrain.rows - 1 - kRow)}));
+        if (chunk.has_value()) {
+            made.push_back(std::move(*chunk));
         }
+    }
+    return made;
+}
+
+result::Result<std::vector<Chunk>> chunksOf(const Ground& ground) {
+    std::vector<Chunk> made;
+    for (std::uint32_t row = 0; row < chunkRows(ground); ++row) {
+        RAWFRAME_TRY_ASSIGN(std::vector<Chunk> chunks, chunksOf(ground, row));
+        std::ranges::move(chunks, std::back_inserter(made));
     }
     return made;
 }

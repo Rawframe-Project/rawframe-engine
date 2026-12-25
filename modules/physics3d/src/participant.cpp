@@ -28,7 +28,11 @@ public:
             plan_ = nullptr;
             return {};
         }
-        RAWFRAME_TRY_ASSIGN(physics_, Physics3D::create(*plan_->physics3d()));
+        RAWFRAME_TRY_ASSIGN(
+            physics_,
+            Physics3D::create(
+                *plan_->physics3d(),
+                {.executor = context.cpuExecutor(), .owner = context.owner(), .scope = &context.scope()}));
         RAWFRAME_TRY(simulation->addSystems(*physics_));
         plan_->attach(physics_.get());
         return {};
@@ -109,6 +113,7 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .scope = composition::LifetimeScope::World,
         .requiredCapabilities = kNeeds,
         .optionalCapabilities = kMaybe,
+        .executor = {.cpu = true, .quota = {.maximumPendingTasks = 64}},
         .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(100)},
         .observabilityIdentity = "physics3d.world",
         .budgetOwner = "world",

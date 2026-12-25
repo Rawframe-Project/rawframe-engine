@@ -103,7 +103,10 @@ public:
                                                       .withContext("program", files->description().program)
                                                       .withContext("report", report)};
         }
-        auto game = loadGameScene(*files, **program);
+        auto game =
+            loadGameScene(*files,
+                          **program,
+                          {.executor = context.cpuExecutor(), .owner = context.owner(), .scope = &context.scope()});
         if (!game.has_value()) {
             // A game without models draws nothing in 3D, and needs nothing
             // drawn.

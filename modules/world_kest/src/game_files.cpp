@@ -391,6 +391,23 @@ void GameFiles::seal() {
 
 namespace {
 
+/// The bytes of meshes decoded together: more hold more of them in memory twice.
+constexpr std::size_t kDecodedTogether = 32ULL << 20U;
+
+/// The mesh `read` holds, for the caller to name.
+result::Result<physics3d::BodyMesh> decodedMesh(const content::VerifiedContent& read) {
+    // A terrain is kept as the ground it is too: a body collides with
+    // that, and what is drawn is made of it.
+    std::shared_ptr<const terrain::Ground> ground;
+    if (read.descriptor().representation.text() == terrain::kGroundRepresentation) {
+        RAWFRAME_TRY_ASSIGN(terrain::Ground kept, terrain::decode(read.bytes()));
+        ground = std::make_shared<const terrain::Ground>(std::move(kept));
+    }
+    RAWFRAME_TRY_ASSIGN(mesh::Mesh decoded, ground != nullptr ? terrain::meshOf(*ground) : mesh::decode(read.bytes()));
+    return physics3d::BodyMesh{
+        .id = 0, .mesh = std::make_shared<const mesh::Mesh>(std::move(decoded)), .ground = std::move(ground)};
+}
+
 std::unexpected<result::Error> modRefused(std::string_view why, std::string_view mod) {
     return std::unexpected<result::Error>{
         result::fail(result::ErrorClass::InvalidArgument, kWorldKestDomain, code(WorldKestError::ModRefused), why)
@@ -496,7 +513,9 @@ GameFiles::compileMod(const GameModProgram& program, const kest::CompileSettings
     return kest_library::compile(program.entry, program.files, settings, report);
 }
 
-result::Status GameFiles::readMeshes(game_content::GameContent* content, const std::vector<base::Bits128>& resources) {
+result::Status GameFiles::readMeshes(game_content::GameContent* content,
+                                     const std::vector<base::Bits128>& resources,
+                                     const execution::Helpers& helpers) {
     if (description_.meshes.empty()) {
         return {};
     }
@@ -517,31 +536,36 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content, const s
         references.push_back({.id = content::ResourceId{kMesh}, .type = kMeshType});
     }
     content::ReadsAhead reads{content->store(), std::move(references)};
+    meshes_.resize(resources.size());
+    // So many bytes at a time, decoded together while the next are read.
+    std::vector<content::VerifiedContent> read;
+    std::size_t bytes = 0;
     for (std::size_t at = 0; at < resources.size(); ++at) {
-        const GameMesh& declared = description_.meshes[at];
-        auto read = waitedFor(reads.next());
-        if (!read.has_value()) {
-            return std::unexpected<result::Error>{std::move(read).error().withContext("name", declared.path)};
+        auto next = waitedFor(reads.next());
+        if (!next.has_value()) {
+            return std::unexpected<result::Error>{
+                std::move(next).error().withContext("name", description_.meshes[at].path)};
         }
-        // A terrain is kept as the ground it is too: a body collides with
-        // that, and what is drawn is made of it.
-        std::shared_ptr<const terrain::Ground> ground;
-        if (read->descriptor().representation.text() == terrain::kGroundRepresentation) {
-            auto kept = terrain::decode(read->bytes());
-            if (!kept.has_value()) {
-                return std::unexpected<result::Error>{std::move(kept).error().withContext("name", declared.path)};
-            }
-            ground = std::make_shared<const terrain::Ground>(std::move(*kept));
-        }
-        auto decoded = ground != nullptr ? terrain::meshOf(*ground) : mesh::decode(read->bytes());
-        if (!decoded.has_value()) {
-            return std::unexpected<result::Error>{std::move(decoded).error().withContext("name", declared.path)};
-        }
-        meshes_.push_back(physics3d::BodyMesh{.id = declared.id,
-                                              .mesh = std::make_shared<const mesh::Mesh>(std::move(*decoded)),
-                                              .ground = std::move(ground)});
         // What the store has just checked the bytes against.
-        meshDigests_.push_back(read->descriptor().digest.bytes);
+        meshDigests_.push_back(next->descriptor().digest.bytes);
+        bytes += next->bytes().size();
+        read.push_back(*std::move(next));
+        if (bytes < kDecodedTogether && at + 1 < resources.size()) {
+            continue;
+        }
+        const std::size_t kFirst = at + 1 - read.size();
+        RAWFRAME_TRY(execution::share(helpers, read.size(), [&](std::size_t one) -> result::Status {
+            const GameMesh& declared = description_.meshes[kFirst + one];
+            auto decoded = decodedMesh(read[one]);
+            if (!decoded.has_value()) {
+                return std::unexpected<result::Error>{std::move(decoded).error().withContext("name", declared.path)};
+            }
+            decoded->id = declared.id;
+            meshes_[kFirst + one] = *std::move(decoded);
+            return {};
+        }));
+        read.clear();
+        bytes = 0;
     }
     return {};
 }
@@ -685,7 +709,8 @@ result::Status GameFiles::readInstanced(const std::function<result::Result<std::
 result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
                                                 const Reader& reader,
                                                 game_content::GameContent* content,
-                                                MeshReading reading) {
+                                                MeshReading reading,
+                                                const execution::Helpers& helpers) {
     GameFiles game;
     game.named_ = true;
     RAWFRAME_TRY_ASSIGN(game.text_, reader.read(description));
@@ -755,7 +780,7 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
         }
     }
     if (reading == MeshReading::Cooked) {
-        RAWFRAME_TRY(game.readMeshes(content, meshes));
+        RAWFRAME_TRY(game.readMeshes(content, meshes, helpers));
     }
     // Each text document, by the resource its sidecar names.
     for (const std::string& text : game.description_.texts) {
@@ -941,8 +966,10 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
 }
 
 #if RAWFRAME_FILE_SYSTEM
-result::Result<GameFiles>
-GameFiles::fromDirectory(const std::filesystem::path& path, game_content::GameContent* content, MeshReading meshes) {
+result::Result<GameFiles> GameFiles::fromDirectory(const std::filesystem::path& path,
+                                                   game_content::GameContent* content,
+                                                   MeshReading meshes,
+                                                   const execution::Helpers& helpers) {
     const std::filesystem::path kDirectory = path.parent_path().empty() ? "." : path.parent_path();
     const std::string kDescription = path.filename().string();
     const Reader kReader{.bytes =
@@ -958,7 +985,7 @@ GameFiles::fromDirectory(const std::filesystem::path& path, game_content::GameCo
                              [&kDirectory] {
                                  return filesUnder(kDirectory);
                              }};
-    RAWFRAME_TRY_ASSIGN(GameFiles game, fromReader(kDescription, kReader, content, meshes));
+    RAWFRAME_TRY_ASSIGN(GameFiles game, fromReader(kDescription, kReader, content, meshes, helpers));
     game.directory_ = kDirectory;
     return game;
 }
@@ -966,7 +993,8 @@ GameFiles::fromDirectory(const std::filesystem::path& path, game_content::GameCo
 
 result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
                                               std::vector<std::pair<std::string, std::string>> files,
-                                              game_content::GameContent* content) {
+                                              game_content::GameContent* content,
+                                              const execution::Helpers& helpers) {
     std::ranges::sort(files, {}, &std::pair<std::string, std::string>::first);
     const auto kFind = [&files](std::string_view path) {
         const auto kAt = std::ranges::lower_bound(files, path, {}, &std::pair<std::string, std::string>::first);
@@ -996,10 +1024,12 @@ result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
                              }
                              return paths;
                          }};
-    return fromReader(description, kReader, content);
+    return fromReader(description, kReader, content, MeshReading::Cooked, helpers);
 }
 
-result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& content, content::ResourceId description) {
+result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& content,
+                                                 content::ResourceId description,
+                                                 const execution::Helpers& helpers) {
     const content::ResourceTypeId kGameType{kCookedGameType};
     const content::ResourceTypeId kSourcesType{kest_library::kGameSourcesType};
     const content::ResourceTypeId kSceneType{scene::kSceneType};
@@ -1063,7 +1093,7 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
         }
         meshes.push_back(kMesh->mesh);
     }
-    RAWFRAME_TRY(game.readMeshes(&content, meshes));
+    RAWFRAME_TRY(game.readMeshes(&content, meshes, helpers));
     for (const std::string& path : game.description_.texts) {
         const CookedGameText* const kText = kCooked.textDocument(path);
         if (kText == nullptr) {

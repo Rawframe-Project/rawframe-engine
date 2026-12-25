@@ -3,11 +3,16 @@
 
 #include "rawframe/execution/errors.h"
 #include "rawframe/execution/job_scope.h"
+#include "rawframe/execution/share.h"
 #include "rawframe/test/test.h"
 #include "support.h"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <string>
 #include <thread>
+#include <vector>
 
 using namespace rawframe::execution;
 using rawframe::execution::testing::Gate;
@@ -183,4 +188,32 @@ RAWFRAME_TEST(NestedJoinsOnOneWorkerDoNotDeadlock) {
     }
     RAWFRAME_EXPECT(outer->join().hasValue());
     RAWFRAME_EXPECT(leaves.load() == 256);
+}
+
+RAWFRAME_TEST(SharedWorkGivesTheSameHoweverManyHelp) {
+    ManualClock clock;
+    CancellationScope root{clock};
+    Executor executor{{.workers = 4, .clock = &clock}};
+    RAWFRAME_EXPECT(executor.admitOwner(kOwner, Quota{.maximumPendingTasks = 64}).has_value());
+    const Helpers kFour{.executor = &executor, .owner = kOwner, .scope = &root};
+    for (const Helpers& helpers : {Helpers{}, kFour}) {
+        for (const std::size_t kCount : {std::size_t{0}, std::size_t{1}, std::size_t{1000}}) {
+            std::vector<int> ran(kCount);
+            RAWFRAME_EXPECT(share(helpers, kCount, [&ran](std::size_t at) -> Status {
+                                ++ran[at];
+                                return {};
+                            }).has_value());
+            RAWFRAME_EXPECT(std::ranges::all_of(ran, [](int times) {
+                return times == 1;
+            }));
+        }
+        // The first that fails is told, though a later one may fail before it.
+        const Status kFailed = share(helpers, 1000, [](std::size_t at) -> Status {
+            if (at == 7) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{2});
+            }
+            return at < 7 ? Status{} : std::unexpected{failJob().error().withContext("at", std::to_string(at))};
+        });
+        RAWFRAME_EXPECT(!kFailed.has_value() && kFailed.error().context().front().value == "7");
+    }
 }

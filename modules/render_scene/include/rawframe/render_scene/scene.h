@@ -13,6 +13,7 @@
 
 #include "rawframe/cover/cover.h"
 #include "rawframe/cover/placement.h"
+#include "rawframe/execution/share.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/light_volume/volume.h"
 #include "rawframe/material/material.h"
@@ -182,8 +183,9 @@ struct ScenePostProcess {
 struct GroundCut;
 
 /// `ground` cut for drawing, once for every scene that shows it: a large one
-/// takes a tenth of a second and tens of megabytes.
-[[nodiscard]] result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& ground);
+/// takes some tenths of a second and tens of megabytes, so `helpers` share it.
+[[nodiscard]] result::Result<std::shared_ptr<const GroundCut>> cutOf(const terrain::Ground& ground,
+                                                                     const execution::Helpers& helpers = {});
 
 /// A mesh models may name; the ground it was made from too where it is a
 /// terrain, which is then drawn in chunks, each culled alone and in the
@@ -1371,6 +1373,7 @@ struct GameScene {
 /// with two cameras, auto-exposures, gradings, ambient occlusions, blooms,
 /// local exposures, screen-space reflections, motion blurs, depths of field, contact
 /// shadows, suns, or skies.
-[[nodiscard]] result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const kest::Program& program);
+[[nodiscard]] result::Result<GameScene>
+loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, const execution::Helpers& helpers = {});
 
 } // namespace rawframe::render_scene
