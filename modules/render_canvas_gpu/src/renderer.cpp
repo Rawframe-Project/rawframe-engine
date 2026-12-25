@@ -787,8 +787,10 @@ void CanvasRenderer::ended(bool submitted) noexcept {
 }
 
 render::Lacking CanvasRenderer::lacking() const noexcept {
-    return {.things = state_->whole ? 0 : 1 + state_->missing + state_->device->pipelinesOpen(),
-            .come = state_->device->pipelinesCome() + state_->statistics.uploadBytes};
+    const std::uint32_t kOpen = state_->device->pipelinesOpen();
+    return {.things = state_->whole ? 0 : 1 + state_->missing + kOpen,
+            .come = state_->device->pipelinesCome() + state_->statistics.uploadBytes,
+            .making = kOpen > 0};
 }
 
 const RendererStatistics& CanvasRenderer::statistics() const noexcept {

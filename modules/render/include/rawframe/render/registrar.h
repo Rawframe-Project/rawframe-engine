@@ -70,9 +70,9 @@ namespace rawframe::render {
 ///                      logged once, for what waits for them however fast
 ///                      the machine draws. The count begins with the first
 ///                      whole picture of what is drawn, a scene or a
-///                      canvas, or once nothing more of it has come for
-///                      five seconds (loading.h); a frame not made since
-///                      nothing changed counts
+///                      canvas, or once nothing more of it has come or
+///                      been compiled for five seconds (loading.h); a
+///                      frame not made since nothing changed counts
 ///                      (0, none is logged)
 ///   render.frame_rate  the most frames made a second, as a game's frame
 ///                      limit (0, as many as the Host's iterations)
