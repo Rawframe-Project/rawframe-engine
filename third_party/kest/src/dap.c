@@ -27,7 +27,7 @@ typedef struct {
     int exit_code;
 } Adapter;
 
-static void send(Adapter *adapter, KestSaid *said) {
+static void send(Adapter *adapter, KestWireSaid *said) {
     if (said->broke) {
         kest_wire_let_go(said);
         return;
@@ -105,7 +105,7 @@ static void unread(Adapter *adapter, const char *why) {
 static void answer(Adapter *adapter, const KestJson *request, bool success,
                    const char *message, const char *body) {
     const KestJson *command = kest_wire_member(request, "command");
-    KestSaid said = {0};
+    KestWireSaid said = {0};
     kest_wire_sayf(&said,
                    "{\"seq\":%u,\"type\":\"response\",\"request_seq\":%u,"
                    "\"success\":%s,\"command\":",
@@ -131,7 +131,7 @@ static void answer(Adapter *adapter, const KestJson *request, bool success,
 }
 
 static void event(Adapter *adapter, const char *name, const char *body) {
-    KestSaid said = {0};
+    KestWireSaid said = {0};
     kest_wire_sayf(
         &said, "{\"seq\":%u,\"type\":\"event\",\"event\":", ++adapter->sent);
     kest_wire_text(&said, name);
@@ -149,7 +149,7 @@ static void output(Adapter *adapter, const char *category, const char *text,
     if (length == 0) {
         return;
     }
-    KestSaid said = {0};
+    KestWireSaid said = {0};
     kest_wire_say(&said, "{\"category\":");
     kest_wire_text(&said, category);
     kest_wire_say(&said, ",\"output\":");
@@ -310,7 +310,7 @@ static void breakpoints(Adapter *adapter, const KestJson *request) {
     const KestJson *arguments = kest_wire_member(request, "arguments");
     const KestJson *path = kest_wire_down(arguments, "source", "path");
     const KestJson *wanted = kest_wire_member(arguments, "breakpoints");
-    KestSaid said = {0};
+    KestWireSaid said = {0};
     kest_wire_say(&said, "{\"breakpoints\":[");
     const char *file =
         path != NULL && path->kind == KEST_JSON_TEXT ? path->text : NULL;
@@ -352,7 +352,7 @@ static const char *last_piece(const char *path) {
 // frame's number is how deep it is plus one, so nought is never one, and it is
 // also the number its locals are asked for by.
 static void stack(Adapter *adapter, const KestJson *request) {
-    KestSaid said = {0};
+    KestWireSaid said = {0};
     uint32_t deep =
         adapter->debugging ? kest_debugger_frames(&adapter->debugger) : 0;
     kest_wire_say(&said, "{\"stackFrames\":[");
@@ -407,7 +407,7 @@ static void scopes(Adapter *adapter, const KestJson *request) {
 // A piece of text as the value of a local, between the quotes the language
 // writes it in, as long as it is. No room for it is a reply that breaks, which
 // the editor is answered for the way any other is.
-static void quoted_text(KestSaid *said, const char *text, uint32_t length) {
+static void quoted_text(KestWireSaid *said, const char *text, uint32_t length) {
     char *quoted = malloc((size_t)length + 2);
     if (quoted == NULL) {
         said->broke = true;
@@ -424,7 +424,7 @@ static void variables(Adapter *adapter, const KestJson *request) {
     const KestJson *which =
         kest_wire_down(request, "arguments", "variablesReference");
     uint32_t frame = frame_named(which);
-    KestSaid said = {0};
+    KestWireSaid said = {0};
     kest_wire_say(&said, "{\"variables\":[");
     if (adapter->debugging && frame > 0 &&
         frame <= kest_debugger_frames(&adapter->debugger)) {

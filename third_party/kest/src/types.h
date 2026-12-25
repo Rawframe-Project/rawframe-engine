@@ -1266,6 +1266,10 @@ typedef struct {
 // noughts.
 bool kest_been_round(KestRound *round, uint32_t at);
 
+// Which kinds the arrays and stores of the types in `into` take, of those that
+// something holds.
+unsigned kest_inside_taken(KestInside held, uint64_t into);
+
 // The bit that an array or a store, which `tag` says, of `element` goes by.
 uint64_t kest_inside_bit(KestTypeTag tag, const KestType *element);
 

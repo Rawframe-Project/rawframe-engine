@@ -59,6 +59,10 @@ typedef struct {
     // `KEST_MOST_PLACES` of them says how many it left out rather than stopping
     // where a reader would take it for the end of the list.
     uint32_t left_out;
+    // How many more copies of a generic body had this wrong at the same place,
+    // and the last of them that was counted.
+    uint32_t more_copies;
+    uint32_t counted_in;
     // Where it stood before the list was sorted, which `kest_diags_sort`
     // writes.
     uint32_t reported;
@@ -207,16 +211,26 @@ void kest_diags_in(KestDiags *diags, const KestSource *source);
 // caller hands back when it is done: one pass runs inside another.
 bool kest_diags_mute(KestDiags *diags, bool muted);
 
-// What a list holds, by what each says and where.
+// What a list holds, by where each is said, how many copies were asked, and
+// where what the bodies themselves were refused for ends.
 typedef struct {
     uint32_t *at;
     uint32_t room;
     uint32_t upto;
+    uint32_t copies;
+    uint32_t bodies;
 } KestSpoken;
 
-// Takes out everything from `from` on that an earlier one says word for word at
-// the same place. `said` begins empty and is handed in again for the next.
+// Takes out what one copy of a generic body said, from `from` on, where one
+// before it was refused at the same place with the same code, and counts the
+// copy there. The words may differ, since they name the types of the copy.
+// `said` begins empty and is handed in again for the next copy.
 void kest_diags_once(KestDiags *diags, KestSpoken *said, uint32_t from);
+
+// Says of what a copy was the first to be refused for how many more copies
+// were, in the note that names it, which is its last. What is wrong in the body
+// itself is wrong in each of them.
+void kest_diags_say_copies(KestDiags *diags, const KestSpoken *said);
 
 // Says of the last one that it is there only because nothing was wanted.
 void kest_diags_unwanted(KestDiags *diags);
@@ -379,6 +393,37 @@ void kest_diags_starve(KestDiags *diags);
 // what it cannot do without one.
 FILE *kest_scratch_file(void);
 
+// Where a report goes, a piece at a time: a file, a function of the host's, or
+// nowhere where both are NULL.
+typedef struct {
+    KestWrite write;
+    void *own;
+    FILE *file;
+    size_t used;
+    char held[512];
+} KestOut;
+
+// Makes one ready and hands it back. `write` goes before `file`.
+KestOut *kest_out_begin(KestOut *out, FILE *file, KestWrite write, void *own);
+
+// Hands over what is still held.
+void kest_out_end(KestOut *out);
+
+void kest_out_text(KestOut *out, const char *text);
+
+// Everything a list holds, in one of the two forms, and the end of `out`.
+void kest_diags_out(const KestDiags *diags, KestOut *out, KestForm form);
+
+// The same as `kest_diags_say_one`, and the end of `out`.
+void kest_diags_say_out(KestOut *out, KestForm form, const char *code,
+                        const char *message);
+
+// The one at `which` of what a report from `from` on would say, `starving`
+// where it would say that memory ran out, whose sentence goes into `room`.
+// False past the last.
+bool kest_diags_said(const KestDiags *diags, uint32_t from, bool starving,
+                     uint32_t which, char *room, size_t space, KestSaid *said);
+
 // One diagnostic from something that has no arena to make one in: a build that
 // could not be opened at all, which is the only way to be here. The words are
 // the ones every other diagnostic is written with because they are written
@@ -432,12 +477,8 @@ void kest_json_text(const char *text, FILE *out);
 // is written needs no copy ended with a nought, so it needs no memory.
 void kest_json_bytes(const char *text, size_t length, FILE *out);
 
-// Renders the identical set as JSON, for tooling and for models repairing
-// their own output.
-void kest_diags_render_json(const KestDiags *diags, FILE *out);
-
-// The same without the object around it, for when something else is going in
-// beside it.
+// The same as JSON, for tooling and for models repairing their own output,
+// without the object around it: something else is going in beside it.
 void kest_diags_write_json(const KestDiags *diags, FILE *out);
 
 #endif

@@ -3014,10 +3014,9 @@ static void compile_case_tail(Compiler *compiler, const KestExpr *expr,
 // a cost contract holds without knowing which function it will be.
 // Which function an expression is, one more than its number, or nought where
 // only a run knows: a function named where it stands, a name bound to one, and
-// a parameter this body was written for. The checker keeps a name bound to a
-// function on that one, but a walk's name over several of them has the type of
-// the first, so a name in the frame is asked what this compiler knows of it
-// and never what its type says.
+// a parameter this body was written for. The checker keeps a name bound to one
+// function on that one, and its type says which. What may be any of several has
+// a type that names none.
 static uint32_t known_function(Compiler *compiler, const KestExpr *expr) {
     const KestType *type = expr->type;
     if (type == NULL || type->tag != KEST_T_FN || expr->wrapped) {
@@ -3025,7 +3024,9 @@ static uint32_t known_function(Compiler *compiler, const KestExpr *expr) {
     }
     if (expr->kind == KEST_EXPR_NAME) {
         const Local *local = find_local(compiler, expr->span);
-        if (local != NULL) {
+        // A name for one function is never set to another, and its type says
+        // which.
+        if (local != NULL && (local->known != 0 || type->symbol == NULL)) {
             return local->known;
         }
     } else if (expr->kind != KEST_EXPR_FIELD) {
@@ -7066,6 +7067,13 @@ static void waits_in_block(const KestBlock *block, uint32_t *tags,
 static void escaped(void *context, const KestIrBody *body,
                     const KestIrWrong *wrong) {
     Compiler *compiler = context;
+#if KEST_CHECKED
+    // Left to the verifier, which has to refuse it by itself.
+    static atomic_int left = -1;
+    if (kest_ir_asked_off("KEST_NOBLOCKS", &left)) {
+        return;
+    }
+#endif
     KestDiags *diags = compiler->program->diags;
     kest_diags_in(diags, body->source);
     refuse(compiler, wrong->where, "K0507", "%s", wrong->why);
@@ -7544,6 +7552,8 @@ bool kest_compile(KestProgram *program, const KestUnits *units,
         one->puts_from = known ? ir->puts[i].from : KEST_ANY_SLOT;
         one->puts_into = known ? ir->puts[i].into : KEST_ANY_SLOT;
         one->puts_made_into = known ? ir->puts[i].made_into : KEST_ANY_SLOT;
+        one->puts_back = known ? ir->puts[i].back : UINT64_MAX;
+        one->reaches_kept = !known || reaches_kept(&compiler, i);
     }
 
     // Every element type a signature mentions gets a layout, whether or not a

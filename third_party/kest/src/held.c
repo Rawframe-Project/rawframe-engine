@@ -38,6 +38,11 @@ struct KestHeld {
     uint64_t work;
     const KestHost *host;
     FILE *errors;
+    KestWrite write;
+    void *own;
+    // How many calls, reloads and things said are going on, from inside which
+    // a function of the host's may ask for this to be freed or replaced.
+    uint32_t busy;
     KestBuild *build;
     KestRuntime *runtime;
     const KestLayout *shape;
@@ -167,6 +172,8 @@ KestHeld *kest_held_new(const char *path, const KestHost *host,
     held->work = o.work;
     held->host = host;
     held->errors = errors;
+    held->write = o.write;
+    held->own = o.own;
     // In text whatever `form` says: a reload reads the first error's line
     // back to say it.
     o.form = KEST_FORM_TEXT;
@@ -175,7 +182,9 @@ KestHeld *kest_held_new(const char *path, const KestHost *host,
         held->runtime = kest_start(held->build, host, NULL);
     }
     if (held->path == NULL || held->runtime == NULL) {
-        if (held->build != NULL && errors != NULL) {
+        if (held->build != NULL && o.write != NULL) {
+            kest_build_report_to(held->build, o.write, o.own, KEST_FORM_TEXT);
+        } else if (held->build != NULL && errors != NULL) {
             kest_build_report(held->build, errors, KEST_FORM_TEXT);
         }
         kest_held_free(held);
@@ -188,6 +197,9 @@ KestHeld *kest_held_new(const char *path, const KestHost *host,
 bool kest_held_free(KestHeld *held) {
     if (held == NULL) {
         return true;
+    }
+    if (held->busy > 0) {
+        return false;
     }
     bool freed =
         kest_runtime_free(held->runtime) && kest_build_free(held->build);
@@ -242,10 +254,25 @@ static Called call_with(KestHeld *held, KestRuntime *runtime, int32_t entry,
     // to tell: a refusal of the same size as the one before leaves it where it
     // was, and a second reload refused for room blamed `save`.
     uint64_t ran_out = kest_runtime_ran_out(runtime);
-    if (!kest_call(runtime, entry, frame, wide)) {
-        if (held->errors != NULL) {
+    // Out of what is held while it is called with: a function of the host's
+    // may call in again, and that call has a frame of its own.
+    uint32_t frame_room = held->frame_room;
+    held->frame = NULL;
+    held->frame_room = 0;
+    held->busy++;
+    bool went = kest_call(runtime, entry, frame, wide);
+    if (!went) {
+        if (held->write != NULL) {
+            kest_report_to(runtime, held->write, held->own, KEST_FORM_TEXT);
+        } else if (held->errors != NULL) {
             kest_report(runtime, held->errors, KEST_FORM_TEXT);
         }
+    }
+    held->busy--;
+    free(held->frame);
+    held->frame = frame;
+    held->frame_room = frame_room;
+    if (!went) {
         return kest_runtime_ran_out(runtime) != ran_out ? CALL_NO_ROOM
                                                         : CALL_REFUSED;
     }
@@ -256,8 +283,8 @@ static Called call_with(KestHeld *held, KestRuntime *runtime, int32_t entry,
 // Values a host said it had and gave no address for, which were copied from
 // nothing: refused the way `kest_takes_text` refuses words with no list,
 // before a frame is made, and named the way the host named the door.
-static bool unhanded(const KestHeld *held, const char *entry,
-                     const KestValue *args, uint32_t count) {
+static bool unhanded(KestHeld *held, const char *entry, const KestValue *args,
+                     uint32_t count) {
     if (args != NULL || count == 0) {
         return false;
     }
@@ -265,7 +292,12 @@ static bool unhanded(const KestHeld *held, const char *entry,
     snprintf(said, sizeof said,
              "`%s` was handed %u value%s and no address to find them at", entry,
              count, count == 1 ? "" : "s");
-    kest_diags_say_one(held->errors, false, "K0636", said);
+    KestOut out;
+    held->busy++;
+    kest_diags_say_out(
+        kest_out_begin(&out, held->errors, held->write, held->own),
+        KEST_FORM_TEXT, "K0636", said);
+    held->busy--;
     return true;
 }
 
@@ -551,11 +583,8 @@ static size_t heard_line(FILE *heard, long at, char *said, size_t room,
     return used;
 }
 
-bool kest_held_reload(KestHeld *held, const char *path, char *said,
-                      size_t room) {
-    if (held == NULL) {
-        return refused(said, room, "nothing is held%s", NULL);
-    }
+static bool reloaded(KestHeld *held, const char *path, char *said,
+                     size_t room) {
     const char *from = path == NULL ? held->path : path;
     // Built into a file of its own first, so that the first thing it said can
     // go into `said` as well as all of it to the errors this was made with: a
@@ -567,7 +596,9 @@ bool kest_held_reload(KestHeld *held, const char *path, char *said,
                               heard != NULL ? heard : held->errors,
                               KEST_FORM_TEXT,
                               held->room,
-                              held->work};
+                              held->work,
+                              heard != NULL ? NULL : held->write,
+                              held->own};
     KestBuild *candidate = kest_build(from, &again);
     if (heard != NULL) {
         // Where the first error's line starts and where the place after it
@@ -580,10 +611,10 @@ bool kest_held_reload(KestHeld *held, const char *path, char *said,
         char line[512];
         rewind(heard);
         long at = ftell(heard);
+        KestOut passed;
+        kest_out_begin(&passed, held->errors, held->write, held->own);
         while (fgets(line, sizeof(line), heard) != NULL) {
-            if (held->errors != NULL) {
-                fputs(line, held->errors);
-            }
+            kest_out_text(&passed, line);
             if (starts && first < 0 && strncmp(line, "error", 5) == 0) {
                 first = at;
             } else if (starts && first >= 0 && where < 0) {
@@ -596,6 +627,7 @@ bool kest_held_reload(KestHeld *held, const char *path, char *said,
             starts = got > 0 && line[got - 1] == '\n';
             at = ftell(heard);
         }
+        kest_out_end(&passed);
         if (candidate == NULL && first >= 0) {
             if (said != NULL && room > 0) {
                 size_t used = kest_put(said, room, 0, "refused at building: ");
@@ -786,4 +818,21 @@ bool kest_held_reload(KestHeld *held, const char *path, char *said,
                  held->path, (unsigned)length);
     }
     return true;
+}
+
+bool kest_held_reload(KestHeld *held, const char *path, char *said,
+                      size_t room) {
+    if (held == NULL) {
+        return refused(said, room, "nothing is held%s", NULL);
+    }
+    if (held->busy > 0) {
+        return refused(said, room,
+                       "refused: this was asked from inside a call or a "
+                       "reload of the same%s",
+                       NULL);
+    }
+    held->busy++;
+    bool went = reloaded(held, path, said, room);
+    held->busy--;
+    return went;
 }

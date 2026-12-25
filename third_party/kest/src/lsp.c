@@ -124,7 +124,7 @@ static void send(Server *server, const char *body, size_t length) {
 // Where a byte offset is, as a client counts: lines from nought, and columns
 // in sixteen-bit units, which is what LSP means by a character unless the
 // client says otherwise.
-static void locate(KestSaid *out, const char *text, size_t length,
+static void locate(KestWireSaid *out, const char *text, size_t length,
                    size_t offset, uint32_t *line, uint32_t *column) {
     if (offset > length) {
         offset = length;
@@ -180,7 +180,7 @@ static size_t offset_of(const char *text, size_t length, uint32_t line,
     return at;
 }
 
-static void put_range(KestSaid *out, const char *text, size_t length,
+static void put_range(KestWireSaid *out, const char *text, size_t length,
                       size_t from, size_t count) {
     uint32_t line = 0;
     uint32_t column = 0;
@@ -243,7 +243,7 @@ static char *path_of_uri(const char *uri, size_t length) {
     return out;
 }
 
-static void put_uri(KestSaid *out, const char *path) {
+static void put_uri(KestWireSaid *out, const char *path) {
     kest_wire_say(out, "\"file://");
     // And the slash back before a drive letter, without which `C:` reads as
     // the URI's host.
@@ -336,7 +336,7 @@ static void ready(Server *server) {
 
 // One diagnostic of the list a client is sent, with its suggestion under its
 // message as a client shows one.
-static void put_said(Server *server, KestSaid *out, bool *first,
+static void put_said(Server *server, KestWireSaid *out, bool *first,
                      const char *text, size_t length, KestSpan span, bool error,
                      const char *code, const char *message,
                      const char *suggestion) {
@@ -457,7 +457,7 @@ static const KestUnitInfo *unit_of(Server *server, const Open *file) {
     return open;
 }
 
-static void imports_failing(Server *server, KestSaid *out, bool *first,
+static void imports_failing(Server *server, KestWireSaid *out, bool *first,
                             const Open *file) {
     const KestUnits *units = &server->build->units;
     const KestUnitInfo *open = unit_of(server, file);
@@ -508,7 +508,7 @@ static void imports_failing(Server *server, KestSaid *out, bool *first,
 // What is wrong with one other file the build read, sent to that file.
 static void publish_to(Server *server, const char *path,
                        const KestSource *source) {
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     kest_wire_say(&out,
                   "{\"jsonrpc\":\"2.0\",\"method\":"
                   "\"textDocument/publishDiagnostics\",\"params\":{\"uri\":");
@@ -603,7 +603,7 @@ static void publish_others(Server *server, const Open *file) {
 // is told nothing leaves the last set on the screen.
 static void publish(Server *server) {
     Open *file = here(server);
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     kest_wire_say(&out,
                   "{\"jsonrpc\":\"2.0\",\"method\":"
                   "\"textDocument/publishDiagnostics\",\"params\":{\"uri\":");
@@ -722,7 +722,7 @@ static bool same_declaration(const KestUse *a, const KestUse *b) {
            a->is_local == b->is_local;
 }
 
-static void put_id(KestSaid *out, const KestJson *id) {
+static void put_id(KestWireSaid *out, const KestJson *id) {
     if (id == NULL) {
         kest_wire_say(out, "null");
     } else if (id->kind == KEST_JSON_TEXT) {
@@ -741,7 +741,7 @@ static void put_id(KestSaid *out, const KestJson *id) {
 
 // Every answer is written into a buffer of its own and framed the same way, so
 // the framing is written once rather than once per request.
-static void start_answer(KestSaid *out, const KestJson *id) {
+static void start_answer(KestWireSaid *out, const KestJson *id) {
     kest_wire_say(out, "{\"jsonrpc\":\"2.0\",\"id\":");
     put_id(out, id);
     kest_wire_say(out, ",\"result\":");
@@ -806,7 +806,7 @@ static void too_deep(Server *server) {
     }
 }
 
-static void finish_answer(Server *server, KestSaid *out) {
+static void finish_answer(Server *server, KestWireSaid *out) {
     kest_wire_char(out, '}');
     if (!out->broke && out->bytes != NULL) {
         send(server, out->bytes, out->used);
@@ -817,7 +817,7 @@ static void finish_answer(Server *server, KestSaid *out) {
 }
 
 static void answer(Server *server, const KestJson *id, const char *result) {
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     start_answer(&out, id);
     kest_wire_say(&out, result);
     finish_answer(server, &out);
@@ -840,7 +840,7 @@ static size_t position_in(Server *server, const KestJson *params) {
 static void hover(Server *server, const KestJson *id, const KestJson *params) {
     size_t offset = position_in(server, params);
     const KestUse *one = offset == (size_t)-1 ? NULL : use_at(server, offset);
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     start_answer(&out, id);
     if (one == NULL || server->build == NULL) {
         kest_wire_say(&out, "null");
@@ -870,7 +870,7 @@ static void definition(Server *server, const KestJson *id,
                        const KestJson *params) {
     size_t offset = position_in(server, params);
     const KestUse *one = offset == (size_t)-1 ? NULL : use_at(server, offset);
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     start_answer(&out, id);
     if (one == NULL || one->declared_in == NULL) {
         kest_wire_say(&out, "null");
@@ -890,7 +890,7 @@ static void definition(Server *server, const KestJson *id,
 // A request this server will not answer as it was asked, said as one that
 // failed (-32803), which a client shows the person instead of acting on.
 static void refuse(Server *server, const KestJson *id, const char *why) {
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     kest_wire_say(&out, "{\"jsonrpc\":\"2.0\",\"id\":");
     put_id(&out, id);
     kest_wire_say(&out, ",\"error\":{\"code\":-32803,\"message\":");
@@ -915,7 +915,7 @@ static void references(Server *server, const KestJson *id,
     }
     const KestUse *wanted =
         offset == (size_t)-1 ? NULL : use_at(server, offset);
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     start_answer(&out, id);
     kest_wire_char(&out, '[');
     bool first = true;
@@ -1103,7 +1103,7 @@ static bool declared_at(const KestUse *one, const char *path, uint32_t offset) {
 
 // One file's edits: every use of the declaration in it, and the declaration
 // when it is there.
-static void rename_in(KestSaid *out, const KestUse *uses, uint32_t count,
+static void rename_in(KestWireSaid *out, const KestUse *uses, uint32_t count,
                       const KestSource *source, const char *path,
                       uint32_t offset, KestSpan declared,
                       const KestJson *fresh) {
@@ -1236,7 +1236,7 @@ static void rename_across(Server *server, const KestJson *id,
             return;
         }
     }
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     start_answer(&out, id);
     kest_wire_say(&out, "{\"changes\":{");
     for (uint32_t f = 0; f < file_count; f++) {
@@ -1261,7 +1261,7 @@ static void rename_everywhere(Server *server, const KestJson *id,
     const KestJson *fresh = kest_wire_member(params, "newName");
     if (wanted == NULL || fresh == NULL || fresh->kind != KEST_JSON_TEXT ||
         server->build == NULL || server->build->program == NULL) {
-        KestSaid out = {0};
+        KestWireSaid out = {0};
         start_answer(&out, id);
         kest_wire_say(&out, "null");
         finish_answer(server, &out);
@@ -1273,7 +1273,7 @@ static void rename_everywhere(Server *server, const KestJson *id,
         return;
     }
     // A local is in one body, and a body is in the file the request named.
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     start_answer(&out, id);
     Open *file = here(server);
     kest_wire_say(&out, "{\"changes\":{");
@@ -1316,7 +1316,7 @@ static void rename_everywhere(Server *server, const KestJson *id,
 // the same walk asked of one file or of all of them.
 static void symbols(Server *server, const KestJson *id, bool one_file,
                     const char *query, size_t query_length) {
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     start_answer(&out, id);
     kest_wire_char(&out, '[');
     bool first = true;
@@ -1406,7 +1406,7 @@ static const char *written_as(Server *server, const KestUnitInfo *open,
 }
 
 static void completion(Server *server, const KestJson *id) {
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     start_answer(&out, id);
     kest_wire_say(&out, "{\"isIncomplete\":false,\"items\":[");
     bool first = true;
@@ -1481,7 +1481,7 @@ static void completion(Server *server, const KestJson *id) {
 // for a file to be formatted gets exactly what `kest fmt` writes, because it is
 // the same call.
 static void formatting(Server *server, const KestJson *id) {
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     start_answer(&out, id);
     // The formatter hands back the file as it should be written, in arena
     // memory, which is the same call `kest fmt` makes: an editor formatting a
@@ -1592,7 +1592,7 @@ static void closed(Server *server) {
     if (file == &server->nothing_open) {
         return;
     }
-    KestSaid out = {0};
+    KestWireSaid out = {0};
     kest_wire_say(&out,
                   "{\"jsonrpc\":\"2.0\",\"method\":"
                   "\"textDocument/publishDiagnostics\",\"params\":{\"uri\":");

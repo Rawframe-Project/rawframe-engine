@@ -61,6 +61,8 @@ struct KestBuild {
     // It is not in the list -- making a list entry is what there was no room
     // for -- so what keeps it from being said twice is a bit of its own.
     bool starve_said;
+    // While a report of it is being written.
+    bool saying;
     bool compiled;
     // Whether the checker keeps where every name was written and what it
     // named. Set between opening a build and checking it, by whoever is going

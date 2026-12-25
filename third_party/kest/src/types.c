@@ -2553,6 +2553,11 @@ bool kest_been_round(KestRound *round, uint32_t at) {
     return false;
 }
 
+unsigned kest_inside_taken(KestInside held, uint64_t into) {
+    return ((held.itself_types & into) != 0 ? held.first : 0u) |
+           ((held.within_types & into) != 0 ? held.further : 0u);
+}
+
 const char *kest_type_written(const KestType *type) {
     if (type == NULL || type->name == NULL) {
         return NULL;
