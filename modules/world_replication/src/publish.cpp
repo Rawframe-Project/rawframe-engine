@@ -72,6 +72,22 @@ bool finite(const std::array<double, 3>& at) noexcept {
     return std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2]);
 }
 
+double apart(const std::array<double, 3>& left, const std::array<double, 3>& right) noexcept {
+    double squared = 0;
+    for (std::size_t axis = 0; axis < left.size(); ++axis) {
+        const double kDelta = left[axis] - right[axis];
+        squared += kDelta * kDelta;
+    }
+    return std::sqrt(squared);
+}
+
+/// The part of a distance by which one is taken for shorter, against rounding.
+constexpr double kRounding = 1e-9;
+
+/// What it costs to ask about one entity and to note when to ask again, in
+/// entities asked about in one walk over all of them.
+constexpr std::size_t kAskedCost = 4;
+
 /// Past this many runs in order, a list is sorted rather than merged.
 constexpr int kMostRuns = 8;
 
@@ -93,7 +109,12 @@ void orderRuns(std::vector<world::EntityHandle>& entities) {
 } // namespace
 
 void ReplicationServer::State::forgetValues() noexcept {
+    // Together, or what stands would never be found again.
     kept.clear();
+    std::ranges::for_each(rows, &ChangedRows::forget);
+    if (positions) {
+        positions->forget();
+    }
     changed.clear();
     places.clear();
     moved.clear();
@@ -117,6 +138,7 @@ void ReplicationServer::State::publish(world::World& world, world::TickIndex tic
         newest.entities.clear();
         newest.appeared.clear();
         newest.gone.clear();
+        newest.moved.clear();
     }
     newest.publish = publishes;
     const KeptValues::Counts kCounts = kept.update(world, rows, settings.table.components, naming, newest);
@@ -133,7 +155,7 @@ void ReplicationServer::State::publish(world::World& world, world::TickIndex tic
     }
 }
 
-void ReplicationServer::State::locate(world::World& world, const Changed& newest) {
+void ReplicationServer::State::locate(world::World& world, Changed& newest) {
     entities.resize(kept.slots());
     for (const world::EntityHandle kAppeared : newest.appeared) {
         moved.add(kAppeared.slot);
@@ -157,6 +179,9 @@ void ReplicationServer::State::locate(world::World& world, const Changed& newest
         }
         if (settings.interest) {
             file(slot);
+            if (!entity.entity.isNull()) {
+                newest.moved.push_back(entity.entity);
+            }
         }
     });
     // A shape may grow where it stands.
@@ -164,9 +189,11 @@ void ReplicationServer::State::locate(world::World& world, const Changed& newest
         reachVersion = settings.reach->version();
         for (std::size_t slot = 0; slot < entities.size(); ++slot) {
             PresentEntity& entity = entities[slot];
-            if (entity.located) {
-                entity.reach = saneReach(settings.reach->reach(entity.entity));
+            const double kReach = entity.located ? saneReach(settings.reach->reach(entity.entity)) : 0;
+            if (entity.located && kReach != entity.reach) {
+                entity.reach = kReach;
                 file(slot);
+                newest.moved.push_back(entity.entity);
             }
         }
     }
@@ -290,9 +317,7 @@ void ReplicationServer::State::reach(const std::array<double, 3>& viewer) {
         }
         return;
     }
-    const double kWidth = cellWidth(settings.interest->radius);
-    const std::array<std::int64_t, 3> kAt = {
-        cellOf(viewer[0], kWidth), cellOf(viewer[1], kWidth), cellOf(viewer[2], kWidth)};
+    const std::array<std::int64_t, 3> kAt = cellAt(viewer);
     // One to three axes: the cells around the viewer's along each, and its
     // own along the axes interest does not use, where every entity is at
     // nought. Each bucket once, however many of those cells it holds.
@@ -311,6 +336,96 @@ void ReplicationServer::State::reach(const std::array<double, 3>& viewer) {
     for (std::size_t at = 0; at < count; ++at) {
         if (at == 0 || around[at] != around[at - 1]) {
             kTake(around[at]);
+        }
+    }
+}
+
+std::array<std::int64_t, 3> ReplicationServer::State::cellAt(const std::array<double, 3>& at) const noexcept {
+    const double kWidth = cellWidth(settings.interest->radius);
+    return {cellOf(at[0], kWidth), cellOf(at[1], kWidth), cellOf(at[2], kWidth)};
+}
+
+bool ReplicationServer::State::askFew(Peer& peer, const std::array<double, 3>* viewer, bool unitsChanged) {
+    Nearness& nearness = peer.nearness;
+    std::size_t moving = 0;
+    for (const Changed& kChanged : changed) {
+        moving += peer.lookedAt.has_value() && kChanged.publish > *peer.lookedAt ? kChanged.moved.size() : 0;
+    }
+    nearness.many = moving * kAskedCost > peer.mapped.size() + nearness.around;
+    if (nearness.many || viewer == nullptr || !finite(*viewer) || !nearness.at.has_value() ||
+        nearness.viewer != peer.player || nearness.cell != cellAt(*viewer) || unitsChanged ||
+        !peer.lookedAt.has_value() || changed.empty() || changed.front().publish > *peer.lookedAt + 1) {
+        return false;
+    }
+    nearness.travelled += apart(*nearness.at, *viewer);
+    nearness.at = *viewer;
+    if (!std::isfinite(nearness.travelled)) {
+        return false;
+    }
+    asked.assign(nearness.undone.begin(), nearness.undone.end());
+    for (std::uint32_t slot = 0; nearness.due.take(nearness.travelled, slot);) {
+        if (const world::EntityHandle kDue = kept.entityIn(slot); !kDue.isNull()) {
+            asked.push_back(kDue);
+        }
+    }
+    for (const Changed& kChanged : changed) {
+        if (kChanged.publish > *peer.lookedAt) {
+            for (const auto* const kWhich : {&kChanged.gone, &kChanged.moved}) {
+                asked.insert(asked.end(), kWhich->begin(), kWhich->end());
+            }
+        }
+    }
+    std::ranges::sort(asked);
+    asked.erase(std::ranges::unique(asked).begin(), asked.end());
+    return true;
+}
+
+void ReplicationServer::State::noteNearness(Peer& peer, const std::array<double, 3>* viewer, bool everything) {
+    Nearness& nearness = peer.nearness;
+    nearness.around = everything ? reachable.size() : nearness.around;
+    if (nearness.many || viewer == nullptr || !finite(*viewer)) {
+        nearness.at.reset();
+        return;
+    }
+    const auto kNote = [&](std::size_t index) {
+        const PresentEntity& kEntity = entities[index];
+        const auto kSlot = static_cast<std::uint32_t>(index);
+        // For the others the distance decides nothing; nor for any that could
+        // enter while the client holds all it may.
+        if ((nearness.full && heldMark[index] != markNow) || kEntity.entity.isNull() || !kEntity.located ||
+            !finite(kEntity.at) || kEntity.entity == peer.player || unitOf(kEntity.entity) != kNowhere) {
+            nearness.due.remove(kSlot);
+            return;
+        }
+        const double kApart = apart(kEntity.at, *viewer);
+        const double kLimit =
+            (heldMark[index] == markNow ? settings.interest->leaveRadius : settings.interest->radius) + kEntity.reach;
+        // A little before it can be, as distances and their sum are rounded.
+        const double kAt =
+            nearness.travelled + std::abs(kApart - kLimit) - ((kApart + kLimit + nearness.travelled) * kRounding);
+        // A reach without end, or a distance past what its square can hold,
+        // has no margin: asked about every time.
+        nearness.due.set(kSlot, std::isfinite(kAt) ? kAt : 0);
+    };
+    if (!everything) {
+        for (const world::EntityHandle kAsked : asked) {
+            if (kAsked.slot < entities.size()) {
+                kNote(kAsked.slot);
+            }
+        }
+        return;
+    }
+    nearness.at = *viewer;
+    nearness.viewer = peer.player;
+    nearness.cell = cellAt(*viewer);
+    nearness.travelled = 0;
+    nearness.due.clear();
+    for (const std::size_t kIndex : reachable) {
+        kNote(kIndex);
+    }
+    for (const auto& [entity, mapping] : peer.mapped) {
+        if (const std::size_t kIndex = presentIndex(entity); kIndex != kNowhere) {
+            kNote(kIndex);
         }
     }
 }
@@ -352,19 +467,23 @@ bool ReplicationServer::State::relevant(const Peer& peer,
     return distance <= kLimit * kLimit;
 }
 
-void ReplicationServer::State::unitsFor(Peer& peer, const std::array<double, 3>* viewer) {
+bool ReplicationServer::State::unitsFor(Peer& peer, const std::array<double, 3>* viewer) {
+    bool differs = false;
     const std::span<const StreamedUnit> kUnits = settings.units->units();
     if (peer.unitsVersion != settings.units->version() || peer.unitsIn.size() != kUnits.size()) {
         peer.unitsIn.assign(kUnits.size(), false);
         peer.unitsVersion = settings.units->version();
+        differs = true;
     }
     for (std::size_t unit = 0; unit < kUnits.size(); ++unit) {
+        const bool kWasIn = peer.unitsIn[unit];
         if (kUnits[unit].persistent || viewer == nullptr) {
             peer.unitsIn[unit] = kUnits[unit].persistent;
+            differs = differs || kWasIn != kUnits[unit].persistent;
             continue;
         }
         // Near any of its entities, held to the leaving radius once in.
-        const double kLimit = peer.unitsIn[unit] ? settings.interest->leaveRadius : settings.interest->radius;
+        const double kLimit = kWasIn ? settings.interest->leaveRadius : settings.interest->radius;
         peer.unitsIn[unit] = std::ranges::any_of(kUnits[unit].entities, [&](world::EntityHandle member) {
             const std::size_t kIndex = presentIndex(member);
             if (kIndex == kNowhere || !entities[kIndex].located) {
@@ -378,7 +497,9 @@ void ReplicationServer::State::unitsFor(Peer& peer, const std::array<double, 3>*
             const double kWithin = kLimit + entities[kIndex].reach;
             return distance <= kWithin * kWithin;
         });
+        differs = differs || kWasIn != peer.unitsIn[unit];
     }
+    return differs;
 }
 
 std::size_t ReplicationServer::State::unitOf(world::EntityHandle entity) const noexcept {
@@ -532,16 +653,15 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         return;
     }
     const std::array<double, 3>* const kViewer = locationOf(peer.player);
-    if (!unitAt.empty()) {
-        unitsFor(peer, kViewer);
-    }
+    const bool kUnitsChanged = settings.units != nullptr && settings.interest && unitsFor(peer, kViewer);
     // Without interest, what a connection holds changes only as entities
     // come and go: it retires those gone and declares those that
     // appeared since its last turn, unless those are no longer kept or the
-    // bound on mappings left some undeclared. Otherwise every entity is
-    // looked at.
-    const bool kComings = !settings.interest && !peer.bounded && peer.lookedAt.has_value() && !changed.empty() &&
-                          changed.front().publish <= *peer.lookedAt + 1;
+    // bounds on mappings left some undone. Where it holds all it may, there is
+    // nothing to declare. Otherwise every entity is looked at.
+    const bool kGoings = !settings.interest && !peer.retiring && peer.lookedAt.has_value() && !changed.empty() &&
+                         changed.front().publish <= *peer.lookedAt + 1;
+    const bool kComings = kGoings && !peer.bounded;
     const auto kComing = [&](std::vector<world::EntityHandle> Changed::* which) {
         comings.clear();
         for (const Changed& kChanged : changed) {
@@ -560,28 +680,46 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     // against its bound. What stays is marked as held for this connection.
     ++markNow;
     leaving.clear();
-    if (kComings) {
+    const auto kStays = [&](world::EntityHandle entity, const Mapping& mapping) {
+        const std::size_t kIndex = presentIndex(entity);
+        const bool kPresent = kIndex != kNowhere;
+        const bool kRetiring = mapping.retiringSince.has_value();
+        if (kPresent && !kRetiring && relevant(peer, kViewer, entities[kIndex], true)) {
+            heldMark[kIndex] = markNow;
+            return;
+        }
+        statistics.interestLeft += kPresent && !kRetiring ? 1 : 0;
+        leaving.emplace_back(mapping.id.value, entity);
+    };
+    // With interest, only what may be nearer or farther than it was at the
+    // last look, where that can be told.
+    const bool kFew = settings.interest && askFew(peer, kViewer, kUnitsChanged);
+    if (kGoings) {
         kComing(&Changed::gone);
         for (const world::EntityHandle kGone : comings) {
             if (const Mapping* const kMapping = peer.mapped.find(kGone); kMapping != nullptr) {
                 leaving.emplace_back(kMapping->id.value, kGone);
             }
         }
+    } else if (kFew) {
+        for (const world::EntityHandle kAsked : asked) {
+            if (const Mapping* const kMapping = peer.mapped.find(kAsked); kMapping != nullptr) {
+                kStays(kAsked, *kMapping);
+            }
+        }
     } else {
         for (const auto& [entity, mapping] : peer.mapped) {
-            const std::size_t kIndex = presentIndex(entity);
-            const bool kPresent = kIndex != kNowhere;
-            const bool kRetiring = mapping.retiringSince.has_value();
-            if (kPresent && !kRetiring && relevant(peer, kViewer, entities[kIndex], true)) {
-                heldMark[kIndex] = markNow;
-                continue;
-            }
-            statistics.interestLeft += kPresent && !kRetiring ? 1 : 0;
-            leaving.emplace_back(mapping.id.value, entity);
+            kStays(entity, mapping);
         }
     }
     bool unretired = false;
     std::size_t mappingBytes = retireLeaving(peer, tick, unretired);
+    peer.nearness.undone.clear();
+    for (std::size_t index = 0; unretired && index < leaving.size(); ++index) {
+        if (peer.mapped.contains(leaving[index].second)) {
+            peer.nearness.undone.push_back(leaving[index].second);
+        }
+    }
     if (peer.retired.size() > kMaximumTombstones) {
         peer.retired.erase(peer.retired.begin(),
                            peer.retired.begin() +
@@ -615,6 +753,18 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     // What enters, declared in entity order up to the bound: few a tick,
     // so only they are put in order.
     entering.clear();
+    // Room again after a client that held all it may: who enters may be any,
+    // but for those it holds still.
+    const bool kFull = peer.mapped.size() >= settings.maximumMapped;
+    const bool kOpened = !kFull && peer.nearness.full;
+    if (kOpened || (kGoings && !kComings && !kFull)) {
+        for (const auto& [entity, mapping] : peer.mapped) {
+            if (const std::size_t kIndex = presentIndex(entity);
+                kIndex != kNowhere && !mapping.retiringSince.has_value()) {
+                heldMark[kIndex] = markNow;
+            }
+        }
+    }
     const auto kConsider = [&](std::size_t index) {
         if (!entities[index].entity.isNull() && heldMark[index] != markNow &&
             relevant(peer, kViewer, entities[index], false)) {
@@ -629,9 +779,18 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
                 entering.push_back(kIndex);
             }
         }
+    } else if (kFull && (kGoings || settings.interest)) {
+        // Each stays undeclared, whichever they are.
+        reachable.clear();
     } else if (!settings.interest) {
         for (std::size_t index = 0; index < entities.size(); ++index) {
             kConsider(index);
+        }
+    } else if (kFew && !kOpened) {
+        for (const world::EntityHandle kAsked : asked) {
+            if (const std::size_t kIndex = presentIndex(kAsked); kIndex != kNowhere) {
+                kConsider(kIndex);
+            }
         }
     } else if (kViewer != nullptr) {
         reach(*kViewer);
@@ -645,7 +804,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         }
     }
     // Every entity of a district in interest, wherever it stands.
-    if (!unitAt.empty()) {
+    if (!unitAt.empty() && (!kFew || kOpened) && !kFull) {
         const std::span<const StreamedUnit> kUnits = settings.units->units();
         for (std::size_t unit = 0; unit < kUnits.size(); ++unit) {
             for (const world::EntityHandle kMember :
@@ -658,18 +817,23 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     }
     std::ranges::sort(entering);
     entering.erase(std::ranges::unique(entering).begin(), entering.end());
-    peer.bounded = unretired;
+    peer.retiring = unretired;
+    peer.bounded = unretired || (kGoings && !kComings && kFull);
     // A declaration costs its frame's bytes whatever its count, so the
     // count is bounded apart: it is what the client makes in one pump.
-    for (const std::size_t kIndex : entering) {
+    for (std::size_t next = 0; next < entering.size(); ++next) {
         if (peer.mapped.size() >= settings.maximumMapped || peer.nextNetEntity == 0 ||
             peer.unacknowledged.size() >= kMostUnacknowledgedDeclarations ||
             (declaring.has_value() && declaring->count >= settings.mappingsPerPublish) ||
             mappingBytes + kLargestDeclarationFrame > settings.mappingBytesPerPublish) {
             peer.bounded = true;
+            for (; peer.mapped.size() < settings.maximumMapped && next < entering.size(); ++next) {
+                peer.nearness.undone.push_back(entities[entering[next]].entity);
+            }
             break;
         }
-        kDeclare(entities[kIndex].entity);
+        heldMark[entering[next]] = markNow;
+        kDeclare(entities[entering[next]].entity);
     }
     if (declaring.has_value()) {
         peer.unacknowledged.push_back(*declaring);
@@ -678,6 +842,10 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         mappingBytes += sendDeclaration(peer, *declaring, ownedFirst);
     }
     peer.mapped.settle(kSettled);
+    if (settings.interest) {
+        peer.nearness.full = peer.mapped.size() >= settings.maximumMapped;
+        noteNearness(peer, kViewer, !kFew || kOpened);
+    }
     // State for acknowledged mappings, as many datagrams as the byte
     // budget allows.
     const std::size_t kRoom = static_cast<std::size_t>(peer.accept.maximumDatagram);

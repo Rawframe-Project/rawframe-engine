@@ -11,9 +11,14 @@
 #include "replication_scenario.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
+#include <map>
+#include <random>
+#include <span>
 #include <vector>
 
 using namespace rawframe;
@@ -32,6 +37,163 @@ world_replication::InterestSettings nearby() {
 
 /// Room for one retirement frame of about two dozen scattered runs.
 constexpr std::size_t kBudget = 64;
+
+struct Reaches final : world_replication::InterestReach {
+    std::map<world::EntityHandle, double> held;
+    std::uint64_t set = 0;
+
+    double reach(world::EntityHandle entity) const noexcept override {
+        const auto kFound = held.find(entity);
+        return kFound != held.end() ? kFound->second : 0;
+    }
+    std::uint64_t version() const noexcept override {
+        return set;
+    }
+};
+
+struct Districts final : world_replication::StreamedUnits {
+    std::vector<world_replication::StreamedUnit> held;
+    std::uint64_t set = 0;
+
+    std::span<const world_replication::StreamedUnit> units() const noexcept override {
+        return held;
+    }
+    std::uint64_t version() const noexcept override {
+        return set;
+    }
+};
+
+/// What the server of a random World under interest sends in it. Things far
+/// out of reach rest there, or with `restless` move in every tick: so many
+/// that a connection asks about everything each time, and not only about what
+/// may have come nearer or gone farther.
+std::uint64_t sentIn(std::uint32_t seed, bool restless) {
+    std::mt19937 random{seed};
+    const auto kUpTo = [&random](std::size_t most) {
+        return static_cast<std::uint32_t>(random() % most);
+    };
+    // Far out a position is as coarse as a sixteenth.
+    const float kMiddle = seed % 5 == 0 ? 1.0e6F : 0.0F;
+    const auto kSomewhere = [&] {
+        return Position{kMiddle + (static_cast<float>(kUpTo(8000)) / 100) - 40,
+                        (static_cast<float>(kUpTo(8000)) / 100) - 40};
+    };
+    Reaches reaches;
+    Districts districts;
+    std::uint64_t digest = 14695981039346656037U;
+    const double kRadius = 10 + kUpTo(20);
+    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(kUpTo(60)),
+                       .datagramLossPerMillion = kUpTo(150'000),
+                       .seed = seed},
+                      {.statePeriod = 1 + kUpTo(3),
+                       .stateBytesPerPublish = 200 + kUpTo(1500),
+                       .mappingBytesPerPublish = kBudget + kUpTo(100),
+                       .mappingsPerPublish = 5 + kUpTo(200),
+                       .maximumMapped = 20 + kUpTo(400),
+                       .digest = &digest,
+                       .interest = world_replication::InterestSettings{.position = Position::kComponentTypeId,
+                                                                       .axes = {{offsetof(Position, x), WireKind::F32},
+                                                                                {offsetof(Position, y), WireKind::F32}},
+                                                                       .radius = kRadius,
+                                                                       .leaveRadius = kRadius * 1.2},
+                       .units = seed % 3 == 0 ? &districts : nullptr,
+                       .reach = seed % 2 == 0 ? &reaches : nullptr}};
+    world::World& world = scenario.serverWorld;
+    const auto kPosition = *scenario.schema->key<Position>();
+    std::vector<world::EntityHandle> afar;
+    for (int index = 0; index < 400; ++index) {
+        afar.push_back(*world.create());
+        static_cast<void>(world.insert(afar.back(), kPosition, Position{kMiddle + 5000, static_cast<float>(index)}));
+    }
+    std::vector<world::EntityHandle> things;
+    std::vector<world::EntityHandle> gone;
+    const auto kMake = [&] {
+        things.push_back(*world.create());
+        if (kUpTo(10) != 0) {
+            static_cast<void>(world.insert(things.back(), kPosition, kSomewhere()));
+        }
+        if (kUpTo(3) == 0) {
+            const world::EntityHandle kTarget = things[kUpTo(things.size())];
+            static_cast<void>(world.insert(things.back(), *scenario.schema->key<Aim>(), Aim{.target = kTarget}));
+        }
+    };
+    const std::uint32_t kThings = 100 + kUpTo(300);
+    while (things.size() < kThings) {
+        kMake();
+    }
+    for (int step = 0; step < 150; ++step) {
+        // Most ticks nothing but the player moves.
+        for (std::uint32_t change = kUpTo(4) == 0 ? kUpTo(8) : 0; change > 0 && !things.empty(); --change) {
+            const std::uint32_t kPick = kUpTo(things.size());
+            const world::EntityHandle kThing = things[kPick];
+            switch (kUpTo(8)) {
+            case 0:
+                kMake();
+                break;
+            case 1:
+                static_cast<void>(world.destroy(kThing));
+                things.erase(things.begin() + kPick);
+                gone.push_back(kThing);
+                break;
+            case 2:
+                static_cast<void>(world.remove(kThing, kPosition));
+                break;
+            case 3:
+            case 4:
+                static_cast<void>(world.insert(kThing, kPosition, kSomewhere()));
+                break;
+            case 5:
+                // Now and then all of the World, or more than can be squared.
+                reaches.held[kThing] = kUpTo(12) != 0  ? kUpTo(25)
+                                       : kUpTo(2) == 0 ? 1.0e200
+                                                       : std::numeric_limits<double>::infinity();
+                ++reaches.set;
+                break;
+            case 6:
+                static_cast<void>(
+                    world.insert(kThing, kPosition, Position{0, std::numeric_limits<float>::quiet_NaN()}));
+                break;
+            default:
+                if (kUpTo(4) != 0) {
+                    break;
+                }
+                districts.held.assign(1 + kUpTo(3), {});
+                for (std::size_t at = 0; at < things.size(); at += 1 + kUpTo(12)) {
+                    districts.held[kUpTo(districts.held.size())].entities.push_back(things[at]);
+                }
+                // Some still name what went.
+                for (std::size_t at = 0; at < gone.size(); at += 1 + kUpTo(6)) {
+                    districts.held[kUpTo(districts.held.size())].entities.push_back(gone[at]);
+                }
+                ++districts.set;
+            }
+        }
+        // The player steps, is moved far, or is for a while in no place.
+        const world::EntityHandle kPlayer = scenario.server->player(network::ConnectionId{1});
+        const Position* const kAt = kPlayer.isNull() ? nullptr : world.get(kPlayer, kPosition);
+        if (!kPlayer.isNull()) {
+            switch (kAt == nullptr || std::isnan(kAt->x) ? kUpTo(4) : kUpTo(60)) {
+            case 0:
+                static_cast<void>(world.insert(kPlayer, kPosition, kSomewhere()));
+                break;
+            case 1:
+                static_cast<void>(world.remove(kPlayer, kPosition));
+                break;
+            case 2:
+                static_cast<void>(
+                    world.insert(kPlayer, kPosition, Position{std::numeric_limits<float>::quiet_NaN(), 0}));
+                break;
+            default:
+                break;
+            }
+        }
+        for (const world::EntityHandle kFar : restless ? std::span{afar} : std::span<world::EntityHandle>{}) {
+            world.get(kFar, kPosition)->x += 1;
+        }
+        scenario.step(Steer{static_cast<float>(kUpTo(3)) * 0.4F, 0.1F});
+    }
+    return digest;
+}
 
 } // namespace
 
@@ -280,4 +442,17 @@ RAWFRAME_TEST(AServerMayRetireTheLastIdThereIs) {
     scenario.step(Steer{});
     RAWFRAME_EXPECT(scenario.clientWorld.entityCount() == 2 && scenario.client->admitted());
     RAWFRAME_EXPECT(scenario.othersAt() == std::vector<float>{7});
+}
+
+RAWFRAME_TEST(WhatIsNotAskedAgainWouldHaveAnsweredTheSame) {
+    // A connection asks of a thing at rest only once its player has come far
+    // enough to change the answer. Every byte is what it is when it asks about
+    // everything in every publish.
+    for (std::uint32_t seed = 1; seed <= 60; ++seed) {
+        const std::uint64_t kSent = sentIn(seed, false);
+        if (kSent != sentIn(seed, true)) {
+            std::printf("  in World %u\n", seed);
+            RAWFRAME_EXPECT(false);
+        }
+    }
 }

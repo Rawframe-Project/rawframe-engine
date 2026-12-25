@@ -871,21 +871,23 @@ std::size_t ReplicationServer::heldBytes() const noexcept {
     std::size_t bytes = state.kept.heldBytes() + capacityBytes(state.named) + capacityBytes(state.places) +
                         (state.positions ? state.positions->heldBytes() : 0) + state.moved.heldBytes() +
                         capacityBytes(state.entities) + capacityBytes(state.filed) + capacityBytes(state.buckets) +
-                        capacityBytes(state.unitAt) + capacityBytes(state.reachable) + capacityBytes(state.entering) +
-                        capacityBytes(state.heldMark) + capacityBytes(state.candidates) + capacityBytes(state.records) +
-                        capacityBytes(state.datagram) + capacityBytes(state.frame) + capacityBytes(state.inDatagram) +
-                        capacityBytes(state.looking) + capacityBytes(state.unsettling) + capacityBytes(state.comings);
+                        capacityBytes(state.unitAt) + capacityBytes(state.asked) + capacityBytes(state.reachable) +
+                        capacityBytes(state.entering) + capacityBytes(state.heldMark) +
+                        capacityBytes(state.candidates) + capacityBytes(state.records) + capacityBytes(state.datagram) +
+                        capacityBytes(state.frame) + capacityBytes(state.inDatagram) + capacityBytes(state.looking) +
+                        capacityBytes(state.unsettling) + capacityBytes(state.comings);
     for (const ChangedRows& kRows : state.rows) {
         bytes += kRows.heldBytes();
     }
     for (const State::Changed& kChanged : state.changed) {
         bytes += sizeof(State::Changed) + capacityBytes(kChanged.entities) + capacityBytes(kChanged.appeared) +
-                 capacityBytes(kChanged.gone);
+                 capacityBytes(kChanged.gone) + capacityBytes(kChanged.moved);
     }
     for (const auto& [id, peer] : state.peers) {
         bytes += sizeof(Peer) + kNodeOverhead + capacityBytes(peer.retired) + capacityBytes(peer.lastCommand) +
                  (peer.byNetEntity.size() * (sizeof(std::pair<std::uint32_t, world::EntityHandle>) + kNodeOverhead));
-        bytes += peer.mapped.capacity() * sizeof(Mappings::Entry) + capacityBytes(peer.unsettled);
+        bytes += peer.mapped.capacity() * sizeof(Mappings::Entry) + capacityBytes(peer.unsettled) +
+                 peer.nearness.due.heldBytes() + capacityBytes(peer.nearness.undone);
         for (const auto& [entity, mapping] : peer.mapped) {
             bytes += capacityBytes(mapping.replicas);
             for (const Replica& replica : mapping.replicas) {

@@ -130,6 +130,9 @@ struct ReplicationServer::State {
     std::uint64_t publishes = 0;
     struct Changed : KeptValues::Changes {
         std::uint64_t publish = 0;
+        /// With interest, the entities that appeared, are elsewhere, or reach
+        /// farther or less far.
+        std::vector<world::EntityHandle> moved;
     };
 
     // Scratch reused every tick.
@@ -204,6 +207,8 @@ struct ReplicationServer::State {
     /// One connection's entities that may enter, by bucket, and those that
     /// do.
     std::vector<std::size_t> reachable;
+    /// Those it has to ask about, where it need not ask about all.
+    std::vector<world::EntityHandle> asked;
     std::vector<std::size_t> entering;
     /// Which entities the connection being published to holds: those
     /// marked `markNow`, which counts the connections published to.
@@ -299,7 +304,7 @@ struct ReplicationServer::State {
 
     /// Brings `entities` up to the World: those `newest` says appeared or were
     /// gone, and those that are elsewhere than the publish before found them.
-    void locate(world::World& world, const Changed& newest);
+    void locate(world::World& world, Changed& newest);
     /// Reads the places of the rows that changed into `places`.
     void readPlaces(world::World& world);
 
@@ -314,10 +319,22 @@ struct ReplicationServer::State {
     /// hold, and every entity no cell holds.
     void reach(const std::array<double, 3>& viewer);
 
+    /// The interest cell `at` is in.
+    [[nodiscard]] std::array<std::int64_t, 3> cellAt(const std::array<double, 3>& at) const noexcept;
+
+    /// Fills `asked` with every entity whose being in the reach of a
+    /// connection may have changed since its last look, in entity order; false
+    /// where that may be any.
+    bool askFew(Peer& peer, const std::array<double, 3>* viewer, bool unitsChanged);
+
+    /// Notes when each entity asked about has to be asked about again: those
+    /// `asked`, or with `everything` all it holds and all in `reachable`.
+    void noteNearness(Peer& peer, const std::array<double, 3>* viewer, bool everything);
+
     /// Which districts are in a connection's interest whose player is at
     /// `viewer`: a persistent one always, another while its player is near
     /// any of its entities' shapes.
-    void unitsFor(Peer& peer, const std::array<double, 3>* viewer);
+    bool unitsFor(Peer& peer, const std::array<double, 3>* viewer);
 
     /// The district `entity` is of, or kNowhere.
     [[nodiscard]] std::size_t unitOf(world::EntityHandle entity) const noexcept;
