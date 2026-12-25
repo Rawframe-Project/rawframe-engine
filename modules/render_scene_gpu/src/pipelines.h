@@ -57,6 +57,9 @@ constexpr mrhiFormat kPictureFormat = mrhi_formatRgba8UnormSrgb;
 /// What a frame spends on asking for programs it sees for the first time: half
 /// of one at 60 a second, so that what a player sees goes on moving.
 inline constexpr std::chrono::milliseconds kLongestAsking{8};
+/// The same while a loading covers the picture: its bar goes on moving, and the
+/// compilers do not wait for the next frame of a slow card.
+inline constexpr std::chrono::milliseconds kLongestAskingCovered{50};
 
 /// A pipeline asked of the device, graphics or compute, and whether it is
 /// made.
@@ -368,9 +371,9 @@ struct Pipelines {
     /// where the frame wants them, under decals and multisampled (`sampled`);
     /// those asked before polled. A program refused is refused for good, and is
     /// no frame's failure. Of the programs not seen before one has its shaders
-    /// made, and more until `kLongestAsking` has passed, or all while a loading
-    /// covers the picture (`Device::compilesWide`): whether none is left for the
-    /// next frame.
+    /// made, and more until `kLongestAsking` has passed (`kLongestAskingCovered`
+    /// while a loading covers the picture, `Device::compilesWide`): whether none
+    /// is left for the next frame.
     bool wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled);
 
     /// The pipeline `program` draws `shade` with, made; none before, and
