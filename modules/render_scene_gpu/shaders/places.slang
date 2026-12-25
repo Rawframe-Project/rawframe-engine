@@ -7,13 +7,15 @@
 // Compute entry "light": each invocation one place.
 
 import air;
+import outside;
 import ways;
 
 // A volume as one frame lights it.
 struct Placing
 {
     // How its box is turned, and the probe's picture that shows its walls:
-    // its cube of the atlas, below nought for none, and its light's scale.
+    // its cube of the atlas, below nought for none, its light's scale, and what
+    // its alpha is told in.
     float4 turn;
     float4 extent;
     float4 walls;
@@ -24,6 +26,11 @@ struct Placing
     float4 ground;
     float4 above;
     float4 below;
+    // What the land gives back, and of the sun's light where it faces it; and
+    // where the sun is.
+    float4 land;
+    float4 landInSun;
+    float4 toSun;
     // How many places, the first word of what they see, and where their light
     // goes, in sixteen bytes; the places a row and the rows a layer.
     uint4 what;
@@ -33,6 +40,8 @@ struct Placing
     uint4 round;
     // The share of all directions each way has.
     float4 shares[18];
+    // The edge of what stands about the eye against the sky.
+    float4 skyline[16];
 }
 
 [[vk::binding(0, 0)]] ConstantBuffer<Placing> placing;
@@ -86,6 +95,7 @@ float4 roomsToward(uint way, float along)
 // what it reflects. The ground's light comes from below the horizon and the
 // other from above it, all of it: a surface that sees both takes them by how
 // far it is turned up, which is how the scene mixes them where no place does.
+// Under the edge of what stands there it is the land's.
 // `rooms` is what the rooms round this one give and leave.
 float3 outsideAlong(float3 way, float4 rooms)
 {
@@ -94,17 +104,25 @@ float3 outsideAlong(float3 way, float4 rooms)
         placing.sky.w > 0.5
             ? placing.sky.rgb * environment.SampleLevel(blended, way, 0.35 * (placing.sky.w - 1.0)).rgb
             : lerp(placing.ground.rgb, placing.sky.rgb, up);
-    return (looks + lerp(placing.below.rgb, placing.above.rgb, up)) * rooms.w + rooms.rgb / placing.below.w;
+    float between;
+    const uint2 beside = edgesBeside(way, between);
+    const float rise = lerp(
+        placing.skyline[beside.x / 4u][beside.x % 4u], placing.skyline[beside.y / 4u][beside.y % 4u], between);
+    const float3 land = placing.land.rgb + placing.landInSun.rgb * facesSun(way, placing.toSun.xyz);
+    const float3 open = looks + lerp(placing.below.rgb, placing.above.rgb, up);
+    return lerp(open, land, underEdge(rise, way, 0.33)) * rooms.w + rooms.rgb / placing.below.w;
 }
 
 // What the walls give `at`, along the box's axes, along `way`: what the
-// probe's picture shows where that way meets the box.
+// probe's picture shows where that way meets the box, of the walls alone
+// beside a window.
 float3 wallsAlong(float3 at, float3 way)
 {
     const float3 extent = placing.extent.xyz;
     const float3 far = (extent - at * sign(way)) / max(abs(way), float3(1e-5));
     const float3 meets = at + way * min(min(far.x, far.y), far.z);
-    return pictures.SampleLevel(blended, float4(meets, placing.walls.x), 2.0).rgb * placing.walls.y;
+    const float4 seen = pictures.SampleLevel(blended, float4(meets, placing.walls.x), 2.0);
+    return seen.rgb / clamp(seen.a * placing.walls.z, 0.1, 1.0) * placing.walls.y;
 }
 
 [shader("compute")]

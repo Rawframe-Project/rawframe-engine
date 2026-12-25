@@ -7,6 +7,7 @@
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/result/result.h"
 #include "rawframe/texture/texture.h"
+#include "windows.h"
 
 #include <array>
 #include <cstdint>
@@ -21,8 +22,9 @@ namespace rawframe::render_scene_gpu {
 /// A reflection probe as the lit pass reads it (std430): its
 /// box's middle relative to the eye and its cube of the atlas, below nought
 /// for none this frame; its half sides, with one where its picture's light
-/// is known; its turn; its light's scale; the irradiance over π its picture
-/// gives, as the frame's block has the sky's; and, where it is lit by place,
+/// is known; its turn; its light's scale, what its cube's alpha is told in, and one
+/// where it has windows; the irradiance over π its picture gives, as the frame's block has the
+/// sky's, and last how much of it is the picture's own; and, where it is lit by place,
 /// the half sides of the box its places stand in and what their light is told
 /// in, how many there are along each axis, and where their light begins, in
 /// sixteen bytes.
@@ -34,8 +36,13 @@ struct ProbeBlock {
     std::array<std::array<float, 4>, 9> irradiance{};
     std::array<float, 4> within{};
     std::array<std::uint32_t, 4> places{};
+    /// What its picture's windows show (`pastWindows`): the light of the rooms
+    /// about it, and the share where none stands.
+    std::array<float, 4> windows{};
+    /// All that comes in by them on the mean, the sky's light and the land's too.
+    std::array<float, 4> through{};
 };
-static_assert(sizeof(ProbeBlock) == 240, "the lit shader reads a probe as 240 bytes");
+static_assert(sizeof(ProbeBlock) == 272, "the lit shader reads a probe as 272 bytes");
 
 /// The reflection probes' pictures as the lit pass samples them: one cube
 /// array kept from frame to frame, each cube's mips the light as ever rougher
@@ -74,7 +81,11 @@ public:
     /// Joins the open frame: the atlas imported; when `made`, its pipeline is
     /// made, the pictures of the nearest probes given cubes, the new ones to
     /// be drawn from `textures`.
-    result::Status declare(const render_scene::SceneFrame& frame, bool made, const render::DeviceTextures& textures);
+    /// `sky` has the frame's light, which comes in by their windows.
+    result::Status declare(const render_scene::SceneFrame& frame,
+                           bool made,
+                           const render::DeviceTextures& textures,
+                           const FrameBlock& sky);
     /// Its probes' blocks in the frame's order, to be told what lights their
     /// rooms by place.
     [[nodiscard]] std::span<ProbeBlock> rooms() noexcept;
@@ -104,8 +115,7 @@ public:
     /// The rooms `air` lies in given to it: the boxes of `frame`'s probes, in
     /// their order, their air lit as their pictures are on the mean, of
     /// which it gives `albedo` on. None for a frame without air.
-    void
-    giveRooms(render::AirBlock& air, const render_scene::SceneFrame& frame, const std::array<float, 3>& albedo) const;
+    void giveRooms(render::AirBlock& air, const render_scene::SceneFrame& frame) const;
     /// The rooms `light` falls in given to it: the boxes of `frame`'s probes
     /// whose light is known, in their order, as a surface in them takes it.
     void giveRooms(particles_gpu::LightBlock& light, const render_scene::SceneFrame& frame) const;
@@ -139,7 +149,7 @@ private:
     /// The probes of `frame`, the declared one or the one its mirror shows,
     /// as the lit shader reads them, never none: each with the cube its
     /// picture has this frame.
-    [[nodiscard]] std::vector<ProbeBlock> blocksOf(const render_scene::SceneFrame& frame) const;
+    [[nodiscard]] std::vector<ProbeBlock> blocksOf(const render_scene::SceneFrame& frame, const FrameBlock& sky) const;
     /// The pictures of the probes nearest the eye, as many as there are cubes.
     [[nodiscard]] std::vector<std::uint64_t> nearest(const render_scene::SceneFrame& frame) const;
 
@@ -148,6 +158,8 @@ private:
     mrhiResourceId atlas_{};
     std::array<Cube, kCubes> cubes_{};
     std::map<std::uint64_t, std::array<std::array<float, 4>, 9>> learned_;
+    /// The same pictures in few ways, for what is seen past windows.
+    std::map<std::uint64_t, Outlook> outlooks_;
     std::vector<Fill> fills_;
     bool waits_ = false;
     /// The frame's own, then those of the probes its mirror shows.

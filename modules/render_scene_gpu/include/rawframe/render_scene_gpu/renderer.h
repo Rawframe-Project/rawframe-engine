@@ -222,14 +222,17 @@ inline constexpr std::uint32_t kInstanceBytes = 116;
 /// A frame's light as its scene target held it before the tonemapper:
 /// linear Rec. 709 in candela per square meter, red, green, and
 /// blue for each pixel, rows top first. Divided by the exposure the frame
-/// names: a metering camera's is off by what its metering moved.
-class TextureView;
-
+/// names: a metering camera's is off by what its metering moved. With it how
+/// many meters ahead of the eye each pixel's surface lies that one does not see
+/// through: infinitely far where there is none, and past glass what lies behind.
 struct LightCapture {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::vector<float> light;
+    std::vector<float> ahead;
 };
+
+class TextureView;
 
 class SceneRenderer final : public render::FrameRecorder {
 public:
