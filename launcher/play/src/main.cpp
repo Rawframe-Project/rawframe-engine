@@ -66,6 +66,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -308,10 +309,14 @@ int main(int argc, char** argv) {
     std::filesystem::remove(*kFingerprint, error);
     // The server and the client stop with the launcher however it ends, so
     // a launcher killed leaves no server holding the game's port.
+    // Both are told one secret, by which the server knows its own player.
+    const std::vector<std::pair<std::string, std::string>> kOwnPlayer = {
+        {process::kOwnPlayerVariable, process::ownPlayerSecret()}};
     auto server = process::Child::start({.program = *kServer,
                                          .arguments = {"--config", *kServerConfig},
                                          .output = configuration.path("play.server_log").value_or(""),
-                                         .stopsWithThis = true});
+                                         .stopsWithThis = true,
+                                         .given = kOwnPlayer});
     if (!server.has_value()) {
         std::fprintf(stderr, "rawframe-play: %s\n", std::string{server.error().description()}.c_str());
         return 1;
@@ -330,7 +335,8 @@ int main(int argc, char** argv) {
     auto client = process::Child::start({.program = *kClient,
                                          .arguments = {"--config", *kClientConfig},
                                          .output = configuration.path("play.client_log").value_or(""),
-                                         .stopsWithThis = true});
+                                         .stopsWithThis = true,
+                                         .given = kOwnPlayer});
     if (!client.has_value()) {
         std::fprintf(stderr, "rawframe-play: %s\n", std::string{client.error().description()}.c_str());
         stopWithin(*server, kGraceTime);

@@ -391,6 +391,31 @@ RAWFRAME_TEST(ANarrowBudgetSendsThePlayerFirstAndTheRestInTurn) {
     }
 }
 
+RAWFRAME_TEST(TheServersOwnPlayerIsNotHeldToTheBudget) {
+    // Who offers the ticket the server made is sent all that changes; who
+    // offers none, or another, what the budget holds.
+    const std::vector<std::byte> kOwn(32, std::byte{7});
+    const auto kDeferred = [&kOwn](std::vector<std::byte> offered) {
+        Scenario scenario{{}, {.stateBytesPerPublish = 70, .ownTicket = kOwn, .offered = std::move(offered)}};
+        for (int index = 0; index < 20; ++index) {
+            const world::EntityHandle kProp = *scenario.serverWorld.create();
+            RAWFRAME_EXPECT(
+                scenario.serverWorld.insert(kProp, *scenario.schema->key<Position>(), Position{}).has_value());
+            RAWFRAME_EXPECT(
+                scenario.serverWorld.insert(kProp, *scenario.schema->key<Steer>(), Steer{0, 1}).has_value());
+        }
+        for (int step = 0; step < 60; ++step) {
+            scenario.step(Steer{1, 0});
+        }
+        return scenario.server->statistics().recordsDeferred;
+    };
+    RAWFRAME_EXPECT(kDeferred(kOwn) == 0);
+    // Their game's own ticket goes behind it.
+    const std::vector<std::byte> kBoth(40, std::byte{7});
+    RAWFRAME_EXPECT(kDeferred(kBoth) == 0 && world_replication::behindOwn(kBoth, kOwn)->size() == 8);
+    RAWFRAME_EXPECT(kDeferred({}) > 0 && kDeferred(std::vector<std::byte>(32, std::byte{8})) > 0);
+}
+
 RAWFRAME_TEST(ABudgetPastItsBoundsIsRefused) {
     // Half of what a client's transport holds unread is the most; one byte
     // more could let a single publish fill it.

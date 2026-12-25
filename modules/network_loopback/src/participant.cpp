@@ -16,11 +16,15 @@ constexpr std::string_view kProvided[] = {network::kTransport.name};
 class LoopbackTransport final : public composition::Participant, public network::Transport {
 public:
     LoopbackTransport(const execution::MonotonicSource& clock, network::LinkConditions conditions)
-        : network_(clock, conditions) {
+        : network_(clock, conditions), slowed_(conditions.any()) {
     }
 
     result::Result<std::unique_ptr<network::Provider>> provider(const network::ProviderProfile& profile) override {
         return network_.provider(profile);
+    }
+
+    bool slowed() const noexcept override {
+        return slowed_;
     }
 
     composition::CapabilityObject provide(std::string_view capability) noexcept override {
@@ -32,6 +36,7 @@ public:
 
 private:
     LoopbackNetwork network_;
+    bool slowed_;
 };
 
 result::Result<composition::ParticipantOwner> makeLoopback(composition::ParticipantContext& context) noexcept {

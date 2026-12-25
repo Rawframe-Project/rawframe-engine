@@ -254,6 +254,11 @@ public:
         for (const char kCharacter : kTicket) {
             ticket_.push_back(static_cast<std::byte>(kCharacter));
         }
+        // Over a link slowed on purpose they play as from elsewhere, and what
+        // is told to no other machine is not offered to one.
+        if (!transport->slowed() && (endpoint_.starts_with("127.0.0.1:") || endpoint_.starts_with("[::1]:"))) {
+            ownPlayer_ = ownPlayerGiven();
+        }
         // Bot n asks for the session `<bots.session>-n`, so it plays as the
         // same player in every run; none by default.
         sessionPrefix_ = std::string{configuration.text("bots.session").value_or("")};
@@ -455,7 +460,7 @@ public:
                                          ->connect(network::Endpoint{endpoint_},
                                                    network::Hello{.compatibility = compatibility_,
                                                                   .requestedSession = sessionOf(bot),
-                                                                  .ticket = ticket_,
+                                                                  .ticket = ticketOf(bot),
                                                                   .maximumDatagram = 1100,
                                                                   .maximumFrame = 4096})
                                          .has_value();
@@ -641,6 +646,17 @@ public:
     }
 
 private:
+    /// What `bot` offers as it joins: for a player of this process's own, what
+    /// whoever started the server gave both, and the ticket behind it.
+    std::vector<std::byte> ticketOf(const Bot& bot) const {
+        std::vector<std::byte> offered;
+        if (player_ && static_cast<std::size_t>(&bot - bots_.data()) < localPlayers_) {
+            offered = ownPlayer_;
+        }
+        offered.insert(offered.end(), ticket_.begin(), ticket_.end());
+        return offered;
+    }
+
     /// The session `bot` asks for, from its place among the bots.
     std::vector<std::byte> sessionOf(const Bot& bot) const {
         std::vector<std::byte> session;
@@ -685,6 +701,7 @@ private:
     network::Compatibility compatibility_;
     std::string endpoint_;
     std::vector<std::byte> ticket_;
+    std::vector<std::byte> ownPlayer_;
     std::string sessionPrefix_;
     std::shared_ptr<const schema::SchemaRegistry> registry_;
     std::vector<Bot> bots_;

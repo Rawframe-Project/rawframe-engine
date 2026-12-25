@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rawframe::process {
@@ -37,6 +38,10 @@ struct ChildSettings {
     /// Environment variables of this process it is not given, by name; on
     /// Windows, whose names ignore case, in any case.
     std::vector<std::string> withheld;
+    /// Environment variables it is given beside this process's own, or in place
+    /// of one of that name: what another user of the machine must not see,
+    /// as a program's arguments are seen by all.
+    std::vector<std::pair<std::string, std::string>> given;
 };
 
 /// The environment variable a child that stops with its parent is told
@@ -49,6 +54,15 @@ inline constexpr const char* kParentVariable = "RAWFRAME_PARENT";
 /// console of its own with no window, so no console event reaches it from
 /// this process.
 inline constexpr const char* kStopVariable = "RAWFRAME_STOP";
+
+/// The environment variable a game's server and its own player's client are
+/// both told one secret in by whoever starts both, so the server knows that
+/// player from those who join from elsewhere.
+inline constexpr const char* kOwnPlayerVariable = "RAWFRAME_OWN_PLAYER";
+
+/// Such a secret, new with each call: 32 hexadecimal digits of the system's
+/// secure source.
+[[nodiscard]] std::string ownPlayerSecret();
 
 class Child {
 public:

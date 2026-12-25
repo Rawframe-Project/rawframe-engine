@@ -561,7 +561,8 @@ public:
         into.push_back(SessionEvent{.kind = SessionEventKind::Admitted,
                                     .connection = connection,
                                     .accept = accept,
-                                    .requestedSession = hello->requestedSession});
+                                    .requestedSession = hello->requestedSession,
+                                    .ticket = hello->ticket});
         return true;
     }
 

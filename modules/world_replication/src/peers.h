@@ -287,6 +287,8 @@ struct Peer {
     world::EntityHandle player;
     /// Who plays, if the connection asked for a session.
     std::optional<world_runtime::PlayerIdentity> identity;
+    /// The state bytes it is sent per publish.
+    std::size_t stateBytesPerPublish = 0;
     /// Its name in Perception and InterestHistory.
     std::uint32_t viewer = 0;
     std::vector<Sent> retired;

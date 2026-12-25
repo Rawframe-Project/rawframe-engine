@@ -19,6 +19,11 @@ public:
     virtual ~Transport() = default;
 
     [[nodiscard]] virtual result::Result<std::unique_ptr<Provider>> provider(const ProviderProfile& profile) = 0;
+    /// Whether it plays a slower link than there is, set on purpose: who plays
+    /// over it plays as from elsewhere.
+    [[nodiscard]] virtual bool slowed() const noexcept {
+        return false;
+    }
 };
 
 inline constexpr composition::Capability<Transport> kTransport{"rawframe.network.transport"};

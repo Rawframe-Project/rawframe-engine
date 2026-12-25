@@ -27,6 +27,11 @@ namespace rawframe::world_replication {
 ///                                    interest, as an editor's World does
 ///                                     (true)
 ///
+/// Who starts a server and its own player's client gives both one secret, of
+/// `network::kOwnPlayerBytes`, in the environment variable
+/// `RAWFRAME_OWN_PLAYER` (`process::kOwnPlayerVariable`). That player's state
+/// crosses no network, and is not held to `egress_bytes_per_second`.
+///
 /// `rawframe.replication.bots` plays headless clients against a server,
 /// each with its own mirror World, steering its player at random:
 ///
