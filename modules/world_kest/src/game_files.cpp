@@ -1373,7 +1373,7 @@ result::Result<std::string_view> GameFiles::scene(std::string_view name) const {
 result::Result<scene::Scene> GameFiles::takeScene(std::string_view name) const {
     RAWFRAME_TRY_ASSIGN(const std::string_view kText, scene(name));
     {
-        const std::scoped_lock kLock{made_->mutex};
+        const std::lock_guard kLock{made_->mutex};
         if (const auto kRead = made_->scenes.find(name); kRead != made_->scenes.end()) {
             return std::move(made_->scenes.extract(kRead).mapped());
         }
@@ -1432,7 +1432,7 @@ GameFiles::compile(std::string_view name, const kest::CompileSettings& settings,
         return kest_library::compile(kProgram->entry, kNow, settings, report);
     }
 #endif
-    const std::scoped_lock kLock{made_->mutex};
+    const std::lock_guard kLock{made_->mutex};
     for (const Made::Compiled& each : made_->compiled) {
         if (each.name == name && each.settings == settings) {
             return each.program;
