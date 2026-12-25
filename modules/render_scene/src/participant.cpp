@@ -59,7 +59,8 @@ constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        world_animation::kPresentedPoses.name,
                                        view::kHeadsetEyes.name,
                                        view::kHeadsetHands.name,
-                                       world_kest::kPresentedDrawings.name};
+                                       world_kest::kPresentedDrawings.name,
+                                       kMaterialsAhead.name};
 
 /// Draws one client's mirrored World in 3D each frame through its player's
 /// camera, or an editor's World, which has no player, from where the preview
@@ -102,6 +103,17 @@ public:
                                                       .error()
                                                       .withContext("program", files->description().program)
                                                       .withContext("report", report)};
+        }
+        // The game's materials from its cooked content, surfaces and post
+        // processes: first, so that their pipelines are compiled while the scenes
+        // are read.
+        std::vector<SceneMaterial> materials;
+        std::vector<ScenePostProcessMaterial> postProcesses;
+        RAWFRAME_TRY(
+            readGameMaterials(context, *files, quality_, programs_, materials, postProcesses, unreadMaterials_));
+        if (context.has(kMaterialsAhead.name)) {
+            RAWFRAME_TRY_ASSIGN(MaterialsAhead* const kAhead, context.capability(kMaterialsAhead));
+            kAhead->expect(materials);
         }
         auto game =
             loadGameScene(*files,
@@ -172,12 +184,6 @@ public:
         cameras_ = GameCameras(*game);
         textureViews_ = TextureViews(game->view, files->description().renderTextures);
         gameMeshes_ = game->meshes.size();
-        // The game's materials from its cooked content, surfaces and post
-        // processes.
-        std::vector<SceneMaterial> materials;
-        std::vector<ScenePostProcessMaterial> postProcesses;
-        RAWFRAME_TRY(
-            readGameMaterials(context, *files, quality_, programs_, materials, postProcesses, unreadMaterials_));
         gameMaterials_ = materials.size();
         // Followed as its content is: the catalog read in now and
         // what it says each material's revision is.

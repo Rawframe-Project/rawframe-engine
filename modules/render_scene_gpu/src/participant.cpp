@@ -1,3 +1,4 @@
+#include "early.h"
 #include "rawframe/base/files.h"
 #include "rawframe/base/platform.h"
 #include "rawframe/composition/composition.h"
@@ -45,17 +46,15 @@ constexpr diagnostics::EventIdentity kLocalSummary{"scene", "scene_local_exposur
 constexpr diagnostics::EventIdentity kStandsSummary{"scene", "scene_stands_summary"};
 constexpr diagnostics::EventIdentity kEyesDrawingSummary{"scene", "scene_eyes_drawing_summary"};
 constexpr diagnostics::EventIdentity kOverlaySummary{"scene", "scene_overlay_summary"};
-constexpr diagnostics::EventIdentity kStatesRefused{"scene", "pipeline_states_refused"};
 // Only where there are files to keep the states in.
 #if RAWFRAME_FILE_SYSTEM
-constexpr diagnostics::EventIdentity kStatesPrewarmed{"scene", "pipeline_states_prewarmed"};
 constexpr diagnostics::EventIdentity kStatesKept{"scene", "pipeline_states_kept"};
 /// The frames after which what a run's frames wanted is taken as all it
 /// wants: ten seconds at 60.
 constexpr std::uint64_t kSettledFrames = 600;
 #endif
 constexpr std::string_view kMaybe[] = {
-    render::kFrames.name, render_scene::kSceneFrames.name, view::kPreviewCamera.name};
+    render::kFrames.name, render_scene::kSceneFrames.name, view::kPreviewCamera.name, kEarlyRenderers.name};
 constexpr std::string_view kProvided[] = {kSceneCaptures.name};
 constexpr std::uint32_t kServer = composition::only(composition::TargetRole::DedicatedServer);
 /// The scene's place in a frame: first; split-screen players' views
@@ -84,6 +83,9 @@ public:
         scene_->lostWhen([frames = frames_] {
             return frames->lost();
         });
+        if (context.has(kEarlyRenderers.name)) {
+            RAWFRAME_TRY_ASSIGN(early_, context.capability(kEarlyRenderers));
+        }
         // An editor's preview, whose frames' passes are timed.
         if (context.has(view::kPreviewCamera.name)) {
             RAWFRAME_TRY_ASSIGN(preview_, context.capability(view::kPreviewCamera));
@@ -137,7 +139,12 @@ public:
             if (device == nullptr || scene_->queued() == nullptr) {
                 return;
             }
-            auto made = SceneRenderer::create(*device);
+            // Its pipelines are compiled since the materials were read, where it was
+            // made then.
+            EarlyRenderer early = early_ != nullptr ? early_->take(*device) : EarlyRenderer{};
+            const bool kEarly = early.renderer != nullptr;
+            result::Result<std::unique_ptr<SceneRenderer>> made =
+                kEarly ? std::move(early.renderer) : SceneRenderer::create(*device);
             if (!made.has_value()) {
                 failed_ = true;
                 // The reason, and what it names: the device's outcome, the
@@ -157,7 +164,11 @@ public:
             // Room for all the game may show, while nothing is drawn yet: asking
             // the system for it at one that comes into view holds a picture up.
             renderer_->expect(scene_->meshes(), scene_->textureBytes());
-            prewarm();
+            if (kEarly) {
+                kept_ = early.kept;
+            } else if (statesPath_.has_value()) {
+                kept_ = prewarm(*renderer_, *statesPath_, emitter_);
+            }
             // The render textures' views first, so the scene samples what
             // they drew in the same frame.
             for (const render_scene::TextureFrame& kTexture : scene_->textureFrames()) {
@@ -628,47 +639,6 @@ public:
     }
 
 private:
-    /// The effects the last run's views wanted, read from
-    /// `scene.pipeline_states`, asked for as the renderer is made, while
-    /// the game loads. A file missing, or not their canonical spelling
-    /// (said so), asks for nothing.
-    void prewarm() noexcept {
-#if RAWFRAME_FILE_SYSTEM
-        if (!statesPath_.has_value()) {
-            return;
-        }
-        std::error_code error;
-        const std::uintmax_t kSize = std::filesystem::file_size(*statesPath_, error);
-        if (error) {
-            return;
-        }
-        // One past the bound is not read.
-        if (kSize > kMostPipelineStatesBytes) {
-            refusedStates("the pipeline states are too long");
-            return;
-        }
-        const std::optional<std::string> kText = base::readWholeFile(*statesPath_);
-        if (!kText.has_value()) {
-            return;
-        }
-        auto states = readPipelineStates(*kText);
-        if (!states.has_value()) {
-            refusedStates(states.error().description());
-            return;
-        }
-        kept_ = *states;
-        if (const result::Status kAsked = renderer_->prewarm(*states); !kAsked.has_value()) {
-            refusedStates(kAsked.error().description());
-            return;
-        }
-        emitter_.log(diagnostics::Severity::Info,
-                     kStatesPrewarmed,
-                     "the last run's pipeline states were asked for as the game loads",
-                     {diagnostics::field("states", writePipelineStates(*states)),
-                      diagnostics::field("effectsAsked", renderer_->statistics().effectsPrewarmed)});
-#endif
-    }
-
     /// Says what the views' last frames went without, once whichever of them
     /// it was: a texture cooked in a format this device cannot sample, past
     /// those held, or that it could not make, sampled as white; and the meshes
@@ -756,13 +726,6 @@ private:
         }
     }
 
-    void refusedStates(std::string_view why) noexcept {
-        emitter_.log(diagnostics::Severity::Warning,
-                     kStatesRefused,
-                     "the last run's pipeline states were not used",
-                     {diagnostics::field("reason", std::string{why})});
-    }
-
     /// What this run's frames wanted, put in place whole for the next
     /// whenever it differs from what the file holds: at once when a frame
     /// wants something the file lacks, a few times a run, mostly as the
@@ -805,6 +768,7 @@ private:
     MeshSource meshes_;
     TextureSource textures_;
     CapturePictures capturePictures_;
+    EarlyRenderers* early_ = nullptr;
     std::unique_ptr<SceneRenderer> renderer_;
     /// The render textures' views, drawn before the scene.
     std::vector<std::unique_ptr<TextureView>> views_;
@@ -862,6 +826,7 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .budgetOwner = "render",
         .hostPhases = composition::hostPhaseBit(composition::HostPhase::Present),
     });
+    registerEarly(registrar);
 }
 
 } // namespace rawframe::render_scene_gpu

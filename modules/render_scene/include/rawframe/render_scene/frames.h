@@ -158,4 +158,19 @@ public:
 
 inline constexpr composition::Capability<SceneFrames> kSceneFrames{"rawframe.render_scene.frames"};
 
+/// Told a game's materials as soon as they are read, while the rest of the game
+/// still is: what a model is drawn with takes a device longest to make.
+class MaterialsAhead {
+public:
+    MaterialsAhead() = default;
+    MaterialsAhead(const MaterialsAhead&) = delete;
+    MaterialsAhead& operator=(const MaterialsAhead&) = delete;
+    virtual ~MaterialsAhead() = default;
+
+    /// From any thread, before the first of `SceneFrames`.
+    virtual void expect(std::span<const SceneMaterial> materials) = 0;
+};
+
+inline constexpr composition::Capability<MaterialsAhead> kMaterialsAhead{"rawframe.render_scene.materials_ahead"};
+
 } // namespace rawframe::render_scene

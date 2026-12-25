@@ -1393,6 +1393,10 @@ void SceneRenderer::expect(std::span<const std::shared_ptr<const mesh::Mesh>> me
     state_->device->reserve(textureBytes + (textureBytes / 8));
 }
 
+bool SceneRenderer::expect(std::span<const render_scene::SceneMaterial> materials) {
+    return state_->pipelines->wantPrograms(materials);
+}
+
 render::FrameRecorder& SceneRenderer::ahead() noexcept {
     return *state_->together->ahead;
 }

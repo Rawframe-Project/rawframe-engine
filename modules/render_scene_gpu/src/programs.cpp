@@ -132,6 +132,16 @@ base::Bits128 programScene() noexcept {
     return kDigest;
 }
 
+bool Pipelines::wantPrograms(std::span<const render_scene::SceneMaterial> materials) {
+    render_scene::SceneFrame named;
+    for (const render_scene::SceneMaterial& kEach : materials) {
+        named.materials.push_back(kEach.blob);
+        named.programs.push_back(kEach.program);
+        named.materialIds.push_back(kEach.id);
+    }
+    return wantPrograms(named, false, false);
+}
+
 bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled) {
     const auto kBegan = std::chrono::steady_clock::now();
     const std::chrono::milliseconds kLongest = device->compilesWide() ? kLongestAskingCovered : kLongestAsking;

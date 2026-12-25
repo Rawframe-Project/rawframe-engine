@@ -251,6 +251,11 @@ public:
     /// none has room made for it as it comes
     /// (`RendererStatistics::meshBlocksLate`).
     void expect(std::span<const std::shared_ptr<const mesh::Mesh>> meshes, std::uint64_t textureBytes = 0);
+    /// Asks for the pipelines that models of `materials` are drawn with, before
+    /// any frame has one: whether for all of them, or some more at the next call,
+    /// as a frame asks (`Device::compilesWide`). What only a frame tells, as an
+    /// effect or a plant, is asked for by it.
+    [[nodiscard]] bool expect(std::span<const render_scene::SceneMaterial> materials);
     /// What the next frame draws: `frame`'s draws, the meshes they name
     /// and the textures their materials sample uploaded if they must be;
     /// nothing for none; and `views`' pictures, which recorders before it
