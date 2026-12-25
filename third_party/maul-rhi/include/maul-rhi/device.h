@@ -233,6 +233,76 @@ extern "C"
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_GetBudgets(mrhiDevice* device,
                                                              mrhiDeviceBudgets* budgetsOut);
 
+    // How the memory of a device's graphics card stands. Vulkan and Direct3D 12
+    // place buffers and textures in blocks the library makes, where many share
+    // one; Metal and WebGPU place each themselves, and their devices report no
+    // blocks. A resource too large for a block, a render target or a storage
+    // texture may have memory of its own, which no block counts.
+    typedef struct mrhiDeviceMemory
+    {
+        // The bytes of the card's memory the system lets this process use; 0
+        // where the driver cannot tell, as on iOS before 16. On Direct3D 12,
+        // and on Vulkan with VK_EXT_memory_budget, it changes as other programs
+        // come and go; on Metal it is a fixed recommendation. A process over it
+        // may be slowed down at times.
+        uint64_t budgetBytes;
+        // The bytes this process uses of it, by every device and library in it;
+        // 0 where the driver cannot tell.
+        uint64_t usedBytes;
+        // The bytes of the blocks for buffers.
+        uint64_t bufferBlockBytes;
+        // The bytes of those that buffers take.
+        uint64_t bufferUsedBytes;
+        // The bytes of the blocks for textures.
+        uint64_t textureBlockBytes;
+        // The bytes of those that textures take.
+        uint64_t textureUsedBytes;
+    } mrhiDeviceMemory;
+
+    /// Makes blocks of the card's memory ahead, so that making buffers and
+    /// textures later need not ask the system for memory, which takes
+    /// milliseconds and may halt a frame. Call it while loading. The device's
+    /// blocks for each kind then hold at least the bytes asked for, those in
+    /// use included, and stay as many until the device ends or a later call
+    /// asks for less, which gives empty blocks back. Resources with memory of
+    /// their own (mrhiDeviceMemory) take none of it. Only a reservation stops
+    /// at the system's budget: after one that fell short, making a resource
+    /// asks the system for memory as it would have without it, and fails only
+    /// where the system refuses.
+    ///
+    /// @param device        The device.
+    /// @param bufferBytes   The bytes the blocks for buffers hold at least; 0
+    ///                      for none ahead.
+    /// @param textureBytes  The bytes the blocks for textures hold at least; 0
+    ///                      for none ahead.
+    /// @return `mrhi_success`, also on a device whose driver has no blocks,
+    /// which does nothing; `mrhi_errorCapacity` when the system refuses memory,
+    /// its budget for this process is reached or the device can keep no more
+    /// blocks: those made until then stay, and mrhiDevice_GetMemory tells how
+    /// many bytes they hold; `mrhi_errorPlatform` when the system fails in
+    /// another way, which keeps them too; `mrhi_errorInvalid` for a NULL
+    /// device; `mrhi_errorBusy` from inside the allocator; `mrhi_errorState`
+    /// for a device that is not ready; `mrhi_errorDeviceLost`.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_ReserveMemory(mrhiDevice* device,
+                                                                uint64_t bufferBytes,
+                                                                uint64_t textureBytes);
+
+    /// Reads how the memory of the device's card stands now. It asks the system
+    /// once, cheap enough for a call each second, and may be called while a
+    /// frame is open.
+    ///
+    /// @param device     The device.
+    /// @param memoryOut  Receives the memory; zeros on any failure.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument;
+    /// `mrhi_errorState` for a device that is not ready;
+    /// `mrhi_errorDeviceLost`.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_GetMemory(mrhiDevice* device,
+                                                            mrhiDeviceMemory* memoryOut);
+
     /// Reads the nanoseconds one tick of the device's timestamps takes: 1 where
     /// the API reports nanoseconds already.
     ///

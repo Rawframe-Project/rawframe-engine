@@ -1049,6 +1049,10 @@ void mrhiDestroyShaders(mrhiDevice* device);
 // driver: what became of it, for mrhiDevice_GetPipelineCacheOutcome.
 mrhiResult mrhiImportPipelineCache(mrhiDevice* device, const void* bytes, size_t size);
 
+// Destroys every texture with its views, buffer, sampler and query set the
+// device holds, once its heaps are gone.
+void mrhiDestroyObjects(mrhiDevice* device);
+
 // Destroys every pipeline the device holds, answering none.
 void mrhiDestroyPipelines(mrhiDevice* device);
 

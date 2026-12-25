@@ -20,10 +20,10 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 28
+#define MRHI_SPI_VERSION 29
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: e25ce64a193c4e9be1c94fd74bda237f855b0841d97c07c2e02cbae85cfcd46f
+// SPI digest: 5f5034acc23352f628149c0935f32e6f6aa64ad7d1219b1711ba2eb83357acca
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -275,7 +275,8 @@ typedef struct mrhiDeviceDriverVtable
     uint32_t spiVersion;
     uint32_t size;
     // First in every SPI version, so that the core can destroy a device
-    // whose vtable fails the handshake.
+    // whose vtable fails the handshake. The core destroys everything it
+    // had the device make before it.
     void (*destroy)(void* self);
     // Makes a sampler the core has checked; its handle, never zero.
     mrhiResult (*createSampler)(void* self, const mrhiSamplerDef* def, uint64_t* handleOut);
@@ -369,6 +370,19 @@ typedef struct mrhiDeviceDriverVtable
     // alignment, a power of two.
     void (*bufferMemory)(const void* self, const mrhiBufferDef* def, uint64_t* bytesOut,
                          uint64_t* alignmentOut);
+    // Has the blocks that buffers and textures are placed in hold at least
+    // these bytes, those in use included, until the next call. A kind asked
+    // for less than before frees its empty blocks past that first, then what
+    // is missing is made; blocks that are there count, and asking again
+    // changes nothing, a spare empty block included. mrhi_errorCapacity when
+    // memory, the system's budget for it or the driver's own room for blocks
+    // runs out, or mrhi_errorPlatform, with the blocks made until then kept.
+    // A resource made later is not held to the budget. A driver that places
+    // nothing itself succeeds and does nothing.
+    mrhiResult (*reserveMemory)(void* self, uint64_t bufferBytes, uint64_t textureBytes);
+    // Fills in how the card's memory stands, given as zeros: what the
+    // driver cannot tell stays 0. A frame may be open.
+    void (*deviceMemory)(void* self, mrhiDeviceMemory* memoryOut);
     // Runs a frame on the GPU; finished, it is reported by poll with the
     // tag. A refusal for capacity names the budget that ran out in
     // budgetOut, one of the mrhi_diagnosticSubmit codes; any other

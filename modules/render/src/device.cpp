@@ -943,6 +943,24 @@ bool Device::lost() const noexcept {
     return state_->lost;
 }
 
+void Device::reserve(std::uint64_t bytes) noexcept {
+    // Short of it a texture asks the system as it comes, as without.
+    if (state_->phase == Phase::Ready) {
+        static_cast<void>(mrhiDevice_ReserveMemory(state_->device, 0, bytes));
+    }
+}
+
+DeviceMemory Device::memory() const noexcept {
+    mrhiDeviceMemory now{};
+    if (state_->phase != Phase::Ready || mrhiDevice_GetMemory(state_->device, &now) != mrhi_success) {
+        return {};
+    }
+    return {.bufferBlockBytes = now.bufferBlockBytes,
+            .bufferBytes = now.bufferUsedBytes,
+            .textureBlockBytes = now.textureBlockBytes,
+            .textureBytes = now.textureUsedBytes};
+}
+
 std::uint32_t Device::frameTransferBytes() const noexcept {
     return std::clamp(state_->settings.frameTransferBytes, kFrameUploadBytes, kMostFrameTransferBytes);
 }

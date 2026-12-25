@@ -7197,6 +7197,157 @@
           "library": "reads what the device was made with"
         },
         {
+          "kind": "struct",
+          "name": "device_memory",
+          "doc": "How the memory of a device's graphics card stands. Vulkan and Direct3D 12 place buffers and textures in blocks the library makes, where many share one; Metal and WebGPU place each themselves, and their devices report no blocks. A resource too large for a block, a render target or a storage texture may have memory of its own, which no block counts.",
+          "members": [
+            {
+              "name": "budget_bytes",
+              "type": "uint64",
+              "doc": "The bytes of the card's memory the system lets this process use; 0 where the driver cannot tell, as on iOS before 16. On Direct3D 12, and on Vulkan with VK_EXT_memory_budget, it changes as other programs come and go; on Metal it is a fixed recommendation. A process over it may be slowed down at times."
+            },
+            {
+              "name": "used_bytes",
+              "type": "uint64",
+              "doc": "The bytes this process uses of it, by every device and library in it; 0 where the driver cannot tell."
+            },
+            {
+              "name": "buffer_block_bytes",
+              "type": "uint64",
+              "doc": "The bytes of the blocks for buffers."
+            },
+            {
+              "name": "buffer_used_bytes",
+              "type": "uint64",
+              "doc": "The bytes of those that buffers take."
+            },
+            {
+              "name": "texture_block_bytes",
+              "type": "uint64",
+              "doc": "The bytes of the blocks for textures."
+            },
+            {
+              "name": "texture_used_bytes",
+              "type": "uint64",
+              "doc": "The bytes of those that textures take."
+            }
+          ],
+          "mapping": {
+            "vulkan": {
+              "class": "restricted",
+              "note": "VkPhysicalDeviceMemoryBudgetPropertiesEXT of the device-local heap where the adapter has VK_EXT_memory_budget, else zeros; the VkDeviceMemory blocks"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "IDXGIAdapter3::QueryVideoMemoryInfo of the local segment group; the ID3D12Heap blocks"
+            },
+            "metal": {
+              "class": "restricted",
+              "note": "MTLDevice: recommendedMaxWorkingSetSize, from iOS 16 on, and currentAllocatedSize; no blocks"
+            },
+            "web_gpu": {
+              "class": "restricted",
+              "note": "zeros: a page is told nothing of the card's memory"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "device_reserve_memory",
+          "object": "device",
+          "doc": "Makes blocks of the card's memory ahead, so that making buffers and textures later need not ask the system for memory, which takes milliseconds and may halt a frame. Call it while loading. The device's blocks for each kind then hold at least the bytes asked for, those in use included, and stay as many until the device ends or a later call asks for less, which gives empty blocks back. Resources with memory of their own (mrhiDeviceMemory) take none of it. Only a reservation stops at the system's budget: after one that fell short, making a resource asks the system for memory as it would have without it, and fails only where the system refuses.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`, also on a device whose driver has no blocks, which does nothing; `mrhi_errorCapacity` when the system refuses memory, its budget for this process is reached or the device can keep no more blocks: those made until then stay, and mrhiDevice_GetMemory tells how many bytes they hold; `mrhi_errorPlatform` when the system fails in another way, which keeps them too; `mrhi_errorInvalid` for a NULL device; `mrhi_errorBusy` from inside the allocator; `mrhi_errorState` for a device that is not ready; `mrhi_errorDeviceLost`."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "buffer_bytes",
+              "type": "uint64",
+              "doc": "The bytes the blocks for buffers hold at least; 0 for none ahead."
+            },
+            {
+              "name": "texture_bytes",
+              "type": "uint64",
+              "doc": "The bytes the blocks for textures hold at least; 0 for none ahead."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "direct",
+              "note": "vkAllocateMemory for each block"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "ID3D12Device::CreateHeap for each block"
+            },
+            "metal": {
+              "class": "restricted",
+              "note": "nothing: Metal places each resource itself"
+            },
+            "web_gpu": {
+              "class": "restricted",
+              "note": "nothing: the browser places each resource itself"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "device_get_memory",
+          "object": "device",
+          "doc": "Reads how the memory of the device's card stands now. It asks the system once, cheap enough for a call each second, and may be called while a frame is open.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument; `mrhi_errorState` for a device that is not ready; `mrhi_errorDeviceLost`."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "memory_out",
+              "type": "struct.device_memory",
+              "pointer": "mutable",
+              "doc": "Receives the memory; zeros on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "restricted",
+              "note": "vkGetPhysicalDeviceMemoryProperties2 with VK_EXT_memory_budget where the adapter has it"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "IDXGIAdapter3::QueryVideoMemoryInfo"
+            },
+            "metal": {
+              "class": "restricted",
+              "note": "MTLDevice: recommendedMaxWorkingSetSize and currentAllocatedSize"
+            },
+            "web_gpu": {
+              "class": "restricted",
+              "note": "zeros: a page is told nothing of the card's memory"
+            }
+          }
+        },
+        {
           "kind": "function",
           "name": "device_get_timestamp_period",
           "object": "device",
@@ -23729,5 +23880,5 @@
       ]
     }
   ],
-  "contract_version": 59
+  "contract_version": 60
 }

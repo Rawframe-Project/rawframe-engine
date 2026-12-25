@@ -168,6 +168,19 @@ static inline void mrhiOutDeviceBudgets(
     out->diagnostics = value.diagnostics;
 }
 
+static inline void mrhiOutDeviceMemory(
+    mrhiDeviceMemory* out, const mrhiDeviceMemory* from)
+{
+    const mrhiDeviceMemory value = *from;
+    memset(out, 0, sizeof(*out));
+    out->budgetBytes = value.budgetBytes;
+    out->usedBytes = value.usedBytes;
+    out->bufferBlockBytes = value.bufferBlockBytes;
+    out->bufferUsedBytes = value.bufferUsedBytes;
+    out->textureBlockBytes = value.textureBlockBytes;
+    out->textureUsedBytes = value.textureUsedBytes;
+}
+
 static inline void mrhiOutDeviceLossReport(
     mrhiDeviceLossReport* out, const mrhiDeviceLossReport* from)
 {

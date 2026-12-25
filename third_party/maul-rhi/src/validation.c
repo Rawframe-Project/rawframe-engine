@@ -471,6 +471,18 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
            mrhi_diagnosticDriverMemoryAlignment);
 }
 
+static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
+{
+    const DeviceLayer* device = self;
+    return device->inner.vtable->reserveMemory(device->inner.self, bufferBytes, textureBytes);
+}
+
+static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
+{
+    const DeviceLayer* device = self;
+    device->inner.vtable->deviceMemory(device->inner.self, memoryOut);
+}
+
 // Handles a frame names are never zero; the layer does not track which
 // are live.
 MRHI_NODISCARD static bool IsHandle(const void* handles, uint64_t handle)
@@ -606,6 +618,8 @@ static const mrhiDeviceDriverVtable s_deviceVtable = {
     .exportPipelineCache = ExportPipelineCache,
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
+    .reserveMemory = ReserveMemory,
+    .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = PollDevice,
     .waitFrame = WaitFrame,
