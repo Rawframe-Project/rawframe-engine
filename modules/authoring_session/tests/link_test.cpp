@@ -1140,12 +1140,13 @@ public:
     void say(const std::string& record) {
         const auto kBytes = std::as_bytes(std::span{record.data(), record.size()});
         events.push_back({.kind = network::EventKind::StreamBytes,
-                          .connection = {.value = 1},
+                          .connection = {.value = connection},
                           .stream = network::StreamId{0},
                           .bytes = {kBytes.begin(), kBytes.end()}});
         events.back().bytes.push_back(std::byte{'\n'});
     }
 
+    std::uint64_t connection = 1;
     bool takes = true;
     bool closed = false;
     std::size_t onItsWay = 0;
@@ -1191,13 +1192,16 @@ RAWFRAME_TEST(ACollaboratorWhoTakesNothingIsRefusedBeforeAnythingIsDone) {
                     R"(,"scene":"l.scatter","queries":{"formatVersion":1,"kind":"authoring.query",)"
                     R"("queries":[{"operation":"lines.read"}]}})");
     };
+    const auto kHello = [&] {
+        network.say(R"({"kind":"authoring.hello","id":0,"surfaceGeneration":)" +
+                    std::to_string(authoring::kSurfaceGeneration) + R"(,"token":")" + kToken + "\"}");
+    };
     const auto kNamed = [&] {
         std::ifstream scene{kGame / "s.scene", std::ios::binary};
         const std::string kText{std::istreambuf_iterator<char>{scene}, {}};
         return kText.find("\"door\"") != std::string::npos;
     };
-    network.say(R"({"kind":"authoring.hello","id":0,"surfaceGeneration":)" +
-                std::to_string(authoring::kSurfaceGeneration) + R"(,"token":")" + kToken + "\"}");
+    kHello();
     kServe(1);
     RAWFRAME_EXPECT(network.heard.find("authoring.welcome") != std::string::npos);
     // Two answers of 9 MB wait for one who takes nothing: a change asked for
@@ -1244,5 +1248,20 @@ RAWFRAME_TEST(ACollaboratorWhoTakesNothingIsRefusedBeforeAnythingIsDone) {
     kServe(92);
     kServe(93);
     kServe(104);
+    RAWFRAME_EXPECT(network.closed);
+    // Who leaves is closed to only once the last line has come, however slow.
+    network.closed = false;
+    network.connection = 2;
+    network.onItsWay = 0;
+    network.events.push_back({.kind = network::EventKind::Accepted, .connection = {.value = 2}});
+    kHello();
+    network.say(R"({"kind":"authoring.end","id":6})");
+    kServe(110);
+    kServe(114);
+    kServe(116);
+    RAWFRAME_EXPECT(!network.closed && network.heard.find("authoring.ended") != std::string::npos);
+    network.takes = true;
+    kServe(117);
+    kServe(119);
     RAWFRAME_EXPECT(network.closed);
 }

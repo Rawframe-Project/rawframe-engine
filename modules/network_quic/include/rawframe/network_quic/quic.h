@@ -50,19 +50,11 @@ struct QuicSettings {
     /// connection it is the provider profile's. An event past it is treated
     /// as one past its connection's queue.
     std::size_t maximumQueuedBytesInAll = std::size_t{16} << 20U;
-    /// Whether MsQuic copies a stream send and releases it at once, while
-    /// its buffer has room. Off, it releases a send only once the peer has
-    /// acknowledged it, so `pendingBytes` says what the peer has not
-    /// received, as a provider promises: what a session's event bounds
-    /// and a link's last records rely on. On only for a network that asks no
-    /// more of `pendingBytes` than how much MsQuic has not copied yet, and
-    /// sends large records in bursts, which the buffer then absorbs.
-    bool sendBuffering = false;
     /// Whether a stream's bytes wait with the peer that sends them where the
     /// queue has no room, held by QUIC's own flow control until the Runtime has
-    /// read on. Off, they end the connection: a game's server lets a peer go that
-    /// sends more than it is to. On for peers that are trusted with long
-    /// records. A browser's connection ends either way.
+    /// read on. MsQuic holds as much again of each connection meanwhile. Off, they end the connection: a game's server
+    /// lets a peer go that sends more than it is to. On for peers that are trusted with long records. A browser's
+    /// connection ends either way.
     bool receivingWaits = false;
 };
 

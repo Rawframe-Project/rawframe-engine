@@ -380,7 +380,16 @@ HQUIC openConfiguration(const QUIC_API_TABLE& api,
     quic.IsSet.PeerUnidiStreamCount = 1;
     quic.DatagramReceiveEnabled = 1;
     quic.IsSet.DatagramReceiveEnabled = 1;
-    quic.SendBufferingEnabled = settings.sendBuffering ? 1 : 0;
+    if (settings.receivingWaits) {
+        // What MsQuic holds of a connection meanwhile, as much as the queue does.
+        quic.ConnFlowControlWindow = static_cast<std::uint32_t>(
+            std::clamp<std::size_t>(profile.maximumQueuedBytes, std::size_t{64} << 10U, std::size_t{16} << 20U));
+        quic.IsSet.ConnFlowControlWindow = 1;
+    }
+    // A send is released once the peer has acknowledged it, not once MsQuic has
+    // copied it: `pendingBytes` says what the peer has not received, which a
+    // session's event bounds and a link's last records rely on.
+    quic.SendBufferingEnabled = 0;
     quic.IsSet.SendBufferingEnabled = 1;
     // No resumption means no 0-RTT: nothing is accepted before a handshake.
     quic.ServerResumptionLevel = QUIC_SERVER_NO_RESUME;

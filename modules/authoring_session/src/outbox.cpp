@@ -28,14 +28,15 @@ bool Outbox::flush(network::Provider& provider, network::ConnectionId connection
         const std::string_view kNext = std::string_view{waiting_}.substr(taken_, kPiece);
         const std::span<const std::byte> kBytes{reinterpret_cast<const std::byte*>(kNext.data()), kNext.size()};
         if (!provider.send(connection, stream, kBytes).has_value()) {
-            waiting_.clear();
+            waiting_ = {};
             taken_ = 0;
             return false;
         }
         taken_ += kNext.size();
     }
     if (bytes() == 0) {
-        waiting_.clear();
+        // Its memory too, which one long line made large.
+        waiting_ = {};
         taken_ = 0;
     }
     return true;

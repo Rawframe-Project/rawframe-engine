@@ -28,7 +28,7 @@ using document::Value;
 /// A tokens file's bytes at most.
 constexpr std::size_t kMostTokensBytes = std::size_t{1} << 20U;
 /// How long a connection may go without a hello that admits it, how long
-/// a closing one waits for its last line to be read, how often presence
+/// a closing one that has its last line may take to read it, how often presence
 /// is said at most, and how often the tokens file is looked at.
 constexpr auto kHelloWithin = execution::MonotonicDuration::fromSeconds(5);
 constexpr auto kLastLineWithin = execution::MonotonicDuration::fromSeconds(1);
@@ -286,8 +286,8 @@ constexpr std::size_t kLargestLine = authoring::kMaximumSessionRecordBytes + 1;
 /// much more, of what is said unasked, before one who takes nothing is let go.
 constexpr std::size_t kMostWaiting = 2 * kLargestLine;
 constexpr std::size_t kMostUnasked = std::size_t{1} << 20U;
-/// The most held for all collaborators together, of what waits for them and of
-/// lines still coming from them.
+/// The most memory held for all collaborators together, of what waits for them
+/// and of lines still coming from them.
 constexpr std::size_t kMostInAll = std::size_t{256} << 20U;
 /// A hello with the longest token there may be: what one that is not admitted
 /// yet may send.
@@ -313,6 +313,8 @@ struct AuthoringHost::State {
         execution::MonotonicInstant since;
         std::optional<network::StreamId> stream;
         std::string pending;
+        /// How much of it holds no end of a line.
+        std::size_t looked = 0;
         Outbox outbox;
         /// Who is present, where that is still to be said: only the last of it,
         /// once nothing else waits.
@@ -322,7 +324,7 @@ struct AuthoringHost::State {
         /// The collaborator its hello named, once admitted.
         std::optional<Collaborator> admitted;
         bool closing = false;
-        /// Since when it closes, and since when all said to it is on its way.
+        /// Since when it closes, and since when it has all that was said to it.
         std::optional<execution::MonotonicInstant> closingSince;
         std::optional<execution::MonotonicInstant> saidSince;
     };
@@ -359,7 +361,7 @@ struct AuthoringHost::State {
     [[nodiscard]] std::size_t held() const noexcept {
         std::size_t bytes = 0;
         for (const auto& [kConnection, kEach] : connected) {
-            bytes += kEach.outbox.bytes() + kEach.pending.size();
+            bytes += kEach.outbox.held() + kEach.pending.capacity();
         }
         return bytes;
     }
@@ -585,7 +587,7 @@ struct AuthoringHost::State {
     /// The others told of each document a record changed, by the digest it
     /// now has.
     void told(std::uint64_t from, const std::string& author, const Value& record, std::string_view reply) {
-        const auto kParsed = document::parse(reply, document::ReadLimits{.maximumBytes = kLargestLine});
+        const auto kParsed = document::parse(reply, document::ReadLimits{.maximumBytes = reply.size()});
         const Value* kAnswer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
         if (kAnswer == nullptr) {
             return;
@@ -641,7 +643,7 @@ struct AuthoringHost::State {
         }
         client.pending.append(reinterpret_cast<const char*>(event.bytes.data()), event.bytes.size());
         std::size_t start = 0;
-        for (std::size_t end = client.pending.find('\n'); end != std::string::npos && !client.closing;
+        for (std::size_t end = client.pending.find('\n', client.looked); end != std::string::npos && !client.closing;
              end = client.pending.find('\n', start)) {
             const std::string_view kLine = std::string_view{client.pending}.substr(start, end - start);
             start = end + 1;
@@ -657,6 +659,10 @@ struct AuthoringHost::State {
                   kId != nullptr ? *kId : Value{});
         }
         client.pending.erase(0, start);
+        client.looked = client.pending.size();
+        if (client.pending.empty()) {
+            client.pending = {};
+        }
         if (!client.closing && !client.admitted.has_value() && client.pending.size() > kLongestHello) {
             refuse(client, Value{}, authoring::AuthoringError::LimitExceeded, "a hello is at most 8 KiB");
         }
@@ -714,7 +720,7 @@ struct AuthoringHost::State {
         presenceSaid = now;
         bool ended = false;
         const std::string kReply = session->answer(R"({"kind":"authoring.presence","id":null})", ended);
-        const auto kParsed = document::parse(kReply);
+        const auto kParsed = document::parse(kReply, document::ReadLimits{.maximumBytes = kReply.size()});
         const Value* kAnswer = kParsed.has_value() ? kParsed->find("answer") : nullptr;
         if (kAnswer != nullptr) {
             const auto kSaid = std::make_shared<const std::string>(line(*kAnswer));
@@ -803,7 +809,8 @@ void AuthoringHost::serve(execution::MonotonicInstant now) {
         }
         if (client.closing) {
             client.closingSince = client.closingSince.value_or(now);
-            if (client.outbox.bytes() == 0) {
+            if (client.stream.has_value() && client.outbox.bytes() == 0 &&
+                state.provider->pendingBytes(network::ConnectionId{at->first}, *client.stream) == 0) {
                 client.saidSince = client.saidSince.value_or(now);
             }
         }
@@ -833,13 +840,13 @@ result::Status hostSession(Session& session, const HostSettings& settings, const
     RAWFRAME_TRY_ASSIGN(network_quic::Certificate certificate,
                         network_quic::makeSelfSignedCertificate("rawframe-authoring", 30));
     RAWFRAME_TRY_ASSIGN(const network_quic::Fingerprint kFingerprint, network_quic::fingerprintOf(certificate));
-    // Buffered: its records to collaborators run to megabytes. What is pending is
-    // then what MsQuic has not copied yet, by which `Outbox` hands it the next
-    // piece; nobody here asks what the other side has received. And what comes
-    // faster than it is read waits with who sends it.
+    // Unbuffered, so that what is pending is what the other side does not have
+    // yet: `Outbox` hands over the next piece by it, and a closing connection
+    // waits for its last line. And what comes faster than it is read waits with
+    // who sends it.
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<network_quic::QuicNetwork> network,
-                        network_quic::QuicNetwork::create(network_quic::QuicSettings{
-                            .certificate = std::move(certificate), .sendBuffering = true, .receivingWaits = true}));
+                        network_quic::QuicNetwork::create(
+                            network_quic::QuicSettings{.certificate = std::move(certificate), .receivingWaits = true}));
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<network::Provider> provider,
                         network->provider(authoringProfile(settings.collaborators)));
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<AuthoringHost> host,

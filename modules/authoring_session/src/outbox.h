@@ -23,6 +23,10 @@ public:
     [[nodiscard]] std::size_t bytes() const noexcept {
         return waiting_.size() - taken_;
     }
+    /// The memory it takes, which is more while a long line goes.
+    [[nodiscard]] std::size_t held() const noexcept {
+        return waiting_.capacity();
+    }
 
 private:
     std::string waiting_;

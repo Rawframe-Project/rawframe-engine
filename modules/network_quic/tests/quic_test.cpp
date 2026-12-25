@@ -326,8 +326,7 @@ RAWFRAME_TEST(AnUnbufferedSendIsPendingUntilItsPeerHasIt) {
     // pending means the peer's side holds the bytes, read or not.
     const auto kIdentity = *network_quic::makeSelfSignedCertificate("rawframe-test", 1);
     auto network = QuicNetwork::create(QuicSettings{.certificate = kIdentity});
-    auto clients =
-        QuicNetwork::create(QuicSettings{.pin = *network_quic::fingerprintOf(kIdentity), .sendBuffering = false});
+    auto clients = QuicNetwork::create(QuicSettings{.pin = *network_quic::fingerprintOf(kIdentity)});
     RAWFRAME_EXPECT(network.has_value() && clients.has_value());
     if (!network.has_value() || !clients.has_value()) {
         return;
