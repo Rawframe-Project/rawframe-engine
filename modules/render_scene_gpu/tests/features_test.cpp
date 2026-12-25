@@ -215,8 +215,8 @@ RAWFRAME_TEST(AGlassShowsWhatLiesBehindIt) {
     SceneDraw ball = box(3, 0.8F, {1, 1, 1, 1}, render_scene::kSphere);
     ball.material = 1;
     frame.draws = {back, ball};
-    frame.translucent = 1;
     frame.materials = {render_scene::noMaterial(), render_scene::noMaterial()};
+    seenThrough(frame);
     const auto kPlain = drawn(**framer, **made, frame, kMeshes);
     // Its program transmits, as the cook says of it.
     auto glass = std::make_shared<material::ProgramMaterial>(
@@ -276,10 +276,10 @@ RAWFRAME_TEST(AWaterTakesMoreLightTheDeeperItIs) {
     ball.model[12] = 0.5F;
     ball.material = 3;
     frame.draws = {shallow, deep, water, ball};
-    frame.translucent = 2;
     render_scene::MaterialBlob shining = render_scene::noMaterial();
     shining[render_scene::kFlagsAt] = 1;
     frame.materials = {render_scene::noMaterial(), shining, render_scene::noMaterial(), render_scene::noMaterial()};
+    seenThrough(frame, 2);
     // The water's color and how much of it is water.
     std::ranges::copy(std::array{0.2F, 0.7F, 0.9F, 0.0F, 1.0F}, frame.materials[2].begin() + material::kBlobFloats);
     const auto kProgram = [](std::span<const std::uint8_t> scene, std::span<const std::uint8_t> shadow, bool behind) {
@@ -349,7 +349,7 @@ RAWFRAME_TEST(AWaterTakesMoreLightTheDeeperItIs) {
     SceneDraw bank = box(3 + 1, 1, {1, 1, 1, 1});
     bank.material = 1;
     frame.draws = {bank, water};
-    frame.translucent = 1;
+    seenThrough(frame);
     frame.materials[2][material::kBlobFloats] = 0;
     const auto kRisen =
         drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
@@ -411,8 +411,8 @@ RAWFRAME_TEST(AFrostedGlassBlursWhatLiesBehindIt) {
     SceneDraw ball = box(3, 0.8F, {1, 1, 1, 1}, render_scene::kSphere);
     ball.material = 1;
     frame.draws = {red, blue, ball};
-    frame.translucent = 1;
     frame.materials = {render_scene::noMaterial(), render_scene::noMaterial()};
+    seenThrough(frame);
     const auto kThrough = [&](std::span<const std::uint8_t> scene, std::span<const std::uint8_t> shadow) {
         auto glass = std::make_shared<material::ProgramMaterial>(*programOf(scene, shadow, material::Shading::Lit));
         glass->transmits = true;
@@ -466,12 +466,12 @@ RAWFRAME_TEST(AGlassLetsTheSunThroughFromBehindIt) {
     SceneDraw ball = box(3, 0.8F, {1, 1, 1, 1}, render_scene::kSphere);
     ball.material = 1;
     frame.draws = {ball};
-    frame.translucent = 1;
-    frame.materials = {render_scene::noMaterial()};
+    frame.materials = {render_scene::noMaterial(), render_scene::noMaterial()};
+    seenThrough(frame);
     auto glass = std::make_shared<material::ProgramMaterial>(
         *programOf(kGlassGraphScene, kGlassGraphShadow, material::Shading::Lit));
     glass->transmits = true;
-    frame.programs = {glass};
+    frame.programs = {nullptr, glass};
     frame.lights.sun = {0, 0, 0};
     const auto kDark =
         drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
@@ -626,14 +626,11 @@ RAWFRAME_TEST(ASeeThroughCasterCastsAsMuchShadowAsItCovers) {
     const auto kOpaque = drawn(**framer, **made, frame, kMeshes);
     render_scene::MaterialBlob half = render_scene::noMaterial();
     half[12] = 0.5F;
-    half[render_scene::kFlagsAt] =
-        static_cast<float>(static_cast<std::uint32_t>(half[render_scene::kFlagsAt]) | render_scene::kBlendsFlag);
+    half = render_scene::blending(half);
     frame.materials = {render_scene::noMaterial(), half};
     frame.translucent = 1;
     const auto kHalf = drawn(**framer, **made, frame, kMeshes);
-    render_scene::MaterialBlob blends = render_scene::noMaterial();
-    blends[render_scene::kFlagsAt] = static_cast<float>(render_scene::kBlendsFlag);
-    frame.materials = {render_scene::noMaterial(), blends};
+    frame.materials = {render_scene::noMaterial(), render_scene::blending(render_scene::noMaterial())};
     auto glass = std::make_shared<material::ProgramMaterial>(
         *programOf(kGlassGraphScene, kGlassGraphShadow, material::Shading::Lit));
     glass->transmits = true;
@@ -849,11 +846,12 @@ RAWFRAME_TEST(WhatIsSeenThroughGlassGetsTheAirOnce) {
         SceneDraw behind = box(1400, 300, {color, color, color, 1});
         behind.material = 1;
         frame.draws = {behind};
-        frame.translucent = glazed ? 1 : 0;
+        frame.translucent = 0;
         if (glazed) {
             SceneDraw pane = box(1095, 100, {1, 1, 1, 1});
             pane.model[10] = 1;
             frame.draws.push_back(pane);
+            seenThrough(frame);
         }
         frame.lights.sky = {light, light, light};
         frame.lights.ground = {light, light, light};

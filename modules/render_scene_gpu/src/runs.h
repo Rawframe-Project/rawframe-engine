@@ -26,6 +26,44 @@ struct BufferFrom {
     std::uint64_t offset = 0;
 };
 
+/// Which of a model's faces a view draws: those that wind counterclockwise
+/// toward it; those that wind the other way, a mirrored model's own fronts,
+/// whose placement turns it inside out; or both, for a double-sided material
+/// and for every caster, whose backs shade too.
+enum class Side : std::uint8_t {
+    Front,
+    Turned,
+    Both
+};
+inline constexpr std::size_t kSides = 3;
+
+/// How a view draws a model, by what shows through it: whole; cut by its
+/// coverage; as water, whose thickness reaches what lies behind it; or as
+/// glass, over what is behind it. A `Placed` has the runs of each.
+enum class Kind : std::uint8_t {
+    Whole,
+    Cut,
+    Water,
+    Glass
+};
+
+/// How the models of a material are drawn: what is placed (`placeDraws`, the
+/// covers, the stands) and what pipelines are asked for ahead (`Pipelines::
+/// wantPrograms`) are both told from here, so that one is never without the
+/// other.
+struct Look {
+    Kind kind = Kind::Whole;
+    Side side = Side::Front;
+};
+
+/// Of a model, unless it is mirrored.
+[[nodiscard]] Look lookOf(const render_scene::SceneFrame& scene, std::uint32_t material) noexcept;
+/// Of a cover's or a stand's plant, which nothing shows through; with
+/// `shared`, of what several of a stand's materials draw together, which is cut
+/// and seen from behind whatever each of them says.
+[[nodiscard]] Look
+plantLookOf(const render_scene::SceneFrame& scene, std::uint32_t material, bool shared = false) noexcept;
+
 struct Run {
     const HeldMesh* mesh = nullptr;
     /// The mesh's indices it draws.
@@ -38,6 +76,7 @@ struct Run {
     /// it as a masked caster; none for the engine's own, and for
     /// the solid casters.
     const material::ProgramMaterial* program = nullptr;
+    Side side = Side::Front;
     /// A posed model's first joint matrix among the frame's, and how many;
     /// none for one drawn as bound. Each posed model is a run.
     std::uint32_t palette = 0;

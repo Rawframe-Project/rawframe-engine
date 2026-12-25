@@ -87,6 +87,18 @@ public:
     /// resolved unless nothing reads it.
     result::Status recordPrepass(const Drawing& with);
     result::Status recordWaterPrepass(const Drawing& with);
+    /// Each run of `placed` drawn from one side in all its passes: its own once
+    /// the pipelines of every one are made, till then the engine's own fronts.
+    /// Depth left by a back that no pass colors yet would stand black.
+    void settleSides(Placed& placed, const Pipelines& pipelines, bool decaled) const;
+    /// How many models of `placed` their own programs draw, told in
+    /// `statistics`: those whose every pass that runs a material's code has its
+    /// program's pipeline. The others wait, drawn by the engine's own.
+    void countPrograms(const Placed& placed,
+                       const Pipelines& pipelines,
+                       bool decaled,
+                       bool shadowed,
+                       RendererStatistics& statistics) const;
     /// The lit pass recorded: the opaque runs, the masked, the sky with
     /// `sky`'s table, then the translucent over them, those that
     /// transmit reading the copy made between and its levels, each
@@ -123,16 +135,16 @@ private:
     };
 
     /// Runs of models drawn in `pass` by `single`'s pipeline, or by
-    /// `many`'s when multisampled, with `table`; `shaded`, a run whose
-    /// material has its own program by that program's twin, once it is
-    /// made.
+    /// `many`'s when multisampled, with `table`; a run whose material has its
+    /// own program by that program's twin, and one of another side than its
+    /// fronts by its side's, once they are made.
     result::Status drawRuns(const Drawing& with,
                             std::span<mrhiBinding> table,
                             mrhiPassId pass,
                             const Asked& single,
                             const Asked& many,
                             const Runs& runs,
-                            std::optional<Shaded> shaded = std::nullopt);
+                            Shaded shaded);
     [[nodiscard]] mrhiDepthTarget depthTarget() const noexcept;
     /// The light made so far copied into `behind_`, in `pass`.
     result::Status addBehindCopy(mrhiPassId& pass);

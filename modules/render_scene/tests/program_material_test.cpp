@@ -116,3 +116,31 @@ RAWFRAME_TEST(AnInstancesTexturesTakeTheirBasesSlots) {
     RAWFRAME_EXPECT(kMade->textures.packed.address == material::Address::Clamp &&
                     kMade->textures.own[1].address == material::Address::Clamp);
 }
+
+RAWFRAME_TEST(ACookedMaterialSaysInItsOwnDataThatItBlends) {
+    // Whoever puts it into a frame by hand, as the thumbnail tool does, has it
+    // with the blob: a model of it is glass there, not a solid ball.
+    const CookedMaterials kNoBase = [](base::Bits128) -> result::Result<CookedMaterial> {
+        RAWFRAME_EXPECT(false);
+        return CookedMaterial{};
+    };
+    std::uint64_t next = 0;
+    const auto kSeenThrough = [&](std::string_view representation, std::vector<std::byte> bytes) {
+        Programs programs;
+        const auto kMade = sceneMaterialOf(
+            ++next, kBaseId, cooked(representation, std::move(bytes)), material::Quality::High, programs, kNoBase);
+        RAWFRAME_EXPECT(kMade.has_value());
+        return kMade.has_value() && blends(kMade->blob);
+    };
+    material::ProgramMaterial program = full();
+    RAWFRAME_EXPECT(!kSeenThrough(material::kProgramRepresentation, material::encodeProgram(program)));
+    program.transmits = true;
+    RAWFRAME_EXPECT(kSeenThrough(material::kProgramRepresentation, material::encodeProgram(program)));
+    program.transmits = false;
+    program.blend = material::Blend::Translucent;
+    RAWFRAME_EXPECT(kSeenThrough(material::kProgramRepresentation, material::encodeProgram(program)));
+    material::Material plain;
+    RAWFRAME_EXPECT(!kSeenThrough(material::kMaterialRepresentation, material::encode(plain)));
+    plain.blend = material::Blend::Translucent;
+    RAWFRAME_EXPECT(kSeenThrough(material::kMaterialRepresentation, material::encode(plain)));
+}

@@ -81,19 +81,18 @@ result::Result<SceneMaterial> readSurface(std::uint64_t identity,
         for (std::size_t at = 0; at < kPlaces.size(); ++at) {
             *kPlaces[at] = sceneTextureOf(program->textures[at].texture);
         }
-        return SceneMaterial{.id = identity,
-                             .blob = sceneBlobOf(material::blobOf(kStates), program->parameters),
-                             // A transmitting model is drawn after the opaque, over a copy of
-                             // what they made, as the translucent are.
-                             .translucent = program->blend == material::Blend::Translucent || program->transmits,
-                             .textures = textures,
-                             .program = program};
+        const MaterialBlob kBlob = sceneBlobOf(material::blobOf(kStates), program->parameters);
+        // A transmitting model is drawn after the opaque, over a copy of what
+        // they made, as the translucent are.
+        const bool kBlends = program->blend == material::Blend::Translucent || program->transmits;
+        return SceneMaterial{
+            .id = identity, .blob = kBlends ? blending(kBlob) : kBlob, .textures = textures, .program = program};
     }
     RAWFRAME_TRY_ASSIGN(const material::Qualities kQualities, material::decode(kBytes));
     const material::Material& kMaterial = kQualities.at(static_cast<std::size_t>(quality));
+    const MaterialBlob kBlob = sceneBlobOf(material::blobOf(kMaterial));
     return SceneMaterial{.id = identity,
-                         .blob = sceneBlobOf(material::blobOf(kMaterial)),
-                         .translucent = kMaterial.blend == material::Blend::Translucent,
+                         .blob = kMaterial.blend == material::Blend::Translucent ? blending(kBlob) : kBlob,
                          .textures = {.base = sceneTextureOf(kMaterial.textures.base),
                                       .packed = sceneTextureOf(kMaterial.textures.packed),
                                       .emission = sceneTextureOf(kMaterial.textures.emission),

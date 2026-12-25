@@ -301,7 +301,7 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
     pool.material = 3;
     wet.materials.push_back(render_scene::noMaterial());
     wet.draws.push_back(pool);
-    wet.translucent = 1;
+    seenThrough(wet);
     auto water = std::make_shared<material::ProgramMaterial>(
         *programOf(kWaterGraphScene, kWaterGraphShadow, material::Shading::Lit));
     water->transmits = water->reachesBehind = true;

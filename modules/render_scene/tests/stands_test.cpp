@@ -48,6 +48,6 @@ RAWFRAME_TEST(AStandStandsWhereItsEntityIs) {
                     kFrame.stands[0].position == (std::array<double, 3>{40, 1, -7}) &&
                     kFrame.stands[0].materials == (std::map<std::uint64_t, std::uint32_t>{{kLeaves, 1}}));
     // Plants are drawn solid or cut out: no material of theirs blends.
-    settings.materials[0].translucent = true;
+    settings.materials[0].blob = blending(settings.materials[0].blob);
     RAWFRAME_EXPECT(!Scene::create(*rig.schema, settings).has_value());
 }

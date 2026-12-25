@@ -55,7 +55,7 @@ RAWFRAME_TEST(AViewsTextureIsSampledByTheSceneItShows) {
     seen.shadows.count = 0;
     seen.dither = false;
     seen.tonemapper = render_scene::Tonemapper::Linear;
-    SceneDraw wall = box(4, 20, {1, 0, 0, 1});
+    SceneDraw wall = box(24, 20, {1, 0, 0, 1});
     wall.material = 1;
     seen.draws = {wall};
     seen.materials = {render_scene::noMaterial(), unlit};
@@ -158,7 +158,7 @@ RAWFRAME_TEST(SplitScreenViewsArePlacedInTheirRegions) {
         seen.shadows.count = 0;
         seen.dither = false;
         seen.tonemapper = render_scene::Tonemapper::Linear;
-        SceneDraw wall = box(4, 20, color);
+        SceneDraw wall = box(24, 20, color);
         wall.material = 1;
         seen.draws = {wall};
         seen.materials = {render_scene::noMaterial(), unlit};
@@ -219,7 +219,7 @@ RAWFRAME_TEST(SplitScreenViewsJoiningAfterTheSceneDrawTheSamePicture) {
         seen.shadows.count = 0;
         seen.dither = false;
         seen.tonemapper = render_scene::Tonemapper::Linear;
-        SceneDraw wall = box(4, 20, color);
+        SceneDraw wall = box(24, 20, color);
         wall.material = 1;
         seen.draws = {wall};
         seen.materials = {render_scene::noMaterial(), unlit};
@@ -309,7 +309,7 @@ RAWFRAME_TEST(AViewDrawnAtItsRenderScaleFillsItsRegion) {
     red.shadows.count = 0;
     red.dither = false;
     red.tonemapper = render_scene::Tonemapper::Linear;
-    SceneDraw wall = box(4, 20, {1, 0, 0, 1});
+    SceneDraw wall = box(24, 20, {1, 0, 0, 1});
     wall.material = 1;
     red.draws = {wall};
     red.materials = {render_scene::noMaterial(), unlit};

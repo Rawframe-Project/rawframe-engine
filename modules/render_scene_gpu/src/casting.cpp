@@ -59,9 +59,10 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
             const render_scene::SceneTextures* bound = nullptr;
             for (const Run& run : kSquare.casters->solid) {
                 mrhiGraphicsPipelineId wanted = pipelines.casting.pipeline;
-                if (const Asked* kOwn = run.program != nullptr
-                                            ? pipelines.programPipeline(run.program, Shade::Casting, false, false)
-                                            : nullptr;
+                if (const Asked* kOwn =
+                        run.program != nullptr
+                            ? pipelines.programPipeline(run.program, Shade::Casting, run.side, false, false)
+                            : nullptr;
                     kOwn != nullptr) {
                     wanted = kOwn->pipeline;
                 }
@@ -102,9 +103,9 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
         std::optional<render_scene::SceneTextures> bound;
         for (const Run& run : kSquare.casters->masked) {
             mrhiGraphicsPipelineId wanted = pipelines.cutCasting.pipeline;
-            if (const Asked* kOwn = run.program != nullptr
-                                        ? pipelines.programPipeline(run.program, Shade::CutCasting, false, false)
-                                        : nullptr;
+            if (const Asked* kOwn = run.program != nullptr ? pipelines.programPipeline(
+                                                                 run.program, Shade::CutCasting, run.side, false, false)
+                                                           : nullptr;
                 kOwn != nullptr) {
                 wanted = kOwn->pipeline;
             }

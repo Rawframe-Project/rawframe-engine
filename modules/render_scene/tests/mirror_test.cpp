@@ -65,7 +65,7 @@ struct Water : Rig {
                                 .meshes = {{.id = kSheet, .mesh = sheet()},
                                            {.id = kRock, .mesh = rock()},
                                            {.id = kLevelled, .mesh = levelled()}},
-                                .materials = {{.id = kFilm, .translucent = true}}});
+                                .materials = {{.id = kFilm, .blob = blending(noMaterial())}}});
     }
 
     world::EntityHandle

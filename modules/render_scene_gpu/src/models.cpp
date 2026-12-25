@@ -289,13 +289,74 @@ result::Status ModelPasses::addLitPass(const std::vector<mrhiAccess>& reads, boo
     return {};
 }
 
+void ModelPasses::countPrograms(const Placed& placed,
+                                const Pipelines& pipelines,
+                                bool decaled,
+                                bool shadowed,
+                                RendererStatistics& statistics) const {
+    const bool kMany = samples_ > 1;
+    for (const auto& [kKind, kRuns] : {std::pair{Kind::Whole, &placed.runs},
+                                       std::pair{Kind::Cut, &placed.maskedRuns},
+                                       std::pair{Kind::Water, &placed.waterRuns},
+                                       std::pair{Kind::Glass, &placed.translucentRuns}}) {
+        const Passes kPasses = passesOf(kKind, surfaced_, bends_);
+        for (const Run& kRun : *kRuns) {
+            if (kRun.program == nullptr) {
+                continue;
+            }
+            // The depth alone and the whole casters run the material's code only
+            // where it moves its vertices.
+            const bool kMoves = kRun.program->moves;
+            const bool kBefore = kPasses.before.has_value() && (*kPasses.before != Shade::Depth || kMoves);
+            const bool kCast = shadowed && (castOf(kKind) != Shade::Casting || kMoves);
+            const bool kOwn =
+                pipelines.programPipeline(kRun.program, kPasses.lit, kRun.side, decaled, kMany) != nullptr &&
+                (!kBefore ||
+                 pipelines.programPipeline(
+                     kRun.program, *kPasses.before, kRun.side, false, kMany && kKind != Kind::Water) != nullptr) &&
+                (!kCast || pipelines.programPipeline(kRun.program, castOf(kKind), kRun.side, false, false) != nullptr);
+            (kOwn ? statistics.programModelsDrawn : statistics.programModelsWaiting) += kRun.count;
+        }
+    }
+}
+
+void ModelPasses::settleSides(Placed& placed, const Pipelines& pipelines, bool decaled) const {
+    const bool kMany = samples_ > 1;
+    const auto kMade = [&pipelines](const Run& run, Side side, Shade shade, bool under, bool sampled) {
+        return (run.program != nullptr &&
+                pipelines.programPipeline(run.program, shade, side, under, sampled) != nullptr) ||
+               pipelines.sidedPipeline(shade, side, under, sampled) != nullptr;
+    };
+    for (const auto& [kKind, kRuns] : {std::pair{Kind::Whole, &placed.runs},
+                                       std::pair{Kind::Cut, &placed.maskedRuns},
+                                       std::pair{Kind::Water, &placed.waterRuns},
+                                       std::pair{Kind::Glass, &placed.translucentRuns}}) {
+        const Passes kPasses = passesOf(kKind, surfaced_, bends_);
+        for (Run& run : *kRuns) {
+            if (run.side == Side::Front) {
+                continue;
+            }
+            // Both sides show a mirrored model right too, though they cost more.
+            Side settled = Side::Front;
+            for (const Side kSide : {Side::Both, run.side}) {
+                if (kMade(run, kSide, kPasses.lit, decaled, kMany) &&
+                    (!kPasses.before.has_value() ||
+                     kMade(run, kSide, *kPasses.before, false, kMany && kKind != Kind::Water))) {
+                    settled = kSide;
+                }
+            }
+            run.side = settled;
+        }
+    }
+}
+
 result::Status ModelPasses::drawRuns(const Drawing& with,
                                      std::span<mrhiBinding> table,
                                      mrhiPassId pass,
                                      const Asked& single,
                                      const Asked& many,
                                      const Runs& runs,
-                                     std::optional<Shaded> shaded) {
+                                     Shaded shaded) {
     if (runs.empty()) {
         return {};
     }
@@ -315,14 +376,14 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
     // where another pipeline is set.
     std::optional<render_scene::SceneTextures> bound;
     for (const Run& run : runs) {
-        mrhiGraphicsPipelineId wanted = kEngine;
-        if (const Asked* kOwn = shaded.has_value() && run.program != nullptr
-                                    ? with.pipelines->programPipeline(
-                                          run.program, shaded->shade, shaded->decaled, samples_ > 1 && !shaded->single)
-                                    : nullptr;
-            kOwn != nullptr) {
-            wanted = kOwn->pipeline;
-        }
+        const bool kMany = samples_ > 1 && !shaded.single;
+        const Asked* const kOwn =
+            run.program != nullptr
+                ? with.pipelines->programPipeline(run.program, shaded.shade, run.side, shaded.decaled, kMany)
+                : nullptr;
+        const Asked* const kDrawing =
+            kOwn != nullptr ? kOwn : with.pipelines->sidedPipeline(shaded.shade, run.side, shaded.decaled, kMany);
+        const mrhiGraphicsPipelineId wanted = kDrawing != nullptr ? kDrawing->pipeline : kEngine;
         if (wanted.index1 != set.index1 || wanted.generation != set.generation) {
             if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native_, pass, wanted);
                 kOutcome != mrhi_success) {
@@ -344,7 +405,7 @@ result::Status ModelPasses::drawRuns(const Drawing& with,
                 kOutcome != mrhi_success) {
                 return failed("a material's texture could not be bound", kOutcome);
             }
-            if (wanted.index1 != kEngine.index1 || wanted.generation != kEngine.generation) {
+            if (kOwn != nullptr) {
                 if (const mrhiResult kOutcome =
                         bindOwnTable(native_, pass, *with.textures, *with.pipelines, *run.program, run.texture);
                     kOutcome != mrhi_success) {
@@ -372,6 +433,8 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
     if (const mrhiResult kOutcome = mrhiPass_Begin(native_, prepass_); kOutcome != mrhi_success) {
         return failed("a scene pass could not begin", kOutcome);
     }
+    const Shaded kWhole{.shade = *passesOf(Kind::Whole, surfaced_, bends_).before};
+    const Shaded kCut{.shade = *passesOf(Kind::Cut, surfaced_, bends_).before};
     // A material's program cuts its masked models and gives its surfaces;
     // the opaque models' depth alone runs its code only where it
     // moves their vertices.
@@ -381,28 +444,17 @@ result::Status ModelPasses::recordPrepass(const Drawing& with) {
                                       bends_ ? pipelines.bentSurfaces : pipelines.surfaces,
                                       bends_ ? kMany.bentSurfaces : kMany.surfaces,
                                       with.placed->runs,
-                                      Shaded{.shade = bends_ ? Shade::BentSurfaces : Shade::Surfaces})
-                           : drawRuns(with,
-                                      table,
-                                      prepass_,
-                                      pipelines.depth,
-                                      kMany.depth,
-                                      with.placed->runs,
-                                      Shaded{.shade = Shade::Depth}));
-    RAWFRAME_TRY(surfaced_ ? drawRuns(with,
-                                      table,
-                                      prepass_,
-                                      bends_ ? pipelines.cutBentSurfaces : pipelines.cutSurfaces,
-                                      bends_ ? kMany.cutBentSurfaces : kMany.cutSurfaces,
-                                      with.placed->maskedRuns,
-                                      Shaded{.shade = bends_ ? Shade::CutBentSurfaces : Shade::CutSurfaces})
-                           : drawRuns(with,
-                                      table,
-                                      prepass_,
-                                      pipelines.cutout,
-                                      kMany.cutout,
-                                      with.placed->maskedRuns,
-                                      Shaded{.shade = Shade::Cut}));
+                                      kWhole)
+                           : drawRuns(with, table, prepass_, pipelines.depth, kMany.depth, with.placed->runs, kWhole));
+    RAWFRAME_TRY(surfaced_
+                     ? drawRuns(with,
+                                table,
+                                prepass_,
+                                bends_ ? pipelines.cutBentSurfaces : pipelines.cutSurfaces,
+                                bends_ ? kMany.cutBentSurfaces : kMany.cutSurfaces,
+                                with.placed->maskedRuns,
+                                kCut)
+                     : drawRuns(with, table, prepass_, pipelines.cutout, kMany.cutout, with.placed->maskedRuns, kCut));
     if (const mrhiResult kOutcome = mrhiPass_End(native_, prepass_); kOutcome != mrhi_success) {
         return failed("a scene pass could not end", kOutcome);
     }
@@ -454,7 +506,7 @@ result::Status ModelPasses::recordWaterPrepass(const Drawing& with) {
     }
     const Pipelines& pipelines = *with.pipelines;
     const Asked& kEngine = bends_ ? pipelines.bentSurfaces : surfaced_ ? pipelines.surfaces : pipelines.depth;
-    const Shade kShade = bends_ ? Shade::BentSurfaces : surfaced_ ? Shade::Surfaces : Shade::Depth;
+    const Shade kShade = *passesOf(Kind::Water, surfaced_, bends_).before;
     RAWFRAME_TRY(drawRuns(
         with, table, waterPrepass_, kEngine, kEngine, with.placed->waterRuns, Shaded{.shade = kShade, .single = true}));
     if (const mrhiResult kOutcome = mrhiPass_End(native_, waterPrepass_); kOutcome != mrhi_success) {
@@ -483,9 +535,9 @@ result::Status ModelPasses::recordLit(const Drawing& with, bool decaled, std::sp
     if (const mrhiResult kOutcome = mrhiPass_Begin(native_, lit_); kOutcome != mrhi_success) {
         return failed("a scene pass could not begin", kOutcome);
     }
-    const Shaded kLit{.shade = Shade::Lit, .decaled = decaled};
-    const Shaded kMasked{.shade = Shade::Masked, .decaled = decaled};
-    const Shaded kGlass{.shade = Shade::Glass, .decaled = decaled};
+    const Shaded kLit{.shade = passesOf(Kind::Whole, surfaced_, bends_).lit, .decaled = decaled};
+    const Shaded kMasked{.shade = passesOf(Kind::Cut, surfaced_, bends_).lit, .decaled = decaled};
+    const Shaded kGlass{.shade = passesOf(Kind::Glass, surfaced_, bends_).lit, .decaled = decaled};
     RAWFRAME_TRY(decaled ? drawRuns(with, table, lit_, pipelines.litDecaled, kMany.litDecaled, with.placed->runs, kLit)
                          : drawRuns(with, table, lit_, pipelines.lit, kMany.lit, with.placed->runs, kLit));
     RAWFRAME_TRY(
@@ -536,7 +588,7 @@ result::Status ModelPasses::recordLit(const Drawing& with, bool decaled, std::sp
                               decaled ? pipelines.litDecaled : pipelines.lit,
                               decaled ? kMany.litDecaled : kMany.lit,
                               with.placed->waterRuns,
-                              Shaded{.shade = Shade::Water, .decaled = decaled}));
+                              Shaded{.shade = passesOf(Kind::Water, surfaced_, bends_).lit, .decaled = decaled}));
         if (!seeing_.translucent) {
             return kEnd();
         }

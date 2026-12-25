@@ -534,8 +534,8 @@ RAWFRAME_TEST(TranslucentModelsBlendOverWhatIsBehindThem) {
         if (paned) {
             frame.draws.push_back(pane);
         }
-        frame.translucent = paned ? 1 : 0;
         frame.materials = {render_scene::noMaterial(), glass};
+        seenThrough(frame, paned ? 1 : 0);
         const auto kPixels = drawn(**framer, **made, frame, kMeshes);
         RAWFRAME_EXPECT(kPixels.has_value());
         return kPixels.has_value() ? *kPixels : std::vector<std::byte>{};

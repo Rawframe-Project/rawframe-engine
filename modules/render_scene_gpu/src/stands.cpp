@@ -107,8 +107,8 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
             return stand.materials.contains(kRange.material);
         });
         const std::uint32_t kMaterial = kPlace == frame.stands.end() ? 0 : kPlace->materials.at(kRange.material);
-        const bool kMasked =
-            kRange.shared || (kMaterial < frame.materials.size() && frame.materials[kMaterial][14] > 0);
+        const Look kLook = plantLookOf(frame, kMaterial, kRange.shared);
+        const bool kMasked = kLook.kind == Kind::Cut;
         const material::ProgramMaterial* kProgram =
             kMaterial < frame.programs.size() ? frame.programs[kMaterial].get() : nullptr;
         // A solid caster's textures matter only where its material moves
@@ -130,6 +130,7 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
              .texture =
                  kRead && kMaterial < frame.textures.size() ? frame.textures[kMaterial] : render_scene::SceneTextures{},
              .program = kProgram,
+             .side = kLit ? kLook.side : Side::Both,
              .instances =
                  BufferFrom{.buffer = kInstances, .offset = std::uint64_t{kRange.first} * cover_gpu::kInstanceBytes},
              .arguments = BufferFrom{.buffer = kArguments, .offset = std::uint64_t{at} * cover_gpu::kArgumentBytes}});

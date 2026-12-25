@@ -217,8 +217,7 @@ RAWFRAME_TEST(ADoubleSidedWallTakesTheDecalsOfTheSideSeen) {
         render_scene::SceneDecal decal{.color = {0, 1, 0, 1}, .texture = 0xde};
         decal.toBox = {front, 0, 0, 0, 0, 1, 0, 0, 0, 0, front, 0, 0, 0, front * 2.5F, 1};
         frame.decals = {decal};
-        const auto kPixels =
-            drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::decalsDrawn, kTextures);
+        const auto kPixels = drawnWhole(**framer, **made, frame, kMeshes, kTextures);
         RAWFRAME_EXPECT(kPixels.has_value());
         return kPixels.has_value() ? at(*kPixels, kSide / 2, kSide / 2) : std::array<int, 3>{};
     };

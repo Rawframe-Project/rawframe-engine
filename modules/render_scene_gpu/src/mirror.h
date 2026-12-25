@@ -71,6 +71,14 @@ public:
                            std::uint32_t samples,
                            std::vector<mrhiAccess>& writes);
 
+    /// `Pipelines::wantSides` and `ModelPasses::settleSides` of what it draws.
+    void settleSides(Pipelines& pipelines, bool sampled) {
+        if (enabled_) {
+            pipelines.wantSides(buffers_.placed, false, sampled);
+            models_.settleSides(buffers_.placed, pipelines, false);
+        }
+    }
+
     /// What the reflections' pass reads, none where the mirror is a pane; and
     /// what the pane's own model does.
     [[nodiscard]] const MirrorSeen* seen() const noexcept;

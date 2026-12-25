@@ -86,9 +86,10 @@ RAWFRAME_TEST(ACoverKeepsClearOfTheSplinesItNames) {
     RAWFRAME_EXPECT(rig.frame({.fovY = 1, .aspect = 1}).coversOverLimit == 1);
     RAWFRAME_EXPECT(rig.world.destroy(kSecond).has_value());
     // Clumps are drawn solid or cut out: no material of theirs blends.
-    settings.materials[0].translucent = true;
+    const MaterialBlob kSolid = settings.materials[0].blob;
+    settings.materials[0].blob = blending(kSolid);
     RAWFRAME_EXPECT(!Scene::create(*rig.schema, settings).has_value());
-    settings.materials[0].translucent = false;
+    settings.materials[0].blob = kSolid;
     settings.limits = {};
     rig.scene = *Scene::create(*rig.schema, settings);
     // Thinned away, or of a document the game has not, none is shown.

@@ -15,7 +15,7 @@ result::Result<StandFeed> StandFeed::create(const schema::SchemaRegistry& regist
         for (const stand::PackedKind& kKind : kDocument.stand->kinds) {
             for (const stand::PackedLevel& kLevel : kKind.levels) {
                 const auto kMaterial = std::ranges::find(settings.materials, kLevel.material, &SceneMaterial::id);
-                if (kMaterial != settings.materials.end() && kMaterial->translucent) {
+                if (kMaterial != settings.materials.end() && blends(kMaterial->blob)) {
                     return result::fail(result::ErrorClass::InvalidArgument,
                                         kRenderSceneDomain,
                                         code(RenderSceneError::BadStand),
