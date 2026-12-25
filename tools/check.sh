@@ -2,17 +2,20 @@
 # The checks, in five tiers. Each tier includes the one before it.
 #
 #   tools/check.sh quick     what builds nothing: the repository rules, the
-#                            documentation check, and the formatting of the
-#                            files changed against origin/main. The pre-push
-#                            hook runs it; CI is the full check.
+#                            documentation check, the formatting of the
+#                            files changed against origin/main, and, where a
+#                            shader container changed, the WGSL of all of them
+#                            in a browser. The pre-push hook runs it; CI is
+#                            the full check.
 #   tools/check.sh changed   also clang-development built, and the tests the
 #                            change reaches but the integration ones.
 #   tools/check.sh pr        what the pull request check runs: every rule on
 #                            every file, clang-development and clang-sanitize
 #                            built, the reached tests in both trees,
-#                            gcc-debug and wasm-development built, and the
-#                            integration tests the change reaches in
-#                            clang-development, a few at a time.
+#                            gcc-debug and wasm-development built, every
+#                            shader's WGSL in a browser, and the integration
+#                            tests the change reaches in clang-development, a
+#                            few at a time.
 #   tools/check.sh full      what main runs after a merge: every test in
 #                            clang-sanitize, gcc-debug and clang-thread, the
 #                            web build and its tests, the web page against the
@@ -315,9 +318,8 @@ in_parallel() {
     done
 }
 
-# The web page against the native dedicated server over WebTransport, and
-# every engine shader's WGSL compiled by the browser's WebGPU.
-web_steps() {
+# The web page against the native dedicated server over WebTransport.
+web_page() {
     step "web page"
     if tools/node_page.sh hosts/web_client/tests/browser_page.mjs \
         out/clang-development/hosts/dedicated_server/rawframe-server \
@@ -327,18 +329,41 @@ web_steps() {
         tail -30 out/web-page.log
         fail "web page"
     fi
+}
+
+# Every engine shader's WGSL compiled by the browser's WebGPU, which takes a
+# few seconds and nothing built. A shader that every device here draws with can
+# still be one that no browser compiles. Skipped without Node, Puppeteer or its
+# browser, unless RAWFRAME_REQUIRE_BROWSER says the machine has them.
+web_shaders() {
     step "web shaders"
     local status=0
-    RAWFRAME_NODE_MODULES="${RAWFRAME_NODE_MODULES:-/opt/webtest/node_modules}" \
-        PUPPETEER_CACHE_DIR="${PUPPETEER_CACHE_DIR:-/opt/webtest/cache}" \
-        tools/node_page.sh tools/check_wgsl.mjs "$root" >out/web-shaders.log 2>&1 || status=$?
-    if [ "$status" -eq 77 ]; then
-        echo "web shaders skipped: no Puppeteer or no browser for it"
+    mkdir -p out
+    if ! command -v node >/dev/null; then
+        echo "no Node" >out/web-shaders.log
+        status=77
+    else
+        RAWFRAME_NODE_MODULES="${RAWFRAME_NODE_MODULES:-/opt/webtest/node_modules}" \
+            PUPPETEER_CACHE_DIR="${PUPPETEER_CACHE_DIR:-/opt/webtest/cache}" \
+            tools/node_page.sh tools/check_wgsl.mjs "$root" >out/web-shaders.log 2>&1 || status=$?
+    fi
+    if [ "$status" -eq 77 ] && [ -z "${RAWFRAME_REQUIRE_BROWSER:-}" ]; then
+        echo "web shaders skipped: $(tail -1 out/web-shaders.log)"
     elif [ "$status" -ne 0 ]; then
         tail -30 out/web-shaders.log
         fail "web shaders"
     else
         grep '^page: [0-9]' out/web-shaders.log
+    fi
+}
+
+# The same where the change has a container of them.
+web_shaders_changed() {
+    local base
+    base=$(git merge-base HEAD origin/main 2>/dev/null || echo HEAD)
+    if [ -n "$(git diff --name-only "$base" -- '*.mrsc' tools/check_wgsl.mjs)" ] ||
+        [ -n "$(git ls-files --others --exclude-standard '*.mrsc')" ]; then
+        web_shaders
     fi
 }
 
@@ -410,12 +435,14 @@ run_part() {
     wasm-development)
         [ "$tier" = pr ] && select=none
         build_and_test wasm-development "$select" every "$jobs"
+        [ "$tier" != pr ] || web_shaders
         if [ "$tier" != pr ] && [ "$failures" -eq 0 ]; then
             # The native programs the pages play against.
             build_and_test clang-development none every "$jobs" rawframe-server rawframe-export rawframe-cook \
                 rawframe-build rawframe-bots
             [ "$failures" -eq 0 ] || return 0
-            web_steps
+            web_page
+            web_shaders
             web_plays
         fi
         ;;
@@ -435,8 +462,11 @@ run_tier() {
     rules
     format
     case "$tier" in
-    quick) ;; # The rules and the format alone.
+    quick) # The rules and the format alone, and a changed shader in a browser.
+        web_shaders_changed
+        ;;
     changed)
+        web_shaders_changed
         build_and_test clang-development reached unit "$jobs"
         ;;
     pr)
@@ -451,13 +481,15 @@ run_tier() {
         if [ "$failures" -eq 0 ]; then
             build_and_test clang-development reached integration "$jobs"
         fi
+        web_shaders
         ;;
     full | nightly)
         # Slowest first, as in_parallel hands out the jobs.
         in_parallel "clang-thread all unit" "clang-sanitize all unit" "gcc-debug all unit" \
             "clang-development all unit" "wasm-development all every"
         if [ "$failures" -eq 0 ]; then
-            web_steps
+            web_page
+            web_shaders
             web_plays
             build_and_test clang-development all integration "$jobs"
         fi

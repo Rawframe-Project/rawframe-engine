@@ -14,7 +14,7 @@ It never compromises on:
 
 ```sh
 cmake --preset clang-development && cmake --build out/clang-development   # the daily tree
-tools/check.sh quick          # what the pre-push hook runs: rules, docs, format (< 30 s)
+tools/check.sh quick          # what the pre-push hook runs: rules, docs, format (< 30 s; 45 with a changed shader)
 tools/check.sh changed        # also the tests the change reaches (< 2 min)
 tools/check.sh pr             # what the pull request check runs; full and nightly go further
 ctest --test-dir out/clang-development -R '^world$'                 # one module's tests
