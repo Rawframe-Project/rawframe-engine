@@ -528,13 +528,17 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
     for (const world_kest::GameVfxResource& kEffect : game.vfx()) {
         loaded.documents.emplace(kEffect.id, kEffect.document);
     }
-    for (const physics3d::BodyMesh& kMesh : game.meshes()) {
-        SceneMesh made{.id = kMesh.id, .mesh = kMesh.mesh, .ground = kMesh.ground};
+    // A game may have one large ground, or many small ones: shared either way.
+    loaded.meshes.resize(game.meshes().size());
+    RAWFRAME_TRY(execution::share(helpers, loaded.meshes.size(), [&](std::size_t at) -> result::Status {
+        const physics3d::BodyMesh& kMesh = game.meshes()[at];
+        SceneMesh& made = loaded.meshes[at];
+        made = SceneMesh{.id = kMesh.id, .mesh = kMesh.mesh, .ground = kMesh.ground};
         if (made.ground != nullptr) {
             RAWFRAME_TRY_ASSIGN(made.cut, cutOf(*made.ground, helpers));
         }
-        loaded.meshes.push_back(std::move(made));
-    }
+        return {};
+    }));
     return loaded;
 }
 
