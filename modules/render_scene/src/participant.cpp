@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -587,7 +588,7 @@ public:
 private:
     /// Beside the Host's thread, the one that draws and the one that hands a
     /// frame to the device there is a fourth to work on the scene.
-    const bool kQueuesBeside = execution::effectiveParallelism() >= 4;
+    const bool kQueuesBeside = std::getenv("RF_ONE_ROW") == nullptr && execution::effectiveParallelism() >= 4;
 
     /// The client's World copied out, and the eye moved to its player,
     /// through the player's camera if it has one.

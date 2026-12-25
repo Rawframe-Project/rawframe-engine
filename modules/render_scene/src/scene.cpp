@@ -9,6 +9,7 @@
 #include "lines.h"
 #include "mirror.h"
 #include "probes.h"
+#include "rawframe/base/rf_lap.h"
 #include "rawframe/base/steps.h"
 #include "rawframe/material/material.h"
 #include "rawframe/physics3d/components.h"
@@ -700,13 +701,21 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         beside.camera = &camera;
         beside.eyes = &eyes;
         beside.thread->begin();
-        choose(camera);
+        {
+            const base::RfLap kLap{"choose"};
+            choose(camera);
+        }
+        const base::RfLap kLap{"wait for particles and mirror"};
         beside.thread->finish();
     } else {
+        base::RfPart part{"choose"};
         choose(camera);
+        part.next("particles");
         playParticles(camera, eyes);
+        part.next("mirror");
         reflect(camera);
     }
+    const base::RfLap kRest{"casters and the rest"};
     lendShadows();
     close(camera);
     castIntoCascades(camera);
