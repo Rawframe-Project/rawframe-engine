@@ -276,14 +276,18 @@ result::Result<std::vector<Collaborator>> readCollaborators(std::string_view tex
     return read;
 }
 
+/// The most bytes of answers on their way to one collaborator: one of the
+/// largest, and its newline.
+constexpr std::size_t kMostQueuedBytes = authoring::kMaximumSessionRecordBytes + 1;
+
 network::ProviderProfile authoringProfile(std::size_t collaborators) noexcept {
     return network::ProviderProfile{.application = network::kAuthoringApplication,
                                     .maximumConnections = collaborators,
                                     .maximumStreamsPerConnection = 1,
-                                    .maximumStreamSend = authoring::kMaximumSessionRecordBytes + 1,
+                                    .maximumStreamSend = kMostQueuedBytes,
                                     .maximumDatagram = 1,
                                     .maximumQueuedEvents = 1024,
-                                    .maximumQueuedBytes = authoring::kMaximumSessionRecordBytes + 1};
+                                    .maximumQueuedBytes = kMostQueuedBytes};
 }
 
 struct AuthoringHost::State {
@@ -474,7 +478,19 @@ struct AuthoringHost::State {
         if (kNamed == "authoring.cook" && kReply.empty()) {
             cooking = connection;
         }
-        send(connection, client, kReply);
+        // More than the link still takes would end it, though only this answer is
+        // too large: said so, and the collaborator goes on.
+        const std::size_t kTaken = provider->pendingBytes(network::ConnectionId{connection}, *client.stream);
+        const bool kFits = kReply.size() <= kMostQueuedBytes - std::min(kMostQueuedBytes, kTaken);
+        send(connection,
+             client,
+             kFits ? kReply
+                   : refusalLine(kAnswerId,
+                                 authoring::AuthoringError::LimitExceeded,
+                                 "the answer is " + std::to_string(kReply.size()) +
+                                     " bytes, and the host has at most 16 MiB of answers on their way: ask for less "
+                                     "at a time" +
+                                     (kNeeds->changes ? "; what was asked for is done" : "")));
         if (kNeeds->presence) {
             presenceChanged = true;
         }
