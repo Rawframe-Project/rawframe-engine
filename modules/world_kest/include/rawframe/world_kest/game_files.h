@@ -17,6 +17,7 @@
 #include "rawframe/composition/participant.h"
 #include "rawframe/content/composition_record.h"
 #include "rawframe/content/identity.h"
+#include "rawframe/execution/share.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/physics3d/physics.h"
@@ -226,7 +227,8 @@ public:
     /// the description's directory that name them.
     [[nodiscard]] static result::Result<GameFiles> fromDirectory(const std::filesystem::path& path,
                                                                  game_content::GameContent* content = nullptr,
-                                                                 MeshReading meshes = MeshReading::Cooked);
+                                                                 MeshReading meshes = MeshReading::Cooked,
+                                                                 const execution::Helpers& helpers = {});
 #endif
     /// The same game from its files held in memory, by their paths relative
     /// to the description's directory: `description` is the description's
@@ -235,7 +237,8 @@ public:
     /// that hold a game's sources rather than a disk's.
     [[nodiscard]] static result::Result<GameFiles> fromHeld(std::string_view description,
                                                             std::vector<std::pair<std::string, std::string>> files,
-                                                            game_content::GameContent* content = nullptr);
+                                                            game_content::GameContent* content = nullptr,
+                                                            const execution::Helpers& helpers = {});
     /// The game whose cooked description is `description` in `content`:
     /// its documents from the description's record, each scene from
     /// the scene resource it names, each mesh from the mesh resource
@@ -245,9 +248,11 @@ public:
     /// it names.
     /// Admits their representations, and waits for each read. Refused when
     /// a read fails, a record does not read, or the description uses a
-    /// name the record does not answer.
+    /// name the record does not answer. `helpers` share what is decoded, here
+    /// as in the others.
     [[nodiscard]] static result::Result<GameFiles> fromContent(game_content::GameContent& content,
-                                                               content::ResourceId description);
+                                                               content::ResourceId description,
+                                                               const execution::Helpers& helpers = {});
 
     [[nodiscard]] bool named() const noexcept {
         return named_;
@@ -416,7 +421,8 @@ private:
     [[nodiscard]] static result::Result<GameFiles> fromReader(std::string_view description,
                                                               const Reader& reader,
                                                               game_content::GameContent* content,
-                                                              MeshReading reading = MeshReading::Cooked);
+                                                              MeshReading reading,
+                                                              const execution::Helpers& helpers);
     struct Named {
         std::string name;
         std::string text;
@@ -439,7 +445,9 @@ private:
     result::Status readInstanced(const std::function<result::Result<std::string>(base::Bits128)>& read);
     /// Reads and decodes the description's meshes, the resources
     /// `resources` names in the order of its lines, from `content`.
-    result::Status readMeshes(game_content::GameContent* content, const std::vector<base::Bits128>& resources);
+    result::Status readMeshes(game_content::GameContent* content,
+                              const std::vector<base::Bits128>& resources,
+                              const execution::Helpers& helpers);
     /// Reads and parses each of `tilemaps_` from `content`.
     result::Status readTilemaps(game_content::GameContent* content);
     /// Reads every clip and mask the animators' graphs name, every skeleton

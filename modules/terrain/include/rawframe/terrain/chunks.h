@@ -52,5 +52,9 @@ struct Chunk {
 /// none. A chunk with a hole, or with one right past its border, has its first
 /// level alone, so the hole keeps its shape however far it is.
 [[nodiscard]] result::Result<std::vector<Chunk>> chunksOf(const Ground& ground);
+/// How many rows of squares it has, and the chunks of one of them, each row by
+/// itself, for one who shares them out.
+[[nodiscard]] std::uint32_t chunkRows(const Ground& ground) noexcept;
+[[nodiscard]] result::Result<std::vector<Chunk>> chunksOf(const Ground& ground, std::uint32_t row);
 
 } // namespace rawframe::terrain

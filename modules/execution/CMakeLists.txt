@@ -9,6 +9,7 @@ rawframe_module(NAME execution
         src/job_scope.cpp
         src/operation.cpp
         src/parallelism.cpp
+        src/share.cpp
         src/time.cpp
     DEPS diagnostics result base
 )

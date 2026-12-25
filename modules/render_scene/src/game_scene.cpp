@@ -71,7 +71,8 @@ result::Status whole(const cover::Cover& cover, const world_kest::GameFiles& fil
 
 } // namespace
 
-result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const kest::Program& program) {
+result::Result<GameScene>
+loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, const execution::Helpers& helpers) {
     const world_kest::GameDescription& kDescription = game.description();
     GameScene loaded;
     const auto kOne = [](std::optional<schema::ComponentTypeId>& slot,
@@ -530,7 +531,7 @@ result::Result<GameScene> loadGameScene(const world_kest::GameFiles& game, const
     for (const physics3d::BodyMesh& kMesh : game.meshes()) {
         SceneMesh made{.id = kMesh.id, .mesh = kMesh.mesh, .ground = kMesh.ground};
         if (made.ground != nullptr) {
-            RAWFRAME_TRY_ASSIGN(made.cut, cutOf(*made.ground));
+            RAWFRAME_TRY_ASSIGN(made.cut, cutOf(*made.ground, helpers));
         }
         loaded.meshes.push_back(std::move(made));
     }
