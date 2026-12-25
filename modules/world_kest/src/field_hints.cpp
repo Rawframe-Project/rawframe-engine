@@ -66,7 +66,7 @@ const auto kEngineHints = std::to_array<EngineHint>({
     {.type = "rawframe.model.SkyChange", .field = "share", .least = 0.0, .most = 1.0},
     {.type = "rawframe.model.SunShadows", .field = "distance", .unit = "m", .least = 0.0, .most = 10000.0},
     {.type = "rawframe.model.SunShadows", .field = "first", .unit = "m", .least = 0.0},
-    {.type = "rawframe.model.SunDisc", .field = "luminance", .unit = "cd/m2", .least = 0.0},
+    {.type = "rawframe.model.SunDisc", .field = "share", .least = 0.0},
     {.type = "rawframe.model.SunDisc", .field = "halo", .unit = "cd/m2", .least = 0.0},
     {.type = "rawframe.model.SunDisc", .field = "spread", .unit = "rad", .least = 0.0},
     {.type = "rawframe.model.Stars", .field = "luminance", .unit = "cd/m2", .least = 0.0},

@@ -288,7 +288,7 @@ public float3 airOnward(Air air, float3 start, float3 placed, float3 light, floa
 public float3 airOverSky(Air air, float3 toward, float3 light, float exposure)
 {
     const float passes = airPassesSky(air, toward);
-    return bounded(bounded(light) * passes + airAdded<false>(air, float3(0.0), toward, 1e7, passes) * exposure);
+    return bounded(light * passes + airAdded<false>(air, float3(0.0), toward, 1e7, passes) * exposure);
 }
 
 // The light at `placed`, relative to the eye, of which `seen` arrived with

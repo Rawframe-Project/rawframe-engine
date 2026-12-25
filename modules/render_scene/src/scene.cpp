@@ -57,6 +57,12 @@ constexpr std::uint32_t kGround = 0x7C7C7CFF;
 /// default sun's; and the most a sun's may, twenty degrees.
 constexpr float kSunAngle = 0.0093F;
 constexpr float kMostSunAngle = 0.35F;
+/// How bright the sun's disc is on the average beside its middle, dimming to
+/// its edge as 0.4 + 0.6 cos (sky.slang); and the most its middle is times as
+/// bright, in candela per square meter, as its light is in lux: a disc of a
+/// thousandth the sun's width.
+constexpr float kLimb = 0.8F;
+constexpr float kMostDisc = 1.9e10F;
 
 /// Where the identities a ground's chunks take begin: far from those the
 /// engine's meshes have, and stepped past any a game gives.
@@ -154,8 +160,15 @@ void Scene::State::lights() {
     }
     if (sunDiscNow.has_value()) {
         const float kSpread = kSound(sunDiscNow->spread);
+        // The disc's middle, whose light over all the disc is the sun's: that
+        // over the disc's solid angle, and over the four fifths of the middle
+        // that a disc dimming to its edge has on the average. One as wide as
+        // nothing is not seen.
+        const float kHalf = frame.lights.sunWidth / 2;
+        const float kDisc = std::numbers::pi_v<float> * kHalf * kHalf * kLimb;
+        const float kShare = kDisc > 0 ? std::min(kSound(sunDiscNow->share) / kDisc, kMostDisc) : 0;
         for (std::size_t channel = 0; channel < 3; ++channel) {
-            frame.lights.disc[channel] = kSunColor[channel] * kSound(sunDiscNow->luminance);
+            frame.lights.disc[channel] = frame.lights.sun[channel] * kShare;
             // A glow no wider than nought is none.
             frame.lights.halo[channel] = kSpread > 0 ? kSunColor[channel] * kSound(sunDiscNow->halo) : 0;
         }

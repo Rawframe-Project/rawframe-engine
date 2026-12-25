@@ -386,7 +386,7 @@ RAWFRAME_TEST(WhatTheSkyGivesAndTheSunsDiscAreTheGames) {
     Sun sun{.directionY = -1, .illuminance = 1000, .color = 0xFF0000FF, .angle = 0.01F};
     SkyChange change{.environment = 0xe7e, .share = 0.25F};
     SkyLight given{.share = 0.5F, .luminance = 300, .above = 0x0000FFFF, .below = 0x00FF00FF};
-    SunDisc disc{.luminance = 4000, .halo = 500, .spread = 0.02F};
+    SunDisc disc{.share = 2, .halo = 500, .spread = 0.02F};
     const auto kFrame = [&]() -> const SceneLights& {
         RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &sun).has_value() &&
                         rig.world.insertErased(kLight, *rig.schema->find(kSkyLightId), &given).has_value() &&
@@ -395,20 +395,26 @@ RAWFRAME_TEST(WhatTheSkyGivesAndTheSunsDiscAreTheGames) {
         return rig.frame({}).lights;
     };
     const SceneLights kGiven = kFrame();
-    // The sky as it looks stays; the disc is in the sun's color.
-    RAWFRAME_EXPECT(
-        kGiven.skyShare == 0.5F && kGiven.sky == kBare.sky && kGiven.above == (std::array<float, 3>{0, 0, 300}) &&
-        kGiven.below == (std::array<float, 3>{0, 300, 0}) && kGiven.disc == (std::array<float, 3>{4000, 0, 0}) &&
-        kGiven.halo == (std::array<float, 3>{500, 0, 0}) && kGiven.haloSpread == 0.02F &&
-        kGiven.nextEnvironment == 0xe7e && kGiven.nextShare == 0.25F);
+    // The sky as it looks stays; the disc is in the sun's color, and all of it
+    // twice as bright as the sun lights: its middle, over four fifths of it.
+    const float kDisc = 2 * 1000 / (std::numbers::pi_v<float> * 0.005F * 0.005F * 0.8F);
+    RAWFRAME_EXPECT(kGiven.skyShare == 0.5F && kGiven.sky == kBare.sky &&
+                    kGiven.above == (std::array<float, 3>{0, 0, 300}) &&
+                    kGiven.below == (std::array<float, 3>{0, 300, 0}) && near(kGiven.disc[0] / kDisc, 1, 0.001F) &&
+                    kGiven.disc[1] == 0 && kGiven.disc[2] == 0 && kGiven.halo == (std::array<float, 3>{500, 0, 0}) &&
+                    kGiven.haloSpread == 0.02F && kGiven.nextEnvironment == 0xe7e && kGiven.nextShare == 0.25F);
     // What is not finite or below nought is none; a glow of no width too.
     given = {.share = -1, .luminance = std::numeric_limits<float>::infinity()};
-    disc = {.luminance = std::numeric_limits<float>::quiet_NaN(), .halo = 500, .spread = 0};
+    disc = {.share = std::numeric_limits<float>::quiet_NaN(), .halo = 500, .spread = 0};
     // A change goes no further than the picture it is to.
     change.share = 7;
     const SceneLights kBroken = kFrame();
     RAWFRAME_EXPECT(kBroken.skyShare == 0 && kBroken.above == kNone && kBroken.below == kNone &&
                     kBroken.disc == kNone && kBroken.halo == kNone && kBroken.nextShare == 1);
+    // Nor has a sun as wide as nothing a disc to see.
+    disc.share = 1;
+    sun.angle = 0;
+    RAWFRAME_EXPECT(kFrame().disc == kNone);
 }
 
 RAWFRAME_TEST(CloudsAndStarsAreMadeSoundAndCloudsDriftWithoutAJump) {

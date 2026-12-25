@@ -341,7 +341,7 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
     RAWFRAME_TRY(kLaidOut(loaded.sunDisc.has_value(),
                           "rawframe.model.SunDisc",
                           sizeof(SunDisc),
-                          {{"luminance", offsetof(SunDisc, luminance)},
+                          {{"share", offsetof(SunDisc, share)},
                            {"halo", offsetof(SunDisc, halo)},
                            {"spread", offsetof(SunDisc, spread)}}));
     RAWFRAME_TRY(kLaidOut(loaded.sunShadows.has_value(),

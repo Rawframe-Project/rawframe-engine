@@ -231,7 +231,7 @@ struct SunShadows {
 
 /// `rawframe.model.SunDisc` as C++ reads it.
 struct SunDisc {
-    float luminance = 0;
+    float share = 0;
     float halo = 0;
     float spread = 0;
 };

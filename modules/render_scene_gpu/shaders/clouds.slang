@@ -45,6 +45,11 @@ public struct Clouds
 // (`blocks.cpp` finds where each begins, for a share of the sky, by these).
 static const float kHeapsEdge = 0.16;
 static const float kStreaksEdge = 0.12;
+// How deep the thickest streak and heap are to light that goes straight
+// through (Beer and Lambert's optical depth): a veil the sun still dazzles
+// through, and a cloud that hides it.
+static const float kStreaksDepth = 2.5;
+static const float kHeapsDepth = 60.0;
 // The layers bend down to the horizon as if the Earth were smaller than it
 // is, by the least a way may climb: the clouds there keep their shape.
 static const float kLeastClimb = 0.09;
@@ -119,9 +124,12 @@ float ahead(float cosine, float g)
     return (1.0 - g * g) / (bent * sqrt(bent));
 }
 
-// The light `behind` seen along `toward` through the clouds, with theirs.
-public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 behind)
+// The light `behind` seen along `toward` through the clouds, with theirs. A
+// share of it comes through the thickest, scattered. `straight` is how much of
+// a light as small as the sun comes through unscattered, next to nothing there.
+public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 behind, out float straight)
 {
+    straight = 1.0;
     const float climb = max(toward.y, 0.0);
     // How far off the way meets a layer, and how wide the pixel is there, for
     // each it is above the eye.
@@ -153,6 +161,7 @@ public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 b
             smoothstep(clouds.cover.y, clouds.cover.y + kStreaksEdge, 0.5 + 0.25 * bank + 0.3 * threads);
         const float3 lit = clouds.sun.rgb * (0.85 + 0.15 * ahead(cosine, 0.5)) + clouds.around.rgb * 0.4;
         seen = lerp(seen, lit, thin * shows * 0.7);
+        straight *= exp(-kStreaksDepth * thin * shows);
     }
     if (clouds.cover.x < 1.0)
     {
@@ -179,6 +188,7 @@ public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 b
             const float3 lit =
                 clouds.sun.rgb * (reaches * phase) + clouds.around.rgb * (0.7 + 0.2 * (1.0 - deep));
             seen = lerp(seen, lit, body);
+            straight *= exp(-kHeapsDepth * deep * shows);
         }
     }
     return seen;
