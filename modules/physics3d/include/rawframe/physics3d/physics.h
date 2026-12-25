@@ -286,7 +286,8 @@ public:
     /// (rawframe.physics's `invalid_document`), a processor that cannot run
     /// the build's kernels (`unsupported`), and a process with no room for
     /// another physics world (`capacity`; Maul3D keeps 64). `helpers` share the
-    /// meshes among them.
+    /// meshes among them and help with each step, which gives the same bits
+    /// however many do; they outlive it.
     [[nodiscard]] static result::Result<std::unique_ptr<Physics3D>> create(const Physics3DSettings& settings,
                                                                            const execution::Helpers& helpers = {});
     ~Physics3D() override;

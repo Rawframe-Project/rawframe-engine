@@ -3,6 +3,8 @@
 // bodies' components.
 
 #include "busy.h"
+#include "rawframe/execution/cancellation.h"
+#include "rawframe/execution/executor.h"
 #include "rawframe/test/test.h"
 
 #include <algorithm>
@@ -106,4 +108,41 @@ RAWFRAME_TEST(AStateOfAnotherBodyThanItsComponentMakesIsRefused) {
     RAWFRAME_EXPECT(!kTakes([](Body2D& body) {
         body.collisionClass = 99;
     }));
+}
+
+RAWFRAME_TEST(AStepGivesTheSameBitsHoweverManyWorkersHelp) {
+    // Piles of crates that fall into one another: every phase of the step has
+    // enough to share out, and one restored on the way has its helpers too.
+    const auto kPlay = [](std::size_t workers) {
+        execution::Executor executor{
+            {.kind = execution::ExecutorKind::Cpu, .workers = std::max<std::size_t>(workers, 1)}};
+        RAWFRAME_EXPECT(executor.admitOwner(execution::OwnerId{1}, {.maximumPendingTasks = 4}).has_value());
+        const execution::ManualClock clock;
+        execution::CancellationScope scope{clock};
+        execution::Helpers helpers;
+        if (workers > 0) {
+            helpers = {.executor = &executor, .owner = execution::OwnerId{1}, .scope = &scope};
+        }
+        Busy first{{}, helpers};
+        const auto kBox = static_cast<std::uint8_t>(Shape::Box);
+        first.body({.shape = kBox, .width = 20, .height = 0.5F, .friction = 0.6F}, {.y = -0.5});
+        for (int index = 0; index < 512; ++index) {
+            first.body({.motion = static_cast<std::uint8_t>(Motion::Dynamic),
+                        .shape = kBox,
+                        .width = 0.5F,
+                        .height = 0.5F,
+                        .density = 1,
+                        .friction = 0.6F},
+                       {.x = ((index % 16) - 8) * 1.05, .y = 0.6 + ((index / 16) * 1.1)});
+        }
+        first.run(60);
+        Busy second{{}, helpers};
+        RAWFRAME_EXPECT(restore(first.capture(), second).empty());
+        second.run(30);
+        return second.physics->digest();
+    };
+    const std::uint64_t kAlone = kPlay(0);
+    for (const std::size_t kWorkers : {1U, 2U, 8U}) {
+        RAWFRAME_EXPECT(kPlay(kWorkers) == kAlone);
+    }
 }

@@ -1,4 +1,5 @@
 #include "rawframe/composition/composition.h"
+#include "rawframe/physics/step_workers.h"
 #include "rawframe/physics2d/physics.h"
 #include "rawframe/physics2d/registrar.h"
 #include "rawframe/world_runtime/simulation.h"
@@ -28,7 +29,11 @@ public:
             plan_ = nullptr;
             return {};
         }
-        RAWFRAME_TRY_ASSIGN(physics_, Physics2D::create(*plan_->physics2d()));
+        RAWFRAME_TRY_ASSIGN(
+            physics_,
+            Physics2D::create(
+                *plan_->physics2d(),
+                {.executor = context.cpuExecutor(), .owner = context.owner(), .scope = &context.scope()}));
         RAWFRAME_TRY(simulation->addSystems(*physics_));
         RAWFRAME_TRY(simulation->addCheckpointPart(*physics_));
         plan_->attach(physics_.get());
@@ -110,6 +115,7 @@ void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept
         .scope = composition::LifetimeScope::World,
         .requiredCapabilities = kNeeds,
         .optionalCapabilities = kMaybe,
+        .executor = {.cpu = true, .quota = {.maximumPendingTasks = physics::kMostStepWorkers}},
         .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(100)},
         .observabilityIdentity = "physics2d.world",
         .budgetOwner = "world",
