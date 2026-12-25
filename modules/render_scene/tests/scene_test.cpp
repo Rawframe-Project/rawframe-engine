@@ -971,6 +971,7 @@ RAWFRAME_TEST(AHeadsetsEyesDrawTheSameParticles) {
         emitters[at].sun.middle[0] = kMiddle[0];
     }
     RAWFRAME_EXPECT(kLeft.emitters == emitters);
+    RAWFRAME_EXPECT(!kLeft.order.empty() && kLeft.order == kRight.order);
     RAWFRAME_EXPECT(kLeft.records.size() > 20 && kLeft.records.size() == kRight.records.size());
     for (std::size_t at = 0; at < std::min(kLeft.records.size(), kRight.records.size()); ++at) {
         particles::ParticleRecord moved = kRight.records[at];

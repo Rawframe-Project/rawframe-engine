@@ -304,7 +304,7 @@ void Particles::faceSun(const Frame& frame, std::span<Placed> drawn, const Viewe
     }
 }
 
-void Particles::giveTurns(Frame& frame, const Viewer& viewer) {
+void Particles::giveTurns(Frame& frame, const Viewer& viewer, std::size_t most) {
     if (!viewer.forward.has_value() || frame.emitters.size() < 2) {
         return;
     }
@@ -339,6 +339,21 @@ void Particles::giveTurns(Frame& frame, const Viewer& viewer) {
         }
         ends = std::move(fewer);
     }
+    // A lit one is drawn into its body's thickness too, and one of a body that
+    // the sun shines on into both pictures of that body as the sun sees it.
+    std::vector<Drawn> drawn;
+    std::ranges::transform(frame.emitters, std::back_inserter(drawn), [](const EmitterDraw& each) {
+        const bool kHaze = isHaze(each);
+        return Drawn{.picture = (each.material * 2) + (each.streak > 0 ? 1 : 0),
+                     .draws = 1U + (kHaze ? 1U : 0U) + (kHaze && each.sun.width > 0 ? 2U : 0U)};
+    });
+    // What only shades is drawn into the last two, a run a material.
+    std::vector<std::uint32_t> shading;
+    std::ranges::transform(frame.unseen, std::back_inserter(shading), &EmitterDraw::material);
+    std::ranges::sort(shading);
+    const auto kTwice = std::ranges::unique(shading);
+    shading.erase(kTwice.begin(), kTwice.end());
+    joinTurns(turns, drawn, most - std::min(most, 2 * shading.size()));
 }
 
 std::size_t joinTurns(std::vector<Turn>& turns, std::span<const Drawn> emitters, std::size_t most) {
@@ -372,16 +387,16 @@ std::size_t joinTurns(std::vector<Turn>& turns, std::span<const Drawn> emitters,
     }
     // What each picture's run in the stretch at hand is drawn, and which
     // stretch that was.
-    struct Seen {
+    struct Last {
         std::size_t stretch = 0;
         std::uint32_t draws = 0;
     };
-    std::vector<Seen> seen(pictures);
+    std::vector<Last> last(pictures);
     // The draws of stretches whose near end is at least `share` of their far
     // one, and where they begin among the runs.
     std::vector<std::size_t> begins;
     const auto kCut = [&](float share) {
-        std::ranges::fill(seen, Seen{});
+        std::ranges::fill(last, Last{});
         begins.clear();
         std::size_t made = 0;
         float far = 0;
@@ -391,7 +406,7 @@ std::size_t joinTurns(std::vector<Turn>& turns, std::span<const Drawn> emitters,
                 begins.push_back(at);
                 far = kRun.far;
             }
-            Seen& its = seen[kRun.picture];
+            Last& its = last[kRun.picture];
             if (its.stretch != begins.size()) {
                 its = {.stretch = begins.size()};
             }
@@ -468,7 +483,7 @@ void Particles::update(Frame& frame,
     for (const Placed& kEach : drawn) {
         (kEach.unseen ? frame.unseen : frame.emitters).push_back(kEach.draw);
     }
-    giveTurns(frame, viewer);
+    giveTurns(frame, viewer, limits.maximumDraws);
     makeRibbons(frame, trails, beams, viewer, materials, limits);
 }
 

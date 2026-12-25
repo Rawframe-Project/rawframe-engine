@@ -427,15 +427,15 @@ RAWFRAME_TEST(ParticlesTakeTurnsByWhereTheyAreWhosesoeverTheyAre) {
     vfx::Emitter other = one;
     other.name = "other";
     other.material = 5;
-    const auto kPlayed = [&](std::uint32_t otherPicture) {
-        Rig rig{effectOf({one, other})};
+    const auto kPlayed = [&](std::uint32_t otherPicture, std::size_t draws) {
+        Rig rig{effectOf({one, other}), {.maximumDraws = draws}};
         static_cast<void>(rig.place(-10));
         rig.materials = {{5, otherPicture}};
         static_cast<void>(rig.run(12, 0.125F));
         return rig;
     };
     // Every particle once, and of one picture each no nearer than the next.
-    const Rig kAlike = kPlayed(0);
+    const Rig kAlike = kPlayed(0, 1);
     const Frame& kFrame = kAlike.frame;
     RAWFRAME_EXPECT(kFrame.emitters.size() == 2 && kFrame.order.size() == kFrame.records.size());
     std::set<std::uint32_t> told;
@@ -453,8 +453,14 @@ RAWFRAME_TEST(ParticlesTakeTurnsByWhereTheyAreWhosesoeverTheyAre) {
         }
     }
     RAWFRAME_EXPECT(sorted && told.size() == kFrame.records.size() && changes > 20);
-    // The same of two pictures: who draws them joins them.
-    RAWFRAME_EXPECT(kPlayed(1).frame.order == kFrame.order);
+    // The same of two pictures, as long as there are draws for it.
+    RAWFRAME_EXPECT(kPlayed(1, 1024).frame.order == kFrame.order);
+    const std::vector<Turn> kHeld = kPlayed(1, 20).frame.order;
+    std::size_t runs = 1;
+    for (std::size_t at = 1; at < kHeld.size(); ++at) {
+        runs += kHeld[at - 1].emitter != kHeld[at].emitter ? 1 : 0;
+    }
+    RAWFRAME_EXPECT(kHeld.size() == told.size() && runs > 2 && runs <= 20);
 }
 
 RAWFRAME_TEST(TurnsOfManyMaterialsTakeNoMoreDrawsThanTheyMay) {

@@ -54,8 +54,7 @@ private:
     std::uint64_t own_ = 0;
 };
 
-/// A frame's uploads, and the draws of its particles: what all its views take
-/// from together. Kept from one frame to the next by what makes them.
+/// A frame's uploads, kept from one frame to the next by what makes them.
 class UploadBudget {
 public:
     /// A frame begins, which may upload `total` bytes.
@@ -74,27 +73,12 @@ public:
     /// far, and no more than the shares taken leave of it. They never stop,
     /// so without an end nothing that waits would ever come.
     [[nodiscard]] std::uint64_t needsLeft() const noexcept;
-    /// The most draws the particles of one more view may take, in all its
-    /// passes: half of what the views before it left of the frame's, so none
-    /// finds nothing, however many they are.
-    [[nodiscard]] std::size_t particleDrawsLeft() const noexcept {
-        return (kParticleDraws - particleDraws_) / 2;
-    }
-    /// A view's particles take `draws`. Those of a view may be more than it was
-    /// told, one a material at the least.
-    void takeParticleDraws(std::size_t draws) noexcept {
-        particleDraws_ += std::min(draws, kParticleDraws - particleDraws_);
-    }
     /// How many of the `written` bytes a frame uploaded in all nobody had
     /// named: neither needed nor taken from a share.
     [[nodiscard]] std::uint64_t unnamed(std::uint64_t written) const noexcept;
 
 private:
     friend class UploadShare;
-
-    /// The draws a frame's particles may take: with what each binds, a sixth of
-    /// the bytes a frame's commands may be.
-    static constexpr std::size_t kParticleDraws = 1024;
 
     /// What is left of the frame for what can wait.
     [[nodiscard]] std::uint64_t open() const noexcept;
@@ -110,7 +94,6 @@ private:
     std::uint64_t total_ = 0;
     std::uint64_t taken_ = 0;
     std::uint64_t needed_ = 0;
-    std::size_t particleDraws_ = 0;
     std::map<const void*, Drawer> drawers_;
 };
 

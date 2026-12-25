@@ -371,8 +371,8 @@ RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
     std::printf("particles drawn by five full views: %d of %d\n", static_cast<int>(kNow), static_cast<int>(kMost));
     RAWFRAME_EXPECT(kNow > kMost - kBeside && kNow <= kMost && kNow + kLeft == std::uint64_t{5} * kFull);
     // Twelve lit materials in each view, all through one another: some
-    // thousands of draws a view if every one kept its place. All five take no
-    // more than a frame's particles may, each material a run at the least.
+    // thousands of draws a view if every one kept its place. Each view has a
+    // fifth of a frame's, as a player gives it, and all five fit.
     SceneFrame many = seen(red(), 0, 1);
     constexpr std::uint32_t kKinds = 12;
     constexpr std::uint32_t kEach = 200;
@@ -395,6 +395,14 @@ RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
                                         .emitter = at % kKinds,
                                         .ahead = 10 - (static_cast<float>(at) / 1000)});
     }
+    const std::vector<particles::Drawn> kAlike = [] {
+        std::vector<particles::Drawn> made;
+        for (std::uint32_t kind = 0; kind < kKinds; ++kind) {
+            made.push_back({.picture = kind, .draws = 4});
+        }
+        return made;
+    }();
+    static_cast<void>(particles::joinTurns(many.particles.order, kAlike, particles::Limits{}.maximumDraws / 5));
     const std::uint32_t kPlain = (*framer)->statistics().mostUsed.commandBytes;
     const std::uint64_t kLit = kDrawn();
     full = many;
@@ -407,7 +415,7 @@ RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
     const std::uint32_t kMany = (*framer)->statistics().mostUsed.commandBytes;
     std::printf("commands of five views: %u bytes, with twelve materials through one another %u\n", kPlain, kMany);
     // Six draws to a chunk of four kilobytes.
-    RAWFRAME_EXPECT(kMany > kPlain && kMany - kPlain < (1024 + (5 * 4 * kKinds)) / 6 * 4096);
+    RAWFRAME_EXPECT(kMany > kPlain && kMany - kPlain < 1024 / 6 * 4096);
     full = seen(red(), 0, 0.001F);
     full.particles.records.resize(kFull, full.particles.records[0]);
     full.particles.emitters[0].count = kFull;

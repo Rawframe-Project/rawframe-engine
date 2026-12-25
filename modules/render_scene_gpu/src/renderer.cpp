@@ -933,7 +933,8 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(models->addLitPass(litReads));
         RAWFRAME_TRY(shades->addKeeping(models->motion()));
         // The trails and beams, then the particles, over the models' light,
-        // before anything reads it.
+        // before anything reads it, through the device half the
+        // canvas's share.
         const auto kKey = [](mrhiResourceId resource) {
             return render::requestKey(resource.index1, resource.generation);
         };
@@ -947,7 +948,6 @@ struct SceneRenderer::State {
                                          .depth = kKey(models->depth()),
                                          .sunMap = kKey(shadows->sunMap()),
                                          .uploadBytes = kParticleBytes,
-                                         .draws = open.uploads,
                                          .timed = &open}));
         unfinished = unfinished || particles->waits();
         RAWFRAME_TRY(capturing->declare(models->scene(), open.width, open.height, now.block.exposure[0]));

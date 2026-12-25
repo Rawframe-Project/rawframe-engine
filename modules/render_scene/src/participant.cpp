@@ -51,6 +51,7 @@ constexpr diagnostics::EventIdentity kVolumeUnknown{"scene", "scene_light_volume
 constexpr diagnostics::EventIdentity kVolumeUncooked{"scene", "scene_light_volume_uncooked"};
 constexpr diagnostics::EventIdentity kPlacedSummary{"scene", "scene_placed_summary"};
 constexpr diagnostics::EventIdentity kDebugSummary{"scene", "scene_debug_summary"};
+constexpr std::size_t kHeadsetEyes = 2;
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        world_kest::kGameFiles.name,
                                        game_content::kGameContent.name,
@@ -237,6 +238,13 @@ public:
         // are simulated and uploaded in the same frame.
         settings_.limits.particles.maximumParticles /= static_cast<std::uint32_t>(localPlayers_.size() + 1);
         settings_.limits.particles.maximumCoverCells /= localPlayers_.size() + 1;
+        // And their draws with every view one frame may hold, a headset's eyes
+        // and a mirror's in each of them too, whether it is drawn or not: a
+        // view's order never hangs on another's.
+        settings_.limits.particles.maximumDraws /=
+            (localPlayers_.size() + (preview_ != nullptr ? view::kMostPreviewViews : 1) +
+             (eyes_ != nullptr ? kHeadsetEyes : 0)) *
+            (game->mirror.has_value() ? 2 : 1);
         return {};
     }
 

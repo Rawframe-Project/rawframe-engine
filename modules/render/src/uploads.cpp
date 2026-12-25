@@ -50,7 +50,6 @@ void UploadBudget::begin(std::uint64_t total) noexcept {
     total_ = total;
     taken_ = 0;
     needed_ = 0;
-    particleDraws_ = 0;
     // A drawer that did not draw is forgotten.
     std::erase_if(drawers_, [](const auto& each) {
         return !each.second.asked;

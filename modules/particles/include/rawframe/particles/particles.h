@@ -291,6 +291,12 @@ struct Limits {
     /// hiding the light from one another, in cells of their covers: at the
     /// very most some three and a half milliseconds of a desktop's processor.
     std::uint64_t maximumCoverCells = 4'194'304;
+    /// The most draws a view's emitters may take in all the passes they are
+    /// drawn in (`joinTurns`): what one view alone may, with what each draw
+    /// binds a sixth of the bytes a frame's commands may be. Views that share a
+    /// frame have an even part each, whichever of them are drawn, so a view's
+    /// order hangs on nothing but its own particles.
+    std::size_t maximumDraws = 1024;
 };
 
 /// The shadow the body of an effect's lit particles casts, as the device
@@ -353,9 +359,9 @@ struct Frame {
     std::vector<EmitterDraw> unseen;
     std::vector<ParticleRecord> records;
     /// The emitters' particles farthest first, whichever emitter's they are, so
-    /// one within another's smoke lies where it is; who draws them joins them
-    /// (`joinTurns`). Empty where the emitters follow one another: in a flat
-    /// view, and where there is one.
+    /// one within another's smoke lies where it is, but for what the limit on
+    /// draws puts together (`joinTurns`). Empty where the emitters follow one
+    /// another: in a flat view, and where there is one.
     std::vector<Turn> order;
     /// The shadows of the lit bodies that are largest as seen, in view or
     /// not, and their cells.
@@ -512,7 +518,7 @@ private:
     /// Each channel's square toward the sun, about all of its bodies.
     void faceSun(const Frame& frame, std::span<Placed> drawn, const Viewer& viewer);
     /// The order the frame's particles are drawn in.
-    static void giveTurns(Frame& frame, const Viewer& viewer);
+    static void giveTurns(Frame& frame, const Viewer& viewer, std::size_t most);
     void makeRibbons(Frame& frame,
                      std::span<const TrailInstance> trails,
                      std::span<const BeamInstance> beams,
