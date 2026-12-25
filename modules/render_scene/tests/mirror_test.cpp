@@ -187,8 +187,8 @@ RAWFRAME_TEST(AModelIsAsFineAsEachPictureOfItShows) {
     RAWFRAME_EXPECT((kCoarse(2160) == std::array{false, false}));
     // Nor is one half as large, five centimeters off. The sun's last map has
     // texels of more than twice that, and a lamp beside it finer ones.
-    const world::EntityHandle kHalf =
-        rig.spawn({.mesh = kLevelled, .scaleX = 0.5F, .scaleY = 0.5F, .scaleZ = 0.5F}, physics3d::Pose3D{.x = 8, .y = 5, .z = -60});
+    const world::EntityHandle kHalf = rig.spawn({.mesh = kLevelled, .scaleX = 0.5F, .scaleY = 0.5F, .scaleZ = 0.5F},
+                                                physics3d::Pose3D{.x = 8, .y = 5, .z = -60});
     PointLight light{.lumens = 800, .range = 10, .color = 0xFFFFFFFF, .shadows = true};
     RAWFRAME_EXPECT(rig.world
                         .insertErased(rig.spawn({.mesh = kRock}, physics3d::Pose3D{.x = 8, .y = 7, .z = -60}),

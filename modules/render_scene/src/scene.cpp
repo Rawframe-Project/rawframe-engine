@@ -594,10 +594,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             const Vector kCenter = kPlaced(kChunk.center);
             const float kRadius = kChunk.radius * kLargest;
             draw.mesh = kChunk.mesh;
-            const bool kIn = kDraw(levelsSeen(kChunk.levels, kCenter, kRadius, kLargest, kHalfLine),
-                                   kCenter,
-                                   kRadius,
-                                   kAbout(kRadius));
+            const bool kIn = kDraw(
+                levelsSeen(kChunk.levels, kCenter, kRadius, kLargest, kHalfLine), kCenter, kRadius, kAbout(kRadius));
             chunks += kIn ? 1 : 0;
             frame.chunksCulled += kIn ? 0 : 1;
         }
@@ -981,8 +979,7 @@ void Scene::State::castIntoCascades(const SceneCamera& camera) {
                 })) {
                 continue;
             }
-            shadows.overLimit +=
-                casters.into(candidate, cascade.texel, settings.limits.maximumModels, shadows.casters);
+            shadows.overLimit += casters.into(candidate, cascade.texel, settings.limits.maximumModels, shadows.casters);
         }
         cascade.casterCount = static_cast<std::uint32_t>(shadows.casters.size()) - cascade.firstCaster;
     }

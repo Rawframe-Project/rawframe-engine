@@ -29,11 +29,7 @@ std::pair<std::uint32_t, std::uint32_t> mortonOf(std::uint64_t index) noexcept {
 
 /// The models within a square's view and the light's reach, in draw
 /// order, into its run of casters.
-void cast(SceneLightShadows& out,
-          ShadowSlot& slot,
-          float range,
-          const Casters& casters,
-          const SceneLimits& limits) {
+void cast(SceneLightShadows& out, ShadowSlot& slot, float range, const Casters& casters, const SceneLimits& limits) {
     slot.firstCaster = static_cast<std::uint32_t>(out.casters.size());
     // The four sides of its view, each way out, through the light.
     std::array<Vector, 4> sides{};
@@ -100,10 +96,8 @@ void Casters::clear() noexcept {
     runs.clear();
 }
 
-std::size_t Casters::into(const ShadowCandidate& caster,
-                          float texel,
-                          std::size_t most,
-                          std::vector<SceneDraw>& draws) const {
+std::size_t
+Casters::into(const ShadowCandidate& caster, float texel, std::size_t most, std::vector<SceneDraw>& draws) const {
     const std::span kLevels = std::span{levels}.subspan(caster.firstLevel, caster.levelCount);
     const Level* level = nullptr;
     for (const Level& kEach : kLevels) {
@@ -114,8 +108,8 @@ std::size_t Casters::into(const ShadowCandidate& caster,
         level = &kEach;
     }
     std::size_t left = 0;
-    for (const Indices& kRun : level != nullptr ? std::span{runs}.subspan(level->firstRun, level->runCount)
-                                                : std::span<const Indices>{}) {
+    for (const Indices& kRun :
+         level != nullptr ? std::span{runs}.subspan(level->firstRun, level->runCount) : std::span<const Indices>{}) {
         if (draws.size() >= most) {
             ++left;
             continue;

@@ -54,8 +54,7 @@ struct Casters {
     /// `caster` into `draws`, for a map whose texels are `texel` meters wide where
     /// it is: the coarsest of its levels that is off by no more than half of one.
     /// How many draws found no room in `most`.
-    std::size_t
-    into(const ShadowCandidate& caster, float texel, std::size_t most, std::vector<SceneDraw>& draws) const;
+    std::size_t into(const ShadowCandidate& caster, float texel, std::size_t most, std::vector<SceneDraw>& draws) const;
 };
 
 /// A light a frame keeps, by whose it is: whether it asks for shadows, and the
