@@ -4,6 +4,7 @@
 #include "rawframe/world_replication/codec.h"
 #include "rawframe/world_replication/interpolation.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -72,6 +73,21 @@ public:
 
     [[nodiscard]] InterpolationStatistics statistics() const noexcept {
         return statistics_;
+    }
+    // MEASURING, never merged.
+    double rfRaw() const noexcept {
+        return offsets_.empty() ? 0 : nowTicks() + offsets_.front().second - static_cast<double>(settings_.delay);
+    }
+    double rfShown() const noexcept {
+        return shownAt_;
+    }
+    double rfNewest() const noexcept {
+        return newest_;
+    }
+    template <typename F> void rfMoving(F each) const {
+        for (const auto& [key, states] : moving_) {
+            each(key.first, key.second);
+        }
     }
 
 private:
@@ -164,6 +180,17 @@ public:
               const std::map<std::uint32_t, world::EntityHandle>& mirrored,
               std::span<const schema::ComponentRuntimeId> table);
 
+    double rfShown(std::uint32_t net) const noexcept {
+        const auto kAt = moments_.find(net);
+        if (kAt == moments_.end() || !kAt->second.heard) {
+            return 0;
+        }
+        const Moment& m = *kAt->second.heard;
+        const double kLength = static_cast<double>(m.laterTick - m.earlierTick) * nanosecondsPerTick_;
+        const double f = static_cast<double>(settings_.clock->now().nanoseconds - m.at) / kLength;
+        return static_cast<double>(m.earlierTick) +
+               (std::clamp(f, 0.0, 1.0) * static_cast<double>(m.laterTick - m.earlierTick));
+    }
     void count(InterpolationStatistics& statistics) const noexcept {
         statistics.tickBlended = shownBlended_;
         statistics.tickJumps = shownAtOnce_;

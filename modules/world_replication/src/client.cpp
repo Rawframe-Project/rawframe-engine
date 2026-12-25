@@ -10,6 +10,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <limits>
@@ -247,10 +251,87 @@ struct ReplicationClient::State {
         if (tickBlend) {
             tickBlend->show(*world, session.mirrored, table);
         }
+        rfRecord();
         // What this wrote is as it should be.
         for (auto& [component, rows] : shownRows) {
             rows.walk(*world, [](const world::ColumnChunk&, std::size_t, std::size_t, bool) {});
         }
+    }
+
+    // MEASURING, never merged: RF_SHOWN names a file of what each picture shows.
+    std::FILE* rfFile = nullptr;
+    bool rfLooked = false;
+    std::vector<std::uint32_t> rfNear;
+    std::uint64_t rfCount = 0;
+    void rfRecord() {
+        if (!rfLooked) {
+            rfLooked = true;
+            if (const char* path = std::getenv("RF_SHOWN")) {
+                rfFile = std::fopen(path, "w");
+            }
+        }
+        if (rfFile == nullptr || !interpolation || !tickBlend) {
+            return;
+        }
+        std::size_t pose = settings.table.components.size();
+        for (std::size_t at = 0; at < settings.table.components.size(); ++at) {
+            if (settings.table.components[at].component ==
+                schema::ComponentTypeId::fromText("f6e10233-61bd-47ac-a8ba-1306428c84cd")) {
+                pose = at;
+            }
+        }
+        std::uint32_t own = 0;
+        for (const auto& [id, entity] : session.mirrored) {
+            own = entity == session.owned ? id : own;
+        }
+        const auto kPlace = [&](std::uint32_t net) -> const double* {
+            const auto kAt = session.mirrored.find(net);
+            return kAt == session.mirrored.end() || pose >= table.size()
+                       ? nullptr
+                       : static_cast<const double*>(world->getErased(kAt->second, table[pose]));
+        };
+        const double* mine = own != 0 ? kPlace(own) : nullptr;
+        if (mine == nullptr) {
+            return;
+        }
+        // The nearest ones that move, chosen anew now and then.
+        if (rfCount++ % 600 == 0) {
+            std::vector<std::pair<double, std::uint32_t>> all;
+            interpolation->rfMoving([&](std::uint32_t net, std::size_t component) {
+                const double* at = component == pose ? kPlace(net) : nullptr;
+                if (at != nullptr) {
+                    const double kX = at[0] - mine[0];
+                    const double kY = at[1] - mine[1];
+                    const double kZ = at[2] - mine[2];
+                    all.emplace_back((kX * kX) + (kY * kY) + (kZ * kZ), net);
+                }
+            });
+            std::ranges::sort(all);
+            rfNear.clear();
+            for (std::size_t at = 0; at < std::min<std::size_t>(all.size(), 4); ++at) {
+                rfNear.push_back(all[at].second);
+            }
+        }
+        std::fprintf(rfFile,
+                     "%lld %.4f %.4f %.0f %.4f %.4f %.4f %.4f",
+                     static_cast<long long>(std::chrono::steady_clock::now().time_since_epoch().count()),
+                     interpolation->rfRaw(),
+                     interpolation->rfShown(),
+                     interpolation->rfNewest(),
+                     tickBlend->rfShown(own),
+                     mine[0],
+                     mine[1],
+                     mine[2]);
+        for (const std::uint32_t net : rfNear) {
+            const double* at = kPlace(net);
+            std::fprintf(rfFile,
+                         " %u %.4f %.4f %.4f",
+                         net,
+                         at != nullptr ? at[0] : 0,
+                         at != nullptr ? at[1] : 0,
+                         at != nullptr ? at[2] : 0);
+        }
+        std::fputc('\n', rfFile);
     }
 
     /// Nothing mirrored stays, and the next session starts from nothing.
