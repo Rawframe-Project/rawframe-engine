@@ -65,12 +65,24 @@ struct Point2D {
     y: f64
 }
 
+extern fn View.loading() -> bool
 extern fn View.scenePlace() -> Place
 extern fn View.canvasPlace() -> Place
 extern fn View.pointToRay(x: f32, y: f32) -> Ray
 extern fn View.worldToPoint(x: f64, y: f64, z: f64) -> Point
 extern fn View.pointToWorld2D(x: f32, y: f32) -> Point2D
 extern fn View.world2DToPoint(x: f64, y: f64) -> Point
+
+// Whether the game's loading still covers its window, so that the player sees
+// nothing of it yet. False from where it begins to fade, and always for a bot, a
+// client without a loading picture, and a simulation; and never true again. A
+// game that begins with its player sends `ready = !view.loading()` in its input
+// from its sample function: ready and not loading, since the server takes an
+// input it has not heard for noughts. The server keeps it once heard, and waits
+// for it only so many ticks, as a client may never say it.
+fn loading() -> bool {
+    return View.loading()
+}
 
 // Where the player's scene view is in the window.
 fn scenePlace() -> Place {

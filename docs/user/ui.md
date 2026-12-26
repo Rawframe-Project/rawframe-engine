@@ -56,6 +56,31 @@ While the screen is up, neither the game nor its UI gets the player's keys, pres
 - A game may show [a picture of its own](#a-loading-picture-of-the-games-own) in place of the ground and the bar.
 - `render.loading_screen = false` leaves the screen out. A run with `render.capture` never has it, nor has a headset, nor a preview while an editor looks into it.
 
+### A game that begins with its player
+
+The server runs from the moment it starts, so a race or a ride that does not wait has begun before anybody sees it. `view.loading()` of `rawframe.view` is true until the screen begins to fade. The game asks it in its sample function and sends in its input that it is ready:
+
+```kest
+into[0].ready = !view.loading()
+```
+
+```kest
+// In a system of the server, before the first round.
+if !begun {
+    if anyReady() || waited >= LONGEST {
+        begun = true
+    } else if Ask.count() > 0 {
+        waited = waited + 1
+    }
+}
+```
+
+- **Send that it is ready, and not that it loads.** The server takes a player's input for noughts until the first of it is heard, and again when none comes for four ticks, as from a client that stalls while it loads. Nought then has to mean "not yet".
+- **Keep it.** Once somebody was ready the round has begun, whatever is heard after that.
+- **Bound the wait, in ticks of the server.** A pipeline that takes minutes, a window that is minimized, or a changed client can keep a player from ever being ready. Take some times the longest first start you have seen on the slowest machine you mean to serve, such as a minute and a half for one of 20 seconds, and less where others wait for that player.
+
+A bot, a client without a loading screen, and one in a headset are ready at once.
+
 ### A loading picture of the game's own
 
 A `loading <file>` line in the [game description](game-description.md) names a `ui.loading` document: a ground, and up to sixteen layers over it, the later over the earlier. It is part of the cooked game (`kest.game_resource`). A game that runs from its own files (`kest.game`) shows the engine's ground and bar.

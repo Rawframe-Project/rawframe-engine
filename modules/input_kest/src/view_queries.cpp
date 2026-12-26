@@ -88,4 +88,8 @@ world_kest::ViewPoint PlayerViewQueries::world2DToPoint(std::size_t player,
                                : world_kest::ViewPoint{.failure = world_kest::kNoView};
 }
 
+bool PlayerViewQueries::loading() const noexcept {
+    return covering_ != nullptr && covering_->covers();
+}
+
 } // namespace rawframe::input_kest

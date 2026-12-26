@@ -12,6 +12,7 @@
 #include "rawframe/kest/machine.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/result/result.h"
+#include "rawframe/view/covering.h"
 #include "rawframe/view/headset.h"
 #include "rawframe/view/navigation.h"
 #include "rawframe/view/players.h"
@@ -56,13 +57,15 @@ struct InputDoorContext {
 [[nodiscard]] result::Status addInputDoors(kest::DoorTable& doors, const InputDoorContext* context);
 
 /// What the `View.*` doors ask, answered from the local players' views as the
-/// presentation last told them: `views`, which outlives it, or none.
+/// presentation last told them: `views`, which outlives it, or none; and from
+/// what covers them, `covering`, the same.
 class PlayerViewQueries final : public world_kest::ViewQueries {
 public:
     explicit PlayerViewQueries(const view::PlayerViews* views = nullptr) noexcept : views_(views) {
     }
-    void answerFrom(const view::PlayerViews* views) noexcept {
+    void answerFrom(const view::PlayerViews* views, const view::Covering* covering) noexcept {
         views_ = views;
+        covering_ = covering;
     }
 
     [[nodiscard]] world_kest::ViewPlace scenePlace(std::size_t player) const noexcept override;
@@ -75,12 +78,14 @@ public:
                                                          const std::array<float, 2>& point) const noexcept override;
     [[nodiscard]] world_kest::ViewPoint world2DToPoint(std::size_t player,
                                                        const std::array<double, 2>& world) const noexcept override;
+    [[nodiscard]] bool loading() const noexcept override;
 
 private:
     [[nodiscard]] std::optional<view::Placed<view::Perspective>> sceneOf(std::size_t player) const noexcept;
     [[nodiscard]] std::optional<view::Placed<view::Orthographic>> canvasOf(std::size_t player) const noexcept;
 
     const view::PlayerViews* views_;
+    const view::Covering* covering_ = nullptr;
 };
 
 /// What the `Commands.*` doors keep: for each of the game's commands the
@@ -190,6 +195,8 @@ struct SourceSettings {
     /// The local players' views, or null where the host lends
     /// none; outlives the sources.
     const view::PlayerViews* views = nullptr;
+    /// What covers them, or null where the host lends none.
+    const view::Covering* covering = nullptr;
     /// What the UI takes of the pointer, or null where the host
     /// lends nothing; outlives the sources.
     const view::UiPointing* pointing = nullptr;

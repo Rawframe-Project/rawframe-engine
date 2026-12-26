@@ -284,6 +284,7 @@ struct Shared {
     input::Feed* feed = nullptr;
     std::optional<input::PairingPolicy> pairing;
     const view::PlayerViews* views = nullptr;
+    const view::Covering* covering = nullptr;
     const view::UiPointing* pointing = nullptr;
     view::UiTyping* typing = nullptr;
     /// The UI's navigation, and the first local player's actions with the
@@ -403,7 +404,7 @@ public:
         kest::DoorTable table;
         RAWFRAME_TRY(kest::addStandardMath(table));
         RAWFRAME_TRY(addInputDoors(table, &doors_));
-        views_.answerFrom(seed.has_value() ? nullptr : shared.views);
+        views_.answerFrom(seed.has_value() ? nullptr : shared.views, seed.has_value() ? nullptr : shared.covering);
         view_ = world_kest::ViewDoorContext{.queries = &views_, .player = player};
         RAWFRAME_TRY(world_kest::addViewDoors(table, &view_));
         // The mouse is the first local player's; so is what fields give.
@@ -816,6 +817,7 @@ result::Result<std::unique_ptr<InputSources>> makeInputSources(const SourceSetti
     shared.feed = settings.feed;
     shared.pairing = settings.pairing;
     shared.views = settings.views;
+    shared.covering = settings.covering;
     shared.pointing = settings.pointing;
     shared.typing = settings.typing;
     shared.text = settings.text;

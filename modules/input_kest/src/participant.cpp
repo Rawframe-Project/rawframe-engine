@@ -21,6 +21,7 @@ constexpr std::string_view kProvides[] = {
 constexpr std::string_view kNeeds[] = {world_replication::kReplicationPlan.name, world_kest::kGameFiles.name};
 constexpr std::string_view kMayUse[] = {kFeed.name,
                                         view::kPlayerViews.name,
+                                        view::kCovering.name,
                                         view::kUiPointing.name,
                                         view::kUiTyping.name,
                                         view::kUiNavigation.name,
@@ -68,12 +69,16 @@ public:
         if (context.has(view::kPlayerViews.name)) {
             RAWFRAME_TRY_ASSIGN(views, context.capability(view::kPlayerViews));
         }
-        views_.answerFrom(views);
+        const view::Covering* covering = nullptr;
+        if (context.has(view::kCovering.name)) {
+            RAWFRAME_TRY_ASSIGN(covering, context.capability(view::kCovering));
+        }
+        views_.answerFrom(views, covering);
         if (!game->named() || !plan->input().has_value()) {
             sources_ = std::make_unique<NoSources>();
             return {};
         }
-        SourceSettings settings{.game = game, .inputSize = plan->input()->size, .views = views};
+        SourceSettings settings{.game = game, .inputSize = plan->input()->size, .views = views, .covering = covering};
         settings.emitter = context.emitter();
         if (context.has(kFeed.name)) {
             RAWFRAME_TRY_ASSIGN(settings.feed, context.capability(kFeed));
