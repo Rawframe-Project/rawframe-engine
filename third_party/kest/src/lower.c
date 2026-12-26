@@ -2038,19 +2038,43 @@ static uint16_t leaves(const Lower *lower, KestIrRef ref) {
     return ref < lower->body->value_count ? lower->body->values[ref].slots : 0;
 }
 
+// Whether a value of a type is an enum whose cases carry something, or holds
+// one in place.
+static bool holds_an_enum(const KestType *type) {
+    if (type == NULL) {
+        return false;
+    }
+    if (type->tag == KEST_T_STRUCT) {
+        for (uint32_t i = 0; i < type->member_count; i++) {
+            if (holds_an_enum(type->members[i].type)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return type->tag == KEST_T_ENUM
+               ? type->slots > 1
+               : (type->tag == KEST_T_FIXED || type->tag == KEST_T_OPTIONAL) &&
+                     holds_an_enum(type->element);
+}
+
 // That the instruction written at `at` finished making a value of `type`,
-// when it is an enum and the instruction is all of the value: the verifier is
-// told which enum, which nothing in the instruction says. Said only of a
-// `rotate` or a run of constants as wide as the enum, which is what the
+// when it is an enum or holds one and the instruction is all of the value: the
+// verifier is told which layout, which nothing in the instruction says. Said
+// only of a `rotate` or constants as wide as the value, which is what the
 // verifier holds a claim to.
 static void made_here(Lower *lower, const KestType *type, uint16_t wide,
                       uint32_t at) {
-    if (type == NULL || type->tag != KEST_T_ENUM || type->slots < 2 ||
-        wide != type->slots || at >= lower->chunk->code_count) {
+    if (at >= lower->chunk->code_count || !holds_an_enum(type) ||
+        wide != type->slots) {
         return;
     }
     uint8_t written = lower->chunk->code[at];
-    if (written != KEST_OP_ROTATE && written != KEST_OP_CONST_RUN) {
+    // A `rotate` puts the tag of a case first, and orders the fields of a
+    // struct too, which is not made until the last of those.
+    if (written == KEST_OP_ROTATE
+            ? type->tag != KEST_T_ENUM
+            : written != KEST_OP_CONST_RUN && written != KEST_OP_CONST_AT) {
         return;
     }
     int32_t layout = kest_module_layout(lower->module, type);
@@ -2266,10 +2290,12 @@ static void lower_op(Lower *lower, uint32_t index, const KestIrOp *op) {
         if (!named_in_two_bytes(lower, first, many, span)) {
             return;
         }
+        uint32_t at = lower->chunk->code_count;
         emit(lower, KEST_OP_CONST_AT, span);
         emit_u16(lower, (uint16_t)first, span);
         emit_u16(lower, op->imm[1], span);
         emit_u16(lower, op->imm[2], span);
+        made_here(lower, op->type, op->imm[1], at);
         return;
     }
     case KEST_IR_TRUE:

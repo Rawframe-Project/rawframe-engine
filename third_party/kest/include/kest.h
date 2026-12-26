@@ -22,10 +22,10 @@ extern "C" {
 #define KEST_VERSION_MINOR 23
 // x-release-please-end
 // x-release-please-start-patch
-#define KEST_VERSION_PATCH 0
+#define KEST_VERSION_PATCH 1
 // x-release-please-end
 // x-release-please-start-version
-#define KEST_VERSION_STRING "0.23.0"
+#define KEST_VERSION_STRING "0.23.1"
 // x-release-please-end
 
 // What shape the JSON every command writes is in, which is a different thing

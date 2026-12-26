@@ -509,6 +509,11 @@ typedef struct {
     uint32_t next;
     uint32_t arg_count;
     const KestIrHanded *args;
+    // What it gives back, which may be what it made and put away too: what the
+    // caller puts into that goes where the callee put it. `laid` is whose the
+    // arrays and stores among it are.
+    KestIrHanded given;
+    uint64_t laid;
     bool kept;
     bool kept_made;
     const KestSource *source;

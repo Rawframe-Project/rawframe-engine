@@ -541,7 +541,8 @@ typedef struct {
 } KestCarriedRange;
 
 // Where a value of an enum is finished being made, at the `rotate` that puts
-// its tag first, and which of the module's layouts it is. The machine never
+// its tag first, or one that holds enums at the constants it is, and which of
+// the module's layouts it is. The machine never
 // reads it. The verifier holds the value to the layout there and reads it as
 // one from then on, so two ways that made two different cases still say,
 // where they meet, which case carries what. A claim it checks rather than
