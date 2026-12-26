@@ -438,8 +438,9 @@ struct Sounds::State {
         if (!sound.declaration.loop) {
             return live.frame < kLength;
         }
-        const double kStart = sound.declaration.loopStart ? *sound.declaration.loopStart * kRate : 0.0;
-        const double kEnd = sound.declaration.loopEnd ? *sound.declaration.loopEnd * kRate : kLength;
+        const double kPerSecond = kRate;
+        const double kStart = sound.declaration.loopStart ? *sound.declaration.loopStart * kPerSecond : 0.0;
+        const double kEnd = sound.declaration.loopEnd ? *sound.declaration.loopEnd * kPerSecond : kLength;
         if (live.frame >= kEnd) {
             live.frame = kStart + std::fmod(live.frame - kStart, kEnd - kStart);
         }
@@ -471,7 +472,7 @@ struct Sounds::State {
             case Resolution::StopFarthestThenOldest:
                 return distanceOf(live);
             case Resolution::StopQuietest:
-                return -live.audible * live.drivenGain;
+                return -double{live.audible} * live.drivenGain;
             case Resolution::StopLowestPriorityThenOldest:
                 return -static_cast<double>(sounds[live.sound].declaration.priority);
             case Resolution::StopOldest:

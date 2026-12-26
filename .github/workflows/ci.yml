@@ -143,13 +143,23 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           ASKED: ${{ inputs.tier }}
+          GH_TOKEN: ${{ github.token }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
         run: |
           case "$EVENT" in
           pull_request) tier=pr ;;
           push) tier=full ;;
           *) tier=${ASKED:-nightly} ;;
           esac
-          parts='"rules","clang-development","clang-sanitize","gcc-debug","wasm-development","integration"'
+          parts='"rules","clang-development","clang-sanitize","gcc-debug","wasm-development"'
+          # The integration tests stand beside the programs they start. A pull
+          # request that changes none of those leaves them to main, which
+          # found alone what one in two weeks broke.
+          files=hosts/
+          [ "$EVENT" != pull_request ] || files=$(gh api --paginate "$FILES" --jq '.[].filename')
+          if grep -qE '^(hosts|launcher)/' <<<"$files"; then
+            parts+=',"integration"'
+          fi
           [ "$tier" = pr ] || parts+=',"clang-thread"'
           [ "$tier" != nightly ] || parts+=',"web-budget","drawn-thread"'
           echo "tier=$tier" >>"$GITHUB_OUTPUT"
