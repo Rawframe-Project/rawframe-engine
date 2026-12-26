@@ -24,6 +24,9 @@ void blendFields(const ComponentCodec& codec,
                  double fraction,
                  std::vector<std::byte>& into);
 
+/// Takes the component off, where the entity still has it.
+void takeOff(world::World& world, world::EntityHandle entity, schema::ComponentRuntimeId component);
+
 /// A client's interpolation bookkeeping: the server tick estimate, and the
 /// states received for each remote entity's interpolated components.
 ///
@@ -51,14 +54,20 @@ public:
     void admitted(std::uint64_t ticks, std::uint64_t seconds) noexcept;
     /// A state datagram for `serverTick` arrived just now.
     void heard(std::uint64_t serverTick);
-    /// A received state of one entity's component, in memory layout.
-    void sample(std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value);
+    /// A received state of one entity's component, in memory layout; none where
+    /// the entity has it no more.
+    void sample(std::uint32_t net,
+                std::size_t component,
+                std::uint64_t tick,
+                std::optional<std::span<const std::byte>> value);
     /// The value in the World may be another than was shown there: it is
     /// written again.
     void wake(std::uint32_t net, std::size_t component);
     void retire(std::uint32_t net);
-    /// The newest state received of one entity's component; empty if none.
-    [[nodiscard]] std::span<const std::byte> newest(std::uint32_t net, std::size_t component) const noexcept;
+    /// The newest state received of one entity's component; none if none was, or
+    /// where it is gone.
+    [[nodiscard]] std::optional<std::span<const std::byte>> newest(std::uint32_t net,
+                                                                   std::size_t component) const noexcept;
     void reset() noexcept;
 
     /// The server tick last shown, fractional; none before the first state.
@@ -83,7 +92,8 @@ private:
         std::uint64_t before = 0;
         /// Of `world::Jumps`: whether the entity jumped since the state before.
         bool rose = false;
-        std::vector<std::byte> value;
+        /// None from this tick on where it is gone.
+        std::optional<std::vector<std::byte>> value;
     };
 
     /// The ticks of an entity's first state and of its last two.
@@ -144,14 +154,19 @@ public:
     /// A state datagram for `serverTick` arrived just now.
     void heard(std::uint64_t serverTick);
     /// One entity's component's value at `tick`, in memory layout, arrived
-    /// just now. One older than the newest held is passed over, but for a
-    /// correction.
-    void
-    sample(std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value, Kind kind);
+    /// just now, or none where the entity has it no more. One older than the
+    /// newest held is passed over, but for a correction.
+    void sample(std::uint32_t net,
+                std::size_t component,
+                std::uint64_t tick,
+                std::optional<std::span<const std::byte>> value,
+                Kind kind);
     /// As `Interpolation::wake`.
     void wake(std::uint32_t net, std::size_t component);
-    /// The newest value held of one entity's component; empty if none.
-    [[nodiscard]] std::span<const std::byte> newest(std::uint32_t net, std::size_t component) const noexcept;
+    /// The newest that is held of one entity's component: nothing, its value, or
+    /// that it is gone.
+    [[nodiscard]] std::optional<std::optional<std::span<const std::byte>>> newest(std::uint32_t net,
+                                                                                  std::size_t component) const noexcept;
     void retire(std::uint32_t net);
     void reset() noexcept;
 
@@ -170,10 +185,17 @@ private:
     struct Held {
         std::vector<std::byte> earlier;
         std::vector<std::byte> later;
+        /// Whether it is gone in the later, which holds nothing then.
+        bool gone = false;
         std::uint64_t laterTick = 0;
         /// Whether the two still blend, and by which of the entity's moments.
         bool blending = false;
         bool predicted = false;
+
+        void take(std::optional<std::span<const std::byte>> value) {
+            gone = !value.has_value();
+            later.assign(gone ? nullptr : value->data(), gone ? nullptr : value->data() + value->size());
+        }
     };
     /// From which tick to which an entity is shown, and when the later came.
     struct Moment {
@@ -196,7 +218,7 @@ private:
         std::uint32_t net = 0;
         std::size_t component = 0;
         std::uint64_t tick = 0;
-        std::vector<std::byte> value;
+        std::optional<std::vector<std::byte>> value;
     };
     struct Side {
         ShownClock clock;
@@ -213,13 +235,16 @@ private:
     void take(std::uint32_t net,
               std::size_t component,
               std::uint64_t tick,
-              std::span<const std::byte> value,
+              std::optional<std::span<const std::byte>> value,
               Kind kind,
               double at);
     /// Takes what waited for its moment.
     void release(Kind kind, std::int64_t now);
     /// Shows `value` at once: what was predicted for `tick` was not so.
-    void correct(std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value);
+    void correct(std::uint32_t net,
+                 std::size_t component,
+                 std::uint64_t tick,
+                 std::optional<std::span<const std::byte>> value);
 
     TickBlendSettings settings_;
     std::vector<ComponentCodec> table_;

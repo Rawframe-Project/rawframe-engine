@@ -21,11 +21,11 @@ constexpr schema::ComponentTypeId kCounter = schema::ComponentTypeId::fromText("
 /// it reaches a multiple of five and kind 1 (confirmed only) of three.
 class Counting final : public Predictor {
 public:
-    std::span<const std::byte> get(schema::ComponentTypeId) const noexcept override {
+    std::optional<std::span<const std::byte>> get(schema::ComponentTypeId) const noexcept override {
         return std::as_bytes(std::span{&value_, 1});
     }
-    result::Status set(schema::ComponentTypeId, std::span<const std::byte> value) override {
-        std::memcpy(&value_, value.data(), sizeof value_);
+    result::Status set(schema::ComponentTypeId, std::optional<std::span<const std::byte>> value) override {
+        std::memcpy(&value_, value->data(), sizeof value_);
         return {};
     }
     result::Status step(std::span<const std::byte> input, world::TickIndex /*tick*/) override {
@@ -95,7 +95,7 @@ struct Run {
         server(0, 0);
     }
     bool server(std::uint64_t consumed, std::int32_t value) {
-        const std::array<std::span<const std::byte>, 1> kValues = {std::as_bytes(std::span{&value, 1})};
+        const std::array<Told, 1> kValues = {std::as_bytes(std::span{&value, 1})};
         return prediction.authoritative(consumed, kValues, true);
     }
 };

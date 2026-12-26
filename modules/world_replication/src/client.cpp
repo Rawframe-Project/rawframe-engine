@@ -35,6 +35,8 @@ struct Staged {
     world::EntityHandle entity;
     std::size_t component = 0;
     std::size_t offset = 0;
+    /// Whether it says that the component is gone, with no value.
+    bool gone = false;
 };
 
 /// Entities by the IDs this client mirrors them under.
@@ -475,8 +477,8 @@ struct ReplicationClient::State {
             }
             const ComponentCodec& codec = settings.table.components[kHead->component];
             const std::size_t kOffset = staging.size();
-            staging.resize(kOffset + codec.size);
-            if (!codec.decode(reader, staging.data() + kOffset, &names).has_value()) {
+            staging.resize(kOffset + (kHead->gone ? 0 : codec.size));
+            if (!kHead->gone && !codec.decode(reader, staging.data() + kOffset, &names).has_value()) {
                 ++statistics.datagramsRefused;
                 return;
             }
@@ -494,7 +496,8 @@ struct ReplicationClient::State {
                                     .entity = kMirror->second,
                                     // Checked against the table as it was read.
                                     .component = static_cast<std::size_t>(kHead->component),
-                                    .offset = kOffset});
+                                    .offset = kOffset,
+                                    .gone = kHead->gone});
         }
         if (reader.remaining() != 0) {
             ++statistics.datagramsRefused;
@@ -512,17 +515,12 @@ struct ReplicationClient::State {
         for (const Staged& record : staged) {
             session.appliedAt[{record.net, record.component}] = kHeader->serverTick;
             ++statistics.recordsApplied;
+            const std::optional<std::span<const std::byte>> kStaged = valueOf(record);
             if (interpolation && interpolation->interpolates(record.component) && record.net != session.ownedNet) {
                 // Shown when the moment shown reaches it.
-                interpolation->sample(
-                    record.net,
-                    record.component,
-                    kHeader->serverTick,
-                    std::span{staging}.subspan(record.offset, settings.table.components[record.component].size));
+                interpolation->sample(record.net, record.component, kHeader->serverTick, kStaged);
                 continue;
             }
-            const std::span<const std::byte> kStaged =
-                std::span{staging}.subspan(record.offset, settings.table.components[record.component].size);
             if (tickBlend && tickBlend->blends(record.component) &&
                 !(record.net == session.ownedNet && predictedIndex[record.component].has_value())) {
                 // Shown a tick late, once the pump ends.
@@ -530,6 +528,10 @@ struct ReplicationClient::State {
                 continue;
             }
             const schema::ComponentRuntimeId kId = table[record.component];
+            if (record.gone) {
+                takeOff(*world, record.entity, kId);
+                continue;
+            }
             void* const kValue = world->writeErased(record.entity, kId);
             if (kValue != nullptr) {
                 std::memcpy(kValue, staging.data() + record.offset, settings.table.components[record.component].size);
@@ -546,6 +548,14 @@ struct ReplicationClient::State {
         }
     }
 
+    /// What a staged record says: the value in memory layout, or none where the
+    /// component is gone.
+    [[nodiscard]] std::optional<std::span<const std::byte>> valueOf(const Staged& record) const noexcept {
+        return record.gone ? std::nullopt
+                           : std::optional{std::span<const std::byte>{staging}.subspan(
+                                 record.offset, settings.table.components[record.component].size)};
+    }
+
     /// Hands the server's values for the player's predicted components, as
     /// staged from this datagram, to the prediction, and shows its result.
     /// With `whole`, the server says the player's values not here are the
@@ -553,17 +563,17 @@ struct ReplicationClient::State {
     /// and a confirmation is of the whole state, the only kind a
     /// checksum is sent for.
     void reconcile(std::uint64_t consumed, std::uint64_t tick, bool whole) {
-        std::vector<std::span<const std::byte>> values(prediction->count());
+        std::vector<Told> values(prediction->count());
         bool any = false;
         for (const Staged& record : staged) {
             const auto& kIndex = predictedIndex[record.component];
             if (record.net == session.ownedNet && session.ownedNet != 0 && kIndex.has_value()) {
-                values[*kIndex] =
-                    std::span{staging}.subspan(record.offset, settings.table.components[record.component].size);
+                values[*kIndex].emplace(valueOf(record));
                 any = true;
             }
         }
-        if (any || whole) {
+        // A state from before the player's entity was let go may come after it.
+        if (session.ownedNet != 0 && (any || whole)) {
             const std::uint32_t kInterval = settings.prediction->checksumInterval;
             const bool kConfirmed = prediction->authoritative(consumed, values, whole);
             if (kConfirmed && whole && kInterval != 0 && ++session.confirmations % kInterval == 0) {
@@ -584,7 +594,14 @@ struct ReplicationClient::State {
             const std::size_t kAt = wire.size();
             wire.resize(kAt + codec.wireSize());
             network::Writer writer{std::span{wire}.subspan(kAt)};
-            if (kConfirmed[index].size() != codec.size || !codec.encode(kConfirmed[index].data(), writer).has_value()) {
+            // One the player does not have hashes as nothing, as the server has it.
+            if (!kConfirmed[index].has_value()) {
+                wire.resize(kAt);
+                ends.push_back(kAt);
+                continue;
+            }
+            if (kConfirmed[index]->size() != codec.size ||
+                !codec.encode(kConfirmed[index]->data(), writer).has_value()) {
                 return;
             }
             ends.push_back(wire.size());
@@ -633,17 +650,20 @@ struct ReplicationClient::State {
             }
             for (const std::size_t kIndex : neighborhood) {
                 const ComponentCodec& codec = settings.table.components[kIndex];
-                std::span<const std::byte> value;
+                std::optional<std::span<const std::byte>> value;
                 if (interpolation && interpolation->interpolates(kIndex)) {
                     value = interpolation->newest(net, kIndex);
-                } else if (tickBlend && tickBlend->blends(kIndex) && !tickBlend->newest(net, kIndex).empty()) {
-                    value = tickBlend->newest(net, kIndex);
-                } else if (const void* const kHeld = world->getErased(entity, table[kIndex])) {
-                    value = std::span{static_cast<const std::byte*>(kHeld), codec.size};
+                } else if (const Told kLate =
+                               tickBlend && tickBlend->blends(kIndex) ? tickBlend->newest(net, kIndex) : std::nullopt;
+                           kLate.has_value()) {
+                    value = *kLate;
+                } else if (world->hasErased(entity, table[kIndex])) {
+                    value =
+                        std::span{static_cast<const std::byte*>(world->getErased(entity, table[kIndex])), codec.size};
                 }
-                if (!value.empty()) {
+                if (value.has_value()) {
                     neighborValues.push_back(
-                        NeighborValue{.entity = net, .component = codec.component, .value = value});
+                        NeighborValue{.entity = net, .component = codec.component, .value = *value});
                 }
             }
         }
@@ -663,24 +683,37 @@ struct ReplicationClient::State {
             if (!predictedIndex[index].has_value()) {
                 continue;
             }
-            const auto kValue = prediction->current(*predictedIndex[index]);
-            if (!kValue.has_value() || kValue->size() != settings.table.components[index].size) {
+            const Told kTold = prediction->current(*predictedIndex[index]);
+            if (!kTold.has_value()) {
+                continue;
+            }
+            const std::optional<std::span<const std::byte>> kValue = *kTold;
+            if (kValue.has_value() && kValue->size() != settings.table.components[index].size) {
                 continue;
             }
             if (tickBlend && tickBlend->blends(index)) {
-                const std::span<const std::byte> kHeld = tickBlend->newest(session.ownedNet, index);
-                if (!correction || !std::ranges::equal(kHeld, *kValue)) {
+                const Told kHeld = tickBlend->newest(session.ownedNet, index);
+                const bool kSame = kHeld.has_value() && kHeld->has_value() == kValue.has_value() &&
+                                   (!kValue.has_value() || std::ranges::equal(**kHeld, *kValue));
+                if (!correction || !kSame) {
                     tickBlend->sample(session.ownedNet,
                                       index,
                                       kTick,
-                                      *kValue,
+                                      kValue,
                                       correction ? TickBlend::Kind::Corrected : TickBlend::Kind::Predicted);
                 }
+                continue;
+            }
+            if (!kValue.has_value()) {
+                takeOff(*world, session.owned, table[index]);
                 continue;
             }
             void* const kInto = world->writeErased(session.owned, table[index]);
             if (kInto != nullptr) {
                 std::memcpy(kInto, kValue->data(), kValue->size());
+            } else {
+                std::vector<std::byte> copy(kValue->begin(), kValue->end());
+                static_cast<void>(world->insertErased(session.owned, table[index], copy.data()));
             }
         }
     }

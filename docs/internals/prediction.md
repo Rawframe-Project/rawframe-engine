@@ -12,7 +12,7 @@ A client sees its own player respond at once, and a player's shot hits what that
 
 ## Prediction
 
-A game lists the player components a client predicts (`predict`), and marks the systems that run on predicting clients too (`predicted`). A predicting client runs those systems over its own player alone, from its own input, ahead of the server: each step writes the input into the input component, then runs every predicted system in schedule order, numbered with the tick the server will run it at, so a system that reads the tick reads the same.
+A game lists the player components a client predicts (`predict`), and marks the systems that run on predicting clients too (`predicted`). A predicting client runs those systems over its own player alone, from its own input, ahead of the server: each step writes the input into the input component, where the player has it, then runs every predicted system in schedule order, numbered with the tick the server will run it at, so a system that reads the tick reads the same.
 
 When the server's state for an input tick arrives, the client compares what it predicted with it, bit for bit. Equal, the prediction is confirmed. Unequal, the player goes back to the server's values and every later input is simulated again. There is no correction message: corrections are the ordinary state records, and the dedicated server predicts nothing.
 
@@ -26,7 +26,7 @@ A predicted system may emit presentation effects (`effect` lines, `emits` on the
 
 ## Checksums
 
-A client sends a checksum of its player's whole predicted scope for a confirmed tick, and the server checksums the same scope at the same tick with a pinned algorithm. A mismatch is a real divergence, logged as `prediction_divergence` with no automatic response: it means the client and server simulated the same inputs differently, which is a determinism bug ([determinism.md](determinism.md)). A rollback rate alarm reports a client resimulating more than it should. [Debugging](../operations/debugging.md#prediction-divergence) covers the development captures and the divergence drill.
+A client sends a checksum of its player's whole predicted scope for a confirmed tick, and the server checksums the same scope at the same tick with a pinned algorithm. A component the player does not have counts there as one of no bytes, so a tag that is there and one that is gone give the same checksum; the comparison with the state itself tells them apart. A mismatch is a real divergence, logged as `prediction_divergence` with no automatic response: it means the client and server simulated the same inputs differently, which is a determinism bug ([determinism.md](determinism.md)). A rollback rate alarm reports a client resimulating more than it should. [Debugging](../operations/debugging.md#prediction-divergence) covers the development captures and the divergence drill.
 
 ## Lag compensation
 

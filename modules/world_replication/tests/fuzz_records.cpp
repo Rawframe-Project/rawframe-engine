@@ -42,10 +42,30 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     exact(kBytes, decodeMappingRetirement, encodeMappingRetirement);
     exact(kBytes, decodePace, encodePace);
     exact(kBytes, decodeGameRecord, encodeGameRecord);
-    // A state payload: its header, then as many record heads as it reads.
+    // A state payload: its header, then as many record heads as it reads, each
+    // written back as it was.
     network::Reader reader{kBytes};
-    if (decodeStateHeader(reader).has_value()) {
-        while (decodeStateRecordHead(reader, 64).has_value()) {
+    const auto kSame = [&](std::size_t before, auto encode) {
+        std::array<std::byte, 64> written{};
+        network::Writer writer{written};
+        if (!encode(writer).has_value() ||
+            !std::ranges::equal(writer.written(), kBytes.subspan(size - before, before - reader.remaining()))) {
+            std::abort();
+        }
+    };
+    const auto kHeader = decodeStateHeader(reader);
+    if (kHeader.has_value()) {
+        kSame(size, [&](network::Writer& writer) {
+            return encodeStateHeader(writer, *kHeader);
+        });
+        for (std::size_t before = reader.remaining();; before = reader.remaining()) {
+            const auto kHead = decodeStateRecordHead(reader, 64);
+            if (!kHead.has_value()) {
+                break;
+            }
+            kSame(before, [&](network::Writer& writer) {
+                return encodeStateRecordHead(writer, *kHead, 64);
+            });
         }
     }
     return 0;

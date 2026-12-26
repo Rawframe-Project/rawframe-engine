@@ -384,8 +384,15 @@ std::array<float, 3> sailed(const Body& body, const Pose& pose, const Drag& drag
     std::array<float, 3> found{};
     const auto kBoat = schema::ComponentTypeId::fromText("e1c47a28-9f50-4b36-8d12-73a5be0f6c94");
     const auto kGoes = kFlat ? physics2d::Velocity2D::kComponentTypeId : physics3d::Velocity3D::kComponentTypeId;
-    std::memcpy(found.data(), (*predictor)->get(kBoat).data(), sizeof(float));
-    std::memcpy(&found[1], (*predictor)->get(kGoes).data(), 2 * sizeof(float));
+    std::memcpy(found.data(), (*predictor)->get(kBoat)->data(), sizeof(float));
+    std::memcpy(&found[1], (*predictor)->get(kGoes)->data(), 2 * sizeof(float));
+    // The fan taken off its entity, which stays: nothing blows the boat on along
+    // y, and the still air there slows it.
+    RAWFRAME_EXPECT((*predictor)->place(std::array{kSent[0], kSent[2]}).has_value());
+    RAWFRAME_EXPECT((*predictor)->step(std::as_bytes(std::span{kStill}), world::TickIndex{2}).has_value());
+    std::array<float, 2> after{};
+    std::memcpy(after.data(), (*predictor)->get(kGoes)->data(), sizeof after);
+    RAWFRAME_EXPECT(found[2] > 0 && after[1] < found[2]);
     return found;
 }
 
@@ -885,7 +892,7 @@ RAWFRAME_TEST(APredictorCountsTimersAsTheServerDoes) {
             RAWFRAME_EXPECT((*predictor)->step(kNoPress, world::TickIndex{tick}).has_value());
         }
         std::uint32_t fired = 0;
-        const std::span<const std::byte> kHeld = (*predictor)->get(kCount);
+        const std::span<const std::byte> kHeld = (*predictor)->get(kCount).value_or(std::span<const std::byte>{});
         RAWFRAME_EXPECT(kHeld.size() == sizeof fired);
         if (kHeld.size() == sizeof fired) {
             std::memcpy(&fired, kHeld.data(), sizeof fired);
@@ -964,7 +971,7 @@ RAWFRAME_TEST(APredictorCountsTimersAsTheServerDoes) {
         RAWFRAME_EXPECT((*predictor)->step(kNoPress, world::TickIndex{tick}).has_value());
     }
     std::uint32_t left = 7;
-    const std::span<const std::byte> kHeld = (*predictor)->get(kLife);
+    const std::span<const std::byte> kHeld = (*predictor)->get(kLife).value_or(std::span<const std::byte>{});
     RAWFRAME_EXPECT(kHeld.size() == sizeof left);
     if (kHeld.size() == sizeof left) {
         std::memcpy(&left, kHeld.data(), sizeof left);
@@ -1042,7 +1049,7 @@ RAWFRAME_TEST(APredictorRunsItsSystemsInTheServersOrder) {
         RAWFRAME_EXPECT((*predictor)->set(id, std::as_bytes(std::span{&value, 1})).has_value());
     };
     const auto kGet = [&](schema::ComponentTypeId id, auto& value) {
-        const std::span<const std::byte> kHeld = (*predictor)->get(id);
+        const std::span<const std::byte> kHeld = (*predictor)->get(id).value_or(std::span<const std::byte>{});
         RAWFRAME_EXPECT(kHeld.size() == sizeof value);
         if (kHeld.size() == sizeof value) {
             std::memcpy(&value, kHeld.data(), sizeof value);
@@ -1061,6 +1068,11 @@ RAWFRAME_TEST(APredictorRunsItsSystemsInTheServersOrder) {
     physics2d::Pose2D pose;
     kGet(physics2d::Pose2D::kComponentTypeId, pose);
     RAWFRAME_EXPECT(pose.x > 0.1F);
+    // Without its keys the player is stepped on, and a step gives none back.
+    const auto kKeys = schema::ComponentTypeId::fromText("3d7a5c10-6b2e-4f98-8a41-c5e90d1b7f27");
+    RAWFRAME_EXPECT((*predictor)->set(kKeys, std::nullopt).has_value());
+    RAWFRAME_EXPECT((*predictor)->step(kNoPress, world::TickIndex{2}).has_value());
+    RAWFRAME_EXPECT(!(*predictor)->get(kKeys).has_value());
 }
 
 RAWFRAME_TEST(APredictedJumpWithoutItsCountPredictedIsRefused) {
