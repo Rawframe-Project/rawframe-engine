@@ -7,10 +7,13 @@
 // the fields an edit changed; what the platform covers of the player's
 // view read by a present system; a program reloaded as the game plays;
 // the server's tick the mirror is shown at; and the frame systems, run in
-// every frame drawn, told its time and refused what happens once.
+// every frame drawn, told its time and refused what happens once; and what
+// rides in another entity, shown in its seat.
 
 #include "../src/presentation.h"
+#include "rawframe/physics3d/components.h"
 #include "rawframe/test/test.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/persistent.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/ui_queries.h"
@@ -871,6 +874,124 @@ fn makes(count: i32, views: [canvas.Camera]) {
     RAWFRAME_EXPECT(volumes.revision == 0);
     RAWFRAME_EXPECT((*presentation)->statistics().frames == kFrames &&
                     (*presentation)->statistics().systemsFailed == ticks + (2U * kFrames));
+}
+
+RAWFRAME_TEST(ARiderIsShownInItsSeat) {
+    // A coach at 18 m/s, shown six ticks behind, and a player by their own
+    // clock: 1.8 m ahead of the seat they get into and out of again. A lamp is
+    // attached to the player, and two things to one another. A lantern hangs on
+    // the coach and is let go; its place is heard once each time and never again:
+    // the last one where it was shown. At last the player jumps back in, and out
+    // again a hundred meters away.
+    const auto kFiles = GameFiles::fromHeld("ride.game",
+                                            {{"ride.game",
+                                              "program ride.kest\n"
+                                              "physics3d\n"
+                                              "replicate rawframe.physics3d.pose rawframe.physics3d.attach\n"},
+                                             {"ride.kest", "module ride\n"}});
+    RAWFRAME_EXPECT(kFiles.has_value());
+    const auto kCompiled = kFiles->compile("ride.kest", {});
+    RAWFRAME_EXPECT(kCompiled.has_value());
+    auto presentation = ClientPresentation::create(
+        PresentationSettings{.program = *kCompiled,
+                             .game = &kFiles->description(),
+                             .descriptors = {},
+                             .limits = {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000}});
+    RAWFRAME_EXPECT(presentation.has_value() && *presentation != nullptr);
+    if (!presentation.has_value() || *presentation == nullptr) {
+        return;
+    }
+    using physics3d::Attach3D;
+    using physics3d::Pose3D;
+    const auto kRegistry =
+        *schema::RegistryBuilder{}.add<Pose3D>().add<Attach3D>().add<physics3d::Body3D>().add<world::Jumps>().freeze();
+    world::World mirror{kRegistry};
+    const world::EntityHandle kCoach = *mirror.create();
+    const world::EntityHandle kPlayer = *mirror.create();
+    const world::EntityHandle kLamp = *mirror.create();
+    const world::EntityHandle kLantern = *mirror.create();
+    const world::EntityHandle kRound = *mirror.create();
+    const world::EntityHandle kAbout = *mirror.create();
+    const auto kPose = *kRegistry->key<Pose3D>();
+    const auto kAttach = *kRegistry->key<Attach3D>();
+    const auto kCount = *kRegistry->key<world::Jumps>();
+    for (const world::EntityHandle kEach : {kCoach, kPlayer, kLamp, kLantern, kRound, kAbout}) {
+        RAWFRAME_EXPECT(mirror.insert(kEach, kPose, Pose3D{.qw = 1}).has_value());
+    }
+    RAWFRAME_EXPECT(mirror.insert(kLamp, kAttach, Attach3D{.parent = kPlayer, .y = 0.5F}).has_value());
+    RAWFRAME_EXPECT(mirror.insert(kLantern, kAttach, Attach3D{.parent = kCoach, .y = 3}).has_value());
+    RAWFRAME_EXPECT(mirror.insert(kRound, kAttach, Attach3D{.parent = kAbout, .y = 1}).has_value());
+    RAWFRAME_EXPECT(mirror.insert(kAbout, kAttach, Attach3D{.parent = kRound, .y = 1}).has_value());
+    // The coach stands a quarter turn to the left.
+    const float kHalf = std::sqrt(0.5F);
+    constexpr int kFrames = 144;
+    constexpr int kIn = 48;
+    constexpr int kOut = 96;
+    constexpr int kJumpsIn = 124;
+    constexpr int kJumpsOut = 132;
+    constexpr double kStep = 18.0 / kFrames;
+    // As long as getting in and out takes, and a frame.
+    constexpr int kBoards = 23;
+    double besideSeat = 0;
+    double besideOwn = 0;
+    double besideLamp = 0;
+    double longest = 0;
+    double unsaid = 0;
+    double before = 0;
+    world_replication::ShownInstead instead;
+    Pose3D hung;
+    for (int drawn = 0; drawn < kFrames; ++drawn) {
+        // What is heard next finds each one's own.
+        hung = drawn <= kOut ? *mirror.get(kLantern, kPose) : hung;
+        instead.putBack(mirror);
+        const bool kJumps = drawn == kJumpsIn || drawn == kJumpsOut;
+        if (drawn == kIn) {
+            RAWFRAME_EXPECT(
+                mirror.insert(kPlayer, kAttach, Attach3D{.parent = kCoach, .x = 1, .y = 2, .z = 3}).has_value());
+        } else if (drawn == kJumpsIn) {
+            mirror.get(kPlayer, kAttach)->parent = kCoach;
+            RAWFRAME_EXPECT(mirror.insert(kPlayer, kCount, world::Jumps{1}).has_value());
+        } else if (drawn == kJumpsOut) {
+            mirror.get(kPlayer, kAttach)->parent = kPlayer;
+            mirror.get(kPlayer, kCount)->count = 2;
+        } else if (drawn == kOut) {
+            mirror.get(kPlayer, kAttach)->parent = kPlayer;
+            RAWFRAME_EXPECT(mirror.remove(kLantern, kAttach).has_value());
+            // Put down where it was last shown.
+            *mirror.get(kLantern, kPose) = hung;
+        }
+        const double kSeat = (kStep * drawn) + 3;
+        *mirror.get(kCoach, kPose) = Pose3D{.x = kStep * drawn, .qy = kHalf, .qw = kHalf};
+        const double kAhead = drawn < kJumpsOut ? 1.8 : 100;
+        *mirror.get(kPlayer, kPose) = Pose3D{.x = kSeat + kAhead, .y = 2, .z = -1, .qw = 1};
+        *mirror.get(kLamp, kPose) = Pose3D{.qw = 1};
+        ShownRiders shown;
+        RAWFRAME_EXPECT((*presentation)->carry(mirror, instead, 1.0F / kFrames, shown).has_value());
+        const Pose3D& kPlace = *mirror.get(kPlayer, kPose);
+        if ((drawn >= kIn + kBoards && drawn < kOut) || (drawn >= kJumpsIn && drawn < kJumpsOut)) {
+            besideSeat = std::max({besideSeat,
+                                   std::abs(kPlace.x - kSeat),
+                                   std::abs(kPlace.y - 2),
+                                   std::abs(kPlace.z + 1),
+                                   std::abs(double{kPlace.qy} - kHalf)});
+        } else if (drawn < kIn || drawn >= kOut + kBoards) {
+            besideOwn = std::max(besideOwn, std::abs(kPlace.x - kSeat - kAhead));
+            besideOwn = std::max(besideOwn, drawn < kIn ? 0 : std::abs(mirror.get(kLantern, kPose)->x - hung.x));
+        }
+        if (drawn >= kBoards) {
+            besideLamp = std::max(besideLamp, std::abs(mirror.get(kLamp, kPose)->x - kPlace.x));
+        }
+        if (drawn > 0) {
+            const double kMoved = kPlace.x - before - kStep;
+            longest = std::max(longest, kJumps ? 0 : std::abs(kMoved));
+            unsaid = std::max(unsaid, std::abs(kMoved - shiftOf(shown, mirror, kPlayer)[0]));
+        }
+        before = kPlace.x;
+    }
+    RAWFRAME_EXPECT(besideSeat < 0.001 && besideOwn < 0.001 && besideLamp < 0.001);
+    // No frame takes more than a share of the way, and what it takes is told.
+    RAWFRAME_EXPECT(longest > 0.05 && longest < 0.15 && unsaid < 0.001);
+    RAWFRAME_EXPECT(mirror.get(kRound, kPose)->y == 0 && mirror.get(kAbout, kPose)->y == 0);
 }
 
 RAWFRAME_TEST(SnapshotsSentInAFrameAreReadInTheOrderSent) {

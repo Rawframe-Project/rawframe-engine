@@ -15,6 +15,7 @@
 #include "rawframe/world/world.h"
 #include "rawframe/world_kest/client_statics.h"
 #include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/shown_riders.h"
 
 #include <array>
 #include <cstddef>
@@ -149,6 +150,9 @@ public:
     /// knows. While bound, `Listener` components are not read; an entity
     /// that is gone, or has no pose, hears from nowhere.
     void bindListener(std::optional<world::EntityHandle> entity);
+    /// Where a client's presentation tells who was moved without going there,
+    /// so that nothing bends its pitch for it; none for nobody. It outlives this.
+    void setRiders(const world_kest::ShownRiders* riders) noexcept;
 
     /// Once a frame, on the owner's thread: the listener and the zone it is
     /// in, every emitter's continuous sound and new cues, what despawned,

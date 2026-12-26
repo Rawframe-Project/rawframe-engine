@@ -37,9 +37,25 @@ Effects that should be felt at once, such as a jump's sound, are `effect <name> 
 
 `interpolate` components of other entities are shown between received states, slightly in the past, rather than jumping as each arrives. The player's own are drawn a tick late between its last two ticks, so it moves smoothly when frames come faster than ticks; a correction or a respawn shows at once. An entity that a system puts somewhere else is not slid there if that system says so with `world.jumped(entity)`, in a game with `rawframe.world.jumps` on its `replicate` and `interpolate` lines; without it, it is seen passing through everything between. Physics games usually interpolate their body poses. Every number is blended as a number, an angle too: a yaw that goes from 3.1 to -3.1 is shown on its way through nought, looking behind it. Let an angle go on past a half turn, or send the direction itself as numbers.
 
+## Riding in something
+
+A player and the train it sits in are shown at two moments: the player's own a tick late, the train as any other entity, some ticks behind. At 18 m/s that puts a seat a meter or two beside the coach. So say that the player rides, with `Attach3D` of `rawframe.physics3d` (or `Attach2D`): the train as its `parent`, and the seat's place and turn in the train's axes.
+
+```
+replicate rawframe.physics3d.pose rawframe.physics3d.attach rawframe.world.jumps
+interpolate rawframe.physics3d.pose rawframe.physics3d.attach rawframe.world.jumps
+```
+
+The server then moves whoever rides, and each client shows them in their seat by the pose the train is shown at, in every frame: the player, the camera and the listener on it, and what is attached to the player in turn. To let them out, name the player itself as the `parent`. Do not take the component off: clients would keep it ([#854](https://github.com/Rawframe-Project/rawframe-engine/issues/854)).
+
+Getting into or out of something that moves, the player goes between the two moments within 150 ms; nothing is heard to change its pitch for it. Where it stands, there is no difference. One who gets in or out somewhere else, by a portal or a camera's cut, would be seen flying there: say `world.jumped(player)` in the same tick, and they are there at once.
+
+- **What rides has no body.** The server leaves one with a `Body3D` to the physics. A client knows of the body only if `rawframe.physics3d.body` is on the `replicate` line too, and else shows it in the seat.
+- **A shot from a moving seat starts ahead of the camera.** The server casts from where the shooter is now, and the camera is where the train was shown: at 18 m/s a meter or two apart. See [Shooting what you saw](#shooting-what-you-saw).
+
 ## Shooting what you saw
 
-With `input <component> perceived`, each command records the moment its player saw, and `castRayAt` in `rawframe.physics2d` or `rawframe.physics3d` casts back to it: a shot hits what the shooter saw, only among what the shooter's client had been sent. An opponent that respawned or went through a portal is hit where the shooter still saw it, if the game says its jumps as above. A server makes up for at most 250 ms of a player's lag so (`replication.compensated_lag_ms`).
+With `input <component> perceived`, each command records the moment its player saw, and `castRayAt` in `rawframe.physics2d` or `rawframe.physics3d` casts back to it: a shot hits what the shooter saw, only among what the shooter's client had been sent. It is not so yet for a shooter who rides in something fast: the others are taken back to the moment seen, and the shooter's own seat is not ([#1228](https://github.com/Rawframe-Project/rawframe-engine/issues/1228)). An opponent that respawned or went through a portal is hit where the shooter still saw it, if the game says its jumps as above. A server makes up for at most 250 ms of a player's lag so (`replication.compensated_lag_ms`).
 
 ## Sending less
 

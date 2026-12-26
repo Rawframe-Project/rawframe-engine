@@ -204,7 +204,8 @@ public:
                           .moment = kClient.shownMoment(),
                           .tick = tick,
                           .gone = bots_[index].lost ||
-                                  ((kClient.ended() || kClient.rejection().has_value()) && !asksAgain(bots_[index]))};
+                                  ((kClient.ended() || kClient.rejection().has_value()) && !asksAgain(bots_[index])),
+                          .instead = &bots_[index].client->instead()};
     }
 
     std::uint64_t readEffects(std::size_t index, std::uint64_t seen, std::vector<EffectEvent>& into) noexcept override {

@@ -21,11 +21,13 @@
 #include "rawframe/world_kest/drawings.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/log_doors.h"
+#include "rawframe/world_kest/shown_riders.h"
 #include "rawframe/world_kest/starts.h"
 #include "rawframe/world_kest/ui_queries.h"
 #include "rawframe/world_kest/view_doors.h"
 #include "rawframe/world_kest/volumes.h"
 #include "rawframe/world_replication/messages.h"
+#include "rawframe/world_replication/shown_instead.h"
 
 #include <cstdint>
 #include <memory>
@@ -89,6 +91,13 @@ public:
     /// running program kept, when a type the mirror holds changed shape
     /// or a present system takes other columns.
     [[nodiscard]] result::Status reload(std::shared_ptr<const kest::Program> program);
+
+    /// Puts what rides in another entity of `mirror` at its place in that
+    /// one as it is shown now (riders.h). Once a frame, `seconds` after the
+    /// last, after the World is brought to the moment shown and before
+    /// anything reads it.
+    [[nodiscard]] result::Status
+    carry(world::World& mirror, world_replication::ShownInstead& instead, float seconds, ShownRiders& shown);
 
     /// One game tick of `mirror`, shown at the server's tick `shown` (which
     /// `world.tick` answers), whose own player is `player` (or none
