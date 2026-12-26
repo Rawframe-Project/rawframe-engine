@@ -104,6 +104,8 @@ private:
         std::uint32_t capacity = 0;
         bool wanted = false;
         bool planned = false;
+        /// Why not, where it is wanted and not among them.
+        LeftOut why = LeftOut::NoRoom;
     };
 
     /// What a frame draws of `wear` for an effect: where the eye is in its
