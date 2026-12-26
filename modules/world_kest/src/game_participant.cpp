@@ -38,6 +38,7 @@
 #include "rawframe/world_kest/registrar.h"
 #include "rawframe/world_kest/replication.h"
 #include "rawframe/world_kest/sound_doors.h"
+#include "rawframe/world_kest/view_doors.h"
 #include "rawframe/world_replication/perception.h"
 #include "rawframe/world_replication/plan.h"
 #include "rawframe/world_runtime/checkpoint.h"
@@ -306,6 +307,7 @@ public:
         // A server plays for everyone: it shows no one player.
         RAWFRAME_TRY(addPlayerDoor(doors, nullptr));
         RAWFRAME_TRY(addUiDoors(doors, nullptr));
+        RAWFRAME_TRY(addViewDoors(doors, nullptr));
         RAWFRAME_TRY(addSoundDoors(doors, nullptr));
         RAWFRAME_TRY(addCursorDoors(doors, nullptr));
         RAWFRAME_TRY(addFrameDoors(doors, nullptr));

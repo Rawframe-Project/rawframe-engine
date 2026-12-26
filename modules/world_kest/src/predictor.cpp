@@ -20,6 +20,7 @@
 #include "rawframe/world_kest/kest_systems.h"
 #include "rawframe/world_kest/log_doors.h"
 #include "rawframe/world_kest/sound_doors.h"
+#include "rawframe/world_kest/view_doors.h"
 #include "rawframe/world_runtime/system_failures.h"
 #include "sequences.h"
 #include "splines.h"
@@ -199,6 +200,7 @@ public:
         // the server's do.
         RAWFRAME_TRY(addPlayerDoor(doors, nullptr));
         RAWFRAME_TRY(addUiDoors(doors, nullptr));
+        RAWFRAME_TRY(addViewDoors(doors, nullptr));
         RAWFRAME_TRY(addSoundDoors(doors, nullptr));
         RAWFRAME_TRY(addCursorDoors(doors, nullptr));
         RAWFRAME_TRY(addFrameDoors(doors, nullptr));

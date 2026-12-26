@@ -19,6 +19,7 @@
 #include "rawframe/view/typing.h"
 #include "rawframe/world_kest/commands.h"
 #include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/view_doors.h"
 #include "rawframe/world_localization/text.h"
 #include "rawframe/world_replication/input_source.h"
 #include "rawframe/world_replication/messages.h"
@@ -54,21 +55,33 @@ struct InputDoorContext {
 /// each is safe for untrusted code. `context` outlives every machine started with the table.
 [[nodiscard]] result::Status addInputDoors(kest::DoorTable& doors, const InputDoorContext* context);
 
-/// What the `View.*` doors read: the local players' views, and whose.
-struct ViewDoorContext {
-    const view::PlayerViews* views = nullptr;
-    std::size_t player = 0;
-};
+/// What the `View.*` doors ask, answered from the local players' views as the
+/// presentation last told them: `views`, which outlives it, or none.
+class PlayerViewQueries final : public world_kest::ViewQueries {
+public:
+    explicit PlayerViewQueries(const view::PlayerViews* views = nullptr) noexcept : views_(views) {
+    }
+    void answerFrom(const view::PlayerViews* views) noexcept {
+        views_ = views;
+    }
 
-/// Adds the doors `rawframe.view` asks for:
-/// `View.scenePlace` and `View.canvasPlace`, where the player's view is in
-/// its window; `View.pointToRay` and `View.worldToPoint` through its scene
-/// camera; `View.pointToWorld2D` and `View.world2DToPoint` through its
-/// canvas camera. Each answers a failure number, never a NaN: no view
-/// (none lent, or none of the kind told), or the view's own closed set.
-/// They read and change nothing else, so each is safe for untrusted code.
-/// `context` outlives every machine started with the table.
-[[nodiscard]] result::Status addViewDoors(kest::DoorTable& doors, const ViewDoorContext* context);
+    [[nodiscard]] world_kest::ViewPlace scenePlace(std::size_t player) const noexcept override;
+    [[nodiscard]] world_kest::ViewPlace canvasPlace(std::size_t player) const noexcept override;
+    [[nodiscard]] world_kest::ViewRay pointToRay(std::size_t player,
+                                                 const std::array<float, 2>& point) const noexcept override;
+    [[nodiscard]] world_kest::ViewPoint worldToPoint(std::size_t player,
+                                                     const std::array<double, 3>& world) const noexcept override;
+    [[nodiscard]] world_kest::ViewPoint2D pointToWorld2D(std::size_t player,
+                                                         const std::array<float, 2>& point) const noexcept override;
+    [[nodiscard]] world_kest::ViewPoint world2DToPoint(std::size_t player,
+                                                       const std::array<double, 2>& world) const noexcept override;
+
+private:
+    [[nodiscard]] std::optional<view::Placed<view::Perspective>> sceneOf(std::size_t player) const noexcept;
+    [[nodiscard]] std::optional<view::Placed<view::Orthographic>> canvasOf(std::size_t player) const noexcept;
+
+    const view::PlayerViews* views_;
+};
 
 /// What the `Commands.*` doors keep: for each of the game's commands the
 /// sample program lays out, its door, and what one sample call sent, at

@@ -403,8 +403,9 @@ public:
         kest::DoorTable table;
         RAWFRAME_TRY(kest::addStandardMath(table));
         RAWFRAME_TRY(addInputDoors(table, &doors_));
-        view_ = ViewDoorContext{.views = seed.has_value() ? nullptr : shared.views, .player = player};
-        RAWFRAME_TRY(addViewDoors(table, &view_));
+        views_.answerFrom(seed.has_value() ? nullptr : shared.views);
+        view_ = world_kest::ViewDoorContext{.queries = &views_, .player = player};
+        RAWFRAME_TRY(world_kest::addViewDoors(table, &view_));
         // The mouse is the first local player's; so is what fields give.
         if (!seed.has_value() && player == 0) {
             ui_.pointing = shared.pointing;
@@ -570,7 +571,8 @@ private:
     std::shared_ptr<Routing> routing_;
     input::Feed* feed_ = nullptr;
     InputDoorContext doors_;
-    ViewDoorContext view_;
+    PlayerViewQueries views_;
+    world_kest::ViewDoorContext view_;
     UiDoorContext ui_;
     TextDoorContext text_;
     bool local_ = false;
