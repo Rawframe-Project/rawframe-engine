@@ -1009,6 +1009,12 @@ static void call_flows(Ages *ages, const KestIrOp *op, uint32_t depth) {
             put_away(ages, op->dest, ref, puts.made);
         }
     }
+    // What it makes may be in what it gives back twice, there itself and
+    // further in.
+    if (makes && (given.itself_types & given.within_types) != 0) {
+        uint32_t made = class_of(ages, op->dest);
+        one_class(ages, made, inside_all(ages, made));
+    }
     if (ages->starved) {
         return;
     }

@@ -3260,6 +3260,11 @@ static uint32_t call_origin(Kinds *w, const Calling *call, Puts *shares) {
                       given.further, given.further, KEST_ANY_SLOT);
         }
     }
+    // What it makes may be in what it gives back twice, there itself and
+    // further in.
+    if (call->makes && (given.itself_types & given.within_types) != 0) {
+        node = one_origin(o, node, inside_all(o, node));
+    }
     for (uint32_t h = 0; call->makes && h < count; h++) {
         const Held *one = &o->handed[h];
         if ((one->kinds & KEST_INSIDE_HANDLE) != 0 &&
