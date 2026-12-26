@@ -138,7 +138,13 @@ void clusterProbes(SceneFrame& frame,
     for (const Kept& each : kept) {
         const auto kIndex = static_cast<std::uint32_t>(frame.probes.size());
         frame.probes.push_back(each.probe);
-        nameSphere(frame.clusters, axes, view, each.probe.position, each.radius, ClusterItem::Probe, kIndex, named);
+        nameReach(frame.clusters,
+                  axes,
+                  view,
+                  {.center = each.probe.position, .radius = each.radius},
+                  ClusterItem::Probe,
+                  kIndex,
+                  named);
     }
 }
 
