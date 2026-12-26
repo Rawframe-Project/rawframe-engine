@@ -105,8 +105,10 @@ extern "C"
         return def;
     }
 
-    /// Generates links from the edges of the polygons on a range of tile
-    /// places that have nothing across them and are not tile sides. Each
+    /// Generates links from the open edges of the polygons on a range of
+    /// tile places: the edges with nothing across them and, on a tile side,
+    /// the parts no polygon of the tile across joins. A side with no tile
+    /// across is not open, since what lies past it is not known. Each open
     /// edge is sampled every `spacing` meters; a sample tries a drop,
     /// landing `2 * radius + 4 * cellSize` out from the edge on the highest
     /// surface between the agent's step height and `dropMax` below, and a

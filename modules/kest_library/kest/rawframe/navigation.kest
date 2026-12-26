@@ -24,6 +24,9 @@ struct Step {
 // and velocity: the velocity a game's system sets (before
 // rawframe.navigation.avoid) is where it would go, and the engine makes it
 // the nearest that keeps clear of the other agents, at most maxSpeed.
+// A game that lets agents speed up and turn only so fast limits the
+// velocity it sets, from velocityX and velocityZ, which the engine last gave;
+// limited after avoidance, they would run into each other in a dense crossing.
 // Of two agents avoiding each other, each takes the other's priority over
 // both's share. velocityX and velocityZ are the engine's: what it last gave.
 struct Agent {

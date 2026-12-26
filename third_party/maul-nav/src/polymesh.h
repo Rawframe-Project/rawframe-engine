@@ -59,6 +59,10 @@ typedef struct mnavPolyMesh
     int32_t tileCells;
     // Rings whose triangulation ran out of ears and kept only part.
     int32_t failedRings;
+    // In a decoded tile, backs[p * MNAV_POLYGON_VERTICES + k] is the edge
+    // of polygon neighbors[k] that runs inner edge k of polygon p back,
+    // found once when the tile is read; NULL in a bake.
+    uint8_t* backs;
 } mnavPolyMesh;
 
 // Builds the polygons of a tile of tileCells cells from its merged

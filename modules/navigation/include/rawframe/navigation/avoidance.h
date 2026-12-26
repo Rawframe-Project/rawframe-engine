@@ -27,7 +27,9 @@ struct AvoidingAgent {
     Ground position;
     /// Its velocity now, as avoidance last gave it.
     Ground velocity;
-    /// Where it would go, in meters a second.
+    /// Where it would go, in meters a second. Who limits how fast an agent
+    /// speeds up or turns limits this, from `velocity`, and not what avoidance
+    /// gives: agents limited after it overlap in a dense crossing.
     Ground preferred;
     /// More than nought.
     double radius = 0.5;

@@ -461,54 +461,12 @@ static void Wall(Ring* r, mnavPos3 a, mnavPos3 b)
     }
 }
 
-// The point a fraction t of the way from a to b, a and b themselves at
-// the ends.
-static mnavPos3 Between(mnavPos3 a, mnavPos3 b, double t)
-{
-    if (t >= 1.0)
-    {
-        return b;
-    }
-    return (mnavPos3){a.x + t * (b.x - a.x), a.y + t * (b.y - a.y), a.z + t * (b.z - a.z)};
-}
-
 // Whether a link crosses edge j into a polygon the filter includes.
 MNAV_NODISCARD static bool Crosses(const Ring* r, const mnavLink* link, int32_t j)
 {
     const mnavTile* target = r->navmesh->slots[link->target.slot - 1].tile;
     return link->edge == j &&
            mnavIncludes(r->filter, target->mesh.polygons[link->target.polygon].area);
-}
-
-// How far the crossing links of edge j cover it on from a point, as
-// fractions of the edge from au to bu: the point itself when none covers
-// it, and then *next is where the next one starts (1 when none does).
-static double Reach(const Ring* r, const mnavTile* tile, int32_t polygon, int32_t j, double au,
-                    double bu, double from, double* next)
-{
-    double reach = from;
-    *next = 1.0;
-    for (int32_t l = tile->firstLink[polygon]; l < tile->firstLink[polygon + 1]; ++l)
-    {
-        const mnavLink* link = &tile->links[l];
-        if (!Crosses(r, link, j))
-        {
-            continue;
-        }
-        double t0 = ((double)link->low - au) / (bu - au);
-        double t1 = ((double)link->high - au) / (bu - au);
-        double low = t0 < t1 ? t0 : t1;
-        double high = t0 < t1 ? t1 : t0;
-        if (low <= from && high > reach)
-        {
-            reach = high;
-        }
-        else if (low > from && low < *next)
-        {
-            *next = low;
-        }
-    }
-    return reach;
 }
 
 // Crosses side edge j of node n's polygon through the tile links the
@@ -543,13 +501,13 @@ static void CrossSide(Ring* r, int32_t n, int32_t j, mnavPos3 a, mnavPos3 b)
     while (from < 1.0)
     {
         double next = 1.0;
-        double reach = Reach(r, tile, p, j, au, bu, from, &next);
+        double reach = mnavSideReach(r->navmesh, tile, p, j, r->filter->areas, from, &next);
         if (reach > from)
         {
             from = reach;
             continue;
         }
-        Wall(r, Between(a, b, from), Between(a, b, next));
+        Wall(r, mnavBetween(a, b, from), mnavBetween(a, b, next));
         from = next;
     }
 }

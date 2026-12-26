@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // Link generation, after Unity's drop-down and jump-across
-// links: samples along the edges with nothing across, a landing found
+// links: samples along the open edges, a landing found
 // below or across from each, kept unless the host's clearance test
 // refuses it, the navmesh already walks there nearly as directly, or an
 // earlier link has both ends near its own.
@@ -304,8 +304,39 @@ static void SampleEdge(Gen* g, mnavPolygonId polygon, mnavPos3 a, mnavPos3 b, mn
     }
 }
 
-// Samples the edges of the tile in slot with nothing across and no tile
-// side.
+// Samples the parts of polygon p's edge j, on a tile side, that nothing in
+// the tile across joins. With no tile there the side is not open: what
+// lies past it is not known.
+static void SampleSide(Gen* g, const mnavSlot* s, mnavPolygonId polygon, int32_t j, mnavPos3 a,
+                       mnavPos3 b, mnavPos3 center)
+{
+    int32_t p = (int32_t)polygon.polygon;
+    int32_t x = s->x;
+    int32_t z = s->z;
+    int32_t facing = 0;
+    int32_t across = -1;
+    mnavAcross(s->tile->mesh.polygons[p].sides[j], &x, &z, &facing);
+    if (mnavTileAt(g->navmesh, x, z, &across) == nullptr)
+    {
+        return;
+    }
+    double from = 0.0;
+    while (from < 1.0 && g->result == mnav_success)
+    {
+        double next = 1.0;
+        double reach = mnavSideReach(g->navmesh, s->tile, p, j, UINT64_MAX, from, &next);
+        if (reach > from)
+        {
+            from = reach;
+            continue;
+        }
+        SampleEdge(g, polygon, mnavBetween(a, b, from), mnavBetween(a, b, next), center);
+        from = next;
+    }
+}
+
+// Samples the open edges of the tile in slot: those with nothing across,
+// on a tile side the parts with nothing joined.
 static void SampleTile(Gen* g, int32_t slot)
 {
     const mnavSlot* s = &g->navmesh->slots[slot];
@@ -329,9 +360,15 @@ static void SampleTile(Gen* g, int32_t slot)
         mnavPolygonId id = {(uint32_t)slot + 1, s->generation, (uint32_t)p};
         for (int32_t j = 0; j < polygon->count; ++j)
         {
-            if (polygon->neighbors[j] == MNAV_NO_INDEX && polygon->sides[j] == 0)
+            mnavPos3 a = corners[j];
+            mnavPos3 b = corners[(j + 1) % polygon->count];
+            if (polygon->sides[j] != 0)
             {
-                SampleEdge(g, id, corners[j], corners[(j + 1) % polygon->count], center);
+                SampleSide(g, s, id, j, a, b, center);
+            }
+            else if (polygon->neighbors[j] == MNAV_NO_INDEX)
+            {
+                SampleEdge(g, id, a, b, center);
             }
         }
     }

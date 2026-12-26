@@ -719,6 +719,8 @@ mnavResult mnavBuildPolyMesh(mnavMemory* memory, const mnavContourSet* set, int3
 void mnavReleasePolyMesh(mnavMemory* memory, mnavPolyMesh* mesh)
 {
     size_t vertices = (size_t)mesh->vertexCapacity;
+    mnavRelease(memory, mesh->backs, (size_t)mesh->polygonCapacity * MNAV_POLYGON_VERTICES,
+                sizeof(uint8_t), alignof(uint8_t));
     mnavRelease(memory, mesh->polygons, (size_t)mesh->polygonCapacity, sizeof(mnavPolygon),
                 alignof(mnavPolygon));
     mnavRelease(memory, mesh->removable, vertices, sizeof(uint8_t), alignof(uint8_t));
