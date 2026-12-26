@@ -474,6 +474,56 @@ RAWFRAME_TEST(AFarRidgeShadesTheLandPastTheCascades) {
     RAWFRAME_EXPECT(kLow[kAt(-180)] == 0 && kLow[kAt(-100)] == 0 && kLow[kAt(-25)] < kOpen * 0.1F);
     // The tower stands in the shadow and its top is out of it.
     RAWFRAME_EXPECT(kTower > kOpen * 0.9F);
+    // What drifts over the land is dark in the shadow, which reaches 36 meters up
+    // there, and bright over it and in the open.
+    const auto kDrifting = [&](float x, float up) {
+        SceneFrame blown = frame;
+        blown.particles.records = {particles::ParticleRecord{.place = {x, up - 300, -112}, .size = 24}};
+        blown.particles.emitters = {particles::EmitterDraw{.first = 0, .count = 1, .lifetime = 2, .lit = true}};
+        const auto kPixels = drawnWith(
+            **framer, **made, blown, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn, kTextures);
+        const auto kPlaceOf = [up](float along) {
+            return static_cast<std::uint32_t>((along / (300 - up) * 32) + 32);
+        };
+        return kPixels.has_value() ? lightAt(*kPixels, kPlaceOf(x), kPlaceOf(-112))[1] : -1;
+    };
+    const std::array<float, 2> kDriftLow = {kDrifting(-180, 16), kDrifting(150, 16)};
+    const std::array<float, 2> kDriftHigh = {kDrifting(-180, 80), kDrifting(150, 80)};
+    std::printf("a lit particle over the hill's shadow and in the open: low %.3f and %.3f, high %.3f and %.3f\n",
+                static_cast<double>(kDriftLow[0]),
+                static_cast<double>(kDriftLow[1]),
+                static_cast<double>(kDriftHigh[0]),
+                static_cast<double>(kDriftHigh[1]));
+    RAWFRAME_EXPECT(kDriftLow[1] > 0.02F && kDriftLow[0] < 0.1F * kDriftLow[1]);
+    RAWFRAME_EXPECT(std::min(kDriftHigh[0], kDriftHigh[1]) > 0.5F * kDriftLow[1]);
+    // What dips into sunlit ground is as bright as with no hill in sight, down to its
+    // lowest: seen from beside, a particle 24 meters across, a meter over the ground.
+    SceneFrame dipping = scene->queue({.eye = {50150, 1, -70000}, .fovY = 1.5707964F, .near = 0.1F, .aspect = 1});
+    dipping.exposure = frame.exposure;
+    dipping.temporal.enabled = false;
+    dipping.tonemapper = frame.tonemapper;
+    dipping.dither = false;
+    dipping.lights = frame.lights;
+    dipping.particles.records = {particles::ParticleRecord{.place = {0, 0, -40}, .size = 24}};
+    dipping.particles.emitters = {particles::EmitterDraw{.first = 0, .count = 1, .lifetime = 2, .lit = true}};
+    std::array<std::array<float, 2>, 2> dips{};
+    for (const bool kHills : {false, true}) {
+        dipping.grounds = kHills ? frame.grounds : std::vector<render_scene::SceneGround>{};
+        const auto kPixels = drawnWith(
+            **framer, **made, dipping, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn, kTextures);
+        RAWFRAME_EXPECT(kPixels.has_value());
+        if (kPixels.has_value()) {
+            dips.at(kHills ? 1 : 0) = {lightAt(*kPixels, 32, 27)[1], lightAt(*kPixels, 32, 37)[1]};
+        }
+    }
+    std::printf(
+        "a lit particle that dips into open ground: above it %.3f, under it %.3f, and without land %.3f, %.3f\n",
+        static_cast<double>(dips[1][0]),
+        static_cast<double>(dips[1][1]),
+        static_cast<double>(dips[0][0]),
+        static_cast<double>(dips[0][1]));
+    RAWFRAME_EXPECT(dips[0][1] > 0.02F && std::abs(dips[1][1] - dips[0][1]) < 0.05F * dips[0][1] &&
+                    std::abs(dips[1][0] - dips[0][0]) < 0.05F * dips[0][0]);
     // The map is kept while the sun stands, and made again when it moves:
     // twice as high, its shadow is half as long.
     const std::uint64_t kMade = (*made)->statistics().landShadowsMade;

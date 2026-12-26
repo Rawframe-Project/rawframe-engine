@@ -138,6 +138,13 @@ EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
         .sunken = {emitter.sun.middle[0], emitter.sun.middle[1], emitter.sun.middle[2], emitter.sun.width}};
 }
 
+/// The land's maps that `with` names, or, for none, a texture that is held anyway,
+/// which the shader then does not read.
+LandMaps landOf(const Drawing& with, std::span<const Material> materials) noexcept {
+    const std::uint64_t kAny = materials.front().color.texture;
+    return with.land.value_or(LandMaps{.reaches = kAny, .heights = kAny});
+}
+
 /// A resource or sampler of the open frame from the key the host names it
 /// by.
 mrhiResourceId resourceOf(std::uint64_t key) noexcept {
@@ -316,6 +323,8 @@ struct Particles::State {
     mrhiResourceId viewResource{};
     mrhiResourceId depth{};
     mrhiResourceId sunMap{};
+    mrhiResourceId landMap{};
+    mrhiResourceId landHeights{};
     /// The lamps' shadows, and their buffers in the order of `Lamps`; what stands
     /// in where there are none.
     mrhiResourceId lampMap{};
@@ -759,6 +768,9 @@ struct Particles::State {
             depth = resourceOf(*with.depth);
         }
         sunMap = with.sunMap.has_value() ? resourceOf(*with.sunMap) : depth;
+        const LandMaps kLand = landOf(with, materials);
+        landMap = resourceOf(kLand.reaches);
+        landHeights = resourceOf(kLand.heights);
         lampMap = with.lamps.has_value() ? resourceOf(with.lamps->map) : depth;
         for (std::uint32_t at = 0; at < lampBuffers.size(); ++at) {
             // Any numbers stand there, as many as one lamp has: an emitter's, or
@@ -813,7 +825,7 @@ struct Particles::State {
             reads.push_back(wholeOf(ribbonsResource, mrhi_accessUniform));
         }
         // Each texture a drawn material samples, once.
-        std::set<std::uint64_t> textures;
+        std::set<std::uint64_t> textures{kLand.reaches, kLand.heights};
         for (const std::uint32_t kMaterial : ribbonMaterials) {
             textures.insert(materials[kMaterial].color.texture);
             textures.insert(materials[kMaterial].emission.texture);
@@ -988,7 +1000,7 @@ struct Particles::State {
                             std::optional<std::uint32_t> textured,
                             bool Together::* wanted,
                             std::optional<mrhiResourceId> ends) {
-        std::array<mrhiBinding, 21> table = tableOf();
+        std::array<mrhiBinding, 23> table = tableOf();
         // A ribbon's alone; any uniform block stands there.
         table[1] = bufferAt(1, viewResource, sizeof(ViewBlock));
         table[2] = bufferAt(2, recordsResource, recordBytes());
@@ -1094,8 +1106,8 @@ struct Particles::State {
     }
 
     /// What every draw binds, its emitter or ribbon and its material aside.
-    [[nodiscard]] std::array<mrhiBinding, 21> tableOf() const noexcept {
-        std::array<mrhiBinding, 21> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
+    [[nodiscard]] std::array<mrhiBinding, 23> tableOf() const noexcept {
+        std::array<mrhiBinding, 23> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
                                              bufferAt(1, {}, sizeof(EmitterBlock)),
                                              bufferAt(2, {}, 0),
                                              bufferAt(3, exposure, 16),
@@ -1115,7 +1127,11 @@ struct Particles::State {
                                              textureAt(17),
                                              bufferAt(18, exposure, 16),
                                              textureAt(19),
-                                             textureAt(20)};
+                                             textureAt(20),
+                                             textureAt(21),
+                                             textureAt(22)};
+        table[21].resource = landMap;
+        table[22].resource = landHeights;
         table[19].resource = wayEnds;
         table[20].resource = whole;
         table[13].resource = billows;
@@ -1125,7 +1141,7 @@ struct Particles::State {
     }
 
     /// A draw's material bound: its block, and its textures.
-    static void bindMaterial(std::array<mrhiBinding, 21>& table, const Material& material, std::uint32_t place) {
+    static void bindMaterial(std::array<mrhiBinding, 23>& table, const Material& material, std::uint32_t place) {
         table[4].offset = place * kBlockStride;
         table[6].resource = resourceOf(material.color.texture);
         table[7].sampler = samplerOf(material.color.sampler);
@@ -1139,7 +1155,7 @@ struct Particles::State {
     /// picture, `these` of `together`, with `pipeline` for all of them or each its
     /// own blend's.
     result::Status drawTogether(mrhiPassId pass,
-                                std::array<mrhiBinding, 21>& table,
+                                std::array<mrhiBinding, 23>& table,
                                 std::span<const Together> these,
                                 std::optional<mrhiGraphicsPipelineId> pipeline) {
         // A ribbon's alone; any uniform block stands there.
@@ -1171,7 +1187,7 @@ struct Particles::State {
     }
 
     /// Each ribbon, two triangles between each point and the next.
-    result::Status drawRibbons(mrhiPassId pass, std::array<mrhiBinding, 21>& table) {
+    result::Status drawRibbons(mrhiPassId pass, std::array<mrhiBinding, 23>& table) {
         table[1].resource = ribbonsResource;
         table[2] = bufferAt(2, pointsResource, points.size() * kPointBytes);
         std::optional<Blend> blending;
@@ -1199,7 +1215,7 @@ struct Particles::State {
 
     /// The body put together, laid over the host's picture where it is seen.
     result::Status
-    putDown(mrhiPassId pass, std::array<mrhiBinding, 21> table, const std::array<std::uint32_t, 4>& seen) {
+    putDown(mrhiPassId pass, std::array<mrhiBinding, 23> table, const std::array<std::uint32_t, 4>& seen) {
         const mrhiScissorRect kScissor{.x = seen[0], .y = seen[1], .width = seen[2], .height = seen[3]};
         table[1] = bufferAt(1, viewResource, sizeof(ViewBlock));
         table[2] = bufferAt(2, recordsResource, recordBytes());
@@ -1218,7 +1234,7 @@ struct Particles::State {
     }
 
     result::Status recordLayer(const Layer& layer, bool first) {
-        std::array<mrhiBinding, 21> table = tableOf();
+        std::array<mrhiBinding, 23> table = tableOf();
         table[15].resource = thickness;
         table[16].resource = sunBodies[0];
         table[17].resource = sunBodies[1];

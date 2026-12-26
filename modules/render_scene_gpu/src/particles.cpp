@@ -59,6 +59,10 @@ std::array<std::array<float, 4>, 4> aroundOf(const std::array<std::array<float, 
     return made;
 }
 
+std::uint64_t keyOf(mrhiResourceId resource) noexcept {
+    return render::requestKey(resource.index1, resource.generation);
+}
+
 particles_gpu::ViewBlock particleViewOf(const render_scene::SceneFrame& frame, const FrameBlock& block) noexcept {
     // The eye's right and up: the view's first two rows.
     return particles_gpu::ViewBlock{.viewProjection = block.viewProjection,
@@ -77,9 +81,9 @@ std::vector<particles_gpu::Material> particleMaterialsOf(std::span<const render_
         mrhiBinding image{};
         mrhiBinding filter{};
         bindTexture(held, pipelines, image, filter, texture);
-        return particles_gpu::BoundTexture{
-            .texture = render::requestKey(image.resource.index1, image.resource.generation),
-            .sampler = render::requestKey(filter.sampler.index1, filter.sampler.generation)};
+        return particles_gpu::BoundTexture{.texture = keyOf(image.resource),
+                                           .sampler =
+                                               render::requestKey(filter.sampler.index1, filter.sampler.generation)};
     };
     std::vector<particles_gpu::Material> made;
     made.reserve(materials.size());
