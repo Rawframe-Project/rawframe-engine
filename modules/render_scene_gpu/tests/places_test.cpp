@@ -79,8 +79,15 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
                                      {0.02F, 0.02F, 0.02F},
                                      {0.02F, 0.02F, 0.02F},
                                      {0.02F, 0.02F, 0.02F}}});
+    // All window: nothing of it is the picture's own.
+    constexpr std::uint64_t kGlazed = 0x3a6fd2b4817ce059ULL;
+    const auto kGlazedCube = cubeOf({}, 0);
     const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
-        return id == kGreen ? kGreenCube : id == kEvening ? kEveningCube : id == kMouth ? kMouthCube : nullptr;
+        return id == kGreen     ? kGreenCube
+               : id == kEvening ? kEveningCube
+               : id == kMouth   ? kMouthCube
+               : id == kGlazed  ? kGlazedCube
+                                : nullptr;
     };
     // A white panel that reflects nothing, 0.8 meters ahead and facing the
     // eye, under a sky three times as bright as the ground.
@@ -345,6 +352,27 @@ RAWFRAME_TEST(ARoomIsLitByWhatItsPlacesSeeOfTheSky) {
                 static_cast<double>(kFree));
     RAWFRAME_EXPECT(kInOne > 1000 && std::abs(kAcross - kInOne) < 0.02F * kInOne &&
                     std::abs(kNested - (0.5F * kInOne)) < 0.02F * kInOne && std::abs(kBeside - kFree) < 0.01F * kFree);
+
+    // Past the windows of a picture a mirror shows what the room about it has that
+    // way: the sky by its open side, and nothing of it by its wall.
+    frame.materials = {mirror};
+    const auto kMirrored = [&](float turn) {
+        return kSeen({{.position = kPanel,
+                       .half = {1, 1, 1},
+                       .environment = kGlazed,
+                       .intensity = 1,
+                       .places = kOf({1, 1, 1}, 255)},
+                      {.position = kPanel, .turn = {0, turn, 0, kHalfTurn}, .half = {2, 2, 2}, .places = kRoom}},
+                     true)[1] /
+               kOpen;
+    };
+    const float kByOpening = kMirrored(-kHalfTurn);
+    const float kByWall = kMirrored(kHalfTurn);
+    frame.materials = {matte};
+    std::printf("past its windows a mirror shows %.0f by the opening, %.0f by the wall\n",
+                static_cast<double>(kByOpening),
+                static_cast<double>(kByWall));
+    RAWFRAME_EXPECT(kByOpening > 5000 && kByWall < 0.02F * kByOpening);
 
     // As its probe's picture is taken, the closed room is dark: its old
     // picture is not in it, nor does the sky come through its walls.

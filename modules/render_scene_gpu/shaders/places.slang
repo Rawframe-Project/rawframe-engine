@@ -35,7 +35,7 @@ struct Placing
     // goes, in sixteen bytes; the places a row and the rows a layer.
     uint4 what;
     uint4 count;
-    // What comes from the rooms round this one: its first two ways in `around`,
+    // What comes from the rooms round this one: its first two ways in `lit`,
     // how many points tell it, and the axis they lie along, end to end.
     uint4 round;
     // The share of all directions each way has.
@@ -53,12 +53,11 @@ struct Placing
 [[vk::binding(3, 0)]] SamplerState blended;
 [[vk::binding(4, 0)]] TextureCubeArray pictures;
 // Eight times sixteen bytes a place: twenty-seven halves of light, a half
-// that says how much the place counts, and the distances.
+// that says how much the place counts, and the distances. Behind them, only
+// read here, what of outside is another room's, by this box's ways, two ways a
+// row and the points one after another: the light that room's picture shows
+// there, told as the places' is, and what it leaves to the sky, in halves.
 [[vk::binding(5, 0)]] RWStructuredBuffer<uint4> lit;
-// What of outside is another room's, by this box's ways, two ways a row and
-// the points one after another: the light that room's picture shows there,
-// told as the places' is, and what it leaves to the sky, in halves.
-[[vk::binding(6, 0)]] StructuredBuffer<uint4> around;
 
 static const uint kSeenWords = 56u;
 static const uint kLitWords = 8u;
@@ -81,8 +80,8 @@ float4 roomsToward(uint way, float along)
     const float at = along * float(placing.round.y - 1u);
     const uint low = min(uint(at), placing.round.y - 2u);
     const uint row = placing.round.x + low * (kWays / 2u) + way / 2u;
-    const uint4 first = around[row];
-    const uint4 next = around[row + kWays / 2u];
+    const uint4 first = lit[row];
+    const uint4 next = lit[row + kWays / 2u];
     const uint2 a = way % 2u == 0u ? first.xy : first.zw;
     const uint2 b = way % 2u == 0u ? next.xy : next.zw;
     return lerp(float4(unpackHalf2x16ToFloat(a.x), unpackHalf2x16ToFloat(a.y)),

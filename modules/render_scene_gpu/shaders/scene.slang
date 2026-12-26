@@ -163,6 +163,10 @@ struct Probe
     float4 windows;
     // All that comes in by them on the mean, the sky's light and the land's too.
     float4 through;
+    // Where it is lit by place, that light and that share each way, told as the
+    // places' light is: the first two ways, how many points tell them, nought
+    // for none, and the axis the points lie along, end to end.
+    uint4 round;
 }
 
 // The frame's decals: each one's box, tint, and layer of the atlas
@@ -1049,7 +1053,7 @@ void decalled(uint4 range,
 
 Probe probeAt(uint at)
 {
-    const uint first = (at + uint(frame.decals.y)) * 17u;
+    const uint first = (at + uint(frame.decals.y)) * 18u;
     Probe probe;
     probe.place = asfloat(rooms[first]);
     probe.extent = asfloat(rooms[first + 1u]);
@@ -1063,6 +1067,7 @@ Probe probeAt(uint at)
     probe.places = rooms[first + 14u];
     probe.windows = asfloat(rooms[first + 15u]);
     probe.through = asfloat(rooms[first + 16u]);
+    probe.round = rooms[first + 17u];
     return probe;
 }
 
@@ -1259,11 +1264,54 @@ float3 probedAt(uint4 range,
         }
         const float byWindow = 1.0 - ownOf(probe, own);
         around += left.x * holds * (about + byWindows(probe, ownAbout));
-        probed += left.x * holds * (shown + byWindow * probe.windows.rgb);
-        left.y += left.x * holds * byWindow * probe.windows.w;
+        probed += left.x * holds * shown;
+        if (byWindow > 0.0)
+        {
+            const float4 past = roomsAlong(
+                probe, unturned(probe.turn, placed - probe.place.xyz), unturned(probe.turn, mirrored));
+            probed += left.x * holds * byWindow * past.rgb;
+            left.y += left.x * holds * byWindow * past.w;
+        }
         left.x *= 1.0 - holds;
     }
     return probed;
+}
+
+// What the rooms round the one of `probe` show `placed` along `way`, both along
+// its box's axes, and the share they leave to the sky: by the way itself where the
+// room is lit by place, and else on the mean over its windows. In a row of rooms
+// the picture of each is open toward the next, and the sky is far beyond that.
+float4 roomsAlong(Probe probe, float3 placed, float3 way)
+{
+    if (probe.round.y == 0u)
+    {
+        return probe.windows;
+    }
+    const uint longest = probe.round.z;
+    const float along = clamp(0.5 + 0.5 * placed[longest] / probe.within[longest], 0.0, 1.0);
+    const float point = along * float(probe.round.y - 1u);
+    const uint low = min(uint(point), probe.round.y - 2u);
+    // The four ways about it, or a smooth mirror would show where each ends.
+    const float all = max(abs(way.x) + abs(way.y) + abs(way.z), 1e-12);
+    const float most = float(kWaysAcross) - 1.0;
+    const float2 on = clamp(
+        (float2(way.x + way.z, way.x - way.z) / all + 1.0) * 0.5 * float(kWaysAcross) - 0.5, float2(0.0), float2(most));
+    const float2 corner = min(floor(on), float2(most - 1.0));
+    const float2 between = on - corner;
+    const uint first = (way.y < 0.0 ? kWays / 2u : 0u) + uint(corner.y) * kWaysAcross + uint(corner.x);
+    float4 sum = float4(0.0);
+    for (uint each = 0u; each < 8u; ++each)
+    {
+        const uint2 aside = uint2(each & 1u, (each >> 1u) & 1u);
+        const uint next = each >> 2u;
+        const uint asked = first + aside.y * kWaysAcross + aside.x;
+        const uint4 row = rooms[probe.round.x + (low + next) * (kWays / 2u) + asked / 2u];
+        const uint2 halves = asked % 2u == 0u ? row.xy : row.zw;
+        const float2 shares = lerp(1.0 - between, between, float2(aside));
+        const float far = lerp(1.0 - (point - float(low)), point - float(low), float(next));
+        sum += shares.x * shares.y * far * float4(unpackHalf2x16ToFloat(halves.x), unpackHalf2x16ToFloat(halves.y));
+    }
+    return float4(sum.rgb * probe.within.w, sum.a);
 }
 
 // What comes along `way` by the open windows of a room, where the sky's picture

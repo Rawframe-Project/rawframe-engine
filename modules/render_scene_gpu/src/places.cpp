@@ -409,12 +409,14 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
     }
     Turns turns;
     std::uint64_t first = before / 16;
-    std::size_t places = 0;
+    for (const std::size_t kAt : asked) {
+        lit_ += frame.probes[kAt].places->seen.size() * kLitBytes;
+    }
+    aroundBegins_ = before + lit_;
     for (const std::size_t kAt : asked) {
         const render_scene::SceneProbe& kProbe = frame.probes[kAt];
         const Held& kHeld = held_.at(kProbe.places.get());
         const light_volume::Volume& kVolume = *kProbe.places;
-        places += kVolume.seen.size();
         ProbeBlock& room = blocks[kAt];
         PlacingBlock placing{
             .turn = room.turn,
@@ -434,7 +436,7 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
             placing.shares[way / 4][way % 4] = light_volume::ways()[way].share;
         }
         const std::vector<Around> kAround = aroundOf(frame, blocks, axes, kAt, turns);
-        placing.round = {static_cast<std::uint32_t>(around_.size() / 2),
+        placing.round = {static_cast<std::uint32_t>((aroundBegins_ / 16) + (around_.size() / 2)),
                          static_cast<std::uint32_t>(kAround.size()),
                          static_cast<std::uint32_t>(longestOf(kVolume.half)),
                          0};
@@ -477,12 +479,12 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
         }
         room.within = {kVolume.half[0], kVolume.half[1], kVolume.half[2], unit};
         room.places = {kVolume.count[0], kVolume.count[1], kVolume.count[2], static_cast<std::uint32_t>(first)};
+        room.round = placing.round;
         first += kVolume.seen.size() * kLitBytes / 16;
         rooms_.push_back({.volume = &kVolume, .places = static_cast<std::uint32_t>(kVolume.seen.size())});
         placings_.resize(rooms_.size() * kStride);
         std::memcpy(placings_.data() + ((rooms_.size() - 1) * kStride), &placing, sizeof(placing));
     }
-    lit_ = places * kLitBytes;
     for (auto& [source, each] : held_) {
         const bool kRead = std::ranges::contains(rooms_, source, &Room::volume);
         if (each.writing == each.written && !kRead) {
@@ -505,16 +507,11 @@ result::Status DevicePlaces::declare(const render_scene::SceneFrame& frame,
         return failed("the light volumes could not be declared", kOutcome);
     }
     writes.push_back(wholeOf(placingsResource_, mrhi_accessCopyDestination));
-    def.size = around_.size() * sizeof(around_[0]);
-    if (const mrhiResult kOutcome = mrhiDeclareBuffer(native_, &def, &aroundResource_); kOutcome != mrhi_success) {
-        return failed("what comes from the rooms round one could not be declared", kOutcome);
-    }
-    writes.push_back(wholeOf(aroundResource_, mrhi_accessCopyDestination));
     return {};
 }
 
 std::uint64_t DevicePlaces::litBytes() const noexcept {
-    return lit_;
+    return lit_ + (around_.size() * sizeof(around_[0]));
 }
 
 std::size_t DevicePlaces::rooms() const noexcept {
@@ -529,7 +526,6 @@ result::Status DevicePlaces::addPass(mrhiResourceId environment, mrhiResourceId 
     pictures_ = pictures;
     blocks_ = blocks;
     std::vector<mrhiAccess> accesses = {wholeOf(placingsResource_, mrhi_accessUniform),
-                                        wholeOf(aroundResource_, mrhi_accessStorageRead),
                                         wholeOf(environment_, mrhi_accessSampled),
                                         wholeOf(blocks_, mrhi_accessStorageReadWrite)};
     if (pictures_.index1 != environment_.index1) {
@@ -565,7 +561,7 @@ result::Status DevicePlaces::write(mrhiPassId upload) {
     if (rooms_.empty()) {
         return {};
     }
-    RAWFRAME_TRY(kWrite(aroundResource_, 0, around_.data(), around_.size() * sizeof(around_[0])));
+    RAWFRAME_TRY(kWrite(blocks_, aroundBegins_, around_.data(), around_.size() * sizeof(around_[0])));
     return kWrite(placingsResource_, 0, placings_.data(), placings_.size());
 }
 
@@ -582,14 +578,13 @@ result::Status DevicePlaces::record(const Pipelines& pipelines, std::uint64_t bl
         const Held& kHeld = held_.at(rooms_[at].volume);
         mrhiBinding placing = bufferAt(0, placingsResource_, sizeof(PlacingBlock));
         placing.offset = at * kStride;
-        const std::array<mrhiBinding, 7> kBindings = {
+        const std::array<mrhiBinding, 6> kBindings = {
             placing,
             bufferAt(1, kHeld.resource, kHeld.bytes),
             cubeAt(2, environment_),
             samplerAt(3, pipelines.materialSamplers[samplerOf(material::Filter::Linear, material::Address::Clamp)]),
             cubesAt(4, pictures_),
-            bufferAt(5, blocks_, blockBytes),
-            bufferAt(6, aroundResource_, around_.size() * sizeof(around_[0]))};
+            bufferAt(5, blocks_, blockBytes)};
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_SetBindings(native_, pass_, 0, kBindings.data(), kBindings.size())) != mrhi_success ||
             (outcome = mrhiPass_Dispatch(native_, pass_, (rooms_[at].places + kGroup - 1) / kGroup, 1, 1)) !=

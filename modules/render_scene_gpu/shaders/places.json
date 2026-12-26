@@ -11,8 +11,7 @@
     {"table": 0, "slot": 3, "kind": "sampler", "stages": ["compute"], "sampler": "filtering"},
     {"table": 0, "slot": 4, "kind": "sampled_texture", "stages": ["compute"],
      "sample_type": "float", "view_dimension": "cube_array", "multisampled": false},
-    {"table": 0, "slot": 5, "kind": "storage_buffer", "stages": ["compute"], "min_size": 16},
-    {"table": 0, "slot": 6, "kind": "read_only_storage_buffer", "stages": ["compute"], "min_size": 16}
+    {"table": 0, "slot": 5, "kind": "storage_buffer", "stages": ["compute"], "min_size": 16}
   ],
   "constants": []
 }

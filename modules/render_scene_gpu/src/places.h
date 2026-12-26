@@ -34,7 +34,8 @@ struct PlacingBlock {
     std::array<std::uint32_t, 4> what{};
     std::array<std::uint32_t, 4> count{};
     /// What comes from the rooms round this one: the first two ways of its
-    /// first point in the list, its points, and the axis they lie along.
+    /// first point behind the places' light, in sixteen bytes, its points, and
+    /// the axis they lie along.
     std::array<std::uint32_t, 4> round{};
     std::array<std::array<float, 4>, light_volume::kWays / 4> shares{};
     std::array<std::array<float, 4>, 16> skyline{};
@@ -74,7 +75,8 @@ public:
                            std::span<ProbeBlock> blocks,
                            std::uint64_t before,
                            std::vector<mrhiAccess>& writes);
-    /// The bytes its light takes behind the blocks, and the rooms it lights.
+    /// The bytes its light and what comes from the rooms round each take behind
+    /// the blocks, and the rooms it lights.
     [[nodiscard]] std::uint64_t litBytes() const noexcept;
     [[nodiscard]] std::size_t rooms() const noexcept;
 
@@ -130,8 +132,9 @@ private:
     /// Each way of each point of the rooms, in halves.
     std::vector<std::array<std::uint32_t, 2>> around_;
     std::uint64_t lit_ = 0;
+    /// Where those begin in the probes' buffer.
+    std::uint64_t aroundBegins_ = 0;
     mrhiResourceId placingsResource_{};
-    mrhiResourceId aroundResource_{};
     mrhiResourceId environment_{};
     mrhiResourceId pictures_{};
     mrhiResourceId blocks_{};

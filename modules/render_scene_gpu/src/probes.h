@@ -41,8 +41,12 @@ struct ProbeBlock {
     std::array<float, 4> windows{};
     /// All that comes in by them on the mean, the sky's light and the land's too.
     std::array<float, 4> through{};
+    /// Where it is lit by place, the light and the share of `windows` each way:
+    /// the first two ways of its first point in the buffer, in sixteen bytes, its
+    /// points, nought for none, and the axis they lie along.
+    std::array<std::uint32_t, 4> round{};
 };
-static_assert(sizeof(ProbeBlock) == 272, "the lit shader reads a probe as 272 bytes");
+static_assert(sizeof(ProbeBlock) == 288, "the lit shader reads a probe as 288 bytes");
 
 /// The reflection probes' pictures as the lit pass samples them: one cube
 /// array kept from frame to frame, each cube's mips the light as ever rougher

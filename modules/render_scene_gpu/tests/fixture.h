@@ -94,12 +94,12 @@ inline std::array<int, 3> at(const std::vector<std::byte>& pixels, std::uint32_t
 }
 
 /// A cube of one level, each face one light: +X, -X, +Y, -Y, +Z, -Z.
-inline std::shared_ptr<const texture::Texture> cubeOf(const std::array<std::array<float, 3>, 6>& faces) {
+inline std::shared_ptr<const texture::Texture> cubeOf(const std::array<std::array<float, 3>, 6>& faces, float own = 1) {
     texture::Texture made{.format = texture::Format::Rgba16Float, .faces = 6};
     texture::Level level{.width = 4, .height = 4};
     for (const std::array<float, 3>& kFace : faces) {
         for (std::uint32_t texel = 0; texel < 16; ++texel) {
-            for (const float kChannel : {kFace[0], kFace[1], kFace[2], 1.0F}) {
+            for (const float kChannel : {kFace[0], kFace[1], kFace[2], own}) {
                 const std::uint16_t kHalf = base::halfOf(kChannel);
                 level.bytes.push_back(static_cast<std::byte>(kHalf & 0xFFU));
                 level.bytes.push_back(static_cast<std::byte>(kHalf >> 8U));
