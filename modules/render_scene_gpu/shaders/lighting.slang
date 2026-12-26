@@ -207,17 +207,17 @@ public float mostGiven(Surface surface, float3 normal, float3 toEye)
     const float nv = dot(normal, toEye);
     const float alpha = max(surface.roughness * surface.roughness, 1e-3);
     float3 sum = (surface.scatters ? max(surface.diffuse, surface.beyond) : surface.diffuse) / kPi +
-                 max(surface.headOn, surface.grazing) * lobeAtMost(1.0, nv, alpha, surface.anisotropy, 0.0);
+                 max(surface.headOn, surface.grazing) * lobeAtMost(1.0, nv, alpha, surface.anisotropy);
     if (surface.transmission > 0.0)
     {
         const float rough = surface.roughness * clamp(surface.ior * 2.0 - 2.0, 0.0, 1.0);
-        sum += surface.transmission * surface.tint * lobeAtMost(1.0, nv, max(rough * rough, 1e-3), 0.0, 0.0);
+        sum += surface.transmission * surface.tint * lobeAtMost(1.0, nv, max(rough * rough, 1e-3), 0.0);
     }
     float most = max(max(sum.r, sum.g), sum.b);
     if (surface.coat > 0.0)
     {
         const float coats = max(surface.coatRoughness * surface.coatRoughness, 1e-3);
-        most += surface.coat * lobeAtMost(1.0, dot(surface.coatNormal, toEye), coats, 0.0, 0.0);
+        most += surface.coat * lobeAtMost(1.0, dot(surface.coatNormal, toEye), coats, 0.0);
     }
     return most;
 }
