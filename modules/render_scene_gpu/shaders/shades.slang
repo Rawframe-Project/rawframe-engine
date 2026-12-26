@@ -195,11 +195,16 @@ float leftNear(float3 placed, float3 toward, float near, float2 pixel)
     depth.GetDimensions(width, height);
     const float2 size = float2(float(width), float(height));
     const float noise = frac(noiseOf(pixel) + shades.state.x * 0.6180339887);
+    // Along the way all goes on evenly before the division, and of the place the
+    // picture shows only how far ahead it is counts.
+    const float4 begins = mul(shades.toClip, float4(placed, 1.0));
+    const float4 goes = mul(shades.toClip, float4(toward * near, 0.0));
+    const float4 aheadBy = mul(float4(shades.forward.xyz, 0.0), shades.toPoint);
+    const float2 aheads = float2(dot(placed, shades.forward.xyz), dot(toward, shades.forward.xyz) * near);
     for (int step = 0; step < kSteps; ++step)
     {
         const float gone = (float(step) + 0.5 + noise) / (float(kSteps) + 0.5);
-        const float3 there = placed + toward * (near * gone);
-        const float4 seen = mul(shades.toClip, float4(there, 1.0));
+        const float4 seen = begins + gone * goes;
         const float2 on = float2(seen.x / seen.w * 0.5 + 0.5, 0.5 - seen.y / seen.w * 0.5) * size;
         if (seen.w <= 0.0 || any(on < float2(0.0)) || any(on >= size))
         {
@@ -207,9 +212,12 @@ float leftNear(float3 placed, float3 toward, float near, float2 pixel)
         }
         // Before the way by more than the picture's grain, and by no more than a
         // thing of this size is thick.
-        const float ahead = dot(there, shades.forward.xyz);
-        const float before = ahead - dot(placeAt(int2(on)), shades.forward.xyz);
-        if (depth.Load(int3(int2(on), 0)) > 0.0 && before > 0.0015 * ahead && before < near)
+        const float ahead = aheads.x + gone * aheads.y;
+        const float shown = depth.Load(int3(int2(on), 0));
+        const float2 middle = (floor(on) + 0.5) / size;
+        const float4 clip = float4(middle.x * 2.0 - 1.0, 1.0 - middle.y * 2.0, shown, 1.0);
+        const float before = ahead - dot(aheadBy, clip) / dot(shades.toPoint[3], clip);
+        if (shown > 0.0 && before > 0.0015 * ahead && before < near)
         {
             return smoothstep(0.6, 1.0, gone);
         }
@@ -250,17 +258,25 @@ float4 find(Bare bare) : SV_Target0
     for (uint each = range.x; each < range.x + range.y; ++each)
     {
         const uint index = indices[each];
-        const Light light = lights[index];
-        const float3 toLight = light.placeRange.xyz - placed;
+        // Few lamps of a cell have a size and cast, and of the others no more is
+        // read than that.
+        const float4 shadow = lights[index].shadow;
+        const float4 stands = shadow.z > 0.0 && shadow.y > 0.5 ? lights[index].placeRange : float4(0.0);
+        const float3 toLight = stands.xyz - placed;
         const float square = dot(toLight, toLight);
         const float3 toward = toLight * rsqrt(max(square, 1e-8));
-        const float3 arrives = light.intensity.rgb * falloffOf(light, toward, square);
-        const float3 given = arrives * max(dot(normal, toward), 0.0);
+        const float cosine = square < stands.w * stands.w ? dot(normal, toward) : 0.0;
+        float3 arrives = float3(0.0);
+        if (cosine > 0.0)
+        {
+            arrives = lights[index].intensity.rgb * falloffOf(lights[index], toward, square);
+        }
+        const float3 given = arrives * cosine;
         const float weighed = dot(given, float3(0.2126, 0.7152, 0.0722));
-        if (light.shadow.z > 0.0 && light.shadow.y > 0.5 && weighed > 0.0)
+        if (weighed > 0.0)
         {
             whole += given;
-            glints += light.shadow.w * max(max(arrives.r, arrives.g), arrives.b);
+            glints += shadow.w * max(max(arrives.r, arrives.g), arrives.b);
             weight += weighed;
             const float chance = weighed / weight;
             for (uint lot = 0u; lot < 2u; ++lot)
