@@ -88,6 +88,10 @@ struct FrameBlock {
     /// The plane of the surface that is the view's own mirror, as `mirror` has
     /// one from the other side; nought for none.
     std::array<float, 4> mirroring{};
+    /// The planes of the mirrors asked about, drawn or at rest, as `mirroring`
+    /// has one, and how high the waves of each go.
+    std::array<std::array<float, 4>, 8> mirrorsAsked{};
+    std::array<float, 8> mirrorsWaves{};
     /// The edge of what stands about the eye against the sky
     /// (`SceneFrame::skyline`), four ways a row; nought all round without one.
     std::array<std::array<float, 4>, render_scene::kSkylineWays / 4> skyline{};
@@ -98,7 +102,7 @@ struct FrameBlock {
     /// The air between the eye and everything it sees.
     render::AirBlock air{};
 };
-static_assert(sizeof(FrameBlock) == 4000, "the scene's shaders read the frame as 4000 bytes");
+static_assert(sizeof(FrameBlock) == 4160, "the scene's shaders read the frame as 4160 bytes");
 
 /// A shadow square's view as the shadow's shaders read it (std140): the
 /// cascade's or the light's view and projection, then the frame's eye and

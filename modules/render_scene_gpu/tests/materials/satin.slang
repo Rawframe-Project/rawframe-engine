@@ -1,5 +1,6 @@
 // A satin metal of the model's color under a smooth coat that covers as much of
-// it as the color's alpha says: metallic paint, and the same metal bare.
+// it as the color's alpha says: metallic paint, and the same metal bare; and rough
+// where its color has no blue.
 import material;
 
 struct Satin : IMaterial
@@ -10,7 +11,7 @@ struct Satin : IMaterial
         made.color = point.color.rgb;
         made.metalness = 1.0;
         made.specular = float3(1.0);
-        made.roughness = 0.4;
+        made.roughness = point.color.b > 0.0 ? 0.4 : 0.9;
         made.glowing = float3(0.0);
         made.ior = 1.5;
         made.opacity = 1.0;

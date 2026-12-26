@@ -158,6 +158,11 @@ FrameBlock blockOf(const render_scene::SceneFrame& frame, std::uint32_t width, s
                                      : 0,
                           0,
                           0};
+    for (std::size_t at = 0; at < std::min(frame.mirrorsAsked.size(), block.mirrorsAsked.size()); ++at) {
+        const render_scene::MirrorAsked& kOne = frame.mirrorsAsked[at];
+        block.mirrorsAsked.at(at) = {kOne.normal[0], kOne.normal[1], kOne.normal[2], kOne.offset};
+        block.mirrorsWaves.at(at) = kOne.waves;
+    }
     return block;
 }
 
