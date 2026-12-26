@@ -85,6 +85,8 @@ inline constexpr std::uint32_t kDoubleSidedFlag = 64;
 inline constexpr std::size_t kFlagsAt = 15;
 /// Where a masked material's cutoff is; nought for any other.
 inline constexpr std::size_t kCutoffAt = 14;
+/// Where a material's opacity is.
+inline constexpr std::size_t kOpacityAt = 12;
 
 [[nodiscard]] constexpr bool blends(const MaterialBlob& blob) noexcept {
     return (static_cast<std::uint32_t>(blob[kFlagsAt]) & kBlendsFlag) != 0;

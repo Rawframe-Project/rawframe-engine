@@ -231,6 +231,8 @@ struct EmitterDraw {
     bool lit = false;
     /// Whether it is lit as a surface (`Falls::Surface`).
     bool surface = false;
+    /// Whether it is a haze that hides nothing (`Falls::Glow`).
+    bool glows = false;
     /// The share of the light on such a surface that comes out behind it.
     float subsurfaceWeight = 0;
     /// How thick a whole puff of it is, in free paths of light, where it is no
@@ -360,10 +362,11 @@ struct Frame {
     /// drawn, and their bodies' others lie in their shade.
     std::vector<EmitterDraw> unseen;
     std::vector<ParticleRecord> records;
-    /// The emitters' particles farthest first, whichever emitter's they are, so
-    /// one within another's smoke lies where it is, but for what the limit on
-    /// draws puts together (`joinTurns`). Empty where the emitters follow one
-    /// another: in a flat view, and where there is one.
+    /// The emitters' particles farthest first, whichever emitter's they are, but
+    /// for what the limit on draws puts together (`joinTurns`); and after them
+    /// those of the lit bodies, which are put together in any order (`gathers`),
+    /// a material after another. Empty where the emitters follow one another: in
+    /// a flat view, and where there is one.
     std::vector<Turn> order;
     /// The shadows of the lit bodies that are largest as seen, in view or
     /// not, and their cells.
@@ -382,6 +385,11 @@ struct Frame {
 
     friend bool operator==(const Frame&, const Frame&) = default;
 };
+
+/// Whether an emitter's particles are added up with their body's, in any order.
+[[nodiscard]] constexpr bool gathers(const EmitterDraw& draw) noexcept {
+    return draw.lit && !draw.surface && !draw.glows && draw.streak <= 0;
+}
 
 /// How the particles of an emitter are drawn, for `joinTurns`: those alike in
 /// `picture` that follow one another are one run, which is drawn `draws` times,
@@ -432,11 +440,13 @@ private:
 
 /// What light falls on, of what is drawn with a material: nothing; a haze,
 /// whose particles make one body of all an effect has of them and are lit by
-/// where each stands in it; or a surface, a leaf's or a stone's, each lit as
-/// if it were alone and no part of any body.
+/// where each stands in it; a haze that hides nothing and only shines, lit as
+/// one but no part of what its body hides; or a surface, a leaf's or a stone's,
+/// each lit as if it were alone and no part of any body.
 enum class Falls : std::uint8_t {
     Nothing,
     Haze,
+    Glow,
     Surface
 };
 

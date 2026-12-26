@@ -164,7 +164,8 @@ void Particles::lightBodies(Frame& frame, std::span<Placed> drawn, const Viewer&
         const Falls kFalls = viewer.lit(draw.material);
         draw.lit = kFalls != Falls::Nothing;
         draw.surface = kFalls == Falls::Surface;
-        haze[at] = kFalls == Falls::Haze;
+        draw.glows = kFalls == Falls::Glow;
+        haze[at] = kFalls == Falls::Haze || draw.glows;
     }
     for (std::size_t first = 0; first < drawn.size(); ++first) {
         // Every such emitter of the same body.
@@ -312,15 +313,24 @@ void Particles::giveTurns(Frame& frame, const Viewer& viewer, std::size_t most) 
     std::vector<Turn>& turns = frame.order;
     // Each emitter's are in order; where each one's end.
     std::vector<std::size_t> ends = {0};
-    for (std::uint32_t at = 0; at < frame.emitters.size(); ++at) {
+    std::vector<Turn> gathered;
+    std::vector<std::uint32_t> bodies;
+    const auto kTake = [&](std::uint32_t at, std::vector<Turn>& into) {
         const EmitterDraw& kDraw = frame.emitters[at];
         for (std::uint32_t record = kDraw.first; record < kDraw.first + kDraw.count; ++record) {
             const std::array<float, 3>& kPlace = frame.records[record].place;
-            turns.push_back(
+            into.push_back(
                 {.record = record,
                  .emitter = at,
                  .ahead = (kPlace[0] * kForward[0]) + (kPlace[1] * kForward[1]) + (kPlace[2] * kForward[2])});
         }
+    };
+    for (std::uint32_t at = 0; at < frame.emitters.size(); ++at) {
+        if (gathers(frame.emitters[at])) {
+            bodies.push_back(at);
+            continue;
+        }
+        kTake(at, turns);
         ends.push_back(turns.size());
     }
     const auto kAt = [&turns](std::size_t place) {
@@ -339,21 +349,37 @@ void Particles::giveTurns(Frame& frame, const Viewer& viewer, std::size_t most) 
         }
         ends = std::move(fewer);
     }
-    // A lit one is drawn into its body's thickness too, and one of a body that
-    // the sun shines on into both pictures of that body as the sun sees it.
+    // A lit one is drawn into both pictures of its body as the eye sees it too,
+    // and one of a body that the sun shines on into both as the sun sees it.
     std::vector<Drawn> drawn;
     std::ranges::transform(frame.emitters, std::back_inserter(drawn), [](const EmitterDraw& each) {
         const bool kHaze = isHaze(each);
         return Drawn{.picture = (each.material * 2) + (each.streak > 0 ? 1 : 0),
-                     .draws = 1U + (kHaze ? 1U : 0U) + (kHaze && each.sun.width > 0 ? 2U : 0U)};
+                     .draws = 1U + (kHaze ? 2U : 0U) + (kHaze && each.sun.width > 0 ? 2U : 0U)};
     });
+    // The bodies' take a run a material in each, whatever lies among them. Each
+    // is then laid over the picture, and cuts one run of the others in two.
+    std::ranges::stable_sort(bodies, {}, [&frame](std::uint32_t at) {
+        return std::pair{frame.emitters[at].channel, frame.emitters[at].material};
+    });
+    constexpr std::size_t kMostOfOne = 5;
+    std::size_t spent = 0;
+    for (std::size_t at = 0; at < bodies.size(); ++at) {
+        const EmitterDraw& kDraw = frame.emitters[bodies[at]];
+        const EmitterDraw* const kLast = at > 0 ? &frame.emitters[bodies[at - 1]] : nullptr;
+        const bool kSameBody = kLast != nullptr && kLast->channel == kDraw.channel;
+        spent += kSameBody ? 0 : 1 + kMostOfOne;
+        spent += kSameBody && kLast->material == kDraw.material ? 0 : kMostOfOne;
+        kTake(bodies[at], gathered);
+    }
     // What only shades is drawn into the last two, a run a material.
     std::vector<std::uint32_t> shading;
     std::ranges::transform(frame.unseen, std::back_inserter(shading), &EmitterDraw::material);
     std::ranges::sort(shading);
     const auto kTwice = std::ranges::unique(shading);
     shading.erase(kTwice.begin(), kTwice.end());
-    joinTurns(turns, drawn, most - std::min(most, 2 * shading.size()));
+    joinTurns(turns, drawn, most - std::min(most, (2 * shading.size()) + spent));
+    turns.insert(turns.end(), gathered.begin(), gathered.end());
 }
 
 std::size_t joinTurns(std::vector<Turn>& turns, std::span<const Drawn> emitters, std::size_t most) {

@@ -355,9 +355,6 @@ struct Particles::State {
         std::memcpy(blocks.data() + kAt, &kBlock, sizeof(kBlock));
         // A streak is lit by nothing, and a surface adds to no haze.
         const bool kHazy = emitter.lit && !emitter.surface && emitter.streak <= 0;
-        // What hides nothing only shines, and is no part of what a body hides.
-        const Material& kMaterial = materials[placeOf(emitter.material)];
-        const bool kHides = kMaterial.block.color[3] + kMaterial.block.colorTexture[3] > 0;
         // Its last are its nearest.
         return {.first = emitter.first + (emitter.count - count),
                 .count = count,
@@ -365,7 +362,7 @@ struct Particles::State {
                 .corners = emitter.streak > 0 ? kStreakCorners : 6,
                 .hazy = kHazy,
                 .sunned = kHazy && emitter.sun.width > 0,
-                .weighed = kHazy && kHides && kMaterial.blend == Blend::Over,
+                .weighed = particles::gathers(emitter),
                 .channel = emitter.channel % particles::kBodyChannels};
     }
 
