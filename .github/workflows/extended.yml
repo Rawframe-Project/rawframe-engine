@@ -414,6 +414,16 @@ jobs:
           path: ~/shader-tools
           key: windows-shader-tools-${{ hashFiles('tools/gen_shaders.py', 'third_party/maul-rhi/tools/shader_tools.py') }}
         continue-on-error: true
+      - name: Trial
+        run: |
+          mkdir -p /c/tw "$RUNNER_TEMP/tw" /d/m o
+          cp modules/render_scene_gpu/shaders/blob_material.slang /d/m/
+          long="$(cygpath -w "$(cygpath -l "$TMP")")"; short="$TMP"; echo "$long | $short"
+          for w in "$short" "$long" 'C:\tw' "$(cygpath -w "$RUNNER_TEMP/tw")"; do
+            echo "== $w"; TMP="$w" TEMP="$w" TMPDIR="$w" python -B tools/gen_shaders.py --material D:/m/blob_material.slang o 2>&1 | head -c 1800 || true
+            echo "-> ${PIPESTATUS[0]}"
+          done
+          exit 1
       - name: Configure
         shell: pwsh
         env:
