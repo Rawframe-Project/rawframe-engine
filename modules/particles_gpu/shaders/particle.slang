@@ -4,9 +4,12 @@
 // Vertex entry "vs": one square facing the eye for each of an emitter's
 // particles, drawn as its instance, where the simulation put it. Vertex
 // entry "ribbon": a trail's or a beam's points joined by quads facing the
-// eye. Fragment entry "fs", the fragments of both. "thickVs" and "thick": how
-// thick the lit particles are along the eye's way, added up in a small picture
-// that their light reads. "sunVs", "sunEnds" and "sunQuarters": how deep they are
+// eye. Fragment entry "fs", the fragments of both. "endsVs" and "ends": where the
+// lit bodies begin and end along the eye's way, in a small picture; "thickVs" and
+// "thick": how thick they are down to four places between the two, in another.
+// "weigh": those of one lit body added up in any order, each by how much of it is
+// seen past what lies before it; "putVs" and "put" lay that sum over the picture.
+// "sunVs", "sunEnds" and "sunQuarters": how deep they are
 // toward the sun, in a small picture as the sun sees them.
 
 import air;
@@ -61,6 +64,9 @@ struct View
     Air air;
     // The light on those it falls on.
     TakenLight light;
+    // How far ahead of the eye each lit body ends, a channel each; nought where
+    // there is none.
+    float4 bodyFar;
 }
 
 // The emitter: the acceleration its particles have, and their drag; and
@@ -165,8 +171,15 @@ struct Exposure
 // The billows' noise (billows.slang), and a sampler that runs on past its edges.
 [[vk::binding(13, 0)]] Texture3D billowsTexture;
 [[vk::binding(14, 0)]] SamplerState billowsSampler;
-// How thick each lit body is along the eye's way, a channel each.
+// The lit bodies as the eye sees them, two by two: how thick each is from where it
+// begins down to a quarter, a half, three quarters and all of the way to its end;
+// and how far ahead of the eye the two are there, the first turned over.
 [[vk::binding(15, 0)]] Texture2D thicknessMap;
+[[vk::binding(19, 0)]] Texture2D wayEnds;
+// For "put" alone, in the places of two others: a body's particles added up, and
+// how thick they are together.
+[[vk::binding(15, 0)]] Texture2D weighedLight;
+[[vk::binding(16, 0)]] Texture2D weighedThick;
 // The lit bodies as the sun sees them, two by two: how high along the way to
 // the sun each ends, and how low, both told from its middle and the second
 // turned over; and how thick it is from its end nearest the sun down to a
@@ -215,7 +228,8 @@ struct Corner
     // Where it is in the billows' noise, and how much of the particle the air
     // has eaten; less than nought where it eats none.
     [[vk::location(11)]] float4 worn;
-    // How far the smaller billows have gone on, and its flipbook's columns;
+    // How far the smaller billows have gone on, and its flipbook's columns, nought
+    // for a ribbon;
     // and of a lit particle, its body's channel of the thicknesses; and how
     // thick a whole puff of it is, nought for a picture.
     [[vk::location(12)]] nointerpolation float4 gone;
@@ -761,7 +775,7 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
     corner.rooms = float4(0.0);
     corner.lamps = uint3(0u);
     corner.worn = float4(0.0, 0.0, 0.0, -1.0);
-    corner.gone = float4(0.0, 1.0, 0.0, 0.0);
+    corner.gone = float4(0.0);
     corner.sunken = float4(0.0);
     corner.sunward = float3(0.0);
     return corner;
@@ -849,17 +863,80 @@ float sunDeep(float3 sunward, float4 sunken, float channel)
 // finite there.
 static const float kThickest = 10000.0;
 
-// How thick the particle's body is where `placed` is seen.
-float thickAt(float3 placed, float channel)
+// The lit bodies in a row of `thicknessMap`.
+static const float kThickBodies = 2.0;
+
+// How many cells a body's square has in the two pictures. That of the ends is
+// coarse, for a puff's rim must not show in where the body begins: read between
+// its cells, the two run smoothly over many puffs.
+static const float2 kThickCells = float2(384.0, 216.0);
+static const float2 kEndsCells = float2(64.0, 36.0);
+
+// Where a picture of so many `cells` a body has a place of the view, from nought to
+// one across and down: of its own square alone, whose neighbors are other bodies'.
+float2 squareAt(float2 within, uint channel, float2 cells)
+{
+    const float2 half = 0.5 / cells;
+    return (float2(float(channel & 1u), float(channel >> 1u)) + clamp(within, half, 1.0 - half)) / kThickBodies;
+}
+
+// Where the view has `placed`, from nought to one across and down.
+float2 withinView(float3 placed)
 {
     const float4 clip = mul(view.viewProjection, float4(placed, 1.0));
-    uint width;
-    uint height;
-    thicknessMap.GetDimensions(width, height);
-    // The sampler runs on past the picture's edges.
-    const float2 half = 0.5 / float2(float(width), float(height));
-    const float2 at = float2(0.5, 0.5) + float2(0.5, -0.5) * clip.xy / clip.w;
-    return min(thicknessMap.SampleLevel(billowsSampler, clamp(at, half, 1.0 - half), 0.0)[uint(channel)], kThickest);
+    return float2(0.5, 0.5) + float2(0.5, -0.5) * clip.xy / clip.w;
+}
+
+// How thick a body is over all of the eye's way where `placed` is seen.
+float thickAt(float3 placed, uint channel)
+{
+    const float2 at = squareAt(withinView(placed), channel, kThickCells);
+    return min(thicknessMap.SampleLevel(billowsSampler, at, 0.0).w, kThickest);
+}
+
+// The thickest that is told apart before a place: past it nothing is seen of it,
+// and what is left holds its color.
+static const float kUnseen = 8.0;
+
+// How much is seen of a place `ahead` of the eye, where `placed` is seen, past what
+// of a body lies before it: by a line between each of the body's four places and
+// the next. It is the mean of what is seen in the four cells about it, and not what
+// is seen past their mean: beside a thick puff's rim half is seen, and not nothing.
+float seenBy(float3 placed, uint channel, float ahead)
+{
+    const float2 within = withinView(placed);
+    const float2 ends = wayEnds.SampleLevel(billowsSampler, squareAt(within, channel, kEndsCells), 0.0).xy;
+    const float down = clamp((ahead + ends.x) / max(ends.x + ends.y, 1e-3), 0.0, 1.0) * 4.0;
+    const float4 taken = clamp(float4(down, down - 1.0, down - 2.0, down - 3.0), 0.0, 1.0);
+    // What each place's thickness counts, for the pieces between them.
+    const float4 counts = taken - float4(taken.yzw, 0.0);
+    const float2 cell = squareAt(within, channel, kThickCells) * kThickBodies * kThickCells - 0.5;
+    const int2 from = int2(cell);
+    const float2 between = cell - float2(from);
+    float4 seen;
+    for (int each = 0; each < 4; ++each)
+    {
+        const float4 steps = thicknessMap.Load(int3(from + int2(each & 1, each >> 1), 0));
+        seen[each] = exp(-min(dot(min(steps, float4(kThickest)), counts), kUnseen));
+    }
+    const float2 columns = lerp(seen.xz, seen.yw, between.x);
+    return lerp(columns.x, columns.y, between.y);
+}
+
+// What of a particle that is no part of a lit body is seen past the smoke before
+// it. A body that ends nearer than it lies over it whole, laid down after it.
+float seenPast(Corner corner)
+{
+    const float ahead = view.lens.x / corner.position.z;
+    float seen = 1.0;
+    for (uint channel = 0u; channel < 4u; ++channel)
+    {
+        if (ahead <= view.bodyFar[channel])
+        {
+            seen *= seenBy(corner.placed, channel, ahead);
+        }
+    }
+    return seen;
 }
 
 // What `around` gives a place in a body: the share `open` of it straight, from
@@ -1037,8 +1114,7 @@ float leftOf(Corner corner, float alpha, float wide)
 // farthest, and nothing is hidden or faded. Written premultiplied, so its
 // emission adds even where it covers nothing; or, for a material that
 // multiplies, what multiplies what is behind.
-[shader("fragment")]
-float4 fs(Corner corner) : SV_Target0
+float4 shownOf(Corner corner)
 {
     const float4 sampled = baseTexture.Sample(baseSampler, corner.uv * material.baseMap.xy + material.baseMap.zw);
     const float3 glowing =
@@ -1115,7 +1191,7 @@ float4 fs(Corner corner) : SV_Target0
         // lies before or behind it is no part of it.
         const bool surface = corner.lit.z > 1.5;
         const float drawn = matter ? full * shape : kThickOfDrawn * -log(1.0 - min(opacity, 0.98));
-        const float thick = surface ? drawn : max(thickAt(corner.placed, corner.gone.z), drawn);
+        const float thick = surface ? drawn : max(thickAt(corner.placed, uint(corner.gone.z)), drawn);
         // What is brighter than white takes nothing: that light is on top.
         // The particle's color is what is in the air, the material's what
         // the surface looks like: that one is as it is however thick.
@@ -1141,6 +1217,109 @@ float4 fs(Corner corner) : SV_Target0
     return float4(bounded(bounded(color * opacity + glow) * passes + before * opacity), opacity);
 }
 
+[shader("fragment")]
+float4 fs(Corner corner) : SV_Target0
+{
+    const float4 shown = shownOf(corner);
+    // What is drawn over everything is dimmed by nothing, and ribbons lie behind
+    // all smoke.
+    if (!any(view.bodyFar > 0.0) || (material.flags.x & 4u) != 0u || corner.gone.y == 0.0)
+    {
+        return shown;
+    }
+    const float seen = seenPast(corner);
+    return (material.flags.x & 2u) != 0u ? float4(lerp(float3(1.0), shown.rgb, seen), shown.a * seen) : shown * seen;
+}
+
+struct Weighed
+{
+    float4 light : SV_Target0;
+    float thick : SV_Target1;
+}
+
+// A lit body's particle, by how much of it is seen past what of the body lies
+// before it: before the middle of its nearer half, for it lies in the others. In
+// any order: two that pass each other change nothing at once.
+[shader("fragment")]
+Weighed weigh(Corner corner)
+{
+    const float4 shown = shownOf(corner);
+    const float inside = sqrt(max(1.0 - dot(corner.shape, corner.shape), 0.0));
+    const float ahead = view.lens.x / corner.position.z - 0.5 * corner.soft * inside;
+    Weighed made;
+    made.light = shown * seenBy(corner.placed, uint(corner.gone.z), ahead);
+    made.thick = -log(1.0 - min(shown.a, 0.9999));
+    return made;
+}
+
+// The whole picture, by one triangle.
+[shader("vertex")]
+float4 putVs(uint vertex : SV_VulkanVertexID) : SV_Position
+{
+    return float4(float(vertex & 1u) * 4.0 - 1.0, float(vertex >> 1u) * 4.0 - 1.0, 0.5, 1.0);
+}
+
+// A body over what is behind it: the mean of its particles' light by what is seen
+// of each, and as much hidden as they are thick together.
+[shader("fragment")]
+float4 put(float4 position : SV_Position) : SV_Target0
+{
+    const int3 texel = int3(int2(position.xy), 0);
+    const float4 light = weighedLight.Load(texel);
+    const float hidden = 1.0 - exp(-min(weighedThick.Load(texel).x, kThickest));
+    // What many bright ones add up to is not finite there.
+    return light.a > 0.0 ? float4(bounded(light.rgb / light.a) * hidden, hidden) : float4(0.0);
+}
+
+// How many cells past its rim a particle is drawn to tell its middle, as `sunEnds`
+// does.
+static const float kWaySkirt = 1.5;
+
+struct EndsCorner
+{
+    float4 position : SV_Position;
+    [[vk::location(0)]] float2 shape;
+    [[vk::location(1)]] nointerpolation float radius;
+}
+
+[shader("vertex")]
+EndsCorner endsVs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
+{
+    const Particle particle = particles[instance];
+    const float radius = 0.5 * particle.placeSize.w;
+    const float4 middle = mul(view.viewProjection, float4(particle.placeSize.xyz, 1.0));
+    if (!isHaze(emitterOf(particle)) || radius <= 0.0 || middle.w <= 0.0)
+    {
+        return EndsCorner(float4(2.0, 2.0, 0.0, 1.0), float2(0.0), 0.0);
+    }
+    const uint at = kCorners[vertex % 6];
+    const float2 to = float2(float(at & 1u), float(at >> 1u)) * 2.0 - 1.0;
+    const float2 wide = radius * float2(abs(dot(view.viewProjection[0].xyz, view.right.xyz)),
+                                        abs(dot(view.viewProjection[1].xyz, view.up.xyz)));
+    const float2 out = to * (1.0 + kWaySkirt * 2.0 * middle.w / (kEndsCells * max(wide, float2(1e-6))));
+    EndsCorner corner;
+    corner.position = middle + float4(out * wide, 0.0, 0.0);
+    corner.shape = out;
+    corner.radius = radius;
+    return corner;
+}
+
+// Where a particle begins and ends here along the eye's way, no nearer than the
+// eye. The cells about it hold none of it, and are told its middle: a place on it
+// is read from between four cells, and none of them may be without ends.
+[shader("fragment")]
+float4 ends(EndsCorner corner) : SV_Target0
+{
+    const float off = length(corner.shape);
+    if (off > 1.0 + kWaySkirt * max(fwidth(corner.shape.x), fwidth(corner.shape.y)))
+    {
+        discard;
+    }
+    const float ahead = view.lens.x / corner.position.z;
+    const float reach = corner.radius * sqrt(max(1.0 - off * off, 0.0));
+    return float4(-max(ahead - reach, 0.0), ahead + reach, 0.0, 0.0);
+}
+
 // A lit particle's corner as its thickness is drawn: as "vs" puts it.
 struct ThickCorner
 {
@@ -1148,8 +1327,8 @@ struct ThickCorner
     [[vk::location(0)]] float2 uv;
     [[vk::location(1)]] float opacity;
     [[vk::location(2)]] float2 shape;
-    [[vk::location(3)]] nointerpolation float channel;
-    [[vk::location(4)]] nointerpolation float whole;
+    // How thick a whole one is, its radius, and its body's channel.
+    [[vk::location(3)]] nointerpolation float3 ball;
 }
 
 [shader("vertex")]
@@ -1160,15 +1339,14 @@ ThickCorner thickVs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     if (!isHaze(emitter))
     {
         // Among them and of their material, it adds to no thickness.
-        return ThickCorner(float4(2.0, 2.0, 0.0, 1.0), float2(0.0), 0.0, float2(0.0), 0.0, 0.0);
+        return ThickCorner(float4(2.0, 2.0, 0.0, 1.0), float2(0.0), 0.0, float2(0.0), float3(0.0));
     }
     const Square square = squareOf(particle, kCorners[vertex % 6], cellsOf(emitter.shown));
     ThickCorner corner;
     corner.uv = square.uv;
     corner.shape = square.shape;
     corner.opacity = particle.color.a;
-    corner.channel = emitter.lit.z;
-    corner.whole = emitter.wear.w;
+    corner.ball = float3(emitter.wear.w, 0.5 * particle.placeSize.w, emitter.lit.z);
     const float3 placed =
         particle.placeSize.xyz + (view.right.xyz * square.turned.x + view.up.xyz * square.turned.y) * particle.placeSize.w;
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
@@ -1183,11 +1361,19 @@ float4 thick(ThickCorner corner) : SV_Target0
     const float drawn = material.color.a +
         material.colorTexture.a * baseTexture.Sample(baseSampler, corner.uv * material.baseMap.xy + material.baseMap.zw).a;
     const float disc = (material.flags.x & 1u) != 0u ? 1.0 : 1.0 - smoothstep(0.5, 1.0, length(corner.shape));
-    float4 thicknesses = float4(0.0);
     const float share = max(drawn * corner.opacity * disc, 0.0);
-    thicknesses[uint(corner.channel)] =
-        corner.whole > 0.0 ? corner.whole * share : kThickOfDrawn * -log(1.0 - min(share, 0.98));
-    return thicknesses;
+    const float thick = corner.ball.x > 0.0 ? corner.ball.x * share : kThickOfDrawn * -log(1.0 - min(share, 0.98));
+    // A ball about its middle: what of it lies before each of the body's places here,
+    // and past the eye. The ends run smoothly over the balls' own, so some reach out
+    // of them: what lies nearer counts at the first place, and all of it at the last.
+    const float2 square = corner.position.xy / kThickCells;
+    const uint channel = uint(corner.ball.z);
+    const float2 ends = wayEnds.SampleLevel(billowsSampler, squareAt(frac(square), channel, kEndsCells), 0.0).xy;
+    const float3 places = -ends.x + (ends.x + ends.y) * float3(0.25, 0.5, 0.75);
+    const float reach = max(corner.ball.y * sqrt(max(1.0 - dot(corner.shape, corner.shape), 0.0)), 1e-3);
+    const float ahead = view.lens.x / corner.position.z;
+    const float4 before = float4(clamp((places - ahead) / (2.0 * reach) + 0.5, 0.0, 1.0), 1.0);
+    return thick * max(before - clamp(0.5 - ahead / (2.0 * reach), 0.0, 1.0), 0.0);
 }
 
 // A lit particle as the sun sees it, in its body's square of the map.
