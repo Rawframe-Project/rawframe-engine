@@ -67,6 +67,24 @@ void spring(m3GenericJointDef& definition, const std::array<std::uint8_t, 6>& mo
     }
 }
 
+/// What a joint of six axes is where it only holds two points together: a ball,
+/// its twist about the joint's axis free or limited, or a hinge about that axis.
+enum class Plain : std::uint8_t {
+    No,
+    Ball,
+    Hinge
+};
+
+Plain plainOf(const std::array<std::uint8_t, 6>& modes, const Joint3D& joint) noexcept {
+    constexpr auto kLocked = static_cast<std::uint8_t>(physics::JointAxis::Locked);
+    constexpr auto kFree = static_cast<std::uint8_t>(physics::JointAxis::Free);
+    if (joint.motor != 0 || joint.springHertz > 0 || modes[0] != kLocked || modes[1] != kLocked ||
+        modes[2] != kLocked || modes[3] != modes[4] || modes[5] == kLocked) {
+        return Plain::No;
+    }
+    return modes[3] == kFree ? Plain::Ball : modes[3] == kLocked ? Plain::Hinge : Plain::No;
+}
+
 } // namespace
 
 /// Field by field, for the padding a Joint3D may have.
@@ -135,6 +153,42 @@ std::optional<m3JointId> makeJoint(m3World* physics, const Joint3D& joint, m3Bod
     m3Result outcome = m3_errorInvalid;
     switch (static_cast<physics::JointKind>(joint.kind)) {
     case physics::JointKind::Generic: {
+        // Maul3D solves its balls and hinges many at a time, and joints of six
+        // axes one by one; both count their angle from the same frames.
+        const Plain kPlain = plainOf(kModes, joint);
+        const bool kTurnLimited = joint.angularZ == static_cast<std::uint8_t>(physics::JointAxis::Limited);
+        const float kLowest = kTurnLimited ? joint.angularLowerZ : 0;
+        const float kHighest = kTurnLimited ? joint.angularUpperZ : 0;
+        if (kPlain == Plain::Ball) {
+            m3SphericalJointDef definition = m3DefaultSphericalJointDef();
+            definition.bodyIdA = a;
+            definition.bodyIdB = b;
+            definition.localAnchorA = kAnchorA;
+            definition.localAnchorB = kAnchorB;
+            definition.localAxisA = *kAxisA;
+            definition.localAxisB = *kAxisB;
+            definition.enableLimit = kTurnLimited;
+            definition.lowerTwist = kLowest;
+            definition.upperTwist = kHighest;
+            definition.enableConnectedCollision = joint.collideConnected;
+            outcome = m3CreateSphericalJoint(physics, &definition, &made);
+            break;
+        }
+        if (kPlain == Plain::Hinge) {
+            m3RevoluteJointDef definition = m3DefaultRevoluteJointDef();
+            definition.bodyIdA = a;
+            definition.bodyIdB = b;
+            definition.localAnchorA = kAnchorA;
+            definition.localAnchorB = kAnchorB;
+            definition.localAxisA = *kAxisA;
+            definition.localAxisB = *kAxisB;
+            definition.enableLimit = kTurnLimited;
+            definition.lowerAngle = kLowest;
+            definition.upperAngle = kHighest;
+            definition.enableConnectedCollision = joint.collideConnected;
+            outcome = m3CreateRevoluteJoint(physics, &definition, &made);
+            break;
+        }
         m3GenericJointDef definition = m3DefaultGenericJointDef();
         definition.bodyIdA = a;
         definition.bodyIdB = b;
