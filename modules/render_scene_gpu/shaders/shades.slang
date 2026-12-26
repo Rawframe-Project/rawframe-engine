@@ -292,7 +292,8 @@ float4 find(Bare bare) : SV_Target0
         const float3 light = kept.Load(int3(clamp(int2(then), int2(0), int2(size) - 1), 0)).rgb;
         seen = max(seen, max(max(light.r, light.g), light.b));
     }
-    const float shows = saturate(most * exposed / (kFaint * seen) - 1.0);
+    const float shows =
+        shades.forward.w < 0.5 ? (weight > 0.0 ? 1.0 : 0.0) : saturate(most * exposed / (kFaint * seen) - 1.0);
     if (!(shows > 0.0))
     {
         return float4(1.0, 1.0, 1.0, ahead);
@@ -327,6 +328,10 @@ float4 even(Bare bare) : SV_Target0
     const int2 size = int2(sizeOf(found));
     // Where nothing about it is shaded there is nothing to smooth.
     float least = min(min(here.r, here.g), here.b);
+    if (shades.forward.w < 0.5)
+    {
+        least = 0.0;
+    }
     for (int corner = 0; corner < 8 && least >= 1.0; ++corner)
     {
         const int place = corner < 4 ? corner : corner + 1;

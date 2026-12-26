@@ -915,7 +915,7 @@ float3 punctual(uint4 range,
     const float faint = kFaint * there / float(max(range.y, 1u));
     // Most lamps are known by this alone not to show, at no more than a product
     // each.
-    const float most = mostGiven(surface, normal, toEye);
+    const float most = frame.mode.y < 1.5 ? 1e30 : mostGiven(surface, normal, toEye);
     float3 sum = float3(0.0);
     float3 soft = float3(0.0);
     for (uint at = range.x; at < range.x + range.y; ++at)
@@ -926,7 +926,7 @@ float3 punctual(uint4 range,
         const float3 toLight = stands.xyz - placed;
         const float square = dot(toLight, toLight);
         const float3 toward = toLight * rsqrt(max(square, 1e-8));
-        float falloff = square < stands.w * stands.w ? falloffOf(lights[index], toward, square) : 0.0;
+        float falloff = frame.mode.y < 1.5 || square < stands.w * stands.w ? falloffOf(lights[index], toward, square) : 0.0;
         // Only a light that reaches the point adds to it, and it adds inside
         // the body: SPIRV-Cross's HLSL read a light's intensity for the sum
         // after the loop had moved to the next one, so Direct3D 12 lit each

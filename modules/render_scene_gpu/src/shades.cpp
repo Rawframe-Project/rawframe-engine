@@ -1,6 +1,7 @@
 #include "shades.h"
 
 #include "environment.h"
+#include "rawframe/base/texel_measuring.h"
 
 #include <algorithm>
 #include <maul-rhi/encoder.h>
@@ -166,6 +167,7 @@ result::Status LampShades::addPasses(const std::vector<mrhiAccess>& lamps,
     seen_ = joins() ? seen : mrhiResourceId{};
     block_.state[3] = seen_.index1 != 0 ? 1.0F : 0.0F;
     std::vector<mrhiAccess> asked;
+    block_.forward[3] = static_cast<float>(base::texelForm());
     if (seen_.index1 != 0) {
         asked = {wholeOf(seen_, mrhi_accessSampled), wholeOf(went_, mrhi_accessSampled)};
     }

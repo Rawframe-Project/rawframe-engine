@@ -14,4 +14,9 @@ inline TexelMeasuring texel;
 constexpr int kTexelLong = 48;
 /// Nought as it was, one by the texel.
 inline int texelTurn() { return texel.on ? (texel.pictures / kTexelLong) % 2 : 1; }
+/// The form of the lamps' light: 0 as before, 1 with the soft shades that know the light, 2 with the bound once a pixel too. RF_FORMS=02: the even blocks' and the odd blocks'.
+inline int texelForm() {
+    static const char* const kForms = std::getenv("RF_FORMS");
+    return (kForms != nullptr ? kForms : "02")[texelTurn()] - '0';
+}
 } // namespace rawframe::base
