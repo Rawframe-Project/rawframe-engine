@@ -216,11 +216,15 @@ inline constexpr std::size_t kMaximumLifecycleTerms = 8;
 /// <component>` line: components a client that draws attaches, zeroed, to
 /// each entity it mirrors that has the `on` component, and that only its
 /// `present` and `frame` systems write. Never replicated, predicted, or on a server.
-/// `on player` attaches them to the client's own player alone.
+/// `on player` attaches them to the client's own player alone. Without `on`
+/// nothing attaches them: they are on what those systems make themselves.
 struct GamePresentation {
     std::vector<std::string> components;
-    /// Nothing for `on player`.
+    /// Nothing for `on player`, and for a line without `on`.
     std::optional<std::string> on;
+    /// Whether the client attaches them, which a line without `on` leaves to
+    /// the systems.
+    bool attached = true;
 };
 
 /// What the player feels of an effect, from a trailing `felt

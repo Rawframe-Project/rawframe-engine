@@ -31,6 +31,8 @@ A system that is refused changes nothing in that tick and is run again in the ne
 
 The most common reason is a component the script reads and the system's line in the game description does not name: add it as `read`, `scan` or `lookup`.
 
+A `present` or `frame` system sees only what its client has: components on a `replicate` line, and those on a `presentation` line, which attaches them or, without `on`, leaves that to the systems. One that runs over any other is refused as the game loads. One that looks up any other is told of once in the client's log, as `present_looks_up_nothing`, and never finds one.
+
 A game's admission rule that fails keeps the client out. The server's log has the reason in `admission_rule_failed`.
 
 ## Nothing is drawn or heard

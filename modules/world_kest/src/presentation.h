@@ -92,6 +92,11 @@ public:
     /// or a present system takes other columns.
     [[nodiscard]] result::Status reload(std::shared_ptr<const kest::Program> program);
 
+    /// Says which systems look up what no line gives a client. That is no
+    /// fault where a function is shared with the server's systems, so they
+    /// run all the same.
+    void tellEmptyLookups(diagnostics::Emitter emitter) const;
+
     /// Puts what rides in another entity of `mirror` at its place in that
     /// one as it is shown now (riders.h). Once a frame, `seconds` after the
     /// last, after the World is brought to the moment shown and before

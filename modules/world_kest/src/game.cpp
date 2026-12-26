@@ -2,6 +2,7 @@
 
 #include "description_words.h"
 #include "field_hints.h"
+#include "game_plans.h"
 #include "mod_api.h"
 #include "navigation.h"
 #include "physics_facts.h"
@@ -743,13 +744,14 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             }
         } else if (kKeyword == "presentation") {
             const auto kOn = std::ranges::find(kWords, std::string_view{"on"});
-            if (kWords.size() < 4 || kOn != kWords.end() - 2 || kOn == kWords.begin() + 1) {
+            const bool kAttached = kOn != kWords.end();
+            if (kWords.size() < 2 || kOn == kWords.begin() + 1 || (kAttached && kOn != kWords.end() - 2)) {
                 return badLine(number,
                                WorldKestError::BadGameLine,
-                               "a presentation line is `presentation <component>... on <component or player>`");
+                               "a presentation line is `presentation <component>... [on <component or player>]`");
             }
-            GamePresentation presentation;
-            if (kWords.back() != "player") {
+            GamePresentation presentation{.attached = kAttached};
+            if (kAttached && kWords.back() != "player") {
                 presentation.on = std::string{kWords.back()};
                 uses.emplace_back(number, *presentation.on);
             }
@@ -1243,6 +1245,17 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                            "presentation state is not replicated, predicted, held by players, or used by a system");
         }
     }
+    // What it is attached beside has to reach a client too.
+    for (const GamePresentation& presentation : game.presentation) {
+        if (!game.replicated.empty() && presentation.on.has_value() && !clientCanHave(game, *presentation.on)) {
+            return std::unexpected<result::Error>{
+                badLine(number,
+                        WorldKestError::BadGameLine,
+                        "presentation state goes on a component that no line gives a client, so nothing gets it")
+                    .error()
+                    .withContext("component", *presentation.on)};
+        }
+    }
     for (const std::vector<GameSystem>* const kSystems : {&game.presented, &game.framed}) {
         for (const GameSystem& system : *kSystems) {
             for (const GameColumn& column : system.columns) {
@@ -1251,6 +1264,19 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                         badLine(number,
                                 WorldKestError::BadGameLine,
                                 "a present or frame system writes only presentation state")
+                            .error()
+                            .withContext("system", system.identity)
+                            .withContext("component", column.component)};
+                }
+                // Over one that no client has, it would run over nothing.
+                if (!game.replicated.empty() && !column.entities && column.access != world::Access::Without &&
+                    !clientCanHave(game, column.component)) {
+                    return std::unexpected<result::Error>{
+                        badLine(number,
+                                WorldKestError::BadGameLine,
+                                "a present or frame system runs over a component that no line gives a client: name it "
+                                "on a `replicate` line, or on a `presentation` line, without `on` where the client's "
+                                "own systems insert it")
                             .error()
                             .withContext("system", system.identity)
                             .withContext("component", column.component)};

@@ -11,6 +11,8 @@
 // rides in another entity, shown in its seat.
 
 #include "../src/presentation.h"
+#include "rawframe/diagnostics/router.h"
+#include "rawframe/diagnostics/sink.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world/jumps.h"
@@ -38,6 +40,7 @@ namespace {
 constexpr auto kStickId = schema::ComponentTypeId::fromText("51a3c0de-1111-4a2b-8c3d-4e5f60718293");
 constexpr auto kLookId = schema::ComponentTypeId::fromText("51a3c0de-2222-4a2b-8c3d-4e5f60718293");
 constexpr auto kViewId = schema::ComponentTypeId::fromText("51a3c0de-3333-4a2b-8c3d-4e5f60718293");
+constexpr auto kKeptId = schema::ComponentTypeId::fromText("51a3c0de-4444-4a2b-8c3d-4e5f60718293");
 
 /// A game whose clients give each stick a look, the player's its own, then
 /// size it by the stick's run, then check it, failing once a look is too wide; and the player's
@@ -699,10 +702,21 @@ RAWFRAME_TEST(APresentSystemReadsTheTickItIsShown) {
     // A client that joined an hour into the game: its present systems read
     // the server's tick, not how many they ran for; the same again while
     // the mirror is shown at the same one, and on past those skipped.
+    // One looks up a component that stays with the server, which is told once.
     std::string telling{kProgram};
     telling.replace(telling.find("u64(7)"), 6, "world.tick()");
     const auto kFiles =
-        GameFiles::fromHeld("shown.game", {{"shown.game", std::string{kGame}}, {"shown.kest", telling}});
+        GameFiles::fromHeld("shown.game",
+                            {{"shown.game",
+                              std::string{kGame} + "component 51a3c0de-4444-4a2b-8c3d-4e5f60718293 shown.kept Stick\n"
+                                                   "replicate shown.stick\n"
+                                                   "present shown.asks check write shown.look lookup shown.kept lookup "
+                                                   "shown.stick\n"},
+                             {"shown.kest", telling}});
+    RAWFRAME_EXPECT(kFiles.has_value());
+    if (!kFiles.has_value()) {
+        return;
+    }
     const auto kCompiled = kFiles->compile("shown.kest");
     RAWFRAME_EXPECT(kCompiled.has_value());
     if (!kCompiled.has_value()) {
@@ -711,7 +725,8 @@ RAWFRAME_TEST(APresentSystemReadsTheTickItIsShown) {
     const std::vector<schema::ComponentDescriptor> kDescriptors = {
         {.id = kStickId, .name = "shown.stick", .size = sizeof(Stick), .alignment = alignof(Stick), .plainData = true},
         {.id = kLookId, .name = "shown.look", .size = sizeof(Sprite), .alignment = alignof(Sprite), .plainData = true},
-        {.id = kViewId, .name = "shown.view", .size = sizeof(Camera), .alignment = alignof(Camera), .plainData = true}};
+        {.id = kViewId, .name = "shown.view", .size = sizeof(Camera), .alignment = alignof(Camera), .plainData = true},
+        {.id = kKeptId, .name = "shown.kept", .size = sizeof(Stick), .alignment = alignof(Stick), .plainData = true}};
     auto presentation = ClientPresentation::create(
         PresentationSettings{.program = *kCompiled,
                              .game = &kFiles->description(),
@@ -735,12 +750,25 @@ RAWFRAME_TEST(APresentSystemReadsTheTickItIsShown) {
     const world::EntityHandle kStick = *mirror.create();
     Stick stick{.run = 1.0F};
     RAWFRAME_EXPECT(mirror.insertErased(kStick, *kRegistry->find(kStickId), &stick).has_value());
+    struct Told final : diagnostics::Sink {
+        std::string lookups;
+        void accept(const diagnostics::Record& record) noexcept override {
+            if (record.identity.code == "present_looks_up_nothing") {
+                lookups +=
+                    std::string{record.fields[0].value.text} + " " + std::string{record.fields[1].value.text} + ";";
+            }
+        }
+    } told;
+    std::array<diagnostics::Sink*, 1> sinks = {&told};
+    diagnostics::Router router({}, sinks);
+    (*presentation)->tellEmptyLookups(router.emitter());
     for (const std::uint64_t kShown : {216'000U, 216'000U, 216'007U}) {
         RAWFRAME_EXPECT((*presentation)->present(mirror, {}, {}, kShown, *world::TickRate::of(60)).has_value());
         const auto* look = static_cast<const Sprite*>(mirror.getErased(kStick, *kRegistry->find(kLookId)));
         RAWFRAME_EXPECT(look != nullptr && look->texture == kShown);
     }
     RAWFRAME_EXPECT((*presentation)->statistics().systemsFailed == 0);
+    RAWFRAME_EXPECT(told.lookups == "shown.asks shown.kept;");
 }
 
 RAWFRAME_TEST(AFrameSystemGoesWithEveryFrameDrawn) {

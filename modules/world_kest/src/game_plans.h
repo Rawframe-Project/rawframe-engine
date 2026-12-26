@@ -69,4 +69,8 @@ struct PredictionPlan {
                                                           std::span<const kest::TypeLayout> layouts,
                                                           const GameFiles& files);
 
+/// Whether a line gives drawing clients a component: one the server sends
+/// them, or presentation state, attached or their own systems' to insert.
+[[nodiscard]] bool clientCanHave(const GameDescription& game, std::string_view component);
+
 } // namespace rawframe::world_kest

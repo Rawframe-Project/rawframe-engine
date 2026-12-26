@@ -43,7 +43,7 @@ documentOf(const world_kest::GameDescription& game, const kest::Program& program
     }
     const auto kPresented = [&game](std::string_view component) {
         return std::ranges::any_of(game.presentation, [component](const world_kest::GamePresentation& each) {
-            return std::ranges::contains(each.components, component);
+            return each.attached && std::ranges::contains(each.components, component);
         });
     };
     for (const ui::DocumentNode& kNode : document->nodes) {
