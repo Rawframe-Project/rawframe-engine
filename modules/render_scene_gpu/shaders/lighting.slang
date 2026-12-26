@@ -313,3 +313,36 @@ public float3 scattered(Surface surface, float3 normal, float3 toEye, float3 tow
     const float coated = surface.coat * (kCoatHeadOn + (1.0 - kCoatHeadOn) * grazing);
     return (1.0 - coated) * (1.0 - fresnel) * surface.beyond * (behind / kPi);
 }
+
+public FromLamp fromLampBefore(Surface surface, float3 normal, float3 toEye, float3 toLamp, float radius)
+{
+    const float away = max(length(toLamp), 1e-4);
+    const float3 toward = toLamp / away;
+    const float half = radius / away;
+    Surface glossy = surface;
+    glossy.diffuse = float3(0.0);
+    Surface matt = surface;
+    matt.headOn = float3(0.0);
+    matt.grazing = float3(0.0);
+    // The diffuse light by what the Fresnel at the lamp's middle leaves.
+    const float3 halfway = normalize(toEye + toward);
+    const float3 fresnel =
+        surface.headOn + (surface.grazing - surface.headOn) * fifth(max(dot(toEye, halfway), 0.0));
+    FromLamp given;
+    given.matt = (1.0 - fresnel) * beneath(matt, normal, toEye, toward);
+    given.image = beneath(glossy, normal, toEye, mirroredPart(normal, toEye, toLamp, radius)) *
+                  spreadOver(surface.roughness, half);
+    if (surface.coat > 0.0)
+    {
+        const float3 shine = mirroredPart(surface.coatNormal, toEye, toLamp, radius);
+        const float3 coatHalfway = normalize(toEye + shine);
+        const float coatFresnel = kCoatHeadOn + (1.0 - kCoatHeadOn) * fifth(max(dot(toEye, coatHalfway), 0.0));
+        const float coatLobe = dot(surface.coatNormal, shine) > 0.0
+                                   ? lobe(surface.coatNormal, toEye, shine, coatHalfway, surface.coatRoughness) *
+                                         spreadOver(surface.coatRoughness, half)
+                                   : 0.0;
+        given.matt *= 1.0 - surface.coat * coatFresnel;
+        given.image = given.image * (1.0 - surface.coat * coatFresnel) + surface.coat * coatFresnel * coatLobe;
+    }
+    return given;
+}

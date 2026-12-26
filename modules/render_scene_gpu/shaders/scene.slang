@@ -900,6 +900,59 @@ static const float kDarkest = 0.0003;
 // shades and they are `shaded` by them, `left` is what gets past to there of all
 // that have a size, which is found for them together: their highlights, each of
 // one lamp, are held against its own square as a point's light is.
+float3 punctualBefore(uint4 range, float3 placed, float3 normal, Surface surface, float3 toEye, bool shaded, float3 left)
+{
+    float3 sum = float3(0.0);
+    float3 soft = float3(0.0);
+    for (uint at = range.x; at < range.x + range.y; ++at)
+    {
+        const Light light = lights[indices[at]];
+        const float3 toLight = light.placeRange.xyz - placed;
+        const float square = dot(toLight, toLight);
+        const float3 toward = toLight * rsqrt(max(square, 1e-8));
+        float falloff = falloffOf(light, toward, square);
+        // Only a light that reaches the point adds to it, and it adds inside
+        // the body: SPIRV-Cross's HLSL read a light's intensity for the sum
+        // after the loop had moved to the next one, so Direct3D 12 lit each
+        // light's place with the next one's color.
+        if (falloff > 0.0)
+        {
+            const bool sized = light.shadow.z > 0.0 || light.shadow.w < 1.0;
+            // The shades are those of the side the surface faces the eye with.
+            const bool softly = shaded && light.shadow.z > 0.0 && light.shadow.y > 0.5 &&
+                                !(surface.scatters && dot(normal, toward) < 0.0);
+            FromLamp given;
+            if (sized)
+            {
+                given = fromLampBefore(surface, normal, toEye, toLight, light.shadow.z);
+                given.image *= light.shadow.w;
+            }
+            else
+            {
+                given.matt = reflected(surface, normal, toEye, toward);
+                given.image = float3(0.0);
+            }
+            given.matt += passed(surface, normal, toEye, toward) + scattered(surface, normal, toEye, toward);
+            // A highlight that is hardly seen is not worth the look, and is
+            // shaded as the rest.
+            const bool asks = !softly || dot(given.image, float3(1.0)) > 0.02 * dot(given.matt, float3(1.0));
+            float held = asks ? 1.0 : left.g;
+            if (light.shadow.y > 0.5 && asks)
+            {
+                // The squares are placed about the view's eye, which is not
+                // the mirror's.
+                held = lightShadow(slots[uint(light.shadow.x) + (light.shadow.y > 1.5 ? faceOf(-toLight, light.direction) : 0u)],
+                                   placed - 2.0 * frame.mirror.w * frame.mirror.xyz,
+                                   litSide(surface, normal, toward));
+            }
+            const float3 gives = light.intensity.rgb * falloff;
+            soft += softly ? gives * given.matt : float3(0.0);
+            sum += gives * held * (softly ? given.image : given.matt + given.image);
+        }
+    }
+    return sum + soft * left;
+}
+
 float3 punctual(uint4 range,
                 float3 placed,
                 float3 normal,
@@ -909,10 +962,14 @@ float3 punctual(uint4 range,
                 bool shaded,
                 float3 left)
 {
+    if (frame.mode.y < 0.5)
+    {
+        return punctualBefore(range, placed, normal, surface, toEye, shaded, left);
+    }
     // A lamp's part of what no eye would miss. The light besides is the sun's,
     // the baked and the surface's own, so the lamps' order says nothing.
     const float there = max(max(max(beside.r, beside.g), beside.b), kDarkest / max(exposure[0].value.y, 1e-12));
-    const float faint = kFaint * there / float(max(range.y, 1u));
+    const float faint = frame.mode.z * there / float(max(range.y, 1u));
     float3 sum = float3(0.0);
     float3 soft = float3(0.0);
     for (uint at = range.x; at < range.x + range.y; ++at)
@@ -931,7 +988,7 @@ float3 punctual(uint4 range,
             const float half = light.shadow.z * rsqrt(max(square, 1e-8));
             const float gives = max(max(light.intensity.r, light.intensity.g), light.intensity.b) * falloff *
                                 roughlyGiven(surface, normal, toEye, toward, half, light.shadow.w);
-            falloff *= saturate(gives / faint - 1.0);
+            falloff *= frame.mode.y > 1.5 ? saturate(gives / faint - 1.0) : 1.0;
         }
         if (falloff > 0.0)
         {
@@ -1681,7 +1738,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const float contact = contacts.x;
     // One turned from the sun, with nothing let through from behind, asks no
     // map for what it does not show.
-    const bool sunward = surface.scatters || transmission > 0.0 || dot(normal, frame.toSun.xyz) > 0.0 ||
+    const bool sunward = frame.mode.y < 0.5 || surface.scatters || transmission > 0.0 || dot(normal, frame.toSun.xyz) > 0.0 ||
                          (surface.coat > 0.0 && dot(surface.coatNormal, frame.toSun.xyz) > 0.0);
     const float3 sun =
         sunward ? frame.sun.rgb * sunlit(corner.placed, litSide(surface, normal, frame.toSun.xyz), pixel) : float3(0.0);
