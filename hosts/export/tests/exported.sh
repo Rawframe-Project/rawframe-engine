@@ -82,8 +82,12 @@ if [ ! -f "$out/client.log" ]; then
     echo "the client never started; the launcher ended $status; the server's log ends:"
     tail -n 20 "$out/server.log" 2>/dev/null | cut -c1-400
 fi
-# Nothing in it, the logs of the run among it, tells whose machine built it.
+# Nothing in it, the logs of the run among it, tells whose machine built it. A
+# development program's debugging information does, on every line, and goes
+# first, as from Studio's package (tools/package_studio.sh); a shipping one has
+# none.
 clean=no
+find "$out" -maxdepth 1 -type f -perm -u+x -exec strip -S {} +
 python3 "$(dirname "$0")/../../../tools/build_paths.py" "$out" && clean=yes
 echo "export: keys $(ls "$out/library/keys" | tr '\n' ' ')fonts read $(field client.log fontsRead)," \
     "admitted $(field client.log admitted), frames shown $(field client.log framesShown)," \
