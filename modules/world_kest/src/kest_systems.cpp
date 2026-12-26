@@ -19,6 +19,12 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, WorldKestEr
     return result::fail(errorClass, kWorldKestDomain, code(error), why);
 }
 
+/// `error` with the system it is about and the function that one runs.
+std::unexpected<result::Error> ofSystem(result::Error error, std::string_view system, std::string_view function) {
+    return std::unexpected<result::Error>{
+        std::move(error).withContext("system", system).withContext("function", function)};
+}
+
 /// Whether a column, as declared or as kept, is lent to the system as an
 /// array.
 template <typename Column> bool carriesData(const Column& column) noexcept {
@@ -560,15 +566,22 @@ result::Status KestSystems::reload(std::shared_ptr<const kest::Program> program)
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<kest::Machine> machine, kest::Machine::start(program, doors_, trust_, limits_));
     std::vector<kest::Entry> entries;
     for (const Declared& declared : declared_) {
-        RAWFRAME_TRY_ASSIGN(const kest::Entry kEntry, machine->entry(declared.entryName));
+        auto entry = machine->entry(declared.entryName);
+        if (!entry.has_value()) {
+            return std::unexpected<result::Error>{std::move(entry.error()).withContext("system", declared.identity)};
+        }
+        const kest::Entry kEntry = *entry;
         const auto kData =
             static_cast<std::size_t>(std::ranges::count_if(declared.columns, &carriesData<Declared::Column>));
         if (kEntry.frameSlots != declared.entry.frameSlots ||
             !machine->checkArguments(kEntry, systemArguments(kData, declared.scans.size(), declared.lifecycleKinds()))
                  .has_value()) {
-            return refuse(result::ErrorClass::FailedPrecondition,
-                          WorldKestError::EntryMismatch,
-                          "a reloaded system takes other columns than it was declared with");
+            return ofSystem(refuse(result::ErrorClass::FailedPrecondition,
+                                   WorldKestError::EntryMismatch,
+                                   "a reloaded system takes other columns than it was declared with")
+                                .error(),
+                            declared.identity,
+                            declared.entryName);
         }
         entries.push_back(kEntry);
     }
@@ -711,7 +724,11 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
     std::vector<Declared> declared;
     declared.reserve(settings.systems.size());
     for (const KestSystemDeclaration& system : settings.systems) {
-        RAWFRAME_TRY_ASSIGN(const kest::Entry kEntry, machine->entry(system.entry));
+        auto entry = machine->entry(system.entry);
+        if (!entry.has_value()) {
+            return std::unexpected<result::Error>{std::move(entry.error()).withContext("system", system.identity)};
+        }
+        const kest::Entry kEntry = *entry;
         Declared copy{.identity = std::string{system.identity},
                       .phase = system.phase,
                       .entryName = std::string{system.entry},
@@ -755,11 +772,15 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
         const std::vector<world::LifecycleKind> kTerms = copy.lifecycleKinds();
         if (kEntry.frameSlots != 1 + data + (3 * kScans) + slotsOf(kTerms) ||
             !machine->checkArguments(kEntry, systemArguments(data, kScans, kTerms)).has_value()) {
-            return refuse(result::ErrorClass::InvalidArgument,
-                          WorldKestError::EntryMismatch,
-                          "a Kest system takes a count and one array per lent column, then a count, values, and "
-                          "entities per scan, then a count and entities per added or destroyed term and a count, "
-                          "values, and entities per removed one");
+            return ofSystem(
+                refuse(result::ErrorClass::InvalidArgument,
+                       WorldKestError::EntryMismatch,
+                       "a Kest system takes a count and one array per lent column, then a count, values, and "
+                       "entities per scan, then a count and entities per added or destroyed term and a count, "
+                       "values, and entities per removed one")
+                    .error(),
+                system.identity,
+                system.entry);
         }
         declared.push_back(std::move(copy));
     }

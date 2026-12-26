@@ -136,6 +136,18 @@ RAWFRAME_TEST(ABotWithoutControlsAndAMisfitSampleAreRefused) {
     }
     const auto kMisfit = makeInputSources(runners(sizeof(Stick) + 4));
     RAWFRAME_EXPECT(!kMisfit.has_value() && kMisfit.error().code() == code(InputKestError::BadSample));
+    // A function the program does not have is named.
+    SourceSettings absent = runners();
+    absent.game = &gameAt("runners/runners.game", "sample sample.kest sample", "sample sample.kest nobody");
+    const auto kAbsent = makeInputSources(absent);
+    RAWFRAME_EXPECT(kAbsent.has_value());
+    if (kAbsent.has_value()) {
+        const auto kBot = (*kAbsent)->botSource(1);
+        RAWFRAME_EXPECT(!kBot.has_value() && kBot.error().code() == code(InputKestError::BadSample) &&
+                        std::ranges::any_of(kBot.error().context(), [](const result::ContextField& field) {
+                            return field.key == "function" && field.value == "nobody";
+                        }));
+    }
 }
 
 RAWFRAME_TEST(ThePlayerPlaysFromTheLentDevices) {
