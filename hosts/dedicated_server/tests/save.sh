@@ -3,7 +3,8 @@
 # for a while and saves when it stops; a second server loads that save and
 # plays on. The save is read here by a reader of its own, which checks the
 # digest, that the hall carries the identity its scene names it by, and that
-# its age grew across both runs. Run from the repository root.
+# its age grew across both runs. A third, whose port is another program's, reads
+# the save and writes nothing. Run from the repository root.
 #
 #   save.sh <rawframe-server>
 set -euo pipefail
@@ -75,4 +76,18 @@ grep -q '"code":"save_loaded".*"updated":1,"created":0' "$work/second.log"
 second=$(age)
 echo "hall aged $first ticks, then $second"
 [ "$first" -gt 0 ] && [ "$second" -gt "$first" ]
+python3 - "$server" "$work" <<'PY'
+import socket, subprocess, sys
+server, work = sys.argv[1:]
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as held:
+    held.bind(("127.0.0.1", 0))
+    text = open(f"{work}/server.conf").read()
+    text += f"network.quic.self_signed = true\nreplication.endpoint = 127.0.0.1:{held.getsockname()[1]}\n"
+    open(f"{work}/refused.conf", "w").write(text)
+    with open(f"{work}/refused.log", "w") as log:
+        ended = subprocess.run([server, "--config", f"{work}/refused.conf"], stdout=log, stderr=log, check=False)
+assert ended.returncode != 0, "a server ran on a port that is held"
+PY
+grep -q '"code":"save_loaded"' "$work/refused.log"
+if grep -q '"code":"save_kept"' "$work/refused.log"; then echo "a refused server wrote the save"; exit 1; fi
 echo "hall kept across runs"

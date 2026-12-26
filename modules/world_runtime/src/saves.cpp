@@ -123,6 +123,7 @@ public:
         } else if (declaration_ != nullptr) {
             RAWFRAME_TRY(loadWorld());
         }
+        startedAt_ = simulation_->tick();
         started_ = true;
         return {};
     }
@@ -143,12 +144,14 @@ public:
 
     /// The World's last keep, and every write queued, on the Host thread,
     /// where blocking is allowed. A start that failed keeps nothing: the
-    /// kept save may be one that did not read.
+    /// kept save may be one that did not read. Nor does a World that never
+    /// ticked, which has nothing new: where the port was another server's, that
+    /// one may have written since this one read.
     void stop() noexcept override {
         if (!started_ || simulation_->world() == nullptr) {
             return;
         }
-        if (declaration_ != nullptr) {
+        if (declaration_ != nullptr && simulation_->tick() != startedAt_) {
             keepWorld();
         }
         // Helping: the write runs here if no worker has taken it.
@@ -366,6 +369,8 @@ private:
     /// Whether the World's slot was loaded, or found absent: only then is
     /// keeping safe.
     bool started_ = false;
+    /// The World's tick as it was loaded.
+    world::TickIndex startedAt_{};
     /// Whether a checkpoint restore brings the World instead.
     bool restoring_ = false;
     /// Players whose kept save did not apply.
