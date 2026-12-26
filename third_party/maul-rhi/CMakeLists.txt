@@ -227,7 +227,7 @@ if(MAUL_RHI_METAL_DRIVER)
                                    src/metal_frame.m src/metal_guard.m
                                    src/metal_graphics.m src/metal_lanes.m src/metal_pipeline.m
                                    src/metal_resource.m src/metal_shared.m src/metal_surface.m
-                                   src/metal_transient.m)
+                                   src/metal_transient.m src/metal_uses.c)
     target_compile_definitions(maul-rhi PRIVATE MAUL_RHI_METAL_DRIVER)
     # The family's C23 for Objective-C, with manual retain and release so
     # that Metal objects sit in plain C structs.
@@ -483,15 +483,19 @@ if(MAUL_RHI_BUILD_TESTS)
     if(maul_rhi_web)
         maul_add_test(conformance MANUAL)
         maul_add_test(web_search MANUAL)
+        # The suite's cases need more than the 64 KiB of stack a WebAssembly
+        # program has by default, and what runs past it writes over the
+        # program's data unless the stack comes first in memory.
         foreach(maul_rhi_page test_conformance test_web_search)
             if(EMSCRIPTEN)
                 target_link_options(${maul_rhi_page} PRIVATE -sJSPI -sEXIT_RUNTIME
-                                    -sEXPORTED_RUNTIME_METHODS=ENV)
+                                    -sEXPORTED_RUNTIME_METHODS=ENV -sSTACK_SIZE=1MB)
             else()
                 # A reactor whose main the runner calls through JSPI, with
                 # the driver's imports from maul-rhi.mjs.
                 target_link_options(${maul_rhi_page} PRIVATE -mexec-model=reactor
-                                    -Wl,--export-table -Wl,--export=main)
+                                    -Wl,--export-table -Wl,--export=main
+                                    -Wl,--stack-first -Wl,-z,stack-size=1048576)
             endif()
         endforeach()
         add_test(NAME conformance

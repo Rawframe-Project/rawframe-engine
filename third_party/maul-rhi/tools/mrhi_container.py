@@ -12,7 +12,8 @@
 #   WGSL binding's kind, and a texture's dimension, match it.
 # A module may leave out a binding it does not use. It also refuses an
 # entry that reads a texture of a sample type other than float through a
-# filtering sampler, as WebGPU refuses its pipeline (tools/shader_pairs.py),
+# filtering sampler, as WebGPU refuses its pipeline, or a slot that holds a
+# texture and its sampler in one (tools/shader_pairs.py),
 # and one that uses a binding whose stages leave out its own, which a driver
 # may crash on (tools/shader_stages.py). And it refuses SPIR-V that declares
 # a capability no device of the library has on, or one whose feature the

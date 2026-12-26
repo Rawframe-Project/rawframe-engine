@@ -105,9 +105,11 @@ static const Use s_sealedBuffer = {
 };
 
 // What a state is to Vulkan for a buffer.
-static const Use* BufferUse(mrhiResourceState state)
+static Use BufferUse(const mrhiVulkanRecording* recording, mrhiResourceState state)
 {
-    return state == mrhi_stateSealed ? &s_sealedBuffer : &s_uses[state];
+    Use use = state == mrhi_stateSealed ? s_sealedBuffer : s_uses[state];
+    use.stages |= state == mrhi_stateQueryResolve ? mrhiVulkanResolveStages(recording) : 0;
+    return use;
 }
 
 // What a state is to Vulkan for a texture of a format, whose layout tells
@@ -245,11 +247,11 @@ static void AddBarrier(const mrhiVulkanRecording* recording, const mrhiBarrier* 
     uint32_t index1 = barrier->resource.index1;
     if (!IsTexture(recording->frame, index1))
     {
-        const Use* before = aliased ? &s_aliased : BufferUse(barrier->before);
-        Use into = NativeUse(BufferUse(barrier->after));
-        const Use* after = native ? &into : BufferUse(barrier->after);
-        Use from = Fit(recording, before);
-        Use to = Fit(recording, after);
+        Use before = aliased ? s_aliased : BufferUse(recording, barrier->before);
+        Use after = BufferUse(recording, barrier->after);
+        after = native ? NativeUse(&after) : after;
+        Use from = Fit(recording, &before);
+        Use to = Fit(recording, &after);
         batch->buffers[batch->bufferCount++] = (VkBufferMemoryBarrier2){
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
             .srcStageMask = from.stages,

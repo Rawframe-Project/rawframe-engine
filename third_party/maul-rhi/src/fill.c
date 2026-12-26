@@ -54,6 +54,7 @@ void mrhiAddFillPass(mrhiDevice* device)
     uint32_t p = device->framePassCount++;
     device->framePasses[p] = (mrhiFramePass){
         .passClass = mrhi_passTransfer,
+        .runs = mrhi_passTransfer,
         .library = true,
         .firstUse = device->budgets.frameAccesses,
         .labelLength = MAUL_RHI_LABELS ? (uint32_t)(sizeof(s_fillLabel) - 1) : 0,

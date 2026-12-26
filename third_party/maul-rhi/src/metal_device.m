@@ -27,6 +27,7 @@
 #include "metal_resource.h"
 #include "metal_shared.h"
 #include "metal_surface.h"
+#include "metal_uses.h"
 
 #include <stdalign.h>
 #include <string.h>
@@ -602,7 +603,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
 };
 
 // The room a device takes: itself, the pipelines' answers, a frame's
-// objects, encoding and batches, the passes' lanes, each slot's
+// objects, encoding and batches, the passes' lanes, the objects' last uses, each slot's
 // committed command buffers, and the retirees.
 typedef struct Room
 {
@@ -616,6 +617,9 @@ typedef struct Room
     size_t passLanes;
     size_t passBatches;
     size_t followed;
+    size_t uses;
+    size_t usePlaces;
+    size_t earlierUses;
     size_t commits;
     size_t handOvers;
     uint32_t handOverLimit;
@@ -649,6 +653,13 @@ static Room RoomOf(const mrhiDeviceDef* def)
     room.passLanes = mrhiLayoutAdd(layout, passes, sizeof(mrhiMetalLane), alignof(mrhiMetalLane));
     room.passBatches = mrhiLayoutAdd(layout, passes, sizeof(uint32_t), alignof(uint32_t));
     room.followed = mrhiLayoutAdd(layout, passes, sizeof(bool), alignof(bool));
+    room.uses =
+        mrhiLayoutAdd(layout, mrhiLayoutTimes(layout, MRHI_METAL_FRAMES, limits->frameResources),
+                      sizeof(mrhiMetalUse), alignof(mrhiMetalUse));
+    room.usePlaces = mrhiLayoutAdd(layout, mrhiMetalUsePlaces(limits->frameResources),
+                                   sizeof(uint32_t), alignof(uint32_t));
+    room.earlierUses =
+        mrhiLayoutAdd(layout, limits->frameResources, sizeof(uint32_t), alignof(uint32_t));
     room.commits = mrhiLayoutAdd(layout, (size_t)MRHI_METAL_FRAMES * room.commitLimit, sizeof(id),
                                  alignof(id));
     // A frame hands over its shared textures at most, each a resource.
@@ -684,6 +695,14 @@ static void Lay(MetalDevice* made, const Room* room, const mrhiDeviceBudgets* li
                 .passLanes = (mrhiMetalLane*)(void*)(block + room->passLanes),
                 .passBatches = (uint32_t*)(void*)(block + room->passBatches),
                 .followed = (bool*)(block + room->followed),
+                .uses =
+                    {
+                        .uses = (mrhiMetalUse*)(void*)(block + room->uses),
+                        .limit = limits->frameResources,
+                        .places = (uint32_t*)(void*)(block + room->usePlaces),
+                        .placeCount = mrhiMetalUsePlaces(limits->frameResources),
+                        .earlier = (uint32_t*)(void*)(block + room->earlierUses),
+                    },
             },
         .objects = (id*)(void*)(block + room->objects),
         .objectLimit = limits->frameResources,

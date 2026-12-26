@@ -76,7 +76,8 @@ mrhiResult mrhiCheckSharedShape(mrhiDevice* device, const mrhiTextureDef* def)
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticTextureShared);
     }
-    return device->features.sharedTextures ? mrhi_success : mrhi_errorUnsupported;
+    return MRHI_SHARED_TEXTURES && device->features.sharedTextures ? mrhi_success
+                                                                   : mrhi_errorUnsupported;
 }
 
 // The live shared texture an id names: success with its slot, or the
@@ -89,7 +90,7 @@ static mrhiResult FindShared(mrhiDevice* device, mrhiTextureId texture, mrhiText
         return mrhi_errorStale;
     }
     mrhiTextureSlot* slot = &device->textureSlots[texture.index1 - 1];
-    if (slot->share == mrhiShareNone)
+    if (!MRHI_SHARED_TEXTURES || slot->share == mrhiShareNone)
     {
         return mrhi_errorState;
     }
@@ -171,7 +172,8 @@ static mrhiResult CheckDescription(mrhiDevice* device, const mrhiSharedTexture* 
     {
         return mrhiDeviceBadData(device, mrhi_diagnosticSharedTextureDef);
     }
-    if (!device->features.sharedTextures || shared->driver != device->adapterInfo.driver)
+    if (!MRHI_SHARED_TEXTURES || !device->features.sharedTextures ||
+        shared->driver != device->adapterInfo.driver)
     {
         return mrhi_errorUnsupported;
     }
@@ -360,7 +362,7 @@ mrhiResult mrhiResource_HandOver(mrhiDevice* device, mrhiResourceId resource)
         return mrhi_errorStale;
     }
     mrhiFrameResource* found = &device->frameResources[index1 - 1];
-    if (found->kind != mrhiImportedTexture || !found->shared)
+    if (!MRHI_SHARED_TEXTURES || found->kind != mrhiImportedTexture || !found->shared)
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticHandOver);
     }
@@ -374,7 +376,7 @@ mrhiResult mrhiResource_HandOver(mrhiDevice* device, mrhiResourceId resource)
 
 void mrhiPassTurns(mrhiDevice* device)
 {
-    for (uint32_t i = 0; i < device->frameResourceCount; ++i)
+    for (uint32_t i = 0; MRHI_SHARED_TEXTURES && i < device->frameResourceCount; ++i)
     {
         const mrhiFrameResource* resource = &device->frameResources[i];
         if (!resource->handOver ||

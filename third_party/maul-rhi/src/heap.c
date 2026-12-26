@@ -9,6 +9,7 @@
 // naming it.
 
 #include "allocator.h"
+#include "capabilities_core.h"
 #include "heap_core.h"
 #include "invariant.h"
 #include "label.h"
@@ -71,7 +72,7 @@ mrhiResult mrhiCreateHeap(mrhiDevice* device, const mrhiHeapDef* def, mrhiHeapId
     {
         return mrhiDeviceMisuse(device, mrhi_diagnosticHeapDef);
     }
-    if (!device->features.bindlessSampling)
+    if (!MRHI_HEAPS || !device->features.bindlessSampling)
     {
         return mrhi_errorUnsupported;
     }
@@ -185,7 +186,7 @@ mrhiResult mrhiDestroyHeap(mrhiDevice* device, mrhiHeapId heap)
     {
         return mrhiDeviceBusy(device);
     }
-    if (!mrhiPoolIsLive(&device->heaps, heap.index1, heap.generation))
+    if (!MRHI_HEAPS || !mrhiPoolIsLive(&device->heaps, heap.index1, heap.generation))
     {
         return mrhi_errorStale;
     }
@@ -195,7 +196,7 @@ mrhiResult mrhiDestroyHeap(mrhiDevice* device, mrhiHeapId heap)
 
 void mrhiDestroyHeaps(mrhiDevice* device)
 {
-    for (uint32_t i = 0; i < device->budgets.heaps; ++i)
+    for (uint32_t i = 0; MRHI_HEAPS && i < device->budgets.heaps; ++i)
     {
         if (device->heapSlots[i].table != nullptr)
         {
@@ -227,7 +228,7 @@ MRHI_NODISCARD static bool IsFree(const mrhiDevice* device, const mrhiHeapEntryS
 static mrhiHeapEntrySlot* FindEntry(mrhiDevice* device, mrhiHeapId heap, uint32_t index,
                                     bool sampler, mrhiResult* statusOut)
 {
-    if (!mrhiPoolIsLive(&device->heaps, heap.index1, heap.generation))
+    if (!MRHI_HEAPS || !mrhiPoolIsLive(&device->heaps, heap.index1, heap.generation))
     {
         *statusOut = mrhi_errorStale;
         return nullptr;
@@ -410,7 +411,7 @@ mrhiResult mrhiHeap_ClearSampler(mrhiDevice* device, mrhiHeapId heap, uint32_t i
 
 void mrhiForgetHeapObject(mrhiDevice* device, mrhiHeapObject kind, uint32_t index1)
 {
-    for (uint32_t h = 0; h < device->budgets.heaps; ++h)
+    for (uint32_t h = 0; MRHI_HEAPS && h < device->budgets.heaps; ++h)
     {
         mrhiHeapSlot* slot = &device->heapSlots[h];
         bool sampler = kind == mrhiHeapObjectSampler;
@@ -441,7 +442,7 @@ mrhiResult mrhiCheckPassHeap(mrhiDevice* device, mrhiHeapId heap, uint64_t* hand
     {
         return mrhi_success;
     }
-    if (!mrhiPoolIsLive(&device->heaps, heap.index1, heap.generation))
+    if (!MRHI_HEAPS || !mrhiPoolIsLive(&device->heaps, heap.index1, heap.generation))
     {
         return mrhi_errorStale;
     }

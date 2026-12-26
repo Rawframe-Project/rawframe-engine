@@ -136,7 +136,7 @@ mrhiResult mrhiImportTexture(mrhiDevice* device, mrhiTextureId texture, mrhiReso
     // A shared texture comes into a frame in its side's turn only, once
     // the other side's work on it has finished, so that no frame waits on
     // another device.
-    if (slot->share != mrhiShareNone && !mrhiSharedTurnBegun(device, slot))
+    if (MRHI_SHARED_TEXTURES && slot->share != mrhiShareNone && !mrhiSharedTurnBegun(device, slot))
     {
         (void)mrhiDeviceMisuse(device, mrhi_diagnosticSharedTurn);
         return mrhi_errorState;
@@ -215,7 +215,7 @@ mrhiResult mrhiImportBuffer(mrhiDevice* device, mrhiBufferId buffer, mrhiResourc
 static mrhiFrameResource* FindSealable(mrhiDevice* device, mrhiResourceId id, mrhiResult* statusOut)
 {
     *statusOut = mrhi_errorUnsupported;
-    if (!device->features.bindlessSampling)
+    if (!MRHI_HEAPS || !device->features.bindlessSampling)
     {
         return nullptr;
     }
@@ -298,7 +298,7 @@ void mrhiFollowHeapReaders(mrhiDevice* device, const mrhiFrameResource* resource
         const mrhiFramePass* pass = &device->framePasses[p];
         if (pass->kept && pass->heap != 0 && pass->passClass != mrhi_passTransfer)
         {
-            readers[pass->passClass] = p + 1;
+            readers[pass->runs] = p + 1;
         }
     }
     for (uint32_t at = resource->unsealedAt == 0 ? 0 : resource->firstUse; at != 0;)
@@ -308,7 +308,7 @@ void mrhiFollowHeapReaders(mrhiDevice* device, const mrhiFrameResource* resource
         at = use->next;
         for (uint32_t c = 0; use->pass >= resource->unsealedAt && c < MRHI_PASS_CLASSES; ++c)
         {
-            if (c != (uint32_t)pass->passClass && readers[c] > pass->waitFor[c])
+            if (c != (uint32_t)pass->runs && readers[c] > pass->waitFor[c])
             {
                 pass->waitFor[c] = readers[c];
             }

@@ -68,7 +68,7 @@ static mrhiDriverPass ViewPass(const mrhiDevice* device, uint32_t index, uint32_
     *accessAt += pass->useCount;
     mrhiDriverPass view = {
         .id = {index + 1, device->frameSerial},
-        .passClass = pass->passClass,
+        .passClass = pass->runs,
         .label = pass->labelLength > 0 ? &device->frameLabels[(size_t)index * MRHI_MAX_LABEL_BYTES]
                                        : nullptr,
         .labelLength = pass->labelLength,

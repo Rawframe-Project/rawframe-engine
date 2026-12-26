@@ -111,6 +111,7 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames)
         MTLDepthStencilDescriptor* descriptor =
             [[[MTLDepthStencilDescriptor alloc] init] autorelease];
         frames->noDepth = [frames->device newDepthStencilStateWithDescriptor:descriptor];
+        frames->turn = [frames->device newFence];
         frames->clamp =
             frames->counted ? MakeKernel(frames->device, s_clampSource, @"clampRecords") : nil;
         frames->guard = MakeKernel(frames->device, s_guardSource, @"guardDispatch");
@@ -124,8 +125,8 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames)
                    frames->fills ? MRHI_METAL_ZERO_BYTES : 0);
         }
     }
-    return frames->noDepth != nil && frames->zeros != nil && frames->guard != nil &&
-                   (frames->clamp != nil || !frames->counted)
+    return frames->noDepth != nil && frames->turn != nil && frames->zeros != nil &&
+                   frames->guard != nil && (frames->clamp != nil || !frames->counted)
                ? mrhi_success
                : mrhi_errorPlatform;
 }
@@ -211,6 +212,7 @@ void mrhiMetalCloseFrames(mrhiMetalFrames* frames)
     [frames->clamp release];
     [frames->guard release];
     [frames->noDepth release];
+    [frames->turn release];
     [frames->zeros release];
 }
 
@@ -337,6 +339,20 @@ static bool ResolvesTimestamps(const mrhiDriverFrame* frame, const mrhiDriverPas
     return false;
 }
 
+// The frame's last pass with targets that the driver encodes, NULL for none.
+static const mrhiDriverPass* LastRender(const mrhiDriverFrame* frame)
+{
+    for (uint32_t p = frame->passCount; p > 0; --p)
+    {
+        const mrhiDriverPass* pass = &frame->passes[p - 1];
+        if (!pass->native && (pass->colorTargetCount > 0 || pass->depthTarget.resource.index1 != 0))
+        {
+            return pass;
+        }
+    }
+    return nullptr;
+}
+
 // Encodes the frame's passes into command buffers on its lanes and
 // commits them, the last completion signalling the slot's semaphore.
 static void Record(mrhiMetalFrames* frames, mrhiMetalSlot* slot, const mrhiDriverFrame* frame)
@@ -376,8 +392,12 @@ static void Record(mrhiMetalFrames* frames, mrhiMetalSlot* slot, const mrhiDrive
         .heapResourcesAt = frames->heapResourcesAt,
         .commands = commands,
         .noDepth = frames->noDepth,
+        .turn = frames->turn,
+        .follows = frames->turned,
+        .lastRender = LastRender(frame),
         .low = UINT64_MAX,
     };
+    frames->turned = frames->turned || encoder->lastRender != nullptr;
     ClearQueries(commands, frame);
     bool presents = false;
     for (uint32_t p = 0; p < frame->passCount; ++p)

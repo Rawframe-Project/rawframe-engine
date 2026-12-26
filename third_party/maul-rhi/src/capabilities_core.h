@@ -40,6 +40,13 @@ void mrhiMaskFeatures(mrhiFeatures* features, mrhiDriverKind driver);
 #define MRHI_PRESENT_TIMES true
 #endif
 
+// Whether the build can make heaps, and share textures with another process
+// or device: not one for the web, where WebGPU has neither. No adapter grants
+// the features there, a program's own driver's neither, so no such object
+// exists; the calls keep their refusals and the rest compiles away.
+#define MRHI_HEAPS           MRHI_PRESENT_TIMES
+#define MRHI_SHARED_TEXTURES MRHI_PRESENT_TIMES
+
 // The formats the contract lists, in order.
 #define MRHI_KNOWN_FORMATS 70
 extern const mrhiFormat mrhiKnownFormats[MRHI_KNOWN_FORMATS];

@@ -15,10 +15,13 @@
 
 #include <string.h>
 
-// One storage binding of a pipeline's tables.
+// One storage binding of a pipeline's tables: the record that holds it, and
+// what the check asks of it first. A check keeps one for every slot, so it
+// leaves the rest where it is.
 typedef struct Bound
 {
-    mrhiCommandBinding binding;
+    const mrhiCommand* record;
+    uint32_t object;
     bool buffer;
     bool writes;
 } Bound;
@@ -50,10 +53,12 @@ MRHI_NODISCARD static bool Meet(uint64_t a, uint64_t aLength, uint64_t b, uint64
 // a layer. A texture stored to has one aspect.
 MRHI_NODISCARD static bool BindingsMeet(const Bound* a, const Bound* b)
 {
-    const mrhiCommandBinding* x = &a->binding;
-    const mrhiCommandBinding* y = &b->binding;
-    return Meet(x->offset, x->size, y->offset, y->size) &&
-           (a->buffer || Meet(x->baseMip, x->mipCount, y->baseMip, y->mipCount));
+    mrhiCommandBinding x;
+    mrhiCommandBinding y;
+    memcpy(&x, a->record, sizeof(x));
+    memcpy(&y, b->record, sizeof(y));
+    return Meet(x.offset, x.size, y.offset, y.size) &&
+           (a->buffer || Meet(x.baseMip, x.mipCount, y.baseMip, y.mipCount));
 }
 
 // The storage bindings the pass's tables give a pipeline of a reflection:
@@ -80,7 +85,8 @@ static uint32_t FindBound(const mrhiFramePass* pass, const mrhiReflection* refle
             const mrhiShaderBinding* slot = &reflection->bindings[at++];
             if (IsStorage(slot))
             {
-                bound[count++] = (Bound){.binding = binding,
+                bound[count++] = (Bound){.record = &set[1 + i],
+                                         .object = binding.object,
                                          .buffer = slot->kind != mrhi_bindingStorageTexture,
                                          .writes = mrhiSlotWrites(slot)};
             }
@@ -94,7 +100,7 @@ static uint32_t FindBound(const mrhiFramePass* pass, const mrhiReflection* refle
 // WebGPU's rule for a stage is one for all.
 MRHI_NODISCARD static bool Agree(const Bound* a, const Bound* b)
 {
-    if (a->binding.object != b->binding.object || (!a->writes && !b->writes))
+    if (a->object != b->object || (!a->writes && !b->writes))
     {
         return true;
     }

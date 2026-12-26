@@ -128,6 +128,14 @@ void mrhiVulkanOrderWrite(mrhiVulkanRecording* recording, const mrhiVulkanWrite*
 void mrhiVulkanOrderBytes(mrhiVulkanRecording* recording, uint32_t object, uint64_t offset,
                           uint64_t bytes);
 
+// The stages of vkCmdCopyQueryPoolResults. Vulkan counts it to the copy stage
+// alone, but AMD's driver on Windows copies in a compute shader and has only
+// the compute stage wait for it: behind the copy stage, or all of the transfer
+// stages, a copy or a dispatch reads what was in the buffer before. So an AMD
+// card has the compute stage too. On any other a barrier behind a resolve
+// would wait for the compute work before it for nothing.
+VkPipelineStageFlags2 mrhiVulkanResolveStages(const mrhiVulkanRecording* recording);
+
 // The Vulkan aspects of a contract aspect on a format.
 VkImageAspectFlags mrhiVulkanAspect(mrhiTextureAspect aspect, mrhiFormat format);
 

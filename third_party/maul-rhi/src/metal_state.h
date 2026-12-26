@@ -76,6 +76,12 @@ typedef struct mrhiMetalEncoder
     uint64_t heapResourcesAt;
     id<MTLCommandBuffer> commands;
     id<MTLDepthStencilState> noDepth;
+    // The fence that keeps the frames' vertices in turn, whether a frame
+    // before updated it, and the frame's last pass with targets, which does
+    // for the next (NULL for none).
+    id<MTLFence> turn;
+    bool follows;
+    const mrhiDriverPass* lastRender;
     id<MTLRenderCommandEncoder> render;
     id<MTLComputeCommandEncoder> compute;
     id<MTLBlitCommandEncoder> blit;
