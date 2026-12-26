@@ -79,9 +79,9 @@ RAWFRAME_TEST(AClientMirrorsTheServerAndDrivesItsPlayer) {
         shown->forEach(scenario.clientWorld, [&all](world::EntityHandle entity, const Position&) {
             all.push_back(entity);
         });
-        for (const world::EntityHandle kEach : all) {
+        for (const world::EntityHandle kShown : all) {
             scenario.client->instead().show(
-                scenario.clientWorld, kEach, kPosition.id, std::as_bytes(std::span{&kElsewhere, 1}));
+                scenario.clientWorld, kShown, kPosition.id, std::as_bytes(std::span{&kElsewhere, 1}));
         }
         return scenario.othersAt() == std::vector<float>(3, 77);
     };
