@@ -191,13 +191,17 @@ const MOTOR_ANGULAR_Z: u8 = 6
 // frame, with z along the body's axis (all noughts is +z). Each linear and
 // angular axis is LOCKED, FREE, or LIMITED between its lower and upper
 // limit, in meters and radians. One motor may drive one axis that moves at
-// `motorSpeed`, with at most `motorEffort`. At most one angular axis may be
-// limited, and then the other two are both locked or both free. At least
-// one body is dynamic. Changing a joint, or making either body again,
-// makes it again. Past `breakForce` newtons or `breakTorque` newton meters
-// (nought: never) it breaks: the step sets `broken`, and it stays unmade
-// until a program sets it false. `fixed`, `hinge`, `slider`, and `ball`
-// make the usual ones.
+// `motorSpeed`, with at most `motorEffort`. At most one angular axis may
+// be limited, and then the other two are both locked or both free. At
+// least one body is dynamic. A joint that cannot be made waits, named once
+// in the log as `joint_refused` with its field at fault: one with a field
+// that is not a finite number, also where its kind does not read it, or
+// with an anchor some hundred thousand times farther from a body than the
+// body is large. Changing a joint, or making either body again, makes it
+// again. Past `breakForce` newtons or `breakTorque` newton meters (nought:
+// never) it breaks: the step sets `broken`, and it stays unmade until a
+// program sets it false. `fixed`, `hinge`, `slider`, and `ball` make the
+// usual ones.
 struct Joint3D {
     a: world.Entity
     b: world.Entity

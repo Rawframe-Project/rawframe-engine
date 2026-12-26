@@ -1,4 +1,6 @@
 #include "fixture.h"
+#include "rawframe/diagnostics/emitter.h"
+#include "rawframe/diagnostics/router.h"
 #include "rawframe/physics/errors.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics2d/errors.h"
@@ -12,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -808,11 +811,27 @@ RAWFRAME_TEST(AJointOfAShapeMaul2DHasNotIsRefused) {
     lockedMotor.motor = 1;
     Joint2D noMode = heldAtItsEnd(kPost, kBarEntity);
     noMode.angular = 3;
-    for (const Joint2D& kRefused : {bothLinear, wheel, lockedMotor, noMode, Joint2D{.a = kPost, .b = kPost}}) {
+    // Not a number, where a hinge does not read it.
+    Joint2D noNumber = Joint2D{.a = kPost, .b = kBarEntity, .angular = kFree};
+    noNumber.maxLength = std::numeric_limits<float>::infinity();
+    for (const Joint2D& kRefused :
+         {bothLinear, wheel, lockedMotor, noMode, Joint2D{.a = kPost, .b = kPost}, noNumber}) {
         static_cast<void>(joint(scene, kRefused));
     }
-    scene.run(1);
-    RAWFRAME_EXPECT(scene.physics->statistics().jointsRefused == 5 && scene.physics->statistics().jointsMade == 0);
+    // Named in the log once each, by what is at fault.
+    struct Told final : diagnostics::Sink {
+        std::vector<std::string> fields;
+        void accept(const diagnostics::Record& record) noexcept override {
+            if (record.identity.code == "joint_refused") {
+                fields.emplace_back(record.fields[2].value.text);
+            }
+        }
+    } told;
+    diagnostics::Sink* const kSinks[] = {&told};
+    diagnostics::Router router{{}, kSinks};
+    scene.run(2, router.emitter());
+    RAWFRAME_EXPECT(told.fields == std::vector<std::string>({"", "", "", "angular", "", "maxLength"}));
+    RAWFRAME_EXPECT(scene.physics->statistics().jointsRefused == 6 && scene.physics->statistics().jointsMade == 0);
 }
 
 RAWFRAME_TEST(AJointBreaksPastItsLimitAndWaitsToBeMended) {

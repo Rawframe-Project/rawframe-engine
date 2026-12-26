@@ -226,25 +226,26 @@ struct Character2D {
     float stanceHeight = 0;
 };
 
-/// The joint in two dimensions, physics3d's Joint3D
-/// on the reduced axis set: an entity with a Joint2D holds two bodies'
-/// entities together along the linear x and y and the angular axis of its
-/// frame. The frame sits at each body's anchor, its x along `axis` in `a`'s
-/// frame (all noughts is +x). Every axis is locked, free, or limited, in
-/// meters and radians from where the bodies are when it is made. What it
-/// can be is closed: all locked (a weld), only the angle moving (a hinge),
-/// only one linear axis moving (a slider), or all free (the two only stop
-/// colliding); any other is refused. One motor may drive the axis that
-/// moves. At least one of the bodies is dynamic. A joint that cannot be
-/// made waits until it or its bodies change; changing it, or making either
-/// body again, makes it again. Past `breakForce` newtons or `breakTorque`
-/// newton meters of reaction (nought: never) it breaks: the step writes
-/// `broken`, and a broken joint stays unmade until gameplay writes `broken`
-/// false. All this is the generic kind; `kind` (physics::JointKind) makes it
-/// a distance joint (a rope, a rod, a spring), a wheel (its suspension along
-/// `axis`), a pulley, or a gear instead, between the same anchors. A
-/// hinge's spring pulls its angle back to where it was made, and a
-/// slider's its travel.
+/// The joint in two dimensions, physics3d's Joint3D on the reduced axis set:
+/// an entity with a Joint2D holds two bodies' entities together along the
+/// linear x and y and the angular axis of its frame. The frame sits at each
+/// body's anchor, its x along `axis` in `a`'s frame (all noughts is +x). Every
+/// axis is locked, free, or limited, in meters and radians from where the
+/// bodies are when it is made. What it can be is closed: all locked (a weld),
+/// only the angle moving (a hinge), only one linear axis moving (a slider), or
+/// all free (the two only stop colliding); any other is refused. One motor may
+/// drive the axis that moves. At least one of the bodies is dynamic. A joint
+/// that cannot be made (a body without one, values out of range, a field that
+/// is not a number) waits until it or its bodies change; one that has both its
+/// bodies is named once in the log, `joint_refused`, with its field at fault.
+/// Changing it, or making either body again, makes it again. Past `breakForce`
+/// newtons or `breakTorque` newton meters of reaction (nought: never) it
+/// breaks: the step writes `broken`, and a broken joint stays unmade until
+/// gameplay writes `broken` false. All this is the generic kind; `kind`
+/// (physics::JointKind) makes it a distance joint (a rope, a rod, a spring), a
+/// wheel (its suspension along `axis`), a pulley, or a gear instead, between
+/// the same anchors. A hinge's spring pulls its angle back to where it was
+/// made, and a slider's its travel.
 struct Joint2D {
     static constexpr schema::ComponentTypeId kComponentTypeId =
         schema::ComponentTypeId::fromText("217eaf04-507b-4d94-b363-2c8bf99f4174");

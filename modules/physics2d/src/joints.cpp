@@ -7,47 +7,75 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <expected>
+#include <optional>
+#include <string_view>
+#include <utility>
 
 namespace rawframe::physics2d {
 
-[[nodiscard]] bool same(const Joint2D& left, const Joint2D& right) noexcept {
-    constexpr std::array kReals = {
-        &Joint2D::anchorAX,     &Joint2D::anchorAY,     &Joint2D::anchorBX,     &Joint2D::anchorBY,
-        &Joint2D::axisX,        &Joint2D::axisY,        &Joint2D::linearLowerX, &Joint2D::linearLowerY,
-        &Joint2D::linearUpperX, &Joint2D::linearUpperY, &Joint2D::angularLower, &Joint2D::angularUpper,
-        &Joint2D::motorSpeed,   &Joint2D::motorEffort,  &Joint2D::breakForce,   &Joint2D::breakTorque,
-        &Joint2D::minLength,    &Joint2D::maxLength,    &Joint2D::springHertz,  &Joint2D::springDampingRatio,
-        &Joint2D::springLength, &Joint2D::ratio};
-    constexpr std::array kWides = {&Joint2D::groundAX, &Joint2D::groundAY, &Joint2D::groundBX, &Joint2D::groundBY};
-    constexpr std::array kBytes = {
-        &Joint2D::linearX, &Joint2D::linearY, &Joint2D::angular, &Joint2D::motor, &Joint2D::kind};
-    return left.a == right.a && left.b == right.b && left.collideConnected == right.collideConnected &&
-           left.broken == right.broken &&
-           std::ranges::all_of(kWides,
-                               [&](double Joint2D::* field) {
-                                   return std::bit_cast<std::uint64_t>(left.*field) ==
-                                          std::bit_cast<std::uint64_t>(right.*field);
-                               }) &&
-           std::ranges::all_of(kReals,
-                               [&](float Joint2D::* field) {
-                                   return std::bit_cast<std::uint32_t>(left.*field) ==
-                                          std::bit_cast<std::uint32_t>(right.*field);
-                               }) &&
-           std::ranges::all_of(kBytes, [&](std::uint8_t Joint2D::* field) {
-               return left.*field == right.*field;
-           });
+namespace {
+
+/// A Joint2D's fields that hold a number.
+constexpr auto kReals =
+    std::to_array<physics::JointNumber<Joint2D, float>>({{"anchorAX", &Joint2D::anchorAX},
+                                                         {"anchorAY", &Joint2D::anchorAY},
+                                                         {"anchorBX", &Joint2D::anchorBX},
+                                                         {"anchorBY", &Joint2D::anchorBY},
+                                                         {"axisX", &Joint2D::axisX},
+                                                         {"axisY", &Joint2D::axisY},
+                                                         {"linearLowerX", &Joint2D::linearLowerX},
+                                                         {"linearLowerY", &Joint2D::linearLowerY},
+                                                         {"linearUpperX", &Joint2D::linearUpperX},
+                                                         {"linearUpperY", &Joint2D::linearUpperY},
+                                                         {"angularLower", &Joint2D::angularLower},
+                                                         {"angularUpper", &Joint2D::angularUpper},
+                                                         {"motorSpeed", &Joint2D::motorSpeed},
+                                                         {"motorEffort", &Joint2D::motorEffort},
+                                                         {"breakForce", &Joint2D::breakForce},
+                                                         {"breakTorque", &Joint2D::breakTorque},
+                                                         {"minLength", &Joint2D::minLength},
+                                                         {"maxLength", &Joint2D::maxLength},
+                                                         {"springHertz", &Joint2D::springHertz},
+                                                         {"springDampingRatio", &Joint2D::springDampingRatio},
+                                                         {"springLength", &Joint2D::springLength},
+                                                         {"ratio", &Joint2D::ratio}});
+constexpr auto kWides = std::to_array<physics::JointNumber<Joint2D, double>>({{"groundAX", &Joint2D::groundAX},
+                                                                              {"groundAY", &Joint2D::groundAY},
+                                                                              {"groundBX", &Joint2D::groundBX},
+                                                                              {"groundBY", &Joint2D::groundBY}});
+
+/// What of a joint is at fault whichever bodies it holds: a number that is not
+/// finite, also where its kind does not read it, or a choice there is none of.
+std::optional<physics::JointFault> faultOf(const Joint2D& joint) noexcept {
+    for (const std::string_view kField : {physics::notFinite(joint, kReals), physics::notFinite(joint, kWides)}) {
+        if (!kField.empty()) {
+            return physics::JointFault{.why = "it is not a finite number", .field = kField};
+        }
+    }
+    constexpr auto kLast = static_cast<std::uint8_t>(physics::JointAxis::Limited);
+    for (const auto& [kField, kWrong] : std::to_array<std::pair<std::string_view, bool>>(
+             {{"linearX", joint.linearX > kLast},
+              {"linearY", joint.linearY > kLast},
+              {"angular", joint.angular > kLast},
+              {"motor", joint.motor > 3},
+              {"kind", joint.kind > static_cast<std::uint8_t>(physics::JointKind::Gear)},
+              {"motorEffort", joint.motorEffort < 0},
+              {"breakForce", joint.breakForce < 0},
+              {"breakTorque", joint.breakTorque < 0}})) {
+        if (kWrong) {
+            return physics::JointFault{.why = "it is out of range", .field = kField};
+        }
+    }
+    return std::nullopt;
 }
 
-[[nodiscard]] m2JointId makeJoint(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b) noexcept {
+/// The Maul2D joint a sound Joint2D is; the null joint for what Maul2D refuses.
+m2JointId joined(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b) noexcept {
     constexpr auto kLocked = static_cast<std::uint8_t>(physics::JointAxis::Locked);
     constexpr auto kFree = static_cast<std::uint8_t>(physics::JointAxis::Free);
     constexpr auto kLimited = static_cast<std::uint8_t>(physics::JointAxis::Limited);
     const double kLength = std::sqrt((double{joint.axisX} * joint.axisX) + (double{joint.axisY} * joint.axisY));
-    if (!std::isfinite(kLength) || joint.linearX > kLimited || joint.linearY > kLimited || joint.angular > kLimited ||
-        joint.motor > 3 || !(joint.motorEffort >= 0) || !(joint.breakForce >= 0) || !std::isfinite(joint.breakForce) ||
-        !(joint.breakTorque >= 0) || !std::isfinite(joint.breakTorque)) {
-        return m2JointId{};
-    }
     const m2Vec2 kAxis =
         kLength == 0 ? m2Vec2{1, 0}
                      : m2Vec2{static_cast<float>(joint.axisX / kLength), static_cast<float>(joint.axisY / kLength)};
@@ -175,6 +203,44 @@ namespace rawframe::physics2d {
         return m2CreateFilterJoint(physics, &definition, &made) == m2_success ? made : m2JointId{};
     }
     return m2JointId{};
+}
+
+} // namespace
+
+[[nodiscard]] bool same(const Joint2D& left, const Joint2D& right) noexcept {
+    constexpr std::array kBytes = {
+        &Joint2D::linearX, &Joint2D::linearY, &Joint2D::angular, &Joint2D::motor, &Joint2D::kind};
+    return left.a == right.a && left.b == right.b && left.collideConnected == right.collideConnected &&
+           left.broken == right.broken &&
+           std::ranges::all_of(kWides,
+                               [&](const physics::JointNumber<Joint2D, double>& each) {
+                                   return std::bit_cast<std::uint64_t>(left.*each.field) ==
+                                          std::bit_cast<std::uint64_t>(right.*each.field);
+                               }) &&
+           std::ranges::all_of(kReals,
+                               [&](const physics::JointNumber<Joint2D, float>& each) {
+                                   return std::bit_cast<std::uint32_t>(left.*each.field) ==
+                                          std::bit_cast<std::uint32_t>(right.*each.field);
+                               }) &&
+           std::ranges::all_of(kBytes, [&](std::uint8_t Joint2D::* field) {
+               return left.*field == right.*field;
+           });
+}
+
+std::expected<m2JointId, physics::JointFault>
+makeJoint(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b) noexcept {
+    if (const auto kFault = faultOf(joint); kFault.has_value()) {
+        return std::unexpected{*kFault};
+    }
+    const m2JointId kMade = joined(physics, joint, a, b);
+    if (kMade.index1 == 0) {
+        return std::unexpected{physics::JointFault{
+            .why =
+                "one body at both its ends or no dynamic one, axes that move in no way a 2D joint does, or limits, a "
+                "motor, a spring or a ratio that do not go together",
+            .field = {}}};
+    }
+    return kMade;
 }
 
 } // namespace rawframe::physics2d
