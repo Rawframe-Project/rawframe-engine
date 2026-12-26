@@ -42,6 +42,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #if RAWFRAME_FILE_SYSTEM
 #include <filesystem>
 #endif
@@ -521,7 +525,8 @@ RAWFRAME_TEST(AFrameSaysWhatItTookOfItsLimitsAndWhichOneRefusedIt) {
     RAWFRAME_EXPECT((*framer)->make(std::span{recorders}.first(1), kTarget).value_or(false));
 }
 
-#if RAWFRAME_THREADS
+// Where a frame is submitted beside what follows it: not on a phone (frames.cpp).
+#if RAWFRAME_THREADS && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
 namespace {
 
 /// Draws in each iteration a frame is planned in, and keeps for each how many
@@ -616,12 +621,7 @@ RAWFRAME_TEST(AFrameRefusedBesideTakesTheNextWithIt) {
                                                                    .blockingIo = &workers,
                                                                    .configuration = &*kConfiguration}};
     RAWFRAME_EXPECT(composition.start().has_value());
-    // By the clock and not by a count: a phone's emulator takes seconds to open
-    // a device.
-    const auto kUntil = std::chrono::steady_clock::now() + std::chrono::seconds{60};
-    std::uint64_t iteration = 0;
-    while (Flooding::seen.size() < 6 && std::chrono::steady_clock::now() < kUntil) {
-        ++iteration;
+    for (std::uint64_t iteration = 1; iteration < 5000 && Flooding::seen.size() < 6; ++iteration) {
         const composition::HostFrame kFrame{.iteration = iteration, .now = {}};
         composition.runHostPhase(composition::HostPhase::PlatformPoll, kFrame);
         composition.runHostPhase(composition::HostPhase::Present, kFrame);
@@ -631,10 +631,6 @@ RAWFRAME_TEST(AFrameRefusedBesideTakesTheNextWithIt) {
     // Each planned until it is made counts as lost. The third is refused once the
     // fourth would be planned, which is not.
     using Seen = std::vector<std::pair<std::uint32_t, bool>>;
-    for (const auto& [lost, planned] : Flooding::seen) {
-        std::printf("%u lost, %s; ", lost, planned ? "one planned" : "none planned");
-    }
-    std::printf("in %llu iterations\n", static_cast<unsigned long long>(iteration));
     RAWFRAME_EXPECT(
         Flooding::seen.size() == 6 &&
         std::ranges::equal(std::span{Flooding::seen}.first(4), Seen{{1, true}, {1, true}, {1, true}, {2, false}}) &&
