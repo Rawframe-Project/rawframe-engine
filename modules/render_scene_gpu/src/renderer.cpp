@@ -766,6 +766,12 @@ struct SceneRenderer::State {
             now.block.mirroring = kSeen->surface;
             now.block.reflections[3] = kSeen->waves;
         }
+        const std::size_t kAskedOf = std::min(frame->mirrorsAsked.size(), now.block.mirrorsAsked.size());
+        for (std::size_t at = 0; at < kAskedOf; ++at) {
+            const render_scene::MirrorAsked& kOne = frame->mirrorsAsked[at];
+            now.block.mirrorsAsked.at(at) = {kOne.normal[0], kOne.normal[1], kOne.normal[2], kOne.offset};
+            now.block.mirrorsWaves.at(at) = kOne.waves;
+        }
         RAWFRAME_TRY(contact->declare(*frame, kContacting, *land, now.block, open.width, open.height, writes));
         RAWFRAME_TRY_ASSIGN(const bool kShading, made(LampShades::wanted(*frame), Effect::LampShades));
         RAWFRAME_TRY(shades->declare(*frame, kShading && kSurfaces, now.block, open.width, open.height, writes));

@@ -117,6 +117,10 @@ struct Frame
     // reaches, nought for any distance; for one that is no pane how high its
     // waves go, last; and in a pane's own picture there how far that reaches.
     float4 mirroring;
+    // The planes of the mirrors asked about, drawn or at rest, as `mirroring` has
+    // one, and how high the waves of each go.
+    float4 mirrorsAsked[8];
+    float4 mirrorsWaves[2];
     // The edge of what stands about the eye against the sky: how high it
     // rises over how far off it is, at 64 ways evenly round from +Z toward +X.
     float4 skyline[16];
@@ -502,6 +506,22 @@ bool inMirror(float3 placed, float3 normal)
            dot(frame.mirroring.xyz, normal) >= (waves > 0.0 ? 0.5 : 0.99);
 }
 
+// Whether a point lies on a mirror of the view, drawn or at rest: what the prepass
+// leaves of it says whether that mirror is seen, so it must not change with
+// whether it is drawn.
+bool onMirror(float3 placed, float3 normal)
+{
+    bool on = inMirror(placed, normal);
+    for (uint each = 0u; each < 8u && !on; ++each)
+    {
+        const float4 plane = frame.mirrorsAsked[each];
+        const float waves = frame.mirrorsWaves[each / 4u][each % 4u];
+        on = plane.w > 0.0 && abs(dot(plane.xyz, placed) + plane.w) <= 0.05 + 0.0005 * length(placed) + waves &&
+             dot(plane.xyz, normal) >= (waves > 0.0 ? 0.5 : 0.99);
+    }
+    return on;
+}
+
 // How much of what that pass finds it gives a surface of `roughness`.
 float givesTo(float roughness, bool mirror)
 {
@@ -563,7 +583,7 @@ Left surfaceOf(Corner corner, Evaluated evaluated)
                                        coat,
                                        saturate(evaluated.coatRoughness),
                                        nv,
-                                       inMirror(corner.placed, normal * side));
+                                       coat > 0.0 && onMirror(corner.placed, normal * side));
     left.surface = float4(normal * side, roughness + mark);
     // A graph's normal is what is connected: of any length, or none.
     const float3 given = coat > 0.0 ? lerp(evaluated.normal, evaluated.coatNormal, coat) : evaluated.normal;
@@ -1831,7 +1851,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
                                         saturate(surface.coat),
                                         saturate(surface.coatRoughness),
                                         saturate(dot(toEye, facing)),
-                                        mirror);
+                                        onMirror(corner.placed, facing));
             const float whole = max(givesTo(by, mirror), 1e-4);
             foundInCoat = found * min(givesTo(surface.coatRoughness, mirror) / whole, 1.0);
             found *= min(givesTo(surface.roughness, mirror) / whole, 1.0);
