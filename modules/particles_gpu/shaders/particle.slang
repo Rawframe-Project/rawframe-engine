@@ -10,13 +10,14 @@
 // toward the sun, in a small picture as the sun sees them.
 
 import air;
+import lamps;
 import light;
 
 // The most rooms a view's particles know.
 static const uint kMostLitRooms = 32u;
 
 // A room of its own light: its box's middle relative to the eye, its half
-// sides, its turn, and the light in it, as `Light` has the open's.
+// sides, its turn, and the light in it, as `TakenLight` has the open's.
 struct LitRoom
 {
     float4 place;
@@ -30,9 +31,11 @@ struct LitRoom
 // and how far its shadows go; the luminance from all around, what a surface
 // takes whichever way it faces, and what one facing +X, +Y or +Z takes more;
 // the eye's forward; each cascade's far end; what sees the World relative to
-// the eye through each; and the rooms whose light is their own, as many as the
-// first of what comes from all around has in its fourth.
-struct Light
+// the eye through each; the rooms whose light is their own, as many as the
+// first of what comes from all around has in its fourth; and the grid the view's
+// lamps are listed by, as `cellOf` takes it, how many lamps there are in the
+// fourth.
+struct TakenLight
 {
     float4 toSun;
     float4 sun;
@@ -41,6 +44,8 @@ struct Light
     float4 cascadeFar;
     float4x4 cascades[4];
     LitRoom rooms[kMostLitRooms];
+    float4 clusterGrid;
+    float4 clusterDepth;
 }
 
 // The view: its projection of the World relative to the eye;
@@ -55,7 +60,7 @@ struct View
     // The air the particles are seen through; none on a canvas.
     Air air;
     // The light on those it falls on.
-    Light light;
+    TakenLight light;
 }
 
 // The emitter: the acceleration its particles have, and their drag; and
@@ -168,6 +173,15 @@ struct Exposure
 // quarter, a half, three quarters and all of the way between the two.
 [[vk::binding(16, 0)]] Texture2D sunBounds;
 [[vk::binding(17, 0)]] Texture2D sunSteps;
+// The lamps' shadows, and their squares; any depth and any numbers where no
+// lamp has one.
+[[vk::binding(0, 1)]] DepthTexture2D lampMap;
+[[vk::binding(1, 1)]] StructuredBuffer<ShadowSlot> lampSquares;
+// The view's lamps, and as the surfaces read them, each cluster's first index and
+// how many lamps it has, and the indices.
+[[vk::binding(2, 1)]] StructuredBuffer<Light> lamps;
+[[vk::binding(3, 1)]] StructuredBuffer<uint4> ranges;
+[[vk::binding(4, 1)]] StructuredBuffer<uint> indices;
 
 struct Corner
 {
@@ -210,6 +224,10 @@ struct Corner
     [[vk::location(13)]] nointerpolation float4 sunken;
     // And where it is itself, relative to the eye, by that body's three ways.
     [[vk::location(14)]] float3 sunward;
+    // And the lamps' light on it, as `lampsAt` packs it, by its triangle's first
+    // corner alone. This is the last place there is: WebGPU promises sixteen, so
+    // what comes next is packed into one of these.
+    [[vk::location(15)]] nointerpolation uint3 lamps;
 }
 
 // The quads a streak is cut into.
@@ -362,6 +380,185 @@ float wornTo(float wear)
     return pow(max(1.0 - wear * wear, 0.0), 1.8);
 }
 
+// A place as a lamp's square of the shadows has it: the four texels about it,
+// the first and how far it lies between them, and the depth it has there
+// (reversed-Z), nought where it is nearer than the square begins.
+struct InSquare
+{
+    int2 from;
+    float2 between;
+    float depth;
+}
+
+InSquare inSquareOf(Light lamp, float3 placed)
+{
+    const float3 along = placed - lamp.placeRange.xyz;
+    const ShadowSlot square = lampSquares[uint(lamp.shadow.x) + (lamp.shadow.y < 2.0 ? 0u : faceOf(along, lamp.direction))];
+    const float ahead = dot(along, square.forward.xyz);
+    uint width;
+    uint height;
+    lampMap.GetDimensions(width, height);
+    const float side = square.rect.z * float(width);
+    const float2 seen =
+        float2(dot(along, square.right.xyz), dot(along, square.up.xyz)) / (max(ahead, square.rect.w) * square.right.w);
+    const float2 texel =
+        clamp(float2(seen.x * 0.5 + 0.5, 0.5 - seen.y * 0.5) * side - 0.5, float2(0.0), float2(side - 1.001));
+    InSquare made;
+    made.from = int2(square.rect.xy * float2(float(width), float(height)) + 0.5) + int2(texel);
+    made.between = frac(texel);
+    made.depth = ahead > square.rect.w ? square.rect.w / ahead : 0.0;
+    return made;
+}
+
+// The most places about a particle that a lamp's shadow is asked at.
+static const float kLampPoints = 9.0;
+
+// How much of a lamp reaches a particle in the middle of `here` past what stands
+// between, `way` the way to it: asked at so many `points`, as far out as light
+// spreads along its body (`reach`, as the sun's), or as the shadow of what stands
+// there is soft by the lamp's own size.
+float reachedBy(Light lamp, float3 here, float3 way, float reach, float points)
+{
+    const float3 across = normalize(cross(way, abs(way.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0)));
+    const float3 upward = cross(across, way);
+    const float radius = lamp.shadow.z;
+    const float about = max(reach, 3.0 * radius);
+    float nearer = 0.0;
+    float found = 0.0;
+    // Spread as the sun's points are, the last counting as far as it is one.
+    for (float look = 0.0; look < points; look += 1.0)
+    {
+        const float away = about * min(points - 1.0, 1.0) * sqrt((look + 0.5) / points);
+        const float angle = 2.3999632 * look;
+        const InSquare there = inSquareOf(lamp, here + (across * cos(angle) + upward * sin(angle)) * away);
+        const float stands = lampMap.Load(int3(there.from + int2(there.between + 0.5), 0));
+        if (there.depth > 0.0 && stands > there.depth)
+        {
+            // How far from the lamp it stands, of the way to here.
+            const float counts = min(points - look, 1.0);
+            nearer += counts * there.depth / stands;
+            found += counts;
+        }
+    }
+    if (found == 0.0)
+    {
+        return 1.0;
+    }
+    const float share = nearer / found;
+    const float soft = max(reach, min(radius * (1.0 - share) / max(share, 0.02), 8.0 * radius));
+    float lit = 0.0;
+    for (float at = 0.0; at < points; at += 1.0)
+    {
+        const float away = soft * min(points - 1.0, 1.0) * sqrt((at + 0.5) / points);
+        const float angle = 2.3999632 * at;
+        const float counts = min(points - at, 1.0);
+        const InSquare there = inSquareOf(lamp, here + (across * cos(angle) + upward * sin(angle)) * away);
+        if (there.depth <= 0.0)
+        {
+            lit += counts;
+            continue;
+        }
+        float2 rows[2];
+        for (int row = 0; row < 2; ++row)
+        {
+            rows[row] = float2(there.depth >= lampMap.Load(int3(there.from + int2(0, row), 0)) ? 1.0 : 0.0,
+                               there.depth >= lampMap.Load(int3(there.from + int2(1, row), 0)) ? 1.0 : 0.0);
+        }
+        const float2 columns = lerp(rows[0], rows[1], there.between.y);
+        lit += counts * lerp(columns.x, columns.y, there.between.x);
+    }
+    return lit / points;
+}
+
+// What a lamp gives a particle `size` wide, `toward` the way to it from there,
+// before anything stands between. Within a particle the lamp is all round it, and
+// no nearer than its rim.
+float3 givenBy(Light lamp, float3 toward, float size)
+{
+    const float square = max(dot(toward, toward), 1e-8);
+    const float nearest = max(square, 1e-4);
+    return lamp.intensity.rgb *
+           (falloffOf(lamp, toward * rsqrt(square), square) * nearest / max(nearest, 0.25 * size * size));
+}
+
+// The place in the view nearest to `here`, as far ahead of the eye: `here` itself
+// where it is in it. What is seen of a particle whose middle is not lies about
+// there, and the view's lamps are all known there.
+float3 inView(float3 here)
+{
+    const float4 clip = mul(view.viewProjection, float4(here, 1.0));
+    const float2 off = clamp(clip.xy, float2(-clip.w), float2(clip.w)) - clip.xy;
+    // How far each of the picture's sides is from here, by the eye's right and up.
+    const float2 a = float2(dot(view.viewProjection[0].xyz, view.right.xyz), dot(view.viewProjection[0].xyz, view.up.xyz));
+    const float2 b = float2(dot(view.viewProjection[1].xyz, view.right.xyz), dot(view.viewProjection[1].xyz, view.up.xyz));
+    const float whole = a.x * b.y - a.y * b.x;
+    if (clip.w <= 0.0 || whole == 0.0)
+    {
+        return here;
+    }
+    return here + (view.right.xyz * (off.x * b.y - off.y * a.y) + view.up.xyz * (off.y * a.x - off.x * b.x)) / whole;
+}
+
+// The lamps' light at a particle `size` wide in the middle of `here`, along whose
+// body light spreads by `reach`: its mean from all sides, in color, and how it
+// leans to one side over that mean, of all colors as one. Taken once for all of
+// a particle: a lamp is seldom so near that one side has much more of it than the
+// middle. They are the lamps a surface at `here` takes, all of them, so it has to
+// be in the view: the clusters name no lamp that reaches nothing of it. Of the `points` each may ask its shadow
+// at, all together ask twice as many and one each at the most, shared by what they
+// give: so many shadowed lamps cost little more than two, and one that comes into
+// reach changes nothing at once.
+uint3 lampsAt(float3 here, float size, float reach, float points)
+{
+    if (view.light.clusterGrid.w < 0.5)
+    {
+        return uint3(0u);
+    }
+    const uint4 range = ranges[cellOf(mul(view.viewProjection, float4(here, 1.0)), dot(here, view.light.forward.xyz),
+                                      view.light.clusterGrid.xyz, view.light.clusterDepth.xy)];
+    const float3 bright = float3(0.2126, 0.7152, 0.0722);
+    float3 mean = float3(0.0);
+    float3 lean = float3(0.0);
+    float whole = 0.0;
+    bool hidden = false;
+    // Those without a shadow, and what all give; then those with one.
+    for (uint each = 0u; each < range.y; ++each)
+    {
+        const Light lamp = lamps[indices[range.x + each]];
+        const float3 toward = lamp.placeRange.xyz - here;
+        const float3 given = givenBy(lamp, toward, size);
+        const float light = dot(given, bright);
+        whole += light;
+        if (lamp.shadow.y > 0.5)
+        {
+            hidden = hidden || light > 0.0;
+            continue;
+        }
+        mean += given;
+        lean += toward * (light * rsqrt(max(dot(toward, toward), 1e-8)));
+    }
+    for (uint at = 0u; hidden && at < range.y; ++at)
+    {
+        const Light lamp = lamps[indices[range.x + at]];
+        const float3 toward = lamp.placeRange.xyz - here;
+        float3 given = lamp.shadow.y > 0.5 ? givenBy(lamp, toward, size) : float3(0.0);
+        const float light = dot(given, bright);
+        if (light <= 0.0)
+        {
+            continue;
+        }
+        const float3 way = toward * rsqrt(max(dot(toward, toward), 1e-8));
+        given *= reachedBy(lamp, here, way, reach, clamp(2.0 * points * light / whole, 1.0, points));
+        mean += given;
+        lean += way * dot(given, bright);
+    }
+    // A quarter of what a face toward a lamp gives back, which is over pi; and
+    // twice that toward it.
+    lean *= 2.0 / max(dot(mean, bright), 1e-9);
+    mean = min(mean / (4.0 * 3.14159265), float3(60000.0));
+    return uint3(packHalf2x16(mean.rg), packHalf2x16(float2(mean.b, lean.x)), packHalf2x16(lean.yz));
+}
+
 // What the air does to what is seen at `placed`, as `Corner` holds it.
 float4 airTo(float3 placed)
 {
@@ -446,6 +643,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     corner.lit = float3(0.0);
     corner.angled = float2(1.0, 0.0);
     corner.rooms = float4(0.0);
+    corner.lamps = uint3(0u);
     corner.worn = float4(0.0, 0.0, 0.0, -1.0);
     corner.gone = float4(0.0, 1.0, 0.0, emitter.wear.w);
     corner.sunken = float4(0.0);
@@ -516,6 +714,11 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
             abs(mul(view.viewProjection, float4(view.up.xyz * size, 0.0)).y) / max(2.0 * corner.position.w, 1e-3);
         const float reached =
             sunAbout(placed, reach, clamp(tall * kPointsATall, 1.0, kSunPoints), here.y - 0.5 * size);
+        // A triangle's pixels read its first corner's.
+        if (vertex % 3u == 0u)
+        {
+            corner.lamps = lampsAt(inView(here), size, reach, clamp(tall * kPointsATall, 1.0, kLampPoints));
+        }
         corner.sunken = float4(mul(sunAcross(), emitter.sunken.xyz), emitter.sunken.w);
         corner.sunward = mul(sunAcross(), placed);
         corner.lit = float3(reached, exp(-thicker * max(unpackHalf2x16ToFloat(particle.cell.z).y, 0.0)), 1.0 + emitter.lit.w);
@@ -556,6 +759,7 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
     corner.lit = float3(0.0);
     corner.angled = float2(1.0, 0.0);
     corner.rooms = float4(0.0);
+    corner.lamps = uint3(0u);
     corner.worn = float4(0.0, 0.0, 0.0, -1.0);
     corner.gone = float4(0.0, 1.0, 0.0, 0.0);
     corner.sunken = float4(0.0);
@@ -755,6 +959,13 @@ float3 lightOn(Corner corner, float3 bent, float thick, bool surface, float beyo
             around[term] += view.light.rooms[uint(corner.rooms.z)].around[term] * corner.rooms.w;
         }
     }
+    const float2 blueLean = unpackHalf2x16ToFloat(corner.lamps.y);
+    const float3 lamps = float3(unpackHalf2x16ToFloat(corner.lamps.x), blueLean.x);
+    const float3 lean = float3(blueLean.y, unpackHalf2x16ToFloat(corner.lamps.z));
+    around[0].rgb += lamps;
+    around[1].rgb += lamps * lean.x;
+    around[2].rgb += lamps * lean.y;
+    around[3].rgb += lamps * lean.z;
     return sun + facing(around, way, open + through, shut);
 }
 

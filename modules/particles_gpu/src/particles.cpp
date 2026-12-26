@@ -122,6 +122,9 @@ static_assert(sizeof(EmitterBlock) == 96, "the particles' shader reads an emitte
 /// it is relative to the eye and its width; its color; and its texture's
 /// coordinate along the ribbon.
 constexpr std::uint64_t kPointBytes = 48;
+/// The least there is of each buffer of the lamps: a square of their shadows, a
+/// lamp, a cluster and an index.
+constexpr std::array<std::uint64_t, 4> kLampBytes = {80, 80, 16, 4};
 
 EmitterBlock blockOf(const particles::EmitterDraw& emitter) noexcept {
     const particles::WearDraw kWear = emitter.wear.value_or(particles::WearDraw{});
@@ -589,6 +592,10 @@ struct Particles::State {
     mrhiResourceId viewResource{};
     mrhiResourceId depth{};
     mrhiResourceId sunMap{};
+    /// The lamps' shadows, and their buffers in the order of `Lamps`; what stands
+    /// in where there are none.
+    mrhiResourceId lampMap{};
+    std::array<mrhiBinding, 4> lampBuffers{};
     mrhiResourceId exposure{};
     mrhiResourceId billows{};
     mrhiResourceId thickness{};
@@ -890,6 +897,20 @@ struct Particles::State {
             depth = resourceOf(*with.depth);
         }
         sunMap = with.sunMap.has_value() ? resourceOf(*with.sunMap) : depth;
+        lampMap = with.lamps.has_value() ? resourceOf(with.lamps->map) : depth;
+        for (std::uint32_t at = 0; at < lampBuffers.size(); ++at) {
+            // Any numbers stand there, as many as one lamp has: an emitter's, or
+            // a ribbon's first points.
+            lampBuffers.at(at) = bufferAt(1 + at, emitting ? blocksResource : pointsResource, kLampBytes.at(at));
+        }
+        if (with.lamps.has_value()) {
+            std::uint32_t slot = 1;
+            for (const Lamps::Buffer& kBuffer :
+                 {with.lamps->squares, with.lamps->lamps, with.lamps->ranges, with.lamps->indices}) {
+                lampBuffers.at(slot - 1) = bufferAt(slot, resourceOf(kBuffer.key), kBuffer.bytes);
+                ++slot;
+            }
+        }
         mrhiPassDef uploadDef = mrhiDefaultPassDef();
         uploadDef.accesses = writes.data();
         uploadDef.accessCount = static_cast<std::uint32_t>(writes.size());
@@ -913,6 +934,13 @@ struct Particles::State {
         if (with.sunMap.has_value()) {
             behind.resource = sunMap;
             reads.push_back(behind);
+        }
+        if (with.lamps.has_value()) {
+            behind.resource = lampMap;
+            reads.push_back(behind);
+            for (const mrhiBinding& kBuffer : lampBuffers) {
+                reads.push_back(wholeOf(kBuffer.resource, mrhi_accessStorageRead));
+            }
         }
         if (emitting) {
             reads.push_back(wholeOf(blocksResource, mrhi_accessStorageRead));
@@ -1051,8 +1079,7 @@ struct Particles::State {
             return failed("the particles' light could not begin", kOutcome);
         }
         if (std::ranges::any_of(together, wanted)) {
-            if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native, pass, pipeline);
-                kOutcome != mrhi_success) {
+            if (const mrhiResult kOutcome = goOn(pass, pipeline, true); kOutcome != mrhi_success) {
                 return failed("the particles' light has no pipeline", kOutcome);
             }
             RAWFRAME_TRY(drawInto(pass, together, std::nullopt, wanted, ends));
@@ -1095,6 +1122,18 @@ struct Particles::State {
             return failed("the particles' upload could not end", kOutcome);
         }
         return {};
+    }
+
+    /// Goes on with `pipeline` in `pass`; where it is the `first` there, with the
+    /// lamps' table too, which stays for them all.
+    [[nodiscard]] mrhiResult goOn(mrhiPassId pass, mrhiGraphicsPipelineId pipeline, bool first) const noexcept {
+        if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(native, pass, pipeline);
+            kOutcome != mrhi_success || !first) {
+            return kOutcome;
+        }
+        const std::array<mrhiBinding, 5> kLamps = {
+            depthAt(0, lampMap), lampBuffers[0], lampBuffers[1], lampBuffers[2], lampBuffers[3]};
+        return mrhiPass_SetBindings(native, pass, 1, kLamps.data(), kLamps.size());
     }
 
     /// What every draw binds, its emitter or ribbon and its material aside.
@@ -1167,9 +1206,10 @@ struct Particles::State {
             for (std::size_t at = 0; at < ribbonCounts.size(); ++at) {
                 const Material& kMaterial = materials[ribbonMaterials[at]];
                 if (blending != kMaterial.blend) {
+                    const bool kFirst = !blending.has_value();
                     blending = kMaterial.blend;
-                    if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(
-                            native, kPass, programs->ribbons.at(static_cast<std::size_t>(*blending)));
+                    if (const mrhiResult kOutcome =
+                            goOn(kPass, programs->ribbons.at(static_cast<std::size_t>(*blending)), kFirst);
                         kOutcome != mrhi_success) {
                         return failed("the ribbons could not begin", kOutcome);
                     }
@@ -1193,9 +1233,10 @@ struct Particles::State {
             for (const Together& kThese : together) {
                 const Material& kMaterial = materials[kThese.material];
                 if (blending != kMaterial.blend) {
+                    const bool kFirst = !blending.has_value();
                     blending = kMaterial.blend;
-                    if (const mrhiResult kOutcome = mrhiPass_SetGraphicsPipeline(
-                            native, kPass, programs->particles.at(static_cast<std::size_t>(*blending)));
+                    if (const mrhiResult kOutcome =
+                            goOn(kPass, programs->particles.at(static_cast<std::size_t>(*blending)), kFirst);
                         kOutcome != mrhi_success) {
                         return failed("the particles could not begin", kOutcome);
                     }

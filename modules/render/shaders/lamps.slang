@@ -1,6 +1,6 @@
 // The scene's lamps and their shadows as the device has them, for the passes that
-// ask them: the models' and the soft shades'. A module they import, not a
-// container of its own.
+// ask them: the models', the soft shades' and the particles'. A module they
+// import, not a container of its own.
 
 module lamps;
 

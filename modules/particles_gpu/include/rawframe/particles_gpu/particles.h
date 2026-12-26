@@ -44,10 +44,12 @@ static_assert(sizeof(RoomBlock) == 112, "the particles' shaders read a room as 1
 /// has (nought for no shadows); its illuminance, and how far its shadows go;
 /// the luminance from all around, what a surface takes whichever way it
 /// faces, and what one facing +X, +Y or +Z takes more; the eye's forward; each
-/// cascade's far end; the cascades' projections (column-major); and the
+/// cascade's far end; the cascades' projections (column-major); the
 /// rooms with a light of their own in place of that from all around, in the
 /// order a point takes them, as many as the first of `around` has in its
-/// fourth.
+/// fourth; and the grid the view's lamps are listed by (`Lamps`), how many across,
+/// down and ahead, and how many lamps, nought for none; and where its slices
+/// begin, and what they go by.
 struct LightBlock {
     std::array<float, 4> toSun{0, 1, 0, 0};
     std::array<float, 4> sun{};
@@ -56,8 +58,10 @@ struct LightBlock {
     std::array<float, 4> cascadeFar{};
     std::array<std::array<float, 16>, 4> cascades{};
     std::array<RoomBlock, 32> rooms{};
+    std::array<float, 4> clusterGrid{};
+    std::array<float, 4> clusterDepth{};
 };
-static_assert(sizeof(LightBlock) == 3968, "the particles' shaders read the light as 3968 bytes");
+static_assert(sizeof(LightBlock) == 4000, "the particles' shaders read the light as 4000 bytes");
 
 /// The view as the shaders read it (std140): its projection of the
 /// World relative to the eye (column-major); the eye's right and up in the
@@ -73,7 +77,7 @@ struct ViewBlock {
     /// The light on the emitters it falls on (`particles::EmitterDraw::lit`).
     LightBlock light{};
 };
-static_assert(sizeof(ViewBlock) == 6720, "the particles' shaders read the view as 6720 bytes");
+static_assert(sizeof(ViewBlock) == 6752, "the particles' shaders read the view as 6752 bytes");
 
 /// A material as the shaders read it (std140): its color, a constant
 /// plus a constant times its texture's color (its alpha in the fourth);
@@ -136,20 +140,36 @@ enum class Target : std::uint8_t {
     Picture
 };
 
+/// The view's lamps as its surfaces read them: their shadows (a depth), and the
+/// buffers of those shadows' squares (80 bytes each), of the lamps (80 bytes each),
+/// of each cluster's first index and count, and of the indices.
+struct Lamps {
+    struct Buffer {
+        std::uint64_t key = 0;
+        std::uint64_t bytes = 0;
+    };
+    std::uint64_t map = 0;
+    Buffer squares;
+    Buffer lamps;
+    Buffer ranges;
+    Buffer indices;
+};
+
 /// What a frame's draws take from the host, each named as
 /// `render::requestKey` names ids: the picture they draw over, kept; the
 /// exposure (a buffer whose second number multiplies the emission), or
 /// none for one; and the depth they are hidden by and fade into
 /// (reversed-Z, its depth aspect sampled), or none for nought, hiding
 /// nothing; the sun's shadow map (a depth, its cascades two by two), or
-/// none where `LightBlock` names no cascade; and the region of the picture they draw in, its left, top,
-/// width, and height in pixels (a local player's in split-screen),
-/// or none for the whole.
+/// none where `LightBlock` names no cascade; the lamps, or none where
+/// `LightBlock` names none; and the region of the picture they draw in, its left, top, width, and
+/// height in pixels (a local player's in split-screen), or none for the whole.
 struct Drawing {
     std::uint64_t picture = 0;
     std::optional<std::uint64_t> exposure;
     std::optional<std::uint64_t> depth;
     std::optional<std::uint64_t> sunMap;
+    std::optional<Lamps> lamps;
     std::optional<std::array<std::uint32_t, 4>> region;
     /// The most to upload of the emitters and ribbons (`uploadBytesOf`).
     std::uint64_t uploadBytes = std::numeric_limits<std::uint64_t>::max();

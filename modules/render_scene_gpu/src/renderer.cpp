@@ -919,15 +919,21 @@ struct SceneRenderer::State {
         };
         particles_gpu::ViewBlock particleView = particleViewOf(*frame, now.block);
         probeAtlas->giveRooms(particleView.light, *frame);
-        RAWFRAME_TRY(particles->declare(frame->particles,
-                                        particleMaterialsOf(now.materials, frame->textures, *textures, *pipelines),
-                                        particleView,
-                                        {.picture = kKey(models->scene()),
-                                         .exposure = kKey(metering->exposure()),
-                                         .depth = kKey(models->depth()),
-                                         .sunMap = kKey(shadows->sunMap()),
-                                         .uploadBytes = kParticleBytes,
-                                         .timed = &open}));
+        RAWFRAME_TRY(particles->declare(
+            frame->particles,
+            particleMaterialsOf(now.materials, frame->textures, *textures, *pipelines),
+            particleView,
+            {.picture = kKey(models->scene()),
+             .exposure = kKey(metering->exposure()),
+             .depth = kKey(models->depth()),
+             .sunMap = kKey(shadows->sunMap()),
+             .lamps = particles_gpu::Lamps{.map = kKey(shadows->lightMap()),
+                                           .squares = {kKey(shadows->squares()), shadows->squareBytes()},
+                                           .lamps = {kKey(now.lightsResource), now.lights.size() * sizeof(LightBlock)},
+                                           .ranges = {kKey(now.rangesResource), now.ranges.size() * 4},
+                                           .indices = {kKey(now.indicesResource), now.indices.size() * 4}},
+             .uploadBytes = kParticleBytes,
+             .timed = &open}));
         unfinished = unfinished || particles->waits();
         RAWFRAME_TRY(capturing->declare({models->scene(), models->solidDepth()}, open.width, open.height, *frame));
         RAWFRAME_TRY(metering->addPasses(models->scene()));

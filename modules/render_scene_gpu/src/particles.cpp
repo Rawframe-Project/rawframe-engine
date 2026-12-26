@@ -40,7 +40,9 @@ particles_gpu::LightBlock lightOf(const render_scene::SceneFrame& frame, const F
         .around = openOf(frame, block),
         .forward = block.forward,
         .cascadeFar = block.cascadeFar,
-        .cascades = block.cascades};
+        .cascades = block.cascades,
+        .clusterGrid = block.clusterGrid,
+        .clusterDepth = block.clusterDepth};
 }
 
 } // namespace
