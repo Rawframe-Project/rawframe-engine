@@ -191,7 +191,7 @@ void fallBehindAndPlayOn(MonotonicDuration latency) {
 RAWFRAME_TEST(AClientTooEarlyIsHeardAgain) {
     // How many ticks a second the World has, and how many a client's labels
     // are suddenly further ahead than asked: far, and by the one or two it is
-    // let be, which are longer than a command's age where a tick is. Within 60
+    // let be, which are more than 100 ms where a tick is long. Within 60
     // ticks every command is heard, over a slow link that jitters too.
     struct Early {
         std::uint64_t rate = 0;

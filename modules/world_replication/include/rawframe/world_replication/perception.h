@@ -6,7 +6,8 @@
 // the server tick the client showed, and 65536ths of the way to the next
 // tick. A held command keeps its moment; a
 // neutral one has none (tick nought). The server clamps each claim to within
-// a skew of the lag it measures for the connection, and names the connection
+// a skew of the lag it measures for the connection, moves it forward by what the
+// command waited for its tick past 100 ms, and names the connection
 // seeing, so a lag-compensated query rewinds only what that connection was
 // sent.
 
