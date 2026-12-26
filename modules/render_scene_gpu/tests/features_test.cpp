@@ -508,6 +508,22 @@ RAWFRAME_TEST(AGlassLetsTheSunThroughFromBehindIt) {
     RAWFRAME_EXPECT(kUnlit[0] + kUnlit[1] + kUnlit[2] < 30);
     RAWFRAME_EXPECT(kThrough[0] > 100 && kThrough[1] > 100 && kThrough[2] > 100);
     RAWFRAME_EXPECT(kEdge[0] + kEdge[1] + kEdge[2] + 150 < kThrough[0] + kThrough[1] + kThrough[2]);
+    // So does the light of a lamp as strong there, though a model shows its bulb
+    // and it has no mirror image of its own.
+    frame.lights.sun = {0, 0, 0};
+    frame.lights3d = {{.position = {0, 0, -8}, .range = 100, .intensity = {2500000, 2500000, 2500000}, .shine = 0}};
+    frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, 1, 0, 0}, .indices = {0}};
+    const auto kLamp =
+        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+    RAWFRAME_EXPECT(kLamp.has_value());
+    if (kLamp.has_value()) {
+        int most = 0;
+        for (std::uint32_t pixel = 0; pixel < 25; ++pixel) {
+            most = std::max(most, at(*kLamp, 30 + (pixel % 5), 30 + (pixel / 5))[0]);
+        }
+        std::printf("a lamp behind it %d\n", most);
+        RAWFRAME_EXPECT(most > 100);
+    }
 }
 
 RAWFRAME_TEST(ACoatReflectsTheProbesThatHoldIt) {

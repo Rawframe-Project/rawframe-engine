@@ -142,51 +142,66 @@ public float3 reflected(Surface surface, float3 normal, float3 toEye, float3 tow
     return under * (1.0 - surface.coat * coatFresnel) + surface.coat * coatFresnel * coatLobe;
 }
 
-// GGX's distribution where the normal and the halfway are `nh` apart.
-float distributionAt(float nh, float alpha)
+// No less than a highlight is before its Fresnel, `nh` and `nv` the cosines of the
+// normal to the halfway and to the eye: GGX's distribution, `wider` than `alpha`
+// for a lamp's size as `spreadOver` has it, and stretched it reaches as far to
+// every side as to its wide one; by the visibility and the light's cosine, which
+// together are the most for a lamp overhead.
+float lobeAtMost(float nh, float nv, float alpha, float stretch, float wider)
 {
-    const float spread = nh * nh * (alpha * alpha - 1.0) + 1.0;
-    return alpha * alpha / (kPi * spread * spread);
+    const float seen = max(nv, 1e-4);
+    const float narrow = min(alpha + wider, 1.0);
+    const float wide = lerp(narrow, 1.0, stretch * stretch);
+    const float spread = nh * nh * (wide * wide - 1.0) + 1.0;
+    const float distribution = wide * wide * wide / (narrow * kPi * spread * spread);
+    return distribution * 0.5 / (seen + sqrt(seen * seen * (1.0 - alpha * alpha) + alpha * alpha));
 }
 
 // About how much of a lamp's light, per unit of illuminance, a surface gives the
 // eye in the color it gives most of, `half` the lamp's radius over its distance
 // and `shines` how much of its mirror image is its own: what `reflected`,
-// `passed` and `scattered` say in full, without the masking of a rough surface
-// by itself, so that a lamp nobody would see is known before.
+// `fromLamp`, `passed` and `scattered` say in full, so that a lamp nobody would
+// see is known before. It says no less than they do, but toward the rim of a
+// large lamp's mirror image, where it falls to a quarter.
 public float roughlyGiven(Surface surface, float3 normal, float3 toEye, float3 toward, float half, float shines)
 {
     const float cosine = dot(normal, toward);
-    const bool behind = cosine < 0.0;
-    if (behind && !surface.scatters && surface.transmission <= 0.0 && surface.coat <= 0.0)
+    // A lamp whose middle lies behind the surface may still stand out before it.
+    const bool before = cosine > -half;
+    const bool through = cosine < 0.0 && (surface.scatters || surface.transmission > 0.0);
+    if (!before && !through && surface.coat <= 0.0)
     {
         return 0.0;
     }
-    // From behind it is the way mirrored through the wall that shines, as
-    // `passed` has it.
-    const float3 halfway = normalize(toEye + (behind ? toward - 2.0 * cosine * normal : toward));
-    const float fresnel = fifth(max(dot(toEye, halfway), 0.0));
-    const float rough = surface.roughness * (behind ? clamp(surface.ior * 2.0 - 2.0, 0.0, 1.0) : 1.0);
-    // A lamp's size widens its mirror image as `spreadOver` has it.
+    const float nv = dot(normal, toEye);
     const float wider = 0.5 * half;
-    const float alpha = max(rough * rough, 1e-3) + wider;
-    // Of a stretched highlight the wide side's reach at the narrow one's height,
-    // whichever way it lies.
-    const float wide = lerp(alpha, 1.0, surface.anisotropy * surface.anisotropy);
-    const float nv = 4.0 * max(dot(normal, toEye), 0.05);
-    const float image = shines * distributionAt(max(dot(normal, halfway), 0.0), wide) * wide / (alpha * nv);
-    const float3 matt = behind ? surface.beyond : surface.diffuse;
-    const float3 mirrors = behind ? surface.transmission * surface.tint
-                                  : surface.headOn + (surface.grazing - surface.headOn) * fresnel;
-    const float3 sum = matt * (abs(cosine) / kPi) + mirrors * image;
+    const float3 halfway = normalize(toEye + toward);
+    const float fresnel = fifth(max(dot(toEye, halfway), 0.0));
+    float3 sum = float3(0.0);
+    if (before)
+    {
+        const float alpha = max(surface.roughness * surface.roughness, 1e-3);
+        const float image = lobeAtMost(max(dot(normal, halfway), 0.0), nv, alpha, surface.anisotropy, wider);
+        sum = surface.diffuse * (max(cosine, 0.0) / kPi) +
+              (surface.headOn + (surface.grazing - surface.headOn) * fresnel) * (shines * image);
+    }
+    if (through)
+    {
+        // The way mirrored through the wall. Whatever shows the lamp itself, its
+        // light through the glass is the whole of it, and no wider for its size.
+        const float3 beyond = normalize(toEye + toward - 2.0 * cosine * normal);
+        const float rough = surface.roughness * clamp(surface.ior * 2.0 - 2.0, 0.0, 1.0);
+        const float image = lobeAtMost(max(dot(normal, beyond), 0.0), nv, max(rough * rough, 1e-3), 0.0, 0.0);
+        sum += surface.transmission * surface.tint * image;
+        sum += surface.scatters ? surface.beyond * (-cosine / kPi) : float3(0.0);
+    }
     float given = max(max(sum.r, sum.g), sum.b);
     if (surface.coat > 0.0)
     {
-        const float3 between = normalize(toEye + toward);
-        const float coatAlpha = max(surface.coatRoughness * surface.coatRoughness, 1e-3) + wider;
-        const float coatFresnel = kCoatHeadOn + (1.0 - kCoatHeadOn) * fifth(max(dot(toEye, between), 0.0));
-        given += shines * surface.coat * coatFresnel *
-                 distributionAt(max(dot(surface.coatNormal, between), 0.0), coatAlpha) / nv;
+        const float alpha = max(surface.coatRoughness * surface.coatRoughness, 1e-3);
+        const float image = lobeAtMost(
+            max(dot(surface.coatNormal, halfway), 0.0), dot(surface.coatNormal, toEye), alpha, 0.0, wider);
+        given += shines * surface.coat * (kCoatHeadOn + (1.0 - kCoatHeadOn) * fresnel) * image;
     }
     return given;
 }
