@@ -12,6 +12,8 @@ namespace {
 
 /// The words of a range, as the shader steps over them.
 constexpr std::uint32_t kRangeWords = 3;
+/// In the word of how many levels a kind has: its shadow is an outline.
+constexpr std::uint32_t kOutline = 0x80000000;
 
 /// How far the device's distance of a plant may be from the one here, in
 /// meters: each is worked out in floats, some kilometers from the eye.
@@ -91,7 +93,7 @@ struct Planner {
 
     /// The kinds of every stand as `view` draws them, among the words: each
     /// its height, its reach and its levels, then where each kind is.
-    void writeKinds(std::uint32_t view, bool shadow, float larger) {
+    void writeKinds(std::uint32_t view, const StandView& given, float larger) {
         drawn.assign(stands.size(), {});
         kinds.assign(stands.size(), 0);
         reach = 0;
@@ -102,6 +104,7 @@ struct Planner {
                 places.push_back(static_cast<std::uint32_t>(plan.words.size()));
                 plan.words.insert(plan.words.end(), {wordOf(kind.height), wordOf(kind.reach), 0});
                 const std::size_t kCount = plan.words.size() - 1;
+                bool outline = false;
                 const auto kAdd = [&](const stand::PackedLevel& level, float to, float margin) {
                     reach = std::max(reach, static_cast<double>(to));
                     const Drawn kBefore = levels.empty() ? Drawn{} : levels.back();
@@ -112,9 +115,13 @@ struct Planner {
                                       .range = rangeFor(view, level, false)});
                     plan.words.insert(plan.words.end(), {wordOf(to), wordOf(margin), levels.back().range});
                 };
-                if (shadow) {
-                    if (kind.shadowLevel.has_value()) {
-                        kAdd(kind.levels[*kind.shadowLevel], kind.shadowTo, 0);
+                if (given.shadow) {
+                    // A plant far off may shade what is near, so the map says
+                    // which shape, and the last one how far a plant casts.
+                    if (const stand::PackedShadow* const kCast = stand::castAt(kind, given.falls); kCast != nullptr) {
+                        kAdd({.mesh = kCast->mesh, .material = kCast->material}, kind.shadows.back().to, 0);
+                        // Under a light straight above no way is square to it.
+                        outline = kCast->outline && std::hypot(given.toLight[0], given.toLight[2]) > 1e-4F;
                     }
                 } else {
                     for (const stand::PackedLevel& level : kind.levels) {
@@ -122,7 +129,7 @@ struct Planner {
                         rangeFor(view, level, true);
                     }
                 }
-                plan.words[kCount] = static_cast<std::uint32_t>(levels.size());
+                plan.words[kCount] = static_cast<std::uint32_t>(levels.size()) | (outline ? kOutline : 0);
             }
             kinds[at] = static_cast<std::uint32_t>(plan.words.size());
             plan.words.insert(plan.words.end(), places.begin(), places.end());
@@ -164,7 +171,9 @@ struct Planner {
     }
 
     void view(std::uint32_t at, const StandView& given, std::uint32_t mostInstances) {
-        writeKinds(at, given.shadow, largerOf(given));
+        writeKinds(at, given, largerOf(given));
+        // Where an outline's flat side looks: about the vertical, from +Z to +X.
+        const float kTurn = std::atan2(given.toLight[0], given.toLight[2]);
         measureFrom(given.view.eye);
         std::vector<std::vector<std::uint32_t>> listed(stands.size());
         bool full = false;
@@ -230,7 +239,7 @@ struct Planner {
             const auto kFirst = static_cast<std::uint32_t>(plan.words.size());
             plan.words.insert(plan.words.end(), listed[stand].begin(), listed[stand].end());
             plan.batches.push_back({.choosing = {.what = {kFirst, kinds[stand], given.view.planeCount, 0},
-                                                 .where = {},
+                                                 .where = {0, 0, 0, wordOf(kTurn)},
                                                  .planes = given.view.planes,
                                                  .eye = given.view.place(),
                                                  .blowing = {},
@@ -256,7 +265,9 @@ StandPlan standsPlanned(std::span<const StandAt> stands,
                     planner.farthest = std::max(planner.farthest, static_cast<double>(level.to * largerOf(view)));
                 }
             }
-            planner.farthest = std::max(planner.farthest, static_cast<double>(kind.shadowTo));
+            if (!kind.shadows.empty()) {
+                planner.farthest = std::max(planner.farthest, static_cast<double>(kind.shadows.back().to));
+            }
         }
     }
     for (std::uint32_t at = 0; at < views.size(); ++at) {

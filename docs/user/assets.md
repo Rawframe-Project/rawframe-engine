@@ -162,7 +162,8 @@ stand 1
 kind oak 14 6.5
 level 52 6 b0c3f1a2d4e59687 a1e844c906888b94
 level 174 16 77aa1c02be4d9f35 a1e844c906888b94
-shadow 1 660
+shadow 200 77aa1c02be4d9f35 a1e844c906888b94
+outline 660 5b6c7d8e9fa0b1c2 e53c9e8db1a33302
 solid 0.4 9
 plant oak 12.5 0.25 -340
 plant oak -3 0.1 -352 90 1.2 1.1 e0ffd0
@@ -172,7 +173,8 @@ plant oak -3 0.1 -352 90 1.2 1.1 e0ffd0
 |---|---|
 | `kind <name> <height m> <reach m>` | Begins one kind, at most 64: how high its mesh stands and how far it reaches from its foot, at a plant's size of one. A plant is drawn, and casts its shadow, where a sphere of that reach and height about it may be seen or shade what is seen; so where a material bends it further than its mesh reaches, as a strong wind does, say the reach it has when bent. |
 | `level <to m> <margin m> <mesh> <material>` | What a plant of the kind is drawn as up to that distance in a view 60 degrees high, and as much further as a longer lens shows it larger, by the identities of the game's `mesh` and `material` lines. Over the margin before it, the next level takes over in a pattern of pixels. The game must have both, and the material must not blend. Near to far, at most 4 a kind, and 192 for all kinds together; past the last, the plant is not drawn. |
-| `shadow <level> <to m>` | The kind casts the sun's shadow up to that distance from the camera, with one of its levels, counted from nought. Without it the kind casts none. |
+| `shadow <to m> <mesh> <material>` | What the kind casts the sun's shadow by where that shadow falls up to that distance from the camera, in place of what the eye sees: near to far, at most 4 a kind. Each of the sun's maps takes the first that reaches as far as the map does, or the last there is, for all plants up to the last one's distance. A tree far off may shade the ground before the eye by a low sun, so where the shadow falls says the shape, and not where the plant stands. A solid material costs much less than one cut out of a picture, as leaves often are, and far shadows show no leaves. A level's own mesh and material may stand here too. Without such a line the kind casts none. |
+| `outline <to m> <mesh> <material>` | The same with a flat shape in the plane of X and Y, which is turned about the vertical square to the sun whatever the plant's own turn: a few triangles for the farthest shadows. |
 | `solid <radius m> <height m>` | What of a plant stops others, at its size of one: an upright post with a round top, or a dome where it is lower than its radius, as a boulder is. A radius to 20 meters. Without it one passes through the kind. |
 | `plant <kind> <x> <y> <z> [<turn>] [<height>] [<width>] [<color>]` | One plant, after all the kinds: its foot in meters from the entity, its turn about +Y in degrees, from 0 to below 360, its height and width as times of its mesh's (0.01 to 15), and six hex digits its color is multiplied by. At most 1,048,576. |
 

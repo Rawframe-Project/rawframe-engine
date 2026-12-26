@@ -57,10 +57,10 @@ std::shared_ptr<const stand::Packed> wood(std::uint32_t count) {
                           .height = 14,
                           .reach = 6.5,
                           .levels = {{52, 6, 0x01, 0xA1}, {174, 16, 0x02, 0xA1}, {600, 80, 0x03, 0xA2}},
-                          .shadow = stand::Shadow{1, 330},
+                          .shadows = {{100, 0x02, 0xA1, false}, {330, 0x03, 0xA2, true}},
                           .solid = {}});
     made.kinds.push_back(
-        {.name = "bush", .height = 1.5, .reach = 1, .levels = {{240, 60, 0x04, 0xA2}}, .shadow = {}, .solid = {}});
+        {.name = "bush", .height = 1.5, .reach = 1, .levels = {{240, 60, 0x04, 0xA2}}, .shadows = {}, .solid = {}});
     std::uint32_t state = 11;
     const auto kDrawn = [&state] {
         state = (state * 1664525U) + 1013904223U;
@@ -300,8 +300,9 @@ std::map<std::uint32_t, Expected> expected(const stand::Packed& packed, const St
         const auto kMeshes = [&](double meters) {
             std::map<std::uint64_t, float> meshes;
             if (view.shadow) {
-                if (kKind.shadowLevel.has_value() && meters < static_cast<double>(kKind.shadowTo)) {
-                    meshes[kKind.levels[*kKind.shadowLevel].mesh] = 0;
+                const stand::PackedShadow* const kCast = stand::castAt(kKind, view.falls);
+                if (kCast != nullptr && meters < static_cast<double>(kKind.shadows.back().to)) {
+                    meshes[kCast->mesh] = 0;
                 }
                 return meshes;
             }
@@ -351,7 +352,10 @@ RAWFRAME_TEST(TheDeviceChoosesThePlantsThePlainCodeDoes) {
         shadows.planes.at(each)[3] = 40;
     }
     // Through a lens a little longer than what the distances are for.
-    const std::vector<StandView> kViews = {{.view = seen(kEye), .larger = 1.25F}, {.view = shadows, .shadow = true}};
+    // The one map takes the outline, whose shadows fall far off.
+    const std::vector<StandView> kViews = {
+        {.view = seen(kEye), .larger = 1.25F},
+        {.view = shadows, .shadow = true, .falls = 300, .toLight = {-0.48F, 0.6F, 0.64F}}};
     // A tenth of the plants' bytes a frame.
     Chooser chooser{*kDevice, kWood, kViews, 32 * 1024};
     if (!chose(*kDevice, chooser)) {
@@ -408,8 +412,11 @@ RAWFRAME_TEST(TheDeviceChoosesThePlantsThePlainCodeDoes) {
                                      std::abs(static_cast<double>(instance[7]) - kOf.at[1]),
                                      std::abs(static_cast<double>(instance[11]) - kOf.at[2])});
                 const stand::Standing& kStanding = kOf.standing;
-                RAWFRAME_EXPECT(std::abs(instance[0] - (std::cos(kStanding.turn) * kStanding.wide)) < 0.001F &&
-                                std::abs(instance[2] - (std::sin(kStanding.turn) * kStanding.wide)) < 0.001F &&
+                // An outline's flat side is toward the light.
+                const float kCosine = kViews[view].shadow ? 0.8F : std::cos(kStanding.turn);
+                const float kSine = kViews[view].shadow ? -0.6F : std::sin(kStanding.turn);
+                RAWFRAME_EXPECT(std::abs(instance[0] - (kCosine * kStanding.wide)) < 0.001F &&
+                                std::abs(instance[2] - (kSine * kStanding.wide)) < 0.001F &&
                                 std::abs(instance[5] - kStanding.high) < 0.001F);
                 RAWFRAME_EXPECT(std::abs(instance[14] - linear(kColor & 0xFFU)) < 0.001F &&
                                 kPlace == (kRange.material == 0xA1 ? 5.0F : 6.0F));

@@ -118,7 +118,7 @@ struct Reader {
                                   .height = *kHeight,
                                   .reach = *kReach,
                                   .levels = {},
-                                  .shadow = {},
+                                  .shadows = {},
                                   .solid = {}});
         return {};
     }
@@ -151,15 +151,21 @@ struct Reader {
     }
 
     result::Status shadow(Words words, Kind& kind) {
-        const auto kLevel = words.size() == 3 ? wholeOf<std::uint32_t>(words[1]) : std::nullopt;
-        const auto kTo = words.size() == 3 ? within(words[2], 0, limits.mostMeters) : std::nullopt;
-        if (!kLevel.has_value() || *kLevel >= kind.levels.size() || !kTo.has_value() || *kTo == 0 ||
-            kind.shadow.has_value()) {
-            return refused(
-                line,
-                "a shadow is one of the kind's levels above it, from 0, and the distance it ends at, past nought");
+        const bool kWhole = words.size() == 4 && kind.shadows.size() < limits.mostShadows;
+        const auto kTo = kWhole ? within(words[1], 0, limits.mostMeters) : std::nullopt;
+        const auto kMesh = kWhole ? identityOf(words[2]) : std::nullopt;
+        const auto kMaterial = kWhole ? identityOf(words[3]) : std::nullopt;
+        const double kBefore = kind.shadows.empty() ? 0 : kind.shadows.back().to;
+        if (!kTo.has_value() || static_cast<float>(*kTo) <= static_cast<float>(kBefore) || !kMesh.has_value() ||
+            !kMaterial.has_value()) {
+            return refused(line,
+                           "a shadow is how far from the camera it falls at the most, past the one before it, then a "
+                           "mesh and a material by sixteen hexadecimal digits each, not all nought; a kind has at "
+                           "most " +
+                               std::to_string(limits.mostShadows));
         }
-        kind.shadow = Shadow{.level = *kLevel, .to = *kTo};
+        kind.shadows.push_back(
+            Shadow{.to = *kTo, .mesh = *kMesh, .material = *kMaterial, .outline = words[0] == "outline"});
         return {};
     }
 
@@ -231,14 +237,14 @@ struct Reader {
             if (kWord == "level") {
                 return level(words, made.kinds.back());
             }
-            if (kWord == "shadow") {
+            if (kWord == "shadow" || kWord == "outline") {
                 return shadow(words, made.kinds.back());
             }
             if (kWord == "solid") {
                 return solid(words, made.kinds.back());
             }
         }
-        return refused(line, "a stand's lines are kind, with its level, shadow and solid, and then plant");
+        return refused(line, "a stand's lines are kind, with its level, shadow, outline and solid, and then plant");
     }
 };
 
@@ -284,10 +290,10 @@ std::string writeStand(const Stand& stand) {
             kPut(made, level.margin);
             made += " " + hexText(level.mesh, 16) + " " + hexText(level.material, 16) + "\n";
         }
-        if (kind.shadow.has_value()) {
-            made += "shadow " + std::to_string(kind.shadow->level);
-            kPut(made, kind.shadow->to);
-            made += '\n';
+        for (const Shadow& shadow : kind.shadows) {
+            made += shadow.outline ? "outline" : "shadow";
+            kPut(made, shadow.to);
+            made += " " + hexText(shadow.mesh, 16) + " " + hexText(shadow.material, 16) + "\n";
         }
         if (kind.solid.has_value()) {
             made += "solid";

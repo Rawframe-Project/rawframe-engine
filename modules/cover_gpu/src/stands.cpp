@@ -37,6 +37,8 @@ struct Held {
 
 } // namespace
 
+static_assert(sizeof(ChoosingBlock) <= kBlockStride, "a block of the stands' ends before the next begins");
+
 struct Stands::State {
     mrhiDevice* native = nullptr;
     Pipelines pipelines;
