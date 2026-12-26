@@ -78,18 +78,18 @@ if(RAWFRAME_BUILD_TESTS AND RAWFRAME_XVFB)
                              SKIP_REGULAR_EXPRESSION "skip: no device"
                              PASS_REGULAR_EXPRESSION
                              "a11y: 1 frame [^\n]*\na11y: 2 image *\na11y: 2 label 0 points\n.*\"code\":\"accessibility_ready\"")
-        # Stalls' sign field written in: a click gives it the keyboard, the
-        # keys type into it and no action, Return gives its text to the
-        # game, which sends it to the server as the owner's sign, a command
-        # the server takes; the sign comes back to the client and its board
-        # shows it.
+        # Stalls' sign field written in, once the loading has left the window: a
+        # click gives it the keyboard, the keys type into it and no action, Return
+        # gives its text to the game, which sends it to the server as the owner's
+        # sign, a command the server takes; the sign comes back to the client and
+        # its board shows it.
         set(TYCOON_CONTENT ${PROJECT_BINARY_DIR}/hosts/arena/tycoon_content)
         configure_file(tests/stalls_clicked.conf.in ${CMAKE_CURRENT_BINARY_DIR}/stalls_clicked.conf @ONLY)
         add_test(NAME client_types_stalls
                  COMMAND ${RAWFRAME_SHELL} ${PROJECT_SOURCE_DIR}/tools/xvfb_run.sh -s "-screen 0 1280x720x24 -br" ${RAWFRAME_SHELL}
                          ${CMAKE_CURRENT_SOURCE_DIR}/tests/clicked.sh $<TARGET_FILE:rawframe_host_dedicated_server>
                          $<TARGET_FILE:rawframe_host_client> ${CMAKE_CURRENT_BINARY_DIR}/stalls_clicked.conf
-                         games/tycoon/tycoon.game 60,95:ann until=ui_submitted
+                         games/tycoon/tycoon.game until=frames_made 60,95:ann until=ui_submitted
                  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
         set_tests_properties(client_types_stalls PROPERTIES
                              FIXTURES_REQUIRED tycoon_content
