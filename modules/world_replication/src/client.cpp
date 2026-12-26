@@ -572,7 +572,8 @@ struct ReplicationClient::State {
                 any = true;
             }
         }
-        if (any || whole) {
+        // A state from before the player's entity was let go may come after it.
+        if (session.ownedNet != 0 && (any || whole)) {
             const std::uint32_t kInterval = settings.prediction->checksumInterval;
             const bool kConfirmed = prediction->authoritative(consumed, values, whole);
             if (kConfirmed && whole && kInterval != 0 && ++session.confirmations % kInterval == 0) {

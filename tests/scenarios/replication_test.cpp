@@ -249,6 +249,20 @@ RAWFRAME_TEST(AComponentTakenOffIsGoneFromTheClient) {
         kRun(60);
         RAWFRAME_EXPECT(kOthers() == (std::pair{2, 1}) && kMine() != nullptr && kMine()->x > 100 &&
                         kMine()->x > server.get(kPlayer, kPosition)->x);
+        // One that swaps the only component it has for another, and back: it is
+        // the same entity all along, with one of them at a time.
+        const world::EntityHandle kSwaps = *server.create();
+        RAWFRAME_EXPECT(server.insert(kSwaps, kPosition, Position{5, 0}).has_value());
+        kRun(60);
+        RAWFRAME_EXPECT(kOthers() == (std::pair{3, 1}));
+        RAWFRAME_EXPECT(server.remove(kSwaps, kPosition).has_value() &&
+                        server.insert(kSwaps, kSteer, Steer{}).has_value());
+        kRun(60);
+        RAWFRAME_EXPECT(kOthers() == (std::pair{2, 1}));
+        RAWFRAME_EXPECT(server.remove(kSwaps, kSteer).has_value() &&
+                        server.insert(kSwaps, kPosition, Position{5, 0}).has_value());
+        kRun(60);
+        RAWFRAME_EXPECT(kOthers() == (std::pair{3, 1}));
     }
 }
 

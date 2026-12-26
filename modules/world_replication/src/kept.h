@@ -133,7 +133,7 @@ private:
     Value& valueFor(world::EntityHandle entity, std::size_t component, std::size_t length, bool& made);
     void drop(Slot& slot);
     /// Lets the value go: with `told`, it is kept as one that is gone. An entity
-    /// that has none left is gone itself.
+    /// that has none left as the publish ends is gone itself.
     void remove(Value& value, bool told);
     /// The entity's value of `component`, or null.
     [[nodiscard]] Value* find(world::EntityHandle entity, std::size_t component) noexcept;
@@ -157,6 +157,8 @@ private:
     std::vector<std::byte> encoded_;
     SlotSet changed_;
     SlotSet touched_;
+    /// Slots that lost a value in this publish, and may have none left.
+    SlotSet bare_;
     std::vector<world::EntityHandle> before_;
 };
 

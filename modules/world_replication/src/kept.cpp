@@ -65,6 +65,15 @@ KeptValues::Counts KeptValues::update(world::World& world,
             }
         }
     }
+    // Only now is it known which have none left: one taken off may have come with
+    // another given, whichever of the two the table has first.
+    bare_.drain([this](std::uint32_t at) {
+        Slot& slot = slots_[at];
+        if (std::ranges::all_of(std::span{values_}.subspan(slot.first, slot.count), &Value::gone)) {
+            touch(at);
+            drop(slot);
+        }
+    });
     changed_.drain([&](std::uint32_t slot) {
         if (const world::EntityHandle kEntity = entityIn(slot); !kEntity.isNull()) {
             changes.entities.push_back(kEntity);
@@ -208,11 +217,7 @@ void KeptValues::drop(Slot& slot) {
 
 void KeptValues::remove(Value& value, bool told) {
     Slot& slot = slots_[value.entity.slot];
-    if (std::ranges::count(std::span{values_}.subspan(slot.first, slot.count), false, &Value::gone) == 1) {
-        touch(value.entity.slot);
-        drop(slot);
-        return;
-    }
+    bare_.add(value.entity.slot);
     freeBytes_[value.component].push_back(value.offset);
     changed_.add(value.entity.slot);
     if (told) {
@@ -233,7 +238,7 @@ void KeptValues::clear() noexcept {
 std::size_t KeptValues::heldBytes() const noexcept {
     std::size_t bytes = capacityBytes(slots_) + capacityBytes(values_) + capacityBytes(bytes_) +
                         capacityBytes(freeBytes_) + capacityBytes(encoded_) + capacityBytes(before_) +
-                        changed_.heldBytes() + touched_.heldBytes();
+                        changed_.heldBytes() + touched_.heldBytes() + bare_.heldBytes();
     for (const auto& kFree : freeRuns_) {
         bytes += capacityBytes(kFree);
     }
