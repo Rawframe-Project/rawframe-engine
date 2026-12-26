@@ -78,8 +78,15 @@ RAWFRAME_TEST(CenteredMeteringCountsTheMiddleMore) {
                                        .centered = centered},
                           .elapsed = 0,
                           .snap = true};
-        static_cast<void>(drawn(**framer, **made, frame, kMeshes));
+        // The first frame of a renderer waits for its pipelines and draws nothing:
+        // the first that is drawn stands at its metered exposure all the same.
+        (*made)->prepare(&frame, kMeshes);
+        RAWFRAME_EXPECT((*framer)
+                            ->make(std::array<render::FrameRecorder*, 2>{made->get(), &(*made)->ahead()},
+                                   {.width = kSide, .height = kSide})
+                            .has_value());
         frame.metering.snap = false;
+        static_cast<void>(drawn(**framer, **made, frame, kMeshes));
         frame.temporal.enabled = frame.temporal.history = true;
         const auto kPixels =
             drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::historyReused);

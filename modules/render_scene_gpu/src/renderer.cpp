@@ -527,6 +527,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kReady, pipelines->ready());
         if (!kReady) {
             ++statistics.framesWaiting;
+            metering->waits(*frame);
             pipelines->wantPrograms(*frame, !frame->decals.empty(), false);
             return {};
         }
@@ -1244,7 +1245,7 @@ struct SceneRenderer::State {
         if (submitted && metering->metered()) {
             ++statistics.framesMetered;
         }
-        metering->ended(submitted);
+        metering->ended(submitted, !unfinished);
         capturing->ended(submitted);
         declared.reset();
     }

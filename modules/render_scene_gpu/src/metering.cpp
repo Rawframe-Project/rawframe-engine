@@ -52,6 +52,8 @@ result::Status Metering::declare(const render_scene::SceneFrame& frame, std::vec
         metered_ ? std::clamp(frame.exposure, frame.metering.settings.minimum, frame.metering.settings.maximum)
                  : frame.exposure);
     meter_ = meterOf(frame);
+    owes_ = metered_ && (owes_ || frame.metering.snap || !carried_);
+    meter_.snap[0] = owes_ ? 1.0F : 0.0F;
     if (const mrhiResult kImported = mrhiImportBuffer(native_, buffer_, &exposure_); kImported != mrhi_success) {
         return failed("the exposure could not join the frame", kImported);
     }
@@ -71,6 +73,10 @@ result::Status Metering::declare(const render_scene::SceneFrame& frame, std::vec
         writes.push_back(wholeOf(*kMade, mrhi_accessCopyDestination));
     }
     return {};
+}
+
+void Metering::waits(const render_scene::SceneFrame& frame) noexcept {
+    owes_ = owes_ || (frame.metering.enabled && frame.metering.snap);
 }
 
 mrhiResourceId Metering::exposure() const noexcept {
@@ -183,9 +189,10 @@ Metering::record(const Pipelines& pipelines, mrhiResourceId scene, std::uint32_t
     return {};
 }
 
-void Metering::ended(bool submitted) noexcept {
+void Metering::ended(bool submitted, bool whole) noexcept {
     // A frame that was dropped wrote nothing: what the last one left is there.
     carried_ = submitted ? metered_ : carried_;
+    owes_ = owes_ && !(submitted && whole);
 }
 
 bool Metering::atOnce() const noexcept {

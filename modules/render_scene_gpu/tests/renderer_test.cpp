@@ -644,19 +644,21 @@ RAWFRAME_TEST(AMeteredExposureFindsTheScenesLight) {
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
         return render_scene::engineMesh(id);
     };
-    // A dim sky of 50 candela per square meter and nothing else, the camera
-    // starting from a sunny day's EV100 of 15, metered at ten EV a second,
-    // a tenth of a second a frame.
+    // A dim sky of 50 candela per square meter and nothing else, after one as
+    // bright as a sunny day's EV100 of 15, metered at ten EV a second, a tenth of
+    // a second a frame.
     SceneFrame frame = looking();
     frame.lights.sun = {0, 0, 0};
     frame.lights.ground = {0, 0, 0};
-    frame.lights.sky = {50, 50, 50};
+    frame.lights.sky = {4096, 4096, 4096};
     frame.shadows.count = 0;
     frame.metering = {
         .enabled = true,
         .settings =
             {.minimum = 0, .maximum = 20, .brighten = 10, .darken = 10, .compensation = 0, .low = 0.1F, .high = 0.9F},
         .elapsed = 0.1F};
+    static_cast<void>(drawn(**framer, **made, frame, kMeshes));
+    frame.lights.sky = {50, 50, 50};
     std::vector<int> shades;
     for (int drawnFrames = 0; drawnFrames < 14; ++drawnFrames) {
         const auto kPixels = drawn(**framer, **made, frame, kMeshes);
