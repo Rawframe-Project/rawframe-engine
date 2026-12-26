@@ -407,6 +407,10 @@ struct SceneProbe {
     float intensity = 0;
     std::uint32_t priority = 0;
     std::shared_ptr<const light_volume::Volume> places;
+    /// Which probe of its World it is, the same from frame to frame, so that one
+    /// whose picture changes shows the last until the new one is there; nought
+    /// for one that nothing tells apart.
+    std::uint64_t entity = 0;
 
     friend bool operator==(const SceneProbe&, const SceneProbe&) = default;
 };

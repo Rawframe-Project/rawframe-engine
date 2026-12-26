@@ -70,10 +70,24 @@ void ProbeAtlas::learn(std::uint64_t picture, const texture::Texture& texture) {
     outlooks_[picture] = outlookOf(texture);
 }
 
+ShownPicture ProbeAtlas::shownOf(const render_scene::SceneProbe& probe) const {
+    const ShownPicture kNew{.picture = probe.environment, .intensity = probe.intensity};
+    const auto kLast = shown_.find(probe.entity);
+    if (probe.environment == 0 || probe.entity == 0 || kLast == shown_.end() || !knows(kLast->second.picture)) {
+        return kNew;
+    }
+    const auto kHasCube = [this](std::uint64_t picture) {
+        return std::ranges::find(cubes_, picture, &Cube::picture) != cubes_.end();
+    };
+    const bool kThere = kLast->second.picture == probe.environment ||
+                        (knows(probe.environment) && (kHasCube(probe.environment) || !kHasCube(kLast->second.picture)));
+    return kThere ? kNew : kLast->second;
+}
+
 std::vector<std::uint64_t> ProbeAtlas::nearest(const render_scene::SceneFrame& frame) const {
     std::vector<const render_scene::SceneProbe*> probes;
     for (const render_scene::SceneProbe& kProbe : frame.probes) {
-        if (knows(kProbe.environment)) {
+        if (knows(kProbe.environment) || knows(shownOf(kProbe).picture)) {
             probes.push_back(&kProbe);
         }
     }
@@ -82,8 +96,11 @@ std::vector<std::uint64_t> ProbeAtlas::nearest(const render_scene::SceneFrame& f
     });
     std::vector<std::uint64_t> pictures;
     for (const render_scene::SceneProbe* probe : probes) {
-        if (pictures.size() < kCubes && std::ranges::find(pictures, probe->environment) == pictures.end()) {
-            pictures.push_back(probe->environment);
+        for (const std::uint64_t kPicture : {shownOf(*probe).picture, probe->environment}) {
+            if (pictures.size() < kCubes && knows(kPicture) &&
+                std::ranges::find(pictures, kPicture) == pictures.end()) {
+                pictures.push_back(kPicture);
+            }
         }
     }
     return pictures;
@@ -144,10 +161,17 @@ result::Status ProbeAtlas::declare(const render_scene::SceneFrame& frame,
     };
     drawn_ = static_cast<std::size_t>(std::ranges::count_if(blocks_, kHasCube));
     own_ = blocks_.size();
+    std::map<std::uint64_t, ShownPicture> shown;
+    for (const render_scene::SceneProbe& kProbe : frame.probes) {
+        if (kProbe.entity != 0) {
+            shown[kProbe.entity] = shownOf(kProbe);
+        }
+    }
     if (frame.mirror.has_value() && frame.mirror->frame != nullptr) {
         const std::vector<ProbeBlock> kShown = blocksOf(*frame.mirror->frame, sky);
         blocks_.insert(blocks_.end(), kShown.begin(), kShown.end());
     }
+    shown_ = std::move(shown);
     // Without a cube to read its faces may never have been drawn into.
     read_ = std::ranges::any_of(blocks_, kHasCube);
     if (learned_.size() > kMostLearned) {
@@ -209,20 +233,25 @@ result::Status ProbeAtlas::declareBlocks(std::uint64_t behind, std::vector<mrhiA
 
 std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& frame, const FrameBlock& sky) const {
     std::vector<ProbeBlock> made;
+    std::vector<ShownPicture> shown;
     for (const render_scene::SceneProbe& kProbe : frame.probes) {
+        shown.push_back(shownOf(kProbe));
+    }
+    for (std::size_t at = 0; at < frame.probes.size(); ++at) {
+        const render_scene::SceneProbe& kProbe = frame.probes[at];
         ProbeBlock& block =
             made.emplace_back(ProbeBlock{.place = {kProbe.position[0], kProbe.position[1], kProbe.position[2], -1},
                                          .extent = {kProbe.half[0], kProbe.half[1], kProbe.half[2], 0},
                                          .turn = kProbe.turn,
-                                         .light = {kProbe.intensity, 0, 0, 0}});
-        const auto kLearned = learned_.find(kProbe.environment);
+                                         .light = {shown[at].intensity, 0, 0, 0}});
+        const auto kLearned = learned_.find(shown[at].picture);
         if (kLearned == learned_.end()) {
             continue;
         }
         block.extent[3] = 1;
         block.irradiance = kLearned->second;
         // Its alpha counts the rooms it was taken in.
-        const auto kOutlook = outlooks_.find(kProbe.environment);
+        const auto kOutlook = outlooks_.find(shown[at].picture);
         const float kOwn =
             1 / static_cast<float>(kOutlook != outlooks_.end() ? kOutlook->second.rooms : std::uint32_t{1});
         for (std::array<float, 4>& term : block.irradiance) {
@@ -231,13 +260,12 @@ std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& fra
         block.light[1] = kOwn;
         // The mean of its alpha short of one: it has windows.
         if (block.irradiance[0][3] * kEven < 0.9999F) {
-            const PastWindows kPast =
-                pastWindows(frame, static_cast<std::size_t>(&kProbe - frame.probes.data()), outlooks_, sky);
+            const PastWindows kPast = pastWindows(frame, shown, at, outlooks_, sky);
             block.light[2] = 1;
             block.windows = {kPast.rooms[0], kPast.rooms[1], kPast.rooms[2], kPast.open};
             block.through = {kPast.all[0], kPast.all[1], kPast.all[2], 0};
         }
-        const auto kHeld = std::ranges::find(cubes_, kProbe.environment, &Cube::picture);
+        const auto kHeld = std::ranges::find(cubes_, shown[at].picture, &Cube::picture);
         if (joined_ && kHeld != cubes_.end()) {
             block.place[3] = static_cast<float>(kHeld - cubes_.begin());
         }

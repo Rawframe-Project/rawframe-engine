@@ -55,6 +55,13 @@ constexpr std::size_t kMostTakenIn = 8;
 [[nodiscard]] std::array<std::size_t, kMostTakenIn>
 takenIn(const render_scene::SceneFrame& frame, std::size_t at, std::uint32_t rooms) noexcept;
 
+/// The picture a probe is drawn with, and how bright: its own, or while that is
+/// not there yet what it showed last.
+struct ShownPicture {
+    std::uint64_t picture = 0;
+    float intensity = 0;
+};
+
 /// What a room's windows show on the mean over them.
 struct PastWindows {
     /// The light of the rooms about it, and the share of them where no wall of
@@ -66,10 +73,12 @@ struct PastWindows {
     std::array<float, 3> all{};
 };
 
-/// Of the probe at `at` of `frame`, whose light `block` has. The rooms after it
+/// Of the probe at `at` of `frame`, whose light `block` has and whose probes are
+/// drawn as `shown`, in their order. The rooms after it
 /// whose boxes hold its middle are about it, but for as many of the first as its
 /// picture was taken in; `known` has the outlooks by their pictures.
 [[nodiscard]] PastWindows pastWindows(const render_scene::SceneFrame& frame,
+                                      std::span<const ShownPicture> shown,
                                       std::size_t at,
                                       const std::map<std::uint64_t, Outlook>& known,
                                       const FrameBlock& block) noexcept;

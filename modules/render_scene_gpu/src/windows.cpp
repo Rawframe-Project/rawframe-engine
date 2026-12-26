@@ -203,12 +203,13 @@ takenIn(const render_scene::SceneFrame& frame, std::size_t at, std::uint32_t roo
 }
 
 PastWindows pastWindows(const render_scene::SceneFrame& frame,
+                        std::span<const ShownPicture> shown,
                         std::size_t at,
                         const std::map<std::uint64_t, Outlook>& known,
                         const FrameBlock& block) noexcept {
     PastWindows made;
     const render_scene::SceneProbe& kRoom = frame.probes[at];
-    const auto kOwn = known.find(kRoom.environment);
+    const auto kOwn = known.find(shown[at].picture);
     if (kOwn == known.end()) {
         return made;
     }
@@ -218,14 +219,14 @@ PastWindows pastWindows(const render_scene::SceneFrame& frame,
     const std::array<std::size_t, kMostTakenIn> kTaken = takenIn(frame, at, kOwn->second.rooms);
     for (std::size_t next = at + 1; next < frame.probes.size() && count < about.size(); ++next) {
         const render_scene::SceneProbe& kNext = frame.probes[next];
-        const auto kKnown = known.find(kNext.environment);
+        const auto kKnown = known.find(shown[next].picture);
         if (kKnown == known.end() || kKnown == kOwn || std::ranges::contains(kTaken, next)) {
             continue;
         }
         About room{.outlook = &kKnown->second,
                    .axes = render_scene::axesOf(kNext),
                    .half = kNext.half,
-                   .intensity = kNext.intensity};
+                   .intensity = shown[next].intensity};
         const Way kTo = {kRoom.position[0] - kNext.position[0],
                          kRoom.position[1] - kNext.position[1],
                          kRoom.position[2] - kNext.position[2]};

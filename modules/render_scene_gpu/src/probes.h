@@ -50,7 +50,8 @@ static_assert(sizeof(ProbeBlock) == 272, "the lit shader reads a probe as 272 by
 /// what the box holds. The pictures of the probes nearest the eye have a cube
 /// each, drawn a few a frame and kept while no nearer one needs it. A probe
 /// whose picture has none is lit all the same, and reflects the irradiance.
-/// One whose picture is not there yet is passed over.
+/// One whose picture is not there yet is passed over, but one that changes its
+/// picture goes on showing the last until the new one is there as that was.
 class ProbeAtlas {
 public:
     /// A face's side in texels, its mips, and the cubes.
@@ -150,7 +151,12 @@ private:
     /// as the lit shader reads them, never none: each with the cube its
     /// picture has this frame.
     [[nodiscard]] std::vector<ProbeBlock> blocksOf(const render_scene::SceneFrame& frame, const FrameBlock& sky) const;
-    /// The pictures of the probes nearest the eye, as many as there are cubes.
+    /// What `probe` is drawn with: its own picture, or the last it showed, as
+    /// bright as it was, until its own is known, and has a cube where the last
+    /// has one.
+    [[nodiscard]] ShownPicture shownOf(const render_scene::SceneProbe& probe) const;
+    /// The pictures of the probes nearest the eye, as many as there are cubes,
+    /// and of one that changes its picture both.
     [[nodiscard]] std::vector<std::uint64_t> nearest(const render_scene::SceneFrame& frame) const;
 
     mrhiDevice* native_ = nullptr;
@@ -170,6 +176,8 @@ private:
     mrhiResourceId blocksResource_{};
     std::uint64_t behind_ = 0;
     std::size_t drawn_ = 0;
+    /// What each probe of the World showed last, by its entity.
+    std::map<std::uint64_t, ShownPicture> shown_;
     /// Whether the open frame may take cubes from the atlas.
     bool joined_ = false;
     std::uint64_t frame_ = 0;

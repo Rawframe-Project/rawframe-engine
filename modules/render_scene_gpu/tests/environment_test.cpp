@@ -282,6 +282,21 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     const std::array<int, 3> kGreenRoom = kCenter(frame);
     print("green room", kGreenRoom);
     RAWFRAME_EXPECT(mostly(kGreenRoom, 1));
+    // Its picture changed for one that is not there yet, it shows the last,
+    // and as bright as that was.
+    frame.probes[0].entity = 1;
+    static_cast<void>(kCenter(frame));
+    frame.probes[0].environment = kMissing;
+    frame.probes[0].intensity = 200;
+    const std::array<int, 3> kChanging = kCenter(frame);
+    print("changing", kChanging);
+    frame.probes[0].environment = kBlue;
+    frame.probes[0].intensity = kGreenRoomProbe.intensity;
+    const auto kWhole = drawnWhole(**framer, **made, frame, kMeshes, kTextures);
+    const std::array<int, 3> kChanged = kWhole.has_value() ? at(*kWhole, kSide / 2, kSide / 2) : std::array<int, 3>{};
+    print("changed", kChanged);
+    RAWFRAME_EXPECT(std::abs(kChanging[1] - kGreenRoom[1]) <= 2 && mostly(kChanged, 2));
+    frame.probes = {kGreenRoomProbe};
     // A dull one, which reflects nothing to speak of, is lit green there.
     SceneFrame dull = frame;
     dull.lights.sun = {0, 0, 0};
