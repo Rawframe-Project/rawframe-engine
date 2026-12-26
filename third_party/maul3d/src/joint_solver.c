@@ -21,9 +21,10 @@
 #include "world_internal.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
 
-static const m3JointKind s_filterJointKind = {NULL, NULL, NULL};
+static const m3JointKind s_filterJointKind = {NULL, NULL, NULL, NULL};
 
 static const m3JointKind* const s_kinds[] = {
     [m3_sphericalJoint] = &m3_sphericalJointKind, [m3_revoluteJoint] = &m3_revoluteJointKind,
@@ -50,8 +51,8 @@ static float DynamicMass(const m3World* world, int32_t body)
                                                                 : 0.0f;
 }
 
-static void PrepareCommon(const m3World* world, m3JointConstraint* c, int32_t j, float h,
-                          m3JointFrame* frame)
+static void PrepareCommon(const m3World* world, m3JointConstraint* c, int32_t j,
+                          const m3Mat3* inertia, float h, m3JointFrame* frame)
 {
     const m3Joints* joints = &world->joints;
     memset(c, 0, sizeof(*c));
@@ -73,8 +74,8 @@ static void PrepareCommon(const m3World* world, m3JointConstraint* c, int32_t j,
                               (float)(xfB->p.z + (double)rlcB.z - xfA->p.z - (double)rlcA.z)};
     c->invMassA = DynamicMass(world, c->bodyA);
     c->invMassB = DynamicMass(world, c->bodyB);
-    c->invIA = m3WorldInvInertia(world, c->bodyA);
-    c->invIB = m3WorldInvInertia(world, c->bodyB);
+    c->invIA = inertia[c->bodyA];
+    c->invIB = inertia[c->bodyB];
     c->frameQA = m3MulQuat(xfA->q, joints->jointFrameQA[j]);
     c->frameQB = m3MulQuat(xfB->q, joints->jointFrameQB[j]);
     c->softness = m3StiffJointSoftness(h);
@@ -127,7 +128,7 @@ static void HoldWarmStart(m3JointConstraint* c)
     }
 }
 
-int32_t m3PrepareJoints(m3World* world, m3JointConstraint* joints, float h)
+int32_t m3PrepareJoints(m3World* world, m3JointConstraint* joints, const m3Mat3* inertia, float h)
 {
     int32_t count = 0;
     for (int32_t j = 0; j < world->joints.jointPool.maxIndex; ++j)
@@ -151,7 +152,7 @@ int32_t m3PrepareJoints(m3World* world, m3JointConstraint* joints, float h)
         m3JointConstraint* c = &joints[count];
         count += 1;
         m3JointFrame frame;
-        PrepareCommon(world, c, j, h, &frame);
+        PrepareCommon(world, c, j, inertia, h, &frame);
         // Create and restore name only known types, and the filter joint,
         // whose kind has no rows, was skipped above.
         M3_ASSERT(c->type < (uint8_t)(sizeof(s_kinds) / sizeof(s_kinds[0])) &&
@@ -160,97 +161,6 @@ int32_t m3PrepareJoints(m3World* world, m3JointConstraint* joints, float h)
         HoldWarmStart(c);
     }
     return count;
-}
-
-int64_t m3JointOrderScratchBytes(int64_t bodies, int64_t joints)
-{
-    return m3StackBytes(joints, (int64_t)sizeof(int32_t)) + m3StackBytes(joints, 1) +
-           m3StackBytes(bodies, 1);
-}
-
-// The wave of a joint, one past the last of its dynamic bodies' joints before
-// it, and marks the bodies with it.
-static uint8_t NextWave(const m3World* world, const m3JointConstraint* c, uint8_t* next)
-{
-    bool movesA = world->bodies.types[c->bodyA] == (uint8_t)m3_dynamicBody;
-    bool movesB = world->bodies.types[c->bodyB] == (uint8_t)m3_dynamicBody;
-    uint8_t a = movesA ? next[c->bodyA] : 0;
-    uint8_t b = movesB ? next[c->bodyB] : 0;
-    uint8_t wave = a > b ? a : b;
-    uint8_t after = wave < M3_JOINT_WAVES ? (uint8_t)(wave + 1) : wave;
-    if (movesA)
-    {
-        next[c->bodyA] = after;
-    }
-    if (movesB)
-    {
-        next[c->bodyB] = after;
-    }
-    return wave;
-}
-
-// Puts the last waves, while each is too narrow to feed two workers, into the
-// one that runs as one piece in the order of the slots. No joint of an earlier
-// wave comes after one of them that shares a body with it, so every body keeps
-// its order.
-static void FoldNarrowWaves(int32_t sizes[M3_JOINT_WAVES + 1], uint8_t* waves, int32_t count)
-{
-    int32_t cut = M3_JOINT_WAVES;
-    while (cut > 0 && sizes[cut - 1] < M3_JOINT_WAVE_LEAST)
-    {
-        cut -= 1;
-        sizes[M3_JOINT_WAVES] += sizes[cut];
-        sizes[cut] = 0;
-    }
-    for (int32_t i = 0; i < count; ++i)
-    {
-        waves[i] = waves[i] < cut ? waves[i] : M3_JOINT_WAVES;
-    }
-}
-
-bool m3OrderJoints(m3World* world, const m3JointConstraint* joints, int32_t count,
-                   m3JointOrder* out)
-{
-    int32_t bodies = world->bodies.bodyPool.maxIndex;
-    out->at =
-        (int32_t*)m3StackAlloc(&world->scratch, (count > 0 ? count : 1) * (int32_t)sizeof(int32_t));
-    uint8_t* waves = (uint8_t*)m3StackAlloc(&world->scratch, count > 0 ? count : 1);
-    uint8_t* next = (uint8_t*)m3StackAlloc(&world->scratch, bodies > 0 ? bodies : 1);
-    if (out->at == NULL || waves == NULL || next == NULL)
-    {
-        return false;
-    }
-    memset(out->starts, 0, sizeof(out->starts));
-    memset(waves, 0, (size_t)count);
-    if (world->enqueueTask != NULL)
-    {
-        memset(next, 0, (size_t)bodies);
-        for (int32_t i = 0; i < count; ++i)
-        {
-            waves[i] = NextWave(world, &joints[i], next);
-        }
-    }
-    int32_t sizes[M3_JOINT_WAVES + 1] = {0};
-    for (int32_t i = 0; i < count; ++i)
-    {
-        sizes[waves[i]] += 1;
-    }
-    if (world->enqueueTask != NULL)
-    {
-        FoldNarrowWaves(sizes, waves, count);
-    }
-    int32_t place[M3_JOINT_WAVES + 1];
-    for (int32_t w = 0; w <= M3_JOINT_WAVES; ++w)
-    {
-        place[w] = out->starts[w];
-        out->starts[w + 1] = out->starts[w] + sizes[w];
-    }
-    for (int32_t i = 0; i < count; ++i)
-    {
-        out->at[place[waves[i]]] = i;
-        place[waves[i]] += 1;
-    }
-    return true;
 }
 
 static m3JointBodies LoadBodies(const m3World* world, const m3JointConstraint* c)
@@ -295,31 +205,55 @@ static m3JointPose CurrentPose(const m3JointConstraint* c, const m3Vec3* deltaPo
     return pose;
 }
 
-void m3WarmStartJoints(m3World* world, m3JointConstraint* joints, const int32_t* at, int32_t begin,
-                       int32_t end, const m3Vec3* deltaPos, const m3Quat* deltaRot)
+#if !defined(NDEBUG)
+// Whether the pose that is kept is the one the bodies are at.
+M3_NODISCARD static bool PoseStands(const m3JointConstraint* c, const m3Vec3* deltaPos,
+                                    const m3Quat* deltaRot)
 {
-    for (int32_t i = begin; i < end; ++i)
+    m3JointPose now = CurrentPose(c, deltaPos, deltaRot);
+    const void* there = &now;
+    const void* kept = &c->kept->pose;
+    return memcmp(there, kept, sizeof(now)) == 0;
+}
+#endif
+
+// Brings what the joint keeps up to its pose, unless it stands there.
+static void KeepPose(m3JointConstraint* c, const m3JointBodies* b, const m3Vec3* deltaPos,
+                     const m3Quat* deltaRot)
+{
+    if (c->kept->stands)
     {
-        m3JointConstraint* c = &joints[at[i]];
-        m3JointPose pose = CurrentPose(c, deltaPos, deltaRot);
-        m3JointBodies b = LoadBodies(world, c);
-        s_kinds[c->type]->warmStart(c, &pose, &b);
-        StoreBodies(world, c, &b);
+#if !defined(NDEBUG)
+        M3_ASSERT(PoseStands(c, deltaPos, deltaRot));
+#endif
+        return;
     }
+    c->kept->pose = CurrentPose(c, deltaPos, deltaRot);
+    if (s_kinds[c->type]->keep != NULL)
+    {
+        s_kinds[c->type]->keep(c, &c->kept->pose, b);
+    }
+    c->kept->stands = true;
 }
 
-void m3SolveJoints(m3World* world, m3JointConstraint* joints, const int32_t* at, int32_t begin,
-                   int32_t end, const m3Vec3* deltaPos, const m3Quat* deltaRot,
-                   const m3JointPass* pass)
+void m3WarmStartJoint(m3World* world, m3JointConstraint* c, const m3Vec3* deltaPos,
+                      const m3Quat* deltaRot)
 {
-    for (int32_t i = begin; i < end; ++i)
-    {
-        m3JointConstraint* c = &joints[at[i]];
-        m3JointPose pose = CurrentPose(c, deltaPos, deltaRot);
-        m3JointBodies b = LoadBodies(world, c);
-        s_kinds[c->type]->solve(c, &pose, &b, pass);
-        StoreBodies(world, c, &b);
-    }
+    m3JointBodies b = LoadBodies(world, c);
+    KeepPose(c, &b, deltaPos, deltaRot);
+    s_kinds[c->type]->warmStart(c, &c->kept->pose, &b);
+    StoreBodies(world, c, &b);
+}
+
+void m3SolveJoint(m3World* world, m3JointConstraint* c, const m3Vec3* deltaPos,
+                  const m3Quat* deltaRot, const m3JointPass* pass)
+{
+    m3JointBodies b = LoadBodies(world, c);
+    // The bodies have moved since the biased pass.
+    c->kept->stands = c->kept->stands && pass->biased;
+    KeepPose(c, &b, deltaPos, deltaRot);
+    s_kinds[c->type]->solve(c, &c->kept->pose, &b, pass);
+    StoreBodies(world, c, &b);
 }
 
 void m3StoreJointImpulses(m3World* world, m3JointConstraint* joints, int32_t count)
@@ -392,15 +326,15 @@ m3Vec3 m3RotationError(const m3JointFrames* f, m3Quat target)
     return m3RotateVec3(f->a, m3RotationVector(m3MulQuat(f->rel, conjT)));
 }
 
-void m3SolveLimits(const m3JointRow* row, float value, float lower, float upper, m3Softness soft,
-                   float* lowerImpulse, float* upperImpulse, m3JointBodies* b,
+void m3SolveLimits(const m3JointRow* row, float mass, float value, float lower, float upper,
+                   m3Softness soft, float* lowerImpulse, float* upperImpulse, m3JointBodies* b,
                    const m3JointPass* pass)
 {
     m3RowDrive low = m3LimitDrive(soft, value - lower, pass->invH, pass->biased);
-    m3SolveRow(row, b, low, lowerImpulse, 0.0f, M3_ROW_FREE);
+    m3SolveRowOfMass(row, mass, b, low, lowerImpulse, 0.0f, M3_ROW_FREE);
     m3JointRow back = m3ScaleRow(*row, -1.0f);
     m3RowDrive high = m3LimitDrive(soft, upper - value, pass->invH, pass->biased);
-    m3SolveRow(&back, b, high, upperImpulse, 0.0f, M3_ROW_FREE);
+    m3SolveRowOfMass(&back, mass, b, high, upperImpulse, 0.0f, M3_ROW_FREE);
 }
 
 // One side of a soft limit at distance C inside its bound. Inside, the
@@ -444,19 +378,20 @@ float* m3Component(m3Vec3* v, int32_t k)
     return k == 0 ? &v->x : (k == 1 ? &v->y : &v->z);
 }
 
-void m3SolveDrive(const m3JointRow* row, float value, const m3JointConstraint* c, m3JointBodies* b,
-                  const m3JointPass* pass, float* spring, float* motor)
+void m3SolveDrive(const m3JointRow* row, float mass, float value, const m3JointConstraint* c,
+                  m3JointBodies* b, const m3JointPass* pass, float* spring, float* motor)
 {
     bool motorOn = (c->flags & M3_JOINT_MOTOR) != 0;
     float budget = c->maxMotorEffort * pass->h;
     if ((c->flags & M3_JOINT_SPRING) != 0)
     {
         float room = motorOn ? m3MaxF(budget - m3AbsF(*motor), 0.0f) : M3_ROW_FREE;
-        m3SolveRow(row, b, m3SpringDrive(c->springSoft, value - c->target), spring, -room, room);
+        m3SolveRowOfMass(row, mass, b, m3SpringDrive(c->springSoft, value - c->target), spring,
+                         -room, room);
     }
     if (motorOn)
     {
-        m3SolveRow(row, b, m3RigidDrive(-c->motorSpeed), motor, -budget, budget);
+        m3SolveRowOfMass(row, mass, b, m3RigidDrive(-c->motorSpeed), motor, -budget, budget);
     }
 }
 
@@ -477,37 +412,20 @@ void m3WarmStartAlignment(const m3JointFrames* f, m3JointBodies* b, float first,
     m3PushRow(&y, b, second);
 }
 
-void m3SolveJointPointWith(m3JointConstraint* c, const m3JointPose* pose, m3JointBodies* b,
-                           const m3JointPass* pass, const m3JointRow* rows, int32_t count,
-                           const float* bias, float* const* accumulated)
+void m3PinRows(const m3JointPose* pose, m3JointRow* rows)
 {
-    m3RowDrive unit = m3HeldDrive(c->softness, 1.0f, pass->biased);
-    m3Vec3 pointBias = m3BlockBias(unit, pose->gap);
-    m3JointRow all[M3_BLOCK_ROWS];
-    float allBias[M3_BLOCK_ROWS];
-    float* allAccumulated[M3_BLOCK_ROWS];
-    for (int32_t i = 0; i < count; ++i)
-    {
-        all[i] = rows[i];
-        allBias[i] = bias[i];
-        allAccumulated[i] = accumulated[i];
-    }
     const m3Vec3 axes[3] = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
-    const float biases[3] = {pointBias.x, pointBias.y, pointBias.z};
-    float* const slots[3] = {&c->impulse.x, &c->impulse.y, &c->impulse.z};
     for (int32_t k = 0; k < 3; ++k)
     {
-        all[count + k] = m3LineRow(pose->armA, pose->armB, axes[k]);
-        allBias[count + k] = biases[k];
-        allAccumulated[count + k] = slots[k];
+        rows[k] = m3LineRow(pose->armA, pose->armB, axes[k]);
     }
-    m3SolveRowBlock(all, count + 3, b, allBias, unit, allAccumulated);
 }
 
-void m3SolveJointPoint(m3JointConstraint* c, const m3JointPose* pose, m3JointBodies* b,
-                       const m3JointPass* pass)
+void m3PinSlots(m3JointConstraint* c, m3Vec3 bias, float* biases, float** accumulated)
 {
-    m3RowDrive unit = m3HeldDrive(c->softness, 1.0f, pass->biased);
-    m3SolvePointBlock(pose->armA, pose->armB, b, m3BlockBias(unit, pose->gap), unit, &c->impulse,
-                      M3_ROW_FREE);
+    for (int32_t k = 0; k < 3; ++k)
+    {
+        biases[k] = *m3Component(&bias, k);
+        accumulated[k] = m3Component(&c->impulse, k);
+    }
 }

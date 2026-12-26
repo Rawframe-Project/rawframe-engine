@@ -8,11 +8,7 @@
 #define MAUL3D_SRC_CONTACT_KERNEL_H
 
 #include "contact_constraint.h"
-
-// Lane width is a layout constant, never a semantics knob: every lane
-// runs the scalar rows' exact IEEE sequence, so how constraints are
-// packed into lanes cannot move a bit.
-#define M3_LANES 8
+#include "lanes.h"
 
 // One contact point of every lane. A lane whose constraint has fewer
 // points carries zeros here and an inactive mask.
@@ -35,6 +31,7 @@ typedef struct m3ContactBlock
 {
     int32_t lanes;
     int32_t pointCount; // the most points of any lane
+    bool rolls;         // any lane has rolling resistance
     int32_t bodyA[M3_LANES];
     int32_t bodyB[M3_LANES];
     int32_t constraint[M3_LANES];

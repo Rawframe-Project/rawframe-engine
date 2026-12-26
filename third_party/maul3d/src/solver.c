@@ -23,10 +23,12 @@
 #include "integrate.h"
 #include "island.h"
 #include "joint.h"
+#include "joint_order.h"
 #include "joint_solver.h"
 #include "journal.h"
 #include "misuse.h"
 #include "parallel.h"
+#include "rigid_flow_wide.h"
 #include "softbody.h"
 #include "vehicle.h"
 #include "water.h"
@@ -34,25 +36,6 @@
 #include "world_internal.h"
 
 #include <string.h>
-
-// Begin-of-step centers of mass and rotations: the sweeps the continuous
-// pass needs.
-static void CaptureSweepStarts(const m3World* world, m3Pos3* com0, m3Quat* rot0)
-{
-    int32_t sweepMax = world->bodies.bodyPool.maxIndex;
-    for (int32_t i = 0; i < sweepMax; ++i)
-    {
-        if (world->bodies.bodyPool.alive[i] == 0)
-        {
-            continue;
-        }
-        m3Vec3 rlc = m3RotateVec3(world->bodies.transforms[i].q, world->bodies.localCenters[i]);
-        com0[i].x = world->bodies.transforms[i].p.x + (double)rlc.x;
-        com0[i].y = world->bodies.transforms[i].p.y + (double)rlc.y;
-        com0[i].z = world->bodies.transforms[i].p.z + (double)rlc.z;
-        rot0[i] = world->bodies.transforms[i].q;
-    }
-}
 
 // The gust's phase advances last in a step: rigid bodies and soft
 // particles were blown toward the same gust this step, and
@@ -141,6 +124,7 @@ typedef struct m3StepScratch
 {
     m3Pos3* com0; // begin-of-step centers of mass (continuous, sleep, riders)
     m3Quat* rot0;
+    m3Mat3* inertia; // world inverse inertia of each body that moves, or zero
     int32_t* islandParent;
     m3ContactPlan contacts;
     m3Vec3* deltaPos; // per-body position and rotation drift within the step
@@ -156,22 +140,23 @@ typedef struct m3StepScratch
     float invH;
 } m3StepScratch;
 
-// Copies the previous pairs and manifolds aside before the pair scan
-// overwrites them; the warm-start carry and the event walk read the copy.
-// The buffers belong to the world, so this never allocates.
+// Puts the previous pairs, manifolds and tests aside before the pair scan writes
+// new ones: the two sets of arrays change places, so nothing is copied. The
+// warm-start carry and the event walk read what was put aside; the scan and the
+// contact update write every entry anew that the step then reads.
 static int32_t StashPairs(m3World* world)
 {
-    int32_t oldCount = world->contacts.pairCount;
-    if (oldCount > 0)
-    {
-        memcpy(world->contacts.stashPairKeys, world->contacts.pairKeys,
-               (size_t)oldCount * sizeof(uint64_t));
-        memcpy(world->contacts.stashManifolds, world->contacts.manifolds,
-               (size_t)oldCount * sizeof(m3Manifold));
-        memcpy(world->contacts.stashTests, world->contacts.tests,
-               (size_t)oldCount * sizeof(m3FullTest));
-    }
-    return oldCount;
+    m3Contacts* contacts = &world->contacts;
+    uint64_t* keys = contacts->pairKeys;
+    m3Manifold* manifolds = contacts->manifolds;
+    m3FullTest* tests = contacts->tests;
+    contacts->pairKeys = contacts->stashPairKeys;
+    contacts->manifolds = contacts->stashManifolds;
+    contacts->tests = contacts->stashTests;
+    contacts->stashPairKeys = keys;
+    contacts->stashManifolds = manifolds;
+    contacts->stashTests = tests;
+    return contacts->pairCount;
 }
 
 // Empties the step's event streams and emits the contact changes.
@@ -187,6 +172,86 @@ static void* ScratchArray(m3World* world, int32_t count, int32_t elementSize)
     return m3StackAlloc(&world->scratch, count > 0 ? count * elementSize : elementSize);
 }
 
+typedef struct BeginTask
+{
+    const m3World* world;
+    m3StepScratch* s;
+} BeginTask;
+
+// Works out the inertia of up to eight bodies in the world's axes.
+static void BeginInertia(const m3Bodies* bodies, const int32_t* moving, int32_t count,
+                         m3Mat3* inertia)
+{
+    m3InertiaBlock block;
+    for (int32_t lane = 0; lane < M3_TURN_LANES; ++lane)
+    {
+        // The lanes left over hold the first body again.
+        int32_t i = moving[lane < count ? lane : 0];
+        m3Quat q = bodies->transforms[i].q;
+        block.q[0][lane] = q.x;
+        block.q[1][lane] = q.y;
+        block.q[2][lane] = q.z;
+        block.q[3][lane] = q.w;
+        const m3Vec3* column = &bodies->invInertiaLocal[i].cx;
+        for (int32_t k = 0; k < 3; ++k)
+        {
+            block.local[k][0][lane] = column[k].x;
+            block.local[k][1][lane] = column[k].y;
+            block.local[k][2][lane] = column[k].z;
+        }
+    }
+    m3InertiaWide(&block);
+    for (int32_t lane = 0; lane < count; ++lane)
+    {
+        m3Vec3* column = &inertia[moving[lane]].cx;
+        for (int32_t k = 0; k < 3; ++k)
+        {
+            column[k] =
+                (m3Vec3){block.world[k][0][lane], block.world[k][1][lane], block.world[k][2][lane]};
+        }
+    }
+}
+
+// Begin-of-step centers of mass and rotations, the sweeps the continuous pass
+// needs, drifts of zero, and the inertia that every contact of a body takes.
+static void BeginRange(int32_t begin, int32_t end, void* context)
+{
+    const BeginTask* task = (const BeginTask*)context;
+    const m3Bodies* bodies = &task->world->bodies;
+    m3StepScratch* s = task->s;
+    int32_t moving[M3_TURN_LANES];
+    int32_t count = 0;
+    for (int32_t i = begin; i < end; ++i)
+    {
+        s->deltaPos[i] = (m3Vec3){0.0f, 0.0f, 0.0f};
+        s->deltaRot[i] = m3MakeIdentityQuat();
+        s->inertia[i] = m3MakeZeroMat3();
+        if (bodies->bodyPool.alive[i] == 0)
+        {
+            continue;
+        }
+        const m3Transform* xf = &bodies->transforms[i];
+        m3Vec3 rlc = m3RotateVec3(xf->q, bodies->localCenters[i]);
+        s->com0[i].x = xf->p.x + (double)rlc.x;
+        s->com0[i].y = xf->p.y + (double)rlc.y;
+        s->com0[i].z = xf->p.z + (double)rlc.z;
+        s->rot0[i] = xf->q;
+        if (bodies->awake[i] != 0 && bodies->types[i] == (uint8_t)m3_dynamicBody)
+        {
+            moving[count++] = i;
+        }
+        if (count == M3_TURN_LANES)
+        {
+            BeginInertia(bodies, moving, count, s->inertia);
+            count = 0;
+        }
+    }
+    if (count > 0)
+    {
+        BeginInertia(bodies, moving, count, s->inertia);
+    }
+}
+
 // The sweep starts, the island wake pass (a sleeping body touched by an
 // awake one joins this step) and the per-body drift accumulators. Returns
 // false on a short scratch, which the world's sizing rules out.
@@ -195,32 +260,35 @@ M3_NODISCARD static bool BeginStep(m3World* world, m3StepScratch* s)
     int32_t maxBody = world->bodies.bodyPool.maxIndex;
     s->com0 = (m3Pos3*)ScratchArray(world, maxBody, (int32_t)sizeof(m3Pos3));
     s->rot0 = (m3Quat*)ScratchArray(world, maxBody, (int32_t)sizeof(m3Quat));
-    if (s->com0 == NULL || s->rot0 == NULL)
+    s->deltaPos = (m3Vec3*)ScratchArray(world, maxBody, (int32_t)sizeof(m3Vec3));
+    s->deltaRot = (m3Quat*)ScratchArray(world, maxBody, (int32_t)sizeof(m3Quat));
+    s->inertia = (m3Mat3*)ScratchArray(world, maxBody, (int32_t)sizeof(m3Mat3));
+    if (s->com0 == NULL || s->rot0 == NULL || s->deltaPos == NULL || s->deltaRot == NULL ||
+        s->inertia == NULL)
     {
         return false; // unreachable at m3StepScratchBytes; a backstop
     }
-    CaptureSweepStarts(world, s->com0, s->rot0);
     s->islandParent = m3IslandWakePass(world);
     if (s->islandParent == NULL)
     {
         return false;
     }
+    // After the wake pass, which moves no body: what it woke moves too.
+    BeginTask task = {world, s};
+    const int32_t least = 512;
+    if (world->enqueueTask != NULL && maxBody > 2 * least)
+    {
+        m3RunTasks(world, BeginRange, &task, maxBody, least);
+    }
+    else
+    {
+        BeginRange(0, maxBody, &task);
+    }
     s->contacts.constraints = (m3ContactConstraint*)ScratchArray(
         world,
         world->contacts.pairCount + m3FurtherRoom(&world->contacts, world->contacts.pairCount),
         (int32_t)sizeof(m3ContactConstraint));
-    s->deltaPos = (m3Vec3*)ScratchArray(world, maxBody, (int32_t)sizeof(m3Vec3));
-    s->deltaRot = (m3Quat*)ScratchArray(world, maxBody, (int32_t)sizeof(m3Quat));
-    if (s->contacts.constraints == NULL || s->deltaPos == NULL || s->deltaRot == NULL)
-    {
-        return false;
-    }
-    for (int32_t i = 0; i < maxBody; ++i)
-    {
-        s->deltaPos[i] = (m3Vec3){0.0f, 0.0f, 0.0f};
-        s->deltaRot[i] = m3MakeIdentityQuat();
-    }
-    return true;
+    return s->contacts.constraints != NULL;
 }
 
 // Contact and joint constraints, the graph coloring, the mover list and
@@ -230,8 +298,8 @@ M3_NODISCARD static bool PrepareSolve(m3World* world, m3StepScratch* s, float dt
 {
     s->h = dt / (float)substeps;
     s->invH = s->h > 0.0f ? 1.0f / s->h : 0.0f;
-    s->contacts.count =
-        m3PrepareContacts(world, s->contacts.constraints, s->h, dt, &s->contacts.listed);
+    s->contacts.count = m3PrepareContacts(world, s->contacts.constraints, s->inertia, s->h, dt,
+                                          &s->contacts.listed);
     if (s->contacts.count < 0)
     {
         return false;
@@ -257,7 +325,7 @@ M3_NODISCARD static bool PrepareSolve(m3World* world, m3StepScratch* s, float dt
     {
         return false;
     }
-    s->jointCount = m3PrepareJoints(world, s->joints, s->h);
+    s->jointCount = m3PrepareJoints(world, s->joints, s->inertia, s->h);
     if (!m3OrderJoints(world, s->joints, s->jointCount, &s->jointOrder))
     {
         return false;
@@ -344,12 +412,12 @@ static void JointRange(int32_t begin, int32_t end, void* context)
     int32_t from = s->jointOrder.starts[task->wave];
     if (task->pass == k_warmPass)
     {
-        m3WarmStartJoints(world, s->joints, s->jointOrder.at, from + begin, from + end, s->deltaPos,
+        m3WarmStartJoints(world, s->joints, &s->jointOrder, from + begin, from + end, s->deltaPos,
                           s->deltaRot);
         return;
     }
     m3JointPass pass = {task->pass == k_pushPass, s->h, s->invH};
-    m3SolveJoints(world, s->joints, s->jointOrder.at, from + begin, from + end, s->deltaPos,
+    m3SolveJoints(world, s->joints, &s->jointOrder, from + begin, from + end, s->deltaPos,
                   s->deltaRot, &pass);
 }
 
@@ -384,7 +452,7 @@ static void AddPass(SubstepRun* run, int32_t pass)
     AddStage(run, MoverRange, &run->joints[pass][0], run->s->moverCount, 32, false);
     for (int32_t w = 0; w < k_jointStages; ++w)
     {
-        AddStage(run, JointRange, &run->joints[pass][w], starts[w + 1] - starts[w], 4,
+        AddStage(run, JointRange, &run->joints[pass][w], starts[w + 1] - starts[w], 2,
                  w == M3_JOINT_WAVES);
     }
     for (int32_t c = 0; c < k_colorStages; ++c)
@@ -411,8 +479,7 @@ static void SolveSubsteps(m3World* world, m3StepScratch* s, int32_t substeps)
     // Joints that run in order gain nothing from workers, and cost more on
     // them, as each stage may go to another thread. So the rest of the step has
     // to be the larger part, with a joint taken for two bodies or contacts.
-    const int32_t* starts = s->jointOrder.starts;
-    int32_t inOrder = starts[M3_JOINT_WAVES + 1] - starts[M3_JOINT_WAVES];
+    int32_t inOrder = s->jointOrder.inOrder;
     int32_t apart = s->moverCount + s->jointCount - inOrder + s->contacts.count;
     int32_t items = apart > 2 * inOrder ? apart : 0;
     m3RunStages(world, substeps * run.count, DescribeSubstep, &run, items);
@@ -432,6 +499,7 @@ static void FinishSolve(m3World* world, const m3StepScratch* s)
     m3RunContactStage(world, &s->contacts, m3_contactRestitution);
     m3CapMoverSpeeds(world, s->movers, 0, s->moverCount);
     m3RunContactStage(world, &s->contacts, m3_contactStore);
+    m3FinishJointOrder(&s->jointOrder, s->joints);
     m3StoreJointImpulses(world, s->joints, s->jointCount);
     world->lastInvH = s->invH;
     BreakJoints(world, s->invH);
@@ -457,10 +525,7 @@ static void FinishMoves(m3World* world, const m3StepScratch* s, m3Profile* prof)
     }
     prof->continuous = (float)(m3NowMs() - t0);
     t0 = m3NowMs();
-    for (int32_t m = 0; m < s->moverCount; ++m)
-    {
-        m3RefreshBodyProxies(world, s->movers[m]);
-    }
+    m3RefreshProxiesOf(world, s->movers, s->moverCount, (uint8_t*)s->deltaPos); // which is spent
     prof->broadphase += (float)(m3NowMs() - t0);
 }
 
