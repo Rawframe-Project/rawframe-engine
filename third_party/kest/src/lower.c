@@ -7,6 +7,13 @@
 // can be between one and where it lands.
 #define MAX_REACH UINT16_MAX
 
+// The enum types that the values of a body are of, once each, up to one more
+// than the verifier has numbers for.
+typedef struct {
+    const KestType **types;
+    uint32_t count;
+} Enums;
+
 struct KestLower {
     KestProgram *program;
     KestModule *module;
@@ -73,6 +80,13 @@ struct KestLower {
     // carried is asked at every call to it, one instruction of it at a time,
     // and a walk down the table each was a tenth of lowering.
     uint8_t carried_row[256];
+    // Whether the whole program has more enum types than one body may, which is
+    // where they are counted: of the body being written, with those of what was
+    // carried into it, and of each one written before.
+    bool counting;
+    Enums own;
+    Enums *enums;
+    uint32_t enums_room;
 };
 
 typedef struct KestLower Lower;
@@ -1219,6 +1233,113 @@ KestAnswered kest_lower_answers(const KestModule *module, uint32_t index) {
     return called;
 }
 
+static bool has_enum(const Enums *held, const KestType *type) {
+    for (uint32_t i = 0; i < held->count; i++) {
+        if (held->types[i] == type) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Adds an enum, those its cases carry and those a run of slots of a type has in
+// it. What is in an array or a store is counted where it is read.
+static void enums_in(Enums *held, const KestType *type) {
+    if (type == NULL || held->count > KEST_MOST_ENUMS) {
+        return;
+    }
+    if (type->tag == KEST_T_STRUCT) {
+        for (uint32_t m = 0; m < type->member_count; m++) {
+            enums_in(held, type->members[m].type);
+        }
+    } else if (type->tag == KEST_T_FIXED || type->tag == KEST_T_OPTIONAL) {
+        enums_in(held, type->element);
+    } else if (type->tag == KEST_T_ENUM && !has_enum(held, type)) {
+        held->types[held->count++] = type;
+        for (uint32_t c = 0; c < type->case_count; c++) {
+            for (uint32_t p = 0; p < type->cases[c].payload_count; p++) {
+                enums_in(held, type->cases[c].payload[p]);
+            }
+        }
+    }
+}
+
+// Begins to count them, where the program has more than one body may.
+static void begin_enums(Lower *lower) {
+    uint32_t enums = 0;
+    for (uint32_t i = 0; i < lower->program->type_count; i++) {
+        enums += lower->program->types[i]->tag == KEST_T_ENUM ? 1u : 0u;
+    }
+    if (enums <= KEST_MOST_ENUMS) {
+        return;
+    }
+    lower->own.types = KEST_ARENA_ARRAY(lower->module->arena, const KestType *,
+                                        KEST_MOST_ENUMS + 1u);
+    lower->counting = lower->own.types != NULL;
+    lower->out_of_memory = lower->out_of_memory || !lower->counting;
+}
+
+// Counts those of a body before it is written.
+static void enums_of(Lower *lower, const KestIrBody *body) {
+    lower->own.count = 0;
+    const KestType *last = NULL;
+    for (uint32_t v = 0; v < body->value_count; v++) {
+        if (body->values[v].type != last) {
+            last = body->values[v].type;
+            enums_in(&lower->own, last);
+        }
+    }
+    for (uint32_t n = 0; n < body->name_count; n++) {
+        enums_in(&lower->own, body->names[n].type);
+    }
+}
+
+// Keeps them for the bodies that this one is carried to. One with too many to
+// be carried anywhere says so by its count alone.
+static void keep_enums(Lower *lower) {
+    if (lower->next > lower->enums_room) {
+        // More functions than there are now may come while bodies are read.
+        uint32_t room = lower->module->count > lower->next
+                            ? lower->module->count
+                            : lower->next * 2u;
+        Enums *grown = KEST_ARENA_ARRAY(lower->module->arena, Enums, room);
+        if (grown == NULL) {
+            lower->out_of_memory = true;
+            return;
+        }
+        memset(grown, 0, sizeof *grown * room);
+        if (lower->enums_room > 0) {
+            memcpy(grown, lower->enums, sizeof *grown * lower->enums_room);
+        }
+        lower->enums = grown;
+        lower->enums_room = room;
+    }
+    Enums *kept = &lower->enums[lower->next - 1];
+    kept->count = lower->own.count;
+    if (kept->count == 0 || kept->count > KEST_MOST_ENUMS) {
+        return;
+    }
+    kept->types =
+        KEST_ARENA_ARRAY(lower->module->arena, const KestType *, kept->count);
+    if (kept->types == NULL) {
+        lower->out_of_memory = true;
+        return;
+    }
+    memcpy(kept->types, lower->own.types, sizeof *kept->types * kept->count);
+}
+
+// Whether the values of both bodies are of no more enum types than one may be.
+static bool enums_fit(const Lower *lower, const Enums *callee) {
+    uint32_t both = lower->own.count;
+    if (callee->count > KEST_MOST_ENUMS) {
+        return false;
+    }
+    for (uint32_t i = 0; i < callee->count; i++) {
+        both += has_enum(&lower->own, callee->types[i]) ? 0u : 1u;
+    }
+    return callee->count == 0 || both <= KEST_MOST_ENUMS;
+}
+
 // Whether the function at `index` may be carried to a call of it from the
 // body being written: written already, by the same file, small, and made of
 // nothing but what `CARRIED` names.
@@ -1245,6 +1366,9 @@ static bool may_carry(const Lower *lower, uint16_t index) {
     // names: it is called instead, which is the same answer.
     if (lower->chunk->constant_count + callee->constant_count >
         KEST_MOST_CONSTANTS) {
+        return false;
+    }
+    if (lower->counting && !enums_fit(lower, &lower->enums[index])) {
         return false;
     }
     // Nor one whose slots or stack, above this body's own, would take the
@@ -1550,6 +1674,10 @@ static void carry(Lower *lower, uint16_t index, uint16_t argument_slots,
         into->carried_room = room;
     }
     into->carried[into->carried_count++] = index;
+    for (uint32_t i = 0; lower->counting && i < lower->enums[index].count;
+         i++) {
+        enums_in(&lower->own, lower->enums[index].types[i]);
+    }
     uint16_t from[MOST_ALIASED];
     uint16_t aliased = 0;
     uint32_t begins = arguments_as_pushed(lower, callee, argument_slots);
@@ -2903,6 +3031,10 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
         return false;
     }
 
+    if (lower->counting) {
+        enums_of(lower, body);
+    }
+
     // Where anything branches to, read before anything is written: two
     // instructions are only made into one where nothing lands between them.
     for (uint32_t i = 0; i < body->op_count; i++) {
@@ -2969,6 +3101,9 @@ static bool lower_body(Lower *lower, const KestIrBody *body, KestChunk *chunk) {
     chunk->fused_slots = (uint16_t)(chunk->fused_slots + lower->left);
     chunk->folded = body->folded;
     chunk->folded_slots = body->folded_slots;
+    if (lower->counting) {
+        keep_enums(lower);
+    }
     return !lower->out_of_memory;
 }
 
@@ -3002,6 +3137,9 @@ bool kest_lower_body(void *reading, const KestIrBody *body) {
     if (wrong != NULL) {
         kest_diags_disagree(lower->program->diags, body->declared, "%s", wrong);
         return false;
+    }
+    if (lower->next == 0) {
+        begin_enums(lower);
     }
     KestChunk *into = lower->module->functions[lower->next++];
     // What the optimizer took out before this read the body, which the

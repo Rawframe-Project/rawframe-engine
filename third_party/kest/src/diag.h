@@ -369,6 +369,12 @@ static inline bool kest_diags_looked(KestDiags *diags, uint32_t steps) {
     return steps < 8 || kest_diags_work(diags, steps / 8);
 }
 
+// And for going over the slots of a value or a frame, each of which is far less
+// than that. A narrow one is part of what the instruction itself counts.
+static inline bool kest_diags_slots(KestDiags *diags, uint32_t slots) {
+    return slots < 32 || kest_diags_work(diags, slots / 32);
+}
+
 // Whether what was meant by a name that is not there is to be looked for among
 // `names` that are, which is counted as work. Not past the first so many of
 // them: a file with that many wrong names in it is told of each, and what they

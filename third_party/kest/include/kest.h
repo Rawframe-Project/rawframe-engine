@@ -19,13 +19,13 @@ extern "C" {
 #define KEST_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define KEST_VERSION_MINOR 23
+#define KEST_VERSION_MINOR 24
 // x-release-please-end
 // x-release-please-start-patch
-#define KEST_VERSION_PATCH 2
+#define KEST_VERSION_PATCH 0
 // x-release-please-end
 // x-release-please-start-version
-#define KEST_VERSION_STRING "0.23.2"
+#define KEST_VERSION_STRING "0.24.0"
 // x-release-please-end
 
 // What shape the JSON every command writes is in, which is a different thing
@@ -603,7 +603,8 @@ typedef void (*KestNative)(KestValue *frame, KestRuntime *runtime,
 // heap, which is where the program's own text lives, so nothing is promised
 // about the host's copy afterwards: a host that handed a pointer of its own
 // would be undertaking to keep it as long as the program holds it, and a
-// program holds a piece of text for as long as it likes.
+// program holds a piece of text for as long as it likes. Made while the program
+// has a `scratch` block open, it goes with the block.
 //
 // Text carries its length, so a zero inside `length` is a character like any
 // other and is copied with the rest. Bytes that are not UTF-8 are refused
@@ -753,11 +754,8 @@ bool kest_still_holds(const KestRuntime *runtime, KestValue kept);
 //
 // Answers false when there is no room to remember it, and true for anything
 // else -- including a value that is not the machine's at all, which keeps
-// nothing and costs nothing.
-//
-// This is not reference counting and a host does not have to balance it: one
-// value said twice is kept once, and a heap thrown away forgets every one of
-// them.
+// nothing and costs nothing. What a `scratch` block of the program's made is
+// let go of before the block ends, or the program stops there with `K0675`.
 bool kest_keeps(KestRuntime *runtime, KestValue kept);
 
 // And the other end of it: the machine stops keeping this for the host's sake,
@@ -822,6 +820,17 @@ KestKept kest_kept_where(const KestRuntime *runtime, KestValue kept);
 // carries on and answers what it would have answered. What it cannot do is
 // stop -- a breakpoint in a run made this way is `K0708`, because there is
 // nothing for a resume to carry on into once the bound function has returned.
+//
+// What a run made this way makes while the program has a `scratch` block open
+// goes with the block, unless the function puts something into an array or a
+// store that is older than the block: then all of it lasts as long as that. To
+// such a function text that the block made is handed as a copy, which counts
+// against the heap, and an array or a store that the block made is refused with
+// `K0675`, also where it would only be read. Hand it text and numbers, or call
+// after the block. A function that puts nothing away takes all of them. A bound
+// function that answers such a run is held to the same, and one that promises
+// `no.alloc` may not answer with text that would have to be copied. Nor may one
+// that promises it hand such text in: the copy is counted against it (`K0631`).
 bool kest_call(KestRuntime *runtime, int32_t entry, KestValue *frame,
                uint32_t slots);
 
@@ -1884,13 +1893,13 @@ typedef struct {
     // for: `room` bounds how much a file can make this hold and `work` how
     // long it can make it take. A unit is a word read, a piece of the tree
     // made or checked, an instruction laid down or walked over while it is
-    // proved, so the count is the same on every machine and for every run of
-    // the same files, and a ceiling that let one through lets it through
-    // again. Another release may count another number, so a ceiling leaves room
-    // above what a program took. Nought is as much as it needs. A build that
-    // reaches the ceiling stops where it is and is refused with K0666, which
-    // says how much it was given; the count one that got through took is in
-    // `kest_build_work`.
+    // proved, thirty-two slots of a wide value gone over, so the count is the
+    // same on every machine and for every run of the same files, and a ceiling
+    // that let one through lets it through again. Another release may count
+    // another number, so a ceiling leaves room above what a program took.
+    // Nought is as much as it needs. A build that reaches the ceiling stops
+    // where it is and is refused with K0666, which says how much it was given;
+    // the count one that got through took is in `kest_build_work`.
     uint64_t work;
     // Where what could not be compiled goes in place of `errors`, a piece at a
     // time as `kest_report_to` says it, and what `write` is handed. NULL is

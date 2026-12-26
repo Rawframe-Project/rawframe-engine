@@ -4,6 +4,7 @@
 #include "ir.h"
 
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -352,6 +353,7 @@ static uint32_t ir_emit(Compiler *compiler, KestIrKind kind,
                         const KestType *type, uint16_t takes,
                         const KestType *gives, uint16_t slots, KestSpan span) {
     kest_diags_work(compiler->program->diags, 1);
+    kest_diags_slots(compiler->program->diags, slots);
     // A body written in from another file is said to be where it was
     // called: its own places are in a file this chunk does not point at.
     if (compiler->span_here.length > 0) {
@@ -512,6 +514,7 @@ static uint16_t type_slots(const KestType *type) {
 static void slots_named(Compiler *compiler, uint32_t slot, uint32_t slots) {
     if (compiler->body != NULL && !compiler->past_a_limit &&
         slot + slots <= UINT16_MAX) {
+        kest_diags_slots(compiler->program->diags, slots);
         kest_ir_slots_named(compiler->ir, compiler->body, slot, slots);
     }
 }
@@ -719,6 +722,10 @@ static uint32_t slot_place(Compiler *compiler, uint16_t slot, uint16_t size,
 
 static void ir_place_of(Compiler *compiler, uint32_t at, uint32_t place) {
     ir_at(compiler, at)->place = place;
+    if (place < compiler->body->place_count) {
+        kest_diags_slots(compiler->program->diags,
+                         compiler->body->places[place].slots);
+    }
 }
 
 // A value this walk has made and not yet read, counted from the top.
@@ -7064,6 +7071,46 @@ static void waits_in_block(const KestBlock *block, uint32_t *tags,
     }
 }
 
+#if KEST_CHECKED
+// Takes away one thing of all that the bodies say they do with what they are
+// handed, the one that `KEST_LESS` numbers from nought, for the verifier to
+// find that it is missing. Says which on the standard error: of what kind and
+// which bit, or 64 for all of the kind.
+static void says_less(KestModule *module) {
+    static const char *const CALLED[] = {"made", "handed",    "from",
+                                         "into", "made_into", "back"};
+    const char *asked = getenv("KEST_LESS");
+    if (asked == NULL) {
+        return;
+    }
+    unsigned long left = strtoul(asked, NULL, 10);
+    for (uint32_t i = 0; i < module->count; i++) {
+        KestChunk *one = module->functions[i];
+        uint64_t *says[] = {&one->puts_made,      &one->puts_handed,
+                            &one->puts_from,      &one->puts_into,
+                            &one->puts_made_into, &one->puts_back};
+        for (size_t s = 0; s < sizeof says / sizeof says[0]; s++) {
+            // One at a time, and then all of them.
+            for (uint32_t bit = 0; *says[s] != 0 && bit <= 64; bit++) {
+                uint64_t only = bit == 64 ? *says[s] : (uint64_t)1 << bit;
+                if ((*says[s] & only) != 0 && left-- == 0) {
+                    *says[s] &= ~only;
+                    fprintf(stderr, "less: %s %s %u\n", one->name, CALLED[s],
+                            bit);
+                    return;
+                }
+            }
+        }
+        if (one->reaches_kept && left-- == 0) {
+            one->reaches_kept = false;
+            fprintf(stderr, "less: %s kept 64\n", one->name);
+            return;
+        }
+    }
+    fprintf(stderr, "less: no more\n");
+}
+#endif
+
 static void escaped(void *context, const KestIrBody *body,
                     const KestIrWrong *wrong) {
     Compiler *compiler = context;
@@ -7553,8 +7600,13 @@ bool kest_compile(KestProgram *program, const KestUnits *units,
         one->puts_into = known ? ir->puts[i].into : KEST_ANY_SLOT;
         one->puts_made_into = known ? ir->puts[i].made_into : KEST_ANY_SLOT;
         one->puts_back = known ? ir->puts[i].back : UINT64_MAX;
+        one->puts_itself =
+            known && kest_chunk_puts_itself(module, one, &ir->insides);
         one->reaches_kept = !known || reaches_kept(&compiler, i);
     }
+#if KEST_CHECKED
+    says_less(module);
+#endif
 
     // Every element type a signature mentions gets a layout, whether or not a
     // body ever reached one. What a host can be handed is what the program
