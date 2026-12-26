@@ -12,7 +12,7 @@ The game is `<directory name>.game` unless `--game` names it. The tools (`rawfra
 
 ## A native folder
 
-The default. Running the folder's launcher, named after the game, starts the game's server on this machine's loopback and, beside it, a client that shows its loading screen until the server listens and then joins it, pinned to the certificate the server makes. On Windows a message tells the player when either ends with an error, and where its log is. Each start takes a port nothing holds, so a game can be started twice; `--port` names one, and then it cannot. `--title` sets the title of the window, or of a web export's page, and `--icon <image>` its icon (else the game's own `icon.png`).
+The default. Running the folder's launcher, named after the game, starts the game's server on this machine's loopback and, beside it, a client that shows its loading screen until the server listens and then joins it, pinned to the certificate the server makes. On Windows a message tells the player when either ends with an error, and where its log is. Each start takes a port nothing holds; `--port` names one instead. A game runs once at a time from its folder, where its settings and logs lie: a second start brings the first one's window forward on Windows, and says that the game is running elsewhere. To play two at once, copy the folder. `--title` sets the title of the window, or of a web export's page, and `--icon <image>` its icon (else the game's own `icon.png`).
 
 ## Signing
 

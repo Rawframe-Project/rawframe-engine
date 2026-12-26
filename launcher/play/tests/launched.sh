@@ -2,9 +2,9 @@
 # The launcher plays a game as a standalone export does: it starts
 # the dedicated server and the client side by side (here a bots process with one
 # bot, which awaits the server's fingerprint, plays for eight seconds and ends),
-# and then asks the server to stop. It is started twice at once, as a player's
-# double click too many does. Prints the clients' logs, the
-# servers', and the launchers' exit codes. Run from the repository root.
+# and then asks the server to stop. A copy of the game plays beside it, and
+# a second start of the same one says that it is running. Prints the clients'
+# logs, the servers', and the launchers' exit codes. Run from the repository root.
 #
 #   launched.sh <rawframe-play> <rawframe-server> <rawframe-bots> <game>
 set -euo pipefail
@@ -50,15 +50,23 @@ play.client = $(native "$bots")
 play.client_config = client.conf
 play.client_log = client.log
 CONF
-# A second start of the same game beside the first, each on a port of its own.
-sed -e 's/client\.log/second-client.log/; s/server\.log/second-server.log/' "$work/play.conf" >"$work/second.conf"
-echo "play.free_port = true" | tee -a "$work/play.conf" >>"$work/second.conf"
+echo "play.free_port = true" >>"$work/play.conf"
+# A copy of the game, with logs of its own.
+sed -e 's/client\.log/copy-client.log/; s/server\.log/copy-server.log/' "$work/play.conf" >"$work/copy.conf"
 
-second=0
-"$play" --config "$work/second.conf" &
+"$play" --config "$work/play.conf" &
+playing=$!
+"$play" --config "$work/copy.conf" &
 beside=$!
+for _ in $(seq 200); do
+    [ -e "$work/client.log" ] && break
+    sleep 0.05
+done
+again=0
+"$play" --config "$work/play.conf" 2>"$work/again.txt" || again=$?
 status=0
-"$play" --config "$work/play.conf" || status=$?
-wait "$beside" || second=$?
-cat "$work/client.log" "$work/server.log" "$work/second-client.log" "$work/second-server.log"
-echo "play: exit $status and $second"
+wait "$playing" || status=$?
+copy=0
+wait "$beside" || copy=$?
+cat "$work/client.log" "$work/server.log" "$work/copy-client.log" "$work/copy-server.log" "$work/again.txt"
+echo "play: exit $status, a copy $copy, started again $again"

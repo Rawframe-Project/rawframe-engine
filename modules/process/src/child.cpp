@@ -181,10 +181,8 @@ result::Result<Child> Child::start(const ChildSettings& settings) {
     SECURITY_ATTRIBUTES inherited{
         .nLength = sizeof(SECURITY_ATTRIBUTES), .lpSecurityDescriptor = nullptr, .bInheritHandle = TRUE};
     const std::wstring kOutput = settings.output.empty() ? std::wstring{L"NUL"} : settings.output.wstring();
-    // Written at its end, so two children sent to one file never write over each
-    // other.
     std::array<HANDLE, 3> handed{::CreateFileW(kOutput.c_str(),
-                                               FILE_APPEND_DATA | SYNCHRONIZE,
+                                               GENERIC_WRITE,
                                                FILE_SHARE_READ | FILE_SHARE_WRITE,
                                                &inherited,
                                                CREATE_ALWAYS,
@@ -342,7 +340,7 @@ result::Result<Child> Child::start(const ChildSettings& settings) {
     int failed = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
     if (failed == 0) {
         failed = posix_spawn_file_actions_addopen(
-            &actions, STDOUT_FILENO, kOutput.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
+            &actions, STDOUT_FILENO, kOutput.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     }
     if (failed == 0) {
         failed = posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);

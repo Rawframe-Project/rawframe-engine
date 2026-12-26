@@ -20,14 +20,18 @@
 //   play.client_log      where its output goes (optional)
 //   play.free_port       true: the game is played on a port of this machine
 //                        that nothing holds, in place of the one both
-//                        configurations name, so it can be started twice (false)
+//                        configurations name (false)
 //   play.title           the game's name, for what is told the player
 //   play.wait_ms         how long the server has to listen (60000)
 //   play.grace_ms        how long it has to stop (10000)
 //
 // Where the server writes its fingerprint and the client awaits it is a folder of
-// this one start, whatever their configurations say (`--set`): a second start of
-// the same game takes nothing from the first.
+// this one start, whatever their configurations say (`--set`), so what an earlier
+// one left is never taken for this one's.
+//
+// A game is started once at a time from its folder. A second start brings the
+// window of the first forward, on Windows, or says that the game is running, and
+// ends with 3; a copy of the folder is a game of its own.
 //
 // A game that follows a release channel is updated before it plays:
 // with `play.installer`, the launcher first runs that program (an
@@ -51,13 +55,15 @@
 //   play.follow_ms           how long it has (60000)
 //
 // It ends with the client's exit code, or 1 when the server did not listen
-// or ended first, or 2 for a configuration it cannot read.
+// or ended first, 2 for a configuration it cannot read, or 3 where the game is
+// running already.
 //
 // On Windows it is a windowed program, so a player starting it sees no
 // console; started so, with no standard error, its own lines go to
 // `play.log` beside it, and what ended a game that did not end well is told the
 // player in a message.
 
+#include "one_start.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/process/child.h"
@@ -338,28 +344,67 @@ bool followed(const Follow& follow, std::chrono::milliseconds grace) {
 bool unread = false;
 #endif
 
+/// Why the program whose log this is did not start, in its own words: the
+/// message of its last `start_failed` record; empty where there is none.
+std::string reasonIn(const std::string& log) {
+    std::string text;
+    if (log.empty() || !readFile(log, text)) {
+        return {};
+    }
+    constexpr std::string_view kMessage = "\"message\":\"";
+    const std::size_t kRecord = text.rfind("\"code\":\"start_failed\"");
+    const std::size_t kFrom = kRecord == std::string::npos ? kRecord : text.find(kMessage, kRecord);
+    if (kFrom == std::string::npos || text.find('\n', kRecord) < kFrom) {
+        return {};
+    }
+    const std::size_t kStart = kFrom + kMessage.size();
+    return text.substr(kStart, text.find('"', kStart) - kStart);
+}
+
+#if defined(_WIN32)
+/// Tells a player who reads no console, in a message under the game's title.
+void show(const composition::Configuration& configuration, const std::string& said, UINT kind) {
+    const auto kWide = [](std::string_view text) {
+        std::wstring wide(text.size(), L'\0');
+        wide.resize(static_cast<std::size_t>(::MultiByteToWideChar(
+            CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), static_cast<int>(wide.size()))));
+        return wide;
+    };
+    ::MessageBoxW(nullptr,
+                  kWide(said).c_str(),
+                  kWide(configuration.text("play.title").value_or("Rawframe")).c_str(),
+                  MB_OK | kind | MB_SETFOREGROUND);
+}
+#endif
+
 /// Says that `who` (the server, the client) ended the game and how, and to a
 /// player who reads no console, in a message.
-void tell(const composition::Configuration& configuration, const std::string& who, const std::string& how) {
+void tell(const composition::Configuration& configuration, const std::string& who, std::string how) {
+    const std::string kLog = configuration.path("play." + who + "_log").value_or("");
+    if (const std::string kReason = reasonIn(kLog); !kReason.empty()) {
+        how += " (" + kReason + ")";
+    }
     std::fprintf(stderr, "rawframe-play: the %s %s\n", who.c_str(), how.c_str());
 #if defined(_WIN32)
     if (unread) {
-        const auto kWide = [](std::string_view text) {
-            std::wstring wide(text.size(), L'\0');
-            wide.resize(static_cast<std::size_t>(::MultiByteToWideChar(
-                CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), static_cast<int>(wide.size()))));
-            return wide;
-        };
-        const std::string kLog = configuration.path("play." + who + "_log").value_or("");
-        const std::string kSaid =
-            "The game stopped: its " + who + " " + how + "." + (kLog.empty() ? "" : "\n\nWhat it said is in\n" + kLog);
-        ::MessageBoxW(nullptr,
-                      kWide(kSaid).c_str(),
-                      kWide(configuration.text("play.title").value_or("Rawframe")).c_str(),
-                      MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+        show(configuration,
+             "The game stopped: its " + who + " " + how + "." + (kLog.empty() ? "" : "\n\nWhat it said is in\n" + kLog),
+             MB_ICONERROR);
+    }
+#endif
+}
+
+/// Says that the game is running already, by its window where it can be brought
+/// forward.
+void sayRunning([[maybe_unused]] const composition::Configuration& configuration, const std::string& client) {
+    std::fputs("rawframe-play: the game is running already, started from this folder\n", stderr);
+    const bool kForward = play::bringForward(client);
+#if defined(_WIN32)
+    if (unread && !kForward) {
+        show(configuration, "The game is running already.", MB_ICONINFORMATION);
     }
 #else
-    static_cast<void>(configuration);
+    static_cast<void>(kForward);
 #endif
 }
 
@@ -367,15 +412,9 @@ void tell(const composition::Configuration& configuration, const std::string& wh
 
 int main(int argc, char** argv) {
 #if defined(_WIN32)
-    if (HANDLE standardError = ::GetStdHandle(STD_ERROR_HANDLE); standardError == nullptr ||
-                                                                 standardError == INVALID_HANDLE_VALUE ||
-                                                                 ::GetFileType(standardError) == FILE_TYPE_UNKNOWN) {
-        std::error_code beside;
-        const std::filesystem::path kLog =
-            std::filesystem::canonical(process::ownExecutable(), beside).parent_path() / "play.log";
-        static_cast<void>(std::freopen(kLog.string().c_str(), "w", stderr));
-        unread = true;
-    }
+    HANDLE standardError = ::GetStdHandle(STD_ERROR_HANDLE);
+    unread = standardError == nullptr || standardError == INVALID_HANDLE_VALUE ||
+             ::GetFileType(standardError) == FILE_TYPE_UNKNOWN;
 #endif
     std::filesystem::path file;
     if (argc == 3 && std::string_view{argv[1]} == "--config") {
@@ -387,6 +426,16 @@ int main(int argc, char** argv) {
         std::fputs("usage: rawframe-play [--config <file>]\n", stderr);
         return 2;
     }
+    const play::OneStart kOneStart{file};
+#if defined(_WIN32)
+    // A second start leaves the first one's lines alone.
+    if (unread && !kOneStart.elsewhere()) {
+        std::error_code beside;
+        const std::filesystem::path kLog =
+            std::filesystem::canonical(process::ownExecutable(), beside).parent_path() / "play.log";
+        static_cast<void>(std::freopen(kLog.string().c_str(), "w", stderr));
+    }
+#endif
     std::error_code error;
     const std::filesystem::path kBase = std::filesystem::absolute(file, error).parent_path();
     std::string text;
@@ -411,6 +460,10 @@ int main(int argc, char** argv) {
         !kGrace.has_value()) {
         std::fputs("rawframe-play: the configuration names the server, the client and their configurations\n", stderr);
         return 2;
+    }
+    if (kOneStart.elsewhere()) {
+        sayRunning(configuration, *kClient);
+        return 3;
     }
     const std::chrono::milliseconds kGraceTime{*kGrace};
     std::optional<Follow> follow;
