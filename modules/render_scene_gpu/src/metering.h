@@ -30,6 +30,10 @@ public:
     /// declared, and what the upload pass writes added to `writes`.
     result::Status declare(const render_scene::SceneFrame& frame, std::vector<mrhiAccess>& writes);
 
+    /// `frame` waits and is not drawn: where its exposure was to go at once, the
+    /// next frame's goes so.
+    void waits(const render_scene::SceneFrame& frame) noexcept;
+
     /// The exposure's resource in the open frame.
     [[nodiscard]] mrhiResourceId exposure() const noexcept;
 
@@ -46,8 +50,11 @@ public:
     result::Status record(const Pipelines& pipelines, mrhiResourceId scene, std::uint32_t width, std::uint32_t height);
 
     /// The frame ended: a metered exposure carries on only after a frame
-    /// that was submitted.
-    void ended(bool submitted) noexcept;
+    /// that was submitted, and goes at once until one was that lacked nothing it
+    /// draws with (`whole`): the first ones of a game lack much of what they are
+    /// to be metered by. It waits for some seconds of frames at the most, since
+    /// what lacks may never come.
+    void ended(bool submitted, bool whole) noexcept;
 
     /// Whether the open frame is metered.
     [[nodiscard]] bool metered() const noexcept;
@@ -60,6 +67,10 @@ private:
     mrhiBufferId buffer_{};
     /// Whether the buffer holds a metered exposure to carry on from.
     bool carried_ = false;
+    /// Whether the exposure is still to go at once to what it is metered to.
+    bool owes_ = false;
+    /// The frames it was owed over.
+    std::uint32_t owed_ = 0;
     /// The open frame's: whether it is metered, whether the camera's
     /// exposure is written, and what is.
     bool metered_ = false;
