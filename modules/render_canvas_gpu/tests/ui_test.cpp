@@ -728,6 +728,16 @@ RAWFRAME_TEST(ALoadingNeverGoesBackAndGivesWayToThePicture) {
     // Whole: it fades over the picture and is gone, whatever loads later.
     RAWFRAME_EXPECT(kAt(1'300, 0, true) == 4 && screen.share() == 1);
     RAWFRAME_EXPECT(!kAt(1'600, 0, true).has_value() && !kAt(1'700, 9).has_value());
+    // One whose bar never showed has nothing to fill, nor has one that is over
+    // with something left: each fades at once.
+    for (const std::uint32_t kLeft : {0U, 2U}) {
+        render_canvas_gpu::LoadingScreen other;
+        other.shows(nullptr);
+        const std::int64_t kOver = kLeft == 0 ? 400'000'000 : 2'000'000'000;
+        static_cast<void>(other.at({}, 4, false, 1280, 720, 1));
+        static_cast<void>(other.at({.nanoseconds = kOver}, kLeft, true, 1280, 720, 1));
+        RAWFRAME_EXPECT(other.fades());
+    }
 }
 
 RAWFRAME_TEST(AGamesOwnLoadingMovesByHowFarItIs) {
@@ -767,13 +777,20 @@ RAWFRAME_TEST(AGamesOwnLoadingMovesByHowFarItIs) {
     list = kAt(9'000, 2);
     RAWFRAME_EXPECT(list->boxes.size() == 2 && std::abs(list->boxes[1].rect.width - 1500) < 1 &&
                     std::abs(list->boxes[1].rect.y - 540) < 0.01F && std::abs(list->images[1].rect.x - 1400) < 1);
-    // It fades as a whole: none of it by itself.
+    // Over half way, the line goes the rest of it in half the time of the whole,
+    // the game still covered.
     static_cast<void>(kAt(9'010, 0, true));
-    list = kAt(9'135, 0, true);
+    list = kAt(9'110, 0, true);
+    RAWFRAME_EXPECT(!screen.fades() && screen.strength() == 1 && list->boxes[1].rect.width > 2300 &&
+                    list->boxes[1].rect.width < 2400);
+    list = kAt(9'210, 0, true);
+    RAWFRAME_EXPECT(screen.fades() && screen.strength() == 1 && list->boxes[1].rect.width == 3000);
+    // It fades as a whole: none of it by itself.
+    list = kAt(9'335, 0, true);
     RAWFRAME_EXPECT(std::abs(screen.strength() - 0.5F) < 0.01F && list->boxes[0].fill[3] == 1 &&
                     list->images[1].tint[3] == 1);
     // One that takes no time goes at once.
     picture.fade = 0;
     screen.shows(std::make_shared<const world_kest::LoadingLayers>(picture));
-    RAWFRAME_EXPECT(kAt(9'140, 0, true) == nullptr && screen.gone());
+    RAWFRAME_EXPECT(kAt(9'340, 0, true) == nullptr && screen.gone());
 }

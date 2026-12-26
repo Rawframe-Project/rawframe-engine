@@ -45,7 +45,7 @@ On a phone, a notch, rounded corners and the home indicator cover part of the sc
 
 ## While the game loads
 
-From the first frame of its window until the first whole picture, a player sees a plain dark ground instead of a half-made scene, and past half a second a thin bar with how far the loading is. Whole means that every pipeline the picture needs is compiled, and every mesh and texture in view is there. The screen then fades in a quarter of a second. With several players on one screen it waits for the view of each.
+From the first frame of its window until the first whole picture, a player sees a plain dark ground instead of a half-made scene, and past half a second a thin bar with how far the loading is. Whole means that every pipeline the picture needs is compiled, and every mesh and texture in view is there. The bar then goes the rest of its way, in 0.4 seconds at the most, and the screen fades in a quarter of a second. With several players on one screen it waits for the view of each.
 
 It covers joining a server too, until the server refuses, the connection is lost, or nothing comes for five seconds. From then on the game's own UI can say what it knows of the connection.
 
@@ -91,7 +91,7 @@ A `loading <file>` line in the [game description](game-description.md) names a `
 - **`from` and `to`** are for a loading that has begun and one that is done. In between, the layer is where the loading's share puts it, so the line above grows. An image with an `x` of its own that moves runs at its head. It never goes back.
 - **`on`** puts a layer on an earlier one in place of the view: its shares are of that layer, and it moves with it.
 - **`fit`** keeps an image's shape. `cover` fills the layer and cuts what is past it, the same on both sides; `contain` shows the whole image in the middle. Layers on an image that covers have their shares of the whole image, with what is cut, so the line above stays at the same place of the picture on a screen of any shape. On an upright phone a wide picture is cut left and right, and with it both ends of such a line: a game made for one gives the layers that follow the loading the shares of the view.
-- **`fade`,** beside `ground`, is how many seconds the whole of it takes to give way to the game: 0.25 where it is left out, 0 for at once, 10 at the most. A player's presses reach the game from where it begins to give way.
+- **`fade`,** beside `ground`, is how many seconds the whole of it takes to give way to the game: 0.25 where it is left out, 0 for at once, 10 at the most. It begins once the layers are where `to` puts them, which they reach within 0.4 seconds of the first whole picture. A player's presses reach the game from where it begins to give way.
 - **`sway`** moves a layer up and down by so many pixels, once in `every` seconds (2 where it is left out), so that something moves while one thing takes long.
 - **It has no words,** since the game's fonts and the player's language come later than the picture does. Words that are the same in every language can be a part of an image.
 - **It is read before anything else of the game,** and shown from then on, so keep its images small. The cook refuses one that is missing, has a side of more than 4096 pixels, or takes more than 96 MiB of memory together with the others.

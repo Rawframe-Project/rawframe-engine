@@ -32,8 +32,8 @@ private:
     float share_ = 0;
 };
 
-/// The screen itself. One loading: once the picture is whole it fades, and is
-/// gone for good.
+/// The screen itself. One loading: once the picture is whole, what tells how far
+/// it is goes the rest of its way, then all of it fades and is gone for good.
 class LoadingScreen {
 public:
     /// What the game shows in place of the bar, from now on; null for nothing
@@ -60,6 +60,10 @@ public:
     [[nodiscard]] float share() const noexcept {
         return share_.share();
     }
+    /// Whether it gives way already: the player sees the picture through it.
+    [[nodiscard]] bool fades() const noexcept {
+        return whole_.has_value();
+    }
     [[nodiscard]] bool gone() const noexcept {
         return gone_;
     }
@@ -78,8 +82,9 @@ private:
     ui::DrawList list_;
     std::optional<execution::MonotonicInstant> began_;
     std::optional<execution::MonotonicInstant> last_;
-    std::optional<execution::MonotonicInstant> whole_;
-    float drawn_ = 0; // the bar's share, which follows the true one
+    std::optional<execution::MonotonicInstant> over_;  // the loading
+    std::optional<execution::MonotonicInstant> whole_; // from when it fades
+    float drawn_ = 0;                                  // the bar's share, which follows the true one
     float strength_ = 1;
     bool gone_ = false;
 };
@@ -90,6 +95,9 @@ inline constexpr std::array<float, 3> kLoadingGround = {0.006F, 0.007F, 0.009F};
 inline constexpr execution::MonotonicDuration kLoadingUntold = execution::MonotonicDuration::fromMilliseconds(500);
 /// How long it waits to hear whether the game has a picture of its own.
 inline constexpr execution::MonotonicDuration kLoadingUnknown = execution::MonotonicDuration::fromMilliseconds(2000);
+/// How long its bar, or what moves in the game's own picture, takes for the
+/// whole of its way once all is there: for what is left of it, that much less.
+inline constexpr execution::MonotonicDuration kLoadingFills = execution::MonotonicDuration::fromMilliseconds(400);
 /// How long the screen takes to give way to the picture.
 inline constexpr execution::MonotonicDuration kLoadingFades = execution::MonotonicDuration::fromMilliseconds(250);
 

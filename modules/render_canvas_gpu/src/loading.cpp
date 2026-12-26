@@ -53,11 +53,24 @@ const ui::DrawList* LoadingScreen::at(
     began_ = began_.value_or(now);
     const float kPassed = secondsOf(now - last_.value_or(now));
     last_ = now;
-    if (!whole_.has_value()) {
+    if (!over_.has_value()) {
         share_.left(left);
         if (over) {
-            whole_ = now;
+            over_ = now;
         }
+    }
+    const execution::MonotonicDuration kFor = now - *began_;
+    // One that ends before its bar would show goes without it.
+    const bool kBar = kFor > kLoadingUntold && (known_ || kFor > kLoadingUnknown) &&
+                      !(over_.has_value() && *over_ - *began_ < kLoadingUntold);
+    const bool kFills = over_.has_value() && share_.share() == 1 && (picture_ != nullptr || kBar);
+    // What is shown of the share follows the true one rather than jump with it.
+    // Once all is there it goes the rest of its way first, and fades after that:
+    // a loading does not end with its bar half way.
+    drawn_ = kFills ? std::min(drawn_ + (kPassed / secondsOf(kLoadingFills)), 1.0F)
+                    : drawn_ + ((share_.share() - drawn_) * (1 - std::exp(-kPassed * 8)));
+    if (!whole_.has_value() && over_.has_value() && (!kFills || drawn_ == 1)) {
+        whole_ = now;
     }
     const float kFades = picture_ != nullptr ? picture_->fade : secondsOf(kLoadingFades);
     const float kFading = !whole_.has_value() ? 0 : kFades > 0 ? secondsOf(now - *whole_) / kFades : 1;
@@ -70,20 +83,14 @@ const ui::DrawList* LoadingScreen::at(
     list_.clips.emplace_back();
     list_.gradients.emplace_back();
     list_.scale = scale;
-    // The bar's share follows the true one rather than jump with it.
-    drawn_ += (share_.share() - drawn_) * (1 - std::exp(-kPassed * 8));
     const std::array<float, 3> kGround = picture_ != nullptr ? linearOf(picture_->ground, 1) : kLoadingGround;
     add({.x = 0, .y = 0, .width = width, .height = height}, 0, {kGround[0], kGround[1], kGround[2], 1});
-    const execution::MonotonicDuration kFor = now - *began_;
     if (picture_ != nullptr) {
         layers(secondsOf(kFor), width, height);
         return &list_;
     }
-    const float kTold = secondsOf(kFor) - secondsOf(kLoadingUntold);
-    // One that ends before its bar would show goes without it.
-    if (kTold > 0 && (known_ || kFor > kLoadingUnknown) &&
-        !(whole_.has_value() && *whole_ - *began_ < kLoadingUntold)) {
-        bar(kTold, width, height);
+    if (kBar) {
+        bar(secondsOf(kFor) - secondsOf(kLoadingUntold), width, height);
     }
     return &list_;
 }
