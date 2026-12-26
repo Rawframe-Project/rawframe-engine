@@ -82,6 +82,8 @@ if [ "$windows" = 1 ]; then
     rooted="$(cygpath -w "$PWD")"
     (
         cd "$work/openssl"
+        # A header names itself by its whole path all the same.
+        export _CL_="-d1trimfile:\"$(cygpath -wl "$work")\\\\\""
         CC=cl "${RAWFRAME_PERL:-perl}" ../source/Configure "$openssl_target" \
             no-shared no-tests no-docs no-apps no-asm \
             "${neutral[@]}" \
