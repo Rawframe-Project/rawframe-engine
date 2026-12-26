@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -39,6 +40,17 @@ componentLayout(const GameDescription& game, const kest::Program& program, const
 /// `rawframe.sound.Emitter`): named by that full name, or by its last part
 /// as a component line may name it.
 [[nodiscard]] bool ofEngineType(const GameComponent& component, std::string_view qualified);
+
+/// The components of `game` that are of the engine's Kest type `qualified`, as
+/// they are declared: those that name it in full, or where none does, those
+/// that name its last part. A type of the game's own may be called that too, so
+/// beside a full name the last part is the game's.
+[[nodiscard]] std::vector<const GameComponent*> componentsOf(const GameDescription& game, std::string_view qualified);
+
+/// The one component of a type that a game has at most one of, nothing where it
+/// has none. Two are refused with `why`, the type and the second one's name.
+[[nodiscard]] result::Result<std::optional<schema::ComponentTypeId>>
+oneComponentOf(const GameDescription& game, std::string_view qualified, std::string_view why);
 
 /// Whether `program` lays `type` out as C++ reads it: `size` bytes, and
 /// exactly `fields`, by name and offset, in order. An engine module that

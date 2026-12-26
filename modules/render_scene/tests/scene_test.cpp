@@ -611,6 +611,19 @@ RAWFRAME_TEST(AGamesSceneLoadsAgainstItsProgram) {
     RAWFRAME_EXPECT(!kMeadow("clear shown.road 3\n" + kKind, "replicate shown.road\n"));
     RAWFRAME_EXPECT(!kMeadow(kKind + "draw 0 00000000000000aa 00000000000000bb\n") &&
                     !kMeadow(kKind + "draw 0 3ff8cd61f01cf46b 00000000000000cc\n"));
+    // A game's own `Wind` and `WindSource` beside the engine's are its own.
+    const auto kWindy =
+        kLoad("struct Wind {\n    strength: f64\n}\n\nstruct WindSource {\n    strength: f64\n}\n\n"
+              "fn show(models: [model.Model], airs: [model.Wind], fans: [model.WindSource], own: [Wind], mine: "
+              "[WindSource]) {\n}\n",
+              kModel + "component 1c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.air rawframe.model.Wind\n"
+                       "component 1d8e1f52-7d04-4a2b-9e61-0f5a2c7d3b19 shown.own Wind\n"
+                       "component 1e8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.fan rawframe.model.WindSource\n"
+                       "component 1f8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18 shown.mine WindSource\n");
+    RAWFRAME_EXPECT(kWindy.has_value() &&
+                    kWindy->wind == schema::ComponentTypeId::fromText("1c8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18") &&
+                    kWindy->windSources == (std::vector<schema::ComponentTypeId>{schema::ComponentTypeId::fromText(
+                                               "1e8e1f52-7d04-4a2b-9e61-0f5a2c7d3b18")}));
 }
 
 RAWFRAME_TEST(TheTemporalInputsFollowTheEyeAndTheModels) {

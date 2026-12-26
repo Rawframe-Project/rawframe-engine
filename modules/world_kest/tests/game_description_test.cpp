@@ -11,6 +11,7 @@
 #include "rawframe/world_kest/errors.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/layouts.h"
 #include "rawframe/world_kest/loading_picture.h"
 #include "rawframe/world_kest/spawn_scene.h"
 
@@ -774,6 +775,22 @@ RAWFRAME_TEST(BadLinesAreRefusedWhereTheyAre) {
                   "3"));
     RAWFRAME_EXPECT(
         refusedAt(std::string{kProgram} + "scene a.scene\nscene a.scene\n", WorldKestError::BadGameLine, "3"));
+    RAWFRAME_EXPECT(refusedAt(std::string{kProgram} +
+                                  "component 5b0e93c7-21d6-4a8f-b7e4-0c69f2a18d35 a.wind rawframe.model.Wind\n"
+                                  "component 5b0e93c7-21d6-4a8f-b7e4-0c69f2a18d36 b.wind rawframe.model.Wind\n",
+                              WorldKestError::BadGameLine,
+                              "3"));
+    // By its last part alone it is the engine's too, but not beside the full
+    // name: there it is a type of the game's own.
+    RAWFRAME_EXPECT(refusedAt(std::string{kProgram} + "component 5b0e93c7-21d6-4a8f-b7e4-0c69f2a18d35 a.wind Wind\n"
+                                                      "component 5b0e93c7-21d6-4a8f-b7e4-0c69f2a18d36 b.wind Wind\n",
+                              WorldKestError::BadGameLine,
+                              "3"));
+    const auto kOwnWind = parseGame(std::string{kProgram} +
+                                    "component 5b0e93c7-21d6-4a8f-b7e4-0c69f2a18d35 a.wind Wind\n"
+                                    "component 5b0e93c7-21d6-4a8f-b7e4-0c69f2a18d36 b.wind rawframe.model.Wind\n");
+    RAWFRAME_EXPECT(kOwnWind.has_value() &&
+                    world_kest::componentsOf(*kOwnWind, "rawframe.model.Wind").front()->name == "b.wind");
     RAWFRAME_EXPECT(refusedAt("# nothing\n", WorldKestError::BadGameLine, "1"));
 }
 

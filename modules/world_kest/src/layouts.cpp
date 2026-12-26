@@ -15,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace rawframe::world_kest {
@@ -136,6 +137,32 @@ bool ofEngineType(const GameComponent& component, std::string_view qualified) {
     const std::size_t kLast = qualified.rfind('.');
     return component.kestType == qualified ||
            (kLast != std::string_view::npos && component.kestType == qualified.substr(kLast + 1));
+}
+
+std::vector<const GameComponent*> componentsOf(const GameDescription& game, std::string_view qualified) {
+    std::vector<const GameComponent*> full;
+    std::vector<const GameComponent*> lastPart;
+    for (const GameComponent& component : game.components) {
+        if (component.kestType == qualified) {
+            full.push_back(&component);
+        } else if (ofEngineType(component, qualified)) {
+            lastPart.push_back(&component);
+        }
+    }
+    return full.empty() ? lastPart : full;
+}
+
+result::Result<std::optional<schema::ComponentTypeId>>
+oneComponentOf(const GameDescription& game, std::string_view qualified, std::string_view why) {
+    const std::vector<const GameComponent*> kFound = componentsOf(game, qualified);
+    if (kFound.size() > 1) {
+        return std::unexpected<result::Error>{
+            result::fail(result::ErrorClass::InvalidArgument, kWorldKestDomain, code(WorldKestError::BadGameLine), why)
+                .error()
+                .withContext("type", qualified)
+                .withContext("component", kFound[1]->name)};
+    }
+    return kFound.empty() ? std::nullopt : std::optional{kFound.front()->id};
 }
 
 bool laidOutAs(const kest::Program& program,
