@@ -84,7 +84,7 @@ public:
             return;
         }
         // From where it fades the player sees what a press lands on.
-        tell(!frames_->loading().over());
+        tell(!frames_->loading().over() || (renderer_ != nullptr && !screen_->fades()));
         if (renderer_ == nullptr) {
             render::Device* device = frames_->device();
             if (device == nullptr) {
