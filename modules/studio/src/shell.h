@@ -353,6 +353,7 @@ private:
 
     /// A splitter let go: the sizes kept in the preferences' file, if any.
     void releaseSplitter();
+    void callOffPress(std::uint64_t apart);
 
     /// A dock's pane, which scrolls, named `name` and headed by its tab.
     result::Result<ui::Node> pane(std::string_view name);

@@ -172,7 +172,9 @@ extern "C"
     /// Shows a message box and waits for the user. It needs no context,
     /// so a program can report an error that stops it from starting. On
     /// Linux it runs zenity or kdialog, whichever is there, else draws
-    /// one itself on the X server DISPLAY names. On iOS it
+    /// one itself on the X server DISPLAY names; where neither
+    /// WAYLAND_DISPLAY nor DISPLAY names a display, it runs neither and
+    /// fails as unsupported. On iOS it
     /// needs a scene in the foreground, which the application does not
     /// show yet in the program's init: there it fails. Android has none
     /// a program could wait for: it forbids waiting on the main thread.
@@ -196,7 +198,8 @@ extern "C"
     ///         another release's headers, checked first;
     ///         `mwin_errorUnsupported` where the platform
     ///         has no message box (Android, Linux without zenity,
-    ///         kdialog, or an X server, the test backend alone);
+    ///         kdialog, or an X server, or with no display named, the
+    ///         test backend alone);
     ///         `mwin_errorPlatform` when it failed;
     ///         `mwin_errorLimit` for a title past
     ///         MWIN_MAX_MESSAGE_TITLE_BYTES or a message past

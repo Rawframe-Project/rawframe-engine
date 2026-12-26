@@ -161,6 +161,9 @@ void ShellParticipant::followAsides(double seconds) {
             releasedAt_ =
                 std::array<float, 2>{kHappened.mainX * laidOutPerPointer(), kHappened.mainY * laidOutPerPointer()};
             break;
+        case Kind::CalledOff:
+            callOffPress(kTorn->key);
+            break;
         case Kind::Left:
             break;
         }

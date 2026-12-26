@@ -93,6 +93,8 @@ struct mwinWin32Window
     mwinSize maximum;
     uint32_t aspectWidth;
     uint32_t aspectHeight;
+    // The client area's pixels when its background was last painted.
+    SIZE painted;
     // Borderless full screen, and the placement to come back to.
     bool fullscreen;
     WINDOWPLACEMENT restore;
@@ -109,8 +111,9 @@ struct mwinWin32Window
     mwinClickCounter clickCounter;
     // The first half of a character outside the BMP, 0 for none.
     WCHAR highSurrogate;
-    // The pen's flags at its last record.
+    // The pen's flags and where it was at its last record.
     mwinPenFlags penFlags;
+    mwinPosition penPosition;
     // Where the program's caret is, for the input method's windows.
     mwinRect caret;
     // The touches down on the window, by pointer id; 0 for none.

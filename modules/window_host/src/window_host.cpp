@@ -194,6 +194,12 @@ std::optional<view::Typing> typingOf(const window::Event& event) {
     }
 }
 
+/// Whether the window forgot with `event` all that was held in it, whose
+/// releases no longer come. A gamepad's reset is of no window.
+bool forgets(const window::Event& event) noexcept {
+    return event.kind == window::EventKind::InputStateReset && event.window.valid();
+}
+
 /// A window's event as a preview's input, at the window's own points;
 /// none for one a preview does not read.
 std::optional<world_tooling::WindowInput> previewInputOf(const window::Event& event) {
@@ -237,6 +243,8 @@ std::optional<world_tooling::WindowInput> previewInputOf(const window::Event& ev
         return world_tooling::WindowInput{.kind = Kind::Leave};
     case window::EventKind::FocusLost:
         return world_tooling::WindowInput{.kind = Kind::Leave};
+    case window::EventKind::InputStateReset:
+        return forgets(event) ? std::optional{world_tooling::WindowInput{.kind = Kind::Leave}} : std::nullopt;
     case window::EventKind::Wheel:
         return world_tooling::WindowInput{.kind = Kind::Wheel, .deltaX = event.motion.x, .deltaY = event.motion.y};
     case window::EventKind::KeyDown:
@@ -345,6 +353,9 @@ bool WindowHost::asFinger(window::Event& event) noexcept {
     case window::EventKind::CursorEntered:
     case window::EventKind::Wheel:
         return false;
+    case window::EventKind::InputStateReset:
+        fingerDown_ = fingerDown_ && !forgets(event);
+        return true;
     default:
         return true;
     }
@@ -404,11 +415,15 @@ bool WindowHost::forwarded(const window::Event& event) {
         return false;
     }
     case window::EventKind::FocusLost:
+    case window::EventKind::InputStateReset:
+        if (event.kind == window::EventKind::InputStateReset && !forgets(event)) {
+            return false;
+        }
         // Another window took the pointer, as an alt-tab or a system menu
         // does during a drag: the platform lets the press go without a
         // release. The viewport is told the pointer left, so the editor
         // calls off what the press held, and what moves after is no longer
-        // its. The window still hears it lost focus.
+        // its. The window still hears of it.
         if (std::exchange(forwardedPress_, false)) {
             forwardedOver_ = false;
             forwarding_.give({.kind = world_tooling::WindowInput::Kind::Leave});
@@ -793,6 +808,8 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
             const auto kHolds = [kHeld](window::Modifier modifier) {
                 return (kHeld & static_cast<std::uint16_t>(modifier)) != 0;
             };
+            // The first press after a reset may come with no move before it.
+            pointing_.pointAt(event->pointer.position.x, event->pointer.position.y);
             pointing_.pressed(
                 event->pointer.position.x,
                 event->pointer.position.y,
@@ -818,6 +835,8 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
             pointing_.pointAt(event->pointer.position.x, event->pointer.position.y);
         } else if (event->kind == window::EventKind::CursorLeft || event->kind == window::EventKind::FocusLost) {
             pointing_.left();
+        } else if (forgets(*event)) {
+            pointing_.calledOff();
         }
         // A field holding focus takes what is typed; the keys still
         // reach the players' input, whose gated actions they no longer move.

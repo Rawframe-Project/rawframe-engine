@@ -6,7 +6,9 @@
 // the text as arguments, never through a shell. Exit status 0 is OK or
 // Yes, and 1 Cancel or No, which closing a question also gives; 1 for OK
 // alone, and kdialog's 2, is the box closed. Where neither is there, the
-// library draws one itself on an X server (x11_message_box.c).
+// library draws one itself on an X server (x11_message_box.c). Where the
+// environment names no display, nothing is run: GTK exits 1 when it
+// cannot open one, which would read as an answer.
 
 #include "message_box.h"
 
@@ -17,6 +19,7 @@
 #include <errno.h>
 #include <spawn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 
@@ -96,6 +99,13 @@ static int Kdialog(const mwinMessageBoxDef* def)
     return Run(arguments);
 }
 
+// Whether a variable is set to something.
+MWIN_NODISCARD static bool IsSet(const char* name)
+{
+    const char* value = getenv(name);
+    return value != nullptr && value[0] != '\0';
+}
+
 // The button an exit status of zenity or kdialog answers.
 static mwinBoxButton ButtonOf(const mwinMessageBoxDef* def, int status)
 {
@@ -105,6 +115,13 @@ static mwinBoxButton ButtonOf(const mwinMessageBoxDef* def, int status)
 
 mwinResult mwinPlatformMessageBox(const mwinMessageBoxDef* def, mwinBoxButton* buttonOut)
 {
+    // A box shows on the compositor WAYLAND_DISPLAY names or the X server
+    // DISPLAY names, as the native backend reads them; without either,
+    // zenity would exit 1 unseen, as a box closed or refused does.
+    if (!IsSet("WAYLAND_DISPLAY") && !IsSet("DISPLAY"))
+    {
+        return mwin_errorUnsupported;
+    }
     int status = Zenity(def);
     // zenity answers 0 or 1; anything else was an error of its own.
     if (status == 0 || status == 1)

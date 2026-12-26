@@ -424,6 +424,8 @@ static void ReadDevices(mwinX11Platform* platform)
 {
     const mwinX11Api* api = &platform->api;
     platform->scroll = (mwinX11Scroll){0};
+    // A stroke goes on while the devices are read again.
+    mwinX11Pens before = platform->pens;
     platform->pens = (mwinX11Pens){0};
     mwinX11ClearTouchDevices(&platform->touches);
     xcb_input_list_input_devices_reply_t* list = mwinX11CheckInputDevices(
@@ -443,6 +445,7 @@ static void ReadDevices(mwinX11Platform* platform)
     }
     mwinReleaseSystemMemory(reply);
     mwinReleaseSystemMemory(list);
+    mwinX11KeepPens(&platform->pens, &before);
 }
 
 void mwinX11StartRawMotion(mwinX11Platform* platform)

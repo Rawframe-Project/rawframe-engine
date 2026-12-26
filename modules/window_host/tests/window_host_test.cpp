@@ -253,6 +253,8 @@ struct Watching final : window::Program {
 
 /// What an editor's viewport was handed, oldest first.
 std::vector<world_tooling::WindowInput::Kind> handed;
+/// Whether the pointer was over the window at each press its UI heard let go of.
+std::vector<bool> letGoOver;
 
 /// An editor that shows a game over its window's top left hundred pixels
 /// each way, and keeps what lands there.
@@ -261,6 +263,10 @@ public:
     result::Status start(composition::ParticipantContext& context) noexcept override {
         RAWFRAME_TRY_ASSIGN(forwarding_, context.capability(world_tooling::kForwarding));
         forwarding_->forwardOver(std::array<float, 4>{0, 0, 100, 100});
+        RAWFRAME_TRY_ASSIGN(pointing_, context.capability(view::kUiPointing));
+        pointing_->onRelease([this] {
+            letGoOver.push_back(pointing_->pointer().has_value());
+        });
         return {};
     }
     void stop() noexcept override {
@@ -273,13 +279,14 @@ public:
 
 private:
     world_tooling::Forwarding* forwarding_ = nullptr;
+    view::UiPointing* pointing_ = nullptr;
 };
 
 result::Result<composition::ParticipantOwner> makeShowing(composition::ParticipantContext&) noexcept {
     return composition::ParticipantOwner{new Showing};
 }
 
-constexpr std::array<std::string_view, 1> kForwarded = {world_tooling::kForwarding.name};
+constexpr std::array<std::string_view, 2> kForwarded = {world_tooling::kForwarding.name, view::kUiPointing.name};
 
 void registerShowing(composition::ParticipantRegistrar& registrar) noexcept {
     registrar.submit(composition::ParticipantDeclaration{
@@ -445,15 +452,15 @@ struct Covered final : window::Program {
     }
 };
 
-/// The window host, its platform reporting a press over the viewport,
-/// then the window's focus lost, then the pointer moved, a frame or two
-/// apart, as a platform does when another window takes the pointer
-/// during a drag.
+/// The window host, its platform reporting a press over the viewport, then `end`,
+/// at which the window forgets all that is held, then the pointer moved; and the
+/// same of a press beside the viewport. No press is ever told let go of.
 struct Pressing final : window::Program {
     window_host::WindowHost& host;
+    window::EventKind end;
     int frames = 0;
 
-    explicit Pressing(window_host::WindowHost& player) : host(player) {
+    Pressing(window_host::WindowHost& player, window::EventKind ending) : host(player), end(ending) {
     }
 
     result::Status start(window::Windows& windows) override {
@@ -466,10 +473,18 @@ struct Pressing final : window::Program {
             event.kind = window::EventKind::ButtonDown;
             event.pointer = {.position = {.x = 10, .y = 10}, .buttons = 1, .button = window::MouseButton::Left};
         } else if (frames == 5) {
-            event.kind = window::EventKind::FocusLost;
-        } else if (frames == 7) {
+            event.kind = window::EventKind::CursorMoved;
+            event.pointer = {.position = {.x = 20, .y = 10}, .buttons = 1};
+        } else if (frames == 7 || frames == 11) {
+            event.kind = end;
+        } else if (end == window::EventKind::Suspending && (frames == 8 || frames == 12)) {
+            event.kind = window::EventKind::Resumed;
+        } else if (frames == 9 || frames == 13) {
             event.kind = window::EventKind::CursorMoved;
             event.pointer = {.position = {.x = 200, .y = 200}};
+        } else if (frames == 10) {
+            event.kind = window::EventKind::ButtonDown;
+            event.pointer = {.position = {.x = 200, .y = 200}, .buttons = 1, .button = window::MouseButton::Left};
         }
         if (event.kind != window::EventKind::None && host.window().valid()) {
             RAWFRAME_EXPECT(window::testing::post(windows, event).has_value());
@@ -603,22 +618,30 @@ RAWFRAME_TEST(a_games_cursor_image_is_shown_until_it_asks_for_a_shape) {
     RAWFRAME_EXPECT(!watching.imaged.empty() && !watching.imaged.back());
 }
 
-RAWFRAME_TEST(a_press_handed_to_a_viewport_is_called_off_when_the_window_loses_focus) {
-    handed.clear();
-    auto configuration = composition::Configuration::parse("host.maximum_iterations = 12\n");
+RAWFRAME_TEST(a_press_is_called_off_when_the_window_loses_focus_or_forgets_it) {
+    auto configuration = composition::Configuration::parse("host.maximum_iterations = 18\n");
     RAWFRAME_EXPECT(configuration.has_value());
     if (!configuration.has_value()) {
         return;
     }
-    window_host::WindowHost player{host::HostRequest{
-        .role = composition::TargetRole::Client, .registrars = kShowing, .configuration = &*configuration}};
-    Pressing pressing{player};
-    RAWFRAME_EXPECT(window::testing::run(pressing, window::RunSettings{}).has_value());
-    // The press is handed over; the focus lost tells the viewport the
-    // pointer left, so it calls off what the press held, and the pointer
-    // moved outside it after is no longer its, as no press is held.
-    using Kind = world_tooling::WindowInput::Kind;
-    RAWFRAME_EXPECT((handed == std::vector<Kind>{Kind::Press, Kind::Leave}));
+    // A suspending application is told of what its window forgot alone, as
+    // Windows does when a menu takes a held button.
+    for (const window::EventKind kEnd : {window::EventKind::FocusLost, window::EventKind::Suspending}) {
+        handed.clear();
+        letGoOver.clear();
+        window_host::WindowHost player{host::HostRequest{
+            .role = composition::TargetRole::Client, .registrars = kShowing, .configuration = &*configuration}};
+        Pressing pressing{player, kEnd};
+        RAWFRAME_EXPECT(window::testing::run(pressing, window::RunSettings{}).has_value());
+        // The press is handed over. Its end tells the viewport the pointer left,
+        // so it calls off what the press held, and the pointer moved outside it
+        // after is no longer its, as no press is held.
+        using Kind = world_tooling::WindowInput::Kind;
+        RAWFRAME_EXPECT((handed == std::vector<Kind>{Kind::Press, Kind::Move, Kind::Leave}));
+        // The UI hears its press let go of over nothing, so that it drops
+        // nothing.
+        RAWFRAME_EXPECT(!letGoOver.empty() && !std::ranges::contains(letGoOver, true));
+    }
 }
 
 RAWFRAME_TEST(a_press_while_the_game_is_covered_reaches_nobody) {

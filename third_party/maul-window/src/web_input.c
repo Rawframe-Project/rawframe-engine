@@ -141,11 +141,13 @@ EM_JS(void, mwinPageWatchPointer, (const mwinContext* context, uint32_t slot), {
     // The DOM's buttons (left, middle, right, back, forward) as mwinMouseButton.
     const buttonOf = button => [1, 3, 2, 4, 5][button] || 0;
     const mouse = (e, phase, x, y) => {
-        if (phase === 0 && document.pointerLockElement === canvas) {
+        // Locked, a move is its motion alone, none where only a button
+        // changed.
+        if (phase !== 0 || document.pointerLockElement !== canvas) {
+            push(12, slot, phase, x, y, buttonOf(e.button), 0, 0, 0, modifiers(e));
+        } else if (e.movementX !== 0 || e.movementY !== 0) {
             push(14, slot, 0, e.movementX, e.movementY);
-            return;
         }
-        push(12, slot, phase, x, y, buttonOf(e.button), 0, 0, 0, modifiers(e));
         // A button pressed or let go while another is held moves.
         if (phase === 0 && e.button >= 0) {
             const held = (e.buttons & [1, 4, 2, 8, 16][e.button]) !== 0;
@@ -156,7 +158,9 @@ EM_JS(void, mwinPageWatchPointer, (const mwinContext* context, uint32_t slot), {
         const box = canvas.getBoundingClientRect();
         const x = e.clientX - box.left - canvas.clientLeft;
         const y = e.clientY - box.top - canvas.clientTop;
-        if (phase === 3 && e.pointerType !== 'touch') {
+        // Under a pointer lock every event comes here already, and asking
+        // for a capture throws.
+        if (phase === 3 && e.pointerType !== 'touch' && document.pointerLockElement === null) {
             canvas.setPointerCapture(e.pointerId);
         }
         if (e.pointerType === 'mouse') {
@@ -164,12 +168,12 @@ EM_JS(void, mwinPageWatchPointer, (const mwinContext* context, uint32_t slot), {
         } else if (e.pointerType === 'touch') {
             // Contacts: down, move, up, cancel.
             push(15, slot, [1, -1, -1, 0, 2, 3][phase], x, y, e.pressure, 0, 0, 0, e.pointerId);
-        } else if (phase !== 1 && phase !== 2) {
+        } else if (phase !== 1) {
             // A pen's down and up are its tip's; a barrel button pressed
             // while it hovers is a pointerdown too.
             const flags = ((e.buttons & 32) !== 0 ? 1 : 0) | ((e.buttons & 1) !== 0 ? 2 : 0) |
                           ((e.buttons & 2) !== 0 ? 4 : 0);
-            push(16, slot, 0, x, y, e.pressure, e.tiltX, e.tiltY, 0, flags);
+            push(16, slot, phase === 2 ? 2 : 0, x, y, e.pressure, e.tiltX, e.tiltY, 0, flags);
         }
     };
     // Phases: move, enter, leave, down, up, cancel.
@@ -273,11 +277,31 @@ static void OnText(mwinWebPlatform* platform, uint32_t slot, const mwinWebRecord
     Post(platform, slot, &event, record->timeMs);
 }
 
+// The browser took the mouse, for a drag of the page's: the releases of
+// the buttons still held will not come.
+static void OnMouseTaken(mwinWebPlatform* platform, uint32_t slot, double timeMs)
+{
+    mwinWebWindow* window = &platform->windows[slot];
+    if (window->buttons != 0)
+    {
+        window->buttons = 0;
+        mwinEvent reset = {.kind = mwin_eventInputStateReset};
+        Post(platform, slot, &reset, timeMs);
+    }
+}
+
+// The mouse. A release of a button not held, one pressed elsewhere on the
+// page or forgotten with a reset, posts nothing.
 static void OnMouse(mwinWebPlatform* platform, uint32_t slot, const mwinWebRecord* record)
 {
     static const mwinEventKind types[] = {mwin_eventCursorMoved, mwin_eventCursorEntered,
                                           mwin_eventCursorLeft, mwin_eventButtonDown,
                                           mwin_eventButtonUp};
+    if (record->code == mwin_webTaken)
+    {
+        OnMouseTaken(platform, slot, record->timeMs);
+        return;
+    }
     if (record->code < mwin_webMoved || record->code > mwin_webReleased)
     {
         return;
@@ -297,6 +321,10 @@ static void OnMouse(mwinWebPlatform* platform, uint32_t slot, const mwinWebRecor
         window->buttons |= mwinMouseBit(button);
         (void)mwinCountClick(&window->clickCounter, button, position,
                              mwinWebNanoseconds(record->timeMs));
+    }
+    else if ((window->buttons & mwinMouseBit(button)) == 0)
+    {
+        return;
     }
     else
     {
@@ -329,18 +357,30 @@ static void OnTouch(mwinWebPlatform* platform, uint32_t slot, const mwinWebRecor
     Post(platform, slot, &event, record->timeMs);
 }
 
-// A pen: its barrel button's changes, then its tip's or where it is.
+// A pen: its barrel button's changes, then its tip's or where it is. One
+// pressed on the canvas is captured and leaves it only once let go; one
+// that came pressed is not, so what it holds as it leaves is let go of
+// there: the page is told of no release elsewhere.
 static void OnPen(mwinWebPlatform* platform, uint32_t slot, const mwinWebRecord* record)
 {
     mwinWebWindow* window = &platform->windows[slot];
     mwinPenFlags flags =
         (mwinPenFlags)(record->extra & (mwin_penEraser | mwin_penContact | mwin_penBarrel));
+    float pressure = mwinWebUnit(record->z);
+    if (record->code == mwin_webLeft)
+    {
+        flags = window->penFlags & mwin_penEraser;
+        pressure = 0.0f;
+        if (flags == window->penFlags)
+        {
+            return;
+        }
+    }
     // Tilts within 90 degrees of upright.
     float tiltX = record->w < -90.0f ? -90.0f : record->w > 90.0f ? 90.0f : record->w;
     float tiltY = record->v < -90.0f ? -90.0f : record->v > 90.0f ? 90.0f : record->v;
     mwinEvent event = {0};
-    event.data.pen =
-        (mwinPenEvent){{record->x, record->y}, mwinWebUnit(record->z), tiltX, tiltY, flags, 0};
+    event.data.pen = (mwinPenEvent){{record->x, record->y}, pressure, tiltX, tiltY, flags, 0};
     if (((flags ^ window->penFlags) & mwin_penBarrel) != 0)
     {
         event.kind =

@@ -44,6 +44,8 @@ public:
             Released,
             Wheeled,
             Left,
+            /// What was pressed is held no longer, and no release of it comes.
+            CalledOff,
             /// The window moved or changed size: `x`, `y` its place on the
             /// desktop, `width`, `height` its logical size.
             Placed,

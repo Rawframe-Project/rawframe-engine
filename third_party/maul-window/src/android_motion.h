@@ -126,9 +126,12 @@ typedef struct mwinAndroidPointers
     uint64_t doubleClickNs;
 } mwinAndroidPointers;
 
-// Posts what a sample tells of the window in a slot.
+// Posts what a sample tells of the window in a slot, its values repaired
+// first: a position, orientation or scrolling that is not finite is 0, a
+// tilt is kept from upright to flat (NaN as upright) and a pressure from
+// 0 to 1 (NaN as 0).
 void mwinAndroidMotionSample(mwinContext* context, uint32_t slot, mwinAndroidPointers* pointers,
-                             const mwinAndroidMotion* motion);
+                             const mwinAndroidMotion* sample);
 
 // Forgets the pointers (the application suspending): touches, the pen's
 // contact, the cursor's buttons, its being over the window.

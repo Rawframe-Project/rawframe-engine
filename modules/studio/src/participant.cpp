@@ -542,8 +542,13 @@ result::Status ShellParticipant::start(composition::ParticipantContext& context)
         // Where it was let go is read as it is told: a loaded Studio's next
         // frame may come after the pointer has gone on to the next press.
         pointing_->onRelease([this] {
+            const std::optional<std::array<float, 2>> kAt = pointerLaidOut();
+            if (!kAt.has_value()) {
+                callOffPress(0);
+                return;
+            }
             released_ = true;
-            releasedAt_ = pointerLaidOut();
+            releasedAt_ = kAt;
             docking_.releasedApart.reset();
         });
     }

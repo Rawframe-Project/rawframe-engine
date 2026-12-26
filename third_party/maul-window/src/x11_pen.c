@@ -87,6 +87,31 @@ mwinX11Pen* mwinX11FindPen(mwinX11Pens* pens, uint16_t device)
     return nullptr;
 }
 
+void mwinX11KeepPens(mwinX11Pens* pens, const mwinX11Pens* before)
+{
+    for (uint32_t i = 0; i < pens->count; i++)
+    {
+        mwinX11Pen* pen = &pens->pens[i];
+        for (uint32_t j = 0; j < before->count; j++)
+        {
+            const mwinX11Pen* old = &before->pens[j];
+            if (old->device != pen->device)
+            {
+                continue;
+            }
+            pen->flags = old->flags;
+            for (int axis = 0; axis < mwin_x11PenAxes; axis++)
+            {
+                if (pen->numbers[axis] >= 0 && pen->numbers[axis] == old->numbers[axis])
+                {
+                    pen->values[axis] = old->values[axis];
+                }
+            }
+            break;
+        }
+    }
+}
+
 // Keeps the values of the pen's valuators an event carries.
 static void ReadAxes(mwinX11Pen* pen, const uint32_t* mask, int words,
                      const xcb_input_fp3232_t* values, int count)
