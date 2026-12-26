@@ -644,19 +644,21 @@ RAWFRAME_TEST(AMeteredExposureFindsTheScenesLight) {
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
         return render_scene::engineMesh(id);
     };
-    // A dim sky of 50 candela per square meter and nothing else, the camera
-    // starting from a sunny day's EV100 of 15, metered at ten EV a second,
-    // a tenth of a second a frame.
+    // A dim sky of 50 candela per square meter and nothing else, after one as
+    // bright as a sunny day's EV100 of 15, metered at ten EV a second, a tenth of
+    // a second a frame.
     SceneFrame frame = looking();
     frame.lights.sun = {0, 0, 0};
     frame.lights.ground = {0, 0, 0};
-    frame.lights.sky = {50, 50, 50};
+    frame.lights.sky = {4096, 4096, 4096};
     frame.shadows.count = 0;
     frame.metering = {
         .enabled = true,
         .settings =
             {.minimum = 0, .maximum = 20, .brighten = 10, .darken = 10, .compensation = 0, .low = 0.1F, .high = 0.9F},
         .elapsed = 0.1F};
+    static_cast<void>(drawn(**framer, **made, frame, kMeshes));
+    frame.lights.sky = {50, 50, 50};
     std::vector<int> shades;
     for (int drawnFrames = 0; drawnFrames < 14; ++drawnFrames) {
         const auto kPixels = drawn(**framer, **made, frame, kMeshes);
@@ -700,6 +702,45 @@ RAWFRAME_TEST(AMeteredExposureFindsTheScenesLight) {
         // nobody sees a dark picture at a cut.
         RAWFRAME_EXPECT(std::abs(at(*kAtOnce, 32, 32)[0] - shades.back()) < 3 &&
                         std::abs(at(*kThen, 32, 32)[0] - shades.back()) < 3);
+    }
+    // A game's first frame lacks what has not come yet, here the dark wall that
+    // fills the view: the one it is first there in stands at its light, not on
+    // its way from the sky's.
+    auto coming = render_scene_gpu::SceneRenderer::create(*kDevice);
+    frame.draws = {box(6, 4, {0.05F, 0.05F, 0.05F, 1})};
+    frame.metering.snap = true;
+    static_cast<void>(drawn(**framer, **coming, frame, [](std::uint64_t) {
+        return nullptr;
+    }));
+    frame.metering.snap = false;
+    const auto kCame = drawn(**framer, **coming, frame, kMeshes);
+    std::optional<std::vector<std::byte>> settled;
+    for (int each = 0; each < 12; ++each) {
+        settled = drawn(**framer, **coming, frame, kMeshes);
+    }
+    RAWFRAME_EXPECT(kCame.has_value() && settled.has_value());
+    if (kCame.has_value() && settled.has_value()) {
+        std::printf("a wall that came: %d at first, then %d\n", at(*kCame, 32, 32)[0], at(*settled, 32, 32)[0]);
+        RAWFRAME_EXPECT(std::abs(at(*kCame, 32, 32)[0] - at(*settled, 32, 32)[0]) < 3);
+    }
+    // A cut from day into a room whose lamps are lit a frame later: the eye goes
+    // at once by the first picture that has light, so the one after it is right.
+    frame.draws.clear();
+    frame.lights.sky = {4096, 4096, 4096};
+    for (int each = 0; each < 12; ++each) {
+        static_cast<void>(drawn(**framer, **coming, frame, kMeshes));
+    }
+    frame.lights.sky = {0, 0, 0};
+    frame.metering.snap = true;
+    static_cast<void>(drawn(**framer, **coming, frame, kMeshes));
+    frame.lights.sky = {50, 50, 50};
+    frame.metering.snap = false;
+    static_cast<void>(drawn(**framer, **coming, frame, kMeshes));
+    const auto kLitUp = drawn(**framer, **coming, frame, kMeshes);
+    RAWFRAME_EXPECT(kLitUp.has_value());
+    if (kLitUp.has_value()) {
+        std::printf("lamps lit after a cut: %d\n", at(*kLitUp, 32, 32)[0]);
+        RAWFRAME_EXPECT(std::abs(at(*kLitUp, 32, 32)[0] - shades.back()) < 3);
     }
 }
 

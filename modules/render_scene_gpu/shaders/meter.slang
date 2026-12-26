@@ -106,6 +106,8 @@ void adapt()
     }
     if (total == 0.0)
     {
+        // One that was to go at once does so with the next picture that has light.
+        exposure[0].value.w = meter.snap.x > 0.5 ? 0.0 : exposure[0].value.w;
         return;
     }
     const float low = meter.fractions.x * total;
@@ -135,9 +137,11 @@ void adapt()
     const float target = clamp(metered - lerp(meter.dusk.z, meter.fractions.z, lit), meter.bounds.x, meter.bounds.y);
     const float now = exposure[0].value.x;
     const float change = target - now;
-    const float moved = meter.snap.x > 0.5 ? change
+    // The last is one once a picture with light was metered: until then nothing
+    // is known to move from.
+    const float moved = meter.snap.x > 0.5 || exposure[0].value.w < 0.5 ? change
                         : change < 0.0       ? max(change, -meter.bounds.z * meter.fractions.w)
                                            : min(change, meter.bounds.w * meter.fractions.w);
     const float ev = clamp(now + moved, meter.bounds.x, meter.bounds.y);
-    exposure[0].value = float4(ev, 1.0 / (1.2 * exp2(ev)), exp2(now - ev), 0.0);
+    exposure[0].value = float4(ev, 1.0 / (1.2 * exp2(ev)), exp2(now - ev), 1.0);
 }
