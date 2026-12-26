@@ -919,6 +919,36 @@ static void call_fills(Ages *ages, const KestIrOp *op, uint32_t class,
     }
 }
 
+// The class of those `level` in from those of one, three being as far in as
+// that and further.
+static uint32_t class_at(Ages *ages, uint32_t class, uint32_t level) {
+    for (uint32_t i = 0; i < level; i++) {
+        class = inside_class(ages, class);
+    }
+    if (level == KEST_INSIDE_LEVELS - 1u) {
+        one_class(ages, class, inside_class(ages, class));
+    }
+    return class;
+}
+
+// What a call gives back may be what it made and put into something it was
+// handed, into one of the types in `made`, or have a part of that in it. So
+// what is of one type in both may be one.
+static void put_away(Ages *ages, KestIrRef given, KestIrRef into,
+                     uint64_t made) {
+    KestInside gives = value_holds(ages, given);
+    KestInside takes = value_holds(ages, into);
+    for (uint32_t in = 1; in < KEST_INSIDE_LEVELS; in++) {
+        uint64_t types = kest_inside_put(&takes, made, in);
+        for (uint32_t out = 0; types != 0 && out < KEST_INSIDE_LEVELS; out++) {
+            if ((kest_inside_types(&gives, out) & types) != 0) {
+                one_class(ages, class_at(ages, class_of(ages, given), out),
+                          class_at(ages, class_of(ages, into), in));
+            }
+        }
+    }
+}
+
 // What a call may do with what it is handed: put it into anything it is handed
 // that takes it, as far as its body is known to, and give it back, or
 // something new that holds it. A kind says what may go where, and for arrays
@@ -971,6 +1001,17 @@ static void call_flows(Ages *ages, const KestIrOp *op, uint32_t depth) {
         return;
     }
     KestInside given = value_holds(ages, op->dest);
+    at = 0;
+    for (uint32_t a = 0; makes && a < op->arg_count; a++) {
+        KestIrRef ref = arg_of(body, op, a);
+        uint64_t slots = arg_slots(body, ref, &at);
+        if (ref != KEST_IR_NONE && (slots & puts.made_into) != 0) {
+            put_away(ages, op->dest, ref, puts.made);
+        }
+    }
+    if (ages->starved) {
+        return;
+    }
     uint64_t back = given.itself_types & puts.back;
     for (uint32_t a = 0; a < op->arg_count; a++) {
         KestIrRef ref = arg_of(body, op, a);
@@ -1486,9 +1527,13 @@ static const KestIrOp *made_by(const KestIrBody *body, KestIrRef ref) {
 }
 
 // What a function puts into what its caller was handed, by what it was handed
-// for each parameter, is what the caller puts there.
+// for each parameter, is what the caller puts there. So is what the caller puts
+// into what the function gives back, where that may be what it put there:
+// `arrays` is whose the arrays and stores in it are.
 static void put_by(KestIrPuts *caller, const KestIrPuts *callee,
-                   const KestIrHanded *args, uint32_t count) {
+                   const KestIrHanded *args, uint32_t count,
+                   const KestIrHanded *given, uint64_t arrays) {
+    uint64_t gives = given->held.itself_types | given->held.within_types;
     uint64_t from = 0;
     uint64_t laid = 0;
     bool made = false;
@@ -1525,6 +1570,13 @@ static void put_by(KestIrPuts *caller, const KestIrPuts *callee,
         if (makes != 0) {
             caller->made |= makes;
             caller->made_into |= one->into;
+            if ((kest_inside_taken(one->held, makes) & HOLDS_HANDLE) != 0 &&
+                (one->held.within_types & gives) != 0) {
+                caller->handed |= makes;
+                caller->into |= one->into;
+                caller->from |= given->from;
+                caller->laid |= arrays;
+            }
         }
     }
 }
@@ -1552,7 +1604,8 @@ static bool puts_there(const KestIrProgram *program, const KestIrOp *op,
             continue;
         }
         KestIrPuts does = {.known = true};
-        put_by(&does, &program->puts[on->callee], on->args, on->arg_count);
+        put_by(&does, &program->puts[on->callee], on->args, on->arg_count,
+               &on->given, on->laid);
         uint64_t in = wrong->makes ? does.made_into : does.into;
         if (((wrong->makes ? does.made : does.handed) & types) != 0 &&
             (in & into) != 0 && (wrong->makes || (does.from & from) != 0)) {
@@ -1980,11 +2033,11 @@ static bool owners(Ages *ages) {
     return true;
 }
 
-// Whose a value is and what is inside it, at any depth: everything, or the
-// arrays and stores alone.
-static uint64_t whose_all(const Ages *ages, KestIrRef ref, bool arrays) {
+// Whose what is inside a value is, at any depth: everything, or the arrays and
+// stores alone.
+static uint64_t whose_inside(const Ages *ages, KestIrRef ref, bool arrays) {
     const uint64_t *inside = arrays ? ages->whose_arrays : ages->whose;
-    uint64_t whose = ages->whose[ref];
+    uint64_t whose = 0;
     KestRound round = {0};
     for (uint32_t in = ages->class_of[ref]; in != KEST_IR_NONE;
          in = ages->inner[in]) {
@@ -1995,6 +2048,10 @@ static uint64_t whose_all(const Ages *ages, KestIrRef ref, bool arrays) {
         whose |= inside[ages->classes + in];
     }
     return whose;
+}
+
+static uint64_t whose_all(const Ages *ages, KestIrRef ref, bool arrays) {
+    return ages->whose[ref] | whose_inside(ages, ref, arrays);
 }
 
 // Those that hold an array or a store that was there before, by whose: one of
@@ -2095,10 +2152,10 @@ static bool summed(Ages *ages) {
                 mine.laid |= whose_all(ages, ref, true);
             }
         }
-        KestIrRef given = arg_of(body, op, 0);
-        if (op->kind == KEST_IR_GIVE && given != KEST_IR_NONE &&
-            ages->old[given] == 0) {
-            mine.back |= value_holds(ages, given).itself_types;
+        KestIrRef gives_back = arg_of(body, op, 0);
+        if (op->kind == KEST_IR_GIVE && gives_back != KEST_IR_NONE &&
+            ages->old[gives_back] == 0) {
+            mine.back |= value_holds(ages, gives_back).itself_types;
         }
         if (!calls_out(op->kind)) {
             continue;
@@ -2120,6 +2177,14 @@ static bool summed(Ages *ages) {
                 takes |= args[count++].takes;
             }
         }
+        KestIrHanded given = {0};
+        uint64_t laid = 0;
+        if (op->dest != KEST_IR_NONE &&
+            (value_holds(ages, op->dest).itself & HOLDS_HANDLE) != 0) {
+            given.held = value_holds(ages, op->dest);
+            given.from = whose_inside(ages, op->dest, false);
+            laid = whose_inside(ages, op->dest, true);
+        }
         // What the host kept is there before the body too, and no argument.
         bool gives = op->reaches_kept && youngest_handed(ages, op) > 0;
         if (takes == 0 && !op->reaches_kept) {
@@ -2127,7 +2192,7 @@ static bool summed(Ages *ages) {
         }
         if (op->kind != KEST_IR_CALL) {
             KestIrPuts puts = puts_of(program, op);
-            put_by(&mine, &puts, args, count);
+            put_by(&mine, &puts, args, count, &given, laid);
             if (op->reaches_kept) {
                 mine.handed |= puts.handed;
                 mine.made |= puts.made | (gives ? puts.handed : 0);
@@ -2137,6 +2202,8 @@ static bool summed(Ages *ages) {
                                                       .next = KEST_IR_NONE,
                                                       .arg_count = count,
                                                       .args = args,
+                                                      .given = given,
+                                                      .laid = laid,
                                                       .kept = op->reaches_kept,
                                                       .kept_made = gives,
                                                       .source = body->source,
@@ -2308,7 +2375,8 @@ static bool handed_on(KestIrProgram *program, KestArena *arena) {
                 .into = KEST_ANY_SLOT,
                 .made_into = KEST_ANY_SLOT,
             };
-            put_by(caller, &ANYTHING, one->args, one->arg_count);
+            put_by(caller, &ANYTHING, one->args, one->arg_count, &one->given,
+                   one->laid);
             caller->made |= one->kept ? UINT64_MAX : 0;
             caller->handed |= one->kept ? UINT64_MAX : 0;
             joined_by(caller);
@@ -2326,7 +2394,8 @@ static bool handed_on(KestIrProgram *program, KestArena *arena) {
             const KestIrHandsOn *one = &program->hands_on[h];
             KestIrPuts *caller = &program->puts[one->caller];
             KestIrPuts was = *caller;
-            put_by(caller, &puts, one->args, one->arg_count);
+            put_by(caller, &puts, one->args, one->arg_count, &one->given,
+                   one->laid);
             if (one->kept) {
                 caller->made |= puts.made | (one->kept_made ? puts.handed : 0);
                 caller->handed |= puts.handed;

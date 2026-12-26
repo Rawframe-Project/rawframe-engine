@@ -2279,7 +2279,8 @@ typedef struct {
 } InsideEdges;
 
 static const KestInside HOLDS_ANYTHING = {
-    KEST_INSIDE_ALL, KEST_INSIDE_ALL, KEST_INSIDE_ALL, UINT64_MAX, UINT64_MAX};
+    KEST_INSIDE_ALL, KEST_INSIDE_ALL, KEST_INSIDE_ALL,
+    UINT64_MAX,      UINT64_MAX,      {UINT64_MAX, UINT64_MAX, UINT64_MAX}};
 
 // The same for two that are one type: out of the words the type is made of, as
 // far down as one is usually written.
@@ -2412,17 +2413,25 @@ static bool holds_more(KestInside *holder, const KestInside *now, bool within) {
         holder->first |= now->itself;
         holder->further |= now->first | now->further;
         holder->within_types |= now->itself_types | now->within_types;
+        holder->inner_types[0] |= now->itself_types;
+        holder->inner_types[1] |= now->inner_types[0];
+        holder->inner_types[2] |= now->inner_types[1] | now->inner_types[2];
     } else {
         holder->itself |= now->itself;
         holder->first |= now->first;
         holder->further |= now->further;
         holder->itself_types |= now->itself_types;
         holder->within_types |= now->within_types;
+        for (uint32_t i = 0; i < KEST_INSIDE_LEVELS - 1u; i++) {
+            holder->inner_types[i] |= now->inner_types[i];
+        }
     }
     return had.itself != holder->itself || had.first != holder->first ||
            had.further != holder->further ||
            had.itself_types != holder->itself_types ||
-           had.within_types != holder->within_types;
+           had.within_types != holder->within_types ||
+           memcmp(had.inner_types, holder->inner_types,
+                  sizeof had.inner_types) != 0;
 }
 
 static bool held_by(InsideEdges *edges, KestInsideOne *held, uint32_t holder,
@@ -2551,6 +2560,20 @@ bool kest_been_round(KestRound *round, uint32_t at) {
         round->until = round->until == 0 ? 1 : round->until * 2;
     }
     return false;
+}
+
+uint64_t kest_inside_types(const KestInside *held, uint32_t level) {
+    return level == 0 ? held->itself_types : held->inner_types[level - 1u];
+}
+
+uint64_t kest_inside_put(const KestInside *held, uint64_t into,
+                         uint32_t level) {
+    uint32_t last = KEST_INSIDE_LEVELS - 1u;
+    uint64_t around = level == last ? held->inner_types[last - 1u] : 0;
+    for (uint32_t i = 0; i < level; i++) {
+        around |= kest_inside_types(held, i);
+    }
+    return (around & into) != 0 ? kest_inside_types(held, level) : 0;
 }
 
 unsigned kest_inside_taken(KestInside held, uint64_t into) {
@@ -2808,6 +2831,85 @@ KestType *kest_held_as(KestProgram *program, KestType *given) {
                   given->no_alloc, given->no_host, given->deterministic);
     }
     return given->held;
+}
+
+// A type like another, with nothing yet of what it is made of.
+static KestType *like_it(KestArena *arena, const KestType *type) {
+    KestType *made = KEST_ARENA_NEW(arena, KestType);
+    if (made != NULL) {
+        made->tag = type->tag;
+        made->count = type->count;
+        made->param_count = type->param_count;
+        made->slots = type->slots;
+        made->byte_size = type->byte_size;
+        made->byte_align = type->byte_align;
+        made->spread = type->spread;
+        made->deep = type->deep;
+    }
+    return made;
+}
+
+// The type that values of both fit, promising the most (`less`), or that fits
+// both, promising the least. It goes where `fits` lets two types differ in what
+// their functions promise: into an optional, a run and a function, and in what
+// a function takes it goes the other way round. `a` where they differ in more,
+// which then does not do for `b`.
+static KestType *type_between(KestArena *arena, KestType *a, KestType *b,
+                              bool less) {
+    if (a == NULL || b == NULL || a->tag != b->tag ||
+        (less ? kest_type_equal(b, a) : kest_type_equal(a, b))) {
+        return a;
+    }
+    if (a->tag == KEST_T_OPTIONAL ||
+        (a->tag == KEST_T_FIXED && a->count == b->count)) {
+        KestType *element = type_between(arena, a->element, b->element, less);
+        if (element == a->element) {
+            return a;
+        }
+        KestType *made = element == NULL ? NULL : like_it(arena, a);
+        if (made != NULL) {
+            made->element = element;
+        }
+        return made;
+    }
+    if (a->tag != KEST_T_FN || a->block || b->block ||
+        a->param_count != b->param_count) {
+        return a;
+    }
+    KestType *made = like_it(arena, a);
+    if (made == NULL) {
+        return NULL;
+    }
+    made->params = KEST_ARENA_ARRAY(arena, KestType *,
+                                    a->param_count == 0 ? 1 : a->param_count);
+    if (made->params == NULL) {
+        return NULL;
+    }
+    for (uint32_t i = 0; i < a->param_count; i++) {
+        made->params[i] =
+            type_between(arena, a->params[i], b->params[i], !less);
+        if (made->params[i] == NULL) {
+            return NULL;
+        }
+    }
+    made->result = type_between(arena, a->result, b->result, less);
+    if (made->result == NULL && a->result != NULL) {
+        return NULL;
+    }
+    made->no_alloc =
+        less ? a->no_alloc && b->no_alloc : a->no_alloc || b->no_alloc;
+    made->no_host = less ? a->no_host && b->no_host : a->no_host || b->no_host;
+    made->deterministic = less ? a->deterministic && b->deterministic
+                               : a->deterministic || b->deterministic;
+    return made;
+}
+
+KestType *kest_either_of(KestArena *arena, KestType *a, KestType *b) {
+    KestType *both = type_between(arena, a, b, true);
+    return both == NULL || both == a ||
+                   (kest_type_equal(a, both) && kest_type_equal(b, both))
+               ? both
+               : a;
 }
 
 // Made where it was written, which is where one that is too big is refused.
@@ -6559,6 +6661,8 @@ static bool fits(const KestType *a, const KestType *b, bool exact) {
         return false;
     }
     switch (a->tag) {
+    case KEST_T_VOID:
+        return true;
     case KEST_T_INT:
         return a->width == b->width && a->is_signed == b->is_signed;
     case KEST_T_FLOAT:
@@ -6619,7 +6723,6 @@ static bool fits(const KestType *a, const KestType *b, bool exact) {
     case KEST_T_PARAM:
         return a->name != NULL && b->name != NULL &&
                strcmp(a->name, b->name) == 0;
-    case KEST_T_VOID:
     case KEST_T_BOOL:
     case KEST_T_TEXT:
     case KEST_T_ENUM:

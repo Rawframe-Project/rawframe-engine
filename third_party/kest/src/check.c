@@ -4957,6 +4957,17 @@ static KestType *check_field(Checker *checker, KestExpr *expr,
     return error_type(checker);
 }
 
+// The type of what may be either of two: where they hold functions, one that
+// promises what both do, whichever is written first.
+static KestType *either_of(Checker *checker, KestType *a, KestType *b) {
+    KestType *both = kest_either_of(checker->program->arena, a, b);
+    if (both == NULL && a != NULL) {
+        checker->out_of_memory = true;
+        return a;
+    }
+    return both;
+}
+
 // The elements decide the type, so the first one that resolves sets it and
 // the rest are measured against it.
 static KestType *check_array(Checker *checker, KestExpr *expr,
@@ -4992,9 +5003,14 @@ static KestType *check_array(Checker *checker, KestExpr *expr,
         }
         if (element == NULL || element->tag == KEST_T_ERROR) {
             element = item;
-        } else if (!kest_type_equal(item, element)) {
-            expected_but(checker, expr->array.items[i]->span, element, item,
-                         "this element");
+        } else {
+            // One of several functions, unless it is written which they are.
+            element =
+                wanted == NULL ? either_of(checker, element, item) : element;
+            if (!kest_type_equal(item, element)) {
+                expected_but(checker, expr->array.items[i]->span, element, item,
+                             "this element");
+            }
         }
     }
 
@@ -5798,7 +5814,13 @@ static KestType *check_match(Checker *checker, KestExpr *expr,
     if (given == NULL) {
         return error_type(checker);
     }
-    // Now that what it gives is settled, every arm has to give that.
+    // Now that what it gives is settled, every arm has to give that. One of
+    // several functions promises what all of them do.
+    for (uint32_t a = 0; a < choose->arm_count; a++) {
+        if (choose->arms[a].value != NULL) {
+            given = either_of(checker, given, choose->arms[a].value->type);
+        }
+    }
     for (uint32_t a = 0; a < choose->arm_count; a++) {
         KestExpr *value = choose->arms[a].value;
         if (value == NULL) {
@@ -6328,6 +6350,7 @@ static KestType *check_branch(Checker *checker, KestExpr *expr,
     }
     KestExpr *second =
         branch->otherwise != NULL ? branch->otherwise : branch->else_value;
+    given = either_of(checker, given, other);
     if (second != NULL) {
         if (is_literal(second) && second->type != NULL &&
             second->type->tag == given->tag) {

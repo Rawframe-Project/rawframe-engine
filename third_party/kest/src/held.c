@@ -261,6 +261,9 @@ static Called call_with(KestHeld *held, KestRuntime *runtime, int32_t entry,
     held->frame_room = 0;
     held->busy++;
     bool went = kest_call(runtime, entry, frame, wide);
+    // Asked before a function of the host's is handed the report, which may
+    // call this machine and run it out of room itself.
+    bool no_room = kest_runtime_ran_out(runtime) != ran_out;
     if (!went) {
         if (held->write != NULL) {
             kest_report_to(runtime, held->write, held->own, KEST_FORM_TEXT);
@@ -273,8 +276,7 @@ static Called call_with(KestHeld *held, KestRuntime *runtime, int32_t entry,
     held->frame = frame;
     held->frame_room = frame_room;
     if (!went) {
-        return kest_runtime_ran_out(runtime) != ran_out ? CALL_NO_ROOM
-                                                        : CALL_REFUSED;
+        return no_room ? CALL_NO_ROOM : CALL_REFUSED;
     }
     *answered = frame;
     return CALLED;
@@ -583,6 +585,42 @@ static size_t heard_line(FILE *heard, long at, char *said, size_t room,
     return used;
 }
 
+// Every door this host has called from `first` on, held to being there in a new
+// machine, taking what it took beyond the world and giving what it gave.
+static bool doors_fit(KestHeld *held, KestRuntime *fresh, int32_t restore,
+                      const KestLayout *shape, uint32_t first, char *said,
+                      size_t room) {
+    for (uint32_t i = first; i < held->door_count; i++) {
+        const Door *door = &held->doors[i];
+        int32_t entry = -1;
+        bool there = kest_entry(fresh, door->name, &entry);
+        uint64_t takes = 0;
+        uint64_t gives = 0;
+        bool asked =
+            !there || (taken_past(fresh, entry, shape->slots, &takes) &&
+                       given(fresh, entry, &gives));
+        bool took = there &&
+                    slots_past(fresh, entry, shape->slots) == door->beyond &&
+                    takes == door->takes;
+        bool gave =
+            there && (door->gives_world
+                          ? gives_type(fresh, entry, type_given(fresh, restore))
+                          : gives == door->gives);
+        if (!asked || !took || !gave) {
+            return refused(said, room,
+                           !asked   ? "refused: there was no room to ask what "
+                                      "`%s` takes"
+                           : !there ? "refused: the new program has no `%s`"
+                           : !took  ? "refused: `%s` takes something other "
+                                      "than it took"
+                                    : "refused: `%s` gives something other "
+                                      "than it gave",
+                           door->name);
+        }
+    }
+    return true;
+}
+
 static bool reloaded(KestHeld *held, const char *path, char *said,
                      size_t room) {
     const char *from = path == NULL ? held->path : path;
@@ -667,38 +705,13 @@ static bool reloaded(KestHeld *held, const char *path, char *said,
                        NULL);
     }
 
-    // Every door this host has called, held to being there, taking what it
-    // took beyond the world and giving what it gave. Asked before anything is
-    // saved, because this is the refusal that costs nothing to back out of.
-    for (uint32_t i = 0; i < held->door_count; i++) {
-        const Door *door = &held->doors[i];
-        int32_t entry = -1;
-        bool there = kest_entry(fresh, door->name, &entry);
-        uint64_t takes = 0;
-        uint64_t gives = 0;
-        bool asked =
-            !there || (taken_past(fresh, entry, shape->slots, &takes) &&
-                       given(fresh, entry, &gives));
-        bool took = there &&
-                    slots_past(fresh, entry, shape->slots) == door->beyond &&
-                    takes == door->takes;
-        bool gave =
-            there && (door->gives_world
-                          ? gives_type(fresh, entry, type_given(fresh, restore))
-                          : gives == door->gives);
-        if (!asked || !took || !gave) {
-            kest_runtime_free(fresh);
-            kest_build_free(candidate);
-            return refused(said, room,
-                           !asked   ? "refused: there was no room to ask what "
-                                      "`%s` takes"
-                           : !there ? "refused: the new program has no `%s`"
-                           : !took  ? "refused: `%s` takes something other "
-                                      "than it took"
-                                    : "refused: `%s` gives something other "
-                                      "than it gave",
-                           door->name);
-        }
+    // Asked before anything is saved, because this is the refusal that costs
+    // nothing to back out of.
+    uint32_t doors = held->door_count;
+    if (!doors_fit(held, fresh, restore, shape, 0, said, room)) {
+        kest_runtime_free(fresh);
+        kest_build_free(candidate);
+        return false;
     }
 
     // Saved by the running machine, and copied out of it before it goes.
@@ -789,6 +802,15 @@ static bool reloaded(KestHeld *held, const char *path, char *said,
                        "refused: `restore` would not make a world of what "
                        "was saved%s",
                        NULL);
+    }
+
+    // A function of the host's that `save` or `restore` called may have called
+    // a door this host had not called before.
+    if (!doors_fit(held, fresh, restore, shape, doors, said, room)) {
+        free(world);
+        kest_runtime_free(fresh);
+        kest_build_free(candidate);
+        return false;
     }
 
     // Published: the old machine and its build go now and not before.

@@ -285,6 +285,33 @@ RAWFRAME_TEST(AMachineRefusedTwiceInsideScratchRunsOn) {
     RAWFRAME_EXPECT(kAsk(2) == 3);
 }
 
+// `row` lies in `all` too, so `again` is `row`, and the text would go into `names`,
+// which outlives the block: until Kest 0.23.1 it was read there after its memory
+// was given back.
+RAWFRAME_TEST(NoTextOfAScratchBlockGetsOutByWhatACallGaveBack) {
+    const std::array<SourceFile, 1> kFiles = {SourceFile{.path = "main.kest",
+                                                         .text = "module t\n"
+                                                                 "\n"
+                                                                 "fn addRow(all: [[[text]]]) -> [[text]] {\n"
+                                                                 "    let row: [[text]] = array()\n"
+                                                                 "    push(all, row)\n"
+                                                                 "    return row\n"
+                                                                 "}\n"
+                                                                 "\n"
+                                                                 "fn step(names: [text], n: i32) {\n"
+                                                                 "    scratch {\n"
+                                                                 "        let all: [[[text]]] = array()\n"
+                                                                 "        let row = addRow(all)\n"
+                                                                 "        push(row, names)\n"
+                                                                 "        let again = all[0][0]\n"
+                                                                 "        again[0] = \"made {n} here\"\n"
+                                                                 "    }\n"
+                                                                 "}\n"}};
+    std::string report;
+    RAWFRAME_EXPECT(refusedWith(Program::compile(kFiles, {}, &report), KestError::DoesNotCompile) &&
+                    report.contains("K0507"));
+}
+
 RAWFRAME_TEST(DoorsAreCheckedBeforeAnythingRuns) {
     const auto kProgram = compile(kDoors);
     Doorway doorway;
