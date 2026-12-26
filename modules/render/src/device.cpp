@@ -1,5 +1,6 @@
 #include "rawframe/render/device.h"
 
+#include "cards.h"
 #include "present.h"
 #include "rawframe/execution/companion.h"
 #include "rawframe/render/builds.h"
@@ -112,10 +113,18 @@ private:
     PFN_vkGetInstanceProcAddr entry_ = nullptr;
 };
 
-/// The system's Vulkan devices, each its name and the Vulkan it offers
-/// ("name 1.1.128"), apart by commas: what a machine has when Maul RHI
-/// lists no adapter, which it does for any below Vulkan 1.3. Empty where there is no loader or no device.
-std::string vulkanDevicesSeen() {
+/// A Vulkan device of the system: its name, the Vulkan it offers ("1.1.128"),
+/// and whether it is a rasterizer running on the CPU.
+struct VulkanSeen {
+    std::string name;
+    std::string version;
+    bool software = false;
+};
+
+/// The system's Vulkan devices: what a machine has when Maul RHI lists no
+/// adapter, which it does for any below Vulkan 1.3. None where there is no
+/// loader or no device.
+std::vector<VulkanSeen> vulkanDevicesSeen() {
     VulkanLoader loader;
     if (!loader.open()) {
         return {};
@@ -133,7 +142,7 @@ std::string vulkanDevicesSeen() {
     const auto kRead =
         reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(loader.entry()(instance, "vkGetPhysicalDeviceProperties"));
     const auto kDestroy = reinterpret_cast<PFN_vkDestroyInstance>(loader.entry()(instance, "vkDestroyInstance"));
-    std::string seen;
+    std::vector<VulkanSeen> seen;
     std::array<VkPhysicalDevice, 8> devices{};
     auto count = static_cast<std::uint32_t>(devices.size());
     // VK_INCOMPLETE, a positive result, still lists the first eight.
@@ -141,11 +150,11 @@ std::string vulkanDevicesSeen() {
         for (std::uint32_t at = 0; at < count; ++at) {
             VkPhysicalDeviceProperties properties{};
             kRead(devices.at(at), &properties);
-            seen += seen.empty() ? "" : ", ";
-            seen += std::string{properties.deviceName} + " " +
-                    std::to_string(VK_API_VERSION_MAJOR(properties.apiVersion)) + "." +
-                    std::to_string(VK_API_VERSION_MINOR(properties.apiVersion)) + "." +
-                    std::to_string(VK_API_VERSION_PATCH(properties.apiVersion));
+            seen.push_back({.name = properties.deviceName,
+                            .version = std::to_string(VK_API_VERSION_MAJOR(properties.apiVersion)) + "." +
+                                       std::to_string(VK_API_VERSION_MINOR(properties.apiVersion)) + "." +
+                                       std::to_string(VK_API_VERSION_PATCH(properties.apiVersion)),
+                            .software = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU});
         }
     }
     if (kDestroy != nullptr) {
@@ -467,13 +476,43 @@ struct Device::State {
                 serving.erase(kAt);
             }
         }
-        if (const auto kNamed = adapterNamed(names, settings.adapter); kNamed.has_value()) {
+        const auto kNamed = adapterNamed(names, settings.adapter);
+        if (!kNamed.has_value() && settings.adapters != Adapters::Software) {
+            refuseUnlisted();
+        }
+        if (kNamed.has_value()) {
             const auto kPlace = std::ranges::find(serving, names[*kNamed], &Serving::name);
             if (kPlace != serving.end()) {
                 std::rotate(serving.begin(), kPlace, kPlace + 1);
             }
         }
         return left();
+    }
+
+    /// Where rasterizers alone are listed, the system's graphics cards count as
+    /// refused: Maul RHI leaves out one that is below what it needs.
+    void refuseUnlisted() {
+        if (!refused.empty() || !std::ranges::all_of(serving, &Serving::software)) {
+            return;
+        }
+#if defined(_WIN32)
+        for (std::string& name : cardsOfWindows()) {
+            refused.push_back({.name = std::move(name),
+                               .why = "no Direct3D 12 device of feature level 12_0 and shader model 6 opens on it: the "
+                                      "card or its driver is too old"});
+        }
+#else
+        for (VulkanSeen& each : vulkanDevicesSeen()) {
+            if (!each.software) {
+                refused.push_back({.name = std::move(each.name),
+                                   .why = "it offers Vulkan " + each.version +
+                                          ", or lacks a part of 1.3: the card or its driver is too old"});
+            }
+        }
+#endif
+        if (!refused.empty()) {
+            failure = refuse(result::ErrorClass::Unavailable, RenderError::Device, refused.front().why).error();
+        }
     }
 
     /// Whether one is left that may be tried. After a GPU that made no device no
@@ -583,8 +622,12 @@ struct Device::State {
                 return fail(failure->clone());
             }
             result::Error none = refuse(result::ErrorClass::NotFound, RenderError::NoAdapter, noneWhy()).error();
-            if (const std::string kSeen = vulkanDevicesSeen(); !kSeen.empty()) {
-                none = std::move(none).withContext("vulkan", kSeen);
+            std::string seen;
+            for (const VulkanSeen& kEach : vulkanDevicesSeen()) {
+                seen += (seen.empty() ? "" : ", ") + kEach.name + " " + kEach.version;
+            }
+            if (!seen.empty()) {
+                none = std::move(none).withContext("vulkan", seen);
             }
             return fail(std::move(none));
         }

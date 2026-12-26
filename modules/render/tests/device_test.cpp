@@ -6,6 +6,7 @@
 // makes the Vulkan objects, as an OpenXR runtime does, has the device opened
 // on its own adapter.
 
+#include "../src/cards.h"
 #include "../src/present.h"
 #include "../src/unavailable.h"
 #include "rawframe/render/device.h"
@@ -316,6 +317,14 @@ RAWFRAME_TEST(EveryAdapterIsTriedBeforeTheDeviceFails) {
     if (tried.size() > 1) {
         std::erase(tried, rasterizer);
     }
+#if defined(_WIN32)
+    // The system's own list has each graphics card, and no rasterizer.
+    const std::vector<std::string> kCards = render::cardsOfWindows();
+    RAWFRAME_EXPECT(!std::ranges::contains(kCards, rasterizer) &&
+                    std::ranges::all_of(tried, [&](const std::string& name) {
+                        return name == rasterizer || std::ranges::contains(kCards, name);
+                    }));
+#endif
     const auto kRefused = (*device)->refusedAdapters();
     RAWFRAME_EXPECT(std::ranges::equal(kRefused, tried, {}, &render::RefusedAdapter::name) &&
                     !kRefused.back().why.empty());
@@ -333,6 +342,7 @@ RAWFRAME_TEST(ThePersonIsToldInTheirLanguageWhatCannotDraw) {
     RAWFRAME_EXPECT(kIn("zh-TW,ja-JP").title == kIn("ja").title && kIn("zh-Hant-HK").title == kIn("").title &&
                     kIn("zh-CN").title != kIn("en").title);
     RAWFRAME_EXPECT(!render::messageOf({}, "").text.contains("{}"));
+    RAWFRAME_EXPECT(render::messageOf({.vulkan = true}, "").text.contains("Vulkan 1.3"));
 }
 
 RAWFRAME_TEST(MemoryIsTakenAheadOnlyPastWhatThePicturesNeed) {

@@ -235,7 +235,8 @@ struct AdapterDescription {
     bool timestamps = false;
 };
 
-/// An adapter that made no device, and why.
+/// An adapter that made no device, and why; also a graphics card of the system
+/// that is below what the device layer needs, where it lists rasterizers alone.
 struct RefusedAdapter {
     std::string name;
     std::string why;

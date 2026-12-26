@@ -35,6 +35,8 @@ constexpr diagnostics::EventIdentity kAdapterNotFound{"render", "adapter_not_fou
 constexpr diagnostics::EventIdentity kAdapterRefused{"render", "adapter_refused"};
 constexpr diagnostics::EventIdentity kUnavailable{"render", "device_unavailable"};
 constexpr diagnostics::EventIdentity kLost{"render", "device_lost"};
+constexpr diagnostics::EventIdentity kPlayerTold{"render", "player_told"};
+constexpr diagnostics::EventIdentity kPlayerNotTold{"render", "player_not_told"};
 constexpr diagnostics::EventIdentity kSurfaceMade{"render", "surface_made"};
 constexpr diagnostics::EventIdentity kSurfaceFailed{"render", "surface_failed"};
 constexpr diagnostics::EventIdentity kSubstituted{"render", "present_policy_substituted"};
@@ -171,8 +173,21 @@ public:
     void stop() noexcept override {
         // On the main thread, while the windows are still there.
         if (says_ && ended_.has_value()) {
-            static_cast<void>(window::showMessage(
-                messageOf(*ended_, windows_ != nullptr ? windows_->locales() : std::string_view{})));
+            ended_->vulkan = settings_->vulkan != nullptr;
+            const result::Status kShown =
+                window::showMessage(messageOf(*ended_, windows_ != nullptr ? windows_->locales() : std::string_view{}));
+            // The launcher reads this one, and leaves out a box of its own.
+            if (kShown.has_value()) {
+                emitter_.log(diagnostics::Severity::Info,
+                             kPlayerTold,
+                             "the player was told in a message why the program ends",
+                             {});
+            } else {
+                emitter_.log(diagnostics::Severity::Warning,
+                             kPlayerNotTold,
+                             "no box could say why nothing is drawn",
+                             {diagnostics::field("reason", std::string{kShown.error().description()})});
+            }
         }
         if (device_ == nullptr) {
             unasked();

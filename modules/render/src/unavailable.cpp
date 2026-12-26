@@ -33,7 +33,7 @@ constexpr std::array<Words, 12> kWords = {{
      .refused = "{} başlatılamadı, bu yüzden hiçbir şey çizilemiyor.",
      .stopped = "{} çizmeyi bıraktı, bu yüzden oyun kapandı.",
      .none = "Kullanılabilecek bir ekran kartı bulunamadı. {} destekleyen bir kart gerekiyor.",
-     .mend = "Kartın üreticisinden en yeni sürücüyü kurun, bilgisayarı yeniden başlatın ve tekrar deneyin.",
+     .mend = "Ekran kartınızın üreticisinden en yeni sürücüyü kurun, bilgisayarı yeniden başlatın ve tekrar deneyin.",
      .log = "Bu işe yaramazsa şu dosyayı oyunun yapımcısına gönderin: {}"},
     {.language = "de",
      .title = "Problem mit der Grafikkarte",
@@ -111,12 +111,13 @@ constexpr std::array<Words, 12> kWords = {{
 }};
 
 /// What a build draws through, as a card's box names it.
+constexpr std::string_view kVulkan = "Vulkan 1.3";
 #if defined(_WIN32)
 constexpr std::string_view kInterface = "Direct3D 12";
 #elif defined(__APPLE__)
 constexpr std::string_view kInterface = "Metal";
 #else
-constexpr std::string_view kInterface = "Vulkan 1.3";
+constexpr std::string_view kInterface = kVulkan;
 #endif
 
 const Words& wordsOf(std::string_view locales) noexcept {
@@ -143,9 +144,12 @@ std::string filled(std::string_view words, std::string_view with) {
 window::Message messageOf(const Unavailable& unavailable, std::string_view locales) {
     const Words& kSaid = wordsOf(locales);
     std::string text = unavailable.card.empty()
-                           ? filled(kSaid.none, kInterface)
+                           ? filled(kSaid.none, unavailable.vulkan ? kVulkan : kInterface)
                            : filled(unavailable.stopped ? kSaid.stopped : kSaid.refused, unavailable.card);
+    // Apple's drivers come with its system alone.
+#if !defined(__APPLE__)
     text.append("\n\n").append(kSaid.mend);
+#endif
     if (!unavailable.log.empty()) {
         text.append("\n\n").append(filled(kSaid.log, unavailable.log));
     }

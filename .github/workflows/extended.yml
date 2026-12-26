@@ -73,6 +73,8 @@ jobs:
             --cook "$tree/hosts/cook/rawframe-cook" --build "$tree/hosts/build/rawframe-build" \
             --server "$tree/hosts/dedicated_server/rawframe-server" \
             --client "$tree/hosts/client/rawframe-client" --play "$tree/launcher/play/rawframe-play"
+          # No box waits for a person here.
+          sed -i.was 's/^render.unavailable_says = true$/render.unavailable_says = false/' "$RUNNER_TEMP/read/client.conf"
           printf 'host.maximum_iterations = 7200\n' >>"$RUNNER_TEMP/read/client.conf"
           (cd "$RUNNER_TEMP/read" && ./tycoon) &
           play=$!
@@ -515,6 +517,8 @@ jobs:
           failed=0
           for game in plaza tycoon runners reach; do
             cp -r "played/$game" "$RUNNER_TEMP/$game"
+            # No box waits for a person here.
+            sed -i.was 's/^render.unavailable_says = true$/render.unavailable_says = false/' "$RUNNER_TEMP/$game/client.conf"
             printf 'host.maximum_iterations = 600\n' >>"$RUNNER_TEMP/$game/client.conf"
             [ "$game" = plaza ] && printf 'window.fullscreen = true\n' >>"$RUNNER_TEMP/$game/client.conf"
             (cd "$RUNNER_TEMP/$game" && timeout 180 "./$game.exe"; echo "$game: launcher exit $?")
@@ -559,6 +563,8 @@ jobs:
         run: |
           set +e -uo pipefail
           cp -r played/tycoon "$RUNNER_TEMP/read"
+          # No box waits for a person here.
+          sed -i.was 's/^render.unavailable_says = true$/render.unavailable_says = false/' "$RUNNER_TEMP/read/client.conf"
           printf 'host.maximum_iterations = 7200\n' >>"$RUNNER_TEMP/read/client.conf"
           (cd "$RUNNER_TEMP/read" && timeout 180 ./tycoon.exe) &
           play=$!

@@ -13,6 +13,9 @@ struct Unavailable {
     std::string card;
     /// It drew, and can no more.
     bool stopped = false;
+    /// The program draws through Vulkan whatever its platform's own is, as one
+    /// for a headset does.
+    bool vulkan = false;
     /// What refused it, as the log has it.
     std::string why;
     /// The log's file, or empty.
