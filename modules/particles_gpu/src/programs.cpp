@@ -181,8 +181,8 @@ result::Status Programs::askInto(std::string_view label,
     def.colorTargets[0].blend = true;
     def.colorTargets[0].color = {.srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOne, .operation = blend};
     def.colorTargets[0].alpha = def.colorTargets[0].color;
-    if (&into == &weighing) {
-        // And how thick they are together.
+    if (&into == &weighing || &into == &thickness) {
+        // And how thick they are together; or how thick with their puffs whole.
         def.colorTargetCount = 2;
         def.colorTargets[1] = def.colorTargets[0];
         def.colorTargets[1].format = mrhi_formatR16Float;
