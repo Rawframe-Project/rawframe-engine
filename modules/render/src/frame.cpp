@@ -294,6 +294,7 @@ struct Framer::State {
         }
         Frame open{.device = device,
                    .uploads = &uploads,
+                   .leftOut = target.leftOut,
                    .width = target.width,
                    .height = target.height,
                    .picture = requestKey(picture.index1, picture.generation)};

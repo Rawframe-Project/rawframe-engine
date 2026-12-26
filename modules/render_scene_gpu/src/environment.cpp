@@ -177,4 +177,23 @@ Matrix4 inverseOf(const Matrix4& matrix) noexcept {
     return made;
 }
 
+void SkyPictures::keep(std::uint64_t id, std::uint64_t other, const std::shared_ptr<const texture::Texture>& picture) {
+    auto place = std::ranges::find(pictures_, id, &SkyPicture::id);
+    if (place == pictures_.end()) {
+        place = pictures_.begin() + (pictures_.front().id == other ? 1 : 0);
+    }
+    if (place->id != id || place->texture != picture) {
+        *place = SkyPicture{.id = id,
+                            .texture = picture,
+                            .irradiance = picture->irradiance.has_value() ? *picture->irradiance
+                                                                          : texture::irradianceOf(*picture),
+                            .read = ++readings_};
+    }
+}
+
+const SkyPicture* SkyPictures::find(std::uint64_t id) const noexcept {
+    const auto kHeld = std::ranges::find(pictures_, id, &SkyPicture::id);
+    return id == 0 || kHeld == pictures_.end() ? nullptr : &*kHeld;
+}
+
 } // namespace rawframe::render_scene_gpu

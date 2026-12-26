@@ -87,6 +87,12 @@ constexpr std::size_t kOwnTextures = 3;
 /// The samples a pixel of a pane's picture, where no view asks for any.
 constexpr std::uint32_t kPaneSamples = 4;
 
+/// The parts of the picture that it can be without, by the names a log gives
+/// them (render/parts.h).
+constexpr std::string_view kBloom = "bloom";
+constexpr std::string_view kMirror = "mirror";
+constexpr std::string_view kTransmission = "transmission";
+
 static_assert(cover_gpu::kInstanceBytes == kInstanceBytes, "a clump is placed as a model is");
 
 } // namespace
@@ -178,16 +184,8 @@ struct SceneRenderer::State {
     /// sampling none samples, held as texture nought.
     std::unique_ptr<render::DeviceTextures> textures;
     std::optional<Ahead> ahead;
-    /// The sky's pictures last seen, a changing sky's two: each with its
-    /// irradiance, taken once, and a count of the readings.
-    struct SkyPicture {
-        std::uint64_t id = 0;
-        std::shared_ptr<const texture::Texture> texture;
-        std::array<std::array<float, 4>, 9> irradiance{};
-        std::uint64_t read = 0;
-    };
-    std::array<SkyPicture, 2> skyPictures;
-    std::uint64_t skyReadings = 0;
+    /// The sky's pictures last seen.
+    SkyPictures skies;
     /// The sky between two pictures.
     std::optional<SkyMix> skyMix;
     /// The samples a pixel the device renders every target of the models'
@@ -374,24 +372,13 @@ struct SceneRenderer::State {
         if (kPicture == nullptr || !texture::isEnvironment(*kPicture)) {
             return;
         }
-        auto place = std::ranges::find(skyPictures, id, &SkyPicture::id);
-        if (place == skyPictures.end()) {
-            place = skyPictures.begin() + (skyPictures.front().id == other ? 1 : 0);
-        }
-        if (place->id != id || place->texture != kPicture) {
-            *place = SkyPicture{.id = id,
-                                .texture = kPicture,
-                                .irradiance = kPicture->irradiance.has_value() ? *kPicture->irradiance
-                                                                               : texture::irradianceOf(*kPicture),
-                                .read = ++skyReadings};
-        }
+        skies.keep(id, other, kPicture);
     }
 
     /// The sky's picture `id` where this frame holds it, or none.
     [[nodiscard]] const SkyPicture* skyHeld(std::uint64_t id) const {
-        const auto kHeld = std::ranges::find(skyPictures, id, &SkyPicture::id);
-        return id != 0 && kHeld != skyPictures.end() && textures->cube(id) && textures->resource(id) != 0 ? &*kHeld
-                                                                                                          : nullptr;
+        const SkyPicture* const kHeld = skies.find(id);
+        return kHeld != nullptr && textures->cube(id) && textures->resource(id) != 0 ? kHeld : nullptr;
     }
 
     /// The textures `scene`'s materials sample, and those of its grounds; and
@@ -524,6 +511,15 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kMade, pipelines->wanted(effect));
         unfinished = unfinished || !kMade;
         return kMade;
+    }
+    /// The same for a part the picture can be without (render/parts.h): one left
+    /// out is drawn as while its pipelines are being made, but is not waited for.
+    result::Result<bool> made(const render::Frame& open, std::string_view part, bool wants, Effect effect) {
+        result::Result<bool> said = made(wants && !open.without(part), effect);
+        if (said.has_value()) {
+            return said;
+        }
+        return std::unexpected<result::Error>{render::ofPart(part, std::move(said).error())};
     }
 
     result::Status declare(render::Frame& open) {
@@ -709,7 +705,7 @@ struct SceneRenderer::State {
         const bool kSurfaces = kPlain || kReflecting;
         RAWFRAME_TRY_ASSIGN(const bool kBlurring, made(frame->motionBlur.enabled, Effect::MotionBlur));
         RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(frame->depthOfField.enabled, Effect::DepthOfField));
-        RAWFRAME_TRY_ASSIGN(const bool kBlooming, made(frame->bloom.enabled, Effect::Bloom));
+        RAWFRAME_TRY_ASSIGN(const bool kBlooming, made(open, kBloom, frame->bloom.enabled, Effect::Bloom));
         RAWFRAME_TRY_ASSIGN(const bool kExposing, made(frame->localExposure.enabled, Effect::LocalExposure));
         RAWFRAME_TRY_ASSIGN(const bool kSmoothing, made(frame->fxaa, Effect::Fxaa));
         RAWFRAME_TRY_ASSIGN(const bool kOverlaying, made(!frame->overlay.empty() || frame->ground, Effect::Overlay));
@@ -741,7 +737,7 @@ struct SceneRenderer::State {
         now.sky.air = skyAirOf(now.block.air, now.block.environment[3] > 0.5F);
         RAWFRAME_TRY(occlusion->declare(*frame, kSurfaces && kOccluding, now.block, open.width, open.height, writes));
         // The mirror's picture, whose levels the bloom's halving makes.
-        RAWFRAME_TRY_ASSIGN(const bool kMirroring, made(frame->mirror.has_value(), Effect::Bloom));
+        RAWFRAME_TRY_ASSIGN(const bool kMirroring, made(open, kMirror, frame->mirror.has_value(), Effect::Bloom));
         // A pane's picture asks the materials' own programs for as many samples
         // too, and has one until they are made.
         if (kSampled && kPaned) {
@@ -799,7 +795,7 @@ struct SceneRenderer::State {
         });
         // Its levels halved by the bloom's halving, once its pipelines are
         // made, so a rough model blurs what it lets through.
-        RAWFRAME_TRY_ASSIGN(const bool kHalving, made(kTransmits, Effect::Bloom));
+        RAWFRAME_TRY_ASSIGN(const bool kHalving, made(open, kTransmission, kTransmits, Effect::Bloom));
         // With the ambient occlusion, the reflections, or what casts nothing
         // to tell, each point's surface beside its depth.
         RAWFRAME_TRY(models->declare(open.width,
@@ -824,7 +820,7 @@ struct SceneRenderer::State {
         models->countPrograms(now.placed, *pipelines, kDecaled, frame->shadows.count > 0, statistics);
         RAWFRAME_TRY(motionBlur->declare(*frame, kBlurring, open.width, open.height, writes));
         RAWFRAME_TRY(focus->declare(*frame, kFocusing, open.width, open.height, writes));
-        RAWFRAME_TRY(bloom->declare(*frame, kBlooming, open.width, open.height, writes));
+        RAWFRAME_TRY(render::ofPart(kBloom, bloom->declare(*frame, kBlooming, open.width, open.height, writes)));
         RAWFRAME_TRY_ASSIGN(const bool kPosting, made(!frame->postProcesses.empty(), Effect::PostProcess));
         RAWFRAME_TRY(post->declare(*frame, kPosting, *textures, writes));
         const std::uint64_t kTable = frame->grading.table;
@@ -950,7 +946,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(motionBlur->addPasses(kSteady, models->motion(), models->depth()));
         RAWFRAME_TRY(focus->addPasses(motionBlur->shown(kSteady), models->depth()));
         now.shown = focus->shown(motionBlur->shown(kSteady));
-        RAWFRAME_TRY(bloom->addPasses(now.shown));
+        RAWFRAME_TRY(render::ofPart(kBloom, bloom->addPasses(now.shown)));
         RAWFRAME_TRY(local->addPasses(now.shown));
         RAWFRAME_TRY(addPicture(open, now.shown));
         RAWFRAME_TRY(overlay->addPasses(models->depth(), resourceOf(open.picture)));
@@ -1059,7 +1055,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(probeAtlas->write(now.upload));
         RAWFRAME_TRY(places->write(now.upload));
         RAWFRAME_TRY(motionBlur->write(now.upload));
-        RAWFRAME_TRY(bloom->write(now.upload));
+        RAWFRAME_TRY(render::ofPart(kBloom, bloom->write(now.upload)));
         RAWFRAME_TRY(local->write(now.upload));
         RAWFRAME_TRY(focus->write(now.upload));
         RAWFRAME_TRY(post->write(now.upload));
@@ -1172,7 +1168,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(post->record(*pipelines, material::Insertion::AfterTemporal));
         RAWFRAME_TRY(motionBlur->record(*pipelines));
         RAWFRAME_TRY(focus->record(*pipelines));
-        RAWFRAME_TRY(bloom->record(*pipelines, now.shown));
+        RAWFRAME_TRY(render::ofPart(kBloom, bloom->record(*pipelines, now.shown)));
         RAWFRAME_TRY(local->record(*pipelines));
         RAWFRAME_TRY(picture->recordGrade(*pipelines));
         RAWFRAME_TRY(post->record(*pipelines, material::Insertion::BeforeTonemap));

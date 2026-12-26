@@ -988,6 +988,18 @@ result::Result<bool> Pipelines::ready() {
 }
 
 result::Result<bool> Pipelines::wanted(Effect effect) {
+    std::optional<result::Error>& refusal = refusals_[static_cast<std::size_t>(effect)];
+    if (!refusal.has_value()) {
+        result::Result<bool> made = asked(effect);
+        if (made.has_value()) {
+            return made;
+        }
+        refusal = std::move(made).error();
+    }
+    return std::unexpected<result::Error>{refusal->clone()};
+}
+
+result::Result<bool> Pipelines::asked(Effect effect) {
     const auto kAt = static_cast<std::size_t>(effect);
     if (!asked_[kAt]) {
         asked_[kAt] = true;

@@ -10,6 +10,7 @@
 #include <array>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -145,6 +146,19 @@ bool installRecord(const fs::path& output,
     return true;
 }
 
+/// The lines that let a player's game go on without a part of its picture that
+/// fails; none for one that a test exports, which ends there (CMakeLists.txt).
+std::string partsLeftOut() {
+    const char* const kStrict = std::getenv("RAWFRAME_STRICT_PARTS");
+    if (kStrict != nullptr && std::string_view{kStrict} != "0") {
+        std::fputs("rawframe-export: RAWFRAME_STRICT_PARTS is set, so this game ends where a part of its picture "
+                   "fails; export it for players without that\n",
+                   stderr);
+        return {};
+    }
+    return "# A part of the picture that fails is left out, and the game goes on.\nrender.leave_out_parts = true\n";
+}
+
 bool writeNative(const Exported& exported, const std::array<fs::path, 4>& programs, std::vector<std::string>& written) {
     const std::string& kSuffix = exported.suffix;
     const std::array<std::string, 4> kFiles{"rawframe-server" + kSuffix,
@@ -181,7 +195,8 @@ bool writeNative(const Exported& exported, const std::array<fs::path, 4>& progra
         "# cannot keep up.\n"
         "scene.render_scale_least_percent = 50\n"
         "# No picture read back: that is for tests.\n"
-        "render.read_every = 0\n"
+        "render.read_every = 0\n" +
+        partsLeftOut() +
         "# The player's settings kept beside it between runs, the graphics\n"
         "# driver's compiled pipelines, and the effects its views wanted, so a\n"
         "# later run builds them sooner and asks for them while it loads.\n"
@@ -253,9 +268,9 @@ bool writeWeb(const Exported& exported, const WebFiles& from, std::vector<std::s
                                      "render.device = any\nscene.render_scale_least_percent = 50\n"
                                      // A page has little memory.
                                      "scene.texture_budget_mib = 256\n"
-                                     "render.read_every = 0\n"
-                                     "kest.game_resource = " +
-                                     exported.gameResource + "\ncontent.composition = " + exported.record +
+                                     "render.read_every = 0\n" +
+                                     partsLeftOut() + "kest.game_resource = " + exported.gameResource +
+                                     "\ncontent.composition = " + exported.record +
                                      "\ncontent.library = library\nkest.plan_only = true\n"));
     play.add("files", std::move(files));
     play.add("port", document::Value::integer(std::stoll(exported.port)));
@@ -307,15 +322,15 @@ bool writeMobile(const Exported& exported,
                                 "network.quic.private_key_file = identity.key\n"
                                 "replication.endpoint = :" +
                                 exported.port + "\n";
-    const std::string kClient =
-        mobile.player +
-        "host.iteration_rate = 120\nbots.player = true\nrender.device = any\n"
-        "audio.play = device\nscene.render_scale_least_percent = 50\n"
-        // A phone has little memory.
-        "scene.texture_budget_mib = 256\n"
-        "render.read_every = 0\n" +
-        kContent + "kest.plan_only = true\nnetwork.quic.pin = " + network_quic::formatFingerprint(kFingerprint) +
-        "\nbots.endpoint = " + address + ":" + exported.port + "\n";
+    const std::string kClient = mobile.player +
+                                "host.iteration_rate = 120\nbots.player = true\nrender.device = any\n"
+                                "audio.play = device\nscene.render_scale_least_percent = 50\n"
+                                // A phone has little memory.
+                                "scene.texture_budget_mib = 256\n"
+                                "render.read_every = 0\n" +
+                                partsLeftOut() + kContent + "kest.plan_only = true\nnetwork.quic.pin = " +
+                                network_quic::formatFingerprint(kFingerprint) + "\nbots.endpoint = " + address + ":" +
+                                exported.port + "\n";
     return copyInto(server, exported, "server/rawframe-server" + exported.suffix, written) &&
            writeInto(exported, "server/identity.pem", kIdentity->certificatePem, written) &&
            writeSecretInto(exported, "server/identity.key", kIdentity->privateKeyPem, written) &&
