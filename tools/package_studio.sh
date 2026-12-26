@@ -19,6 +19,10 @@
 # packaged, since Studio would offer an export that cannot be made; a
 # package meant to have none says so with RAWFRAME_WEB_TREE=none.
 #
+# What an exported game's players run is the shipping build's, where
+# RAWFRAME_PLAYER_TREE names its tree (the `windows-shipping` preset, or
+# `clang-shipping`): the folder's own server and client serve Studio.
+#
 #   tools/package_studio.sh <build tree> <folder> <game>...
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -54,6 +58,23 @@ cp tools/vscode/* "$into/vscode/"
 # What Studio's Export runs: the export tool finds the others beside it.
 cp "$tree/hosts/export/rawframe-export$exe" "$tree/hosts/build/rawframe-build$exe" \
     "$tree/launcher/play/rawframe-play$exe" "$tree/launcher/install/rawframe-install$exe" "$into/"
+# The player's programs of an earlier package are not this one's.
+rm -rf "$into/player"
+if [ -n "${RAWFRAME_PLAYER_TREE:-}" ]; then
+    mkdir -p "$into/player"
+    cp "$RAWFRAME_PLAYER_TREE/hosts/dedicated_server/rawframe-server$exe" \
+        "$RAWFRAME_PLAYER_TREE/hosts/client/rawframe-client$exe" \
+        "$RAWFRAME_PLAYER_TREE/launcher/play/rawframe-play$exe" \
+        "$RAWFRAME_PLAYER_TREE/launcher/install/rawframe-install$exe" \
+        "$RAWFRAME_PLAYER_TREE/version.txt" "$into/player/"
+else
+    echo "package_studio.sh: no shipping tree in RAWFRAME_PLAYER_TREE; what is exported runs development programs" >&2
+fi
+# Elsewhere than on Windows a development program carries its debugging
+# information, with every folder it was built in.
+if [ -z "$exe" ]; then
+    find "$into" -maxdepth 2 -type f -name 'rawframe-*' -perm -u+x -exec strip -S {} +
+fi
 # The shader toolchain, where this machine has one (RAWFRAME_SLANGC or
 # slangc, dxc, spirv-cross, spirv-val, spirv-dis and spirv-as on the path),
 # so the packaged cook builds a material graph the blob cannot fold:
@@ -148,3 +169,5 @@ if [ -n "$exe" ]; then
     done
 fi
 ls "$into"
+# What leaves this machine does not tell whose it is.
+python3 -B tools/build_paths.py "$into"

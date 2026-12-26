@@ -41,12 +41,24 @@
       "cacheVariables": { "RAWFRAME_BUILD_TESTS": "OFF" }
     },
     {
-      "name": "windows-development",
-      "inherits": ["base", "development"],
+      "name": "windows",
+      "hidden": true,
+      "inherits": "base",
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang-cl",
         "CMAKE_CXX_COMPILER": "clang-cl",
         "CMAKE_CXX_COMPILER_LAUNCHER": ""
+      }
+    },
+    { "name": "windows-development", "inherits": ["windows", "development"] },
+    {
+      "name": "windows-shipping",
+      "inherits": ["windows", "shipping"],
+      "cacheVariables": {
+        "RAWFRAME_BUILD_TESTS": "OFF",
+        "CMAKE_POLICY_DEFAULT_CMP0141": "NEW",
+        "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded",
+        "CMAKE_EXE_LINKER_FLAGS": "/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO"
       }
     },
     {

@@ -671,6 +671,15 @@ int main(int argc, char** argv) {
         return kNamed != tools.end() ? fs::absolute(kNamed->second)
                                      : toolDirectory / (std::string{"rawframe-"} + name + kSuffix);
     };
+    // What goes to a player: all of it the shipping programs under
+    // `<tools>/player/`, where the tools came with such a folder, and never some
+    // of those beside development ones.
+    const fs::path kPlayer = toolDirectory / "player";
+    std::error_code none;
+    const bool kShips = fs::exists(kPlayer, none);
+    const auto kPlayers = [&](const char* name) {
+        return kShips && !tools.contains(name) ? kPlayer / (std::string{"rawframe-"} + name + kSuffix) : kTool(name);
+    };
     // What a web export takes from the web build, under `<tools>/web/`.
     const auto kWebFile = [&](const char* name, const char* file) {
         const auto kNamed = tools.find(name);
@@ -685,12 +694,15 @@ int main(int argc, char** argv) {
     // package did not carry.
     std::vector<std::pair<std::string, fs::path>> needed = {{"the cook tool", kTool("cook")},
                                                             {"the build tool", kTool("build")},
-                                                            {"the dedicated server", kTool("server")}};
+                                                            {"the dedicated server", kPlayers("server")}};
+    if (kShips) {
+        needed.emplace_back("the version of the player's programs", kPlayer / "version.txt");
+    }
     if (target == Target::Native) {
-        needed.emplace_back("the client", kTool("client"));
-        needed.emplace_back("the launcher", kTool("play"));
+        needed.emplace_back("the client", kPlayers("client"));
+        needed.emplace_back("the launcher", kPlayers("play"));
         if (follow.has_value()) {
-            needed.emplace_back("the install tool", kTool("install"));
+            needed.emplace_back("the install tool", kPlayers("install"));
         }
     } else if (kWeb) {
         for (const auto& [kOption, kFile] : {std::pair{"web-client", "rawframe-web-client.wasm"},
@@ -714,6 +726,22 @@ int main(int argc, char** argv) {
     for (const auto& [kWhat, kPath] : needed) {
         if (!fs::exists(kPath, error)) {
             std::fprintf(stderr, "rawframe-export: %s is not at %s\n", kWhat.c_str(), kPath.string().c_str());
+            return 1;
+        }
+    }
+    if (kShips) {
+        std::string theirs = readText(kPlayer / "version.txt").value_or(std::string{});
+        theirs.erase(std::ranges::find_if(theirs,
+                                          [](char each) {
+                                              return each == '\r' || each == '\n';
+                                          }),
+                     theirs.end());
+        if (theirs != RAWFRAME_ENGINE_VERSION) {
+            std::fprintf(stderr,
+                         "rawframe-export: the programs in %s are of version %s and these tools of %s\n",
+                         kPlayer.string().c_str(),
+                         theirs.c_str(),
+                         RAWFRAME_ENGINE_VERSION);
             return 1;
         }
     }
@@ -870,7 +898,7 @@ int main(int argc, char** argv) {
                            .player = "# The player on Android, from the activity's window, pinned to the server's\n"
                                      "# identity, drawn on the phone's Vulkan device and heard on its sound.\n"},
                           *address,
-                          kTool("server"),
+                          kPlayers("server"),
                           written)
         : kIos ? writeMobile(kExported,
                              {.directory = "ios",
@@ -878,7 +906,7 @@ int main(int argc, char** argv) {
                               .player = "# The player on iOS, from the application's window, pinned to the server's\n"
                                         "# identity, drawn on the phone's Metal device and heard on its sound.\n"},
                              *address,
-                             kTool("server"),
+                             kPlayers("server"),
                              written)
         : kWeb ? writeWeb(kExported,
                           {.client = kWebFile("web-client", "rawframe-web-client.wasm"),
@@ -886,9 +914,11 @@ int main(int argc, char** argv) {
                            .device = kWebFile("maul-rhi", "maul-rhi.mjs"),
                            .ui = kWebFile("maul-ui", "maul-ui.mjs"),
                            .page = kWebFile("page", "page"),
-                           .server = kTool("server")},
+                           .server = kPlayers("server")},
                           written)
-               : writeNative(kExported, {kTool("server"), kTool("client"), kTool("play"), kTool("install")}, written);
+               : writeNative(kExported,
+                             {kPlayers("server"), kPlayers("client"), kPlayers("play"), kPlayers("install")},
+                             written);
     if (!kWritten) {
         return 1;
     }
