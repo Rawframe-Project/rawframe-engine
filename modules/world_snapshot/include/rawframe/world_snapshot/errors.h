@@ -12,7 +12,7 @@ inline constexpr result::ErrorDomain kSnapshotDomain{base::parseBits128Hex("64aa
 
 /// Codes within kSnapshotDomain.
 enum class SnapshotError : std::uint32_t {
-    /// Bytes that are not a generation-1 checkpoint: a wrong magic, size,
+    /// Bytes that are not a checkpoint this reads: a wrong magic, size,
     /// order, reserved value, or a value outside its field.
     Malformed = 1,
     /// A stored digest that does not match its bytes.

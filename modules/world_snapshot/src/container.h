@@ -21,7 +21,7 @@ inline constexpr std::size_t kPrologueSize = 32;
 inline constexpr std::size_t kChunkHeaderSize = 96;
 inline constexpr std::size_t kFooterSize = 128;
 /// What is written, and the first one that is still read: generation 1 has no
-/// states.
+/// states and no structure, and its directory numbers the entities from one.
 inline constexpr std::uint16_t kGeneration = 2;
 inline constexpr std::uint16_t kFirstGeneration = 1;
 inline constexpr std::uint8_t kLittleEndian = 1;
@@ -44,12 +44,18 @@ enum class ChunkKind : std::uint16_t {
     Queue = 7,
     /// The World's lifecycle, whole, when it has readers.
     Lifecycle = 8,
+    /// How the World holds its entities (world::WorldStructure): its bytes in
+    /// as many chunks as they need, all but the last full.
+    Structure = 9,
     /// The state of a part (part.h), its subject the part's identity: its
     /// bytes in as many chunks as they need, all but the last full.
-    State = 9,
+    State = 10,
 };
 
 using Subject = std::array<std::byte, 16>;
+
+/// Tables a World's structure may have in a checkpoint.
+inline constexpr std::size_t kMaximumTables = std::size_t{1} << 16U;
 
 struct ChunkHeader {
     ChunkKind kind = ChunkKind::WorldHeader;

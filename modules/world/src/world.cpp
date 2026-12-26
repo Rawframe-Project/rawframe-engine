@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <set>
+#include <string_view>
 #include <variant>
 
 namespace rawframe::world {
@@ -241,6 +243,89 @@ std::size_t World::heldBytes() const noexcept {
 
 std::size_t World::availableSlots() const noexcept {
     return freeSlots_.size() + (settings_.maximumEntities - records_.size());
+}
+
+result::Status World::restoreStructure(const WorldStructure& structure, const ValueOf& valueOf) {
+    RAWFRAME_TRY(checkStructure());
+    const auto kRefuse = [](std::string_view why) {
+        return result::fail(result::ErrorClass::InvalidArgument, kWorldDomain, code(WorldError::InvalidStructure), why);
+    };
+    if (!records_.empty() || archetypes_.size() != 1) {
+        return kRefuse("a structure is given to a World no entity was made in");
+    }
+    if (structure.usedSlots > settings_.maximumEntities) {
+        return result::fail(result::ErrorClass::ResourceExhausted,
+                            kWorldDomain,
+                            code(WorldError::EntityCapacity),
+                            "the structure has more entity slots than the World may use");
+    }
+    if (structure.tables.empty() || !structure.tables.front().components.empty()) {
+        return kRefuse("the first table is that of the entities without a component");
+    }
+    std::vector<bool> taken(structure.usedSlots, false);
+    const auto kTake = [&taken](std::uint32_t slot) {
+        if (slot >= taken.size() || taken[slot]) {
+            return false;
+        }
+        taken[slot] = true;
+        return true;
+    };
+    std::set<std::span<const schema::ComponentRuntimeId>, decltype([](const auto& left, const auto& right) {
+                 return std::ranges::lexicographical_compare(left, right);
+             })>
+        sets;
+    std::size_t entities = 0;
+    for (const TableStructure& table : structure.tables) {
+        for (std::size_t index = 0; index < table.components.size(); ++index) {
+            if (table.components[index].value >= registry_->components().size() ||
+                (index != 0 && !(table.components[index - 1] < table.components[index]))) {
+                return kRefuse("a table's components are not the registry's, each once and in order");
+            }
+        }
+        if (!sets.insert(table.components).second) {
+            return kRefuse("two tables have the same components");
+        }
+        if (!std::ranges::all_of(table.rows, kTake)) {
+            return kRefuse("an entity's slot is used twice or was never used");
+        }
+        if (persistent_.has_value() && std::ranges::binary_search(table.components, *persistent_) &&
+            !std::ranges::all_of(table.rows, [&](std::uint32_t slot) {
+                return static_cast<const Persistent*>(valueOf(*persistent_, slot))->named();
+            })) {
+            return kRefuse("a persistent identity has no name");
+        }
+        entities += table.rows.size();
+    }
+    if (!std::ranges::all_of(structure.freeSlots, kTake)) {
+        return kRefuse("a free slot is in use, is there twice, or was never used");
+    }
+    // Retired but for those that are free or get an entity below.
+    records_.assign(structure.usedSlots, EntityRecord{.generation = kLastGeneration});
+    for (const std::uint32_t kSlot : structure.freeSlots) {
+        records_[kSlot].generation = settings_.firstGeneration;
+    }
+    freeSlots_ = structure.freeSlots;
+    liveEntities_ = entities;
+    for (const TableStructure& table : structure.tables) {
+        const std::uint32_t kIndex = findOrCreateArchetype(table.components);
+        detail::Archetype& archetype = *archetypes_[kIndex];
+        for (const std::uint32_t kSlot : table.rows) {
+            const EntityHandle kEntity{kSlot, settings_.firstGeneration};
+            const std::size_t kRow = archetype.appendRow(kEntity);
+            records_[kSlot] = EntityRecord{.generation = kEntity.generation,
+                                           .archetype = kIndex,
+                                           .row = static_cast<std::uint32_t>(kRow),
+                                           .alive = true};
+            for (const schema::ComponentRuntimeId kComponent : table.components) {
+                if (const int kColumn = archetype.columnIndex(kComponent); kColumn >= 0) {
+                    const detail::Column& column = archetype.column(kColumn);
+                    column.moveConstruct(column.at(kRow), valueOf(kComponent, kSlot));
+                }
+                lifecycle_.record(LifecycleKind::Added, kComponent, kEntity, {});
+            }
+        }
+    }
+    return {};
 }
 
 result::Result<CommitReport> World::apply(CommandBuffer& buffer) {

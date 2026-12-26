@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -32,6 +33,26 @@ struct WorldSettings {
     std::uint32_t firstGeneration = 1;
     /// The seed every random stream in this World derives from.
     RootSeed rootSeed;
+};
+
+/// One table of a World's entities: exactly these component types, by runtime
+/// id, and the slot of each row's entity.
+struct TableStructure {
+    std::vector<schema::ComponentRuntimeId> components;
+    std::vector<std::uint32_t> rows;
+};
+
+/// How a World holds its entities, apart from their values: what decides which
+/// slot the next one gets and in what order systems walk them. A World given
+/// this again numbers and walks its entities as the one it was read from.
+struct WorldStructure {
+    /// Slots ever used. One that is in no row and not free is retired.
+    std::uint32_t usedSlots = 0;
+    /// The one reused next is the last.
+    std::vector<std::uint32_t> freeSlots;
+    /// In the order they were made, those without a row too. The first is that
+    /// of the entities without a component.
+    std::vector<TableStructure> tables;
 };
 
 /// One authoritative ECS identity domain: entity slots and generations,
@@ -160,6 +181,28 @@ public:
     [[nodiscard]] bool structureLocked() const noexcept {
         return structureLocked_;
     }
+
+    /// The generation the entity of a slot never used before gets.
+    [[nodiscard]] std::uint32_t firstGeneration() const noexcept {
+        return settings_.firstGeneration;
+    }
+    /// Slots ever used, retired ones included.
+    [[nodiscard]] std::size_t usedSlots() const noexcept {
+        return records_.size();
+    }
+    /// The slots a create reuses, the next one last.
+    [[nodiscard]] std::span<const std::uint32_t> freeSlots() const noexcept {
+        return freeSlots_;
+    }
+    /// The value of `component` for the entity of a slot, which is moved from:
+    /// never null for one that `structure` gives it and that has a size.
+    using ValueOf = std::function<void*(schema::ComponentRuntimeId component, std::uint32_t slot)>;
+    /// Gives a World no entity was ever made in the entities of `structure`,
+    /// each at its slot and its row, at the first generation. All or nothing:
+    /// fails with `invalid_structure`, and changes nothing, where a slot is
+    /// used twice or past the World's bound, a table is there twice or has a
+    /// component twice, or a persistent identity has no name.
+    [[nodiscard]] result::Status restoreStructure(const WorldStructure& structure, const ValueOf& valueOf);
 
     /// Bytes the World holds for its entities and their values, at the
     /// capacity each table has grown to: the World/ECS attribution.

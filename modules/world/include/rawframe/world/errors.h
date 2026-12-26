@@ -27,6 +27,7 @@ enum class WorldError : std::uint32_t {
     InvalidValue = 13,
     InvalidQueue = 14,
     InvalidLifecycle = 15,
+    InvalidStructure = 16,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(WorldError error) noexcept {

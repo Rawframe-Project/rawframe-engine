@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <map>
 #include <numeric>
 #include <string_view>
 #include <unordered_map>
@@ -228,6 +229,75 @@ std::vector<std::string_view> StagedCheckpoint::leftOut() const {
 
 namespace {
 
+/// `bytes` in chunks of `kind`, all but the last full.
+void pushWhole(StagedCheckpoint::State& state,
+               ChunkKind kind,
+               const detail::Subject& subject,
+               std::span<const std::byte> bytes,
+               std::size_t each) {
+    for (std::size_t from = 0; from < bytes.size(); from += each) {
+        const std::span<const std::byte> kPart = bytes.subspan(from, std::min(each, bytes.size() - from));
+        state.chunks.push_back({kind, 1, subject, {kPart.begin(), kPart.end()}});
+    }
+}
+
+/// How the World holds its entities: the slots ever used; the free ones, the
+/// next one last; then each table in the order they were made: its components
+/// by their numbers in the projection's stable order, and its rows by their
+/// entities' places. Tables that differ only in what is not projected are one,
+/// where the first of them was, with the rows of each after the other.
+result::Status writeStructure(Output& out,
+                              const world::World& world,
+                              std::span<const Resolved> resolved,
+                              const std::unordered_map<world::EntityHandle, std::uint64_t>& places) {
+    struct Table {
+        std::vector<std::uint32_t> components;
+        std::vector<const world::detail::Archetype*> parts;
+        std::size_t rows = 0;
+    };
+    std::vector<Table> tables;
+    std::map<std::vector<std::uint32_t>, std::size_t> known;
+    for (const auto& archetype : world.archetypes()) {
+        std::vector<std::uint32_t> components;
+        for (std::uint32_t index = 0; index < resolved.size(); ++index) {
+            if (archetype->has(resolved[index].runtime)) {
+                components.push_back(index);
+            }
+        }
+        const auto [kAt, kNew] = known.try_emplace(components, tables.size());
+        if (kNew) {
+            tables.push_back(Table{.components = std::move(components), .parts = {}, .rows = 0});
+        }
+        Table& table = tables[kAt->second];
+        table.parts.push_back(archetype.get());
+        table.rows += archetype->size();
+    }
+    if (tables.size() > detail::kMaximumTables) {
+        return detail::fail(result::ErrorClass::ResourceExhausted,
+                            SnapshotError::LimitExceeded,
+                            "the World has more tables than a checkpoint holds");
+    }
+    out.u32(static_cast<std::uint32_t>(world.usedSlots()));
+    out.u32(static_cast<std::uint32_t>(world.freeSlots().size()));
+    for (const std::uint32_t kSlot : world.freeSlots()) {
+        out.u32(kSlot);
+    }
+    out.u32(static_cast<std::uint32_t>(tables.size()));
+    for (const Table& table : tables) {
+        out.u32(static_cast<std::uint32_t>(table.components.size()));
+        for (const std::uint32_t kComponent : table.components) {
+            out.u32(kComponent);
+        }
+        out.u32(static_cast<std::uint32_t>(table.rows));
+        for (const world::detail::Archetype* const kPart : table.parts) {
+            for (const world::EntityHandle kEntity : kPart->entities()) {
+                out.u32(static_cast<std::uint32_t>(places.at(kEntity)));
+            }
+        }
+    }
+    return {};
+}
+
 /// The state of each of `parts` in chunks after those of `state`, in the order
 /// of their identities, where it fits: the World's own chunks are known by now.
 result::Status stageParts(const world::World& world,
@@ -265,14 +335,7 @@ result::Status stageParts(const world::World& world,
             state.leftOut.push_back(kPart.partName());
             continue;
         }
-        for (std::size_t from = 0; from < kBytes.size(); from += limits.maximumChunkBytes) {
-            const std::size_t kCount = std::min(limits.maximumChunkBytes, kBytes.size() - from);
-            const auto kFirst = kBytes.begin() + static_cast<std::ptrdiff_t>(from);
-            state.chunks.push_back({ChunkKind::State,
-                                    1,
-                                    detail::subjectOf(kPart.partIdentity()),
-                                    {kFirst, kFirst + static_cast<std::ptrdiff_t>(kCount)}});
-        }
+        pushWhole(state, ChunkKind::State, detail::subjectOf(kPart.partIdentity()), kBytes, limits.maximumChunkBytes);
         state.totals.decodedBytes += kBytes.size();
     }
     return {};
@@ -324,7 +387,7 @@ stage(const world::World& world, const SnapshotProjection& projection, const Cap
         const std::size_t kCount = std::min(limits.rowsPerChunk, entities.size() - first);
         Output directory;
         for (std::size_t index = first; index < first + kCount; ++index) {
-            directory.u64(index + 1);
+            directory.u32(entities[index].slot);
         }
         chunks.push_back(Pending{ChunkKind::EntityDirectory, kCount, {}, std::move(directory.data())});
     }
@@ -400,6 +463,9 @@ stage(const world::World& world, const SnapshotProjection& projection, const Cap
         writeLifecycle(lifecycle, world.lifecycle(), kResolved, places, totals.references);
         chunks.push_back(Pending{ChunkKind::Lifecycle, 1, {}, std::move(lifecycle.data())});
     }
+    Output structure;
+    RAWFRAME_TRY(writeStructure(structure, world, kResolved, places));
+    pushWhole(*state, ChunkKind::Structure, {}, structure.data(), limits.maximumChunkBytes);
     for (const Pending& chunk : chunks) {
         totals.decodedBytes += chunk.payload.size();
         if (chunk.payload.size() > limits.maximumChunkBytes) {
