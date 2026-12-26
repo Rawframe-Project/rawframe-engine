@@ -109,6 +109,11 @@ std::vector<std::byte> encodeRadiance(const LightImage& image) {
         }
         if (!kEncoded) {
             for (std::uint32_t x = 0; x < image.width; ++x) {
+                // Three ones mark a run of the old form here. Only the
+                // faintest grey has them, and gives up its last.
+                if (planes[0][x] == 1 && planes[1][x] == 1 && planes[2][x] == 1) {
+                    planes[2][x] = 0;
+                }
                 for (const std::vector<std::uint8_t>& plane : planes) {
                     out.push_back(static_cast<std::byte>(plane[x]));
                 }
