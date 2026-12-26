@@ -12,6 +12,7 @@
 #include "meshes.h"
 #include "probes.h"
 #include "rawframe/physics/filters.h"
+#include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
 #include "rawframe/physics/step_workers.h"
 #include "rawframe/physics3d/components.h"
@@ -44,6 +45,7 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Physics3DEr
 }
 
 constexpr diagnostics::EventIdentity kBodyRefused{"physics3d", "body_refused"};
+constexpr diagnostics::EventIdentity kJointRefused{"physics3d", "joint_refused"};
 /// The refused bodies the log names; those after are only counted.
 constexpr std::uint64_t kRefusalsTold = 8;
 
@@ -99,6 +101,7 @@ struct Physics3D::State {
     std::optional<Attachments> attachments;
     std::optional<Drives> drives;
     std::map<world::EntityHandle, MappedJoint> joints;
+    physics::JointRefusals jointRefusals;
     std::vector<std::pair<world::EntityHandle, Joint3D*>> jointRows;
     /// Whose each live shape is, by its index; the generation tells a
     /// reused index from the shape an event names.
@@ -267,7 +270,7 @@ struct Physics3D::State {
         return false;
     }
 
-    /// Says which bodies were refused: everything passes through them.
+    /// Says which bodies and joints were refused.
     void tell(const diagnostics::Emitter& emitter) {
         for (const auto& [kEntity, kWhy] : untold) {
             emitter.log(
@@ -277,6 +280,7 @@ struct Physics3D::State {
                 {diagnostics::field("entity", std::uint64_t{kEntity.slot}), diagnostics::field("reason", kWhy)});
         }
         untold.clear();
+        jointRefusals.tell(emitter, kJointRefused);
     }
 
     /// A mesh body's shapes, one a height field, one a piece and one a
@@ -565,12 +569,13 @@ struct Physics3D::State {
             if (kJoint->broken) {
                 continue;
             }
-            const auto kMade = kA.index1 != 0 && kB.index1 != 0 && !sameBody(kA, kB)
-                                   ? makeJoint(physics, *kJoint, kA, kB)
-                                   : std::nullopt;
-            if (kMade.has_value()) {
-                entry.joint = *kMade;
-                entry.refused = false;
+            if (kA.index1 != 0 && kB.index1 != 0) {
+                const auto kMade = makeJoint(physics, *kJoint, kA, kB);
+                entry.joint = kMade.value_or(m3JointId{});
+                entry.refused = !kMade.has_value();
+                if (entry.refused) {
+                    jointRefusals.add(kEntity, kJoint->kind, kMade.error());
+                }
             }
             if (!entry.refused && (kJoint->breakForce > 0 || kJoint->breakTorque > 0)) {
                 m3Joint_SetBreakLimits(physics, entry.joint, kJoint->breakForce, kJoint->breakTorque);

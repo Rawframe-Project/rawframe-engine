@@ -158,17 +158,20 @@ const MOTOR_ANGULAR: u8 = 3
 
 // A joint, on an entity of its own, holding bodies `a` and `b` together
 // along the linear x and y and the angular axis of its frame. The frame
-// sits at each body's anchor, in that body's own frame, with x along `axis`
-// in a's frame (all noughts is +x). Each axis is LOCKED, FREE, or LIMITED
-// between its lower and upper limit, in meters and radians from where the
-// bodies are when it is made. It is all locked, only the angle moving, only
-// one linear axis moving, or all free (the two only stop colliding); any
-// other is refused. One motor may drive the axis that moves, at
-// `motorSpeed` with at most `motorEffort`. At least one body is dynamic.
-// Changing a joint, or making either body again, makes it again. Past
-// `breakForce` newtons or `breakTorque` newton meters (nought: never) it
-// breaks: the step sets `broken`, and it stays unmade until a program sets
-// it false. `fixed`, `hinge`, and `slider` make the usual ones.
+// sits at each body's anchor, in that body's own frame, with x along
+// `axis` in a's frame (all noughts is +x). Each axis is LOCKED, FREE, or
+// LIMITED between its lower and upper limit, in meters and radians from
+// where the bodies are when it is made. It is all locked, only the angle
+// moving, only one linear axis moving, or all free (the two only stop
+// colliding); any other is refused. One motor may drive the axis that
+// moves, at `motorSpeed` with at most `motorEffort`. At least one body is
+// dynamic. A joint that cannot be made waits, named once in the log as
+// `joint_refused` with its field at fault: also for a field that is not a
+// finite number and that its kind does not read. Changing a joint, or
+// making either body again, makes it again. Past `breakForce` newtons or
+// `breakTorque` newton meters (nought: never) it breaks: the step sets
+// `broken`, and it stays unmade until a program sets it false. `fixed`,
+// `hinge`, and `slider` make the usual ones.
 struct Joint2D {
     a: world.Entity
     b: world.Entity

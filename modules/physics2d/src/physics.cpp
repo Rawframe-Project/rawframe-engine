@@ -8,6 +8,7 @@
 #include "kept.h"
 #include "rawframe/base/assert.h"
 #include "rawframe/physics/filters.h"
+#include "rawframe/physics/joint_refusals.h"
 #include "rawframe/physics/rewind.h"
 #include "rawframe/physics/step_workers.h"
 #include "rawframe/physics2d/components.h"
@@ -40,6 +41,8 @@ constexpr std::size_t kLeastAwake = 320;
 std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Physics2DError error, std::string_view why) {
     return result::fail(errorClass, kPhysics2DDomain, code(error), why);
 }
+
+constexpr diagnostics::EventIdentity kJointRefused{"physics2d", "joint_refused"};
 
 } // namespace
 
@@ -82,6 +85,7 @@ struct Physics2D::State {
     std::optional<Drives> drives;
     DynamicBodies dynamicBodies;
     std::map<world::EntityHandle, MappedJoint> joints;
+    physics::JointRefusals jointRefusals;
     std::vector<std::pair<world::EntityHandle, Joint2D*>> jointRows;
     /// Whose each live shape is, by its index; the generation tells a
     /// reused index from the shape an event names.
@@ -649,9 +653,13 @@ struct Physics2D::State {
             if (kJoint->broken) {
                 continue;
             }
-            if (kA.index1 != 0 && kB.index1 != 0 && !sameBody(kA, kB)) {
-                entry.joint = makeJoint(physics, *kJoint, kA, kB);
-                entry.refused = entry.joint.index1 == 0;
+            if (kA.index1 != 0 && kB.index1 != 0) {
+                const auto kMade = makeJoint(physics, *kJoint, kA, kB);
+                entry.joint = kMade.value_or(m2JointId{});
+                entry.refused = !kMade.has_value();
+                if (entry.refused) {
+                    jointRefusals.add(kEntity, kJoint->kind, kMade.error());
+                }
             }
             if (!entry.refused && (kJoint->breakForce > 0 || kJoint->breakTorque > 0)) {
                 m2Joint_SetBreakLimits(physics, entry.joint, kJoint->breakForce, kJoint->breakTorque);
@@ -870,7 +878,9 @@ public:
     explicit Step(Physics2D::State& state) noexcept : state_(&state) {
     }
     result::Status run(world::SystemContext& context) noexcept override {
-        return state_->step(context.world, context.rate, context.tick);
+        auto stepped = state_->step(context.world, context.rate, context.tick);
+        state_->jointRefusals.tell(context.emitter, kJointRefused);
+        return stepped;
     }
 
 private:

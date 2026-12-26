@@ -7,19 +7,19 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <expected>
 #include <optional>
+#include <string_view>
+#include <utility>
 
 namespace rawframe::physics3d {
 
 namespace {
 
-/// A joint's axis in a body's frame: unit, all noughts as +z; none for one
-/// that is not finite.
-[[nodiscard]] std::optional<m3Vec3> jointAxis(float x, float y, float z) noexcept {
+/// A joint's axis in a body's frame, of finite numbers: unit, all noughts as
+/// +z.
+[[nodiscard]] m3Vec3 jointAxis(float x, float y, float z) noexcept {
     const double kLength = std::sqrt((double{x} * x) + (double{y} * y) + (double{z} * z));
-    if (!std::isfinite(kLength)) {
-        return std::nullopt;
-    }
     if (kLength == 0) {
         return m3Vec3{0, 0, 1};
     }
@@ -86,30 +86,73 @@ Plain plainOf(const std::array<std::uint8_t, 6>& modes, const Joint3D& joint) no
 }
 
 /// A Joint3D's fields that hold a number.
-constexpr std::array kReals = {
-    &Joint3D::anchorAX,      &Joint3D::anchorAY,      &Joint3D::anchorAZ,      &Joint3D::anchorBX,
-    &Joint3D::anchorBY,      &Joint3D::anchorBZ,      &Joint3D::axisAX,        &Joint3D::axisAY,
-    &Joint3D::axisAZ,        &Joint3D::axisBX,        &Joint3D::axisBY,        &Joint3D::axisBZ,
-    &Joint3D::linearLowerX,  &Joint3D::linearLowerY,  &Joint3D::linearLowerZ,  &Joint3D::linearUpperX,
-    &Joint3D::linearUpperY,  &Joint3D::linearUpperZ,  &Joint3D::angularLowerX, &Joint3D::angularLowerY,
-    &Joint3D::angularLowerZ, &Joint3D::angularUpperX, &Joint3D::angularUpperY, &Joint3D::angularUpperZ,
-    &Joint3D::motorSpeed,    &Joint3D::motorEffort,   &Joint3D::breakForce,    &Joint3D::breakTorque,
-    &Joint3D::minLength,     &Joint3D::maxLength,     &Joint3D::springHertz,   &Joint3D::springDampingRatio,
-    &Joint3D::springLength,  &Joint3D::ratio};
-constexpr std::array kWides = {&Joint3D::groundAX,
-                               &Joint3D::groundAY,
-                               &Joint3D::groundAZ,
-                               &Joint3D::groundBX,
-                               &Joint3D::groundBY,
-                               &Joint3D::groundBZ};
+constexpr auto kReals =
+    std::to_array<physics::JointNumber<Joint3D, float>>({{"anchorAX", &Joint3D::anchorAX},
+                                                         {"anchorAY", &Joint3D::anchorAY},
+                                                         {"anchorAZ", &Joint3D::anchorAZ},
+                                                         {"anchorBX", &Joint3D::anchorBX},
+                                                         {"anchorBY", &Joint3D::anchorBY},
+                                                         {"anchorBZ", &Joint3D::anchorBZ},
+                                                         {"axisAX", &Joint3D::axisAX},
+                                                         {"axisAY", &Joint3D::axisAY},
+                                                         {"axisAZ", &Joint3D::axisAZ},
+                                                         {"axisBX", &Joint3D::axisBX},
+                                                         {"axisBY", &Joint3D::axisBY},
+                                                         {"axisBZ", &Joint3D::axisBZ},
+                                                         {"linearLowerX", &Joint3D::linearLowerX},
+                                                         {"linearLowerY", &Joint3D::linearLowerY},
+                                                         {"linearLowerZ", &Joint3D::linearLowerZ},
+                                                         {"linearUpperX", &Joint3D::linearUpperX},
+                                                         {"linearUpperY", &Joint3D::linearUpperY},
+                                                         {"linearUpperZ", &Joint3D::linearUpperZ},
+                                                         {"angularLowerX", &Joint3D::angularLowerX},
+                                                         {"angularLowerY", &Joint3D::angularLowerY},
+                                                         {"angularLowerZ", &Joint3D::angularLowerZ},
+                                                         {"angularUpperX", &Joint3D::angularUpperX},
+                                                         {"angularUpperY", &Joint3D::angularUpperY},
+                                                         {"angularUpperZ", &Joint3D::angularUpperZ},
+                                                         {"motorSpeed", &Joint3D::motorSpeed},
+                                                         {"motorEffort", &Joint3D::motorEffort},
+                                                         {"breakForce", &Joint3D::breakForce},
+                                                         {"breakTorque", &Joint3D::breakTorque},
+                                                         {"minLength", &Joint3D::minLength},
+                                                         {"maxLength", &Joint3D::maxLength},
+                                                         {"springHertz", &Joint3D::springHertz},
+                                                         {"springDampingRatio", &Joint3D::springDampingRatio},
+                                                         {"springLength", &Joint3D::springLength},
+                                                         {"ratio", &Joint3D::ratio}});
+constexpr auto kWides = std::to_array<physics::JointNumber<Joint3D, double>>({{"groundAX", &Joint3D::groundAX},
+                                                                              {"groundAY", &Joint3D::groundAY},
+                                                                              {"groundAZ", &Joint3D::groundAZ},
+                                                                              {"groundBX", &Joint3D::groundBX},
+                                                                              {"groundBY", &Joint3D::groundBY},
+                                                                              {"groundBZ", &Joint3D::groundBZ}});
 
-/// Whether every number of it is one, those its kind does not read too: what
-/// a game got wrong is told whichever joint it is made as.
-bool finite(const Joint3D& joint) noexcept {
-    const auto kFinite = [&](auto field) {
-        return std::isfinite(joint.*field);
-    };
-    return std::ranges::all_of(kReals, kFinite) && std::ranges::all_of(kWides, kFinite);
+/// What of a joint is at fault whichever bodies it holds: a number that is not
+/// finite, also where its kind does not read it, or a choice there is none of.
+std::optional<physics::JointFault> faultOf(const Joint3D& joint) noexcept {
+    for (const std::string_view kField : {physics::notFinite(joint, kReals), physics::notFinite(joint, kWides)}) {
+        if (!kField.empty()) {
+            return physics::JointFault{.why = "it is not a finite number", .field = kField};
+        }
+    }
+    constexpr auto kLast = static_cast<std::uint8_t>(physics::JointAxis::Limited);
+    for (const auto& [kField, kWrong] : std::to_array<std::pair<std::string_view, bool>>(
+             {{"linearX", joint.linearX > kLast},
+              {"linearY", joint.linearY > kLast},
+              {"linearZ", joint.linearZ > kLast},
+              {"angularX", joint.angularX > kLast},
+              {"angularY", joint.angularY > kLast},
+              {"angularZ", joint.angularZ > kLast},
+              {"motor", joint.motor > 6},
+              {"kind", joint.kind > static_cast<std::uint8_t>(physics::JointKind::Gear)},
+              {"breakForce", joint.breakForce < 0},
+              {"breakTorque", joint.breakTorque < 0}})) {
+        if (kWrong) {
+            return physics::JointFault{.why = "it is out of range", .field = kField};
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -127,37 +170,29 @@ bool same(const Joint3D& left, const Joint3D& right) noexcept {
     return left.a == right.a && left.b == right.b && left.collideConnected == right.collideConnected &&
            left.broken == right.broken &&
            std::ranges::all_of(kWides,
-                               [&](double Joint3D::* field) {
-                                   return std::bit_cast<std::uint64_t>(left.*field) ==
-                                          std::bit_cast<std::uint64_t>(right.*field);
+                               [&](const physics::JointNumber<Joint3D, double>& each) {
+                                   return std::bit_cast<std::uint64_t>(left.*each.field) ==
+                                          std::bit_cast<std::uint64_t>(right.*each.field);
                                }) &&
            std::ranges::all_of(kReals,
-                               [&](float Joint3D::* field) {
-                                   return std::bit_cast<std::uint32_t>(left.*field) ==
-                                          std::bit_cast<std::uint32_t>(right.*field);
+                               [&](const physics::JointNumber<Joint3D, float>& each) {
+                                   return std::bit_cast<std::uint32_t>(left.*each.field) ==
+                                          std::bit_cast<std::uint32_t>(right.*each.field);
                                }) &&
            std::ranges::all_of(kBytes, [&](std::uint8_t Joint3D::* field) {
                return left.*field == right.*field;
            });
 }
 
-/// Makes the Maul3D joint a Joint3D is, of its kind, between two bodies;
-/// none for values out of range and for what Maul3D refuses (a limit's
-/// order, the angular contract, a motor on a locked axis, a ratio or a
-/// spring out of range).
-std::optional<m3JointId> makeJoint(m3World* physics, const Joint3D& joint, m3BodyId a, m3BodyId b) noexcept {
-    const auto kAxisA = jointAxis(joint.axisAX, joint.axisAY, joint.axisAZ);
-    const auto kAxisB = jointAxis(joint.axisBX, joint.axisBY, joint.axisBZ);
+std::expected<m3JointId, physics::JointFault>
+makeJoint(m3World* physics, const Joint3D& joint, m3BodyId a, m3BodyId b) noexcept {
+    if (const auto kFault = faultOf(joint); kFault.has_value()) {
+        return std::unexpected{*kFault};
+    }
     const std::array<std::uint8_t, 6> kModes = {
         joint.linearX, joint.linearY, joint.linearZ, joint.angularX, joint.angularY, joint.angularZ};
-    if (!finite(joint) || !kAxisA || !kAxisB || joint.motor > 6 || joint.breakForce < 0 || joint.breakTorque < 0 ||
-        std::ranges::any_of(
-            kModes,
-            [](std::uint8_t mode) {
-                return mode > static_cast<std::uint8_t>(physics::JointAxis::Limited);
-            })) {
-        return std::nullopt;
-    }
+    const m3Vec3 kAxisA = jointAxis(joint.axisAX, joint.axisAY, joint.axisAZ);
+    const m3Vec3 kAxisB = jointAxis(joint.axisBX, joint.axisBY, joint.axisBZ);
     const m3Vec3 kAnchorA{joint.anchorAX, joint.anchorAY, joint.anchorAZ};
     const m3Vec3 kAnchorB{joint.anchorBX, joint.anchorBY, joint.anchorBZ};
     const bool kSprung = joint.springHertz > 0;
@@ -177,8 +212,8 @@ std::optional<m3JointId> makeJoint(m3World* physics, const Joint3D& joint, m3Bod
             definition.bodyIdB = b;
             definition.localAnchorA = kAnchorA;
             definition.localAnchorB = kAnchorB;
-            definition.localAxisA = *kAxisA;
-            definition.localAxisB = *kAxisB;
+            definition.localAxisA = kAxisA;
+            definition.localAxisB = kAxisB;
             definition.enableLimit = kTurnLimited;
             definition.lowerTwist = kLowest;
             definition.upperTwist = kHighest;
@@ -192,8 +227,8 @@ std::optional<m3JointId> makeJoint(m3World* physics, const Joint3D& joint, m3Bod
             definition.bodyIdB = b;
             definition.localAnchorA = kAnchorA;
             definition.localAnchorB = kAnchorB;
-            definition.localAxisA = *kAxisA;
-            definition.localAxisB = *kAxisB;
+            definition.localAxisA = kAxisA;
+            definition.localAxisB = kAxisB;
             definition.enableLimit = kTurnLimited;
             definition.lowerAngle = kLowest;
             definition.upperAngle = kHighest;
@@ -206,8 +241,8 @@ std::optional<m3JointId> makeJoint(m3World* physics, const Joint3D& joint, m3Bod
         definition.bodyIdB = b;
         definition.localAnchorA = kAnchorA;
         definition.localAnchorB = kAnchorB;
-        definition.localAxisA = *kAxisA;
-        definition.localAxisB = *kAxisB;
+        definition.localAxisA = kAxisA;
+        definition.localAxisB = kAxisB;
         // The modes are Maul3D's own numbers: locked, free, limited.
         for (std::size_t axis = 0; axis < 3; ++axis) {
             definition.linearModes[axis] = kModes[axis];
@@ -263,8 +298,8 @@ std::optional<m3JointId> makeJoint(m3World* physics, const Joint3D& joint, m3Bod
         definition.bodyIdB = b;
         definition.localAnchorA = kAnchorA;
         definition.localAnchorB = kAnchorB;
-        definition.localAxisA = *kAxisA;
-        definition.localSpinAxisB = *kAxisB;
+        definition.localAxisA = kAxisA;
+        definition.localSpinAxisB = kAxisB;
         definition.enableSpring = kSprung;
         definition.springHertz = joint.springHertz;
         definition.springDampingRatio = joint.springDampingRatio;
@@ -295,18 +330,21 @@ std::optional<m3JointId> makeJoint(m3World* physics, const Joint3D& joint, m3Bod
         m3GearJointDef definition = m3DefaultGearJointDef();
         definition.bodyIdA = a;
         definition.bodyIdB = b;
-        definition.localAxisA = *kAxisA;
-        definition.localAxisB = *kAxisB;
+        definition.localAxisA = kAxisA;
+        definition.localAxisB = kAxisB;
         definition.ratio = joint.ratio;
         definition.enableConnectedCollision = joint.collideConnected;
         outcome = m3CreateGearJoint(physics, &definition, &made);
         break;
     }
-    default:
-        return std::nullopt;
     }
     if (outcome != m3_success) {
-        return std::nullopt;
+        return std::unexpected{physics::JointFault{
+            .why = outcome == m3_errorCapacity
+                       ? physics::kNoRoomForJoint
+                       : "one body at both its ends or no dynamic one, limits, a motor, a spring or a ratio that do "
+                         "not go together, or an anchor too far from a body for its size",
+            .field = {}}};
     }
     return made;
 }

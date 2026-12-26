@@ -3,6 +3,7 @@
 // What the 2D physics' tests share: a World with it, ticked, and the bodies
 // most of them are about.
 
+#include "rawframe/diagnostics/emitter.h"
 #include "rawframe/physics/ground.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics2d/physics.h"
@@ -98,9 +99,9 @@ struct Scene {
         return *world.get(entity, *schema->key<Character2D>());
     }
 
-    void run(int ticks) {
+    void run(int ticks, const diagnostics::Emitter& emitter = {}) {
         for (int index = 0; index < ticks; ++index) {
-            RAWFRAME_EXPECT(schedule->runTick(world, tick, *world::TickRate::of(60)).has_value());
+            RAWFRAME_EXPECT(schedule->runTick(world, tick, *world::TickRate::of(60), emitter).has_value());
         }
     }
 
