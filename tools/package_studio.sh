@@ -73,7 +73,7 @@ fi
 # Elsewhere than on Windows a development program carries its debugging
 # information, with every folder it was built in.
 if [ -z "$exe" ]; then
-    find "$into" -maxdepth 2 -type f -name 'rawframe-*' -perm -u+x -exec strip -S {} +
+    find "$into" -maxdepth 2 -type f -name 'rawframe-*' ! -name '*.desktop' -perm -u+x -exec strip -S {} +
 fi
 # The shader toolchain, where this machine has one (RAWFRAME_SLANGC or
 # slangc, dxc, spirv-cross, spirv-val, spirv-dis and spirv-as on the path),

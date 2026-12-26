@@ -5,11 +5,14 @@
 
 Looks in every file for this repository's folder and for the home folder of who
 runs it, however its slashes stand, in UTF-8 and UTF-16, and names each file
-that holds one. A program holds the name of every source file whose place it can
-log; the compiler is told to leave the root out (cmake/rawframe.cmake,
-tools/build_quic.sh). Symbols (.pdb) hold them all, and are given to nobody. A
-desktop entry names the folder it was packed into, for the machine it is on.
+that holds one. Two of their folders one in the other are enough, as a relative
+path may hold no more of them. A program holds the name of every source file
+whose place it can log; the compiler is told to leave the root out
+(cmake/rawframe.cmake, tools/build_quic.sh). Symbols (.pdb) hold them all, and
+are given to nobody. A desktop entry names the folder it was packed into, for
+the machine it is on.
 """
+import itertools
 import pathlib
 import sys
 
@@ -39,11 +42,15 @@ def main(arguments: list[str]) -> int:
     if not arguments:
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    names = []
-    for folder in (ROOT, pathlib.Path.home()):
-        # A root such as `/` or `/root` would be found in anything.
-        if len(folder.parts) > 2:
-            names.append(plain(str(folder).encode()) + b"/")
+    # One alone, such as `/root` or a user called `rawframe`, would be found in
+    # anything.
+    names = sorted(
+        {
+            f"{one}/{next}/".lower().encode()
+            for folder in (ROOT, pathlib.Path.home())
+            for one, next in itertools.pairwise(folder.parts[1:])
+        }
+    )
     bad = 0
     looked = 0
     for argument in arguments:

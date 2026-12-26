@@ -70,23 +70,19 @@ mkdir -p "$work/openssl" "$work/msquic"
 # is none of and that only an administrator can make, so nobody puts a
 # configuration or a provider there for a game to load; it reads no
 # configuration by itself, and is moved to the prefix. Its sources are copied
-# beside where it builds, which it then names them from.
-# Windows' two folders may lie on two drives, so there and for MsQuic the
+# beside where it builds, which it then names them from: from anywhere else it
+# names them by the way there, through the builder's folders. For MsQuic the
 # compiler leaves the tree's root out.
 nowhere=/nonexistent
 [ "$windows" = 0 ] || nowhere="C:/Windows/nonexistent"
 neutral=(--prefix="$nowhere" --openssldir="$nowhere/ssl" --libdir=lib no-autoload-config)
-sources="$root/openssl"
-if [ "$windows" = 0 ]; then
-    cp -R "$root/openssl" "$work/source"
-    sources="$work/source"
-fi
+cp -R "$root/openssl" "$work/source"
+sources="$work/source"
 if [ "$windows" = 1 ]; then
     rooted="$(cygpath -w "$PWD")"
     (
         cd "$work/openssl"
-        export _CL_="-d1trimfile:\"$rooted\\\\\""
-        CC=cl "${RAWFRAME_PERL:-perl}" "$(cygpath -m "$root/openssl/Configure")" "$openssl_target" \
+        CC=cl "${RAWFRAME_PERL:-perl}" ../source/Configure "$openssl_target" \
             no-shared no-tests no-docs no-apps no-asm \
             "${neutral[@]}" \
             >"$work/openssl.log" 2>&1
