@@ -70,6 +70,8 @@ out/clang-development/modules/world/rawframe_world_tests Barrier  # the cases wh
 
 Tests read the source tree's files through `RAWFRAME_TEST_FILES` and start programs from the build tree. Window, browser, headset and played-game tests run under their own X server (`tools/xvfb_run.sh`) and carry the label `integration`; see [checks.md](checks.md). Xvfb makes its socket in `/tmp/.X11-unix`, which must be writable (mode 1777): under WSL, WSLg mounts that folder read-only, and Xvfb then does not start.
 
+No pull request runs the tests on Windows; the night does, on GitHub's machine, with the exports and Studio's package. For a change to how files are written, processes are started or paths are built, start it by hand before the request is ready (some 35 minutes): `gh workflow run extended.yml --ref <branch> -f only=windows`.
+
 ## Playing a game from a build
 
 `rawframe-export` makes a game into a folder that plays on its own: the game cooked and signed, the dedicated server, the client and the launcher beside it. From a built tree:
