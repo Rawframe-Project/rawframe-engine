@@ -228,9 +228,11 @@ static void PrepareCenterRows(m3ContactConstraint* c, const m3Manifold* manifold
     c->twistMass = twistK > 0.0f ? 1.0f / twistK : 0.0f;
     c->twistImpulse = manifold->twistImpulse;
 
-    c->rollingImpulse = manifold->rollingImpulse;
+    // Without resistance no row takes a stored impulse back, so none is loaded:
+    // it would turn the bodies for as long as the contact lasts.
     if (c->rollingResistance > 0.0f)
     {
+        c->rollingImpulse = manifold->rollingImpulse;
         c->rollingK.cx = m3Add3(c->invIA.cx, c->invIB.cx);
         c->rollingK.cy = m3Add3(c->invIA.cy, c->invIB.cy);
         c->rollingK.cz = m3Add3(c->invIA.cz, c->invIB.cz);
@@ -269,9 +271,17 @@ static void HoldWarmStart(m3ContactConstraint* c)
     c->rollingImpulse = m3MulSV3(scale, c->rollingImpulse);
 }
 
-static void PrepareConstraint(const m3World* world, m3ContactConstraint* c, int32_t pair,
-                              const m3Softness soft[2])
+typedef struct PrepareTask
 {
+    const m3World* world;
+    m3ContactConstraint* constraints;
+    const m3Softness* soft;
+    const m3Mat3* inertia; // of each body, in the world
+} PrepareTask;
+
+static void PrepareConstraint(const PrepareTask* task, m3ContactConstraint* c, int32_t pair)
+{
+    const m3World* world = task->world;
     const m3Manifold* manifold = m3ContactManifold(world, pair);
     uint64_t key = m3ContactKey(world, pair);
     int32_t shapeA = (int32_t)(key >> 32);
@@ -297,11 +307,11 @@ static void PrepareConstraint(const m3World* world, m3ContactConstraint* c, int3
     bool keepB = dynamicB && !(dynamicA && rankB > rankA);
     c->invMassA = keepA ? world->bodies.invMass[c->bodyA] : 0.0f;
     c->invMassB = keepB ? world->bodies.invMass[c->bodyB] : 0.0f;
-    c->invIA = keepA ? m3WorldInvInertia(world, c->bodyA) : m3MakeZeroMat3();
-    c->invIB = keepB ? m3WorldInvInertia(world, c->bodyB) : m3MakeZeroMat3();
+    c->invIA = keepA ? task->inertia[c->bodyA] : m3MakeZeroMat3();
+    c->invIB = keepB ? task->inertia[c->bodyB] : m3MakeZeroMat3();
     // A contact against something immovable is stiffer: a soft ground row
     // stores energy under a tall stack.
-    c->softness = soft[c->invMassA == 0.0f || c->invMassB == 0.0f ? 1 : 0];
+    c->softness = task->soft[c->invMassA == 0.0f || c->invMassB == 0.0f ? 1 : 0];
     PrepareMaterial(world, c, manifold, shapeA, shapeB);
     PreparePoints(world, c, manifold);
     PrepareCenterRows(c, manifold);
@@ -417,25 +427,18 @@ static int32_t PutAsideLast(m3World* world, m3ContactConstraint* constraints, in
     return kept;
 }
 
-typedef struct PrepareTask
-{
-    const m3World* world;
-    m3ContactConstraint* constraints;
-    const m3Softness* soft;
-} PrepareTask;
-
 static void PrepareRange(int32_t begin, int32_t end, void* context)
 {
     const PrepareTask* task = (const PrepareTask*)context;
     for (int32_t i = begin; i < end; ++i)
     {
         m3ContactConstraint* c = &task->constraints[i];
-        PrepareConstraint(task->world, c, c->manifoldIndex, task->soft);
+        PrepareConstraint(task, c, c->manifoldIndex);
     }
 }
 
-int32_t m3PrepareContacts(m3World* world, m3ContactConstraint* constraints, float h, float dt,
-                          int32_t* listed)
+int32_t m3PrepareContacts(m3World* world, m3ContactConstraint* constraints, const m3Mat3* inertia,
+                          float h, float dt, int32_t* listed)
 {
     m3Softness soft[2] = {
         m3MakeSoft(world->contactHertz, world->contactDampingRatio, h),
@@ -455,7 +458,7 @@ int32_t m3PrepareContacts(m3World* world, m3ContactConstraint* constraints, floa
     }
     int32_t count = PutAsideLast(world, constraints, *listed);
     // Each constraint is made from its manifold and its bodies alone.
-    PrepareTask task = {world, constraints, soft};
+    PrepareTask task = {world, constraints, soft, inertia};
     const int32_t least = 64;
     if (world->enqueueTask != NULL && count > 2 * least)
     {

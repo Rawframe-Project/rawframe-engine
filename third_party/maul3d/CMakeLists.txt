@@ -53,6 +53,8 @@ add_library(rawframe_maul3d_vendor STATIC
     src/joint_pulley.c
     src/joint_revolute.c
     src/joint_row.c
+    src/joint_lanes.c
+    src/joint_order.c
     src/joint_solver.c
     src/joint_spherical.c
     src/joint_weld.c
@@ -83,6 +85,7 @@ add_library(rawframe_maul3d_vendor STATIC
     src/raycast.c
     src/replay.c
     src/rigid_flow.c
+    src/rigid_flow_wide.c
     src/shape.c
     src/shape_bounds.c
     src/shape_cast.c

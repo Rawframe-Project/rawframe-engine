@@ -7,6 +7,7 @@
 #include "contact_kernel.h"
 #include "contact_seams.h"
 #include "contact_update.h"
+#include "joint_order.h"
 #include "joint_solver.h"
 
 int64_t m3StepScratchBytes(const m3World* world)
@@ -29,6 +30,7 @@ int64_t m3StepScratchBytes(const m3World* world)
         m3SeamScratchBytes(world->shapes.shapeCapacity, pairs) + // contacts by round shape
         m3StackBytes(bodies, (int64_t)sizeof(m3Vec3)) +          // position deltas
         m3StackBytes(bodies, (int64_t)sizeof(m3Quat)) +          // rotation deltas
+        m3StackBytes(bodies, (int64_t)sizeof(m3Mat3)) +          // world inertia
         m3StackBytes(pairs, 1) +                                 // contact colors
         m3StackBytes(bodies, (int64_t)sizeof(uint32_t)) +        // colors used per body
         m3StackBytes(pairs, (int64_t)sizeof(int32_t)) +          // contacts by color
