@@ -22,7 +22,7 @@ if(RAWFRAME_BUILD_TESTS)
              WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(bots_over_slow_link PROPERTIES
                          PASS_REGULAR_EXPRESSION
-                         "\"latencyMs\":120,\"jitterMs\":20,\"lossPpm\":50000,.*\"bots\":4,\"admitted\":4,.*\"mirroredEntities\":[1-9]")
+                         "\"latencyMs\":120,\"jitterMs\":20,\"lossPpm\":50000,.*\"bots\":5,\"admitted\":5,.*\"mirroredEntities\":[1-9]")
     # Two bots processes, one bot each, asking for the same session:
     # whichever is second is told that player is already playing.
     add_test(NAME bots_same_session

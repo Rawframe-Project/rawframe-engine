@@ -29,8 +29,16 @@ constexpr std::string_view kMayUse[] = {kFeed.name,
                                         kTrackedHands.name,
                                         world_localization::kGameText.name};
 
-/// Sources for a game without controls: every one refuses, bots steer at
-/// random, and nothing is felt.
+/// The input of a player with nothing to play by: nought, as it was given.
+class StillSource final : public world_replication::InputSource {
+public:
+    result::Status next(std::uint64_t, std::span<std::byte>) override {
+        return {};
+    }
+};
+
+/// Sources for a game without controls: bots steer at random, a player watches,
+/// and nothing is felt.
 class NoSources final : public InputSources {
 public:
     [[nodiscard]] bool feelsEffects() const noexcept override {
@@ -41,18 +49,13 @@ public:
     }
 
     result::Result<std::unique_ptr<world_replication::InputSource>> botSource(std::uint64_t) override {
-        return refuse();
-    }
-    result::Result<std::unique_ptr<world_replication::InputSource>> playerSource(std::size_t) override {
-        return refuse();
-    }
-
-private:
-    static std::unexpected<result::Error> refuse() {
         return result::fail(result::ErrorClass::NotFound,
                             kInputKestDomain,
                             code(InputKestError::NoControls),
                             "the game declares no controls");
+    }
+    result::Result<std::unique_ptr<world_replication::InputSource>> playerSource(std::size_t) override {
+        return std::make_unique<StillSource>();
     }
 };
 
