@@ -37,7 +37,7 @@ constexpr std::array<std::string_view, 2> kRangeFields = {"minimum", "maximum"};
 constexpr std::array<std::string_view, 3> kDriveFields = {"parameter", "of", "curve"};
 constexpr std::array<std::string_view, 2> kParameterFields = {"name", "value"};
 constexpr std::array<std::string_view, 2> kDrivePointFields = {"value", "result"};
-constexpr std::array<std::string_view, 2> kLoopFields = {"start", "end"};
+constexpr std::array<std::string_view, 3> kLoopFields = {"start", "end", "begin"};
 constexpr std::array<std::string_view, 10> kAttenuationFields = {"minimumDistance",
                                                                  "maximumDistance",
                                                                  "falloff",
@@ -55,6 +55,10 @@ constexpr std::array<std::pair<std::string_view, Selection>, 3> kSelections = {{
     {"sequential", Selection::Sequential},
     {"random", Selection::Random},
     {"random_no_immediate_repeat", Selection::RandomNoImmediateRepeat},
+}};
+constexpr std::array<std::pair<std::string_view, LoopBegin>, 2> kLoopBegins = {{
+    {"start", LoopBegin::Start},
+    {"anywhere", LoopBegin::Anywhere},
 }};
 constexpr std::array<std::pair<std::string_view, Falloff>, 5> kFalloffs = {{
     {"inverse", Falloff::Inverse},
@@ -271,6 +275,7 @@ result::Result<SoundDeclaration> readSound(std::string_view text, const Layout& 
             sound.loopStart = static_cast<float>(kStart);
             sound.loopEnd = static_cast<float>(kEnd);
         }
+        RAWFRAME_TRY_ASSIGN(sound.loopBegin, closedWord(kLoop, "begin", kLoopBegins));
     }
 
     RAWFRAME_TRY_ASSIGN(const std::string_view kBus, kRecord.text("bus"));

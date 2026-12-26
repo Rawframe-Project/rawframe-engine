@@ -88,6 +88,8 @@ struct Live {
     /// Where in its clip it is, in frames, kept by the owner so a virtual
     /// instance comes back where it would be.
     double frame = 0;
+    /// Whether it is yet to be heard for the first time, from within its wave.
+    bool within = false;
     /// Its gain after distance, last update: what `stop_quietest` weighs,
     /// with what its parameters make of it.
     float audible = 1;
@@ -364,6 +366,7 @@ struct Sounds::State {
                                   .volume = 20.0F * std::log10(std::max(live.gain * live.drivenGain * audible, 1e-6F)),
                                   .pitch = live.pitch * live.drivenPitch * live.doppler,
                                   .pan = pan,
+                                  .rises = std::exchange(live.within, false),
                                   .airDistance = airOf(live),
                                   .occlusion = live.occlusion,
                                   .place = placeOf(live)};
@@ -654,6 +657,14 @@ result::Result<Instance> Sounds::play(std::size_t sound,
                 .gain = gainOf(state.draw(declaration.volumeMinimum, declaration.volumeMaximum)),
                 .pitch = state.draw(declaration.pitchMinimum, declaration.pitchMaximum),
                 .started = ++state.serial};
+    if (declaration.loop && declaration.loopBegin == LoopBegin::Anywhere) {
+        const auto [kFrames, kRate] = state.lengths[sound][live.variant];
+        const float kFrom = declaration.loopStart.value_or(0) * static_cast<float>(kRate);
+        const float kTo =
+            declaration.loopEnd ? *declaration.loopEnd * static_cast<float>(kRate) : static_cast<float>(kFrames);
+        live.frame = std::min(std::floor(state.draw(kFrom, kTo)), static_cast<float>(kFrames - 1));
+        live.within = live.frame > 0;
+    }
     state.give(live, given);
     state.idle[sound] = 0;
     state.addSource(live);
