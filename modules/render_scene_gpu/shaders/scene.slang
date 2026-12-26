@@ -736,9 +736,11 @@ float hardened(float2 inMap, float depth, int at, float2 pixel)
             casters += 1.0;
         }
     }
-    if (casters == 0.0)
+    // Where nothing near stands before it, it is lit; where all does, the
+    // penumbra, no wider than what was searched, holds nothing else.
+    if (casters == 0.0 || casters == 16.0)
     {
-        return 1.0;
+        return casters == 0.0 ? 1.0 : 0.0;
     }
     const float penumbra = clamp(above / (casters * perMeter) * frame.sun.w / frame.cascadeTexel[at], 1.0, 8.0);
     float lit = 0.0;
@@ -885,14 +887,32 @@ float3 leftOfLamps(float3 placed, float3 across, float3 down, float3 up, float2 
     return weight > 0.0 ? sum / weight : float3(1.0);
 }
 
+// All the lamps of a cluster together may be left out of a place by this share
+// of the light it has besides: one that gives less than its part of that is not
+// seen there, and one that gives twice as much is seen whole. And the least
+// light a picture shows, one being white.
+static const float kFaint = 0.01;
+static const float kDarkest = 0.0003;
+
 // The illuminance the point and spot lights of the cluster `range` give
 // `placed`: each light's inverse square windowed to nought at its range, a
 // spot's also faded across its cone's edge. Where the frame has the lamps'
 // shades and they are `shaded` by them, `left` is what gets past to there of all
 // that have a size, which is found for them together: their highlights, each of
 // one lamp, are held against its own square as a point's light is.
-float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, float3 toEye, bool shaded, float3 left)
+float3 punctual(uint4 range,
+                float3 placed,
+                float3 normal,
+                Surface surface,
+                float3 toEye,
+                float3 beside,
+                bool shaded,
+                float3 left)
 {
+    // A lamp's part of what no eye would miss. The light besides is the sun's,
+    // the baked and the surface's own, so the lamps' order says nothing.
+    const float there = max(max(max(beside.r, beside.g), beside.b), kDarkest / max(exposure[0].value.y, 1e-12));
+    const float faint = kFaint * there / float(max(range.y, 1u));
     float3 sum = float3(0.0);
     float3 soft = float3(0.0);
     for (uint at = range.x; at < range.x + range.y; ++at)
@@ -908,6 +928,13 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
         // light's place with the next one's color.
         if (falloff > 0.0)
         {
+            const float half = light.shadow.z * rsqrt(max(square, 1e-8));
+            const float gives = max(max(light.intensity.r, light.intensity.g), light.intensity.b) * falloff *
+                                roughlyGiven(surface, normal, toEye, toward, half, light.shadow.w);
+            falloff *= saturate(gives / faint - 1.0);
+        }
+        if (falloff > 0.0)
+        {
             const bool sized = light.shadow.z > 0.0 || light.shadow.w < 1.0;
             // The shades are those of the side the surface faces the eye with.
             const bool softly = shaded && light.shadow.z > 0.0 && light.shadow.y > 0.5 &&
@@ -915,8 +942,7 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
             FromLamp given;
             if (sized)
             {
-                given = fromLamp(surface, normal, toEye, toLight, light.shadow.z);
-                given.image *= light.shadow.w;
+                given = fromLamp(surface, normal, toEye, toLight, light.shadow.z, light.shadow.w);
             }
             else
             {
@@ -924,9 +950,12 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
                 given.image = float3(0.0);
             }
             given.matt += passed(surface, normal, toEye, toward) + scattered(surface, normal, toEye, toward);
+            // A lamp behind the surface shows nothing, so its map is not asked.
             // A highlight that is hardly seen is not worth the look, and is
             // shaded as the rest.
-            const bool asks = !softly || dot(given.image, float3(1.0)) > 0.02 * dot(given.matt, float3(1.0));
+            const float matt = dot(given.matt, float3(1.0));
+            const float image = dot(given.image, float3(1.0));
+            const bool asks = softly ? image > 0.02 * matt : matt + image > 0.0;
             float held = asks ? 1.0 : left.g;
             if (light.shadow.y > 0.5 && asks)
             {
@@ -1650,7 +1679,12 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const bool prepassed = RAWFRAME_BEHIND == 0 && transmission <= 0.0 && !blends;
     const float2 contacts = frame.contact.x > 0.5 && prepassed ? contactTexture.Load(int3(texel, 0)).rg : float2(1.0);
     const float contact = contacts.x;
-    const float3 sun = frame.sun.rgb * sunlit(corner.placed, litSide(surface, normal, frame.toSun.xyz), pixel);
+    // One turned from the sun, with nothing let through from behind, asks no
+    // map for what it does not show.
+    const bool sunward = surface.scatters || transmission > 0.0 || dot(normal, frame.toSun.xyz) > 0.0 ||
+                         (surface.coat > 0.0 && dot(surface.coatNormal, frame.toSun.xyz) > 0.0);
+    const float3 sun =
+        sunward ? frame.sun.rgb * sunlit(corner.placed, litSide(surface, normal, frame.toSun.xyz), pixel) : float3(0.0);
     // What a pane mirrors of the room before it, at its place in the pane's
     // picture: the view's turned over, its right and left exchanged. The lamps
     // are in it, so their highlights are not laid on besides. Where it has
@@ -1681,9 +1715,8 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const bool shaded = frame.contact.z > 0.5 && prepassed;
     const float3 lampsLeft = shaded ? leftOfLamps(corner.placed, wayAcross, wayDown, point.normal, pixel) : float3(1.0);
     float3 direct = sun * contact *
-                        (reflected(surface, normal, toEye, frame.toSun.xyz) +
-                         passed(surface, normal, toEye, frame.toSun.xyz)) +
-                    punctual(range, corner.placed, normal, byLamps, toEye, shaded, lampsLeft);
+                    (reflected(surface, normal, toEye, frame.toSun.xyz) +
+                     passed(surface, normal, toEye, frame.toSun.xyz));
     // The contact shadows march from the side the eye sees, where a wall lit
     // from behind stands between the two: it takes what the far land and the
     // steam leave.
@@ -1843,7 +1876,10 @@ Lit shaded(Corner corner, bool decaled, bool front)
         sky = sky * (1.0 - surface.coat * coatFresnel) +
               occlusion * reaches * surface.coat * (kCoatHeadOn * coatBias.x + coatBias.y) * coatSky;
     }
-    lit.color = float4(lerp(bare, direct + sky + glowing, covered) * exposure[0].value.y, opacity);
+    const float3 beside = direct + sky + glowing;
+    const float3 given =
+        beside + punctual(range, corner.placed, normal, byLamps, toEye, beside, shaded, lampsLeft);
+    lit.color = float4(lerp(bare, given, covered) * exposure[0].value.y, opacity);
     return lit;
 }
 

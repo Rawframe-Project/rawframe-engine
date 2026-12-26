@@ -34,6 +34,7 @@
 #include <maul-rhi/resources.h>
 #include <memory>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <utility>
@@ -322,6 +323,45 @@ RAWFRAME_TEST(PointAndSpotLightsLightWhatTheyReach) {
                 at(*kUp, 32, 39)[0]);
     RAWFRAME_EXPECT(at(*kDark, 32, 39)[0] < 10 && kBelow[0] > 100 && at(*kLamp, 2, 34)[0] < kBelow[0] / 2);
     RAWFRAME_EXPECT(at(*kDown, 32, 39)[0] > 100 && at(*kUp, 32, 39)[0] < 10);
+    // By the light of a dull sky sixty candles, none of which gives the floor a
+    // hundredth of what it has, light it as one lamp of them all does.
+    frame.lights.sky = {0.2F, 0.2F, 0.2F};
+    frame.lights3d.clear();
+    const auto kUnlit = drawn(**framer, **made, frame, kMeshes);
+    frame.lights3d = {{.position = {0, -1, -8}, .range = 10, .intensity = {0.18F, 0.18F, 0.18F}}};
+    const auto kOne = drawn(**framer, **made, frame, kMeshes);
+    frame.lights3d.assign(60, {.position = {0, -1, -8}, .range = 10, .intensity = {0.003F, 0.003F, 0.003F}});
+    frame.clusters.ranges = {0, 60, 0, 0};
+    frame.clusters.indices.resize(60);
+    std::iota(frame.clusters.indices.begin(), frame.clusters.indices.end(), 0U);
+    const auto kCandles = drawn(**framer, **made, frame, kMeshes);
+    RAWFRAME_EXPECT(kUnlit.has_value() && kOne.has_value() && kCandles.has_value());
+    if (kUnlit.has_value() && kOne.has_value() && kCandles.has_value()) {
+        std::printf("a dull sky %d, one lamp more %d, sixty candles %d\n",
+                    at(*kUnlit, 32, 39)[0],
+                    at(*kOne, 32, 39)[0],
+                    at(*kCandles, 32, 39)[0]);
+        RAWFRAME_EXPECT(at(*kOne, 32, 39)[0] > at(*kUnlit, 32, 39)[0] + 10 &&
+                        std::abs(at(*kOne, 32, 39)[0] - at(*kCandles, 32, 39)[0]) <= 1);
+    }
+    // Polished and seen flat, it mirrors a faint lamp two meters wide as a disc
+    // eight pixels wide, as bright at its sides as in its middle.
+    frame.materials = {render_scene::noMaterial(), render_scene::noMaterial()};
+    frame.materials[1][7] = 0.1F;
+    frame.draws[0].material = 1;
+    frame.draws[0].model[13] = -0.6F;
+    frame.lights3d = {{.position = {0, 0, -8}, .range = 100, .intensity = {0.35F, 0.35F, 0.35F}, .radius = 1}};
+    frame.clusters.ranges = {0, 1, 0, 0};
+    const auto kDisc = drawn(**framer, **made, frame, kMeshes);
+    RAWFRAME_EXPECT(kDisc.has_value());
+    if (kDisc.has_value()) {
+        const int kBeside = at(*kDisc, 46, 36)[0];
+        const int kMiddle = at(*kDisc, 32, 36)[0] - kBeside;
+        const int kEdge = at(*kDisc, 34, 36)[0] - kBeside;
+        std::printf(
+            "a faint lamp's image on a floor of %d: its middle %d more, its side %d\n", kBeside, kMiddle, kEdge);
+        RAWFRAME_EXPECT(kMiddle > 10 && kEdge > kMiddle * 3 / 4);
+    }
 }
 
 RAWFRAME_TEST(LampsSharingAClusterEachLightWithTheirOwnColor) {
