@@ -296,7 +296,8 @@ struct Joint2D {
 /// here, in the parent's frame, after every step. The rotation is a cosine
 /// and a sine, all noughts as none. Attachments chain, parents before
 /// children; one whose parent has no pose, or that is its own ancestor, or
-/// that has a body is left where it is.
+/// that has a body is left where it is. One that names itself is attached to
+/// nothing.
 struct Attach2D {
     static constexpr schema::ComponentTypeId kComponentTypeId =
         schema::ComponentTypeId::fromText("57e25807-df70-452f-8798-ab3a1137e1f0");
@@ -308,6 +309,9 @@ struct Attach2D {
     float c = 0;
     float s = 0;
 };
+
+/// Where what is attached by `attach` is, its parent at `parent`.
+[[nodiscard]] Pose2D placed(const Pose2D& parent, const Attach2D& attach) noexcept;
 
 /// Which of the physics settings' tilemaps a body of Shape::Tiles is made
 /// of, by the identity the game's `tilemap` line gives it. Changing

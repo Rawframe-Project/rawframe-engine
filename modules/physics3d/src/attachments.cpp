@@ -1,6 +1,7 @@
 #include "attachments.h"
 
-#include <algorithm>
+#include "rawframe/physics/attached.h"
+
 #include <cmath>
 #include <utility>
 
@@ -31,8 +32,9 @@ struct Quaternion {
                       (a.w * b.w) - (a.x * b.x) - (a.y * b.y) - (a.z * b.z)};
 }
 
-/// The parent's pose with the offset in its frame.
-[[nodiscard]] Pose3D placed(const Pose3D& parent, const Attach3D& attach) noexcept {
+} // namespace
+
+Pose3D placed(const Pose3D& parent, const Attach3D& attach) noexcept {
     const Quaternion kParent = unit(parent.qx, parent.qy, parent.qz, parent.qw);
     // v + 2w (q x v) + 2 q x (q x v)
     const double kX = attach.x;
@@ -51,8 +53,6 @@ struct Quaternion {
                   .qw = static_cast<float>(kRotation.w)};
 }
 
-} // namespace
-
 result::Result<Attachments> Attachments::resolve(const schema::SchemaRegistry& registry) {
     Attachments made;
     RAWFRAME_TRY_ASSIGN(made.query_, (world::Query<world::Read<Attach3D>, world::Change<Pose3D>>::resolve(registry)));
@@ -66,30 +66,22 @@ void Attachments::follow(world::World& world, std::uint64_t& refused) {
     query_->forEach(world, [this](world::EntityHandle entity, const Attach3D& attach, world::Cell<Pose3D> pose) {
         rows_.push_back(Row{.entity = entity, .attach = &attach, .pose = pose});
     });
-    std::ranges::sort(rows_, {}, &Row::entity);
-    const auto kRowOf = [this](world::EntityHandle entity) -> Row* {
-        const auto kFound = std::ranges::lower_bound(rows_, entity, {}, &Row::entity);
-        return kFound != rows_.end() && kFound->entity == entity ? &*kFound : nullptr;
-    };
-    // How many attachments above each: a chain longer than there are
-    // attachments has come round on itself.
-    for (Row& row : rows_) {
-        std::size_t depth = 0;
-        for (const Row* at = &row; at != nullptr && depth <= rows_.size(); at = kRowOf(at->attach->parent)) {
-            ++depth;
-        }
-        row.depth = depth;
-    }
-    std::ranges::stable_sort(rows_, {}, &Row::depth);
+    physics::parentsFirst(rows_, [](const Row& row) {
+        return row.attach->parent;
+    });
     std::set<world::EntityHandle> refusedNow;
     // Parents read through a const World: a read hands nothing out to be
     // written, so what replication let sleep stays asleep.
     const world::World& kReading = std::as_const(world);
     for (const Row& row : rows_) {
+        if (row.attach->parent == row.entity) {
+            continue;
+        }
         const auto* const kParent = row.attach->parent.isNull()
                                         ? nullptr
                                         : static_cast<const Pose3D*>(kReading.getErased(row.attach->parent, pose_));
-        if (row.depth > rows_.size() || kParent == nullptr || kReading.getErased(row.entity, body_) != nullptr) {
+        if (row.depth == physics::kAttachedInARing || kParent == nullptr ||
+            kReading.getErased(row.entity, body_) != nullptr) {
             refusedNow.insert(row.entity);
             refused += refused_.contains(row.entity) ? 0U : 1U;
             continue;

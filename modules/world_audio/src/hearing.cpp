@@ -17,6 +17,7 @@
 #include "rawframe/world_audio/world_audio.h"
 #include "rawframe/world_kest/client_statics.h"
 #include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/shown_riders.h"
 #include "rawframe/world_kest/volumes.h"
 #include "rawframe/world_replication/client_worlds.h"
 
@@ -55,6 +56,7 @@ constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        game_content::kGameContent.name,
                                        world_kest::kGameFiles.name,
                                        world_kest::kPresentedVolumes.name,
+                                       world_kest::kShownRiders.name,
                                        world_kest::kClientStatics.name,
                                        view::kHeadsetEyes.name,
                                        kFrameSink.name};
@@ -122,6 +124,7 @@ struct Hearing {
     /// and the revision last given to the mixer; none without a
     /// presentation.
     const world_kest::PresentedVolumes* volumes = nullptr;
+    const world_kest::ShownRiders* riders = nullptr;
     std::uint64_t volumesSeen = 0;
     /// The static bodies a predicting client steps among, heard as walls;
     /// none for a game that predicts no 3D physics.
@@ -153,6 +156,9 @@ struct Hearing {
         RAWFRAME_TRY_ASSIGN(client, configuration.unsignedInteger("audio.client", 0));
         if (context.has(world_kest::kPresentedVolumes.name)) {
             RAWFRAME_TRY_ASSIGN(volumes, context.capability(world_kest::kPresentedVolumes));
+        }
+        if (context.has(world_kest::kShownRiders.name)) {
+            RAWFRAME_TRY_ASSIGN(riders, context.capability(world_kest::kShownRiders));
         }
         if (context.has(world_kest::kClientStatics.name)) {
             RAWFRAME_TRY_ASSIGN(statics, context.capability(world_kest::kClientStatics));
@@ -298,6 +304,7 @@ struct Hearing {
                 return std::nullopt;
             }
             heard = std::move(*made);
+            heard->setRiders(riders);
             last = frame.now;
         }
         const double kSeconds = static_cast<double>((frame.now - *last).nanoseconds) / 1e9;

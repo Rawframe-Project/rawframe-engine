@@ -97,6 +97,10 @@ struct Live {
     Occlusion occlusion;
 };
 
+[[nodiscard]] Position movedBy(const Position& from, const Position& by) noexcept {
+    return Position{.x = from.x + by.x, .y = from.y + by.y, .z = from.z + by.z};
+}
+
 } // namespace
 
 struct Sounds::State {
@@ -690,9 +694,12 @@ void Sounds::stop(Instance instance, float fade) {
     }
 }
 
-void Sounds::move(Instance instance, Position at, std::optional<Position> facing) {
+void Sounds::move(Instance instance, Position at, std::optional<Position> facing, const Position& shifted) {
     if (Live* live = state_->liveOf(instance)) {
         live->at = at;
+        if (live->lastAt) {
+            live->lastAt = movedBy(*live->lastAt, shifted);
+        }
         if (facing) {
             live->facing = facing;
         }
@@ -746,6 +753,10 @@ void Sounds::update(float seconds) {
         last = now;
         return made;
     };
+    if (state.lastListener && state.listener) {
+        state.lastListener = movedBy(*state.lastListener, state.listener->shifted);
+        state.listener->shifted = {};
+    }
     state.listenerVelocity =
         kVelocity(state.lastListener, state.listener ? std::optional{state.listener->position} : std::nullopt);
     for (Live& live : state.instances) {

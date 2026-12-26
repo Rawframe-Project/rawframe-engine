@@ -36,6 +36,9 @@ struct Listener {
     Position position;
     Position right{.x = 1, .y = 0, .z = 0};
     Position forward{.x = 0, .y = 0, .z = -1};
+    /// How far it was moved since the last update without going there, which
+    /// is no part of its velocity.
+    Position shifted;
 };
 
 /// How a playing instance was heard at the last update: its gain from
@@ -150,8 +153,9 @@ public:
     void stop(Instance instance, float fade = 0);
     /// Moves a spatial instance, and turns it to face `facing` (a direction,
     /// for its cone); its motion between updates is its velocity, for
-    /// Doppler.
-    void move(Instance instance, Position at, std::optional<Position> facing = std::nullopt);
+    /// Doppler, less how far it was `shifted` without going there.
+    void
+    move(Instance instance, Position at, std::optional<Position> facing = std::nullopt, const Position& shifted = {});
     /// Gives an instance the values of its sound's first parameters, from the
     /// next update on.
     void give(Instance instance, const GivenParameters& given);

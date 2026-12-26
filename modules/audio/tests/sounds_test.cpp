@@ -186,6 +186,14 @@ RAWFRAME_TEST(AConeAndDopplerShapeHowASpatialSoundIsHeard) {
     // Held still again, the pitch comes back.
     sounds->update(0.01F);
     RAWFRAME_EXPECT(sounds->heardAs(kToward)->pitch == 1);
+    // Both put nearer without going there, as told: no shift, and none back.
+    sounds->move(kToward, Position{.x = 10.0F - 0.686F}, std::nullopt, Position{.x = -0.343F});
+    sounds->setListener(Listener{.position = {.x = 0.343F}, .shifted = {.x = 0.343F}});
+    sounds->update(0.01F);
+    RAWFRAME_EXPECT(std::abs(sounds->heardAs(kToward)->pitch - 1) < 1e-3F);
+    sounds->setListener(Listener{.shifted = {.x = -0.343F}});
+    sounds->update(0.01F);
+    RAWFRAME_EXPECT(std::abs(sounds->heardAs(kToward)->pitch - 1) < 1e-3F);
     // Put ninety meters off (a teleport, so no shift), then closing at
     // 500 m/s, past sound but below a teleport, a jet's speed: the shift held
     // at the clamp, twice, update after update.

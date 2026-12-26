@@ -4,7 +4,7 @@
 # into World input. Owns NetEntityId.
 rawframe_module(NAME world_replication
     SOURCES src/bots_participant.cpp src/changed_rows.cpp src/checksum.cpp src/client.cpp src/codec.cpp src/due_slots.cpp src/input_clock.cpp src/interpolation.cpp src/kept.cpp src/local_view.cpp src/participants.cpp src/prediction.cpp src/publish.cpp src/records.cpp src/server.cpp
-        src/shown_clock.cpp
+        src/shown_clock.cpp src/shown_instead.cpp
     DEPS game_content world_runtime network world composition schema execution diagnostics result base
 )
 

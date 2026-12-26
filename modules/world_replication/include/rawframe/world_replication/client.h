@@ -18,6 +18,7 @@
 #include "rawframe/world_replication/prediction.h"
 #include "rawframe/world_replication/records.h"
 #include "rawframe/world_replication/server.h"
+#include "rawframe/world_replication/shown_instead.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -95,6 +96,10 @@ public:
 
     /// Between local ticks: drains the session and applies what arrived.
     void pump();
+
+    /// What a picture shows in the stead of the mirrored entities' own values,
+    /// put back before anything is heard, sampled or predicted.
+    [[nodiscard]] ShownInstead& instead() noexcept;
 
     [[nodiscard]] bool admitted() const noexcept;
     /// What the server granted, once admitted.
