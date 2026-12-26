@@ -436,6 +436,12 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                         instance.rotation = {pose->qx, pose->qy, pose->qz, pose->qw};
                     }
                 }
+                if (state.velocity) {
+                    if (const auto* goes = static_cast<const physics3d::Velocity3D*>(
+                            world.getErased(instance.entity, *state.velocity))) {
+                        instance.velocity = {goes->x, goes->y, goes->z};
+                    }
+                }
                 state.effects.push_back(instance);
             }
         });

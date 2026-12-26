@@ -244,7 +244,19 @@ void Particles::Playback::start(Player& player, const VfxInstance& instance, con
     }
     mvfxInstanceDef def = mvfxDefaultInstanceDef();
     def.effect = kEffect->second.id;
-    std::ranges::copy(instance.position, def.origin);
+    // Where it was, that long ago, by how it goes now.
+    const bool kGoes =
+        document->warmup > 0 && instance.velocity != Vector{} && std::ranges::all_of(instance.velocity, [](float each) {
+            return std::isfinite(each);
+        });
+    const auto kWas = [&instance, kGoes](double ago) {
+        std::array<double, 3> at = instance.position;
+        for (std::size_t axis = 0; axis < 3 && kGoes; ++axis) {
+            at.at(axis) -= ago * instance.velocity.at(axis);
+        }
+        return at;
+    };
+    std::ranges::copy(kWas(document->warmup), def.origin);
     std::ranges::copy(turnOf(instance), def.rotation);
     // Each time it starts it draws numbers of its own.
     const std::uint32_t kSeed =
@@ -261,7 +273,14 @@ void Particles::Playback::start(Player& player, const VfxInstance& instance, con
         double left = document->warmup;
         const auto kSteps = static_cast<std::int32_t>(std::ceil(left / kWarmingStep)) + 1;
         giveParameters(made, instance, *document);
-        static_cast<void>(mvfxInstance_Prewarm(context_, made, left, kWarmingStep, kSteps, &left));
+        // A step at a time where it goes, each with the way of its own.
+        for (std::int32_t step = 0; step < (kGoes ? kSteps : 1) && left > 0; ++step) {
+            if (kGoes) {
+                static_cast<void>(mvfxInstance_SetTransform(
+                    context_, made, kWas(std::max(left - kWarmingStep, 0.0)).data(), def.rotation, 1, false));
+            }
+            static_cast<void>(mvfxInstance_Prewarm(context_, made, left, kWarmingStep, kGoes ? 1 : kSteps, &left));
+        }
     }
     ++player.started;
     ++kEffect->second.players;
