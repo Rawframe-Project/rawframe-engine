@@ -81,7 +81,15 @@ constexpr std::array<ComponentField, 3> kOverlapFields = {{
     {"entity.generation", offsetof(Overlap2D, entity) + offsetof(world::EntityHandle, generation), FieldType::U32},
 }};
 
-const std::array<ComponentLayout, 2> kAnswerLayouts = {
+constexpr std::array<ComponentField, 5> kProbeFields = {{
+    {"shape", offsetof(Probe2D, shape), FieldType::U8},
+    {"width", offsetof(Probe2D, width), FieldType::F32},
+    {"height", offsetof(Probe2D, height), FieldType::F32},
+    {"without.slot", offsetof(Probe2D, without) + offsetof(world::EntityHandle, slot), FieldType::U32},
+    {"without.generation", offsetof(Probe2D, without) + offsetof(world::EntityHandle, generation), FieldType::U32},
+}};
+
+const std::array<ComponentLayout, 3> kAnswerLayouts = {
     ComponentLayout{.id = {},
                     .name = {},
                     .scriptType = "RayHit2D",
@@ -94,6 +102,12 @@ const std::array<ComponentLayout, 2> kAnswerLayouts = {
                     .size = sizeof(Overlap2D),
                     .alignment = alignof(Overlap2D),
                     .fields = kOverlapFields},
+    ComponentLayout{.id = {},
+                    .name = {},
+                    .scriptType = "Probe2D",
+                    .size = sizeof(Probe2D),
+                    .alignment = alignof(Probe2D),
+                    .fields = kProbeFields},
 };
 
 constexpr std::array<ComponentField, 10> kCharacterFields = {{

@@ -241,6 +241,7 @@ public:
         RAWFRAME_TRY(addSplineDoors(doors, nullptr));
         // Nor sequences: a predicted reader finds no event.
         RAWFRAME_TRY(addSequenceDoors(doors, nullptr));
+        const std::array<KestStaging*, 1> kStaging = {&doorContext_.held};
         RAWFRAME_TRY_ASSIGN(systems_,
                             KestSystems::create(KestSystemsSettings{
                                 .program = settings.program,
@@ -248,6 +249,7 @@ public:
                                 .components = components_,
                                 .limits = settings.limits,
                                 .systems = declarations,
+                                .staging = kStaging,
                                 .jumpsHeard = std::ranges::contains(game.predicted, world::Jumps::kComponentName)}));
         std::vector<world::SystemDeclaration> scheduled;
         RAWFRAME_TRY(systems_->declareSystems(*registry_, scheduled));
