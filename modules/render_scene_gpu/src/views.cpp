@@ -188,6 +188,7 @@ result::Status TextureView::declare(render::Frame& frame) {
     if (state.frame != nullptr) {
         state.inner = render::Frame{.device = frame.device,
                                     .uploads = frame.uploads,
+                                    .leftOut = frame.leftOut,
                                     .width = state.width,
                                     .height = state.height,
                                     .picture = kPicture};

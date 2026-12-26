@@ -20,6 +20,11 @@ defaults:
   run:
     shell: bash
 
+env:
+  # What is exported and played here ends where a part of its picture fails; a
+  # player's game goes on without it.
+  RAWFRAME_STRICT_PARTS: 1
+
 jobs:
   macos:
     if: github.repository == 'Rawframe-Project/rawframe-engine' && (inputs.only == '' || inputs.only == null || inputs.only == 'macos')

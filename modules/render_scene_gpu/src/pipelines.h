@@ -15,6 +15,7 @@
 #include <maul-rhi/resources.h>
 #include <maul-rhi/shader.h>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -403,7 +404,8 @@ struct Pipelines {
 
     /// Whether `effect`'s pipelines are made: asked for the first time a
     /// frame wants it, so the frames until the device answers go without
-    /// it; an error if one could not be made.
+    /// it; an error if one could not be made, the same for whoever asks
+    /// again, since the device tells it once.
     result::Result<bool> wanted(Effect effect);
     /// Whether `effect`'s pipelines were asked for, by a frame or a
     /// prewarm.
@@ -470,6 +472,8 @@ private:
     /// could not be made.
     void poll(ProgramShading& shading);
     result::Result<bool> answered(std::initializer_list<Asked*> pipelines);
+    /// As `wanted`, of what the device has not refused before.
+    result::Result<bool> asked(Effect effect);
     result::Status makeShader(std::span<const std::uint8_t> container, mrhiShaderId& shader);
     result::Status ask(const mrhiGraphicsPipelineDef& def, Asked& asked);
     result::Status ask(const mrhiComputePipelineDef& def, Asked& asked);
@@ -480,6 +484,7 @@ private:
     /// Which effects have been asked for, and the prepass's and the
     /// picture's pipelines, which the surfaces and FXAA are made from.
     std::array<bool, kEffects> asked_{};
+    std::array<std::optional<result::Error>, kEffects> refusals_;
     std::array<bool, kEffects> framesWanted_{};
     mrhiGraphicsPipelineDef prepass_{};
     mrhiGraphicsPipelineDef picture_{};
