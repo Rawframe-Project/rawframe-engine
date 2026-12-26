@@ -228,11 +228,19 @@ RAWFRAME_TEST(AJointThatCannotBeMadeWaits) {
     scene.world.get(kLater, *scene.schema->key<Joint3D>())->b = kBarEntity;
     scene.run(1);
     RAWFRAME_EXPECT(scene.physics->statistics().jointsMade == 1);
-    // A sound one past the room for them says so.
+    // Sound ones past the room for them say so, and once one goes the first of
+    // them by its entity is made in that step.
     told.fields.clear();
+    const world::EntityHandle kFirst = joint(scene, heldAtItsEnd(kPost, kBarEntity));
     static_cast<void>(joint(scene, heldAtItsEnd(kPost, kBarEntity)));
     scene.run(1, router.emitter());
-    RAWFRAME_EXPECT(told.fields == std::vector<std::string>({"no room"}));
+    RAWFRAME_EXPECT(told.fields == std::vector<std::string>({"no room", "no room"}));
+    RAWFRAME_EXPECT(scene.world.destroy(kLater).has_value());
+    scene.run(1, router.emitter());
+    RAWFRAME_EXPECT(scene.physics->statistics().jointsMade == 2);
+    RAWFRAME_EXPECT(scene.world.destroy(kFirst).has_value());
+    scene.run(2, router.emitter());
+    RAWFRAME_EXPECT(scene.physics->statistics().jointsMade == 3 && told.fields.size() == 2);
 }
 
 RAWFRAME_TEST(AJointBreaksPastItsThresholdAndWaitsToBeMended) {

@@ -18,6 +18,8 @@ namespace rawframe::physics {
 struct JointFault {
     std::string_view why;
     std::string_view field;
+    /// Nothing is wrong with it: it waits for room.
+    bool noRoom = false;
 };
 
 /// Why a sound joint was not made in a World that holds as many as it may.

@@ -51,19 +51,46 @@ RAWFRAME_TEST(ARestoredWorldStepsAsTheOneItWasTakenOf) {
 
 RAWFRAME_TEST(ARestoredWorldLetsGoOfTheFirstBody) {
     // Gone since the step, with nothing before it to take its turn after, and
-    // with a joint to one that is there.
-    Busy first;
+    // with a joint to one that is there, whose room another waits for.
+    Physics3DSettings narrow = settings();
+    narrow.jointCapacity = 1;
+    Busy first{narrow};
     const Body3D kBall{.motion = static_cast<std::uint8_t>(Motion::Dynamic), .width = 0.5F, .density = 1};
     const world::EntityHandle kGone = first.body(kBall, {});
     const world::EntityHandle kThere = first.body(kBall, {.x = 2});
+    const world::EntityHandle kFar = first.body(kBall, {.x = 4});
+    const world::EntityHandle kWaiting = *first.world.create();
     first.give(*first.world.create(), Joint3D{.a = kGone, .b = kThere, .anchorBX = -2});
     first.run(5);
+    first.give(kWaiting, Joint3D{.a = kThere, .b = kFar, .anchorBX = -2});
+    first.run(1);
     must(first.world.destroy(kGone).has_value());
-    Busy second;
+    Busy second{narrow};
     RAWFRAME_EXPECT(restore(first.capture(), second).empty());
     first.run(2);
     second.run(2);
-    RAWFRAME_EXPECT(second.capture() == first.capture());
+    RAWFRAME_EXPECT(second.capture() == first.capture() && first.physics->statistics().jointsMade == 2);
+}
+
+RAWFRAME_TEST(ARestoredWorldMakesAWheelWhenTheOneThatRanDoes) {
+    // Its axle lies along the strut until the ball has turned by a quarter.
+    Busy first;
+    const Body3D kBall{.motion = static_cast<std::uint8_t>(Motion::Dynamic), .width = 0.5F, .density = 1};
+    const world::EntityHandle kStrut = first.body(kBall, {});
+    const world::EntityHandle kWheel = first.body(kBall, {.x = 2});
+    first.world.get(kWheel, *first.schema->key<Velocity3D>())->angularZ = 1.5F;
+    first.give(*first.world.create(),
+               Joint3D{.a = kStrut,
+                       .b = kWheel,
+                       .axisAX = 1,
+                       .axisBX = 1,
+                       .kind = static_cast<std::uint8_t>(physics::JointKind::Wheel)});
+    first.run(30);
+    Busy second;
+    RAWFRAME_EXPECT(restore(first.capture(), second).empty() && first.physics->statistics().jointsMade == 0);
+    first.run(60);
+    second.run(60);
+    RAWFRAME_EXPECT(second.capture() == first.capture() && first.physics->statistics().jointsMade == 1);
 }
 
 RAWFRAME_TEST(AStateOfAnotherBodyThanItsComponentMakesIsRefused) {
