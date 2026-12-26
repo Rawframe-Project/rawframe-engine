@@ -61,38 +61,6 @@ SceneFrame seen(render_scene::MaterialBlob material, float right, float size) {
     return made;
 }
 
-/// `given` drawn as `drawnWith` does, its lit emitters given the square toward
-/// the sun that a player gives them: about all of its particles, in view or not.
-std::optional<std::vector<std::byte>> litWith(render::Framer& framer,
-                                              render_scene_gpu::SceneRenderer& renderer,
-                                              SceneFrame given,
-                                              const render_scene_gpu::MeshSource& meshes,
-                                              std::uint64_t render_scene_gpu::RendererStatistics::* counted,
-                                              const render_scene_gpu::TextureSource& textures = {}) {
-    particles::SunSquare square;
-    float across = 0;
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-        float least = 0;
-        float most = 0;
-        for (const particles::ParticleRecord& kRecord : given.particles.records) {
-            const bool kFirst = &kRecord == given.particles.records.data();
-            least =
-                kFirst ? kRecord.place.at(axis) - kRecord.size : std::min(least, kRecord.place.at(axis) - kRecord.size);
-            most =
-                kFirst ? kRecord.place.at(axis) + kRecord.size : std::max(most, kRecord.place.at(axis) + kRecord.size);
-        }
-        square.middle.at(axis) = (least + most) / 2;
-        across += (most - least) * (most - least);
-    }
-    square.width = std::sqrt(across);
-    for (std::vector<particles::EmitterDraw>* const kList : {&given.particles.emitters, &given.particles.unseen}) {
-        for (particles::EmitterDraw& emitter : *kList) {
-            emitter.sun = emitter.lit ? square : particles::SunSquare{};
-        }
-    }
-    return drawnWith(framer, renderer, given, meshes, counted, textures);
-}
-
 /// A white picture of twenty-six megabytes, more than a frame uploads.
 std::shared_ptr<const texture::Texture> largePicture() {
     constexpr std::uint32_t kAcross = 2560;
@@ -414,8 +382,8 @@ RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
     static_cast<void>(kDraw());
     const std::uint32_t kMany = (*framer)->statistics().mostUsed.commandBytes;
     std::printf("commands of five views: %u bytes, with twelve materials through one another %u\n", kPlain, kMany);
-    // Six draws to a chunk of four kilobytes.
-    RAWFRAME_EXPECT(kMany > kPlain && kMany - kPlain < 1024 / 6 * 4096);
+    // Six draws to a chunk of four kilobytes, and one more for each view's four passes.
+    RAWFRAME_EXPECT(kMany > kPlain && kMany - kPlain < (1024 / 6 + 5 * 4) * 4096);
     full = seen(red(), 0, 0.001F);
     full.particles.records.resize(kFull, full.particles.records[0]);
     full.particles.emitters[0].count = kFull;

@@ -74,7 +74,7 @@
      "outputs": [{"location": 0, "type": "float32", "components": 4}]}
   ],
   "bindings": [
-    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["vertex", "fragment"], "min_size": 6720},
+    {"table": 0, "slot": 0, "kind": "uniform_buffer", "stages": ["vertex", "fragment"], "min_size": 6752},
     {"table": 0, "slot": 1, "kind": "uniform_buffer", "stages": ["vertex"], "min_size": 16},
     {"table": 0, "slot": 2, "kind": "read_only_storage_buffer", "stages": ["vertex"], "min_size": 64},
     {"table": 0, "slot": 3, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 16},
@@ -101,7 +101,13 @@
      "sample_type": "float", "view_dimension": "2d", "multisampled": false},
     {"table": 0, "slot": 17, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "float", "view_dimension": "2d", "multisampled": false},
-    {"table": 0, "slot": 18, "kind": "read_only_storage_buffer", "stages": ["vertex"], "min_size": 16}
+    {"table": 0, "slot": 18, "kind": "read_only_storage_buffer", "stages": ["vertex"], "min_size": 16},
+    {"table": 1, "slot": 0, "kind": "sampled_texture", "stages": ["vertex"],
+     "sample_type": "depth", "view_dimension": "2d", "multisampled": false},
+    {"table": 1, "slot": 1, "kind": "read_only_storage_buffer", "stages": ["vertex"], "min_size": 80},
+    {"table": 1, "slot": 2, "kind": "read_only_storage_buffer", "stages": ["vertex"], "min_size": 80},
+    {"table": 1, "slot": 3, "kind": "read_only_storage_buffer", "stages": ["vertex"], "min_size": 16},
+    {"table": 1, "slot": 4, "kind": "read_only_storage_buffer", "stages": ["vertex"], "min_size": 4}
   ],
   "constants": []
 }

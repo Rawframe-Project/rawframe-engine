@@ -320,6 +320,10 @@ Of drops of water, the thickness is 1.5 times the grams of water in a cubic mete
 
 The shadow such a body casts on the ground does not know its thickness yet.
 
+#### By what light
+
+A lit particle takes the sun's light with its shadows, the sky's and the rooms', and that of the point and spot lights: a fire's glow lies on its smoke, and a lamp in a tunnel on an engine's steam. It takes as many of them as a surface there. A light with `shadows` lights a puff only where it reaches it past the models, as it does a surface; one without lights the smoke behind a wall too, as far as its `range`.
+
 #### An even fade
 
 Straight from 1 to 0, a puff of the usual thickness stays dense for most of its life and goes in its last tenth; a thin one fades evenly by a nearly straight line. For a whole puff that goes evenly, `colorOverLife` has an opacity of 1 at the start, 0 at the end, and between them:
