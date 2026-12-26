@@ -10,6 +10,6 @@ rawframe_module(NAME physics3d
 )
 target_link_libraries(rawframe_physics3d PRIVATE maul3d::maul3d)
 
-rawframe_module_tests(NAME physics3d SOURCES tests/character_test.cpp tests/physics_test.cpp tests/state_test.cpp)
+rawframe_module_tests(NAME physics3d SOURCES tests/character_test.cpp tests/joint_test.cpp tests/physics_test.cpp tests/state_test.cpp)
 # A World restored, stepped and captured an input: fewer runs.
 rawframe_module_fuzz(NAME physics3d TARGET state RUNS 500 MAX_LEN 128 SOURCES tests/fuzz_state.cpp)
