@@ -265,6 +265,19 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
         resting.mirror.reset();
         RAWFRAME_EXPECT(kLooked(once) == 5 && kLooked(rough) == 1 && kLooked(resting) == 1);
         RAWFRAME_EXPECT(kLooked(lidded) == 0 && kLooked(open) == 3);
+        // Nor does a rough metal under a thin smooth varnish, as damp ground is,
+        // show it, whether the mirror is drawn or rests.
+        SceneFrame damp = once;
+        damp.draws[0].color = {1, 1, 0, 0.1F};
+        damp.programs = {nullptr, programOf(kSatinScene, kSatinShadow, material::Shading::Lit)};
+        static_cast<void>(
+            drawnWith(**framer, **made, damp, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn));
+        SceneFrame dampened = damp;
+        dampened.mirror.reset();
+        const std::uint32_t kDrawnThere = kLooked(damp);
+        const std::uint32_t kRestingThere = kLooked(dampened);
+        std::printf("mirrors seen on damp ground: %u drawn, %u at rest\n", kDrawnThere, kRestingThere);
+        RAWFRAME_EXPECT(kDrawnThere == 1 && kRestingThere == 1);
         // The same of a view that is drawn into a picture of its own, as the
         // scene is at a render scale, a region of a split screen or an eye.
         auto view = render_scene_gpu::TextureView::create(*kDevice, **made, 0, kSide, kSide);
