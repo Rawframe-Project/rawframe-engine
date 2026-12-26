@@ -222,7 +222,10 @@ const GEAR: u8 = 4
 // at the parent's pose with this offset, in the parent's frame (a rotation,
 // as a cosine and a sine, of all noughts is none). Chains follow parents
 // first. One whose parent has no pose, that is its own ancestor, or that
-// has a body stays where it is.
+// has a body stays where it is. To let one go, name itself as its `parent`:
+// it is attached to nothing, and what is attached to it still follows. In a
+// game that replicates this component, do not take it off for that: clients
+// would keep it.
 struct Attach2D {
     parent: world.Entity
     x: f32
