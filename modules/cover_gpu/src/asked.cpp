@@ -82,18 +82,34 @@ struct Asked::State {
     Pipelines pipelines;
     bool enabled = false;
     bool waiting = false;
-    AskingBlock block;
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
+    /// A view that asks, and its pass.
+    struct Asker {
+        AskingBlock block;
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        mrhiResourceId blockResource{};
+        mrhiResourceId depth{};
+        mrhiPassId pass{};
+    };
+    std::vector<Asker> askers;
     std::vector<std::uint32_t> grids;
-    mrhiResourceId depth{};
-    mrhiResourceId blockResource{};
     mrhiResourceId gridsResource{};
     mrhiPassId uploadPass{};
-    mrhiPassId askPass{};
 
     explicit State(render::Device& device)
         : native(device.native()), pipelines(device, std::span<const std::uint8_t>{kAskContainer}, kEntries) {
+    }
+
+    result::Status declare(const AskingView& view) {
+        Asker& asker = askers.emplace_back();
+        asker.width = view.width;
+        asker.height = view.height;
+        asker.block = {.toPoint = view.toPoint,
+                       .maps = view.maps,
+                       .forward = {view.forward[0], view.forward[1], view.forward[2], static_cast<float>(view.count)},
+                       .ends = view.ends,
+                       .size = {static_cast<float>(view.width), static_cast<float>(view.height), view.distance, 0}};
+        return declareBuffer(native, sizeof(AskingBlock), asker.blockResource);
     }
 };
 
@@ -110,6 +126,7 @@ result::Status Asked::declare(const AskingView& view, std::span<const AskingBox>
     State& state = *state_;
     state.enabled = view.count > 0;
     state.waiting = false;
+    state.askers.clear();
     if (!state.enabled) {
         return {};
     }
@@ -118,38 +135,41 @@ result::Status Asked::declare(const AskingView& view, std::span<const AskingBox>
     if (!state.enabled) {
         return {};
     }
-    state.width = view.width;
-    state.height = view.height;
-    state.block = {.toPoint = view.toPoint,
-                   .maps = view.maps,
-                   .forward = {view.forward[0], view.forward[1], view.forward[2], static_cast<float>(view.count)},
-                   .ends = view.ends,
-                   .size = {static_cast<float>(view.width), static_cast<float>(view.height), view.distance, 0}};
     state.grids = gridsOf(view, boxes);
-    RAWFRAME_TRY(declareBuffer(state.native, sizeof(AskingBlock), state.blockResource));
+    RAWFRAME_TRY(state.declare(view));
     return declareBuffer(state.native, kGridsWords * sizeof(std::uint32_t), state.gridsResource);
 }
 
-std::uint64_t Asked::uploads() noexcept {
-    return render::bufferUploadBytes(sizeof(AskingBlock)) +
+result::Status Asked::declareBeside(const AskingView& view) {
+    return state_->enabled ? state_->declare(view) : result::Status{};
+}
+
+std::uint64_t Asked::uploads(std::size_t views) noexcept {
+    return (views * render::bufferUploadBytes(sizeof(AskingBlock))) +
            render::bufferUploadBytes(kGridsWords * sizeof(std::uint32_t));
 }
 
-result::Status Asked::addPasses(render::Frame& frame, std::uint64_t depth) {
+result::Status Asked::addPasses(render::Frame& frame, std::span<const std::uint64_t> depths) {
     State& state = *state_;
     if (!state.enabled) {
         return {};
     }
-    const std::array<mrhiAccess, 2> kWrites = {wholeOf(state.blockResource, mrhi_accessCopyDestination),
-                                               wholeOf(state.gridsResource, mrhi_accessCopyDestination)};
-    RAWFRAME_TRY(addPass(state.native, frame, "asked upload", kWrites, state.uploadPass));
-    state.depth = resourceOf(depth);
-    mrhiAccess seen = wholeOf(state.depth, mrhi_accessSampled);
-    seen.range.aspect = mrhi_aspectDepthOnly;
-    const std::array<mrhiAccess, 3> kAccesses = {wholeOf(state.blockResource, mrhi_accessUniform),
-                                                 seen,
-                                                 wholeOf(state.gridsResource, mrhi_accessStorageReadWrite)};
-    return addPass(state.native, frame, "asked", kAccesses, state.askPass);
+    std::vector<mrhiAccess> writes = {wholeOf(state.gridsResource, mrhi_accessCopyDestination)};
+    for (const State::Asker& asker : state.askers) {
+        writes.push_back(wholeOf(asker.blockResource, mrhi_accessCopyDestination));
+    }
+    RAWFRAME_TRY(addPass(state.native, frame, "asked upload", writes, state.uploadPass));
+    for (std::size_t at = 0; at < state.askers.size(); ++at) {
+        State::Asker& asker = state.askers[at];
+        asker.depth = resourceOf(depths[at]);
+        mrhiAccess seen = wholeOf(asker.depth, mrhi_accessSampled);
+        seen.range.aspect = mrhi_aspectDepthOnly;
+        const std::array<mrhiAccess, 3> kAccesses = {wholeOf(asker.blockResource, mrhi_accessUniform),
+                                                     seen,
+                                                     wholeOf(state.gridsResource, mrhi_accessStorageReadWrite)};
+        RAWFRAME_TRY(addPass(state.native, frame, "asked", kAccesses, asker.pass));
+    }
+    return {};
 }
 
 result::Status Asked::record() {
@@ -157,11 +177,14 @@ result::Status Asked::record() {
     if (!state.enabled) {
         return {};
     }
-    if (mrhiResult outcome = mrhi_success;
-        (outcome = mrhiPass_Begin(state.native, state.uploadPass)) != mrhi_success ||
-        (outcome = mrhiPass_WriteBuffer(
-             state.native, state.uploadPass, state.blockResource, 0, &state.block, sizeof(AskingBlock))) !=
-            mrhi_success ||
+    mrhiResult outcome = mrhiPass_Begin(state.native, state.uploadPass);
+    for (const State::Asker& asker : state.askers) {
+        outcome = outcome == mrhi_success
+                      ? mrhiPass_WriteBuffer(
+                            state.native, state.uploadPass, asker.blockResource, 0, &asker.block, sizeof(AskingBlock))
+                      : outcome;
+    }
+    if (outcome != mrhi_success ||
         (outcome = mrhiPass_WriteBuffer(state.native,
                                         state.uploadPass,
                                         state.gridsResource,
@@ -171,24 +194,25 @@ result::Status Asked::record() {
         (outcome = mrhiPass_End(state.native, state.uploadPass)) != mrhi_success) {
         return failed("what is asked of the shadow maps could not be written", outcome);
     }
-    mrhiBinding seen = bufferAt(1, state.depth, 0, 0);
-    seen.range = {.baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = 1, .aspect = mrhi_aspectDepthOnly};
-    const std::array<mrhiBinding, 3> kBindings = {
-        bufferAt(0, state.blockResource, 0, sizeof(AskingBlock)),
-        seen,
-        bufferAt(2, state.gridsResource, 0, kGridsWords * sizeof(std::uint32_t))};
-    if (mrhiResult outcome = mrhi_success;
-        (outcome = mrhiPass_Begin(state.native, state.askPass)) != mrhi_success ||
-        (outcome = mrhiPass_SetComputePipeline(state.native, state.askPass, state.pipelines.of(0))) != mrhi_success ||
-        (outcome = mrhiPass_SetBindings(state.native, state.askPass, 0, kBindings.data(), kBindings.size())) !=
-            mrhi_success ||
-        (outcome = mrhiPass_Dispatch(state.native,
-                                     state.askPass,
-                                     (state.width + kGroup - 1) / kGroup,
-                                     (state.height + kGroup - 1) / kGroup,
-                                     1)) != mrhi_success ||
-        (outcome = mrhiPass_End(state.native, state.askPass)) != mrhi_success) {
-        return failed("what is asked of the shadow maps could not be found", outcome);
+    for (const State::Asker& asker : state.askers) {
+        mrhiBinding seen = bufferAt(1, asker.depth, 0, 0);
+        seen.range = {.baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = 1, .aspect = mrhi_aspectDepthOnly};
+        const std::array<mrhiBinding, 3> kBindings = {
+            bufferAt(0, asker.blockResource, 0, sizeof(AskingBlock)),
+            seen,
+            bufferAt(2, state.gridsResource, 0, kGridsWords * sizeof(std::uint32_t))};
+        if ((outcome = mrhiPass_Begin(state.native, asker.pass)) != mrhi_success ||
+            (outcome = mrhiPass_SetComputePipeline(state.native, asker.pass, state.pipelines.of(0))) != mrhi_success ||
+            (outcome = mrhiPass_SetBindings(state.native, asker.pass, 0, kBindings.data(), kBindings.size())) !=
+                mrhi_success ||
+            (outcome = mrhiPass_Dispatch(state.native,
+                                         asker.pass,
+                                         (asker.width + kGroup - 1) / kGroup,
+                                         (asker.height + kGroup - 1) / kGroup,
+                                         1)) != mrhi_success ||
+            (outcome = mrhiPass_End(state.native, asker.pass)) != mrhi_success) {
+            return failed("what is asked of the shadow maps could not be found", outcome);
+        }
     }
     return {};
 }

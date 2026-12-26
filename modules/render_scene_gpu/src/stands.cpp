@@ -10,6 +10,27 @@
 
 namespace rawframe::render_scene_gpu {
 
+namespace {
+
+/// What is seen `forward` through `block`, `width` by `height`, as it asks the
+/// maps of `shadows`.
+cover_gpu::AskingView askingOf(const render_scene::SceneShadows& shadows,
+                               const std::array<float, 3>& forward,
+                               const FrameBlock& block,
+                               std::uint32_t width,
+                               std::uint32_t height) {
+    return {.toPoint = inverseOf(block.viewProjection),
+            .maps = block.cascades,
+            .count = static_cast<std::uint32_t>(shadows.count),
+            .forward = forward,
+            .ends = block.cascadeFar,
+            .distance = shadows.distance,
+            .width = width,
+            .height = height};
+}
+
+} // namespace
+
 result::Result<Stood> Stood::create(render::Device& device) {
     Stood made;
     RAWFRAME_TRY_ASSIGN(made.stands_, cover_gpu::Stands::create(device));
@@ -64,17 +85,17 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
             return kPlace == places.end() ? 0U : kPlace->second;
         },
         mostPlants);
-    // A headset's eyes share their cascades, and so may a mirror and its view;
-    // the depth of several samples has one of them alone.
+    // A headset's eyes share their cascades; the depth of several samples has one of
+    // them alone.
+    lent_ = frame.mirror.has_value() && frame.mirror->frame->shadows.count == 0;
     askable_ = !frame.headset && frame.samples == 1 &&
-               (!frame.mirror.has_value() || frame.mirror->frame->shadows.count > 0) &&
                std::ranges::any_of(plan_.batches, [this](const cover_gpu::StandBatch& batch) {
                    return batch.view > 0 && batch.view < mirror_;
                });
 }
 
 std::uint64_t Stood::askedBytes() const noexcept {
-    return askable_ ? cover_gpu::Asked::uploads() : 0;
+    return askable_ ? cover_gpu::Asked::uploads(lent_ ? 2 : 1) : 0;
 }
 
 result::Status Stood::hold(const render_scene::SceneFrame& frame, render::UploadShare& share) {
@@ -113,15 +134,9 @@ result::Status Stood::declare(const render_scene::SceneFrame& frame,
     const render_scene::SceneShadows& kShadows = frame.shadows;
     cover_gpu::AskingView view;
     std::vector<cover_gpu::AskingBox> boxes;
+    mirrorAsks_ = false;
     if (askable_) {
-        view = {.toPoint = inverseOf(block.viewProjection),
-                .maps = block.cascades,
-                .count = static_cast<std::uint32_t>(kShadows.count),
-                .forward = frame.forward,
-                .ends = block.cascadeFar,
-                .distance = kShadows.distance,
-                .width = width,
-                .height = height};
+        view = askingOf(kShadows, frame.forward, block, width, height);
         for (const render_scene::ShadowAsking& kBox : kShadows.beside) {
             boxes.push_back({.map = kBox.cascade, .least = kBox.least, .most = kBox.most});
         }
@@ -196,11 +211,23 @@ result::Status Stood::addPasses(render::Frame& open, const cover_gpu::Air& air, 
     return {};
 }
 
-result::Status Stood::addAsked(render::Frame& open, mrhiResourceId depth) {
+result::Status Stood::declareMirror(const render_scene::SceneFrame& frame,
+                                    const FrameBlock& block,
+                                    std::uint32_t width,
+                                    std::uint32_t height) {
+    mirrorAsks_ = asks() && lent_;
+    return mirrorAsks_
+               ? asked_->declareBeside(askingOf(frame.shadows, frame.mirror->frame->forward, block, width, height))
+               : result::Status{};
+}
+
+result::Status Stood::addAsked(render::Frame& open, mrhiResourceId depth, mrhiResourceId mirror) {
     if (!asks()) {
         return {};
     }
-    RAWFRAME_TRY(asked_->addPasses(open, render::requestKey(depth.index1, depth.generation)));
+    const std::array<std::uint64_t, 2> kDepths = {render::requestKey(depth.index1, depth.generation),
+                                                  render::requestKey(mirror.index1, mirror.generation)};
+    RAWFRAME_TRY(asked_->addPasses(open, std::span{kDepths}.first(mirrorAsks_ ? 2 : 1)));
     return stands_->addAsked(open, asked_->grids());
 }
 

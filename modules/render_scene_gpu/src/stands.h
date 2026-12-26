@@ -54,9 +54,16 @@ public:
     [[nodiscard]] bool asks() const noexcept {
         return asked_->enabled() && stands_->enabled();
     }
-    /// The asking of the view's `depth` and what is chosen by it, added where it
-    /// asks, and recorded.
-    result::Status addAsked(render::Frame& open, mrhiResourceId depth);
+    /// The picture of `frame`'s mirror asks the view's maps too, where it has none
+    /// of its own: it is seen through `block`, which has the maps' places about its
+    /// eye.
+    result::Status declareMirror(const render_scene::SceneFrame& frame,
+                                 const FrameBlock& block,
+                                 std::uint32_t width,
+                                 std::uint32_t height);
+    /// The asking of the view's `depth`, and of the mirror's where it asks, and what
+    /// is chosen by it, added where the frame asks, and recorded.
+    result::Status addAsked(render::Frame& open, mrhiResourceId depth, mrhiResourceId mirror);
     result::Status recordAsked();
     /// The draws' runs that the frame's mirror shows, and those that cast into
     /// its own shadow maps.
@@ -89,9 +96,12 @@ private:
 
     std::unique_ptr<cover_gpu::Stands> stands_;
     std::unique_ptr<cover_gpu::Asked> asked_;
-    /// Whether the planned frame's depth holds all that reads its cascades, but
-    /// for what the frame names beside it, and any plant may cast into them.
+    /// Whether the planned frame's depth, and its mirror's, hold all that reads its
+    /// cascades, but for what the frame names beside it, and any plant may cast into
+    /// them; and whether the mirror reads them, and in the open frame asks.
     bool askable_ = false;
+    bool lent_ = false;
+    bool mirrorAsks_ = false;
     cover_gpu::StandPlan plan_;
     /// What stands for a stand not yet all there.
     stand::Packed nothing_;

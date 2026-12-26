@@ -545,7 +545,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             for (const SceneDraw& kRun : std::span{seen}.subspan(kFirst)) {
                 name(kRun.mesh, kRun.material, kWanted.second, kWanted.first);
             }
-            if (!outside && frame.shadows.count > 0 &&
+            // A mirror's frame has no cascades of its own where it reads the view's.
+            if (!outside && (frame.shadows.count > 0 || behind.has_value()) &&
                 std::ranges::any_of(std::span{seen}.subspan(kFirst), [this](const SceneDraw& run) {
                     return run.material < translucent.size() && translucent[run.material];
                 })) {
@@ -1016,20 +1017,30 @@ void Scene::State::castIntoCascades(const SceneCamera& camera) {
     }
     // The models are chosen; the plants are by what asks cell by cell.
     shadows.beside = litPieces(camera);
-    const Vector kForward = axesOf(camera)[2];
-    for (ShadowAsking box : glass) {
-        float middle = 0;
-        float reach = 0;
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-            middle += kForward[axis] * (box.least[axis] + box.most[axis]) / 2;
-            reach += std::abs(kForward[axis]) * (box.most[axis] - box.least[axis]) / 2;
-        }
-        for (box.cascade = 0; box.cascade < shadows.count; ++box.cascade) {
-            if ((box.cascade == 0 || middle + reach >= shadows.cascades[box.cascade - 1].far) &&
-                middle - reach <= shadows.cascades[box.cascade].far) {
-                shadows.beside.push_back(box);
+    const auto kAsks = [&](std::span<const ShadowAsking> boxes, const SceneCamera& from) {
+        const Vector kForward = axesOf(from)[2];
+        for (ShadowAsking box : boxes) {
+            float middle = 0;
+            float reach = 0;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                middle += kForward[axis] * (box.least[axis] + box.most[axis]) / 2;
+                reach += std::abs(kForward[axis]) * (box.most[axis] - box.least[axis]) / 2;
+                const auto kAway = static_cast<float>(from.eye[axis] - camera.eye[axis]);
+                box.least[axis] += kAway;
+                box.most[axis] += kAway;
+            }
+            for (box.cascade = 0; box.cascade < shadows.count; ++box.cascade) {
+                if ((box.cascade == 0 || middle + reach >= shadows.cascades[box.cascade - 1].far) &&
+                    middle - reach <= shadows.cascades[box.cascade].far) {
+                    shadows.beside.push_back(box);
+                }
             }
         }
+    };
+    kAsks(glass, camera);
+    // The mirror's glass, seen from the mirror's eye.
+    if (shadowedAlike.has_value() && reflecting != nullptr) {
+        kAsks(reflecting->glass, *shadowedAlike);
     }
 }
 

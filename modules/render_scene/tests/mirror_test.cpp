@@ -461,7 +461,13 @@ RAWFRAME_TEST(AnUprightMirrorHasTheSunsShadowsOfWhatIsBehindTheEye) {
     Sun level{.directionX = 1, .illuminance = 1000};
     RAWFRAME_EXPECT(rig.world.insertErased(kSun, *rig.schema->find(kSunId), &level).has_value());
     const SceneCamera kDown{.pitch = -1.4F, .fovY = 1, .near = 0.1F, .aspect = 1.5F};
-    RAWFRAME_EXPECT(kCasts(rig.frame(kDown), kAbove));
+    // Glass up there has its shade in the lake alone, and is in no depth.
+    rig.spawn({.mesh = kRock, .material = kFilm}, physics3d::Pose3D{.x = 5, .y = 10, .z = -2});
+    const SceneFrame& kLow = rig.frame(kDown);
+    RAWFRAME_EXPECT(kCasts(kLow, kAbove) && std::ranges::any_of(kLow.shadows.beside, [](const ShadowAsking& box) {
+                        return box.least[0] < 5 && box.most[0] > 5 && box.least[1] < 10 && box.most[1] > 10 &&
+                               box.least[2] < -2 && box.most[2] > -2;
+                    }));
     RAWFRAME_EXPECT(rig.world.destroy(kLake).has_value());
     RAWFRAME_EXPECT(!kCasts(rig.frame(kDown), kAbove));
 }

@@ -111,6 +111,8 @@ public:
         AskingView view;
         float depth = 0;
         AskedMap map;
+        /// Whether that view is one beside another, which sees the sky alone.
+        bool beside = false;
     };
     std::optional<Asking> asking;
     StandPlan planned;
@@ -141,6 +143,9 @@ public:
         std::vector<AskedMap> maps;
         if (asking.has_value()) {
             RAWFRAME_TRY(asked_->declare(asking->view, {}));
+            if (asking->beside) {
+                RAWFRAME_TRY(asked_->declareBeside(asking->view));
+            }
             maps.push_back(asking->map);
         }
         asks_ = asked_->enabled();
@@ -169,8 +174,10 @@ public:
         }
         mrhiDevice* native = device_->native();
         if (asks_) {
-            RAWFRAME_EXPECT(mrhiPass_Begin(native, seen_) == mrhi_success &&
-                            mrhiPass_End(native, seen_) == mrhi_success);
+            for (const mrhiPassId kSeen : std::span{seen_}.first(asking->beside ? 2 : 1)) {
+                RAWFRAME_EXPECT(mrhiPass_Begin(native, kSeen) == mrhi_success &&
+                                mrhiPass_End(native, kSeen) == mrhi_success);
+            }
             RAWFRAME_TRY(asked_->record());
             RAWFRAME_TRY(stands_->recordAsked());
         }
@@ -206,8 +213,18 @@ public:
     static constexpr std::array<double, 3> kPlace = {12'000, 30, -8'000};
 
 private:
-    /// The view's depth, cleared, and what is asked and chosen by it.
+    /// The views' depths, cleared, and what is asked and chosen by them.
     result::Status see(render::Frame& frame) {
+        std::array<std::uint64_t, 2> depths = {cleared(asking->beside ? 0 : asking->depth, seen_[0]), 0};
+        if (asking->beside) {
+            depths[1] = cleared(asking->depth, seen_[1]);
+        }
+        RAWFRAME_TRY(asked_->addPasses(frame, std::span{depths}.first(asking->beside ? 2 : 1)));
+        return stands_->addAsked(frame, asked_->grids());
+    }
+
+    /// A depth as large as the view, `deep` all over, and the pass that clears it.
+    std::uint64_t cleared(float deep, mrhiPassId& pass) {
         mrhiTextureDef depthDef = mrhiDefaultTextureDef();
         depthDef.format = mrhi_formatDepth32Float;
         depthDef.width = asking->view.width;
@@ -220,14 +237,13 @@ private:
                                           .layer = 0,
                                           .depthLoad = mrhi_loadClear,
                                           .depthStore = mrhi_storeKeep,
-                                          .clearDepth = asking->depth,
+                                          .clearDepth = deep,
                                           .stencilLoad = mrhi_loadKeep,
                                           .stencilStore = mrhi_storeKeep,
                                           .clearStencil = 0,
                                           .readOnly = false};
-        RAWFRAME_EXPECT(mrhiAddPass(device_->native(), &def, &seen_) == mrhi_success);
-        RAWFRAME_TRY(asked_->addPasses(frame, render::requestKey(depth.index1, depth.generation)));
-        return stands_->addAsked(frame, asked_->grids());
+        RAWFRAME_EXPECT(mrhiAddPass(device_->native(), &def, &pass) == mrhi_success);
+        return render::requestKey(depth.index1, depth.generation);
     }
 
     template <typename Word> std::vector<Word> taken(mrhiRequestId request, std::size_t bytes) {
@@ -245,7 +261,7 @@ private:
     std::unique_ptr<Stands> stands_;
     std::unique_ptr<Asked> asked_;
     bool asks_ = false;
-    mrhiPassId seen_{};
+    std::array<mrhiPassId, 2> seen_{};
     std::shared_ptr<const stand::Packed> stand_;
     std::vector<StandView> views_;
     std::uint64_t bytes_;
@@ -521,6 +537,11 @@ RAWFRAME_TEST(AMapTakesThePlantsWhoseShadowIsSeen) {
     std::printf(
         "of %zu plants %zu shade what is seen, %zu are drawn, %zu miss\n", kAll.size(), shading, found.size(), missing);
     RAWFRAME_EXPECT(shading > 100 && missing == 0 && found.size() < 3 * shading && found.size() * 3 < kAll.size());
+    // As a mirror asks for what it shows, beside a view that sees none of it.
+    Chooser mirrored{*kDevice, kWood, kViews};
+    mirrored.asking = asking;
+    mirrored.asking->beside = true;
+    RAWFRAME_EXPECT(chose(*kDevice, mirrored) && mirrored.arguments() == kArguments);
 }
 
 RAWFRAME_TEST(PastTheMostAFrameHoldsTheFarthestPlantsAreLeftOut) {

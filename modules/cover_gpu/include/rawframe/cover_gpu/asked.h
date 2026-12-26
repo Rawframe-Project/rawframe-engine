@@ -60,11 +60,15 @@ public:
     /// Joins the open frame where `view` has maps and the pipeline is made (asked
     /// for here the first time).
     result::Status declare(const AskingView& view, std::span<const AskingBox> boxes);
-    /// The bytes a frame that asks uploads.
-    [[nodiscard]] static std::uint64_t uploads() noexcept;
-    /// Its passes added, after the one that wrote `depth`: an upload, and the
-    /// asking.
-    result::Status addPasses(render::Frame& frame, std::uint64_t depth);
+    /// Another view asks the same maps in the same frame, as a mirror's does: its
+    /// eye and `maps`' places are its own, the grids are the first one's. Nothing
+    /// where the frame does not ask.
+    result::Status declareBeside(const AskingView& view);
+    /// The bytes a frame uploads in which so many views ask.
+    [[nodiscard]] static std::uint64_t uploads(std::size_t views) noexcept;
+    /// Its passes added, after those that wrote `depths`, one of each view in the
+    /// order they were declared: an upload, and each one's asking.
+    result::Status addPasses(render::Frame& frame, std::span<const std::uint64_t> depths);
     /// Its passes recorded, in the order they were added.
     result::Status record();
 

@@ -74,13 +74,6 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
             .baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = MRHI_REMAINING, .aspect = {}}};
 }
 
-/// Has a pass that reads `reads` sample `picture` too, where there is one.
-void sample(std::vector<mrhiAccess>& reads, mrhiResourceId picture, bool there) {
-    if (there) {
-        reads.push_back(wholeOf(picture, mrhi_accessSampled));
-    }
-}
-
 /// The textures the renderer itself has every frame sample: white, dark, and
 /// a plain grading table.
 constexpr std::size_t kOwnTextures = 3;
@@ -757,6 +750,9 @@ struct SceneRenderer::State {
                                         open.height,
                                         kSampled && kPaned && !pipelines->programsWaiting() ? pipelines->samples : 1,
                                         writes));
+        if (mirroring->enabled()) {
+            RAWFRAME_TRY(stood->declareMirror(*frame, mirroring->block(), mirroring->width(), mirroring->height()));
+        }
         RAWFRAME_TRY_ASSIGN(const bool kLooking, made(kAsksMirrors, Effect::MirrorSight));
         sight->declare(*frame, kLooking && kPlain, now.block, open.width, open.height, writes);
         // The reflections read the picture before, so only where it is
@@ -887,10 +883,13 @@ struct SceneRenderer::State {
         now.litBy(reads);
         reads.insert(reads.end(), shared.begin(), shared.end());
         meshReads.insert(meshReads.end(), shared.begin(), shared.end());
-        RAWFRAME_TRY(mirroring->addPasses(*held, meshReads));
+        RAWFRAME_TRY(mirroring->addDepth(*held, meshReads));
         RAWFRAME_TRY(models->addPrepass(reads));
-        RAWFRAME_TRY(stood->addAsked(open, models->solidDepth()));
-        RAWFRAME_TRY(shadows->addLate(ownReads, reads));
+        RAWFRAME_TRY(stood->addAsked(open, models->solidDepth(), mirroring->solidDepth()));
+        std::vector<mrhiAccess> late;
+        RAWFRAME_TRY(shadows->addLate(ownReads, late));
+        reads.insert(reads.end(), late.begin(), late.end());
+        RAWFRAME_TRY(mirroring->addLight(late));
         RAWFRAME_TRY(occlusion->addPasses(models->solidDepth(), models->surfaces()));
         RAWFRAME_TRY(contact->addPasses(
             models->solidDepth(), models->surfaces(), models->surfaced(), *land, resourceOf(textures->resource(0))));
@@ -1154,10 +1153,11 @@ struct SceneRenderer::State {
         for (const std::uint32_t kSlot : {21U, 22U, 23U, 28U}) {
             mirrored.table[kSlot] = textureAt(kSlot, resourceOf(textures->resource(0)));
         }
-        RAWFRAME_TRY(mirroring->record(mirrored, skyBinding));
+        RAWFRAME_TRY(mirroring->recordDepth(mirrored));
         RAWFRAME_TRY(models->recordPrepass(kDrawing));
         RAWFRAME_TRY(stood->recordAsked());
         RAWFRAME_TRY(shadows->recordLate(castingOf(now), now.placed));
+        RAWFRAME_TRY(mirroring->recordLight(mirrored, skyBinding));
         RAWFRAME_TRY(occlusion->record(*pipelines, models->solidDepth()));
         RAWFRAME_TRY(contact->record(*pipelines));
         RAWFRAME_TRY(shades->record(*pipelines, table, resourceOf(textures->resource(0))));

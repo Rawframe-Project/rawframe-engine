@@ -90,13 +90,31 @@ public:
     /// How many draws it makes.
     [[nodiscard]] std::size_t drawn() const noexcept;
 
+    /// Its depth, and what of it asks the view's maps of the sun: seen through
+    /// `block`, `width` by `height`.
+    [[nodiscard]] mrhiResourceId solidDepth() const noexcept {
+        return models_.solidDepth();
+    }
+    [[nodiscard]] const FrameBlock& block() const noexcept {
+        return buffers_.block;
+    }
+    [[nodiscard]] std::uint32_t width() const noexcept {
+        return width_;
+    }
+    [[nodiscard]] std::uint32_t height() const noexcept {
+        return height_;
+    }
+
     /// Its passes, reading `reads`, what any view's lit pass reads, besides
-    /// its own.
-    result::Status addPasses(const DeviceMeshes& meshes, const std::vector<mrhiAccess>& reads);
+    /// its own: first its depth, and then its light, which reads `late` too, a
+    /// sun's map drawn between the two.
+    result::Status addDepth(const DeviceMeshes& meshes, const std::vector<mrhiAccess>& reads);
+    result::Status addLight(const std::vector<mrhiAccess>& late);
     result::Status write(mrhiPassId upload);
-    /// Its passes recorded, with what the view draws with, `table` having
-    /// white wherever only the view has something, and the sky's table.
-    result::Status record(const Drawing& view, std::array<mrhiBinding, 4> sky);
+    /// Its passes recorded in that order, with what the view draws with, `table`
+    /// having white wherever only the view has something, and the sky's table.
+    result::Status recordDepth(const Drawing& view);
+    result::Status recordLight(const Drawing& view, std::array<mrhiBinding, 4> sky);
 
     /// What times its passes on the GPU.
     void timeBy(const PassTimer& timer) noexcept {
@@ -105,6 +123,9 @@ public:
     }
 
 private:
+    /// `view` as it draws the mirror's own frame.
+    [[nodiscard]] Drawing ownOf(const Drawing& view) const;
+
     mrhiDevice* native_ = nullptr;
     bool enabled_ = false;
     bool pane_ = false;
@@ -115,6 +136,8 @@ private:
     /// Its own shadow maps of the sun, joined where `shadowed_`.
     ShadowPasses shadows_;
     bool shadowed_ = false;
+    /// What its passes read in the open frame.
+    std::vector<mrhiAccess> reads_;
     std::uint32_t width_ = 0;
     std::uint32_t height_ = 0;
     mrhiPassId copying_{};

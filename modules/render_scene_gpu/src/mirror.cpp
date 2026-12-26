@@ -165,21 +165,28 @@ result::Status MirrorPass::declare(const render_scene::SceneFrame& frame,
     return {};
 }
 
-result::Status MirrorPass::addPasses(const DeviceMeshes& meshes, const std::vector<mrhiAccess>& reads) {
+result::Status MirrorPass::addDepth(const DeviceMeshes& meshes, const std::vector<mrhiAccess>& reads) {
     if (!enabled_) {
         return {};
     }
-    std::vector<mrhiAccess> all = reads;
-    RAWFRAME_TRY(skinning_.addPass(meshes, all));
-    buffers_.drawnBy(all);
+    reads_ = reads;
+    RAWFRAME_TRY(skinning_.addPass(meshes, reads_));
+    buffers_.drawnBy(reads_);
     if (shadowed_) {
-        RAWFRAME_TRY(shadows_.addPasses(all));
-        shadows_.readBy(all);
+        RAWFRAME_TRY(shadows_.addPasses(reads_));
+        shadows_.readBy(reads_);
     }
-    buffers_.litBy(all);
-    RAWFRAME_TRY(models_.addPrepass(all));
-    RAWFRAME_TRY(models_.addWaterPrepass(all));
-    RAWFRAME_TRY(models_.addLitPass(all, pane_));
+    buffers_.litBy(reads_);
+    return models_.addPrepass(reads_);
+}
+
+result::Status MirrorPass::addLight(const std::vector<mrhiAccess>& late) {
+    if (!enabled_) {
+        return {};
+    }
+    reads_.insert(reads_.end(), late.begin(), late.end());
+    RAWFRAME_TRY(models_.addWaterPrepass(reads_));
+    RAWFRAME_TRY(models_.addLitPass(reads_, pane_));
     const std::array<mrhiAccess, 2> kCopied = {levelsOf(models_.scene(), mrhi_accessCopySource, 0, 1),
                                                levelsOf(seen_.picture, mrhi_accessCopyDestination, 0, 1)};
     mrhiPassDef copy = mrhiDefaultPassDef();
@@ -218,19 +225,24 @@ result::Status MirrorPass::write(mrhiPassId upload) {
     return {};
 }
 
-result::Status MirrorPass::record(const Drawing& view, std::array<mrhiBinding, 4> sky) {
-    if (!enabled_) {
-        return {};
-    }
-    RAWFRAME_TRY(skinning_.record(*view.pipelines, *view.held));
+Drawing MirrorPass::ownOf(const Drawing& view) const {
     Drawing own = view;
     own.skinning = &skinning_;
     own.instances = buffers_.instances;
     own.placed = &buffers_.placed;
     buffers_.bind(own.table);
-    sky[0] = bufferAt(0, buffers_.skyResource, sizeof(SkyBlock));
     if (shadowed_) {
         own.table[1] = depthAt(1, shadows_.sunMap());
+    }
+    return own;
+}
+
+result::Status MirrorPass::recordDepth(const Drawing& view) {
+    if (!enabled_) {
+        return {};
+    }
+    RAWFRAME_TRY(skinning_.record(*view.pipelines, *view.held));
+    if (shadowed_) {
         const Casting kCasting{.native = native_,
                                .pipelines = view.pipelines,
                                .held = view.held,
@@ -241,10 +253,18 @@ result::Status MirrorPass::record(const Drawing& view, std::array<mrhiBinding, 4
                                .materialsBytes = buffers_.materialsBytes()};
         RAWFRAME_TRY(shadows_.record(kCasting, buffers_.placed));
     }
-    RAWFRAME_TRY(models_.recordPrepass(own));
-    RAWFRAME_TRY(models_.recordWaterPrepass(own));
+    return models_.recordPrepass(ownOf(view));
+}
+
+result::Status MirrorPass::recordLight(const Drawing& view, std::array<mrhiBinding, 4> sky) {
+    if (!enabled_) {
+        return {};
+    }
+    const Drawing kOwn = ownOf(view);
+    sky[0] = bufferAt(0, buffers_.skyResource, sizeof(SkyBlock));
+    RAWFRAME_TRY(models_.recordWaterPrepass(kOwn));
     // Through a pane one sees the sky itself.
-    RAWFRAME_TRY(models_.recordLit(own, false, pane_ ? std::span<const mrhiBinding>{} : sky));
+    RAWFRAME_TRY(models_.recordLit(kOwn, false, pane_ ? std::span<const mrhiBinding>{} : sky));
     const mrhiTextureCopy kFrom{.resource = models_.scene()};
     const mrhiTextureCopy kTo{.resource = seen_.picture};
     const mrhiExtent3d kExtent{.width = width_, .height = height_, .depthOrLayers = 1};

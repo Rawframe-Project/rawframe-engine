@@ -28,6 +28,16 @@ mrhiBinding textureAt(std::uint32_t slot, mrhiResourceId resource) noexcept {
         .sampler = {}};
 }
 
+void sample(std::vector<mrhiAccess>& reads, mrhiResourceId picture, bool there) {
+    if (there) {
+        reads.push_back(mrhiAccess{
+            .resource = picture,
+            .kind = mrhi_accessSampled,
+            .range = {
+                .baseMip = 0, .mipCount = MRHI_REMAINING, .baseLayer = 0, .layerCount = MRHI_REMAINING, .aspect = {}}});
+    }
+}
+
 mrhiBinding depthAt(std::uint32_t slot, mrhiResourceId resource) noexcept {
     mrhiBinding made = textureAt(slot, resource);
     made.range.aspect = mrhi_aspectDepthOnly;

@@ -9,6 +9,7 @@
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/resources.h>
+#include <vector>
 
 namespace rawframe::render_scene_gpu {
 
@@ -17,6 +18,8 @@ namespace rawframe::render_scene_gpu {
 // a cube, or a sampler.
 [[nodiscard]] mrhiBinding bufferAt(std::uint32_t slot, mrhiResourceId resource, std::uint64_t bytes) noexcept;
 [[nodiscard]] mrhiBinding textureAt(std::uint32_t slot, mrhiResourceId resource) noexcept;
+/// Has a pass that reads `reads` sample `picture` too, where it is `there`.
+void sample(std::vector<mrhiAccess>& reads, mrhiResourceId picture, bool there);
 [[nodiscard]] mrhiBinding depthAt(std::uint32_t slot, mrhiResourceId resource) noexcept;
 /// A cube's six faces and every level, seen as a cube.
 [[nodiscard]] mrhiBinding cubeAt(std::uint32_t slot, mrhiResourceId resource) noexcept;
