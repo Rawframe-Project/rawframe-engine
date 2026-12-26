@@ -1,7 +1,7 @@
 #pragma once
 
 // Which of a frame's mirrors the view sees, or soon may: asked of the view's own
-// depth, and told some frames later to whom the frame says
+// depth and surfaces, and told some frames later to whom the frame says
 // (`SceneFrame::mirrorsSeen`), so that one that nobody sees is not drawn.
 
 #include "blocks.h"
@@ -53,9 +53,9 @@ public:
                  std::uint32_t width,
                  std::uint32_t height,
                  std::vector<mrhiAccess>& writes);
-    /// Its pass, after what makes `depth`, the waters' in it; `open` tells what
-    /// it finds.
-    void addPass(render::Frame& open, mrhiResourceId depth);
+    /// Its pass, after what makes `depth` and `surfaces`, the waters' in them;
+    /// `open` tells what it finds.
+    void addPass(render::Frame& open, mrhiResourceId depth, mrhiResourceId surfaces);
     result::Status write(mrhiPassId upload) const;
     void record(const Pipelines& pipelines);
     /// Why the first question that failed did, once.
@@ -74,6 +74,7 @@ private:
     std::uint32_t height_ = 0;
     std::shared_ptr<std::optional<std::uint32_t>> into_;
     mrhiResourceId depth_{};
+    mrhiResourceId surfaces_{};
     mrhiResourceId blockResource_{};
     mrhiResourceId seenResource_{};
     mrhiPassId look_{};

@@ -229,13 +229,16 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
         RAWFRAME_EXPECT(mirrored.has_value() && red(at(*mirrored, kSide / 2, foot + 4)) &&
                         !red(at(*mirrored, 2, kSide - 3)));
         // The device tells which mirrors it sees: the floor, not one a meter
-        // under it, and none that a lid hides.
+        // under it, and none that a lid hides. One in the floor's plane, far off,
+        // counts where the floor would show its picture, which a rough one does not,
+        // whether the mirror is drawn or rests: else it would come and go.
         const auto kAsked = [](SceneFrame asking) {
             const render_scene::MirrorAsked kFloor{
                 .offset = 2, .middle = {0, -2, 0}, .across = {20, 0, 0}, .along = {0, 0, 20}};
-            asking.mirrorsAsked = {kFloor, kFloor};
+            asking.mirrorsAsked = {kFloor, kFloor, kFloor};
             asking.mirrorsAsked[1].offset = 3;
             asking.mirrorsAsked[1].middle[1] = -3;
+            asking.mirrorsAsked[2].middle[0] = 100;
             asking.mirrorsSeen = std::make_shared<std::optional<std::uint32_t>>();
             return asking;
         };
@@ -256,7 +259,12 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
         // Where nothing stands, the open plane within the surface counts too.
         SceneFrame open = once;
         open.draws.erase(open.draws.begin());
-        RAWFRAME_EXPECT(kLooked(once) == 1 && kLooked(lidded) == 0 && kLooked(open) == 3);
+        SceneFrame rough = once;
+        rough.materials[1][7] = 1;
+        SceneFrame resting = rough;
+        resting.mirror.reset();
+        RAWFRAME_EXPECT(kLooked(once) == 5 && kLooked(rough) == 1 && kLooked(resting) == 1);
+        RAWFRAME_EXPECT(kLooked(lidded) == 0 && kLooked(open) == 3);
         // The same of a view that is drawn into a picture of its own, as the
         // scene is at a render scale, a region of a split screen or an eye.
         auto view = render_scene_gpu::TextureView::create(*kDevice, **made, 0, kSide, kSide);
@@ -269,7 +277,7 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
             RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide}).value_or(false) &&
                             (*framer)->finish(scene_fixture::kFrameWait).has_value());
         }
-        RAWFRAME_EXPECT(apart.mirrorsSeen->value_or(0xFF) == 1);
+        RAWFRAME_EXPECT(apart.mirrorsSeen->value_or(0xFF) == 5);
         // A question nobody reads the answer of fails: the frame is drawn all
         // the same, each mirror counts as seen, and why is told once.
         Unheard unheard{**made};

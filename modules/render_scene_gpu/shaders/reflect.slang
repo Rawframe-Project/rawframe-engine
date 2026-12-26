@@ -14,6 +14,7 @@
 
 import air;
 import light;
+import mirroring;
 import screen;
 
 // The jittered view's inverse, from clip space to the eye-relative World;
@@ -318,13 +319,11 @@ float3 spreadAbout(
 float4 shownAt(float3 place, float3 normal, float3 leaning, float roughness, float turned)
 {
     const float3 across = reflections.surface.xyz;
-    // The depth places a far point some way off, and waves any.
     const float waves = reflections.settings.w - 1.0;
-    const float within = 0.05 + 0.0005 * length(place) + max(waves, 0.0);
-    const float smooth = 1.0 - smoothstep(0.4, 0.7, roughness);
+    const float smooth = 1.0 - smoothstep(0.4, kRoughest, roughness);
     if (reflections.settings.w < 0.5 || smooth <= 0.0 ||
-        abs(dot(across, place) + reflections.surface.w) > within ||
-        dot(normal, across) < (waves > 0.0 ? 0.5 : 0.99))
+        abs(dot(across, place) + reflections.surface.w) > offPlane(length(place), waves) ||
+        !facesAlike(across, normal, waves))
     {
         return float4(0.0);
     }
@@ -461,8 +460,7 @@ float4 march(Bare bare) : SV_Target0
     const float4 seen = mul(reflections.toPoint, float4(middle.x * 2.0 - 1.0, 1.0 - middle.y * 2.0, here, 1.0));
     const float3 place = seen.xyz / seen.w;
     float4 surface = surfaces.Load(int3(at, 0));
-    // Without the mark of what casts nothing (scene.slang's surfaceOf).
-    surface.w -= 2.0 * floor(surface.w * 0.5);
+    surface.w = unmarked(surface.w);
     const float3 leaning = unfolded(bent.Load(int3(at, 0)).xy);
     // Interleaved gradient noise (Jimenez 2014), another each frame.
     const float noise = 52.9829189 * frac(dot(bare.position.xy, float2(0.06711056, 0.00583715)));
