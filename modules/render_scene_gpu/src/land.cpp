@@ -180,7 +180,7 @@ result::Status LandShadow::declare(const render_scene::SceneFrame& frame,
             if (kHeld) {
                 sources_.push_back(source);
             } else {
-                whole = textures.refusedEver(asked.heights[at]) || textures.refusedEver(asked.holes[at]);
+                whole = textures.refusedNow(asked.heights[at]) || textures.refusedNow(asked.holes[at]);
             }
         }
         if (whole) {

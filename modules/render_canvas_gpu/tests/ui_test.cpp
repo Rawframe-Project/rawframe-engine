@@ -284,6 +284,22 @@ RAWFRAME_TEST(AnImageIsDrawnStretchedOrInNineSlices) {
     RAWFRAME_EXPECT(near(at(*kPixels, 26, 20), {0, 0, 128}));
     RAWFRAME_EXPECT(near(at(*kPixels, 44, 1), {0, 0, 128}));
     RAWFRAME_EXPECT(near(at(*kPixels, 44, 0), {255, 0, 0}));
+    // Kept uncompressed for its sides alone, it is filtered: red into green.
+    auto smooth = std::make_shared<texture::Texture>(*kQuartersPicture);
+    smooth->smooth = true;
+    const auto kMixed = drawn(*kDevice, list, [&](std::uint64_t id) {
+        return id == 1 ? std::shared_ptr<const texture::Texture>{smooth} : (id == 2 ? kFramePicture : nullptr);
+    });
+    RAWFRAME_EXPECT(kMixed.has_value() && at(*kMixed, 12, 3)[0] > 100 && at(*kMixed, 12, 3)[1] > 100);
+    // One the device refuses, compressed in blocks it does not fill: white.
+    texture::Texture odd{.format = texture::Format::Bc7Srgb};
+    odd.levels.push_back({.width = 6, .height = 4, .bytes = std::vector<std::byte>(32)});
+    const auto kOdd = std::make_shared<const texture::Texture>(std::move(odd));
+    const auto kRefused = drawn(*kDevice, list, [&](std::uint64_t id) {
+        return id == 1 ? kOdd : (id == 2 ? kFramePicture : nullptr);
+    });
+    RAWFRAME_EXPECT(kRefused.has_value() && near(at(*kRefused, 4, 4), {255, 255, 255}) &&
+                    near(at(*kRefused, 24, 20), {255, 0, 0}));
 }
 
 RAWFRAME_TEST(AShadowFadesOutsideItsBoxAndInsideAnInsetOne) {

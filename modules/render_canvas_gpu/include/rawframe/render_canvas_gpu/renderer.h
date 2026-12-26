@@ -35,8 +35,8 @@ using TextureSource = std::function<std::shared_ptr<const texture::Texture>(std:
 
 /// The limit points as the canvas's GPU half has them.
 struct RendererLimits {
-    /// Textures held on the device at once; a draw naming one past them is
-    /// left out.
+    /// Textures held on the device at once; a draw naming one past them draws
+    /// white.
     std::size_t maximumTextures = 256;
     /// The `upload_bytes_per_frame`: a texture that would pass it has what
     /// is left of it and the rest in later frames (`deferred`), its draws
@@ -52,8 +52,7 @@ struct RendererStatistics {
     /// Frames with a canvas to draw before its pipeline was ready.
     std::uint64_t framesWaiting = 0;
     std::uint64_t draws = 0;
-    /// Draws left out: their texture not ready, in a format the device does
-    /// not take, deferred, or past the textures held.
+    /// Draws left out: their texture not ready, or deferred.
     std::uint64_t drawsLeftOut = 0;
     std::uint64_t texturesUploaded = 0;
     std::uint64_t uploadBytes = 0;
@@ -101,6 +100,9 @@ public:
     /// What its last frame lacked: its pipelines, textures not there, and the
     /// picture itself. Nothing once one was drawn whole.
     [[nodiscard]] render::Lacking lacking() const noexcept;
+    /// The textures refused since it was last asked, each once: they are drawn
+    /// as white.
+    [[nodiscard]] std::vector<render::RefusedTexture> refusedTextures();
     [[nodiscard]] const RendererStatistics& statistics() const noexcept;
 
     struct State;

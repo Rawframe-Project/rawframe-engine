@@ -472,6 +472,15 @@ int main(int argc, char** argv) {
         return 3;
     }
     std::printf("cooked %zu, reused %zu, failed %zu\n", kReport->cooked, kReport->reused, kReport->failures.size());
+    for (const auto& [kSource, kSides] : kReport->uncompressed) {
+        std::printf("%s is %lld by %lld: a device takes no picture in blocks whose sides are no multiples of four, so "
+                    "it stays uncompressed and takes four times the memory; %lld by %lld would not\n",
+                    kSource.c_str(),
+                    static_cast<long long>(kSides.width),
+                    static_cast<long long>(kSides.height),
+                    static_cast<long long>((kSides.width + 3) / 4 * 4),
+                    static_cast<long long>((kSides.height + 3) / 4 * 4));
+    }
     if (kReport->differed > 0) {
         std::printf("%zu differed from what a cook with --once had left in the cache, and took its place: a tool "
                     "was changed since, or an importer does not always write the same\n",

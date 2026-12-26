@@ -49,7 +49,8 @@ enum class Compression : std::uint8_t {
 /// How an image is cooked. Color is sRGB unless the image holds data
 /// (normals, masks); `exact` keeps texels uncompressed, for pixel art and
 /// interface images; `levels` makes the full chain down to one texel;
-/// `compression` is the block form of one not kept exact.
+/// `compression` is the block form of one not kept exact, whose sides must be
+/// multiples of four for it: any other is kept as `exact` keeps it.
 struct CookSettings {
     bool srgb = true;
     bool exact = false;

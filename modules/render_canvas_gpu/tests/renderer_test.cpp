@@ -159,6 +159,15 @@ RAWFRAME_TEST(TheCanvasDrawsItsFrameInOrder) {
     RAWFRAME_EXPECT(renderer.statistics().texturesUploaded == 4 && renderer.statistics().texturesReplaced == 0 &&
                     renderer.statistics().texturesRewritten == 1);
     RAWFRAME_EXPECT(near(kReloaded, 4, 4, {0, 255, 0, 255}));
+
+    // Kept uncompressed for its sides alone, it is filtered: red and black
+    // mixed half and half where they meet, and not one of them.
+    auto smooth =
+        std::make_shared<texture::Texture>(*image(2, {255, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255}));
+    smooth->smooth = true;
+    quarters = smooth;
+    const int kMixed = std::to_integer<int>(kDraw()[((std::size_t{4} * kSide) + 16) * 4]);
+    RAWFRAME_EXPECT(kMixed > 150 && kMixed < 220);
 }
 
 RAWFRAME_TEST(AFrameOutOfCommandSpaceIsRefusedWithMaulRhisOwnOutcome) {
@@ -495,8 +504,8 @@ RAWFRAME_TEST(SplitScreenCanvasesDrawInTheirRegions) {
 // A phone's block forms where the device samples them: a texture of one
 // constant-color block, an ASTC void-extent block and an ETC2 block of one
 // color, is uploaded, sampled and read back as that color. Where the
-// device does not sample the form, as on lavapipe and a desktop GPU, the
-// draw is left out, never drawn as garbage. Metal on Apple GPUs grants
+// device does not sample the form, as on lavapipe and a desktop GPU, it is
+// drawn white, never as garbage. Metal on Apple GPUs grants
 // both, where this test draws them.
 RAWFRAME_TEST(APhoneBlockOfOneColorIsSampledWhereTheDeviceTakesIt) {
     const auto kDevice = opened();
@@ -563,8 +572,10 @@ RAWFRAME_TEST(APhoneBlockOfOneColorIsSampledWhereTheDeviceTakesIt) {
             RAWFRAME_EXPECT(near(*kPixels, 32, 32, kCase.red) && near(*kPixels, 2, 61, kCase.red));
             std::printf("%s sampled\n", std::string{texture::nameOf(kCase.format)}.c_str());
         } else {
-            RAWFRAME_EXPECT(renderer.statistics().drawsLeftOut == 1 && near(*kPixels, 32, 32, {0, 0, 0, 255}));
-            std::printf("%s not sampled here: left out\n", std::string{texture::nameOf(kCase.format)}.c_str());
+            // White is all that comes of it: a loading waits for no more.
+            RAWFRAME_EXPECT(renderer.refusedTextures().size() == 1 && renderer.lacking().things == 0 &&
+                            near(*kPixels, 32, 32, {255, 255, 255, 255}));
+            std::printf("%s not sampled here: white\n", std::string{texture::nameOf(kCase.format)}.c_str());
         }
     }
 }

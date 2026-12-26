@@ -75,6 +75,16 @@ RAWFRAME_TEST(EveryFormatRoundTripsWithItsLevels) {
             RAWFRAME_EXPECT(kRead.has_value() && *kRead == kTexture);
         }
     }
+    // Smooth, it says so in a key and value, and only an RGBA8 one may.
+    Texture smooth = chain(Format::Rgba8Srgb, 5, 3);
+    smooth.smooth = true;
+    const auto kSmooth = encode(smooth);
+    RAWFRAME_EXPECT(kSmooth.has_value() && decode(*kSmooth) == smooth);
+    std::vector<std::byte> other = *kSmooth;
+    other[wordAt(other, 56) + 4 + 16] = std::byte{'n'};
+    RAWFRAME_EXPECT(refusedWith(decode(other), TextureError::BadTexture));
+    smooth.format = Format::Bc7Srgb;
+    RAWFRAME_EXPECT(refusedWith(validate(smooth), TextureError::BadTexture));
     // Five by three halves to two by one, then one by one; BC7 pads blocks.
     const Texture kOdd = chain(Format::Bc7, 5, 3);
     RAWFRAME_EXPECT(kOdd.levels.size() == 3 && kOdd.levels[1].width == 2 && kOdd.levels[1].height == 1 &&

@@ -16,6 +16,7 @@
 
 #include "rawframe/render/device.h"
 #include "rawframe/render/frame.h"
+#include "rawframe/render/textures.h"
 #include "rawframe/result/result.h"
 #include "rawframe/texture/texture.h"
 #include "rawframe/ui/frames.h"
@@ -25,6 +26,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace rawframe::render_canvas_gpu {
 
@@ -87,6 +89,9 @@ public:
     [[nodiscard]] result::Status record(render::Frame& frame) override;
     void ended(bool submitted) noexcept override;
 
+    /// The textures refused since it was last asked, each once: they are drawn
+    /// as white.
+    [[nodiscard]] std::vector<render::RefusedTexture> refusedTextures();
     [[nodiscard]] const UiStatistics& statistics() const noexcept;
 
     struct State;

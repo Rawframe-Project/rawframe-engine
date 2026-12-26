@@ -222,7 +222,9 @@ The target profile says what the artifacts run on, and a texture not kept exact 
 | `android`, `ios` | ASTC 4x4 |
 | `android-etc2`, for phones without ASTC | ETC2 with EAC alpha |
 
-`rawframe-export` cooks for its own target: `android` and `ios` for a phone, `web` for a browser, `desktop` otherwise. A device that cannot sample a texture's form draws it as nothing and says so (`scene_texture_refused`).
+A picture whose width or height is no multiple of four stays uncompressed on every target, since a device takes no other in blocks. It is drawn as smoothly as a compressed one and takes four times the memory, so give large pictures sides that are: the cook names each that takes a megabyte more for it, a model's own too, and the nearest sides that would not.
+
+`rawframe-export` cooks for its own target: `android` and `ios` for a phone, `web` for a browser, `desktop` otherwise. A device that cannot sample a texture's form, or cannot make the texture, draws white in its place, and the log names it once (`scene_texture_refused`, `canvas_texture_refused`, `ui_texture_refused`).
 
 The cook reads every sidecar under the directory, runs each source's importer, and writes the artifacts, a `content.manifest` and a `cook.receipt` into the output, only when nothing failed. Each source is cooked twice and the results compared, so a cook that is not reproducible is caught. `--once` cooks each once, which takes about half the time where much has changed, a shader above all: for daily work, as Studio does when it cooks to play. `rawframe-build` packs nothing from such a cook, nor from what Studio or `rawframe-author` cooked; run `rawframe-cook` on the folder without `--once`, and it cooks once more only what was never compared. The cache keeps what earlier cooks made: an unchanged source, with every file it read unchanged, is not cooked again. Several games and several engine versions can share one cache, also at the same time. It is held to 8 GB: what was used longest ago goes first.
 

@@ -4,6 +4,7 @@
 #include "rawframe/document/record.h"
 #include "rawframe/texture/texture.h"
 #include "rawframe/texture_import/import.h"
+#include "uncompressed.h"
 
 #include <algorithm>
 #include <array>
@@ -142,9 +143,11 @@ result::Result<Artifact> cookTexture(std::span<const std::byte> source, std::str
         RAWFRAME_TRY_ASSIGN(cooked, texture_import::cookTexture(kImage, kSettings));
     }
     RAWFRAME_TRY_ASSIGN(std::vector<std::byte> bytes, texture::encode(cooked));
-    return Artifact{.type = content::ResourceTypeId{texture::kTextureType},
-                    .representation = *content::RepresentationId::parse(texture::kTextureRepresentation),
-                    .bytes = std::move(bytes)};
+    Artifact made{.type = content::ResourceTypeId{texture::kTextureType},
+                  .representation = *content::RepresentationId::parse(texture::kTextureRepresentation),
+                  .bytes = std::move(bytes)};
+    tellUncompressed(cooked, "", made);
+    return made;
 }
 
 } // namespace
