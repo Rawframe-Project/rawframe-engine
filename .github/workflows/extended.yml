@@ -378,6 +378,42 @@ jobs:
         with:
           path: ~/AppData/Local/rawframe
           key: windows-quic-${{ hashFiles('tools/build_quic.sh', 'third_party/quic.cmake') }}
+      # What cooks a material that is a program, so that the shore and its water,
+      # which mirrors, are drawn on Direct3D 12 too: the releases the engine and
+      # Maul RHI pin, each checked against its sum. Of the SDK's 1.5 GB only its
+      # programs are kept.
+      - name: Restore the shader tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/shader-tools
+          key: windows-shader-tools-${{ hashFiles('tools/gen_shaders.py', 'third_party/maul-rhi/tools/shader_tools.py') }}
+      - name: Shader tools
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          kept="$HOME/shader-tools"
+          if [ ! -x "$kept/bin/dxc.exe" ]; then
+            read -r installer sum version < <(cd third_party/maul-rhi/tools && python -B -c \
+              'import shader_tools as tools; print(*tools.SDK_FILES["windows"], tools.SDK)' | tr -d '\r')
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/$installer" \
+              "https://sdk.lunarg.com/sdk/download/$version/windows/$installer"
+            echo "$sum *$RUNNER_TEMP/$installer" | sha256sum -c -
+            "$RUNNER_TEMP/$installer" --root "$(cygpath -w "$RUNNER_TEMP/vulkan-sdk")" \
+              --accept-licenses --default-answer --confirm-command install
+            mkdir -p "$kept/bin"
+            cp "$RUNNER_TEMP"/vulkan-sdk/Bin/{dxc.exe,dxcompiler.dll,spirv-as.exe,spirv-cross.exe,spirv-dis.exe,spirv-val.exe} "$kept/bin/"
+            python -B tools/gen_shaders.py --fetch-slang "$(cygpath -m "$kept/slang")"
+          fi
+          cygpath -w "$kept/bin" >>"$GITHUB_PATH"
+          echo "RAWFRAME_SLANGC=$(cygpath -m "$kept/slang/bin/slangc.exe")" >>"$GITHUB_ENV"
+          PATH="$kept/bin:$PATH" RAWFRAME_SLANGC="$(cygpath -m "$kept/slang/bin/slangc.exe")" \
+            python -B tools/gen_shaders.py --tools
+      - name: Keep the shader tools
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/shader-tools
+          key: windows-shader-tools-${{ hashFiles('tools/gen_shaders.py', 'third_party/maul-rhi/tools/shader_tools.py') }}
+        continue-on-error: true
       - name: Configure
         shell: pwsh
         env:
@@ -407,6 +443,7 @@ jobs:
         shell: pwsh
         env:
           RAWFRAME_REQUIRE_GPU: 1
+          RAWFRAME_REQUIRE_SHADER_TOOLCHAIN: 1
         run: ctest --test-dir out/windows-development -LE '^quarantined$' --output-on-failure --timeout 1200 -j3
       # Named with their issues where they fail, and not counted.
       - name: Test what is quarantined
