@@ -217,6 +217,21 @@ RAWFRAME_TEST(AClientPresentsTheWorldItMirrors) {
     RAWFRAME_EXPECT((*presentation)->statistics().bound == 2 &&
                     static_cast<const Sprite*>(again.getErased(kAgain, kLook))->texture == 7 &&
                     again.getErased(kAgain, kView) == nullptr);
+    // Without its stick a look goes, all but one that was there before it, and
+    // comes anew with the next stick.
+    const auto kPresent = [&] {
+        RAWFRAME_EXPECT((*presentation)->present(again, {}, {}, 0, *world::TickRate::of(60)).has_value());
+        return static_cast<const Sprite*>(again.getErased(kAgain, kLook));
+    };
+    const world::EntityHandle kPainted = *again.create();
+    Sprite paint{.texture = 3};
+    RAWFRAME_EXPECT(again.insertErased(kPainted, kLook, &paint).has_value() &&
+                    again.insertErased(kPainted, kStick, &stick).has_value());
+    RAWFRAME_EXPECT(kPresent()->placed[4] == 2.0F);
+    RAWFRAME_EXPECT(again.removeErased(kAgain, kStick).has_value() && again.removeErased(kPainted, kStick).has_value());
+    RAWFRAME_EXPECT(kPresent() == nullptr && again.getErased(kPainted, kLook) != nullptr);
+    RAWFRAME_EXPECT(again.insertErased(kAgain, kStick, &stick).has_value());
+    RAWFRAME_EXPECT(kPresent() != nullptr && kPresent()->placed[4] == 2.0F);
     // A game that presents nothing has no presentation.
     const auto kPlain = GameFiles::fromHeld(
         "plain.game", {{"plain.game", "program shown.kest\n"}, {"shown.kest", std::string{kProgram}}});

@@ -352,7 +352,10 @@ public:
 
     result::Status step(std::span<const std::byte> input, world::TickIndex tick) override {
         effects_->clear();
-        RAWFRAME_TRY(set(registry_->descriptor(input_).id, input));
+        // As the server does, only where the player has the component.
+        if (world_->hasErased(player_, input_)) {
+            RAWFRAME_TRY(put(player_, input_, input));
+        }
         // A system that fails leaves the tick to the server's correction.
         // Run as the tick it predicts, resimulated or not.
         world::TickIndex running = tick;

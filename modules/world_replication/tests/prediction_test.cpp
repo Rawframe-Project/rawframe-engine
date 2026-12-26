@@ -130,6 +130,15 @@ RAWFRAME_TEST(ATagIsPredictedThoughItHoldsNoBytes) {
     // Taken off by the server: rolled back once, and right from there on.
     RAWFRAME_EXPECT(!prediction.authoritative(5, std::array{kGone}, true) && !predictor.tagged);
     RAWFRAME_EXPECT(prediction.authoritative(7, std::array{kGone}, true) && prediction.statistics().rollbacks == 1);
+    // A player who never had it is predicted from the first whole state, which
+    // says nothing of it.
+    prediction.reset();
+    prediction.command(1, bytesOf(kOne));
+    const Told kUnsaid;
+    static_cast<void>(prediction.authoritative(0, std::array{kUnsaid}, false));
+    RAWFRAME_EXPECT(!prediction.current(0).has_value());
+    static_cast<void>(prediction.authoritative(0, std::array{kUnsaid}, true));
+    RAWFRAME_EXPECT(prediction.current(0).has_value() && prediction.authoritative(1, std::array{kUnsaid}, true));
 }
 
 RAWFRAME_TEST(EachStepRunsAsTheServerNumbersItsTick) {

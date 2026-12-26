@@ -101,9 +101,17 @@ struct ClientPresentation::State {
     /// mirror's terms; no query for `on player`.
     struct Attached {
         std::vector<schema::ComponentRuntimeId> components;
+        /// What an entity has to have, unless it is the player's own.
+        std::optional<schema::ComponentRuntimeId> on;
         std::optional<world::ColumnQuery> query;
     };
     std::vector<Attached> attached;
+    /// What presentation gave to which entity, in the order it did.
+    struct Given {
+        world::EntityHandle entity;
+        schema::ComponentRuntimeId component;
+    };
+    std::vector<Given> given;
     /// What rides in another entity of `carried`.
     const world::World* carried = nullptr;
     std::optional<Riders2D> flatRiders;
@@ -131,6 +139,7 @@ struct ClientPresentation::State {
         frameSchedule.reset();
         animation.reset();
         attached.clear();
+        given.clear();
         animationDoors.queries = nullptr;
         for (const GamePresentation& presentation : game.presentation) {
             Attached made;
@@ -143,6 +152,7 @@ struct ClientPresentation::State {
                 RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kOn,
                                     registry.find(componentNamed(game, *presentation.on)->id));
                 const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{kOn, world::Access::Read}};
+                made.on = kOn;
                 RAWFRAME_TRY_ASSIGN(made.query, world::ColumnQuery::resolve(kTerms, registry));
             }
             attached.push_back(std::move(made));
@@ -314,6 +324,31 @@ struct ClientPresentation::State {
         }
     }
 
+    /// Takes back what an entity was given for a component it has no more, unless
+    /// another line gives the same for one it has. What it was not given stays.
+    result::Status detach(world::World& mirror, world::EntityHandle player) {
+        const auto kAsked = [&](const Given& each) {
+            return std::ranges::any_of(attached, [&](const Attached& line) {
+                return std::ranges::contains(line.components, each.component) &&
+                       (line.on.has_value() ? mirror.hasErased(each.entity, *line.on) : each.entity == player);
+            });
+        };
+        // In the order given, so what hangs on something given goes with it.
+        std::size_t kept = 0;
+        for (const Given& each : given) {
+            if (!mirror.alive(each.entity) || !mirror.hasErased(each.entity, each.component)) {
+                continue;
+            }
+            if (kAsked(each)) {
+                given[kept++] = each;
+                continue;
+            }
+            RAWFRAME_TRY(mirror.removeErased(each.entity, each.component));
+        }
+        given.resize(kept);
+        return {};
+    }
+
     /// Each presentation component onto every entity that has its `on`
     /// component (or is `player`) and lacks it: as `starts` says, or
     /// zeroed.
@@ -338,6 +373,10 @@ struct ClientPresentation::State {
                 startOf(kDescriptor.id, kDescriptor.size, started);
                 for (const world::EntityHandle kEntity : missing) {
                     RAWFRAME_TRY(mirror.insertErased(kEntity, kComponent, started.data()));
+                    // The player's own stay with it.
+                    if (each.on.has_value()) {
+                        given.push_back({.entity = kEntity, .component = kComponent});
+                    }
                     ++statistics.attached;
                 }
             }
@@ -432,6 +471,7 @@ result::Status ClientPresentation::present(world::World& mirror,
     }
     ++state.statistics.ticks;
     state.restart(mirror);
+    RAWFRAME_TRY(state.detach(mirror, player));
     RAWFRAME_TRY(state.attach(mirror, player));
     state.playerDoor.player = player;
     // What was drawn for the tick before goes as its time is up.

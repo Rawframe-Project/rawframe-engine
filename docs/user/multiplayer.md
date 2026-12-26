@@ -31,7 +31,8 @@ A predicting client runs the `predicted` systems over its own player, from its o
 
 - a predicted system must give exactly the server's result: no clock, no presentation state, no World random stream;
 - what the player meets of other entities is listed with `nearby` (a physics game lists its body components);
-- the player should not move dynamic bodies, which are not predicted.
+- the player should not move dynamic bodies, which are not predicted;
+- a static body of the level stays where it is for as long as the level is played. A client steps its player among the level as it was loaded, so a wall whose body the server takes off, moves or destroys is still run into there until the server puts the player right ([#1291](https://github.com/Rawframe-Project/rawframe-engine/issues/1291)). Give a door or a wall that goes a kinematic body.
 
 Effects that should be felt at once, such as a jump's sound, are `effect <name> predicted` lines emitted by a predicted system; `confirmed_only` waits for the server.
 

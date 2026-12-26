@@ -169,13 +169,17 @@ bool Prediction::authoritative(std::uint64_t consumed, std::span<const Told> giv
         }
     }
     if (!started_) {
-        // Start once every predicted component has been heard of.
+        // Start once every predicted component has been heard of. In a whole
+        // state, one never heard of is one the player does not have.
         State start;
-        for (const auto& kKnown : known_) {
-            if (!kKnown.has_value()) {
-                return false;
+        for (auto& known : known_) {
+            if (!known.has_value()) {
+                if (!whole) {
+                    return false;
+                }
+                known.emplace(std::nullopt);
             }
-            start.push_back(*kKnown);
+            start.push_back(*known);
         }
         write(start);
         if (place_) {

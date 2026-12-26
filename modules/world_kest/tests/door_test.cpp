@@ -1068,6 +1068,11 @@ RAWFRAME_TEST(APredictorRunsItsSystemsInTheServersOrder) {
     physics2d::Pose2D pose;
     kGet(physics2d::Pose2D::kComponentTypeId, pose);
     RAWFRAME_EXPECT(pose.x > 0.1F);
+    // Without its keys the player is stepped on, and a step gives none back.
+    const auto kKeys = schema::ComponentTypeId::fromText("3d7a5c10-6b2e-4f98-8a41-c5e90d1b7f27");
+    RAWFRAME_EXPECT((*predictor)->set(kKeys, std::nullopt).has_value());
+    RAWFRAME_EXPECT((*predictor)->step(kNoPress, world::TickIndex{2}).has_value());
+    RAWFRAME_EXPECT(!(*predictor)->get(kKeys).has_value());
 }
 
 RAWFRAME_TEST(APredictedJumpWithoutItsCountPredictedIsRefused) {
