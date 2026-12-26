@@ -199,6 +199,9 @@ public:
     /// What the platform tells now of the monitor showing most of `window`;
     /// none known before it says which monitor, and for one gone.
     [[nodiscard]] DisplayFacts display(WindowId window) const;
+    /// The languages the person prefers, as the system has them: BCP 47 tags,
+    /// the most preferred first, separated by commas; empty where it says none.
+    [[nodiscard]] std::string preferredLocales() const;
 
     [[nodiscard]] result::Result<RequestId> requestTitle(WindowId window, std::string_view title);
     /// Answered by Resized and PixelSizeChanged with what the platform

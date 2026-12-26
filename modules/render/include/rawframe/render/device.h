@@ -98,7 +98,9 @@ inline constexpr std::uint32_t kDeviceTextures = 6144;
 enum class Adapters : std::uint8_t {
     /// A GPU only: a product's choice.
     Hardware,
-    /// A GPU first, else a rasterizer running on the CPU: CI and tests.
+    /// A GPU first; where there is none, a rasterizer running on the CPU. Not
+    /// where there is one that makes no device: a game drawn on the processor
+    /// in its place would run at a picture or two a second.
     Any,
     /// A rasterizer running on the CPU only, where one is listed: a test
     /// that needs a device slower than any GPU, the same on every machine.
@@ -237,6 +239,8 @@ struct AdapterDescription {
 struct RefusedAdapter {
     std::string name;
     std::string why;
+    /// A rasterizer running on the CPU.
+    bool software = false;
 };
 
 /// A texture another process shares, as its maker described it: plain
@@ -515,6 +519,9 @@ public:
     /// Why no device could be had, once one was asked for and none came;
     /// none before, while it opens, and once it is ready.
     [[nodiscard]] virtual std::optional<std::string> failure() const = 0;
+    /// The device drew and can no more, for `why`: the program ends, and tells
+    /// the person where its settings ask for it (`render.unavailable_says`).
+    virtual void stopped(std::string why) noexcept = 0;
     /// The process's windows as they were when this frame was taken over from
     /// the program; none without windows. What draws reads them here and never
     /// from the program, which goes on changing them.

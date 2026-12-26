@@ -20,18 +20,21 @@ namespace rawframe::render {
 ///
 /// Configuration keys:
 ///
-///   render.device    which adapters may serve: `hardware` (a GPU) or `any`
-///                    (a software rasterizer too: CI and tests); absent for
-///                    no device
+///   render.device    which adapters may serve: `hardware` (a GPU), `any` (a
+///                    software rasterizer too, where there is no GPU: CI and
+///                    tests) or `software`; absent for no device
 ///   render.adapter   a part of the name of the adapter to draw with, for a
 ///                    machine with several; one that none has is told in the
 ///                    log. Without it one with memory of its own goes first
 ///   render.present   the present policy: `vsync` (the default),
 ///                    `adaptive_vsync`, `low_latency_vsync`, or `immediate`
-///   render.unavailable_says  `true` to say in the platform's message box,
-///                    once, that no device could be had, why, and what to
-///                    try (`false`): for a program that is nothing without
-///                    its view, as an editor is
+///   render.unavailable_says  `true` to end the program where no device could
+///                    be had, and to say so in the platform's message box as
+///                    it ends for that or for a device that draws no more:
+///                    which card, why, and what to try, in the person's
+///                    language (`false`). For a program that is nothing
+///                    without its view, as a player's client or an editor is
+///   render.unavailable_log   the log's file, which that message names (none)
 ///
 /// And the World-scoped participant `rawframe.render.frame`, which
 /// owns the frames (`rawframe.render.frames`, frame.h): at the start of each

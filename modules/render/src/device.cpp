@@ -313,6 +313,7 @@ struct Device::State {
     struct Serving {
         mrhiAdapterId id{};
         std::string name;
+        bool software = false;
     };
     std::vector<Serving> serving;
     std::size_t next = 0;
@@ -457,7 +458,7 @@ struct Device::State {
             if (mrhiAdapter_GetInfo(instance, kEach, &info) == mrhi_success &&
                 (settings.adapters != Adapters::Software || info.kind == mrhi_adapterSoftware)) {
                 names.emplace_back(info.name, info.nameLength);
-                serving.push_back({.id = kEach, .name = names.back()});
+                serving.push_back({.id = kEach, .name = names.back(), .software = info.kind == mrhi_adapterSoftware});
             }
         }
         // One refused before, by a search for the best alone, is not tried again.
@@ -467,10 +468,25 @@ struct Device::State {
             }
         }
         if (const auto kNamed = adapterNamed(names, settings.adapter); kNamed.has_value()) {
-            const auto kPlace = serving.begin() + static_cast<std::ptrdiff_t>(*kNamed);
-            std::rotate(serving.begin(), kPlace, kPlace + 1);
+            const auto kPlace = std::ranges::find(serving, names[*kNamed], &Serving::name);
+            if (kPlace != serving.end()) {
+                std::rotate(serving.begin(), kPlace, kPlace + 1);
+            }
         }
-        return !serving.empty();
+        return left();
+    }
+
+    /// Whether one is left that may be tried. After a GPU that made no device no
+    /// rasterizer on the CPU is, unless the settings ask for one.
+    bool left() {
+        const bool kNone =
+            settings.adapters != Adapters::Software && std::ranges::any_of(refused, [](const RefusedAdapter& each) {
+                return !each.software;
+            });
+        while (kNone && next < serving.size() && serving[next].software) {
+            ++next;
+        }
+        return next < serving.size();
     }
 
     /// Asks for the adapters: the best one alone at first, where nothing asks
@@ -501,7 +517,7 @@ struct Device::State {
     /// the last one's refusal where there is no other.
     result::Status openNext() {
         for (;;) {
-            if (next == serving.size()) {
+            if (!left()) {
                 return search();
             }
             chosen = serving[next++].id;
@@ -520,9 +536,10 @@ struct Device::State {
         for (const result::ContextField& each : why.context()) {
             reason.append(": ").append(each.value);
         }
-        refused.push_back({.name = serving[next - 1].name, .why = std::move(reason)});
+        refused.push_back(
+            {.name = serving[next - 1].name, .why = std::move(reason), .software = serving[next - 1].software});
         adapter.reset();
-        if (next < serving.size() || !searchedAll) {
+        if (left() || !searchedAll) {
             failure = why.clone();
             return true;
         }

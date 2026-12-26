@@ -51,6 +51,11 @@ result::Status answer(Windows& windows, RequestKind kind, Outcome outcome) {
                    "a test answer");
 }
 
+result::Status setLocales(Windows& windows, std::string_view locales) {
+    return checked(mwinContext_SetTestLocales(Platform::contextOf(windows), locales.data(), locales.size()),
+                   "the test's languages");
+}
+
 result::Status setTime(Windows& windows, std::uint64_t timeNs) {
     return checked(mwinContext_SetTestTime(Platform::contextOf(windows), timeNs), "the test clock");
 }

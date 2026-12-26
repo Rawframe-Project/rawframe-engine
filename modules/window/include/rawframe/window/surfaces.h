@@ -15,6 +15,8 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace rawframe::window {
@@ -49,6 +51,12 @@ public:
     /// and for a window not watched.
     [[nodiscard]] std::optional<HandleBundle> take(WindowId window);
 
+    /// The languages the person prefers (`Windows::preferredLocales`), as they
+    /// were when a window's handles were last read.
+    [[nodiscard]] std::string_view locales() const noexcept {
+        return locales_;
+    }
+
     /// The program's side: `window` is watched from now on.
     void watch(WindowId window);
     /// The program's side: `window` no longer watched, so the device side
@@ -66,6 +74,7 @@ private:
     /// whose handles were last read.
     std::vector<std::optional<HandleBundle>> pending_;
     std::vector<std::uint32_t> read_;
+    std::string locales_;
 };
 
 inline constexpr composition::Capability<Surfaces> kSurfaces{"rawframe.window.surfaces"};

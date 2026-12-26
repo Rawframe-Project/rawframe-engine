@@ -40,6 +40,8 @@ port="$(python3 "$(dirname "$0")/../../../tools/free_port.py")"
 "$1" "$out.game/Stalls_Market" "$out" --game "$(basename "$7").game" --port "$port" --key "$out.keys/$kid.key" \
     --publisher studio --cook "$2" --build "$3" --server "$4" --client "$5" --play "$6" --title "Stalls, a market" ||
     exit 1
+# No box waits for a person here.
+sed -i 's/^render.unavailable_says = true$/render.unavailable_says = false/' "$out/client.conf"
 printf 'host.maximum_iterations = 7200\n' >>"$out/client.conf"
 "$out/Stalls_Market" &
 play=$!

@@ -10,6 +10,7 @@
 #include <maul-window/monitor.h>
 #include <maul-window/native.h>
 #include <maul-window/services.h>
+#include <maul-window/system.h>
 #include <maul-window/window.h>
 #include <utility>
 
@@ -551,6 +552,16 @@ result::Result<HandleBundle> Windows::handles(WindowId window) const {
         break;
     }
     return bundle;
+}
+
+std::string Windows::preferredLocales() const {
+    std::string locales(256, '\0');
+    std::size_t length = 0;
+    if (mwinContext_GetPreferredLocales(platform_->context, locales.data(), locales.size(), &length) != mwin_success) {
+        length = 0;
+    }
+    locales.resize(length);
+    return locales;
 }
 
 std::vector<Event> Windows::gamepadAxes() const {

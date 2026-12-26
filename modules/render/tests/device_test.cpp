@@ -7,11 +7,13 @@
 // on its own adapter.
 
 #include "../src/present.h"
+#include "../src/unavailable.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/errors.h"
 #include "rawframe/test/device.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +25,7 @@
 #include <maul-rhi/frame.h>
 #include <maul-rhi/surface.h>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -303,10 +306,33 @@ RAWFRAME_TEST(EveryAdapterIsTriedBeforeTheDeviceFails) {
     if (!named.has_value() || !(*named)->adapter().has_value()) {
         return;
     }
-    const std::vector<std::string>& found = (*named)->adapter()->found;
+    // A rasterizer on the CPU is tried only where there is no GPU.
+    std::string rasterizer;
+    if (auto drawn = render::Device::request({.adapters = render::Adapters::Software});
+        drawn.has_value() && openToTheEnd(**drawn).value_or(false)) {
+        rasterizer = (*drawn)->adapter()->name;
+    }
+    std::vector<std::string> tried = (*named)->adapter()->found;
+    if (tried.size() > 1) {
+        std::erase(tried, rasterizer);
+    }
     const auto kRefused = (*device)->refusedAdapters();
-    RAWFRAME_EXPECT(kRefused.size() == found.size() && kRefused.back().name == found.back() &&
+    RAWFRAME_EXPECT(std::ranges::equal(kRefused, tried, {}, &render::RefusedAdapter::name) &&
                     !kRefused.back().why.empty());
+}
+
+RAWFRAME_TEST(ThePersonIsToldInTheirLanguageWhatCannotDraw) {
+    const render::Unavailable kRefused{.card = "GeForce", .why = "mrhi_errorCapacity", .log = "client.log"};
+    const auto kIn = [&kRefused](std::string_view locales) {
+        return render::messageOf(kRefused, locales);
+    };
+    const window::Message kTurkish = kIn("eo,tr-TR,en-US");
+    RAWFRAME_EXPECT(kTurkish.text.starts_with("GeForce başlatılamadı") && kTurkish.text.contains("client.log") &&
+                    kTurkish.text.contains("(mrhi_errorCapacity)"));
+    // The traditional script is not written here: the next is taken, or English.
+    RAWFRAME_EXPECT(kIn("zh-TW,ja-JP").title == kIn("ja").title && kIn("zh-Hant-HK").title == kIn("").title &&
+                    kIn("zh-CN").title != kIn("en").title);
+    RAWFRAME_EXPECT(!render::messageOf({}, "").text.contains("{}"));
 }
 
 RAWFRAME_TEST(MemoryIsTakenAheadOnlyPastWhatThePicturesNeed) {
