@@ -350,15 +350,18 @@ void Particles::giveTurns(Frame& frame, const Viewer& viewer, std::size_t most) 
         ends = std::move(fewer);
     }
     // A lit one is drawn into both pictures of its body as the eye sees it too,
-    // and one of a body that the sun shines on into both as the sun sees it.
+    // and one of a body that the sun shines on into both as the sun sees it. Those
+    // of one material in two bodies are two pictures: a draw tells one body's.
     std::vector<Drawn> drawn;
     std::ranges::transform(frame.emitters, std::back_inserter(drawn), [](const EmitterDraw& each) {
         const bool kHaze = isHaze(each);
-        return Drawn{.picture = (each.material * 2) + (each.streak > 0 ? 1 : 0),
+        const std::uint32_t kAlike = (each.material * 2) + (each.streak > 0 ? 1 : 0);
+        return Drawn{.picture = (kAlike * kBodyChannels) + (kHaze ? each.channel : 0),
                      .draws = 1U + (kHaze ? 2U : 0U) + (kHaze && each.sun.width > 0 ? 2U : 0U)};
     });
     // The bodies' take a run a material in each, whatever lies among them. Each
-    // is then laid over the picture, and cuts one run of the others in two.
+    // is then laid over the picture, and cuts one run of the others in two: or more
+    // where those were joined, a few draws past the most, which has the room.
     std::ranges::stable_sort(bodies, {}, [&frame](std::uint32_t at) {
         return std::pair{frame.emitters[at].channel, frame.emitters[at].material};
     });
@@ -372,9 +375,11 @@ void Particles::giveTurns(Frame& frame, const Viewer& viewer, std::size_t most) 
         spent += kSameBody && kLast->material == kDraw.material ? 0 : kMostOfOne;
         kTake(bodies[at], gathered);
     }
-    // What only shades is drawn into the last two, a run a material.
-    std::vector<std::uint32_t> shading;
-    std::ranges::transform(frame.unseen, std::back_inserter(shading), &EmitterDraw::material);
+    // What only shades is drawn into the last two, a run a material in each body.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> shading;
+    std::ranges::transform(frame.unseen, std::back_inserter(shading), [](const EmitterDraw& each) {
+        return std::pair{each.material, each.channel};
+    });
     std::ranges::sort(shading);
     const auto kTwice = std::ranges::unique(shading);
     shading.erase(kTwice.begin(), kTwice.end());

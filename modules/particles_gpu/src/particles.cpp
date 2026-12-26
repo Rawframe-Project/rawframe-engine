@@ -445,10 +445,9 @@ struct Particles::State {
     }
 
     /// The particles `taken` (their emitters by their places in `drawing`),
-    /// farthest first, laid out in layers. A lit body is put together in any order
-    /// and has one place among the rest: what lies past its end comes before it,
-    /// and what lies in its reach or before it comes after, dimmed by the shader by
-    /// as much of the body as is before that.
+    /// farthest first but for the bodies' own, which come last, laid out in layers. A lit body is put together in any
+    /// order and has one place among the rest: what lies past its end comes before it, and what lies in its reach or
+    /// before it comes after, dimmed by the shader by as much of the body as is before that.
     void layOut(const particles::Frame& frame, std::span<const particles::Turn> taken) {
         std::array<Seen, particles::kBodyChannels> bodies{};
         for (const particles::Turn& kTurn : taken) {
@@ -560,7 +559,7 @@ struct Particles::State {
         std::vector<std::size_t> shades(kSunned ? frame.unseen.size() : 0);
         std::iota(shades.begin(), shades.end(), std::size_t{0});
         std::ranges::stable_sort(shades, {}, [&](std::size_t at) {
-            return placeOf(frame.unseen[at].material);
+            return std::pair{placeOf(frame.unseen[at].material), frame.unseen[at].channel};
         });
         for (const std::size_t at : shades) {
             const std::size_t kBlock = blocks.size() / kBlockStride;
