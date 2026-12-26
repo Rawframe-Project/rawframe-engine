@@ -295,7 +295,7 @@ constexpr std::size_t kLongestHello = std::size_t{8} << 10U;
 /// How long what waits for a collaborator may stand still.
 constexpr auto kMovesWithin = execution::MonotonicDuration::fromSeconds(30);
 /// What a connection holds of what came and is not read yet; more waits with
-/// whoever sends it (`QuicSettings::receivingWaits`).
+/// whoever sends it (`ProviderProfile::receivingWaits`).
 constexpr std::size_t kMostUnread = std::size_t{1} << 20U;
 
 network::ProviderProfile authoringProfile(std::size_t collaborators) noexcept {
@@ -305,7 +305,8 @@ network::ProviderProfile authoringProfile(std::size_t collaborators) noexcept {
                                     .maximumStreamSend = kLargestLine,
                                     .maximumDatagram = 1,
                                     .maximumQueuedEvents = 1024,
-                                    .maximumQueuedBytes = kMostUnread};
+                                    .maximumQueuedBytes = kMostUnread,
+                                    .receivingWaits = true};
 }
 
 struct AuthoringHost::State {
@@ -846,9 +847,9 @@ result::Status hostSession(Session& session, const HostSettings& settings, const
     // yet: `Outbox` hands over the next piece by it, and a closing connection
     // waits for its last line. And what comes faster than it is read waits with
     // who sends it.
-    RAWFRAME_TRY_ASSIGN(std::unique_ptr<network_quic::QuicNetwork> network,
-                        network_quic::QuicNetwork::create(
-                            network_quic::QuicSettings{.certificate = std::move(certificate), .receivingWaits = true}));
+    RAWFRAME_TRY_ASSIGN(
+        std::unique_ptr<network_quic::QuicNetwork> network,
+        network_quic::QuicNetwork::create(network_quic::QuicSettings{.certificate = std::move(certificate)}));
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<network::Provider> provider,
                         network->provider(authoringProfile(settings.collaborators)));
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<AuthoringHost> host,

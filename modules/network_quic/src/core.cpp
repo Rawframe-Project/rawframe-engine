@@ -173,7 +173,7 @@ QUIC_STATUS streamCallback(HQUIC, void* context, QUIC_STREAM_EVENT* event) noexc
             break;
         }
         auto taken = static_cast<std::size_t>(event->RECEIVE.TotalBufferLength);
-        if (core.settings->receivingWaits && connection->web == nullptr && core.roomToReceive(*connection) < taken) {
+        if (core.profile.receivingWaits && connection->web == nullptr && core.roomToReceive(*connection) < taken) {
             // Taking less has MsQuic keep the rest, and say nothing more of the
             // stream until it is asked to.
             taken = core.roomToReceive(*connection);
@@ -380,7 +380,7 @@ HQUIC openConfiguration(const QUIC_API_TABLE& api,
     quic.IsSet.PeerUnidiStreamCount = 1;
     quic.DatagramReceiveEnabled = 1;
     quic.IsSet.DatagramReceiveEnabled = 1;
-    if (settings.receivingWaits) {
+    if (profile.receivingWaits) {
         // What MsQuic holds of a connection meanwhile, as much as the queue does.
         quic.ConnFlowControlWindow = static_cast<std::uint32_t>(
             std::clamp<std::size_t>(profile.maximumQueuedBytes, std::size_t{64} << 10U, std::size_t{16} << 20U));

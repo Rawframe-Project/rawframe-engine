@@ -862,7 +862,8 @@ network::ProviderProfile toolingProfile(std::size_t clients) noexcept {
                                     .maximumStreamSend = std::size_t{4} << 20U,
                                     .maximumDatagram = 1,
                                     .maximumQueuedEvents = 256,
-                                    .maximumQueuedBytes = std::size_t{4} << 20U};
+                                    .maximumQueuedBytes = std::size_t{4} << 20U,
+                                    .receivingWaits = true};
 }
 
 result::Result<std::unique_ptr<ToolingServer>> ToolingServer::create(network::Provider& provider,

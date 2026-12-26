@@ -53,7 +53,7 @@ struct Stream {
     /// MsQuic does once the peer acknowledges them.
     std::size_t sendingBytes = 0;
     /// Whether MsQuic holds bytes that came on it until there is room
-    /// (`QuicSettings::receivingWaits`).
+    /// (`ProviderProfile::receivingWaits`).
     bool waits = false;
 };
 
