@@ -47,9 +47,9 @@ public:
     /// (`NotFound`) for a game that declares no input mapping.
     [[nodiscard]] virtual result::Result<std::unique_ptr<InputSource>> botSource(std::uint64_t seed) = 0;
     /// The source of the process's local player `player`: the
-    /// devices its host lends that are paired to it. Refuses (`NotFound`)
-    /// for a game that declares no input mapping or a host that lends no
-    /// devices, (`InvalidArgument`) a player past `kMaximumLocalPlayers`,
+    /// devices its host lends that are paired to it, or one that stays at
+    /// nought for a game that declares no input mapping. Refuses (`NotFound`)
+    /// a host that lends no devices, (`InvalidArgument`) a player past `kMaximumLocalPlayers`,
     /// and (`AlreadyExists`) a player's a second time, since a device plays
     /// one player.
     [[nodiscard]] virtual result::Result<std::unique_ptr<InputSource>> playerSource(std::size_t player) = 0;

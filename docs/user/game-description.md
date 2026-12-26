@@ -89,7 +89,7 @@ See [multiplayer](multiplayer.md).
 
 | Line | Meaning |
 |---|---|
-| `actions <file>` | The game's action set ([input](input.md)). |
+| `actions <file>` | The game's action set ([input](input.md)). A game without one is only watched: its player's input stays at nought. |
 | `sample <program> <function>` | The client's sample function, which fills the input component from committed actions. Needs `actions` and `input`. |
 
 ## Presentation
