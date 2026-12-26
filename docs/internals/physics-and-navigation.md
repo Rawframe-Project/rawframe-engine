@@ -28,7 +28,7 @@ One system per World, `rawframe.physics2d.step` or `rawframe.physics3d.step`, st
 
 The 2D step takes ticks of one microsecond to ten seconds, the lengths Maul2D steps; at any other tick rate it fails before it changes anything. A kinematic target too far to reach within Maul2D's speed limit in one tick is cleared and not carried out, and the statistics count only the targets carried out.
 
-The Host's CPU workers help with a step, up to four of them (`physics::StepWorkers`, over the libraries' task hooks), and give the bits one thread gives: the libraries' parallel phases write only what is their own. The stepping thread does what no worker has begun, so workers that are busy elsewhere never keep it. Few bodies stay on one thread by the libraries' own measure, and a predicting client's World has no helpers.
+The Host's CPU workers help with a step, up to four of them (`physics::StepWorkers`, over the libraries' task hooks), and give the bits one thread gives: the libraries' parallel phases write only what is their own. The stepping thread does what no worker has begun, so workers that are busy elsewhere never keep it. Under 96 awake bodies in 3D and 320 in 2D the step asks for no helpers, since waking them takes longer than they save; a predicting client's World has none.
 
 Gameplay that pushes bodies runs `before` the step; gameplay that reads where they went runs `after`. Nothing in the step depends on addresses, hash order or time, so a predicting client that makes its player's body again where the server says steps exactly as the server did ([prediction.md](prediction.md)).
 
