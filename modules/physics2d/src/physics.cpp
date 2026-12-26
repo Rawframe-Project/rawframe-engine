@@ -24,6 +24,7 @@
 #include <map>
 #include <maul2d/maul2d.h>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <tuple>
@@ -635,16 +636,21 @@ struct Physics2D::State {
             ++statistics.jointsRemoved;
             entry = joints.erase(entry);
         }
+        // Those refused are tried again in every step that has room: a joint may
+        // have gone, or its bodies stand as it needs them. In the order of the
+        // entities, among the new ones, until one finds no room.
+        bool room = static_cast<std::size_t>(m2World_GetJoints(physics, nullptr, 0)) < settings.jointCapacity;
         for (const auto& [kEntity, kJoint] : jointRows) {
             const auto [kEntry, kNew] = joints.try_emplace(kEntity);
             MappedJoint& entry = kEntry->second;
             const m2BodyId kA = bodyOf(kJoint->a);
             const m2BodyId kB = bodyOf(kJoint->b);
             // A joint whose body was made again went with the body.
-            if (!kNew && same(entry.made, *kJoint) && sameBody(entry.a, kA) && sameBody(entry.b, kB) &&
-                (entry.refused || m2Joint_IsValid(physics, entry.joint))) {
+            const bool kAsItWas = !kNew && same(entry.made, *kJoint) && sameBody(entry.a, kA) && sameBody(entry.b, kB);
+            if (kAsItWas && (entry.refused ? !room || kJoint->broken : m2Joint_IsValid(physics, entry.joint))) {
                 continue;
             }
+            const bool kTriedBefore = kAsItWas && entry.refused;
             if (!entry.refused && m2Joint_IsValid(physics, entry.joint)) {
                 static_cast<void>(m2DestroyJoint(physics, entry.joint));
             }
@@ -657,14 +663,16 @@ struct Physics2D::State {
                 const auto kMade = makeJoint(physics, *kJoint, kA, kB);
                 entry.joint = kMade.value_or(m2JointId{});
                 entry.refused = !kMade.has_value();
-                if (entry.refused) {
+                room = room && (kMade.has_value() || !kMade.error().noRoom);
+                if (entry.refused && !kTriedBefore) {
                     jointRefusals.add(kEntity, kJoint->kind, kMade.error());
                 }
             }
             if (!entry.refused && (kJoint->breakForce > 0 || kJoint->breakTorque > 0)) {
                 m2Joint_SetBreakLimits(physics, entry.joint, kJoint->breakForce, kJoint->breakTorque);
             }
-            ++(entry.refused ? statistics.jointsRefused : statistics.jointsMade);
+            statistics.jointsMade += entry.refused ? 0 : 1;
+            statistics.jointsRefused += entry.refused && !kTriedBefore ? 1 : 0;
         }
     }
 

@@ -267,16 +267,18 @@ struct Mesh3D {
 /// locked or both free. At least one of the bodies is dynamic. A joint that
 /// cannot be made (a body without one, values out of range, a field that is
 /// not a number, or an anchor so far from a body that its mass is lost beside
-/// its turning, some hundred thousand times the body's size) waits until it or
-/// its bodies change; one that has both its bodies is named once in the log,
-/// `joint_refused`, with its field at fault. Changing it, or remaking either
-/// body, makes it again. Past `breakForce` newtons or `breakTorque` newton
-/// meters of reaction (nought: never) it breaks: the step writes `broken`, and
-/// a broken joint stays unmade until gameplay writes `broken` false. All this
-/// is the generic kind; `kind` (physics::JointKind) makes it a distance joint
-/// (a rope, a rod, a spring), a wheel, a pulley, or a gear instead, each
-/// between the same anchors and axes (a wheel's suspension along `axisA`, its
-/// axle along `axisB`; a gear's spins about them). With `springHertz`, the
+/// its turning, some hundred thousand times the body's size) waits: it is tried
+/// again in every step, and made once it can be, as when its bodies stand as it
+/// needs them or another joint goes that took its room. One that has both its
+/// bodies is named once in the log, `joint_refused`, with its field at fault.
+/// Changing it, or remaking either body, makes it again. Past `breakForce`
+/// newtons or `breakTorque` newton meters of reaction (nought: never) it
+/// breaks: the step writes `broken`, and a broken joint stays unmade until
+/// gameplay writes `broken` false. All this is the generic kind; `kind`
+/// (physics::JointKind) makes it a distance joint (a rope, a rod, a spring), a
+/// wheel, a pulley, or a gear instead, each between the same anchors and axes
+/// (a wheel's suspension along `axisA`, its axle along `axisB`; a gear's spins
+/// about them). With `springHertz`, the
 /// generic kind springs each linear axis not locked toward `springLength`
 /// along it, and one angular axis (the limited one, a hinge's free one, or a
 /// ball's twist about the axis) back to the joint frames meeting.

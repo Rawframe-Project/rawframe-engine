@@ -165,13 +165,13 @@ const MOTOR_ANGULAR: u8 = 3
 // moving, only one linear axis moving, or all free (the two only stop
 // colliding); any other is refused. One motor may drive the axis that
 // moves, at `motorSpeed` with at most `motorEffort`. At least one body is
-// dynamic. A joint that cannot be made waits, named once in the log as
-// `joint_refused` with its field at fault: also for a field that is not a
-// finite number and that its kind does not read. Changing a joint, or
-// making either body again, makes it again. Past `breakForce` newtons or
-// `breakTorque` newton meters (nought: never) it breaks: the step sets
-// `broken`, and it stays unmade until a program sets it false. `fixed`,
-// `hinge`, and `slider` make the usual ones.
+// dynamic. A joint that cannot be made waits until it can, as when another goes
+// that took its room, named once in the log as `joint_refused` with its field
+// at fault: also for a field that is not a finite number and that its kind does
+// not read. Changing a joint, or making either body again, makes it again. Past
+// `breakForce` newtons or `breakTorque` newton meters (nought: never) it
+// breaks: the step sets `broken`, and it stays unmade until a program sets it
+// false. `fixed`, `hinge`, and `slider` make the usual ones.
 struct Joint2D {
     a: world.Entity
     b: world.Entity

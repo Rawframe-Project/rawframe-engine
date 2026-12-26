@@ -107,8 +107,8 @@ struct Physics2DStatistics {
     std::uint64_t charactersCarried = 0;
     std::uint64_t stancesWaiting = 0;
     /// Joints made, taken away with their entities, and refused (a body
-    /// without one, a shape of axes it cannot be) until they or their
-    /// bodies change.
+    /// without one, values out of range, any other shape of axes), each once
+    /// however long it waits.
     std::uint64_t jointsMade = 0;
     std::uint64_t jointsRemoved = 0;
     std::uint64_t jointsRefused = 0;

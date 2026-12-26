@@ -238,7 +238,8 @@ makeJoint(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b) noexce
                        ? physics::kNoRoomForJoint
                        : "one body at both its ends or no dynamic one, axes that move in no way a 2D joint does, or "
                          "limits, a motor, a spring or a ratio that do not go together",
-            .field = {}}};
+            .field = {},
+            .noRoom = kOutcome == m2_errorCapacity}};
     }
     return made;
 }

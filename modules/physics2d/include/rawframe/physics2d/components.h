@@ -236,7 +236,8 @@ struct Character2D {
 /// all free (the two only stop colliding); any other is refused. One motor may
 /// drive the axis that moves. At least one of the bodies is dynamic. A joint
 /// that cannot be made (a body without one, values out of range, a field that
-/// is not a number) waits until it or its bodies change; one that has both its
+/// is not a number) waits: it is tried again in every step, and made once it can
+/// be, as when another joint goes that took its room. One that has both its
 /// bodies is named once in the log, `joint_refused`, with its field at fault.
 /// Changing it, or making either body again, makes it again. Past `breakForce`
 /// newtons or `breakTorque` newton meters of reaction (nought: never) it

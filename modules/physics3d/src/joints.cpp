@@ -344,7 +344,8 @@ makeJoint(m3World* physics, const Joint3D& joint, m3BodyId a, m3BodyId b) noexce
                        ? physics::kNoRoomForJoint
                        : "one body at both its ends or no dynamic one, limits, a motor, a spring or a ratio that do "
                          "not go together, or an anchor too far from a body for its size",
-            .field = {}}};
+            .field = {},
+            .noRoom = outcome == m3_errorCapacity}};
     }
     return made;
 }

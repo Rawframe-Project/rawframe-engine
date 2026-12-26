@@ -835,10 +835,14 @@ RAWFRAME_TEST(AJointOfAShapeMaul2DHasNotIsRefused) {
     RAWFRAME_EXPECT(scene.physics->statistics().jointsRefused == 6 && scene.physics->statistics().jointsMade == 0);
     // Of two sound ones, one past the room for them says so.
     told.fields.clear();
-    static_cast<void>(joint(scene, heldAtItsEnd(kPost, kBarEntity)));
+    const world::EntityHandle kFirst = joint(scene, heldAtItsEnd(kPost, kBarEntity));
     static_cast<void>(joint(scene, heldAtItsEnd(kPost, kBarEntity)));
     scene.run(1, router.emitter());
     RAWFRAME_EXPECT(told.fields == std::vector<std::string>({"no room"}));
+    // It is made in the step in which the other goes.
+    RAWFRAME_EXPECT(scene.world.destroy(kFirst).has_value());
+    scene.run(1, router.emitter());
+    RAWFRAME_EXPECT(scene.physics->statistics().jointsMade == 2 && told.fields.size() == 1);
 }
 
 RAWFRAME_TEST(AJointBreaksPastItsLimitAndWaitsToBeMended) {
