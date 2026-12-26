@@ -818,7 +818,8 @@ RAWFRAME_TEST(SoundsAreReadByIdentityFromCookedContent) {
         auto mixer = *audio::Mixer::create(layout(), {});
         auto sounds = *audio::Sounds::create(*mixer, layout(), {});
         const auto kAdded = (*loader)->addTo(*sounds, 1);
-        RAWFRAME_EXPECT(kAdded.has_value() && kAdded->size() == 4 && (*kAdded)[1] == std::pair{kClick, std::size_t{1}});
+        RAWFRAME_EXPECT(kAdded.has_value() && kAdded->size() == 4 && (*kAdded)[1].first == kClick &&
+                        (*kAdded)[1].second == 1);
         RAWFRAME_EXPECT(!sounds->play(0).has_value() && sounds->play(1).has_value() && !sounds->play(2).has_value() &&
                         !sounds->play(3).has_value());
         const Served kServed = (*loader)->serve(*sounds, 2);
