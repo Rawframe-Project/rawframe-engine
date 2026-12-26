@@ -540,11 +540,63 @@ std::vector<float> playedAs(Loading loading, SoundDeclaration declaration, std::
 
 } // namespace
 
+RAWFRAME_TEST(PlaysOfALoopMayEachBeginAnywhereInIt) {
+    // A wave that tells where in it one is, looped over its second half.
+    auto rising = std::make_shared<Clip>();
+    for (std::size_t frame = 0; frame < 48'000; ++frame) {
+        rising->samples.push_back(static_cast<float>(frame) / 48'000.0F);
+    }
+    LoadedSound sound{.declaration =
+                          SoundDeclaration{.variants = {Variant{}},
+                                           .loop = true,
+                                           .loopStart = 0.5F,
+                                           .loopEnd = 1.0F,
+                                           .loopBegin = LoopBegin::Anywhere,
+                                           .bus = kSfx,
+                                           .attenuation = Attenuation{.minimumDistance = 1, .maximumDistance = 10},
+                                           .virtualization = Virtualization::Restart},
+                      .clips = {rising},
+                      .cooked = {}};
+    auto mixer = *Mixer::create(layout(), {});
+    auto sounds = *Sounds::create(*mixer, layout(), {.seed = 3});
+    const std::size_t kSound = *sounds->add(sound);
+    // Played in range, and out of it, where a sound that starts over begins once
+    // the listener comes to it.
+    for (const bool kNear : {true, false}) {
+        std::vector<float> places;
+        for (int play = 0; play < 8; ++play) {
+            sounds->setListener(Listener{.position = {.x = kNear ? 0.0F : 100.0F, .y = 0, .z = 0}});
+            const auto kInstance = sounds->play(kSound, Position{});
+            sounds->setListener(Listener{});
+            sounds->update(0.001F);
+            std::vector<float> out(512);
+            mixer->render(out);
+            // It rises from silence, wherever in its wave it begins.
+            RAWFRAME_EXPECT(out[0] == 0);
+            places.push_back(heard(*mixer).first * std::sqrt(2.0F));
+            sounds->stop(*kInstance);
+            static_cast<void>(heard(*mixer));
+            sounds->update(0.02F);
+        }
+        std::ranges::sort(places);
+        RAWFRAME_EXPECT(places.front() > 0.49F && places.back() < 1.0F && places.back() - places.front() > 0.2F &&
+                        std::ranges::adjacent_find(places) == places.end());
+    }
+}
+
 RAWFRAME_TEST(AStreamedSoundPlaysAsItsPreloadedSelf) {
     const SoundDeclaration kOnce{.bus = kSfx};
     RAWFRAME_EXPECT(playedAs(Loading::Stream, kOnce, 80'000) == playedAs(Loading::Preload, kOnce, 80'000));
     const SoundDeclaration kLooped{.loop = true, .bus = kSfx};
     RAWFRAME_EXPECT(playedAs(Loading::Stream, kLooped, 160'000) == playedAs(Loading::Preload, kLooped, 160'000));
+
+    const SoundDeclaration kWithin{.loop = true, .loopBegin = LoopBegin::Anywhere, .bus = kSfx};
+    // From the same place in it, but for what the decoder had not yet heard.
+    RAWFRAME_EXPECT(std::ranges::equal(playedAs(Loading::Stream, kWithin, 80'000),
+                                       playedAs(Loading::Preload, kWithin, 80'000),
+                                       [](float streamed, float preloaded) {
+                                           return std::abs(streamed - preloaded) < 0.01F;
+                                       }));
 
     // Streamed sounds need a streamer, and cooked variants.
     auto mixer = *Mixer::create(layout(), {});

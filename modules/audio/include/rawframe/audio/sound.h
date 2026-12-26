@@ -26,6 +26,13 @@ enum class Selection : std::uint8_t {
     RandomNoImmediateRepeat
 };
 
+/// Where in its wave each play of a loop begins: at the wave's start, or at a
+/// place of its own, so that many of one sound are not heard as one.
+enum class LoopBegin : std::uint8_t {
+    Start,
+    Anywhere
+};
+
 /// The distance falloff presets, gain over distance between the
 /// minimum distance (full) and the maximum (culled); or a curve the sound
 /// gives point by point.
@@ -191,6 +198,7 @@ struct SoundDeclaration {
     /// Loop points in seconds; both absent loops the whole variant.
     std::optional<float> loopStart;
     std::optional<float> loopEnd;
+    LoopBegin loopBegin = LoopBegin::Start;
     /// The bus it plays into by default, by index in the layout.
     std::size_t bus = 0;
     /// The concurrency set it counts in, by index, if any.

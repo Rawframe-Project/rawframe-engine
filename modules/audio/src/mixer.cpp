@@ -99,6 +99,7 @@ struct Command {
     std::uint32_t loopStart = 0;
     std::uint32_t loopEnd = 0;
     std::uint32_t startFrame = 0;
+    bool rises = false;
     /// Play and Stop: the mixer frame it happens on, nought for at once.
     std::uint64_t at = 0;
     /// EffectParameter: which effect of the bus, which band, and what.
@@ -373,7 +374,7 @@ struct Mixer::State {
                           .position = static_cast<double>(command.startFrame),
                           .pitch = command.pitch,
                           .gain = command.value,
-                          .currentGain = command.value,
+                          .currentGain = command.rises ? 0.0F : command.value,
                           .left = kLeft,
                           .right = kRight,
                           .loop = command.loop,
@@ -803,6 +804,7 @@ result::Result<Playback> Mixer::play(std::shared_ptr<const Clip> clip, const Pla
                         .loopStart = parameters.loopStart,
                         .loopEnd = parameters.loopEnd,
                         .startFrame = parameters.startFrame,
+                        .rises = parameters.rises,
                         .at = state.scheduled(parameters.at)};
     if (!state.send(kPlay)) {
         return result::fail(result::ErrorClass::ResourceExhausted,
@@ -854,6 +856,7 @@ result::Result<Playback> Mixer::play(std::shared_ptr<Stream> stream, const PlayP
                             .occlusion = occlusionOf(parameters.occlusion),
                             .place = parameters.place.value_or(Place{}),
                             .placed = parameters.place && finitePlace(*parameters.place),
+                            .rises = parameters.rises,
                             .at = state.scheduled(parameters.at)})) {
         stream->releasePlay();
         return result::fail(result::ErrorClass::ResourceExhausted,

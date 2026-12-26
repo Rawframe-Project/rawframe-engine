@@ -91,7 +91,8 @@ constexpr std::string_view kSound = R"({
   ],
   "loop": {
     "start": 0.5,
-    "end": 1.25
+    "end": 1.25,
+    "begin": "anywhere"
   },
   "bus": "00000000000000a2",
   "concurrency": "steps",
@@ -144,7 +145,8 @@ RAWFRAME_TEST(ASoundDeclarationReads) {
                     sound.variants[1].resource.low == 0xc2);
     RAWFRAME_EXPECT(sound.selection == Selection::RandomNoImmediateRepeat && sound.volumeMinimum == -3 &&
                     sound.volumeMaximum == 0 && sound.pitchMinimum == 0.9375F && sound.pitchMaximum == 1.0625F);
-    RAWFRAME_EXPECT(sound.loop && sound.loopStart == 0.5F && sound.loopEnd == 1.25F);
+    RAWFRAME_EXPECT(sound.loop && sound.loopStart == 0.5F && sound.loopEnd == 1.25F &&
+                    sound.loopBegin == LoopBegin::Anywhere);
     // Its drives turn its parameters into gain and pitch, straight from point
     // to point, and hold their ends; what is not given, or no number, is as
     // the sound says.
@@ -186,7 +188,8 @@ RAWFRAME_TEST(ASoundDeclarationReads) {
         "\"loading\": "
         "\"stream\"\n}\n",
         layout());
-    RAWFRAME_EXPECT(kMusic.has_value() && kMusic->loop && !kMusic->loopStart && kMusic->loading == Loading::Stream);
+    RAWFRAME_EXPECT(kMusic.has_value() && kMusic->loop && !kMusic->loopStart && kMusic->loopBegin == LoopBegin::Start &&
+                    kMusic->loading == Loading::Stream);
     // A rare sound read when first played, loop points and all.
     const auto kRare = readSound(
         "{\n  \"kind\": \"audio.sound\",\n  \"formatVersion\": 1,\n  \"variants\": [\n    {\n      \"resource\": "

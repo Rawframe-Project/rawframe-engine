@@ -78,6 +78,9 @@ struct PlayParameters {
     /// Where in the clip to begin, in frames: a sound brought back from
     /// virtual goes on where it would be.
     std::uint32_t startFrame = 0;
+    /// Whether its gain rises from nought over the first block: begun within
+    /// its wave, it would click.
+    bool rises = false;
     /// Meters of air between it and the listener: its highs fade over them
     /// as in air at 20 degrees and half humidity. Nought, negative or not
     /// finite for none.
