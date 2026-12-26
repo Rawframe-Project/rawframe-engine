@@ -47,8 +47,8 @@ struct Scene {
     std::optional<world::Schedule> schedule;
     world::TickIndex tick;
 
-    explicit Scene(const Physics3DSettings& settings = {}) {
-        physics = *Physics3D::create(settings);
+    explicit Scene(const Physics3DSettings& settings = {}, const execution::Helpers& helpers = {}) {
+        physics = *Physics3D::create(settings, helpers);
         std::vector<world::SystemDeclaration> declarations;
         RAWFRAME_EXPECT(physics->declareSystems(*schema, declarations).has_value());
         schedule.emplace(*world::Schedule::compile(declarations, *schema));

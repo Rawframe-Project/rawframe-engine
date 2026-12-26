@@ -115,7 +115,8 @@ struct Busy {
     std::optional<world::Schedule> schedule;
     world::TickIndex tick;
 
-    explicit Busy(const Physics2DSettings& with = settings()) : physics(*Physics2D::create(with)) {
+    explicit Busy(const Physics2DSettings& with = settings(), const execution::Helpers& helpers = {})
+        : physics(*Physics2D::create(with, helpers)) {
         std::vector<world::SystemDeclaration> declarations;
         must(physics->declareSystems(*schema, declarations).has_value());
         schedule.emplace(*world::Schedule::compile(declarations, *schema));

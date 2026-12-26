@@ -1,6 +1,8 @@
 #include "fixture.h"
 #include "rawframe/diagnostics/emitter.h"
 #include "rawframe/diagnostics/router.h"
+#include "rawframe/execution/cancellation.h"
+#include "rawframe/execution/executor.h"
 #include "rawframe/mesh/shape.h"
 #include "rawframe/physics/errors.h"
 #include "rawframe/physics/joint.h"
@@ -13,6 +15,7 @@
 #include "rawframe/world/schedule.h"
 #include "rawframe/world/world.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -42,6 +45,45 @@ RAWFRAME_TEST(ACrateFallsAndRestsOnTheGround) {
     RAWFRAME_EXPECT(std::abs(kRest.qw - 1.0F) < 0.001F);
     const Physics3DStatistics kStatistics = scene.physics->statistics();
     RAWFRAME_EXPECT(kStatistics.steps == 240 && kStatistics.bodiesMade == 2 && kStatistics.bodiesRefused == 0);
+}
+
+RAWFRAME_TEST(AStepGivesTheSameBitsHoweverManyWorkersHelp) {
+    // Piles of crates that fall into one another: every phase of the step has
+    // enough to share out.
+    const auto kPlay = [](std::size_t workers) {
+        execution::Executor executor{
+            {.kind = execution::ExecutorKind::Cpu, .workers = std::max<std::size_t>(workers, 1)}};
+        RAWFRAME_EXPECT(executor.admitOwner(execution::OwnerId{1}, {.maximumPendingTasks = 64}).has_value());
+        const execution::ManualClock clock;
+        execution::CancellationScope scope{clock};
+        execution::Helpers helpers;
+        if (workers > 0) {
+            helpers = {.executor = &executor, .owner = execution::OwnerId{1}, .scope = &scope};
+        }
+        Scene scene{{}, helpers};
+        scene.body(kGround, {});
+        std::vector<world::EntityHandle> crates;
+        for (int index = 0; index < 512; ++index) {
+            crates.push_back(scene.body(
+                kCrate,
+                {.x = ((index % 8) - 4) * 1.05, .y = 1.5 + ((index / 64) * 1.1), .z = (((index / 8) % 8) - 4) * 1.05}));
+            // Every other row a chain: joints that share a body keep their order.
+            if (index % 16 > 0 && index % 16 < 8) {
+                Joint3D link{
+                    .a = crates[crates.size() - 2], .b = crates.back(), .anchorAX = 0.525F, .anchorBX = -0.525F};
+                link.angularX = link.angularY = link.angularZ = static_cast<std::uint8_t>(physics::JointAxis::Free);
+                RAWFRAME_EXPECT(
+                    scene.world.insert(*scene.world.create(), *scene.schema->key<Joint3D>(), link).has_value());
+            }
+        }
+        scene.run(90);
+        RAWFRAME_EXPECT(scene.physics->statistics().jointsMade == 224);
+        return scene.physics->digest();
+    };
+    const std::uint64_t kAlone = kPlay(0);
+    for (const std::size_t kWorkers : {1U, 2U, 8U}) {
+        RAWFRAME_EXPECT(kPlay(kWorkers) == kAlone);
+    }
 }
 
 RAWFRAME_TEST(TheSameWorldAndWritesGiveTheSameBits) {

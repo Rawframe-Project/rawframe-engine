@@ -29,6 +29,7 @@
 // nothing here depends on addresses, hash order, or time.
 
 #include "rawframe/composition/participant.h"
+#include "rawframe/execution/share.h"
 #include "rawframe/physics/collision.h"
 #include "rawframe/physics/rewind.h"
 #include "rawframe/physics2d/components.h"
@@ -190,8 +191,10 @@ public:
     /// null (`invalid_settings`), a collision document that is not well
     /// formed (rawframe.physics's `invalid_document`), a processor that
     /// cannot run the build's kernels (`unsupported`), and a process with no
-    /// room for another physics world (`capacity`).
-    [[nodiscard]] static result::Result<std::unique_ptr<Physics2D>> create(const Physics2DSettings& settings);
+    /// room for another physics world (`capacity`). `helpers` help with each
+    /// step, which gives the same bits however many do; they outlive it.
+    [[nodiscard]] static result::Result<std::unique_ptr<Physics2D>> create(const Physics2DSettings& settings,
+                                                                           const execution::Helpers& helpers = {});
     ~Physics2D() override;
 
     /// Contributes kStepSystem. The registry must hold the physics

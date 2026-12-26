@@ -9,6 +9,7 @@
 #include "rawframe/base/assert.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/rewind.h"
+#include "rawframe/physics/step_workers.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics2d/errors.h"
 #include "rawframe/world/jumps.h"
@@ -29,6 +30,11 @@
 namespace rawframe::physics2d {
 
 namespace {
+
+/// The awake bodies from which workers help with a step. Timed on an Apple M5
+/// Pro with crates that touch one another: by 256 they save nothing, by 384 a
+/// sixth of the step.
+constexpr std::size_t kLeastAwake = 320;
 
 std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Physics2DError error, std::string_view why) {
     return result::fail(errorClass, kPhysics2DDomain, code(error), why);
@@ -67,6 +73,8 @@ struct Physics2D::State {
     /// What the physics world was made with, and what a snapshot of it is
     /// taken under (`setupOf`), worked out when first asked.
     m2WorldDef madeAs{};
+    /// Who helps with a step; outlives the physics.
+    std::unique_ptr<physics::StepWorkers> workers;
     mutable std::optional<base::Sha256Digest> setup;
     std::optional<world::Query<world::Write<Joint2D>>> jointQuery;
     std::optional<Attachments> attachments;
@@ -753,6 +761,9 @@ struct Physics2D::State {
         }
         // The tick's length and the substeps were checked, and no host code
         // of the world's own is running: nothing is left to refuse.
+        if (workers->any()) {
+            workers->begin(static_cast<std::size_t>(m2World_GetCounters(physics).awakeCount));
+        }
         const m2Result kStepped = m2World_Step(physics, kSeconds, static_cast<std::int32_t>(settings.substeps));
         RAWFRAME_CHECK(kStepped == m2_success, "Maul2D refused a step whose length and substeps were checked");
         ++statistics.steps;
@@ -814,7 +825,8 @@ Physics2D::Physics2D(std::unique_ptr<State> state) noexcept : state_(std::move(s
 
 Physics2D::~Physics2D() = default;
 
-result::Result<std::unique_ptr<Physics2D>> Physics2D::create(const Physics2DSettings& settings) {
+result::Result<std::unique_ptr<Physics2D>> Physics2D::create(const Physics2DSettings& settings,
+                                                             const execution::Helpers& helpers) {
     constexpr std::uint32_t kMost = 1U << 20U;
     if (settings.historyTicks > 1024) {
         return refuse(result::ErrorClass::InvalidArgument,
@@ -859,6 +871,12 @@ result::Result<std::unique_ptr<Physics2D>> Physics2D::create(const Physics2DSett
     definition.shapeCapacity = static_cast<std::int32_t>(settings.shapeCapacity);
     definition.jointCapacity = static_cast<std::int32_t>(settings.jointCapacity);
     definition.enableSleep = settings.sleeping;
+    state->workers = std::make_unique<physics::StepWorkers>(helpers, kLeastAwake);
+    if (state->workers->any()) {
+        definition.enqueueTask = &physics::StepWorkers::enqueue;
+        definition.finishTask = &physics::StepWorkers::finish;
+        definition.userTaskContext = state->workers.get();
+    }
     state->madeAs = definition;
     if (m2CreateWorld(&definition, &state->physics) != m2_success) {
         return refuse(result::ErrorClass::ResourceExhausted,

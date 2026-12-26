@@ -12,6 +12,7 @@
 #include "meshes.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/rewind.h"
+#include "rawframe/physics/step_workers.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/errors.h"
 #include "rawframe/world/jumps.h"
@@ -30,6 +31,11 @@
 namespace rawframe::physics3d {
 
 namespace {
+
+/// The awake bodies from which workers help with a step. Timed on an Apple M5
+/// Pro with crates that touch one another: by 64 they cost 5 microseconds, by 96
+/// they save 10.
+constexpr std::size_t kLeastAwake = 96;
 
 std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Physics3DError error, std::string_view why) {
     return result::fail(errorClass, kPhysics3DDomain, code(error), why);
@@ -81,6 +87,8 @@ struct Physics3D::State {
     /// What the physics world was made with, and what a snapshot of it is
     /// taken under (`setupOf`), worked out when first asked.
     m3WorldDef madeAs{};
+    /// Who helps with a step; outlives the physics.
+    std::unique_ptr<physics::StepWorkers> workers;
     mutable std::optional<base::Sha256Digest> setup;
     std::optional<world::Query<world::Write<Joint3D>>> jointQuery;
     std::optional<Attachments> attachments;
@@ -745,6 +753,9 @@ struct Physics3D::State {
         }
         // The tick's length and the substeps were checked as the step was
         // made, and nothing else runs the world meanwhile.
+        if (workers->any()) {
+            workers->begin(static_cast<std::size_t>(m3World_GetCounters(physics).awakeCount));
+        }
         static_cast<void>(m3World_Step(physics, kSeconds, static_cast<std::int32_t>(settings.substeps)));
         ++statistics.steps;
         carryCharacters();
@@ -980,6 +991,12 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
     definition.enableSleep = settings.sleeping;
     // Every hit is told, however slow: Contact3D says how hard.
     definition.hitEventThreshold = 0;
+    state->workers = std::make_unique<physics::StepWorkers>(helpers, kLeastAwake);
+    if (state->workers->any()) {
+        definition.enqueueTask = &physics::StepWorkers::enqueue;
+        definition.finishTask = &physics::StepWorkers::finish;
+        definition.userTaskContext = state->workers.get();
+    }
     state->madeAs = definition;
     if (const m3Result kMade = m3CreateWorld(&definition, &state->physics); kMade == m3_errorCapacity) {
         // Maul3D answers the same for capacities whose snapshot could pass
