@@ -749,7 +749,7 @@ struct SceneRenderer::State {
                                         kSampled && kPaned && !pipelines->programsWaiting() ? pipelines->samples : 1,
                                         writes));
         RAWFRAME_TRY_ASSIGN(const bool kLooking, made(!frame->mirrorsAsked.empty(), Effect::MirrorSight));
-        RAWFRAME_TRY(sight->declare(*frame, kLooking, now.block, open.width, open.height, writes));
+        sight->declare(*frame, kLooking, now.block, open.width, open.height, writes);
         // The reflections read the picture before, so only where it is
         // reused.
         RAWFRAME_TRY(
@@ -887,7 +887,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(shades->addPasses(reads, models->solidDepth(), models->surfaces()));
         RAWFRAME_TRY(models->addWaterPrepass(reads));
         // Behind every depth that may hide a mirror, or hold it.
-        RAWFRAME_TRY(sight->addPass(open, models->depth()));
+        sight->addPass(open, models->depth());
         RAWFRAME_TRY(reflecting->addPasses(
             models->depth(), models->solidDepth(), models->surfaces(), models->bent(), metering->exposure()));
         // The models, then the sky where none lies, drawn with the exposure the device
@@ -1145,7 +1145,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(contact->record(*pipelines));
         RAWFRAME_TRY(shades->record(*pipelines, table, resourceOf(textures->resource(0))));
         RAWFRAME_TRY(models->recordWaterPrepass(kDrawing));
-        RAWFRAME_TRY(sight->record(*pipelines));
+        sight->record(*pipelines);
         RAWFRAME_TRY(reflecting->record(*pipelines));
         RAWFRAME_TRY(models->recordLit(kDrawing, decalAtlas->drawn() > 0, skyBinding));
         RAWFRAME_TRY(shades->recordKeeping(*pipelines, table));
@@ -1420,6 +1420,10 @@ const RendererStatistics& SceneRenderer::statistics() const noexcept {
 
 std::optional<MeshesPast> SceneRenderer::meshesPast() noexcept {
     return std::exchange(state_->past, std::nullopt);
+}
+
+std::optional<result::Error> SceneRenderer::mirrorsUnasked() noexcept {
+    return state_->sight.has_value() ? state_->sight->unasked() : std::nullopt;
 }
 
 std::vector<render::RefusedTexture> SceneRenderer::refusedTextures() {

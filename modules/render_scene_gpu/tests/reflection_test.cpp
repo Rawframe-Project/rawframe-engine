@@ -103,6 +103,34 @@ bool red(const std::array<int, 3>& pixel) {
 
 } // namespace
 
+namespace {
+
+/// A recorder in whose frame nobody reads back what it asks to be told.
+class Unheard final : public render::FrameRecorder {
+public:
+    explicit Unheard(render::FrameRecorder& of) noexcept : of_(&of) {
+    }
+    void plan(render::UploadBudget& uploads, std::uint32_t height) override {
+        of_->plan(uploads, height);
+    }
+    result::Status declare(render::Frame& frame) override {
+        result::Status declared = of_->declare(frame);
+        frame.told.clear();
+        return declared;
+    }
+    result::Status record(render::Frame& frame) override {
+        return of_->record(frame);
+    }
+    void ended(bool submitted) noexcept override {
+        of_->ended(submitted);
+    }
+
+private:
+    render::FrameRecorder* of_;
+};
+
+} // namespace
+
 RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
@@ -202,13 +230,17 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
                         !red(at(*mirrored, 2, kSide - 3)));
         // The device tells which mirrors it sees: the floor, not one a meter
         // under it, and none that a lid hides.
-        const auto kLooked = [&](SceneFrame asking) {
+        const auto kAsked = [](SceneFrame asking) {
             const render_scene::MirrorAsked kFloor{
                 .offset = 2, .middle = {0, -2, 0}, .across = {20, 0, 0}, .along = {0, 0, 20}};
             asking.mirrorsAsked = {kFloor, kFloor};
             asking.mirrorsAsked[1].offset = 3;
             asking.mirrorsAsked[1].middle[1] = -3;
             asking.mirrorsSeen = std::make_shared<std::optional<std::uint32_t>>();
+            return asking;
+        };
+        const auto kLooked = [&](const SceneFrame& of) {
+            const SceneFrame asking = kAsked(of);
             for (int index = 0; index < 8; ++index) {
                 static_cast<void>(drawn(**framer, **made, asking, kMeshes));
             }
@@ -225,6 +257,31 @@ RAWFRAME_TEST(AMirrorFloorShowsTheBlockOnItWithScreenSpaceReflections) {
         SceneFrame open = once;
         open.draws.erase(open.draws.begin());
         RAWFRAME_EXPECT(kLooked(once) == 1 && kLooked(lidded) == 0 && kLooked(open) == 3);
+        // The same of a view that is drawn into a picture of its own, as the
+        // scene is at a render scale, a region of a split screen or an eye.
+        auto view = render_scene_gpu::TextureView::create(*kDevice, **made, 0, kSide, kSide);
+        RAWFRAME_EXPECT(view.has_value());
+        SceneFrame apart = kAsked(once);
+        for (int index = 0; index < 60 && view.has_value() && !apart.mirrorsSeen->has_value(); ++index) {
+            (**view).prepare(&apart, kMeshes, {}, {}, render_scene_gpu::Placement{});
+            (**made).prepare(nullptr, kMeshes);
+            const std::array<render::FrameRecorder*, 2> kRecorders = {view->get(), made->get()};
+            RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide}).value_or(false) &&
+                            (*framer)->finish(scene_fixture::kFrameWait).has_value());
+        }
+        RAWFRAME_EXPECT(apart.mirrorsSeen->value_or(0xFF) == 1);
+        // A question nobody reads the answer of fails: the frame is drawn all
+        // the same, each mirror counts as seen, and why is told once.
+        Unheard unheard{**made};
+        const SceneFrame kDeaf = kAsked(once);
+        const std::array<render::FrameRecorder*, 1> kRecorders = {&unheard};
+        for (int index = 0; index < 2; ++index) {
+            (**made).prepare(&kDeaf, kMeshes);
+            RAWFRAME_EXPECT((*framer)->make(kRecorders, {.width = kSide, .height = kSide}).value_or(false) &&
+                            (*framer)->finish(scene_fixture::kFrameWait).has_value());
+            RAWFRAME_EXPECT(kDeaf.mirrorsSeen->value_or(0) == 0xFFFFFFFF &&
+                            (**made).mirrorsUnasked().has_value() == (index == 0 && kSamples == 1));
+        }
         // Casting nothing, which marks its roughness for the contact shadows,
         // it mirrors as before, along the block's edge too.
         SceneFrame marked = once;

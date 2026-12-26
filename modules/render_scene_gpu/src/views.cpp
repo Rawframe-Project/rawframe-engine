@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/resources.h>
@@ -114,6 +115,10 @@ std::optional<MeshesPast> TextureView::meshesPast() noexcept {
     return state_->renderer->meshesPast();
 }
 
+std::optional<result::Error> TextureView::mirrorsUnasked() noexcept {
+    return state_->renderer->mirrorsUnasked();
+}
+
 std::vector<render::RefusedTexture> TextureView::refusedTextures() {
     return state_->renderer->refusedTextures();
 }
@@ -189,6 +194,10 @@ result::Status TextureView::declare(render::Frame& frame) {
         RAWFRAME_TRY(state.renderer->declare(state.inner));
         RAWFRAME_TRY(state.renderer->composed().declare(state.inner));
         state.drawing = state.inner.drawn;
+        // What the view wants to know is read back by the frame itself. Told to
+        // nobody, the pass that finds it would not be in the frame.
+        std::ranges::move(state.inner.told, std::back_inserter(frame.told));
+        state.inner.told.clear();
     }
     // Lent only once drawn: before, its texels are none of the view's.
     if (state.drawn || state.drawing) {

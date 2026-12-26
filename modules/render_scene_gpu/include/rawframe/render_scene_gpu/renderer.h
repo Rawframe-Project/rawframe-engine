@@ -292,6 +292,9 @@ public:
     /// The first frame's that drew more meshes than there was room for; none
     /// again after it is taken.
     [[nodiscard]] std::optional<MeshesPast> meshesPast() noexcept;
+    /// Why the device could not be asked which mirrors its view sees, the first
+    /// time it could not; none again after it is taken. Those mirrors are drawn.
+    [[nodiscard]] std::optional<result::Error> mirrorsUnasked() noexcept;
 
     /// What the scene draws over the composed picture (`final_output` post
     /// processes): a recorder of its own, to be recorded after every
@@ -395,8 +398,10 @@ public:
     [[nodiscard]] bool settled() const;
     /// What it lacked (`SceneRenderer::lacking`).
     [[nodiscard]] render::Lacking lacking() const;
-    /// As the scene's (`SceneRenderer::meshesPast`, `refusedTextures`).
+    /// As the scene's (`SceneRenderer::meshesPast`, `mirrorsUnasked`,
+    /// `refusedTextures`).
     [[nodiscard]] std::optional<MeshesPast> meshesPast() noexcept;
+    [[nodiscard]] std::optional<result::Error> mirrorsUnasked() noexcept;
     [[nodiscard]] std::vector<render::RefusedTexture> refusedTextures();
     /// Its picture made `width` by `height` from the next frame, nothing
     /// drawn in it yet, when it is not that already.
