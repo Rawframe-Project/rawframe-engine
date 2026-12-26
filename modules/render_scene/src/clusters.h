@@ -39,18 +39,26 @@ struct ClusterName {
 [[nodiscard]] bool
 outsideView(const std::array<Vector, 3>& axes, const ViewShape& view, const Vector& center, float radius) noexcept;
 
-/// Names `index` of class `item` in every cluster a sphere `radius` meters
-/// about `center` (relative to the eye) may reach: the slices its depth
-/// spans, and the tiles between the lines from the eye that touch it; one
-/// about the eye covers every tile.
-void nameSphere(const SceneClusters& clusters,
-                const std::array<Vector, 3>& axes,
-                const ViewShape& view,
-                const Vector& center,
-                float radius,
-                ClusterItem item,
-                std::uint32_t index,
-                std::vector<ClusterName>& named);
+/// What an item reaches: a ball of `radius` meters about `center` (relative to
+/// the eye), and of it only the cone about the unit way `along` whose half
+/// angle's cosine is `cosine`; minus one for the whole ball.
+struct ClusterReach {
+    Vector center{};
+    float radius = 0;
+    Vector along{};
+    float cosine = -1;
+};
+
+/// Names `index` of class `item` in every cluster `reach` may touch: of each
+/// slice its depth spans and each row there, the tiles that what is left of the
+/// ball lies in, but for those outside the cone.
+void nameReach(const SceneClusters& clusters,
+               const std::array<Vector, 3>& axes,
+               const ViewShape& view,
+               const ClusterReach& reach,
+               ClusterItem item,
+               std::uint32_t index,
+               std::vector<ClusterName>& named);
 
 /// The clusters' ranges and indices from `named`: each cluster's
 /// lights, then its decals, then its probes, each in the order they were

@@ -202,9 +202,13 @@ void clusterLights(SceneFrame& frame,
                             .spot = instance->spot,
                             .asks = kLight.shadows,
                             .side = kHad != kBefore.end() ? kHad->side : 0});
-        // Its slices, and the tiles between the lines from the eye that
-        // touch its sphere.
-        nameSphere(frame.clusters, axes, view, kPlace, kRange, ClusterItem::Light, kIndex, named);
+        nameReach(frame.clusters,
+                  axes,
+                  view,
+                  {.center = kPlace, .radius = kRange, .along = made.direction, .cosine = made.cosOuter},
+                  ClusterItem::Light,
+                  kIndex,
+                  named);
     }
 }
 

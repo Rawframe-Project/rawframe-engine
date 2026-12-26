@@ -70,7 +70,8 @@ void clusterDecals(SceneFrame& frame,
         made.color = {kColor[0], kColor[1], kColor[2], static_cast<float>(kDecal.color & 0xFFU) / 255.0F};
         const auto kIndex = static_cast<std::uint32_t>(frame.decals.size());
         frame.decals.push_back(made);
-        nameSphere(frame.clusters, axes, view, kCenter, kRadius, ClusterItem::Decal, kIndex, named);
+        nameReach(
+            frame.clusters, axes, view, {.center = kCenter, .radius = kRadius}, ClusterItem::Decal, kIndex, named);
     }
 }
 
