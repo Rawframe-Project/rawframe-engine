@@ -416,12 +416,17 @@ jobs:
         continue-on-error: true
       - name: Trial
         run: |
-          mkdir -p /c/tw "$RUNNER_TEMP/tw" /d/m o
-          cp modules/render_scene_gpu/shaders/blob_material.slang /d/m/
-          long="$(cygpath -w "$(cygpath -l "$TMP")")"; short="$TMP"; echo "$long | $short"
-          for w in "$short" "$long" 'C:\tw' "$(cygpath -w "$RUNNER_TEMP/tw")"; do
-            echo "== $w"; TMP="$w" TEMP="$w" TMPDIR="$w" python -B tools/gen_shaders.py --material D:/m/blob_material.slang o 2>&1 | head -c 1800 || true
-            echo "-> ${PIPESTATUS[0]}"
+          mkdir -p /c/tw /d/tw /c/src o; m=modules/render_scene_gpu/shaders/blob_material.slang
+          cp $m /d/tw/; cp -r tools modules/render modules/render_scene_gpu third_party/maul-rhi /c/src/ 2>/dev/null || true
+          try() { echo "== work $1, $2"; (cd "$3"; TMP="$1" TEMP="$1" TMPDIR="$1" python -B D:/a/rawframe-engine/rawframe-engine/tools/gen_shaders.py --material D:/tw/blob_material.slang "$(cygpath -m "$OLDPWD/o")" 2>&1 | head -c 1500; echo "-> ${PIPESTATUS[0]}") || true; }
+          try "$TMP" "the runner's own" "$PWD"
+          try 'C:\tw' "short, on C" "$PWD"
+          try 'D:\tw' "on the sources' drive" "$PWD"
+          try 'C:\tw' "short, on C, begun on C" /c/tw
+          for d in /c/tw /d/tw; do
+            r=D:/a/rawframe-engine/rawframe-engine/modules
+            "$RAWFRAME_SLANGC" $r/render_scene_gpu/shaders/scene.slang -warnings-disable 39001 -I $r/render_scene_gpu/shaders -I $r/render/shaders -DRAWFRAME_VALUES=0 -DRAWFRAME_BEHIND=0 -o "$(cygpath -m $d)/scene.slang-module" >/dev/null 2>&1 || echo "module: $?"
+            echo "== paths in a module made in $d"; strings -n 6 $d/scene.slang-module 2>/dev/null | grep "\.slang" | head -14 || python -c "import re,sys;print(re.findall(rb'[ -~]*[.]slang',open(sys.argv[1],'rb').read())[:14])" "$(cygpath -m $d)/scene.slang-module"
           done
           exit 1
       - name: Configure
