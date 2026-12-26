@@ -673,6 +673,23 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
                     kGameRead->program("sample.kest") != nullptr &&
                     kGameRead->program("sample.kest")->entry == "sample.kest");
 
+    // What its clients hold of its sounds is told where it is too much: the
+    // clips of those that do not stream, the longest first.
+    auto tight = cookSources(CookRequest{.sources = kProject.sources,
+                                         .output = kProject.output,
+                                         .cache = kProject.cache,
+                                         .importers = kImporters,
+                                         .heldSoundBytes = 1000});
+    RAWFRAME_EXPECT(kFirst.heldSounds.empty() && tight.has_value() && tight->failures.empty());
+    const auto kHeld = tight.has_value() ? tight->heldSounds["runners/runners.game"] : CookReport::HeldSounds{};
+    std::int64_t clips = 0;
+    for (const auto& [kClip, kBytes] : kHeld.clips) {
+        clips += kBytes;
+        RAWFRAME_EXPECT(kClip != "runners/music.wav");
+    }
+    RAWFRAME_EXPECT(kHeld.clips.size() == 3 && clips == kHeld.bytes && clips > 1000 &&
+                    std::ranges::is_sorted(kHeld.clips, std::greater{}, &std::pair<std::string, std::int64_t>::second));
+
     // A document it names changed: the description again, and the change
     // is in it.
     std::string sound = readText(kGame / "shot.sound");
@@ -696,6 +713,30 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     writeText(kGame / "shot.sound", elsewhere);
     RAWFRAME_EXPECT(failedWith(kCook(), CookError::BadReference));
     writeText(kGame / "shot.sound", sound);
+    // A sound that streams a clip which is no Opus.
+    const std::string kMusic = readText(kGame / "music.wav.rfmeta");
+    writeText(kGame / "music.wav.rfmeta", kMusic.substr(0, kMusic.find(",\n  \"settings\"")) + "\n}\n");
+    RAWFRAME_EXPECT(failedWith(kCook(), CookError::BadReference));
+    writeText(kGame / "music.wav.rfmeta", kMusic);
+    // One that plays what no source here cooks to is told of: another Package may
+    // bring it.
+    std::string elsewhereClip = sound;
+    elsewhereClip.replace(elsewhereClip.find("0ef1a81f70a113a6"), 16, "0000000000000bad");
+    writeText(kGame / "shot.sound", elsewhereClip);
+    const auto kForeign = kCook().soundsElsewhere;
+    RAWFRAME_EXPECT(kForeign.size() == 1 && kForeign.begin()->first == "runners/runners.game" &&
+                    kForeign.begin()->second == std::vector<std::string>{"0000000000000bad96a0f55dabdfc157"});
+    writeText(kGame / "shot.sound", sound);
+    // Two sounds of one clip: the receipt still reads, and the next cook takes the
+    // game as it is.
+    fs::copy_file(kGame / "shot.sound", kGame / "again.sound");
+    const std::string kOnce = readText(kGame / "runners.game");
+    writeText(kGame / "runners.game", kOnce + "sound 00000000000000a1 again.sound\n");
+    const CookReport kTwice = kCook();
+    RAWFRAME_EXPECT(kTwice.failures.empty() && kTwice.cooked == 1 && kCook().cooked == 0);
+    RAWFRAME_EXPECT(document::parse(readText(kProject.output / "cook.receipt")).has_value());
+    writeText(kGame / "runners.game", kOnce);
+    fs::remove(kGame / "again.sound");
     // A texture whose sidecar names another importer.
     const std::string kTiles = readText(kGame / "tiles.png.rfmeta");
     std::string retyped = kTiles;

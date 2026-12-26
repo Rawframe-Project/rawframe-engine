@@ -21,6 +21,9 @@ mkdir -p "$work/game" "$work/package" "$work/elsewhere"
 # A step that fails says which, and how the arena ended.
 trap 'echo "runners_with_package: failed at line $LINENO"; grep -o "\"code\":\"stopped\".*" "$work/log.ndjson" 2>/dev/null | cut -c1-600' ERR
 cp -r "$repository/games/runners/." "$work/game/"
+# Two sounds of one clip pack too.
+cp "$work/game/jump.sound" "$work/game/leap.sound"
+echo "sound 00000000000000b1 leap.sound" >>"$work/game/runners.game"
 mv "$work/game/shot.wav" "$work/game/shot.wav.rfmeta" "$work/package/"
 "$cook" "$work/game" "$work/game-cooked" >/dev/null
 "$cook" "$work/package" "$work/package-cooked" >/dev/null

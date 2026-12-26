@@ -291,7 +291,7 @@ struct Hearing {
         if (heard == nullptr) {
             auto made = WorldAudio::create(kView.world->registry(), *sounds, settings);
             if (!made.has_value()) {
-                clients = nullptr;
+                static_cast<void>(fail(made.error()));
                 return std::nullopt;
             }
             heard = std::move(*made);

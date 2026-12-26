@@ -1,6 +1,7 @@
 #include "rawframe/cook/cook.h"
 
 #include "carried.h"
+#include "game_sounds.h"
 #include "put.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/content/manifest.h"
@@ -761,6 +762,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     RAWFRAME_TRY_ASSIGN(const std::vector<std::string> kSidecars, sidecarsUnder(kSources));
 
     CookReport report;
+    GameSounds sounds;
     std::vector<Planned> plan;
     for (const std::string& sidecar : kSidecars) {
         const auto kText = readSource(kSources / sidecar);
@@ -922,6 +924,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
         }
         for (const auto& [kName, kCount] : artifact->report) {
             report.variants += kName == "variants" ? kCount : 0;
+            sounds.take(planned.source, planned.id.value, kName, kCount);
             for (const auto& [kSide, kInto] : {std::pair{kUncompressedWidth, &CookReport::Uncompressed::width},
                                                std::pair{kUncompressedHeight, &CookReport::Uncompressed::height}}) {
                 if (kName.starts_with(kSide)) {
@@ -970,6 +973,7 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     if (report.stopped) {
         return report;
     }
+    sounds.tell(request.heldSoundBytes, report);
     // The variants_per_package, across every material cooked.
     if (report.variants > request.maximumVariants) {
         report.failures.push_back(failure(CookError::OverLimit, "more material variants than the package's ceiling", "")

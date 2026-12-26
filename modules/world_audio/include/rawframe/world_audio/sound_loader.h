@@ -54,22 +54,26 @@ struct Served {
 
 class SoundLoader {
 public:
-    /// Asks for every variant of `declared` at once but the on-demand
-    /// ones, decoding on `cpu` as `owner`. Refuses what a request refuses:
-    /// a variant the catalog does not hold, or holds as another type.
+    /// Asks for every variant of `declared` at once but the on-demand ones,
+    /// decoding on `cpu` as `owner`. Refuses what a request refuses: a variant the
+    /// catalog does not hold, or holds as another type. What is held decoded
+    /// shares `heldBytes`: the sounds take their room in their declared order, by
+    /// their sizes, before any is decoded, so which finds none is the same at
+    /// every start, and no more is held at any time.
     [[nodiscard]] static result::Result<std::unique_ptr<SoundLoader>>
     create(content::ContentStore& store,
            execution::Executor& cpu,
            execution::OwnerId owner,
            execution::CancellationScope& parent,
            const execution::MonotonicSource& clock,
-           std::vector<std::pair<std::uint64_t, audio::SoundDeclaration>> declared);
+           std::vector<std::pair<std::uint64_t, audio::SoundDeclaration>> declared,
+           std::uint64_t heldBytes = audio::kHeldSoundBytes);
 
     SoundLoader(const SoundLoader&) = delete;
     SoundLoader& operator=(const SoundLoader&) = delete;
     ~SoundLoader();
 
-    /// Once a frame: true when every variant asked for at creation is
+    /// Once a frame: true when every variant of a sound not on demand is
     /// ready or its sound has failed.
     [[nodiscard]] bool update(std::uint64_t tick);
 

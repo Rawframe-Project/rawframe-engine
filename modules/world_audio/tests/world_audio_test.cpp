@@ -20,6 +20,7 @@
 #include "rawframe/physics3d/physics.h"
 #include "rawframe/test/files.h"
 #include "rawframe/test/test.h"
+#include "rawframe/world_audio/errors.h"
 #include "rawframe/world_audio/sound_loader.h"
 #include "rawframe/world_audio/world_audio.h"
 
@@ -764,8 +765,9 @@ struct Content {
     }
 
     result::Result<std::unique_ptr<SoundLoader>>
-    loader(std::vector<std::pair<std::uint64_t, audio::SoundDeclaration>> sounds) {
-        return SoundLoader::create(*store, cpu, execution::OwnerId{1}, root, clock, std::move(sounds));
+    loader(std::vector<std::pair<std::uint64_t, audio::SoundDeclaration>> sounds,
+           std::uint64_t held = audio::kHeldSoundBytes) {
+        return SoundLoader::create(*store, cpu, execution::OwnerId{1}, root, clock, std::move(sounds), held);
     }
 };
 
@@ -850,6 +852,36 @@ RAWFRAME_TEST(SoundsAreReadByIdentityFromCookedContent) {
             return told.first == refused.first && told.second.code() == refused.second;
         }));
         RAWFRAME_EXPECT((*loader)->serve(*sounds, 3).unread.empty() && (*loader)->clipStatistics().resident == 1);
+    }
+}
+
+RAWFRAME_TEST(SoundsTakeTheirRoomInTheOrderTheyAreDeclared) {
+    // Clip 1 takes 8 bytes decoded and clip 2 takes 24, of 28: the first sound
+    // wants both and finds no room, the second fits, and the third does not. The
+    // last streams, and takes none.
+    Content content;
+    for (int start = 0; start < 5; ++start) {
+        auto loader = content.loader({{0xa1, declared({1, 2}, audio::Loading::Preload)},
+                                      {0xa2, declared({2}, audio::Loading::Preload)},
+                                      {0xa3, declared({1}, audio::Loading::Preload)},
+                                      {0xa4, declared({1}, audio::Loading::Stream)}},
+                                     28);
+        RAWFRAME_EXPECT(loader.has_value());
+        if (!loader.has_value()) {
+            return;
+        }
+        RAWFRAME_EXPECT(settle(content, **loader));
+        // Nothing was ever decoded that there is no room for.
+        RAWFRAME_EXPECT((*loader)->clipStatistics().loads == 1 && (*loader)->clipStatistics().residentBytes == 24);
+        const auto kMade = (*loader)->sounds(1);
+        RAWFRAME_EXPECT(kMade.has_value() && kMade->size() == 4 && (*kMade)[0].second.clips[0] == nullptr &&
+                        (*kMade)[1].second.clips[0] != nullptr && (*kMade)[2].second.clips[0] == nullptr &&
+                        (*kMade)[3].second.cooked.size() == 1);
+        auto mixer = *audio::Mixer::create(layout(), {});
+        auto sounds = *audio::Sounds::create(*mixer, layout(), {});
+        const Served kServed = (*loader)->serve(*sounds, 2);
+        RAWFRAME_EXPECT(kServed.unread.size() == 2 && kServed.unread[0].first == 0 && kServed.unread[1].first == 2 &&
+                        kServed.unread[1].second.code() == code(WorldAudioError::NoRoom));
     }
 }
 

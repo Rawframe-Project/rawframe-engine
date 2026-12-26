@@ -17,6 +17,8 @@ enum class WorldAudioError : std::uint32_t {
     /// Its emitter and listener components are missing or not laid out as
     /// `rawframe.sound` lays them out.
     BadComponents = 2,
+    /// The sounds before it take all that may be held decoded.
+    NoRoom = 3,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(WorldAudioError error) noexcept {

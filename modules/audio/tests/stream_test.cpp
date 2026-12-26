@@ -154,6 +154,7 @@ RAWFRAME_TEST(AStreamBegunInsideSoundsAsTheWholeFromThere) {
     // Begun 30,000 frames in, after its pre-roll it is the whole sound from
     // there, within the decoder's settling.
     const Clip kWhole = *decodeCookedOpus(*fixture());
+    RAWFRAME_EXPECT(decodedBytes(*fixture()).value_or(0) == kWhole.samples.size() * sizeof(float));
     auto stream = *Stream::open(fixture(), {.startFrame = 30'000});
     stream->decodeAhead();
     double signal = 0;

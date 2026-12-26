@@ -1,6 +1,7 @@
 #include "rawframe/cook/game.h"
 
 #include "carried.h"
+#include "game_sounds.h"
 #include "project.h"
 #include "rawframe/animation/resources.h"
 #include "rawframe/audio/acoustics.h"
@@ -117,6 +118,8 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
     if (kDescription.controls) {
         programs.push_back(kDescription.controls->program);
     }
+    // Each once: the report is an object by its names.
+    std::set<std::string> clips;
     std::optional<KestProject> project;
     for (const std::string& program : programs) {
         if (std::ranges::contains(game.programs, program, &world_kest::CookedGameProgram::path)) {
@@ -403,8 +406,15 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
         }
         for (const world_kest::GameSound& sound : kDescription.audio->sounds) {
             RAWFRAME_TRY_ASSIGN(const std::string_view kSound, documents.keep(sound.path));
-            if (const auto kRead = audio::readSound(kSound, *kLayout); !kRead.has_value()) {
+            const auto kRead = audio::readSound(kSound, *kLayout);
+            if (!kRead.has_value()) {
                 return unreadable("a sound document does not read against the mixer", sound.path, kRead.error());
+            }
+            const std::string_view kHow = kRead->loading == audio::Loading::Stream     ? kStreamedSound
+                                          : kRead->loading == audio::Loading::OnDemand ? kDemandedSound
+                                                                                       : kHeldSound;
+            for (const audio::Variant& variant : kRead->variants) {
+                clips.insert(soundOf(kHow, variant.resource));
             }
         }
         if (!kDescription.audio->acoustics.empty()) {
@@ -417,9 +427,15 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
 
     RAWFRAME_TRY_ASSIGN(const std::string kWritten, world_kest::writeCookedGame(game));
     const auto kBytes = std::as_bytes(std::span{kWritten.data(), kWritten.size()});
+    std::vector<std::pair<std::string, std::int64_t>> report;
+    for (const std::string& clip : clips) {
+        report.emplace_back(clip, 1);
+    }
     return Artifact{.type = content::ResourceTypeId{world_kest::kCookedGameType},
                     .representation = *content::RepresentationId::parse(world_kest::kCookedGameRepresentation),
-                    .bytes = {kBytes.begin(), kBytes.end()}};
+                    .bytes = {kBytes.begin(), kBytes.end()},
+                    .subassets = {},
+                    .report = std::move(report)};
 }
 
 } // namespace

@@ -67,7 +67,7 @@ Drives that move the same thing multiply, within what one may give, and all of i
 
 Clips are WAVE, Ogg Vorbis or MP3 files the cook turns into short clips or Opus, as each clip's sidecar `tier` says; long sounds stream.
 
-What does not stream is held decoded, four bytes a sample at the clip's own rate, and all of it shares 64 MiB: about three minutes in two channels at 48 kHz. A sound that finds no room, or cannot be read, goes unheard; the log names it (`audio.sound_unavailable`) and the others play. So give long loops, ambiences and music `"loading": "stream"` with `"tier": "opus"` in the clip's sidecar: a minute of it takes under 2 MiB while it plays, not 22.
+What does not stream is held decoded, four bytes a sample at the clip's own rate, and all of it shares 64 MiB: about three minutes in two channels at 48 kHz. The sounds take their room in the order the game declares them. One that finds none, or cannot be read, goes unheard; the log names it (`audio.sound_unavailable`) and the others play. The cook tells of a game whose sounds are too large, with the longest clips. So give long loops, ambiences and music `"loading": "stream"` with `"tier": "opus"` in the clip's sidecar, without which the cook refuses it: a minute of it takes under 2 MiB while it plays, not 22. A clip may also come from another Package than the game's: the cook names it as none of its sources', and a client starts only with that Package.
 
 ## Walls
 
