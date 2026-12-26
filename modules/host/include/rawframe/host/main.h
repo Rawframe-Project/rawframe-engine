@@ -1,7 +1,8 @@
 #pragma once
 
 // What every process entry does around one Host: read
-// `--config <file>`, whose relative paths are under the file's own directory,
+// `--config <file>`, whose relative paths are under the file's own directory, and
+// `--set <key>=<value>`, which is said in place of the file's,
 // bridge SIGINT and SIGTERM (console control events on Windows)
 // to an orderly stop, write NDJSON diagnostics to standard output, and return
 // the Host's exit code.

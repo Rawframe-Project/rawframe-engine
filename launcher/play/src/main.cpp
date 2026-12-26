@@ -13,15 +13,21 @@
 // file are under the file's directory:
 //
 //   play.server          the dedicated server's executable
-//   play.server_config   its configuration, which writes the fingerprint
+//   play.server_config   its configuration
 //   play.server_log      where its output goes (optional)
 //   play.client          the client's executable (any process that plays)
-//   play.client_config   its configuration, which pins the fingerprint
+//   play.client_config   its configuration
 //   play.client_log      where its output goes (optional)
-//   play.fingerprint     the file the server writes and the client pins
+//   play.free_port       true: the game is played on a port of this machine
+//                        that nothing holds, in place of the one both
+//                        configurations name, so it can be started twice (false)
 //   play.title           the game's name, for what is told the player
-//   play.wait_ms         how long the server has to listen (30000)
+//   play.wait_ms         how long the server has to listen (60000)
 //   play.grace_ms        how long it has to stop (10000)
+//
+// Where the server writes its fingerprint and the client awaits it is a folder of
+// this one start, whatever their configurations say (`--set`): a second start of
+// the same game takes nothing from the first.
 //
 // A game that follows a release channel is updated before it plays:
 // with `play.installer`, the launcher first runs that program (an
@@ -52,6 +58,7 @@
 // `play.log` beside it, and what ended a game that did not end well is told the
 // player in a message.
 
+#include "rawframe/base/secure_random.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/process/child.h"
 #include "rawframe/process/self.h"
@@ -74,7 +81,15 @@
 
 #if defined(_WIN32)
 // WIN32_LEAN_AND_MEAN and NOMINMAX come from the build, for every file.
+// winsock2.h goes before windows.h.
 #include <windows.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -149,6 +164,77 @@ bool written(const std::filesystem::path& path) {
     std::error_code error;
     return std::filesystem::is_regular_file(path, error) && std::filesystem::file_size(path, error) > 0 && !error;
 }
+
+/// A UDP port of this machine that nothing held a moment ago, picked by the
+/// system, or none.
+std::optional<std::uint16_t> freePort() {
+#if defined(_WIN32)
+    WSADATA began{};
+    if (::WSAStartup(MAKEWORD(2, 2), &began) != 0) {
+        return std::nullopt;
+    }
+    const SOCKET kSocket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const bool kOpen = kSocket != INVALID_SOCKET;
+    int size = sizeof(sockaddr_in);
+#else
+    const int kSocket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const bool kOpen = kSocket >= 0;
+    socklen_t size = sizeof(sockaddr_in);
+#endif
+    sockaddr_in where{};
+    where.sin_family = AF_INET;
+    where.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const bool kNamed = kOpen && ::bind(kSocket, reinterpret_cast<const sockaddr*>(&where), sizeof where) == 0 &&
+                        ::getsockname(kSocket, reinterpret_cast<sockaddr*>(&where), &size) == 0;
+#if defined(_WIN32)
+    if (kOpen) {
+        ::closesocket(kSocket);
+    }
+    ::WSACleanup();
+#else
+    if (kOpen) {
+        ::close(kSocket);
+    }
+#endif
+    return kNamed ? std::optional{ntohs(where.sin_port)} : std::nullopt;
+}
+
+/// A new folder of this user's alone among the system's temporary ones, gone with
+/// this.
+class OwnFolder {
+public:
+    OwnFolder() {
+        std::array<char, 40> name{};
+        static_cast<void>(std::snprintf(name.data(),
+                                        name.size(),
+                                        "rawframe-play-%016llx",
+                                        static_cast<unsigned long long>(base::secureRandomWord())));
+        std::error_code error;
+        const std::filesystem::path kPath = std::filesystem::temp_directory_path(error) / name.data();
+        // One that is there already is somebody else's.
+        if (error || !std::filesystem::create_directory(kPath, error) || error) {
+            return;
+        }
+        path_ = kPath;
+        std::filesystem::permissions(kPath, std::filesystem::perms::owner_all, error);
+    }
+    ~OwnFolder() {
+        if (!path_.empty()) {
+            std::error_code error;
+            std::filesystem::remove_all(path_, error);
+        }
+    }
+    OwnFolder(const OwnFolder&) = delete;
+    OwnFolder& operator=(const OwnFolder&) = delete;
+
+    /// Empty where there is none.
+    [[nodiscard]] const std::filesystem::path& path() const noexcept {
+        return path_;
+    }
+
+private:
+    std::filesystem::path path_;
+};
 
 /// Asks the child to stop and waits its grace, then kills it; its exit code.
 int stopWithin(process::Child& child, std::chrono::milliseconds grace, std::string_view name = "server") {
@@ -318,14 +404,12 @@ int main(int argc, char** argv) {
     const auto kServerConfig = configuration.path("play.server_config");
     const auto kClient = configuration.path("play.client");
     const auto kClientConfig = configuration.path("play.client_config");
-    const auto kFingerprint = configuration.path("play.fingerprint");
-    const auto kWait = configuration.unsignedInteger("play.wait_ms", 30'000);
+    const auto kFreePort = configuration.truth("play.free_port", false);
+    const auto kWait = configuration.unsignedInteger("play.wait_ms", 60'000);
     const auto kGrace = configuration.unsignedInteger("play.grace_ms", 10'000);
-    if (!kServer || !kServerConfig || !kClient || !kClientConfig || !kFingerprint || !kWait.has_value() ||
+    if (!kServer || !kServerConfig || !kClient || !kClientConfig || !kFreePort.has_value() || !kWait.has_value() ||
         !kGrace.has_value()) {
-        std::fputs("rawframe-play: the configuration names the server, the client, their configurations, and the "
-                   "fingerprint\n",
-                   stderr);
+        std::fputs("rawframe-play: the configuration names the server, the client and their configurations\n", stderr);
         return 2;
     }
     const std::chrono::milliseconds kGraceTime{*kGrace};
@@ -339,15 +423,37 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // A fingerprint left from an earlier run is not this server's.
-    std::filesystem::remove(*kFingerprint, error);
+    const OwnFolder kOwn;
+    if (kOwn.path().empty()) {
+        std::fputs("rawframe-play: no folder can be made among the system's temporary ones\n", stderr);
+        return 1;
+    }
+    const std::filesystem::path kFingerprint = kOwn.path() / "fingerprint";
+    std::vector<std::string> serverArguments = {
+        "--config", *kServerConfig, "--set", "network.quic.fingerprint_file=" + kFingerprint.generic_string()};
+    std::vector<std::string> clientArguments = {"--config",
+                                                *kClientConfig,
+                                                "--set",
+                                                "network.quic.pin_file=" + kFingerprint.generic_string(),
+                                                "--set",
+                                                "network.quic.pin_awaited=true"};
+    if (*kFreePort) {
+        const auto kPort = freePort();
+        if (!kPort.has_value()) {
+            std::fputs("rawframe-play: this machine has no free port\n", stderr);
+            return 1;
+        }
+        const std::string kWhere = "127.0.0.1:" + std::to_string(*kPort);
+        serverArguments.insert(serverArguments.end(), {"--set", "replication.endpoint=" + kWhere});
+        clientArguments.insert(clientArguments.end(), {"--set", "bots.endpoint=" + kWhere});
+    }
     // The server and the client stop with the launcher however it ends, so
     // a launcher killed leaves no server holding the game's port.
     // Both are told one secret, by which the server knows its own player.
     const std::vector<std::pair<std::string, std::string>> kOwnPlayer = {
         {process::kOwnPlayerVariable, process::ownPlayerSecret()}};
     auto server = process::Child::start({.program = *kServer,
-                                         .arguments = {"--config", *kServerConfig},
+                                         .arguments = serverArguments,
                                          .output = configuration.path("play.server_log").value_or(""),
                                          .stopsWithThis = true,
                                          .given = kOwnPlayer});
@@ -356,7 +462,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     auto client = process::Child::start({.program = *kClient,
-                                         .arguments = {"--config", *kClientConfig},
+                                         .arguments = clientArguments,
                                          .output = configuration.path("play.client_log").value_or(""),
                                          .stopsWithThis = true,
                                          .given = kOwnPlayer});
@@ -371,7 +477,7 @@ int main(int argc, char** argv) {
     bool listening = false;
     while (!client->exited().has_value() && !server->exited().has_value() &&
            !stopAsked.load(std::memory_order_acquire)) {
-        listening = listening || written(*kFingerprint);
+        listening = listening || written(kFingerprint);
         if (!listening && std::chrono::steady_clock::now() > kUntil) {
             break;
         }

@@ -28,7 +28,7 @@ tree=out/clang-development
 /tmp/runners/runners
 ```
 
-The launcher starts the game's dedicated server on this machine, then a client pinned to it. Runners is a 2D platformer, played with the keyboard or a gamepad. The other samples under `games/` export the same way: `plaza` (3D), `tycoon` (Stalls, a small tycoon), `gale` (ships on a sea), `quarry`, `lighting`.
+The launcher starts the game's dedicated server on this machine and, beside it, a client pinned to it. Runners is a 2D platformer, played with the keyboard or a gamepad. The other samples under `games/` export the same way: `plaza` (3D), `tycoon` (Stalls, a small tycoon), `gale` (ships on a sea), `quarry`, `lighting`.
 
 ## Make a game
 

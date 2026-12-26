@@ -13,6 +13,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #if defined(_WIN32)
 #include <cstdint>
@@ -207,12 +209,43 @@ const std::atomic<bool>& stopRequested() noexcept {
     return stopped;
 }
 
+/// The key a line of a configuration sets, or nothing for a comment or a blank.
+std::string_view keyOf(std::string_view line) noexcept {
+    constexpr std::string_view kBlank = " \t\r";
+    std::string_view key = line.substr(0, std::min(line.find('='), line.size()));
+    key.remove_prefix(std::min(key.find_first_not_of(kBlank), key.size()));
+    key = key.substr(0, key.find_last_not_of(kBlank) + 1);
+    return key.starts_with('#') ? std::string_view{} : key;
+}
+
+/// `text` without the lines that set a key `line` sets, and `line` after it.
+void setInstead(std::string& text, std::string_view line) {
+    const std::string_view kKey = keyOf(line);
+    std::string kept;
+    for (std::string_view rest = text; !rest.empty();) {
+        const std::string_view kLine = rest.substr(0, rest.find('\n'));
+        rest.remove_prefix(std::min(kLine.size() + 1, rest.size()));
+        if (kKey.empty() || keyOf(kLine) != kKey) {
+            kept += std::string{kLine} + "\n";
+        }
+    }
+    text = kept + std::string{line} + "\n";
+}
+
+/// Whether a value given on the command line stays one line of a configuration.
+bool oneLine(std::string_view text) noexcept {
+    return std::ranges::none_of(text, [](char each) {
+        return static_cast<unsigned char>(each) < 0x20 || each == 0x7F;
+    });
+}
+
 int hostMain(int argc, char** argv, const ProcessEntry& entry) {
     const auto kName = static_cast<int>(entry.name.size());
     std::string configurationText;
     // Relative paths in the configuration are under its own directory, so
     // where the process starts from never changes what it names.
     std::string base;
+    std::vector<std::string_view> settings;
     for (int index = 1; index < argc; ++index) {
         const std::string_view kArgument{argv[index]};
         if (kArgument == "--config" && index + 1 < argc) {
@@ -222,6 +255,12 @@ int hostMain(int argc, char** argv, const ProcessEntry& entry) {
                 std::fprintf(stderr, "%.*s: cannot read the configuration file\n", kName, entry.name.data());
                 return exitCode(HostExit::InvalidInvocation);
             }
+        } else if (kArgument == "--set" && index + 1 < argc) {
+            settings.emplace_back(argv[++index]);
+            if (!oneLine(settings.back()) || !settings.back().contains('=') || keyOf(settings.back()).empty()) {
+                std::fprintf(stderr, "%.*s: --set takes <key>=<value>\n", kName, entry.name.data());
+                return exitCode(HostExit::InvalidInvocation);
+            }
         } else if (!entry.fileKey.empty() && !kArgument.starts_with("--")) {
             // A file opened with the program: one line of the
             // configuration, so a path holding a line's end or another
@@ -229,17 +268,20 @@ int hostMain(int argc, char** argv, const ProcessEntry& entry) {
             // refused.
             std::error_code error;
             const std::string kOpened = std::filesystem::absolute(argv[index], error).generic_string();
-            if (error || std::ranges::any_of(kOpened, [](char each) {
-                    return static_cast<unsigned char>(each) < 0x20 || each == 0x7F;
-                })) {
+            if (error || !oneLine(kOpened)) {
                 std::fprintf(stderr, "%.*s: the file's path cannot be read\n", kName, entry.name.data());
                 return exitCode(HostExit::InvalidInvocation);
             }
             configurationText += "\n" + std::string{entry.fileKey} + " = " + kOpened + "\n";
         } else {
-            std::fprintf(stderr, "usage: %.*s [--config <file>]\n", kName, entry.name.data());
+            std::fprintf(stderr, "usage: %.*s [--config <file>] [--set <key>=<value>]...\n", kName, entry.name.data());
             return exitCode(HostExit::InvalidInvocation);
         }
+    }
+    // In place of what the file says, for whoever starts the program with a file
+    // that is not theirs to write.
+    for (const std::string_view kSetting : settings) {
+        setInstead(configurationText, kSetting);
     }
     // The program's own defaults where the file names none of a key.
     if (!entry.defaults.empty()) {

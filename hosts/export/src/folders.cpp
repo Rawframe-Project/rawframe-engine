@@ -204,7 +204,6 @@ bool writeNative(const Exported& exported, const std::array<fs::path, 4>& progra
         "scene.pipeline_states = pipelines.states\nwindow.title = " +
         exported.title + "\n" + kContent +
         "kest.plan_only = true\nnetwork.quic.pin_file = fingerprint\n"
-        "network.quic.pin_awaited = true\n"
         "bots.endpoint = 127.0.0.1:" +
         exported.port + "\n" +
         (exported.headset ? "# Shown on a headset where the system's OpenXR runtime has one, played\n"
@@ -213,13 +212,17 @@ bool writeNative(const Exported& exported, const std::array<fs::path, 4>& progra
         (!exported.icon.empty() ? "# The game's own icon on its window.\nwindow.icon = icon.ktx2\n" : std::string{});
     const std::string kPlay =
         "# Run " + exported.launcher + kSuffix +
-        " to play: it starts the server, then the client.\n"
+        " to play: it starts the server and the client side by side.\n"
         "play.server = rawframe-server" +
         kSuffix + "\nplay.server_config = server.conf\nplay.server_log = server.log\n" +
         "play.client = rawframe-client" + kSuffix +
         "\nplay.client_config = client.conf\nplay.client_log = client.log\n"
-        "play.fingerprint = fingerprint\nplay.title = " +
+        "play.title = " +
         exported.title + "\n" +
+        (exported.portGiven ? std::string{}
+                            : "# On a port nothing holds as it starts, so it can be started twice; without this\n"
+                              "# line, on the one in server.conf and client.conf.\n"
+                              "play.free_port = true\n") +
         (exported.follow.has_value()
              ? "# Before each play, the game's channel followed and its Release installed.\n"
                "play.installer = rawframe-install" +

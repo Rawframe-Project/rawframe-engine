@@ -6,10 +6,9 @@
 // the folder's library, which pins the publisher's key set, and named by a
 // Composition), copies the dedicated server, the client, and the launcher
 // beside it, and writes their configurations: the launcher starts the
-// server on this machine's loopback at the port given (by default one of
-// 20000 to 29999 taken from the game's resource identity, so two exported
-// games can run at once), and the client,
-// pinned to the certificate the server makes as it starts, plays it.
+// server on this machine's loopback, at the port given or else at one nothing
+// holds, and beside it the client, which plays it pinned to the certificate the
+// server makes as it starts.
 //
 //   rawframe-export <game directory> <output directory> [--game <file>]
 //                   [--port <port>] [--version <version>] [--tools <directory>]
@@ -365,7 +364,7 @@ std::string controlsOf(const std::filesystem::path& game, const std::string& gam
 std::string
 howToPlay(const std::filesystem::path& game, const std::string& gameFile, const std::string& launcher, bool headset) {
     std::string text = "To play, run " + launcher +
-                       " in this folder: it starts the game's server, then the game in a window.\n"
+                       " in this folder: it starts the game's server and the game in a window.\n"
                        "Closing the window ends both. The server's and the game's records are\n"
                        "written beside them, in server.log and client.log. F11, or Alt and Enter,\n"
                        "puts the window on the whole screen and back; window.fullscreen = true in\n"
@@ -783,7 +782,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     const std::string& kGameResource = *kResource;
-    if (!port.has_value()) {
+    const bool kPortGiven = port.has_value();
+    if (!kPortGiven) {
         port = portOf(kGameResource);
     }
 
@@ -883,6 +883,7 @@ int main(int argc, char** argv) {
                              .channel = channel,
                              .gameResource = kGameResource,
                              .port = *port,
+                             .portGiven = kPortGiven,
                              .title = title,
                              .suffix = kSuffix,
                              .launcher = launcherOf(kName),
