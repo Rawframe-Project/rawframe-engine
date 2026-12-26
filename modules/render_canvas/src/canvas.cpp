@@ -77,6 +77,7 @@ struct Canvas::State {
     std::vector<world::ColumnQuery> effectQueries;
     std::vector<rawframe::particles::VfxInstance> effects;
     std::optional<schema::ComponentRuntimeId> pose;
+    std::optional<schema::ComponentRuntimeId> velocity;
     std::optional<schema::ComponentRuntimeId> layer;
     std::vector<std::uint32_t> hiddenLayers;
     std::uint64_t spritesHidden = 0;
@@ -331,6 +332,9 @@ result::Result<std::unique_ptr<Canvas>> Canvas::create(const schema::SchemaRegis
     if (const auto kPose = registry.find(physics2d::Pose2D::kComponentTypeId)) {
         state->pose = *kPose;
     }
+    if (const auto kVelocity = registry.find(physics2d::Velocity2D::kComponentTypeId)) {
+        state->velocity = *kVelocity;
+    }
     if (const auto kLayer = registry.find(world::Layer::kComponentTypeId)) {
         state->layer = *kLayer;
     }
@@ -470,6 +474,12 @@ void Canvas::extract(world::World& world) {
                     instance.position = {pose->x, pose->y, 0};
                     if (const float kHalf = std::atan2(pose->s, pose->c) / 2; pose->c != 0 || pose->s != 0) {
                         instance.rotation = {0, 0, std::sin(kHalf), std::cos(kHalf)};
+                    }
+                }
+                if (state.velocity) {
+                    if (const auto* goes = static_cast<const physics2d::Velocity2D*>(
+                            world.getErased(instance.entity, *state.velocity))) {
+                        instance.velocity = {goes->x, goes->y, 0};
                     }
                 }
                 state.effects.push_back(instance);

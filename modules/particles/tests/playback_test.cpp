@@ -265,6 +265,62 @@ RAWFRAME_TEST(AWarmEffectIsInFullFlowAtOnce) {
     }
 }
 
+RAWFRAME_TEST(AWarmEffectHasComeTheWayItGoes) {
+    // One that has gone six meters a second for two seconds, and the same that
+    // starts there warm: its steam stands along the way and not in one place.
+    vfx::Vfx goes = effectOf({steam()});
+    goes.emitters[0].inherit = 0;
+    const auto kReach = [](const Frame& frame) {
+        std::array<float, 2> reach{};
+        for (const ParticleRecord& kRecord : frame.records) {
+            reach[0] = std::min(reach[0], kRecord.place[0]);
+            reach[1] += kRecord.place[0] / static_cast<float>(frame.records.size());
+        }
+        return reach;
+    };
+    Rig rig{goes};
+    rig.place(-15).position[0] = -12;
+    static_cast<void>(rig.update(0));
+    for (int step = 1; step <= 32; ++step) {
+        rig.effects[0].position[0] = -12 + (6 * 0.0625 * step);
+        static_cast<void>(rig.update(0.0625F));
+    }
+    goes.warmup = 2;
+    Rig warm{goes};
+    warm.place(-15).velocity = {6, 0, 0};
+    static_cast<void>(warm.update(0));
+    const std::array<float, 2> kWent = kReach(rig.frame);
+    const std::array<float, 2> kWarm = kReach(warm.frame);
+    std::printf("steam of one that went %.2f to its mean of %.2f, of a warm one %.2f to %.2f\n",
+                static_cast<double>(kWent[0]),
+                static_cast<double>(kWent[1]),
+                static_cast<double>(kWarm[0]),
+                static_cast<double>(kWarm[1]));
+    RAWFRAME_EXPECT(kWent[1] < -2 && near(kWarm[0], kWent[0], 0.4F) && near(kWarm[1], kWent[1], 0.2F));
+    RAWFRAME_EXPECT(warm.frame.records.size() + 2 >= rig.frame.records.size());
+}
+
+RAWFRAME_TEST(AWarmEffectThatJumpedHasComeNoWay) {
+    // Faster than an emitter may go, one farther than a place may be, and one
+    // from the edge of all places: each plays, and as one that stands does.
+    vfx::Vfx warm = effectOf({steam()});
+    warm.warmup = 2;
+    const auto kPlayed = [&warm](const Vector& velocity, double x) {
+        Rig rig{warm};
+        VfxInstance& made = rig.place(-15);
+        made.velocity = velocity;
+        made.position[0] = x;
+        rig.viewer.eye[0] = x;
+        return rig.run(2, 0.0625F).records;
+    };
+    const std::vector<ParticleRecord> kStands = kPlayed({}, 0);
+    RAWFRAME_EXPECT(kStands.size() > 60);
+    RAWFRAME_EXPECT(kPlayed({150, 0, 0}, 0) == kStands);
+    RAWFRAME_EXPECT(kPlayed({1e30F, 0, 0}, 0) == kStands);
+    constexpr double kEdge = -4503599627370496.0;
+    RAWFRAME_EXPECT(!kPlayed({}, kEdge).empty() && kPlayed({50, 0, 0}, kEdge) == kPlayed({}, kEdge));
+}
+
 RAWFRAME_TEST(AnEffectStartsOverWhenToldTo) {
     vfx::Emitter once = steam();
     once.rate = 0;

@@ -131,13 +131,15 @@ using TrailInstance = RibbonInstance<Trail>;
 using BeamInstance = RibbonInstance<Beam>;
 
 /// An effect an entity plays, as an extract stage copies it out: its pose's
-/// place and turn, a unit quaternion.
+/// place and turn, a unit quaternion; and how fast it goes, in meters a second,
+/// nought where its World does not say. One that starts warm has come that way.
 struct VfxInstance {
     world::EntityHandle entity;
     std::uint32_t component = 0;
     VfxPlayer player;
     std::array<double, 3> position{};
     std::array<float, 4> rotation{0, 0, 0, 1};
+    Vector velocity{};
 };
 
 /// The documents of the effects a game's components name, by the identity
