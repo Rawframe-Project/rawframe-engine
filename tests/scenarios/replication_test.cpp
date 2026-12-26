@@ -69,6 +69,29 @@ RAWFRAME_TEST(AClientMirrorsTheServerAndDrivesItsPlayer) {
                     kEach[0].inputWindows == kTotals.inputWindows && kEach[0].inputBytes == kTotals.inputBytes &&
                     kEach[0].divergences == 0);
 
+    // What a picture shows in their stead is gone before the client foresees a
+    // tick and before it hears: these rest, so nobody would send them again.
+    const std::vector<float> kStand = scenario.othersAt();
+    const auto kShowElsewhere = [&] {
+        const Position kElsewhere{.x = 77, .y = 7};
+        auto shown = world::Query<world::Read<Position>>::resolve(*scenario.schema);
+        std::vector<world::EntityHandle> all;
+        shown->forEach(scenario.clientWorld, [&all](world::EntityHandle entity, const Position&) {
+            all.push_back(entity);
+        });
+        for (const world::EntityHandle kEach : all) {
+            scenario.client->instead().show(
+                scenario.clientWorld, kEach, kPosition.id, std::as_bytes(std::span{&kElsewhere, 1}));
+        }
+        return scenario.othersAt() == std::vector<float>(3, 77);
+    };
+    const Steer kStill{};
+    RAWFRAME_EXPECT(kStand == (std::vector<float>{0, 10, 20}) && kShowElsewhere());
+    RAWFRAME_EXPECT(scenario.client->submitInput(std::as_bytes(std::span{&kStill, 1})).has_value());
+    RAWFRAME_EXPECT(scenario.othersAt() == kStand && kShowElsewhere());
+    scenario.client->pump();
+    RAWFRAME_EXPECT(scenario.othersAt() == kStand);
+
     // A prop destroyed on the server is retired on the client.
     RAWFRAME_EXPECT(scenario.serverWorld.destroy(props[1]).has_value());
     for (int step = 0; step < 10; ++step) {

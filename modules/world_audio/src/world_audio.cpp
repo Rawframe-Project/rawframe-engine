@@ -60,6 +60,7 @@ struct Tracked {
 
 struct WorldAudio::State {
     audio::Sounds* sounds = nullptr;
+    const world_kest::ShownRiders* riders = nullptr;
     WorldAudioSettings settings;
     WorldAudioStatistics statistics;
     /// One per emitter component, in the settings' order.
@@ -179,6 +180,12 @@ struct WorldAudio::State {
         return kFound == settings.sounds.end() ? std::nullopt : std::optional{kFound->second};
     }
 
+    [[nodiscard]] audio::Position shiftedIn(const world::World& world, world::EntityHandle entity) const noexcept {
+        const std::array<float, 3> kBy =
+            riders != nullptr ? world_kest::shiftOf(*riders, world, entity) : std::array<float, 3>{};
+        return audio::Position{.x = kBy[0], .y = kBy[1], .z = kBy[2]};
+    }
+
     /// Where an entity is, which way is its right, and which way it faces
     /// (-Z turned by a 3D pose, +X by a 2D one), from its pose; a 3D pose
     /// moved and turned by a headset's `head` in it.
@@ -201,7 +208,8 @@ struct WorldAudio::State {
                                                     .y = static_cast<float>(pose->y) + at[1],
                                                     .z = static_cast<float>(pose->z) + at[2]},
                                        .right = {.x = kRight[0], .y = kRight[1], .z = kRight[2]},
-                                       .forward = {.x = kForward[0], .y = kForward[1], .z = kForward[2]}};
+                                       .forward = {.x = kForward[0], .y = kForward[1], .z = kForward[2]},
+                                       .shifted = shiftedIn(world, entity)};
             }
         }
         if (pose2d) {
@@ -211,7 +219,8 @@ struct WorldAudio::State {
                 return audio::Listener{
                     .position = {.x = static_cast<float>(pose->x), .y = static_cast<float>(pose->y), .z = 0},
                     .right = kAlong,
-                    .forward = kAlong};
+                    .forward = kAlong,
+                    .shifted = shiftedIn(world, entity)};
             }
         }
         return std::nullopt;
@@ -421,7 +430,7 @@ struct WorldAudio::State {
                 follow.continuous.reset();
             } else if (follow.continuous) {
                 if (kAt) {
-                    sounds->move(*follow.continuous, *kAt, kFacing);
+                    sounds->move(*follow.continuous, *kAt, kFacing, kPlace ? kPlace->shifted : audio::Position{});
                 }
                 sounds->give(*follow.continuous, given);
             }
@@ -551,6 +560,10 @@ WorldAudio::create(const schema::SchemaRegistry& registry, audio::Sounds& sounds
 
 void WorldAudio::bindListener(std::optional<world::EntityHandle> entity) {
     state_->bound = entity;
+}
+
+void WorldAudio::setRiders(const world_kest::ShownRiders* riders) noexcept {
+    state_->riders = riders;
 }
 
 void WorldAudio::update(world::World& world, float seconds, double shown, const std::optional<HeadPose>& head) {

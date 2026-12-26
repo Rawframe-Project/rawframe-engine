@@ -1368,7 +1368,12 @@ RAWFRAME_TEST(AttachedEntitiesFollowTheirParentsInChains) {
     const world::EntityHandle kHand = attached(scene, {.parent = kCart, .x = 1, .qy = 0.7071068F, .qw = 0.7071068F});
     const world::EntityHandle kArm = attached(scene, {.parent = kCart, .z = 2});
     scene.world.get(kHand, *scene.schema->key<Attach3D>())->parent = kArm;
+    // One let go names itself: it stays, and what hangs on it still follows.
+    const world::EntityHandle kLoose = attached(scene, {.x = 5});
+    scene.world.get(kLoose, *scene.schema->key<Attach3D>())->parent = kLoose;
+    const world::EntityHandle kOnLoose = attached(scene, {.parent = kLoose, .x = 1});
     scene.run(60);
+    RAWFRAME_EXPECT(scene.pose(kLoose).x == 0 && scene.pose(kOnLoose).x == 1);
     // A second on: the cart at x 1, turned a quarter; its +z offset now
     // points along +x, and the hand's +x, turned with it, along -z.
     const Pose3D& kCartPose = scene.pose(kCart);

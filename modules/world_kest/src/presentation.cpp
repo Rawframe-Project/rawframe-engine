@@ -17,12 +17,14 @@
 #include "rawframe/world_kest/errors.h"
 #include "rawframe/world_kest/frame_doors.h"
 #include "rawframe/world_kest/kest_systems.h"
+#include "rawframe/world_kest/shown_riders.h"
 #include "rawframe/world_kest/sound_doors.h"
 #include "rawframe/world_kest/starts.h"
 #include "rawframe/world_kest/ui_queries.h"
 #include "rawframe/world_kest/view_doors.h"
 #include "rawframe/world_replication/client_worlds.h"
 #include "rawframe/world_runtime/system_failures.h"
+#include "riders.h"
 #include "sequences.h"
 #include "splines.h"
 #include "ui_doors.h"
@@ -102,6 +104,10 @@ struct ClientPresentation::State {
         std::optional<world::ColumnQuery> query;
     };
     std::vector<Attached> attached;
+    /// What rides in another entity of `carried`.
+    const world::World* carried = nullptr;
+    std::optional<Riders2D> flatRiders;
+    std::optional<Riders3D> riders;
     world::TickIndex tick;
     /// The frames the frame systems ran for.
     world::TickIndex frame;
@@ -347,7 +353,11 @@ ClientPresentation::~ClientPresentation() = default;
 
 result::Result<std::unique_ptr<ClientPresentation>> ClientPresentation::create(PresentationSettings settings) {
     const GameDescription& game = *settings.game;
-    if (game.presentation.empty() && game.presented.empty() && game.framed.empty() && !settings.animation.has_value()) {
+    const bool kRiders = std::ranges::any_of(game.replicated, [](const std::string& name) {
+        return name == physics3d::Attach3D::kComponentName || name == physics2d::Attach2D::kComponentName;
+    });
+    if (game.presentation.empty() && game.presented.empty() && game.framed.empty() && !settings.animation.has_value() &&
+        !kRiders) {
         return std::unique_ptr<ClientPresentation>{};
     }
     auto state = std::make_unique<State>();
@@ -439,6 +449,32 @@ result::Status ClientPresentation::present(world::World& mirror,
     state.failures.report(kReport, shown, rate, emitter);
     if (state.animation != nullptr) {
         RAWFRAME_TRY(state.animation->play(mirror, rate));
+    }
+    return {};
+}
+
+result::Status ClientPresentation::carry(world::World& mirror,
+                                         world_replication::ShownInstead& instead,
+                                         float seconds,
+                                         ShownRiders& shown) {
+    State& state = *state_;
+    if (state.carried != &mirror) {
+        const schema::SchemaRegistry& registry = mirror.registry();
+        state.riders.reset();
+        state.flatRiders.reset();
+        if (registry.find(physics3d::Attach3D::kComponentTypeId).has_value()) {
+            RAWFRAME_TRY_ASSIGN(state.riders, Riders3D::resolve(registry));
+        }
+        if (registry.find(physics2d::Attach2D::kComponentTypeId).has_value()) {
+            RAWFRAME_TRY_ASSIGN(state.flatRiders, Riders2D::resolve(registry));
+        }
+        state.carried = &mirror;
+    }
+    if (state.riders.has_value()) {
+        state.riders->carry(mirror, instead, seconds, shown);
+    }
+    if (state.flatRiders.has_value()) {
+        state.flatRiders->carry(mirror, instead, seconds, shown);
     }
     return {};
 }
@@ -535,8 +571,11 @@ constexpr std::string_view kPresentedMaybe[] = {kPresentationPlan.name,
                                                 kPresentationStarts.name};
 constexpr std::uint64_t kMostTicksPerFrame = 4;
 constexpr std::uint32_t kServer = composition::only(composition::TargetRole::DedicatedServer);
-constexpr std::string_view kPresentedProvided[] = {
-    world_animation::kPresentedPoses.name, kPresentedVolumes.name, kPresentedDrawings.name, kPresentedCursor.name};
+constexpr std::string_view kPresentedProvided[] = {world_animation::kPresentedPoses.name,
+                                                   kPresentedVolumes.name,
+                                                   kPresentedDrawings.name,
+                                                   kPresentedCursor.name,
+                                                   kShownRiders.name};
 
 /// Presents the Worlds of the process's local players, each a frame,
 /// and tells what draws them the poses it played them with.
@@ -614,6 +653,9 @@ public:
         if (capability == kPresentedDrawings.name) {
             return composition::provideAs<PresentedDrawings>(drawings_);
         }
+        if (capability == kShownRiders.name) {
+            return composition::provideAs<ShownRiders>(riders_);
+        }
         return {};
     }
 
@@ -647,12 +689,18 @@ public:
         const std::uint64_t kTicks = rate_.ticksIn(owed_);
         owed_.nanoseconds -=
             static_cast<std::int64_t>(kTicks * std::uint64_t{rate_.seconds} * 1'000'000'000U / rate_.ticks);
+        riders_.shifts.clear();
         for (std::size_t player = 0; player < presented_.size(); ++player) {
             Presented& each = presented_[player];
             const std::size_t kClient = player == 0 ? clients_->playerClient().value_or(0) : player;
             const world_replication::ClientView kView = clients_->client(kClient);
             if (kView.world == nullptr) {
                 continue;
+            }
+            // An editor's World is no mirror: what is written into it stays.
+            if (kView.instead != nullptr &&
+                !went(each.presentation->carry(*kView.world, *kView.instead, kSeconds, riders_))) {
+                return;
             }
             // What arrived since the last frame is read by its first tick; a
             // frame with no tick leaves it for the next.
@@ -753,6 +801,7 @@ private:
     /// The player's volumes its present systems set.
     PresentedVolumes volumes_;
     PresentedCursor cursor_;
+    ShownRiders riders_;
     PresentedDrawings drawings_;
     /// Each local player's presentation, and the game messages it has read.
     struct Presented {

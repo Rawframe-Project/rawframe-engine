@@ -76,6 +76,7 @@ struct ReplicationClient::State {
     std::optional<Prediction> prediction;
     std::optional<Interpolation> interpolation;
     std::optional<TickBlend> tickBlend;
+    ShownInstead instead;
     /// Table indices of the neighborhood components, and scratch.
     std::vector<std::size_t> neighborhood;
     std::vector<NeighborValue> neighborValues;
@@ -820,6 +821,7 @@ result::Status ReplicationClient::connect(const network::Endpoint& endpoint, con
 
 void ReplicationClient::pump() {
     State& state = *state_;
+    state.instead.putBack(*state.world);
     state.events.clear();
     state.sessions->pump(state.events);
     for (const network::SessionEvent& event : state.events) {
@@ -993,8 +995,13 @@ void ReplicationClient::skipInputTo(std::uint64_t tick) noexcept {
     state_->session.nextInputTick = std::max(state_->session.nextInputTick, tick);
 }
 
+ShownInstead& ReplicationClient::instead() noexcept {
+    return state_->instead;
+}
+
 result::Status ReplicationClient::sampleInput(std::span<const std::byte> value) {
     State& state = *state_;
+    state.instead.putBack(*state.world);
     if (!state.session.accept || !state.settings.input || value.size() != state.settings.input->size) {
         return refuse(result::ErrorClass::FailedPrecondition,
                       ReplicationError::InputRefused,

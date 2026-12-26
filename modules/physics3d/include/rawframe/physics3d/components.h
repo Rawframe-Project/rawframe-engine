@@ -346,7 +346,8 @@ struct Joint3D {
 /// in the parent's frame, after every step. A rotation of all noughts is
 /// taken as none. Attachments chain, parents before children; one whose
 /// parent has no pose, or that is its own ancestor, or that has a body
-/// (whose pose is the physics world's) is left where it is.
+/// (whose pose is the physics world's) is left where it is. One that names
+/// itself is attached to nothing.
 struct Attach3D {
     static constexpr schema::ComponentTypeId kComponentTypeId =
         schema::ComponentTypeId::fromText("488b47cb-ae24-4d20-b8c7-bbc9a8176743");
@@ -361,6 +362,9 @@ struct Attach3D {
     float qz = 0;
     float qw = 0;
 };
+
+/// Where what is attached by `attach` is, its parent at `parent`.
+[[nodiscard]] Pose3D placed(const Pose3D& parent, const Attach3D& attach) noexcept;
 
 /// A force and a torque that act on a dynamic body through every step while
 /// the entity holds them, unlike an Impulse3D, which acts once: a thruster,
