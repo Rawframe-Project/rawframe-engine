@@ -894,7 +894,11 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(occlusion->addPasses(models->solidDepth(), models->surfaces()));
         RAWFRAME_TRY(contact->addPasses(
             models->solidDepth(), models->surfaces(), models->surfaced(), *land, resourceOf(textures->resource(0))));
-        RAWFRAME_TRY(shades->addPasses(reads, models->solidDepth(), models->surfaces()));
+        RAWFRAME_TRY(
+            shades->addPasses(reads,
+                              models->solidDepth(),
+                              models->surfaces(),
+                              temporal->enabled() && temporal->reused() ? temporal->before() : mrhiResourceId{}));
         RAWFRAME_TRY(models->addWaterPrepass(reads));
         // Behind every depth that may hide a mirror, or hold it.
         RAWFRAME_TRY(sight->addPass(open, models->depth()));

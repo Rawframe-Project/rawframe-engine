@@ -152,15 +152,24 @@ result::Status LampShades::add(mrhiResourceId into, std::vector<mrhiAccess> read
     return {};
 }
 
-result::Status
-LampShades::addPasses(const std::vector<mrhiAccess>& lamps, mrhiResourceId depth, mrhiResourceId surfaces) {
+result::Status LampShades::addPasses(const std::vector<mrhiAccess>& lamps,
+                                     mrhiResourceId depth,
+                                     mrhiResourceId surfaces,
+                                     mrhiResourceId seen) {
     if (!enabled_) {
         return {};
     }
     lamps_ = lamps;
     depth_ = depth;
     surfaces_ = surfaces;
-    RAWFRAME_TRY(add(found_, {}, "lamp shades", finding_));
+    // How far each place went tells where it was in the picture before.
+    seen_ = joins() ? seen : mrhiResourceId{};
+    block_.state[3] = seen_.index1 != 0 ? 1.0F : 0.0F;
+    std::vector<mrhiAccess> asked;
+    if (seen_.index1 != 0) {
+        asked = {wholeOf(seen_, mrhi_accessSampled), wholeOf(went_, mrhi_accessSampled)};
+    }
+    RAWFRAME_TRY(add(found_, std::move(asked), "lamp shades", finding_));
     RAWFRAME_TRY(add(even_, {wholeOf(found_, mrhi_accessSampled)}, "lamp shades evened", evening_));
     std::vector<mrhiAccess> joined = {wholeOf(even_, mrhi_accessSampled)};
     if (joins()) {
@@ -191,7 +200,9 @@ result::Status LampShades::draw(mrhiPassId pass,
                                 const Asked& pipeline,
                                 const std::array<mrhiBinding, kTableSlots>& table,
                                 const std::array<mrhiResourceId, 3>& pictures) {
-    const std::array<mrhiBinding, 11> kBindings = {bufferAt(0, blockResource_, sizeof(ShadeBlock)),
+    mrhiBinding exposure = table[8];
+    exposure.slot = 11;
+    const std::array<mrhiBinding, 12> kBindings = {bufferAt(0, blockResource_, sizeof(ShadeBlock)),
                                                    depthAt(1, depth_),
                                                    textureAt(2, surfaces_),
                                                    table[3],
@@ -201,7 +212,8 @@ result::Status LampShades::draw(mrhiPassId pass,
                                                    table[7],
                                                    textureAt(8, pictures[0]),
                                                    textureAt(9, pictures[1]),
-                                                   textureAt(10, pictures[2])};
+                                                   textureAt(10, pictures[2]),
+                                                   exposure};
     if (mrhiResult outcome = mrhi_success;
         (outcome = mrhiPass_Begin(native_, pass)) != mrhi_success ||
         (outcome = mrhiPass_SetGraphicsPipeline(native_, pass, pipeline.pipeline)) != mrhi_success ||
@@ -219,7 +231,10 @@ LampShades::record(const Pipelines& pipelines, const std::array<mrhiBinding, kTa
         return {};
     }
     none_ = none;
-    RAWFRAME_TRY(draw(finding_, pipelines.shadesFind, table, {none, none, none}));
+    RAWFRAME_TRY(draw(finding_,
+                      pipelines.shadesFind,
+                      table,
+                      seen_.index1 != 0 ? std::array{none, seen_, went_} : std::array{none, none, none}));
     RAWFRAME_TRY(draw(evening_, pipelines.shadesEven, table, {found_, none, none}));
     return draw(joining_, pipelines.shadesJoin, table, {even_, joins() ? before_ : none, joins() ? went_ : none});
 }

@@ -18,7 +18,8 @@ namespace rawframe::render_scene_gpu {
 /// What the lamps' shades read (std140): the jittered view, from the eye-relative
 /// World to clip space, and its inverse; the
 /// clusters' grid and depths and the way ahead, as the frame's block has them;
-/// and the frame's place in the noise with how much of it is new, one for all.
+/// and the frame's place in the noise with how much of it is new, one for all, and
+/// one where the whole picture before is there to see by.
 struct ShadeBlock {
     Matrix4 toClip{};
     Matrix4 toPoint{};
@@ -66,8 +67,11 @@ public:
     [[nodiscard]] mrhiResourceId left() const noexcept;
 
     /// Its passes before the models, after the prepass that wrote `depth` and
-    /// `surfaces`, with `lamps`, what reading the lamps and their squares takes.
-    result::Status addPasses(const std::vector<mrhiAccess>& lamps, mrhiResourceId depth, mrhiResourceId surfaces);
+    /// `surfaces`, with `lamps`, what reading the lamps, their squares and the
+    /// exposure takes. `seen` is the whole picture before, none where there is
+    /// none: lamps too faint beside it are not asked.
+    result::Status
+    addPasses(const std::vector<mrhiAccess>& lamps, mrhiResourceId depth, mrhiResourceId surfaces, mrhiResourceId seen);
     /// Its pass after them: `motion` kept for the next frame.
     result::Status addKeeping(mrhiResourceId motion);
 
@@ -119,6 +123,7 @@ private:
     mrhiResourceId depth_{};
     mrhiResourceId surfaces_{};
     mrhiResourceId none_{};
+    mrhiResourceId seen_{};
     mrhiResourceId found_{};
     mrhiResourceId even_{};
     mrhiResourceId joined_{};
