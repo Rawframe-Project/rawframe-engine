@@ -6,6 +6,7 @@
 // proves the cook. Import tooling only: nothing here enters a client or a
 // server.
 
+#include "rawframe/audio/sounds.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/content/identity.h"
 #include "rawframe/content/sidecar.h"
@@ -224,6 +225,8 @@ struct CookRequest {
     /// The `variants_per_package`: the most material variants the
     /// artifacts' reports may count together.
     std::int64_t maximumVariants = 4096;
+    /// What a client holds of a game's sounds decoded.
+    std::int64_t heldSoundBytes = static_cast<std::int64_t>(audio::kHeldSoundBytes);
     /// How many sources are cooked at once. What is published, its order and
     /// what is reported are the same for any number.
     std::size_t atOnce = 1;
@@ -262,6 +265,17 @@ struct CookReport {
         std::int64_t height = 0;
     };
     std::map<std::string, Uncompressed, std::less<>> uncompressed;
+    /// The games whose sounds, but for those streamed or on demand, take more
+    /// decoded than a client holds, by source: how much, and the clips that do,
+    /// each by its source, the longest first.
+    struct HeldSounds {
+        std::int64_t bytes = 0;
+        std::vector<std::pair<std::string, std::int64_t>> clips;
+    };
+    std::map<std::string, HeldSounds, std::less<>> heldSounds;
+    /// The games whose sounds play what no source here cooks to, by source: the
+    /// resources, which another Package has to bring, or no client starts.
+    std::map<std::string, std::vector<std::string>, std::less<>> soundsElsewhere;
     /// Every failure, in source order; any at all publishes nothing.
     std::vector<result::Error> failures;
     /// What a compiler said of a source that failed, whole, by the source

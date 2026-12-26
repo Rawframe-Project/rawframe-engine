@@ -49,6 +49,11 @@ inline constexpr std::size_t kLargestOpusPacket = 1275;
 /// Either cooked form, by its signature.
 [[nodiscard]] result::Result<Clip> decodeCooked(std::span<const std::byte> bytes, const DecodeLimits& limits = {});
 
+/// How many bytes of samples `decodeCooked` makes of it, without decoding it.
+/// Refuses what is no cooked clip by its header.
+[[nodiscard]] result::Result<std::uint64_t> decodedBytes(std::span<const std::byte> bytes,
+                                                         const DecodeLimits& limits = {});
+
 /// A clip as a 16-bit PCM WAVE, samples clipped to the 16-bit range, which
 /// `decodeWav` reads back.
 [[nodiscard]] std::vector<std::byte> encodeWav(const Clip& clip);

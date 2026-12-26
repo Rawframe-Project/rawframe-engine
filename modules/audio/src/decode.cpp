@@ -1,5 +1,6 @@
 #include "rawframe/audio/decode.h"
 
+#include "cooked_opus.h"
 #include "rawframe/audio/errors.h"
 
 #include <algorithm>
@@ -66,9 +67,13 @@ std::optional<Format> readFormat(std::span<const std::byte> chunk) noexcept {
     return kFormat;
 }
 
-} // namespace
+/// A WAVE's format, and its samples as they stand in the file: whole frames.
+struct Wave {
+    Format format;
+    std::span<const std::byte> data;
+};
 
-result::Result<Clip> decodeWav(std::span<const std::byte> bytes, const DecodeLimits& limits) {
+result::Result<Wave> readWave(std::span<const std::byte> bytes, const DecodeLimits& limits) {
     if (bytes.size() > limits.maximumBytes) {
         return bad("the sound is larger than allowed");
     }
@@ -105,17 +110,25 @@ result::Result<Clip> decodeWav(std::span<const std::byte> bytes, const DecodeLim
     if (!format || !haveData) {
         return bad("a WAVE needs a format chunk and a data chunk");
     }
-    const std::size_t kWidth = format->bits / 8;
-    const std::size_t kFrame = kWidth * format->channels;
+    const std::size_t kFrame = std::size_t{format->bits / 8} * format->channels;
     if (data.size() % kFrame != 0) {
         return bad("the data is not whole frames");
     }
     if (data.size() / kFrame > limits.maximumFrames) {
         return bad("the sound is longer than allowed");
     }
+    return Wave{.format = *format, .data = data};
+}
+
+} // namespace
+
+result::Result<Clip> decodeWav(std::span<const std::byte> bytes, const DecodeLimits& limits) {
+    RAWFRAME_TRY_ASSIGN(const Wave kWave, readWave(bytes, limits));
+    const std::span<const std::byte> data = kWave.data;
+    const std::size_t kWidth = kWave.format.bits / 8;
     Clip clip;
-    clip.channels = format->channels;
-    clip.rate = format->rate;
+    clip.channels = kWave.format.channels;
+    clip.rate = kWave.format.rate;
     clip.samples.reserve(data.size() / kWidth);
     for (std::size_t at = 0; at < data.size(); at += kWidth) {
         const std::uint32_t kRaw = little(data, at, kWidth);
@@ -125,6 +138,15 @@ result::Result<Clip> decodeWav(std::span<const std::byte> bytes, const DecodeLim
         clip.samples.push_back(static_cast<float>(kSigned) / static_cast<float>(1U << ((8 * kWidth) - 1)));
     }
     return clip;
+}
+
+result::Result<std::uint64_t> decodedBytes(std::span<const std::byte> bytes, const DecodeLimits& limits) {
+    if (tagIs(bytes, 0, std::string_view{kCookedOpusSignature.data(), kCookedOpusSignature.size()})) {
+        RAWFRAME_TRY_ASSIGN(const CookedOpus kCooked, readCookedOpus(bytes, limits));
+        return std::uint64_t{kCooked.frames} * kCooked.channels * sizeof(float);
+    }
+    RAWFRAME_TRY_ASSIGN(const Wave kWave, readWave(bytes, limits));
+    return kWave.data.size() / (kWave.format.bits / 8) * sizeof(float);
 }
 
 std::vector<std::byte> encodeWav(const Clip& clip) {

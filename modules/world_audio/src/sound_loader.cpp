@@ -4,7 +4,9 @@
 #include "rawframe/world_audio/errors.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <iterator>
+#include <set>
 #include <utility>
 
 namespace rawframe::world_audio {
@@ -20,6 +22,12 @@ result::Result<assets::DecodedForm> decodeClip(const content::VerifiedContent& c
     return assets::DecodedForm{.value = std::make_shared<const audio::Clip>(std::move(clip)), .bytes = kBytes};
 }
 
+/// How much a preloaded variant takes decoded, before anything is decoded.
+result::Result<assets::DecodedForm> measureClip(const content::VerifiedContent& content) {
+    RAWFRAME_TRY_ASSIGN(const std::uint64_t kBytes, audio::decodedBytes(content.bytes()));
+    return assets::DecodedForm{.value = std::make_shared<const std::uint64_t>(kBytes), .bytes = sizeof(kBytes)};
+}
+
 /// A streamed variant: the cooked bytes as they are, decoded as they play.
 result::Result<assets::DecodedForm> keepCooked(const content::VerifiedContent& content) {
     return assets::DecodedForm{.value = content.shared(), .bytes = content.bytes().size()};
@@ -29,7 +37,11 @@ struct Wanted {
     std::size_t sound = 0;
     std::size_t variant = 0;
     bool streamed = false;
-    assets::RequesterId requester;
+    /// Who asked for it; for a preloaded one, once there is room for its sound.
+    assets::RequesterId requester{};
+    bool asked = false;
+    /// Who asked for its size, of a preloaded one.
+    assets::RequesterId measured{};
     /// On demand: whether it was reported arrived or failed.
     bool reported = false;
 };
@@ -45,6 +57,15 @@ struct SoundLoader::State {
     std::vector<std::pair<std::uint64_t, audio::SoundDeclaration>> declared;
     std::unique_ptr<assets::AssetSet> clips;
     std::unique_ptr<assets::AssetSet> cooked;
+    /// The sizes of the preloaded variants, until every sound has its room or is
+    /// known to have none.
+    std::unique_ptr<assets::AssetSet> sizes;
+    /// How many sounds that is so of, in declaration order.
+    std::size_t placed = 0;
+    /// What may be held decoded, and what is spoken for, by clip.
+    std::uint64_t heldBytes = 0;
+    std::uint64_t taken = 0;
+    std::set<content::ResourceId> held;
     /// Every variant asked for at creation, in declaration order.
     std::vector<Wanted> wanted;
     /// Every on-demand variant asked for since, in the order asked.
@@ -72,9 +93,69 @@ void letFailedGo(SoundLoader::State& state) {
         if (!state.failed[wanted.sound]) {
             return false;
         }
-        (wanted.streamed ? *state.cooked : *state.clips).release(wanted.requester);
+        if (wanted.asked) {
+            (wanted.streamed ? *state.cooked : *state.clips).release(wanted.requester);
+        }
         return true;
     });
+}
+
+/// Finds sound `sound` its room and asks for its clips, or fails it; false while
+/// a size of its is not known yet.
+bool place(SoundLoader::State& state, std::size_t sound, std::uint64_t tick) {
+    std::vector<Wanted*> clips;
+    for (Wanted& wanted : state.wanted) {
+        if (wanted.sound == sound && !wanted.streamed) {
+            clips.push_back(&wanted);
+        }
+    }
+    const auto kFail = [&state, sound](result::Error error) {
+        state.failed[sound] = true;
+        state.unread.emplace_back(sound, std::move(error));
+        return true;
+    };
+    const auto kIdOf = [&state, sound](const Wanted& wanted) {
+        return content::ResourceId{state.declared[sound].second.variants[wanted.variant].resource};
+    };
+    if (std::ranges::any_of(clips, [&state](const Wanted* each) {
+            const assets::Readiness kReadiness = state.sizes->readiness(each->measured);
+            return kReadiness != assets::Readiness::Ready && kReadiness != assets::Readiness::Failed;
+        })) {
+        return false;
+    }
+    std::uint64_t more = 0;
+    std::set<content::ResourceId> asked;
+    for (const Wanted* each : clips) {
+        if (const result::Error* error = state.sizes->failure(each->measured); error != nullptr) {
+            return kFail(error->clone());
+        }
+        auto bytes = assets::Assets<std::uint64_t>{*state.sizes}.get(*state.sizes->handle(each->measured), tick);
+        if (!bytes.has_value()) {
+            return kFail(std::move(bytes).error());
+        }
+        if (!state.held.contains(kIdOf(*each)) && asked.insert(kIdOf(*each)).second) {
+            more += **bytes;
+        }
+    }
+    if (more > state.heldBytes - state.taken) {
+        return kFail(
+            result::fail(result::ErrorClass::ResourceExhausted,
+                         kWorldAudioDomain,
+                         code(WorldAudioError::NoRoom),
+                         "the sounds before it leave no room for it among those held decoded: long ones stream")
+                .error());
+    }
+    state.taken += more;
+    state.held.merge(asked);
+    for (Wanted* each : clips) {
+        auto requester = state.clips->request(content::ResourceRef{.id = kIdOf(*each), .type = kClipType});
+        if (!requester.has_value()) {
+            return kFail(std::move(requester).error());
+        }
+        each->requester = *requester;
+        each->asked = true;
+    }
+    return true;
 }
 
 } // namespace
@@ -90,11 +171,18 @@ SoundLoader::create(content::ContentStore& store,
                     execution::OwnerId owner,
                     execution::CancellationScope& parent,
                     const execution::MonotonicSource& clock,
-                    std::vector<std::pair<std::uint64_t, audio::SoundDeclaration>> declared) {
+                    std::vector<std::pair<std::uint64_t, audio::SoundDeclaration>> declared,
+                    std::uint64_t heldBytes) {
     auto state = std::make_unique<State>();
     RAWFRAME_TRY_ASSIGN(
         state->clips,
-        assets::AssetSet::create(store, cpu, owner, parent, clock, {.type = kClipType, .decode = &decodeClip}));
+        assets::AssetSet::create(
+            store, cpu, owner, parent, clock, {.type = kClipType, .decode = &decodeClip, .budgetBytes = heldBytes}));
+    // Beside the clips it reads for, so with half of what a set has under way.
+    RAWFRAME_TRY_ASSIGN(
+        state->sizes,
+        assets::AssetSet::create(
+            store, cpu, owner, parent, clock, {.type = kClipType, .decode = &measureClip, .maximumUnderway = 4}));
     RAWFRAME_TRY_ASSIGN(
         state->cooked,
         assets::AssetSet::create(store, cpu, owner, parent, clock, {.type = kClipType, .decode = &keepCooked}));
@@ -108,11 +196,13 @@ SoundLoader::create(content::ContentStore& store,
             const content::ResourceRef kReference{.id = content::ResourceId{declaration.variants[variant].resource},
                                                   .type = kClipType};
             RAWFRAME_TRY_ASSIGN(const assets::RequesterId kRequester,
-                                (kStreamed ? state->cooked : state->clips)->request(kReference));
-            state->wanted.push_back(
-                Wanted{.sound = sound, .variant = variant, .streamed = kStreamed, .requester = kRequester});
+                                (kStreamed ? state->cooked : state->sizes)->request(kReference));
+            state->wanted.push_back(Wanted{.sound = sound, .variant = variant, .streamed = kStreamed});
+            (kStreamed ? state->wanted.back().requester : state->wanted.back().measured) = kRequester;
+            state->wanted.back().asked = kStreamed;
         }
     }
+    state->heldBytes = heldBytes;
     state->askedFor.assign(declared.size(), false);
     state->failed.assign(declared.size(), false);
     state->declared = std::move(declared);
@@ -121,10 +211,22 @@ SoundLoader::create(content::ContentStore& store,
 
 bool SoundLoader::update(std::uint64_t tick) {
     State& state = *state_;
+    if (state.sizes != nullptr) {
+        state.sizes->update(tick);
+        while (state.placed < state.declared.size() && place(state, state.placed, tick)) {
+            ++state.placed;
+        }
+        if (state.placed == state.declared.size()) {
+            state.sizes.reset();
+        }
+    }
     state.clips->update(tick);
     state.cooked->update(tick);
-    bool ready = true;
+    bool ready = state.sizes == nullptr;
     for (const Wanted& wanted : state.wanted) {
+        if (!wanted.asked) {
+            continue;
+        }
         const assets::AssetSet& set = wanted.streamed ? *state.cooked : *state.clips;
         const assets::Readiness kReadiness = set.readiness(wanted.requester);
         if (kReadiness == assets::Readiness::Failed && !state.failed[wanted.sound]) {
@@ -207,7 +309,7 @@ result::Status SoundLoader::demand(std::size_t sound) {
     for (std::size_t variant = 0; variant < variants.size(); ++variant) {
         const content::ResourceRef kReference{.id = content::ResourceId{variants[variant].resource}, .type = kClipType};
         RAWFRAME_TRY_ASSIGN(const assets::RequesterId kRequester, state.clips->request(kReference));
-        state.demanded.push_back(Wanted{.sound = sound, .variant = variant, .requester = kRequester});
+        state.demanded.push_back(Wanted{.sound = sound, .variant = variant, .requester = kRequester, .asked = true});
     }
     return {};
 }

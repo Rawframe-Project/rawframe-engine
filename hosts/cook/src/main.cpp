@@ -76,6 +76,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -545,6 +546,26 @@ int main(int argc, char** argv) {
                     static_cast<long long>(kSides.height),
                     static_cast<long long>((kSides.width + 3) / 4 * 4),
                     static_cast<long long>((kSides.height + 3) / 4 * 4));
+    }
+    for (const auto& [kGame, kClips] : kReport->soundsElsewhere) {
+        for (const std::string& clip : kClips) {
+            std::printf("%s: a sound plays %s, which is no sound clip among these sources: another Package has to "
+                        "bring it, or no client starts\n",
+                        kGame.c_str(),
+                        clip.c_str());
+        }
+    }
+    for (const auto& [kGame, kHeld] : kReport->heldSounds) {
+        constexpr double kMebibyte = 1024.0 * 1024.0;
+        std::printf("%s: its sounds take %.1f MiB decoded, and a client holds %.0f: the last of them, in the order it "
+                    "declares them, go unheard. The longest:\n",
+                    kGame.c_str(),
+                    static_cast<double>(kHeld.bytes) / kMebibyte,
+                    static_cast<double>(request.heldSoundBytes) / kMebibyte);
+        for (const auto& [kClip, kBytes] : kHeld.clips | std::views::take(8)) {
+            std::printf("  %s, %.1f MiB\n", kClip.c_str(), static_cast<double>(kBytes) / kMebibyte);
+        }
+        std::printf("give a sound of long ones \"loading\": \"stream\", and its clips \"tier\": \"opus\"\n");
     }
     if (kReport->differed > 0) {
         std::printf("%zu differed from what a cook with --once had left in the cache, and took its place: a tool "

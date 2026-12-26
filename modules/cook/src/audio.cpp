@@ -1,11 +1,13 @@
 #include "rawframe/cook/audio.h"
 
+#include "game_sounds.h"
 #include "rawframe/audio_import/import.h"
 #include "rawframe/cook/errors.h"
 #include "rawframe/document/record.h"
 
 #include <array>
 #include <charconv>
+#include <cstdint>
 
 namespace rawframe::cook {
 
@@ -50,10 +52,20 @@ result::Result<std::string> normalize(const Value* settings) {
 
 result::Result<Artifact> cookSound(std::span<const std::byte> source, std::string_view settings, Reads& /*reads*/) {
     RAWFRAME_TRY_ASSIGN(const audio::Clip kClip, audio_import::importSound(source));
+    // Opus is decoded at one rate whatever the clip's is.
+    const auto kDecoded = [&kClip](std::uint32_t rate) {
+        const auto kFrames = static_cast<std::int64_t>(static_cast<std::uint64_t>(kClip.frames()) * rate / kClip.rate);
+        return std::vector<std::pair<std::string, std::int64_t>>{
+            {std::string{kDecodedSoundBytes}, kFrames * kClip.channels * static_cast<std::int64_t>(sizeof(float))}};
+    };
     if (settings == "tier=wave") {
+        auto report = kDecoded(kClip.rate);
+        report.emplace_back(kWaveSound, 1);
         return Artifact{.type = kSoundClipType,
                         .representation = *content::RepresentationId::parse("rawframe.audio.wave"),
-                        .bytes = audio_import::cook(kClip)};
+                        .bytes = audio_import::cook(kClip),
+                        .subassets = {},
+                        .report = std::move(report)};
     }
     constexpr std::string_view kPrefix = "tier=opus;bitrate=";
     std::uint32_t bitrate = 0;
@@ -62,7 +74,9 @@ result::Result<Artifact> cookSound(std::span<const std::byte> source, std::strin
     RAWFRAME_TRY_ASSIGN(std::vector<std::byte> bytes, audio_import::cookOpus(kClip, {.bitrate = bitrate}));
     return Artifact{.type = kSoundClipType,
                     .representation = *content::RepresentationId::parse("rawframe.audio.opus"),
-                    .bytes = std::move(bytes)};
+                    .bytes = std::move(bytes),
+                    .subassets = {},
+                    .report = kDecoded(audio::kOpusRate)};
 }
 
 } // namespace

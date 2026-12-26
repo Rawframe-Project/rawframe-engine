@@ -169,6 +169,7 @@ RAWFRAME_TEST(WrittenWavesReadBack) {
     clip.rate = 44'100;
     clip.samples = {0.0F, 0.5F, -1.0F, 2.0F, -0.25F, std::nanf("")};
     const auto kRead = decodeWav(encodeWav(clip));
+    RAWFRAME_EXPECT(decodedBytes(encodeWav(clip)).value_or(0) == clip.samples.size() * sizeof(float));
     RAWFRAME_EXPECT(kRead.has_value() && kRead->channels == 2 && kRead->rate == 44'100 && kRead->frames() == 3);
     RAWFRAME_EXPECT(kRead.has_value() && kRead->samples[1] == 0.5F && kRead->samples[2] == -1.0F &&
                     kRead->samples[3] == 32767.0F / 32768.0F && kRead->samples[4] == -0.25F &&
