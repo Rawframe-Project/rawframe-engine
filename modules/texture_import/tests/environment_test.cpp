@@ -336,6 +336,9 @@ RAWFRAME_TEST(APictureOfLightEncodesToRadianceAndBack) {
         for (std::size_t texel = 0; texel < image.rgb.size() / 3; ++texel) {
             image.own.push_back(static_cast<float>((texel / 100) % 5) / 4);
         }
+        // The faintest there is, whose texel a narrow picture's row may not
+        // hold as three ones.
+        image.own.front() = 0x1p-135F;
         const std::vector<std::byte> kEncoded = encodeRadiance(image);
         const auto kDecoded = decodeRadiance(kEncoded);
         RAWFRAME_EXPECT(kDecoded.has_value() && kDecoded->own == image.own);
