@@ -65,14 +65,16 @@ void MirrorSight::declare(const render_scene::SceneFrame& frame,
     }
 }
 
-void MirrorSight::addPass(render::Frame& open, mrhiResourceId depth) {
+void MirrorSight::addPass(render::Frame& open, mrhiResourceId depth, mrhiResourceId surfaces) {
     if (!enabled_) {
         return;
     }
     depth_ = depth;
-    const std::array<mrhiAccess, 3> kLooked = {wholeOf(blockResource_, mrhi_accessUniform),
+    surfaces_ = surfaces;
+    const std::array<mrhiAccess, 4> kLooked = {wholeOf(blockResource_, mrhi_accessUniform),
                                                wholeOf(depth_, mrhi_accessSampled, mrhi_aspectDepthOnly),
-                                               wholeOf(seenResource_, mrhi_accessStorageReadWrite)};
+                                               wholeOf(seenResource_, mrhi_accessStorageReadWrite),
+                                               wholeOf(surfaces_, mrhi_accessSampled)};
     mrhiPassDef def = mrhiDefaultPassDef();
     def.accesses = kLooked.data();
     def.accessCount = static_cast<std::uint32_t>(kLooked.size());
@@ -99,9 +101,10 @@ void MirrorSight::record(const Pipelines& pipelines) {
     if (!enabled_) {
         return;
     }
-    const std::array<mrhiBinding, 3> kLooked = {bufferAt(0, blockResource_, sizeof(LookingBlock)),
+    const std::array<mrhiBinding, 4> kLooked = {bufferAt(0, blockResource_, sizeof(LookingBlock)),
                                                 depthAt(1, depth_),
-                                                bufferAt(2, seenResource_, sizeof(std::uint32_t))};
+                                                bufferAt(2, seenResource_, sizeof(std::uint32_t)),
+                                                textureAt(3, surfaces_)};
     mrhiResult outcome = mrhiPass_Begin(native_, look_);
     if (outcome != mrhi_success) {
         leave(failed("which mirrors are seen could not be asked", outcome).error());

@@ -178,16 +178,8 @@ struct SceneRenderer::State {
     /// sampling none samples, held as texture nought.
     std::unique_ptr<render::DeviceTextures> textures;
     std::optional<Ahead> ahead;
-    /// The sky's pictures last seen, a changing sky's two: each with its
-    /// irradiance, taken once, and a count of the readings.
-    struct SkyPicture {
-        std::uint64_t id = 0;
-        std::shared_ptr<const texture::Texture> texture;
-        std::array<std::array<float, 4>, 9> irradiance{};
-        std::uint64_t read = 0;
-    };
-    std::array<SkyPicture, 2> skyPictures;
-    std::uint64_t skyReadings = 0;
+    /// The sky's pictures last seen.
+    SkyPictures skies;
     /// The sky between two pictures.
     std::optional<SkyMix> skyMix;
     /// The samples a pixel the device renders every target of the models'
@@ -374,24 +366,13 @@ struct SceneRenderer::State {
         if (kPicture == nullptr || !texture::isEnvironment(*kPicture)) {
             return;
         }
-        auto place = std::ranges::find(skyPictures, id, &SkyPicture::id);
-        if (place == skyPictures.end()) {
-            place = skyPictures.begin() + (skyPictures.front().id == other ? 1 : 0);
-        }
-        if (place->id != id || place->texture != kPicture) {
-            *place = SkyPicture{.id = id,
-                                .texture = kPicture,
-                                .irradiance = kPicture->irradiance.has_value() ? *kPicture->irradiance
-                                                                               : texture::irradianceOf(*kPicture),
-                                .read = ++skyReadings};
-        }
+        skies.keep(id, other, kPicture);
     }
 
     /// The sky's picture `id` where this frame holds it, or none.
     [[nodiscard]] const SkyPicture* skyHeld(std::uint64_t id) const {
-        const auto kHeld = std::ranges::find(skyPictures, id, &SkyPicture::id);
-        return id != 0 && kHeld != skyPictures.end() && textures->cube(id) && textures->resource(id) != 0 ? &*kHeld
-                                                                                                          : nullptr;
+        const SkyPicture* const kHeld = skies.find(id);
+        return kHeld != nullptr && textures->cube(id) && textures->resource(id) != 0 ? kHeld : nullptr;
     }
 
     /// The textures `scene`'s materials sample, and those of its grounds; and
@@ -701,11 +682,13 @@ struct SceneRenderer::State {
         // The prepass's surfaces: with the bent normals beside them, a part of
         // the reflections' effect, or alone for the occlusion and for contact
         // shadows that have to pass over what casts nothing; also while the
-        // reflections' own are being made, so the occlusion does not go out.
-        RAWFRAME_TRY_ASSIGN(
-            const bool kPlain,
-            made((frame->occlusion.enabled || ContactPass::tells(*frame) || LampShades::wanted(*frame)) && !kReflecting,
-                 Effect::Surfaces));
+        // reflections' own are being made, so the occlusion does not go out. Where
+        // mirrors are asked about, one may rest and take the reflections with it:
+        // these are made before, or nothing would tell that it is seen again.
+        const bool kAsksMirrors = !frame->mirrorsAsked.empty();
+        const bool kOthers =
+            (frame->occlusion.enabled || ContactPass::tells(*frame) || LampShades::wanted(*frame)) && !kReflecting;
+        RAWFRAME_TRY_ASSIGN(const bool kPlain, made(kOthers || kAsksMirrors, Effect::Surfaces));
         const bool kSurfaces = kPlain || kReflecting;
         RAWFRAME_TRY_ASSIGN(const bool kBlurring, made(frame->motionBlur.enabled, Effect::MotionBlur));
         RAWFRAME_TRY_ASSIGN(const bool kFocusing, made(frame->depthOfField.enabled, Effect::DepthOfField));
@@ -758,8 +741,8 @@ struct SceneRenderer::State {
                                         open.height,
                                         kSampled && kPaned && !pipelines->programsWaiting() ? pipelines->samples : 1,
                                         writes));
-        RAWFRAME_TRY_ASSIGN(const bool kLooking, made(!frame->mirrorsAsked.empty(), Effect::MirrorSight));
-        sight->declare(*frame, kLooking, now.block, open.width, open.height, writes);
+        RAWFRAME_TRY_ASSIGN(const bool kLooking, made(kAsksMirrors, Effect::MirrorSight));
+        sight->declare(*frame, kLooking && kPlain, now.block, open.width, open.height, writes);
         // The reflections read the picture before, so only where it is
         // reused.
         RAWFRAME_TRY(
@@ -800,12 +783,13 @@ struct SceneRenderer::State {
         // Its levels halved by the bloom's halving, once its pipelines are
         // made, so a rough model blurs what it lets through.
         RAWFRAME_TRY_ASSIGN(const bool kHalving, made(kTransmits, Effect::Bloom));
-        // With the ambient occlusion, the reflections, or what casts nothing
-        // to tell, each point's surface beside its depth.
+        // With the ambient occlusion, the reflections, what casts nothing to
+        // tell, or mirrors asked about, each point's surface beside its depth.
         RAWFRAME_TRY(models->declare(open.width,
                                      open.height,
                                      kSamples,
-                                     occlusion->enabled() || reflecting->enabled() || kTelling || shades->enabled(),
+                                     occlusion->enabled() || reflecting->enabled() || kTelling || shades->enabled() ||
+                                         (kPlain && kAsksMirrors),
                                      kReflecting,
                                      {.waters = !now.placed.waterRuns.empty(),
                                       .transmits = kTransmits,
@@ -897,7 +881,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(shades->addPasses(reads, models->solidDepth(), models->surfaces()));
         RAWFRAME_TRY(models->addWaterPrepass(reads));
         // Behind every depth that may hide a mirror, or hold it.
-        sight->addPass(open, models->depth());
+        sight->addPass(open, models->depth(), models->surfaces());
         RAWFRAME_TRY(reflecting->addPasses(
             models->depth(), models->solidDepth(), models->surfaces(), models->bent(), metering->exposure()));
         // The models, then the sky where none lies, drawn with the exposure the device
