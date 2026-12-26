@@ -48,7 +48,9 @@ preview='{"endpoint":"127.0.0.1:'"$port"'","pinFile":"'"$work/preview.fingerprin
     echo '{"kind":"authoring.view","id":4,"scene":"'"$6"'","view":{"eye":[8,4,8],"target":[0,0,0],"fieldOfView":50}}'
     sleep 1
     echo '{"kind":"authoring.split","id":5,"scene":"'"$6"'","views":4}'
-    sleep 1
+    # Long enough for one picture of all four: on a busy machine a software
+    # renderer takes more than a second for it.
+    sleep 5
     echo '{"kind":"authoring.preview","id":6,"scene":"'"$6"'","preview":null}'
 } | "$3" session "$5" >"$work/replies" 2>&1 || true
 cat "$work/replies"

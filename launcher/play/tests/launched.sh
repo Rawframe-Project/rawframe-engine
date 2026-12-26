@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The launcher plays a game as a standalone export does: it starts
-# the dedicated server, waits for its fingerprint, starts the client pinned
-# to it (here a bots process with one bot, which plays for eight seconds and
-# ends), and then asks the server to stop. Prints the client's log, the
-# server's, and the launcher's exit code. Run from the repository root.
+# the dedicated server and the client side by side (here a bots process with one
+# bot, which awaits the server's fingerprint, plays for eight seconds and ends),
+# and then asks the server to stop. A copy of the game plays beside it, and
+# a second start of the same one says that it is running. Prints the clients'
+# logs, the servers', and the launchers' exit codes. Run from the repository root.
 #
 #   launched.sh <rawframe-play> <rawframe-server> <rawframe-bots> <game>
 set -euo pipefail
@@ -48,12 +49,29 @@ play.server_log = server.log
 play.client = $(native "$bots")
 play.client_config = client.conf
 play.client_log = client.log
-play.fingerprint = fingerprint
 CONF
-# A fingerprint left from another run is removed before the server starts.
-printf 'stale\n' >"$work/fingerprint"
+echo "play.free_port = true" >>"$work/play.conf"
+mkdir "$work/copy"
+cp "$work"/*.conf "$work/copy/"
+# Its server keeps a save, and so the port the files name.
+printf '%s\n' "save.directory = save" "save.namespace = 72756e6e657273000000000000000001" >>"$work/copy/server.conf"
 
+"$play" --config "$work/play.conf" &
+playing=$!
+"$play" --config "$work/copy/play.conf" &
+beside=$!
+for _ in $(seq 200); do
+    [ -e "$work/client.log" ] && break
+    sleep 0.05
+done
+again=0
+"$play" --config "$work/play.conf" 2>"$work/again.txt" || again=$?
 status=0
-"$play" --config "$work/play.conf" || status=$?
-cat "$work/client.log" "$work/server.log"
-echo "play: exit $status"
+wait "$playing" || status=$?
+copy=0
+wait "$beside" || copy=$?
+cat "$work/client.log" "$work/server.log" "$work/copy/client.log" "$work/copy/server.log" "$work/again.txt"
+kept=moved
+grep -q "\"endpoint\":\"127.0.0.1:$port\"" "$work/copy/server.log" && kept=kept
+grep -q "\"endpoint\":\"127.0.0.1:$port\"" "$work/server.log" && kept=shared
+echo "play: exit $status, a copy $copy, its port $kept, started again $again"

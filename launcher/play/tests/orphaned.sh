@@ -46,7 +46,6 @@ play.server_log = server.log
 play.client = $(native "$bots")
 play.client_config = client.conf
 play.client_log = client.log
-play.fingerprint = fingerprint
 CONF
 
 "$play" --config "$work/play.conf" &

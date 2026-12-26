@@ -85,7 +85,7 @@ tree=out/clang-development
 /tmp/runners/runners
 ```
 
-The launcher, named after the game's directory, starts the game's server on this machine and then a client pinned to it. [Exporting](../user/exporting.md) covers the web target and signing.
+The launcher, named after the game's directory, starts the game's server on this machine and, beside it, a client pinned to it. [Exporting](../user/exporting.md) covers the web target and signing.
 
 ## Generated files
 

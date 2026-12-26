@@ -8,7 +8,7 @@ rawframe-server --config server.conf
 
 ## Configuration
 
-The configuration is `key = value` lines; `#` starts a comment, and relative paths are under the file's own directory. Nothing is read from the environment. A malformed line, a value out of range or a repeated key stops the server before it starts, saying why.
+The configuration is `key = value` lines; `#` starts a comment, and relative paths are under the file's own directory. `--set <key>=<value>`, as often as you like, says one in place of the file, which stays as it is. Nothing is read from the environment. A malformed line, a value out of range or a repeated key stops the server before it starts, saying why.
 
 | Setting | Meaning |
 |---|---|

@@ -20,6 +20,9 @@ namespace rawframe::network_quic {
 ///                                   whatever listens is listening
 ///   network.quic.pin                the server fingerprint a client accepts
 ///   network.quic.pin_file           the same, read from a file
+///   network.quic.pin_awaited        true: the file may come later, as from a
+///                                   server started beside this client, which
+///                                   connects once it is there (false)
 ///   network.quic.idle_timeout_ms    (10000)
 ///   network.quic.keep_alive_ms      (2000)
 ///   network.quic.webtransport       true: a server also accepts browsers

@@ -1,8 +1,9 @@
 // A standalone game's launcher (the standalone export, which may start a
 // local dedicated-server process). It starts the
-// game's dedicated server, waits for the certificate fingerprint the server
-// writes as it listens, starts the client pinned to that file, and when the
-// client ends, asks the server to stop as a Host stops and kills it if it
+// game's dedicated server and its client side by side, so that both load at
+// once: the client awaits the certificate fingerprint the server writes as it
+// listens (`network.quic.pin_awaited`), and connects then. When the
+// client ends, the launcher asks the server to stop as a Host stops and kills it if it
 // has not within its grace. A stop asked of the launcher (Ctrl+C, SIGTERM,
 // the console closing) is passed on the same way, client first.
 //
@@ -12,14 +13,27 @@
 // file are under the file's directory:
 //
 //   play.server          the dedicated server's executable
-//   play.server_config   its configuration, which writes the fingerprint
+//   play.server_config   its configuration
 //   play.server_log      where its output goes (optional)
 //   play.client          the client's executable (any process that plays)
-//   play.client_config   its configuration, which pins the fingerprint
+//   play.client_config   its configuration
 //   play.client_log      where its output goes (optional)
-//   play.fingerprint     the file the server writes and the client pins
-//   play.wait_ms         how long the server has to listen (30000)
+//   play.free_port       true: the game is played on a port of this machine
+//                        that nothing holds, in place of the one both
+//                        configurations name (false); not where the server keeps
+//                        a save, which two of them would write
+//   play.title           the game's name, for what is told the player
+//   play.wait_ms         how long the server has to listen (60000)
 //   play.grace_ms        how long it has to stop (10000)
+//
+// Where the server writes its fingerprint and the client awaits it is a folder of
+// this one start, whatever their configurations say (`--set`), so what an earlier
+// one left is never taken for this one's.
+//
+// A game is started once at a time from its folder. A second start brings the
+// window of the first forward, on Windows, or says that the game is running, and
+// ends with 3; where the first is just ending, it waits for that and plays. A copy
+// of the folder is a game of its own.
 //
 // A game that follows a release channel is updated before it plays:
 // with `play.installer`, the launcher first runs that program (an
@@ -43,12 +57,16 @@
 //   play.follow_ms           how long it has (60000)
 //
 // It ends with the client's exit code, or 1 when the server did not listen
-// or ended first, or 2 for a configuration it cannot read.
+// or ended first, 2 for a configuration it cannot read, or 3 where the game is
+// running already.
 //
 // On Windows it is a windowed program, so a player starting it sees no
 // console; started so, with no standard error, its own lines go to
-// `play.log` beside it.
+// `play.log` beside it, and what ended a game that did not end well is told the
+// player in a message.
 
+#include "one_start.h"
+#include "rawframe/base/secure_random.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/process/child.h"
 #include "rawframe/process/self.h"
@@ -71,7 +89,15 @@
 
 #if defined(_WIN32)
 // WIN32_LEAN_AND_MEAN and NOMINMAX come from the build, for every file.
+// winsock2.h goes before windows.h.
 #include <windows.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -146,6 +172,77 @@ bool written(const std::filesystem::path& path) {
     std::error_code error;
     return std::filesystem::is_regular_file(path, error) && std::filesystem::file_size(path, error) > 0 && !error;
 }
+
+/// A UDP port of this machine that nothing held a moment ago, picked by the
+/// system, or none.
+std::optional<std::uint16_t> freePort() {
+#if defined(_WIN32)
+    WSADATA began{};
+    if (::WSAStartup(MAKEWORD(2, 2), &began) != 0) {
+        return std::nullopt;
+    }
+    const SOCKET kSocket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const bool kOpen = kSocket != INVALID_SOCKET;
+    int size = sizeof(sockaddr_in);
+#else
+    const int kSocket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const bool kOpen = kSocket >= 0;
+    socklen_t size = sizeof(sockaddr_in);
+#endif
+    sockaddr_in where{};
+    where.sin_family = AF_INET;
+    where.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const bool kNamed = kOpen && ::bind(kSocket, reinterpret_cast<const sockaddr*>(&where), sizeof where) == 0 &&
+                        ::getsockname(kSocket, reinterpret_cast<sockaddr*>(&where), &size) == 0;
+#if defined(_WIN32)
+    if (kOpen) {
+        ::closesocket(kSocket);
+    }
+    ::WSACleanup();
+#else
+    if (kOpen) {
+        ::close(kSocket);
+    }
+#endif
+    return kNamed ? std::optional{ntohs(where.sin_port)} : std::nullopt;
+}
+
+/// A new folder of this user's alone among the system's temporary ones, gone with
+/// this.
+class OwnFolder {
+public:
+    OwnFolder() {
+        std::array<char, 40> name{};
+        static_cast<void>(std::snprintf(name.data(),
+                                        name.size(),
+                                        "rawframe-play-%016llx",
+                                        static_cast<unsigned long long>(base::secureRandomWord())));
+        std::error_code error;
+        const std::filesystem::path kPath = std::filesystem::temp_directory_path(error) / name.data();
+        // One that is there already is somebody else's.
+        if (error || !std::filesystem::create_directory(kPath, error) || error) {
+            return;
+        }
+        path_ = kPath;
+        std::filesystem::permissions(kPath, std::filesystem::perms::owner_all, error);
+    }
+    ~OwnFolder() {
+        if (!path_.empty()) {
+            std::error_code error;
+            std::filesystem::remove_all(path_, error);
+        }
+    }
+    OwnFolder(const OwnFolder&) = delete;
+    OwnFolder& operator=(const OwnFolder&) = delete;
+
+    /// Empty where there is none.
+    [[nodiscard]] const std::filesystem::path& path() const noexcept {
+        return path_;
+    }
+
+private:
+    std::filesystem::path path_;
+};
 
 /// Asks the child to stop and waits its grace, then kills it; its exit code.
 int stopWithin(process::Child& child, std::chrono::milliseconds grace, std::string_view name = "server") {
@@ -244,18 +341,119 @@ bool followed(const Follow& follow, std::chrono::milliseconds grace) {
     return true;
 }
 
+#if defined(_WIN32)
+/// Whether a player started this with nowhere to read what it writes.
+bool unread = false;
+#endif
+
+/// Why the program whose log this is did not start, in its own words: the
+/// message of its last `start_failed` record; empty where there is none.
+std::string reasonIn(const std::string& log) {
+    std::string text;
+    if (log.empty() || !readFile(log, text)) {
+        return {};
+    }
+    constexpr std::string_view kMessage = "\"message\":\"";
+    const std::size_t kRecord = text.rfind("\"code\":\"start_failed\"");
+    const std::size_t kFrom = kRecord == std::string::npos ? kRecord : text.find(kMessage, kRecord);
+    if (kFrom == std::string::npos || text.find('\n', kRecord) < kFrom) {
+        return {};
+    }
+    const std::size_t kStart = kFrom + kMessage.size();
+    return text.substr(kStart, text.find('"', kStart) - kStart);
+}
+
+#if defined(_WIN32)
+/// Tells a player who reads no console, in a message under the game's title.
+void show(const composition::Configuration& configuration, const std::string& said, UINT kind) {
+    const auto kWide = [](std::string_view text) {
+        std::wstring wide(text.size(), L'\0');
+        wide.resize(static_cast<std::size_t>(::MultiByteToWideChar(
+            CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), static_cast<int>(wide.size()))));
+        return wide;
+    };
+    ::MessageBoxW(nullptr,
+                  kWide(said).c_str(),
+                  kWide(configuration.text("play.title").value_or("Rawframe")).c_str(),
+                  MB_OK | kind | MB_SETFOREGROUND);
+}
+#endif
+
+/// Says that `who` (the server, the client) ended the game and how, and to a
+/// player who reads no console, in a message.
+void tell(const composition::Configuration& configuration, const std::string& who, std::string how) {
+    const std::string kLog = configuration.path("play." + who + "_log").value_or("");
+    if (const std::string kReason = reasonIn(kLog); !kReason.empty()) {
+        how += " (" + kReason + ")";
+    }
+    std::fprintf(stderr, "rawframe-play: the %s %s\n", who.c_str(), how.c_str());
+#if defined(_WIN32)
+    if (unread) {
+        show(configuration,
+             "The game stopped: its " + who + " " + how + "." + (kLog.empty() ? "" : "\n\nWhat it said is in\n" + kLog),
+             MB_ICONERROR);
+    }
+#endif
+}
+
+/// Where the game is played from this folder already: brings its window forward,
+/// or says so where there is none after a moment, one that is only starting or a
+/// player of another account. Whether the game ended in that moment instead, its
+/// window closed just before.
+bool endedMeanwhile(play::OneStart& playing,
+                    [[maybe_unused]] const composition::Configuration& configuration,
+                    const std::string& client) {
+    const auto kUntil = std::chrono::steady_clock::now() + std::chrono::seconds{4};
+    bool forward = false;
+    while (!forward && std::chrono::steady_clock::now() < kUntil) {
+        std::this_thread::sleep_for(kPoll);
+        if (playing.held()) {
+            return true;
+        }
+        forward = play::bringForward(client);
+    }
+    std::fputs("rawframe-play: the game is running already, started from this folder\n", stderr);
+#if defined(_WIN32)
+    if (unread && !forward) {
+        show(configuration,
+             "The game is starting or running already.\n\nIf you do not see it, another user of this computer may be "
+             "playing it.",
+             MB_ICONINFORMATION);
+    }
+#endif
+    return false;
+}
+
+/// Waits for a launcher whose game was closed and whose server is still stopping;
+/// whether it ended within `ending`.
+bool ended(play::OneStart& folder, std::chrono::milliseconds ending) {
+    const auto kUntil = std::chrono::steady_clock::now() + ending;
+    while (!folder.held()) {
+        if (std::chrono::steady_clock::now() > kUntil) {
+            return false;
+        }
+        std::this_thread::sleep_for(kPoll);
+    }
+    return true;
+}
+
+/// Whether the server `configuration` describes keeps a save.
+bool keepsSave(const std::string& configuration) {
+    std::string text;
+    if (!readFile(configuration, text)) {
+        return false;
+    }
+    const auto kServer = composition::Configuration::parse(text, ".");
+    return kServer.has_value() && kServer->text("save.directory").has_value();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
 #if defined(_WIN32)
-    if (HANDLE standardError = ::GetStdHandle(STD_ERROR_HANDLE); standardError == nullptr ||
-                                                                 standardError == INVALID_HANDLE_VALUE ||
-                                                                 ::GetFileType(standardError) == FILE_TYPE_UNKNOWN) {
-        std::error_code beside;
-        const std::filesystem::path kLog =
-            std::filesystem::canonical(process::ownExecutable(), beside).parent_path() / "play.log";
-        static_cast<void>(std::freopen(kLog.string().c_str(), "w", stderr));
-    }
+    HANDLE standardError = ::GetStdHandle(STD_ERROR_HANDLE);
+    unread = standardError == nullptr || standardError == INVALID_HANDLE_VALUE ||
+             ::GetFileType(standardError) == FILE_TYPE_UNKNOWN;
 #endif
     std::filesystem::path file;
     if (argc == 3 && std::string_view{argv[1]} == "--config") {
@@ -284,17 +482,35 @@ int main(int argc, char** argv) {
     const auto kServerConfig = configuration.path("play.server_config");
     const auto kClient = configuration.path("play.client");
     const auto kClientConfig = configuration.path("play.client_config");
-    const auto kFingerprint = configuration.path("play.fingerprint");
-    const auto kWait = configuration.unsignedInteger("play.wait_ms", 30'000);
+    const auto kFreePort = configuration.truth("play.free_port", false);
+    const auto kWait = configuration.unsignedInteger("play.wait_ms", 60'000);
     const auto kGrace = configuration.unsignedInteger("play.grace_ms", 10'000);
-    if (!kServer || !kServerConfig || !kClient || !kClientConfig || !kFingerprint || !kWait.has_value() ||
+    if (!kServer || !kServerConfig || !kClient || !kClientConfig || !kFreePort.has_value() || !kWait.has_value() ||
         !kGrace.has_value()) {
-        std::fputs("rawframe-play: the configuration names the server, the client, their configurations, and the "
-                   "fingerprint\n",
-                   stderr);
+        std::fputs("rawframe-play: the configuration names the server, the client and their configurations\n", stderr);
         return 2;
     }
     const std::chrono::milliseconds kGraceTime{*kGrace};
+    // One while the game is played, and one until its server has stopped: a start
+    // between the two waits a moment and plays.
+    play::OneStart playing{*kClientConfig};
+    play::OneStart folder{file};
+    if (!playing.held() && !endedMeanwhile(playing, configuration, *kClient)) {
+        return 3;
+    }
+    if (!ended(folder, kGraceTime + std::chrono::seconds{1})) {
+        std::fputs("rawframe-play: the game's last server does not end\n", stderr);
+        return 3;
+    }
+#if defined(_WIN32)
+    // Not before: a second start leaves the first one's lines alone.
+    if (unread) {
+        std::error_code beside;
+        const std::filesystem::path kLog =
+            std::filesystem::canonical(process::ownExecutable(), beside).parent_path() / "play.log";
+        static_cast<void>(std::freopen(kLog.string().c_str(), "w", stderr));
+    }
+#endif
     std::optional<Follow> follow;
     if (!followOf(configuration, kBase, follow)) {
         std::fputs("rawframe-play: a follow names the installer, the library, the subject, and the origin\n", stderr);
@@ -305,54 +521,88 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // A fingerprint left from an earlier run is not this server's.
-    std::filesystem::remove(*kFingerprint, error);
+    const OwnFolder kOwn;
+    if (kOwn.path().empty()) {
+        std::fputs("rawframe-play: no folder can be made among the system's temporary ones\n", stderr);
+        return 1;
+    }
+    const std::filesystem::path kFingerprint = kOwn.path() / "fingerprint";
+    std::vector<std::string> serverArguments = {
+        "--config", *kServerConfig, "--set", "network.quic.fingerprint_file=" + kFingerprint.generic_string()};
+    std::vector<std::string> clientArguments = {"--config",
+                                                *kClientConfig,
+                                                "--set",
+                                                "network.quic.pin_file=" + kFingerprint.generic_string(),
+                                                "--set",
+                                                "network.quic.pin_awaited=true"};
+    // A server that keeps a save stays on the port the files name, which another
+    // one of this folder, started by hand or still ending, holds against it.
+    if (*kFreePort && !keepsSave(*kServerConfig)) {
+        const auto kPort = freePort();
+        if (!kPort.has_value()) {
+            std::fputs("rawframe-play: this machine has no free port\n", stderr);
+            return 1;
+        }
+        const std::string kWhere = "127.0.0.1:" + std::to_string(*kPort);
+        serverArguments.insert(serverArguments.end(), {"--set", "replication.endpoint=" + kWhere});
+        clientArguments.insert(clientArguments.end(), {"--set", "bots.endpoint=" + kWhere});
+    }
     // The server and the client stop with the launcher however it ends, so
     // a launcher killed leaves no server holding the game's port.
     // Both are told one secret, by which the server knows its own player.
     const std::vector<std::pair<std::string, std::string>> kOwnPlayer = {
         {process::kOwnPlayerVariable, process::ownPlayerSecret()}};
     auto server = process::Child::start({.program = *kServer,
-                                         .arguments = {"--config", *kServerConfig},
+                                         .arguments = serverArguments,
                                          .output = configuration.path("play.server_log").value_or(""),
                                          .stopsWithThis = true,
                                          .given = kOwnPlayer});
     if (!server.has_value()) {
-        std::fprintf(stderr, "rawframe-play: %s\n", std::string{server.error().description()}.c_str());
+        playing.release();
+        folder.release();
+        tell(configuration, "server", "cannot be started (" + std::string{server.error().description()} + ")");
         return 1;
     }
-    const auto kUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds{*kWait};
-    while (!written(*kFingerprint)) {
-        if (server->exited().has_value() || stopAsked.load(std::memory_order_acquire) ||
-            std::chrono::steady_clock::now() > kUntil) {
-            std::fputs("rawframe-play: the server did not listen\n", stderr);
-            stopWithin(*server, kGraceTime);
-            return 1;
-        }
-        std::this_thread::sleep_for(kPoll);
-    }
-
     auto client = process::Child::start({.program = *kClient,
-                                         .arguments = {"--config", *kClientConfig},
+                                         .arguments = clientArguments,
                                          .output = configuration.path("play.client_log").value_or(""),
                                          .stopsWithThis = true,
                                          .given = kOwnPlayer});
     if (!client.has_value()) {
-        std::fprintf(stderr, "rawframe-play: %s\n", std::string{client.error().description()}.c_str());
         stopWithin(*server, kGraceTime);
+        playing.release();
+        folder.release();
+        tell(configuration, "client", "cannot be started (" + std::string{client.error().description()} + ")");
         return 1;
     }
-    // Until the client ends, the server ends, or a stop is asked.
+    // Until the client ends, the server ends or listens too late, or a stop is
+    // asked.
+    const auto kUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds{*kWait};
+    bool listening = false;
     while (!client->exited().has_value() && !server->exited().has_value() &&
            !stopAsked.load(std::memory_order_acquire)) {
+        listening = listening || written(kFingerprint);
+        if (!listening && std::chrono::steady_clock::now() > kUntil) {
+            break;
+        }
         std::this_thread::sleep_for(kPoll);
     }
-    const bool kServerFirst = server->exited().has_value() && !client->exited().has_value();
-    const int kClientCode = stopWithin(*client, kGraceTime);
+    const bool kStopped = stopAsked.load(std::memory_order_acquire);
+    const bool kClientFirst = client->exited().has_value();
+    const bool kServerFirst = !kClientFirst && server->exited().has_value();
+    const int kClientCode = stopWithin(*client, kGraceTime, "client");
+    playing.release();
     const int kServerCode = stopWithin(*server, kGraceTime);
-    if (kServerFirst) {
-        std::fprintf(stderr, "rawframe-play: the server ended first, with %d\n", kServerCode);
+    // Both have ended: a message left open keeps no next start away.
+    folder.release();
+    if (!kStopped && !kClientFirst) {
+        tell(configuration,
+             "server",
+             kServerFirst ? "ended with " + std::to_string(kServerCode) : std::string{"did not listen in time"});
         return 1;
+    }
+    if (!kStopped && kClientCode != 0) {
+        tell(configuration, "client", "ended with " + std::to_string(kClientCode));
     }
     return kClientCode;
 }

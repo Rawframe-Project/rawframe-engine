@@ -212,12 +212,17 @@ bool writeNative(const Exported& exported, const std::array<fs::path, 4>& progra
         (!exported.icon.empty() ? "# The game's own icon on its window.\nwindow.icon = icon.ktx2\n" : std::string{});
     const std::string kPlay =
         "# Run " + exported.launcher + kSuffix +
-        " to play: it starts the server, then the client.\n"
+        " to play: it starts the server and the client side by side.\n"
         "play.server = rawframe-server" +
         kSuffix + "\nplay.server_config = server.conf\nplay.server_log = server.log\n" +
         "play.client = rawframe-client" + kSuffix +
         "\nplay.client_config = client.conf\nplay.client_log = client.log\n"
-        "play.fingerprint = fingerprint\n" +
+        "play.title = " +
+        exported.title + "\n" +
+        (exported.portGiven ? std::string{}
+                            : "# On a port nothing holds as it starts; without this line, or with a save\n"
+                              "# (save.directory in server.conf), on the one in server.conf and client.conf.\n"
+                              "play.free_port = true\n") +
         (exported.follow.has_value()
              ? "# Before each play, the game's channel followed and its Release installed.\n"
                "play.installer = rawframe-install" +

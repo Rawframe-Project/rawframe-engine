@@ -2,9 +2,12 @@
 # process of its own, then its client pinned to it, after following its
 # release channel where it does. No runtime closure contains it.
 rawframe_host(NAME play_tool OUTPUT rawframe-play
-    SOURCES src/main.cpp
+    SOURCES src/main.cpp src/one_start.cpp
     DEPS process composition result base
 )
+if(WIN32)
+    target_link_libraries(rawframe_host_play_tool PRIVATE ws2_32)
+endif()
 # A windowed program on Windows: a player starting an exported game sees no
 # console; `main` stays the entry. Rawframe's mark as its icon.
 if(WIN32)
@@ -16,16 +19,18 @@ endif()
 if(RAWFRAME_BUILD_TESTS)
     add_test(NAME play_usage COMMAND rawframe_host_play_tool --config)
     set_tests_properties(play_usage PROPERTIES WILL_FAIL TRUE)
-    # The arena game played through the launcher: the server started and
-    # listening, the client (a bots process) admitted and ending on its own,
-    # and the server then asked to stop, stopping cleanly.
+    # Runners and a copy of it played through the launcher at the same
+    # time: each time the server started and listening, the client (a bots
+    # process) admitted and ending on its own, and the server then asked to stop,
+    # stopping cleanly. The copy keeps a save, and with it its port. A second
+    # start of the one that runs ends with 3.
     add_test(NAME play_launched
              COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/launched.sh
                      $<TARGET_FILE:rawframe_host_play_tool> $<TARGET_FILE:rawframe_host_dedicated_server>
-                     $<TARGET_FILE:rawframe_host_bots> games/arena/arena.game
+                     $<TARGET_FILE:rawframe_host_bots> games/runners/runners.game
              WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(play_launched PROPERTIES
-                         PASS_REGULAR_EXPRESSION "\"bots\":1,\"admitted\":1,.*\"exit\":\"clean_stop\".*play: exit 0")
+                         PASS_REGULAR_EXPRESSION "\"bots\":1,\"admitted\":1,.*\"exit\":\"clean_stop\".*\"bots\":1,\"admitted\":1,.*\"exit\":\"clean_stop\".*the game is running already.*play: exit 0, a copy 0, its port kept, started again 3")
     # The launcher killed: its server and client stop with it.
     add_test(NAME play_orphaned
              COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/orphaned.sh
