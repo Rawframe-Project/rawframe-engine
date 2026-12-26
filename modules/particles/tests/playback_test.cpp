@@ -300,6 +300,27 @@ RAWFRAME_TEST(AWarmEffectHasComeTheWayItGoes) {
     RAWFRAME_EXPECT(warm.frame.records.size() + 2 >= rig.frame.records.size());
 }
 
+RAWFRAME_TEST(AWarmEffectThatJumpedHasComeNoWay) {
+    // Faster than an emitter may go, one farther than a place may be, and one
+    // from the edge of all places: each plays, and as one that stands does.
+    vfx::Vfx warm = effectOf({steam()});
+    warm.warmup = 2;
+    const auto kPlayed = [&warm](const Vector& velocity, double x) {
+        Rig rig{warm};
+        VfxInstance& made = rig.place(-15);
+        made.velocity = velocity;
+        made.position[0] = x;
+        rig.viewer.eye[0] = x;
+        return rig.run(2, 0.0625F).records;
+    };
+    const std::vector<ParticleRecord> kStands = kPlayed({}, 0);
+    RAWFRAME_EXPECT(kStands.size() > 60);
+    RAWFRAME_EXPECT(kPlayed({150, 0, 0}, 0) == kStands);
+    RAWFRAME_EXPECT(kPlayed({1e30F, 0, 0}, 0) == kStands);
+    constexpr double kEdge = -4503599627370496.0;
+    RAWFRAME_EXPECT(!kPlayed({}, kEdge).empty() && kPlayed({50, 0, 0}, kEdge) == kPlayed({}, kEdge));
+}
+
 RAWFRAME_TEST(AnEffectStartsOverWhenToldTo) {
     vfx::Emitter once = steam();
     once.rate = 0;

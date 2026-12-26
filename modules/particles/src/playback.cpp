@@ -237,18 +237,21 @@ void Particles::Playback::giveParameters(mvfxInstanceId playing, const VfxInstan
     }
 }
 
-void Particles::Playback::start(Player& player, const VfxInstance& instance, const Document& document) {
+void Particles::Playback::start(Player& player, const VfxInstance& instance, const Document& document, float fastest) {
     const Effects::iterator kEffect = effectOf(document);
     if (!kEffect->second.made) {
         return;
     }
     mvfxInstanceDef def = mvfxDefaultInstanceDef();
     def.effect = kEffect->second.id;
-    // Where it was, that long ago, by how it goes now.
-    const bool kGoes =
-        document->warmup > 0 && instance.velocity != Vector{} && std::ranges::all_of(instance.velocity, [](float each) {
-            return std::isfinite(each);
-        });
+    // Where it was, that long ago, by how it goes now. One that goes faster than
+    // an emitter may has jumped, as a playing one has, and came no way.
+    const double kSpeed =
+        std::hypot(double{instance.velocity[0]}, double{instance.velocity[1]}, double{instance.velocity[2]});
+    const double kWay = kSpeed * document->warmup;
+    const bool kGoes = kWay > 0 && kSpeed <= fastest && std::ranges::all_of(instance.position, [kWay](double each) {
+                           return std::abs(each) + kWay <= kFarthest;
+                       });
     const auto kWas = [&instance, kGoes](double ago) {
         std::array<double, 3> at = instance.position;
         for (std::size_t axis = 0; axis < 3 && kGoes; ++axis) {
@@ -415,7 +418,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
             const bool kPastTheFrame = warmed > 0 && warmed + kWarms > kWarmedInAFrame;
             if (!waiting && !kPastTheFrame && each.player->stages.size() < kMostStages) {
                 warmed += kWarms;
-                start(*each.player, kInstance, each.document);
+                start(*each.player, kInstance, each.document, limits.maximumInheritedSpeed);
             }
         }
         if (each.player == nullptr) {

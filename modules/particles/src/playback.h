@@ -118,7 +118,8 @@ private:
     void giveParameters(mvfxInstanceId playing, const VfxInstance& instance, const vfx::Vfx& effect);
     void end(const Stage& stage);
     void end(Player& player);
-    void start(Player& player, const VfxInstance& instance, const Document& document);
+    /// Has it begin; `fastest` is how fast an emitter may go and not have jumped.
+    void start(Player& player, const VfxInstance& instance, const Document& document, float fastest);
     /// The effects that can play, nearest first, those the view has room for
     /// in the long run said so.
     [[nodiscard]] std::vector<Kept> choose(
