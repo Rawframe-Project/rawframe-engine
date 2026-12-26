@@ -887,14 +887,29 @@ float3 leftOfLamps(float3 placed, float3 across, float3 down, float3 up, float2 
     return weight > 0.0 ? sum / weight : float3(1.0);
 }
 
+// A lamp that gives a place less than this share of the light it has besides
+// is not seen there, and one that gives twice as much is seen whole; and the
+// least light a picture shows, one being white.
+static const float kFaint = 0.002;
+static const float kDarkest = 0.0003;
+
 // The illuminance the point and spot lights of the cluster `range` give
 // `placed`: each light's inverse square windowed to nought at its range, a
 // spot's also faded across its cone's edge. Where the frame has the lamps'
 // shades and they are `shaded` by them, `left` is what gets past to there of all
 // that have a size, which is found for them together: their highlights, each of
 // one lamp, are held against its own square as a point's light is.
-float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, float3 toEye, bool shaded, float3 left)
+float3 punctual(uint4 range,
+                float3 placed,
+                float3 normal,
+                Surface surface,
+                float3 toEye,
+                float3 beside,
+                bool shaded,
+                float3 left)
 {
+    // What of the light that is there already no eye would miss.
+    const float faint = kFaint * max(max(max(beside.r, beside.g), beside.b), kDarkest / max(exposure[0].value.y, 1e-12));
     float3 sum = float3(0.0);
     float3 soft = float3(0.0);
     for (uint at = range.x; at < range.x + range.y; ++at)
@@ -908,6 +923,13 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
         // the body: SPIRV-Cross's HLSL read a light's intensity for the sum
         // after the loop had moved to the next one, so Direct3D 12 lit each
         // light's place with the next one's color.
+        if (falloff > 0.0)
+        {
+            const float half = light.shadow.z * rsqrt(max(square, 1e-8));
+            const float gives = max(max(light.intensity.r, light.intensity.g), light.intensity.b) * falloff *
+                                roughlyGiven(surface, normal, toEye, toward, half, light.shadow.w);
+            falloff *= saturate(gives / faint - 1.0);
+        }
         if (falloff > 0.0)
         {
             const bool sized = light.shadow.z > 0.0 || light.shadow.w < 1.0;
@@ -1690,9 +1712,8 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const bool shaded = frame.contact.z > 0.5 && prepassed;
     const float3 lampsLeft = shaded ? leftOfLamps(corner.placed, wayAcross, wayDown, point.normal, pixel) : float3(1.0);
     float3 direct = sun * contact *
-                        (reflected(surface, normal, toEye, frame.toSun.xyz) +
-                         passed(surface, normal, toEye, frame.toSun.xyz)) +
-                    punctual(range, corner.placed, normal, byLamps, toEye, shaded, lampsLeft);
+                    (reflected(surface, normal, toEye, frame.toSun.xyz) +
+                     passed(surface, normal, toEye, frame.toSun.xyz));
     // The contact shadows march from the side the eye sees, where a wall lit
     // from behind stands between the two: it takes what the far land and the
     // steam leave.
@@ -1852,7 +1873,10 @@ Lit shaded(Corner corner, bool decaled, bool front)
         sky = sky * (1.0 - surface.coat * coatFresnel) +
               occlusion * reaches * surface.coat * (kCoatHeadOn * coatBias.x + coatBias.y) * coatSky;
     }
-    lit.color = float4(lerp(bare, direct + sky + glowing, covered) * exposure[0].value.y, opacity);
+    const float3 beside = direct + sky + glowing;
+    const float3 given =
+        beside + punctual(range, corner.placed, normal, byLamps, toEye, beside, shaded, lampsLeft);
+    lit.color = float4(lerp(bare, given, covered) * exposure[0].value.y, opacity);
     return lit;
 }
 
