@@ -239,6 +239,9 @@ struct FramerStatistics {
     std::uint64_t framesDone = 0;
     std::uint64_t framesShown = 0;
     std::uint64_t framesNotShown = 0;
+    /// Those nothing was drawn in, so all one color, between two that had a
+    /// picture: a flash. Not those before the first or after the last.
+    std::uint64_t framesEmpty = 0;
     /// Frames asked for while as many as may be were still on the GPU.
     std::uint64_t framesBusy = 0;
     /// The most bytes a frame uploaded that no recorder had named

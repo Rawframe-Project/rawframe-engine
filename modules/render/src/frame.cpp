@@ -123,6 +123,8 @@ struct Framer::State {
         std::optional<bool> shown;
         std::size_t placed = 0;
         std::size_t notPlaced = 0;
+        /// Nothing was drawn in it.
+        bool empty = false;
         mrhiRequestId token{};
         mrhiResult outcome = mrhi_success;
     };
@@ -670,7 +672,8 @@ struct Framer::State {
                         .handingOver = kHanding,
                         .shown = target.surface.has_value() ? std::optional{displaying.has_value()} : std::nullopt,
                         .placed = placing.size(),
-                        .notPlaced = target.images.size() - placing.size()};
+                        .notPlaced = target.images.size() - placing.size(),
+                        .empty = !open.drawn};
         if (taken && target.images.empty()) {
             device->beside([this, told = std::move(taken)] {
                 handed->outcome = mrhiDevice_SubmitFrame(native, &handed->token);
@@ -706,6 +709,12 @@ struct Framer::State {
         if (ended.shown.has_value()) {
             ++(*ended.shown ? statistics.framesShown : statistics.framesNotShown);
         }
+        if (!ended.empty) {
+            statistics.framesEmpty += emptySince.value_or(0);
+            emptySince = 0;
+        } else if (emptySince.has_value()) {
+            ++*emptySince;
+        }
         statistics.imagesPlaced += ended.placed;
         statistics.imagesNotPlaced += ended.notPlaced;
         return {};
@@ -714,6 +723,8 @@ struct Framer::State {
     std::optional<mrhiPassId> clearing;
     std::optional<mrhiPassId> panelClearing;
     std::vector<mrhiPassId> asidesClearing;
+    /// How many frames were empty since the last that had a picture, once one had.
+    std::optional<std::uint64_t> emptySince;
 };
 
 Framer::Framer(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
