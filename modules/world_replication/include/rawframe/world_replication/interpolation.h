@@ -16,7 +16,7 @@
 //
 // Tick blending: the client's own player, which interpolation leaves out,
 // changes tick by tick as predicted or heard; it is shown a tick late,
-// between its last two states by the time since the newer one arrived, and
+// between its last two states by a clock that runs evenly, and
 // what did not change in the newer as it is by then. A
 // client given tick blending and no interpolation blends every entity so;
 // the client the bots participant builds pairs the two. It is
@@ -38,7 +38,8 @@ struct InterpolationSettings {
     std::vector<schema::ComponentTypeId> interpolated;
     /// Where "now" comes from; it must outlive the client.
     const execution::MonotonicSource* clock = nullptr;
-    /// Ticks the moment shown stays behind the server's estimated tick.
+    /// Ticks the moment shown is drawn to stay behind the server's estimated
+    /// tick.
     std::uint32_t delay = 6;
     /// An entity's states further apart than this are a jump, not movement:
     /// the earlier value is shown until this many ticks before the later,

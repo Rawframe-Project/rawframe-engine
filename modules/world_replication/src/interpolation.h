@@ -3,6 +3,7 @@
 #include "rawframe/world/world.h"
 #include "rawframe/world_replication/codec.h"
 #include "rawframe/world_replication/interpolation.h"
+#include "shown_clock.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -60,9 +61,10 @@ public:
     [[nodiscard]] std::span<const std::byte> newest(std::uint32_t net, std::size_t component) const noexcept;
     void reset() noexcept;
 
-    /// The server tick shown now, fractional; none before the first state.
-    /// Never before one that was shown.
-    [[nodiscard]] std::optional<double> perceivedTick() const noexcept;
+    /// The server tick last shown, fractional; none before the first state.
+    [[nodiscard]] std::optional<double> perceivedTick() const noexcept {
+        return clock_.shown();
+    }
     /// Writes into `world` what each interpolated value that does not rest is
     /// at the moment shown. `mirrored` maps IDs to entities and `table` indices to
     /// component IDs.
@@ -91,23 +93,12 @@ private:
         std::uint64_t later = 0;
     };
 
-    [[nodiscard]] double nowTicks() const noexcept;
-
     InterpolationSettings settings_;
     std::vector<ComponentCodec> table_;
     std::vector<bool> interpolated_;
     /// Where `world::Jumps` is in the table, if it is interpolated.
     std::optional<std::size_t> jumps_;
-    double ticksPerNanosecond_ = 0;
-    /// Server tick less the local time in ticks, per state datagram, the
-    /// greatest first: its front is the least delayed of the window.
-    std::deque<std::pair<std::int64_t, double>> offsets_;
-    /// The newest tick heard, and the latest shown, never past it. The
-    /// estimate falls as the least delayed state leaves the window, and by all
-    /// of a pause of the server's: then what is shown stands until it is
-    /// reached again.
-    double newest_ = 0;
-    double shownAt_ = 0;
+    ShownClock clock_;
     std::map<std::pair<std::uint32_t, std::size_t>, std::deque<State>> states_;
     /// Those of `states_` that do not rest.
     std::map<std::pair<std::uint32_t, std::size_t>, std::deque<State>*> moving_;
@@ -125,6 +116,10 @@ private:
 /// that changed only in the first is so shown with those that changed in both.
 /// Blended to its end, a value is left alone until its next, as in
 /// `Interpolation`.
+///
+/// A value is taken at its tick's own moment and not in the turn it was seen in,
+/// which is up to a turn later: the server's ticks and the client's own each have
+/// a clock, as far behind as the latest of them comes, a tick at the most.
 class TickBlend {
 public:
     /// Whose ticks a value is by, and how it is shown.
@@ -146,6 +141,8 @@ public:
 
     /// Admitted at this tick rate.
     void admitted(std::uint64_t ticks, std::uint64_t seconds) noexcept;
+    /// A state datagram for `serverTick` arrived just now.
+    void heard(std::uint64_t serverTick);
     /// One entity's component's value at `tick`, in memory layout, arrived
     /// just now. One older than the newest held is passed over, but for a
     /// correction.
@@ -183,7 +180,8 @@ private:
         std::uint64_t firstTick = 0;
         std::uint64_t earlierTick = 0;
         std::uint64_t laterTick = 0;
-        std::int64_t at = 0;
+        /// Of its clock.
+        double at = 0;
         /// Whether the entity jumped on the way to the later.
         bool jumped = false;
     };
@@ -192,12 +190,44 @@ private:
         std::optional<Moment> predicted;
     };
 
+    /// The clock of one kind's ticks, and the values that wait for their moment
+    /// on it, in the order they came.
+    struct Waiting {
+        std::uint32_t net = 0;
+        std::size_t component = 0;
+        std::uint64_t tick = 0;
+        std::vector<std::byte> value;
+    };
+    struct Side {
+        ShownClock clock;
+        std::uint64_t newest = 0;
+        /// When the last of what blends on it is there.
+        double through = 0;
+        std::deque<Waiting> waiting;
+    };
+
+    [[nodiscard]] Side& sideOf(Kind kind) noexcept {
+        return kind == Kind::Heard ? heardOf_ : predictedOf_;
+    }
+    /// Takes `value` as come at `at` of its clock.
+    void take(std::uint32_t net,
+              std::size_t component,
+              std::uint64_t tick,
+              std::span<const std::byte> value,
+              Kind kind,
+              double at);
+    /// Takes what waited for its moment.
+    void release(Kind kind, std::int64_t now);
+    /// Shows `value` at once: what was predicted for `tick` was not so.
+    void correct(std::uint32_t net, std::size_t component, std::uint64_t tick, std::span<const std::byte> value);
+
     TickBlendSettings settings_;
     std::vector<ComponentCodec> table_;
     std::vector<bool> blended_;
     /// Where `world::Jumps` is in the table, if it is blended.
     std::optional<std::size_t> jumps_;
-    double nanosecondsPerTick_ = 0;
+    Side heardOf_;
+    Side predictedOf_;
     std::map<std::pair<std::uint32_t, std::size_t>, Held> held_;
     /// Those of `held_` that do not rest.
     std::map<std::pair<std::uint32_t, std::size_t>, Held*> moving_;

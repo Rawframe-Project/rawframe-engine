@@ -241,6 +241,119 @@ RAWFRAME_TEST(WithoutInterpolationEntitiesAreDrawnATickLate) {
     RAWFRAME_EXPECT(arrived && !slid);
 }
 
+RAWFRAME_TEST(NoPictureOwesItsMomentToTheTurnItFellIn) {
+    // A client that turns 119 times a second beside a server that ticks 60 times:
+    // the two drift past one another, and a tick is seen anything up to a turn
+    // late. All goes evenly all the same: what is mirrored, and the player,
+    // whether it is predicted or as the server has it. One turn takes 100 ms,
+    // and what is shown after it is no later than before; one tick comes 12 ms
+    // late. The server stands still for a third of a second, and later for 80 ms,
+    // which is a way that much longer too, and makes none of it up.
+    for (const bool kPredicting : {false, true}) {
+        Scenario scenario{{}, {.predicting = kPredicting, .interpolating = true, .blending = true}};
+        const auto kPosition = *scenario.schema->key<Position>();
+        const auto kSteer = *scenario.schema->key<Steer>();
+        const world::EntityHandle kProp = *scenario.serverWorld.create();
+        RAWFRAME_EXPECT(scenario.serverWorld.insert(kProp, kPosition, Position{0, 5}).has_value());
+        RAWFRAME_EXPECT(scenario.serverWorld.insert(kProp, kSteer, Steer{1, 0}).has_value());
+        constexpr std::int64_t kTick = 16'666'667;
+        constexpr std::int64_t kTurn = 8'403'361;
+        std::int64_t now = 0;
+        std::int64_t ticksAt = kTick;
+        std::int64_t turnsAt = kTurn;
+        std::int64_t turnedAt = 0;
+        std::int64_t longAt = 0;
+        double behind = 0;
+        bool late = false;
+        bool shortly = false;
+        std::int64_t sampled = 0;
+        std::int64_t stood = 0;
+        std::map<bool, float> before;
+        std::map<bool, std::pair<float, float>> speeds = {{false, {9, 0}}, {true, {9, 0}}};
+        int turns = 0;
+        while (now < 20'000'000'000) {
+            const bool kServers = ticksAt <= turnsAt;
+            const std::int64_t kNext = std::max(now, kServers ? ticksAt : turnsAt);
+            scenario.clock.advance(MonotonicDuration{kNext - now});
+            now = kNext;
+            if (kServers) {
+                ticksAt += now > 10'000'000'000 && stood == 0 ? stood = 333'333'333 : kTick;
+                if (!shortly && now > 14'000'000'000) {
+                    shortly = true;
+                    ticksAt += 80'000'000;
+                }
+                if (!late && now > 7'000'000'000) {
+                    late = true;
+                    now += 12'000'000;
+                    scenario.clock.advance(MonotonicDuration{12'000'000});
+                }
+                scenario.server->pump(scenario.serverWorld, scenario.tick);
+                Position* const kPlayer =
+                    scenario.serverWorld.get(scenario.server->player(network::ConnectionId{1}), kPosition);
+                if (kPlayer != nullptr && !kPredicting) {
+                    kPlayer->x += 1;
+                }
+                RAWFRAME_EXPECT(
+                    scenario.schedule->runTick(scenario.serverWorld, scenario.tick, *world::TickRate::of(60))
+                        .has_value());
+                continue;
+            }
+            const bool kLong = now > 5'000'000'000 && longAt == 0;
+            turnsAt = now + (kLong ? 100'000'000 : kTurn);
+            longAt = kLong ? turnsAt : longAt;
+            const float kTicksGone = static_cast<float>(now - turnedAt) / static_cast<float>(kTick);
+            turnedAt = now;
+            scenario.client->pump();
+            if (!scenario.client->admitted()) {
+                continue;
+            }
+            for (; kPredicting && sampled < now / kTick; ++sampled) {
+                const Steer kAlong{1, 0};
+                RAWFRAME_EXPECT(scenario.client->submitInput(std::as_bytes(std::span{&kAlong, 1})).has_value());
+            }
+            // Nothing newer to show, or a time in which the clocks settle.
+            const bool kStands = now < 3'000'000'000 || (now > 10'000'000'000 && now < 11'500'000'000) ||
+                                 (now > 14'000'000'000 && now < 14'200'000'000);
+            // The ticks a long turn goes past are predicted at its end: the
+            // next picture is where they put the player.
+            const bool kLeaps = longAt != 0 && now >= longAt && now < longAt + (2 * kTurn);
+            auto query = world::Query<world::Read<Position>>::resolve(*scenario.schema);
+            query->forEach(scenario.clientWorld, [&](world::EntityHandle entity, const Position& at) {
+                const bool kOwn = entity == scenario.client->owned();
+                const float kSpeed = (at.x - before[kOwn]) / kTicksGone;
+                // Only a correction takes the predicted player back, for what
+                // the server did not play while it stood.
+                const bool kCorrected = kPredicting && kOwn && now > 10'000'000'000 && now < 15'000'000'000;
+                RAWFRAME_EXPECT(now < 3'000'000'000 || kSpeed >= 0 || kCorrected);
+                before[kOwn] = at.x;
+                const double kBehind = (static_cast<double>(now) / kTick) - at.x;
+                if (kOwn && now < 5'000'000'000) {
+                    behind = kBehind;
+                } else if (kOwn && now < 7'000'000'000 && !kLeaps) {
+                    RAWFRAME_EXPECT(kBehind < behind + 1);
+                }
+                if (!kStands && !kCorrected && !(kPredicting && kOwn && kLeaps)) {
+                    auto& [least, most] = speeds[kOwn];
+                    least = std::min(least, kSpeed);
+                    most = std::max(most, kSpeed);
+                    ++turns;
+                }
+            });
+        }
+        std::printf("predicted %d: mirrored at %.2f to %.2f of its speed, the player at %.2f to %.2f\n",
+                    kPredicting ? 1 : 0,
+                    speeds[false].first,
+                    speeds[false].second,
+                    speeds[true].first,
+                    speeds[true].second);
+        RAWFRAME_EXPECT(turns > 3000);
+        for (const auto& [kOwn, kSpeed] : speeds) {
+            // It takes its distance again at 0.85 of its speed at the least.
+            RAWFRAME_EXPECT(kSpeed.first > 0.84F && kSpeed.second < 1.1F);
+        }
+    }
+}
+
 RAWFRAME_TEST(AnEntitysValuesShareTheBudgetsTurn) {
     // Four movers whose place and direction both change every tick, and room
     // for three values a publish: an entity's two go together and not each at
