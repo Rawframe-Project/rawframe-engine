@@ -213,6 +213,9 @@ public:
 
     /// Its passes recorded, in the order they were added.
     result::Status record();
+    /// The open frame was submitted, or dropped (`false`): what it wrote is on the
+    /// device only once submitted.
+    void ended(bool submitted) noexcept;
 
     /// Whether the open frame draws any.
     [[nodiscard]] bool enabled() const noexcept;

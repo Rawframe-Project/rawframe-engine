@@ -1190,6 +1190,7 @@ struct SceneRenderer::State {
             // A frame that failed as it was declared never filled these.
             decalAtlas->ended(false);
             probeAtlas->ended(false);
+            particles->ended(false);
             return;
         }
         unfinished = unfinished || !submitted;
@@ -1199,6 +1200,7 @@ struct SceneRenderer::State {
         const std::uint64_t kUploaded = textures->statistics().texturesUploaded;
         const std::uint64_t kBytes = textures->statistics().uploadBytes;
         textures->ended(submitted);
+        particles->ended(submitted);
         statistics.texturesUploaded += textures->statistics().texturesUploaded - kUploaded;
         statistics.textureBytes += textures->statistics().uploadBytes - kBytes;
         if (submitted) {
