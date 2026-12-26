@@ -52,6 +52,8 @@ constexpr EventIdentity kUnread{"audio", "sounds_unavailable"};
 constexpr EventIdentity kUnreadSound{"audio", "sound_unavailable"};
 constexpr EventIdentity kSoundsRead{"audio", "sounds_read"};
 constexpr EventIdentity kSoundReloaded{"audio", "sound_reloaded"};
+constexpr EventIdentity kMusicUnheard{"audio", "music_unavailable"};
+constexpr EventIdentity kMusicUnknown{"audio", "music_unknown"};
 constexpr EventIdentity kSoundNotReloaded{"audio", "sound_reload_failed"};
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        game_content::kGameContent.name,
@@ -132,11 +134,9 @@ struct Hearing {
     const world_kest::ClientStatics* statics = nullptr;
     /// The layout's snapshots over the mixer.
     std::unique_ptr<audio::Snapshots> snapshots;
-    /// The game's music, made once its sounds are read, and the World's
-    /// ticks a second its grid counts in.
+    /// The game's music, made once its sounds are read.
     std::optional<audio::MusicDeclaration> musicDeclared;
     std::unique_ptr<audio::Music> music;
-    std::uint64_t tickRate = 60;
     std::uint64_t volumesSet = 0;
 
     /// Loads the game's audio for a mixer at `rate` and starts reading its
@@ -160,7 +160,6 @@ struct Hearing {
         }
         RAWFRAME_TRY_ASSIGN(clients, context.capability(world_replication::kClientWorlds));
         RAWFRAME_TRY_ASSIGN(client, configuration.unsignedInteger("audio.client", 0));
-        RAWFRAME_TRY_ASSIGN(tickRate, configuration.unsignedInteger("world.tick_rate", 60));
         if (context.has(world_kest::kPresentedVolumes.name)) {
             RAWFRAME_TRY_ASSIGN(volumes, context.capability(world_kest::kPresentedVolumes));
         }
@@ -278,7 +277,7 @@ struct Hearing {
     }
 
     /// The game's music over its read sounds: each stem the sound of its
-    /// identity. A music the Sounds refuse stays unheard.
+    /// identity. A music the Sounds refuse stays unheard, and the log says so.
     void makeMusic() {
         if (!musicDeclared) {
             return;
@@ -295,14 +294,18 @@ struct Hearing {
         musicDeclared.reset();
         if (made.has_value()) {
             music = std::move(*made);
+            return;
         }
+        emitter.log(diagnostics::Severity::Warning,
+                    kMusicUnheard,
+                    "the game's music goes unheard",
+                    {diagnostics::field("error", made.error().description())});
     }
 
-    /// The music and its stems' levels as the present systems asked for
-    /// them since revision `seen`.
-    /// From silence the music keeps the bars of the grid begun at the
-    /// asked tick, as far as the World is shown now: `shown`, in seconds.
-    void hearMusic(std::uint64_t seen, std::optional<double> shown) {
+    /// The music and its stems' levels as the present systems asked for them
+    /// since revision `seen`. From silence the music keeps the bars of the grid
+    /// begun at the asked tick, as far as `view` shows the World now.
+    void hearMusic(std::uint64_t seen, const world_replication::ClientView& view) {
         if (music == nullptr) {
             return;
         }
@@ -312,17 +315,23 @@ struct Hearing {
                 music->stop(kAsked.seconds);
             } else {
                 std::optional<double> grid;
-                if (shown && tickRate != 0) {
-                    grid = *shown - static_cast<double>(kAsked.from) / static_cast<double>(tickRate);
+                if (view.seconds && view.moment && *view.moment > 0) {
+                    grid = (*view.moment - static_cast<double>(kAsked.from)) * (*view.seconds / *view.moment);
                 }
-                static_cast<void>(music->play(kAsked.name, grid));
+                if (!music->play(kAsked.name, grid)) {
+                    sayUnknown("the game's music has no clip or playlist of this name", kAsked.name);
+                }
             }
         }
         for (const world_kest::PresentedStem& stem : volumes->stems) {
-            if (stem.revision > seen) {
-                static_cast<void>(music->setLevel(stem.name, stem.decibels, stem.seconds));
+            if (stem.revision > seen && !music->setLevel(stem.name, stem.decibels, stem.seconds)) {
+                sayUnknown("the game's music has no stem of this name", stem.name);
             }
         }
+    }
+
+    void sayUnknown(std::string_view what, std::string_view name) {
+        emitter.log(diagnostics::Severity::Warning, kMusicUnknown, what, {diagnostics::field("name", name)});
     }
 
     bool fail(const result::Error& error) noexcept {
@@ -369,7 +378,7 @@ struct Hearing {
                 static_cast<void>(sent->active ? snapshots->activate(sent->name, sent->seconds)
                                                : snapshots->release(sent->name, sent->seconds));
             }
-            hearMusic(volumesSeen, kView.seconds);
+            hearMusic(volumesSeen, kView);
             volumesSeen = volumes->revision;
             ++volumesSet;
         }

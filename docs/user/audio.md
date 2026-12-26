@@ -111,7 +111,7 @@ A client's present systems pick the music. `sound.music(name, from)` goes to a c
 
 `sound.beatAt(tick, from, ticksPerSecond, tempo, beatsPerBar)` gives the `Beat` (its `bar` and `beat` from nought, and the `fraction` of that beat) a grid begun at tick `from` is at on `tick`. It is made of ticks alone, so a system gives the same beat on the server and on every client: gameplay on the beat. `ticksPerSecond` is the game's `world.tick_rate`.
 
-The mixer starts and ends each clip on its frame, whatever the size of the blocks it renders. The cook refuses a music document that does not read or names a sound the game does not declare.
+The mixer starts and ends each clip on its frame, whatever the size of the blocks it renders. The cook refuses a music document that does not read or names a sound the game does not declare. A clip, playlist or stem a present system names and the document lacks changes nothing, and the client's log says so (`audio.music_unknown`). Long stems are best streamed, as other music is (`"loading": "stream"`, `"tier": "opus"`).
 
 ## Walls
 

@@ -370,15 +370,16 @@ struct Sounds::State {
     bool voice(Live& live, float audible, float pan) {
         const LoadedSound& sound = sounds[live.sound];
         const SoundDeclaration& declaration = sound.declaration;
-        PlayParameters parameters{.bus = declaration.bus,
-                                  .volume = 20.0F * std::log10(std::max(live.gain * live.level * live.drivenGain * audible, 1e-6F)),
-                                  .pitch = live.pitch * live.drivenPitch * live.doppler,
-                                  .pan = pan,
-                                  .rises = std::exchange(live.within, false),
-                                  .airDistance = airOf(live),
-                                  .occlusion = live.occlusion,
-                                  .place = placeOf(live),
-                                  .at = live.frame == 0 ? live.on : 0};
+        PlayParameters parameters{
+            .bus = declaration.bus,
+            .volume = 20.0F * std::log10(std::max(live.gain * live.level * live.drivenGain * audible, 1e-6F)),
+            .pitch = live.pitch * live.drivenPitch * live.doppler,
+            .pan = pan,
+            .rises = std::exchange(live.within, false),
+            .airDistance = airOf(live),
+            .occlusion = live.occlusion,
+            .place = placeOf(live),
+            .at = live.frame == 0 ? live.on : 0};
         if (declaration.loading == Loading::Stream) {
             // A stream of its own for each play, begun where the instance is
             // and primed with 40 ms so it sounds at once; the streamer keeps
@@ -732,8 +733,9 @@ void Sounds::setLevel(Instance instance, float decibels) {
     }
     live->level = decibels <= -80 ? 0.0F : gainOf(std::min(decibels, 24.0F));
     if (live->playback && live->state == InstanceState::Playing) {
-        state.mixer->setVolume(*live->playback,
-                               20.0F * std::log10(std::max(live->gain * live->level * live->drivenGain * live->audible, 1e-6F)));
+        state.mixer->setVolume(
+            *live->playback,
+            20.0F * std::log10(std::max(live->gain * live->level * live->drivenGain * live->audible, 1e-6F)));
     }
 }
 
@@ -842,8 +844,9 @@ void Sounds::update(float seconds) {
                 state.virtualize(live);
             }
         } else if (live.state == InstanceState::Playing && live.playback) {
-            state.mixer->setVolume(*live.playback,
-                                   20.0F * std::log10(std::max(live.gain * live.level * live.drivenGain * kAudible, 1e-6F)));
+            state.mixer->setVolume(
+                *live.playback,
+                20.0F * std::log10(std::max(live.gain * live.level * live.drivenGain * kAudible, 1e-6F)));
             state.mixer->setPan(*live.playback, kPan);
             if ((declaration.attenuation && declaration.attenuation->doppler > 0) || !declaration.drives.empty()) {
                 state.mixer->setPitch(*live.playback, live.pitch * live.drivenPitch * live.doppler);

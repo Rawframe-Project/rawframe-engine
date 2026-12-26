@@ -445,7 +445,7 @@ std::optional<PresentedVolumes> heardOnce(std::string_view source) {
     const auto kRegistry = *builder.freeze();
     world::World mirror{kRegistry};
     const world::EntityHandle kPlayer = *mirror.create();
-    if (!(*presentation)->present(mirror, kPlayer, {}, *world::TickRate::of(60)).has_value()) {
+    if (!(*presentation)->present(mirror, kPlayer, {}, 0, *world::TickRate::of(60)).has_value()) {
         return std::nullopt;
     }
     return volumes;
