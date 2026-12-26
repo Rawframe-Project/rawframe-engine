@@ -409,7 +409,14 @@ Perception ReplicationServer::State::perceived(Peer& peer,
     }
     const KeptPerception kKept = keepPerception(*kSeen, arrived, settings.perceptionSkew, furthestOf(peer), peer.lag);
     statistics.perceptionsClamped += kKept.clamped ? 1 : 0;
-    return Perception{.baseTick = kKept.moment.baseTick, .fraction = kKept.moment.fraction, .viewer = peer.viewer};
+    // A shot is cast in the tick its command names, which a client may put far
+    // off: what it waited past what it is let be ahead is not made up for, or it
+    // would shoot at those who took cover meanwhile.
+    const std::uint64_t kWaited = pumpTick - std::min(pumpTick, arrived);
+    const std::uint64_t kLet = silenceTicks(peer);
+    const std::uint64_t kPast = kKept.moment.baseTick != 0 && kWaited > kLet ? kWaited - kLet : 0;
+    return Perception{
+        .baseTick = kKept.moment.baseTick + kPast, .fraction = kKept.moment.fraction, .viewer = peer.viewer};
 }
 
 void ReplicationServer::State::onCommand(Peer& peer,

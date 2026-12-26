@@ -143,7 +143,8 @@ struct ServerReplicationSettings {
     /// A client not heard for longer than this stalled, and what its lead was
     /// meanwhile paces it nowhere. Never less than the ticks the server lets a
     /// client be ahead (`targetInputLead` and `kInputLeadSlack`), which are
-    /// longer than this in a World of few ticks a second.
+    /// longer than this in a World of few ticks a second. What a command waits
+    /// for its tick past this is not taken back in what its player saw.
     std::uint64_t inputSilenceMilliseconds = 100;
     /// How many ticks ahead of consumption input should arrive, and how
     /// often each connection is told how far ahead its input stood at the

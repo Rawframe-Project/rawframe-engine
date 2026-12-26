@@ -57,7 +57,7 @@ RAWFRAME_TEST(InputPacedFromBurstsAndStallsComesBackOnTime) {
     // each frame, and once it stalls a third of a second and then samples
     // what it owes at once. The server paces by the least lead since its
     // last signal, so bursts arrive on time. It leaves out what it measured
-    // while the client was silent past a command's age, and the client
+    // while the client was silent for longer than 100 ms, and the client
     // jumps only for a lateness two signals in a row find, the second no
     // less: one making up a stall is not paced ahead for it, and is on time
     // once it has, not early.
@@ -200,6 +200,7 @@ RAWFRAME_TEST(AClientTooEarlyIsHeardAgain) {
         std::int64_t jitter = 0;
     };
     for (const auto [rate, ahead, latency, jitter] : {Early{60, 20},
+                                                      Early{60, 20, 200},
                                                       Early{20, 20},
                                                       Early{20, 1},
                                                       Early{20, 2},
