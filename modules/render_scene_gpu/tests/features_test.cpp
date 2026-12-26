@@ -1041,10 +1041,11 @@ RAWFRAME_TEST(WhatStandsStillToALampIsDrawnIntoItsShadowsOnce) {
     // box moves and comes back. Each time the picture is a new renderer's of the
     // same, and only what stands still and is another thing is drawn into what is
     // kept.
-    const auto kKept = [&](float aside, std::uint32_t still) {
+    const auto kKept = [&](float aside, std::uint32_t still, material::Address address = material::Address::Repeat) {
         SceneFrame frame = lamplit(false);
         render_scene::SceneLight& light = frame.lights3d[0];
         light.turn = {0, std::sin(0.4F), 0, std::cos(0.4F)};
+        frame.textures = {{.base = {.id = 0x77, .address = address}}};
         frame.draws[1].model[12] += aside;
         frame.lightShadows.casters[1].model[12] += aside;
         for (std::uint32_t face = 0; face < 6; ++face) {
@@ -1086,4 +1087,7 @@ RAWFRAME_TEST(WhatStandsStillToALampIsDrawnIntoItsShadowsOnce) {
                     kHeld == kAtFirst);
     RAWFRAME_EXPECT(kFirstAnew == 6 && kAgainAnew == 0 && kAsideAnew == 0 && kBackAnew == 0 && kWholeAnew == 6 &&
                     kHeldAnew == 0);
+    // A picture that ends where it was repeated cuts other holes.
+    RAWFRAME_EXPECT(kKept(0, 2, material::Address::Clamp).second == 6 &&
+                    kKept(0, 2, material::Address::Clamp).second == 0);
 }

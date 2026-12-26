@@ -61,7 +61,13 @@ RAWFRAME_TEST(AFrameThatMovesWithTimeIsNeverStill) {
     SceneFrame shaded = aFrame(1);
     shaded.programs.push_back(std::make_shared<const material::ProgramMaterial>(swaying));
     shaded.shadows.casters.push_back({.material = 1});
-    for (const SceneFrame& kFrame : {emitting, processed, programmed, shaded, starry}) {
+    // And one that lets light through, which its shadow is cut by.
+    material::ProgramMaterial glass;
+    glass.transmits = true;
+    SceneFrame paned = aFrame(1);
+    paned.programs.push_back(std::make_shared<const material::ProgramMaterial>(glass));
+    paned.shadows.casters.push_back({.material = 1});
+    for (const SceneFrame& kFrame : {emitting, processed, programmed, shaded, paned, starry}) {
         Stillness stillness;
         RAWFRAME_EXPECT(movesWithTime(kFrame));
         for (int frame = 0; frame < 4; ++frame) {

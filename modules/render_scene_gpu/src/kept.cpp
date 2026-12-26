@@ -21,9 +21,14 @@ std::vector<std::uint64_t> looksOf(const render_scene::SceneFrame& scene,
             look = mixed(look, std::bit_cast<std::uint32_t>(kEach));
         }
         const auto kSampled = [&](const render_scene::SceneTexture& texture) {
+            // A place with none counts too, so that what is in one is not
+            // taken for the same in another.
+            look = mixed(look, texture.id);
             if (texture.id == 0) {
                 return;
             }
+            look = mixed(
+                look, (static_cast<std::uint64_t>(texture.filter) << 8U) | static_cast<std::uint64_t>(texture.address));
             const std::shared_ptr<const texture::Texture> kImage = textures.image(texture.id);
             look = mixed(look, reinterpret_cast<std::uintptr_t>(kImage.get()));
             look = kImage == nullptr && textures.resource(texture.id) != 0 ? mixed(look, picture) : look;

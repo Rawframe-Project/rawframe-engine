@@ -60,7 +60,7 @@ std::uint64_t RestingCasters::knownBy(const Square& square) noexcept {
 }
 
 bool castsWithTime(const material::ProgramMaterial* program) noexcept {
-    return program != nullptr && (program->moves || program->blend != material::Blend::Opaque);
+    return program != nullptr && (program->moves || program->transmits || program->blend != material::Blend::Opaque);
 }
 
 bool RestingCasters::Caster::same(const Caster& other) const noexcept {

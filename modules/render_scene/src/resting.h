@@ -13,9 +13,9 @@
 
 namespace rawframe::render_scene {
 
-/// Whether what a program's caster throws changes with time: it moves its
-/// vertices, or cuts holes into it. What it works out of a color is not in the
-/// shadow.
+/// Whether what a program's caster throws may change with time: it moves its
+/// vertices, cuts holes into it, or lets light through, which its shadow is cut
+/// by. What it works out of a color is not in the shadow otherwise.
 [[nodiscard]] bool castsWithTime(const material::ProgramMaterial* program) noexcept;
 
 /// What a view's squares held in the frame before. A caster stands still while
@@ -27,7 +27,7 @@ namespace rawframe::render_scene {
 /// device's side, or a kept square goes stale. Noticed here: a caster that comes
 /// or goes, its place, turn and size to the lamp, its mesh, level and material,
 /// the color of one that is cut, the square's cone, near plane and side; a pose
-/// and a program that moves or cuts by time never stand (`castsWithTime`). By
+/// and a program that moves, cuts or transmits by time never stand (`castsWithTime`). By
 /// the device's side (`KeptSquares`): a mesh or a texture that arrives or is
 /// loaded anew, a material's numbers and program, a place in the atlas given to
 /// another, the atlas's side, a frame that was not submitted.
