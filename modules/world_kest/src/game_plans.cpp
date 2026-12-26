@@ -192,4 +192,11 @@ result::Result<PredictionPlan> predictionOf(const GameDescription& game,
     return plan;
 }
 
+bool clientCanHave(const GameDescription& game, std::string_view component) {
+    return std::ranges::contains(game.replicated, component) ||
+           std::ranges::any_of(game.presentation, [&](const GamePresentation& presentation) {
+               return std::ranges::contains(presentation.components, component);
+           });
+}
+
 } // namespace rawframe::world_kest

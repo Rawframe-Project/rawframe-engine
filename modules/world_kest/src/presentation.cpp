@@ -3,6 +3,7 @@
 #include "animation_doors.h"
 #include "command_doors.h"
 #include "effect_doors.h"
+#include "game_plans.h"
 #include "message_doors.h"
 #include "mod_services.h"
 #include "navigation.h"
@@ -50,6 +51,7 @@ constexpr diagnostics::EventIdentity kPresentFailed{"world_kest", "present_faile
 constexpr diagnostics::EventIdentity kPresentRunsAgain{"world_kest", "present_runs_again"};
 constexpr diagnostics::EventIdentity kFrameFailed{"world_kest", "frame_system_failed"};
 constexpr diagnostics::EventIdentity kFrameRunsAgain{"world_kest", "frame_system_runs_again"};
+constexpr diagnostics::EventIdentity kLooksUpNothing{"world_kest", "present_looks_up_nothing"};
 
 const GameComponent* componentNamed(const GameDescription& game, std::string_view name) {
     const auto kFound = std::ranges::find(game.components, name, &GameComponent::name);
@@ -142,6 +144,9 @@ struct ClientPresentation::State {
         given.clear();
         animationDoors.queries = nullptr;
         for (const GamePresentation& presentation : game.presentation) {
+            if (!presentation.attached) {
+                continue;
+            }
             Attached made;
             for (const std::string& name : presentation.components) {
                 RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kComponent,
@@ -449,6 +454,25 @@ result::Result<std::unique_ptr<ClientPresentation>> ClientPresentation::create(P
     return std::unique_ptr<ClientPresentation>{new ClientPresentation{std::move(state)}};
 }
 
+void ClientPresentation::tellEmptyLookups(diagnostics::Emitter emitter) const {
+    const GameDescription& game = *state_->settings.game;
+    if (game.replicated.empty()) {
+        return;
+    }
+    for (const GameSystem* const kSystem : state_->all) {
+        for (const std::string& component : kSystem->lookups) {
+            if (!clientCanHave(game, component)) {
+                emitter.log(
+                    diagnostics::Severity::Warning,
+                    kLooksUpNothing,
+                    "a present or frame system looks up a component that no line gives a client, so it finds none: it "
+                    "is on no `replicate` line and no `presentation` line",
+                    {diagnostics::field("system", kSystem->identity), diagnostics::field("component", component)});
+            }
+        }
+    }
+}
+
 result::Status ClientPresentation::reload(std::shared_ptr<const kest::Program> program) {
     State& state = *state_;
     // Not bound yet, its systems are made from the new program when they are.
@@ -677,6 +701,10 @@ public:
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
         clock_ = &context.clock();
+        // The players' systems are the same, so they are told of once.
+        if (!presented_.empty()) {
+            presented_.front().presentation->tellEmptyLookups(emitter_);
+        }
         return {};
     }
 

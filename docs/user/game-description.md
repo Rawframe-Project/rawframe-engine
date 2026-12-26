@@ -97,7 +97,8 @@ See [multiplayer](multiplayer.md).
 | Line | Meaning |
 |---|---|
 | `presentation <component>... on <component>\|player` | Components a drawing client attaches to each entity it mirrors that has the `on` component (or to its own player), written only by present and frame systems. They go when the entity loses that component, and come anew if it gets it back. |
-| `present <identity> <function> <columns>...` | A present system, run by a drawing client over its mirror once a game tick. |
+| `presentation <component>...` | Components that present systems insert themselves, on entities they create or on those of the mirror. The client attaches them to nothing. |
+| `present <identity> <function> <columns>...` | A present system, run by a drawing client over its mirror once a game tick. Its columns are components the client has: replicated ones and presentation state. |
 | `frame <identity> <function> <columns>...` | A frame system: the columns of a present system, run in every frame a client draws, after that frame's blending and present systems. |
 | `layout <players> (<x> <y> <width> <height>)...` | Split-screen regions for that many local players, as fractions of the window. |
 | `aspect <width> <height> [<red> <green> <blue>]` | Every view kept to that shape, between bars of the color. |

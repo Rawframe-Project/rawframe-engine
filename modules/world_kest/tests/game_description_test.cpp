@@ -849,7 +849,6 @@ RAWFRAME_TEST(PresentationStateIsAClientsAlone) {
                     kGame->presented[0].columns[2].entities && kGame->framed.size() == 1 &&
                     kGame->framed[0].identity == "g.follow" && kGame->framed[0].columns.size() == 2);
     for (const std::string_view kLines : {// The shape of each line.
-                                          "presentation g.look\n",
                                           "presentation on g.stick\n",
                                           "presentation g.look on\n",
                                           "presentation g.look on g.stick g.score\n",
@@ -872,6 +871,32 @@ RAWFRAME_TEST(PresentationStateIsAClientsAlone) {
         RAWFRAME_EXPECT(!parseGame(kText).has_value());
     }
     RAWFRAME_EXPECT(refusedAt(kHead + "presentation g.look on g.unknown\n", WorldKestError::UnknownName, "6"));
+    // Over a component the server keeps to itself a client's system would
+    // never run: that is refused by name. Without it, it runs over all.
+    const auto kOver = [&](std::string_view line) {
+        return parseGame(kHead + "presentation g.look on g.stick\nreplicate g.stick\n" + std::string{line});
+    };
+    for (const std::string_view kLine :
+         {"present g.tally tally read g.score\n", "frame g.tally tally write g.look with g.score\n"}) {
+        const auto kRefused = kOver(kLine);
+        RAWFRAME_EXPECT(!kRefused.has_value());
+        std::string named;
+        if (!kRefused.has_value()) {
+            for (const auto& field : kRefused.error().context()) {
+                named += field.key != "line" ? std::string{field.value} + " " : "";
+            }
+        }
+        RAWFRAME_EXPECT(named == "g.tally g.score ");
+    }
+    RAWFRAME_EXPECT(kOver("present g.tally tally read g.stick without g.score lookup g.score\n").has_value());
+    // A `presentation` line without `on` names what the client's own systems
+    // insert, so they run over it and write it; no server's does.
+    const auto kMade = kOver("presentation g.score\npresent g.tally tally write g.score\n");
+    RAWFRAME_EXPECT(kMade.has_value() && !kMade->presentation.back().attached &&
+                    !kMade->presentation.back().on.has_value() && kMade->presentation.front().attached);
+    RAWFRAME_EXPECT(!kOver("presentation g.score\nsystem g.s simulation s read g.score\n").has_value());
+    // Attached beside what stays with the server, it would reach nothing.
+    RAWFRAME_EXPECT(!kOver("presentation g.view on g.score\nframe g.f f write g.view\n").has_value());
 }
 
 RAWFRAME_TEST(TexturesAreNamedByTheirSidecars) {
