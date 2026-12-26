@@ -344,6 +344,24 @@ RAWFRAME_TEST(PointAndSpotLightsLightWhatTheyReach) {
         RAWFRAME_EXPECT(at(*kOne, 32, 39)[0] > at(*kUnlit, 32, 39)[0] + 10 &&
                         std::abs(at(*kOne, 32, 39)[0] - at(*kCandles, 32, 39)[0]) <= 1);
     }
+    // Polished and seen flat, it mirrors a faint lamp two meters wide as a disc
+    // eight pixels wide, as bright at its sides as in its middle.
+    frame.materials = {render_scene::noMaterial(), render_scene::noMaterial()};
+    frame.materials[1][7] = 0.1F;
+    frame.draws[0].material = 1;
+    frame.draws[0].model[13] = -0.6F;
+    frame.lights3d = {{.position = {0, 0, -8}, .range = 100, .intensity = {0.35F, 0.35F, 0.35F}, .radius = 1}};
+    frame.clusters.ranges = {0, 1, 0, 0};
+    const auto kDisc = drawn(**framer, **made, frame, kMeshes);
+    RAWFRAME_EXPECT(kDisc.has_value());
+    if (kDisc.has_value()) {
+        const int kBeside = at(*kDisc, 46, 36)[0];
+        const int kMiddle = at(*kDisc, 32, 36)[0] - kBeside;
+        const int kEdge = at(*kDisc, 34, 36)[0] - kBeside;
+        std::printf(
+            "a faint lamp's image on a floor of %d: its middle %d more, its side %d\n", kBeside, kMiddle, kEdge);
+        RAWFRAME_EXPECT(kMiddle > 10 && kEdge > kMiddle * 3 / 4);
+    }
 }
 
 RAWFRAME_TEST(LampsSharingAClusterEachLightWithTheirOwnColor) {
