@@ -1,5 +1,6 @@
 {
   "root_block_bytes": 0,
+  "math": "free",
   "entries": [
     {"name": "vs", "stage": "vertex"},
     {"name": "depth", "stage": "fragment"}

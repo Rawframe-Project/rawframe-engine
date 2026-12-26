@@ -11,8 +11,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The section types the library knows, 1 to MRHI_CONTAINER_TYPES.
-#define MRHI_CONTAINER_TYPES 15
+// The section types the library knows, 1 to MRHI_CONTAINER_TYPES. The last
+// says that the float math is free. A container with it is of version 5, and
+// one without it of version 4, so that those made before it still load.
+#define MRHI_CONTAINER_MATH  16
+#define MRHI_CONTAINER_TYPES MRHI_CONTAINER_MATH
 
 // A section as the table gives it.
 typedef struct mrhiContainerSection

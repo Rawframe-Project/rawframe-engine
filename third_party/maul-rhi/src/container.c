@@ -46,8 +46,9 @@ enum
     SECTION_METALLIB,
     SECTION_D3D12_MAP,
     SECTION_DXIL,
+    SECTION_MATH,
 };
-static_assert(SECTION_DXIL == MRHI_CONTAINER_TYPES, "every section type known to the table");
+static_assert(SECTION_MATH == MRHI_CONTAINER_MATH, "every section type known to the table");
 
 // Metal's argument indices per class: buffers, textures and samplers.
 #define METAL_BUFFERS  31
@@ -873,8 +874,8 @@ MRHI_NODISCARD static bool AreRecordsValid(mrhiContainer* container)
 // block of 0 bytes, which a present one never holds; the strings are
 // required by the entries' names, and the WGSL unless an entry uses a heap
 // or the view index or the SPIR-V declares 64-bit integers.
-// A metallib has its magic; the Metal map, MSL, D3D12 map and DXIL are
-// checked with the records.
+// A metallib has its magic, and a math section holds a 1; the Metal map, MSL, D3D12 map and DXIL
+// are checked with the records.
 MRHI_NODISCARD static bool TakeParts(const uint8_t* bytes, const mrhiContainerSection* sections,
                                      uint32_t count, mrhiContainer* container)
 {
@@ -914,7 +915,10 @@ MRHI_NODISCARD static bool TakeParts(const uint8_t* bytes, const mrhiContainerSe
     container->dxil = FindSection(bytes, sections, count, SECTION_DXIL, &size);
     container->dxilBytes = size;
     container->dxil = size > 0 ? container->dxil : nullptr;
-    return container->rootBlockBytes % 4 == 0 &&
+    const uint8_t* math = FindSection(bytes, sections, count, SECTION_MATH, &size);
+    container->freeMath = math != nullptr;
+    bool free = math == nullptr || (size == 8 && mrhiRead64(math) == 1);
+    return free && container->rootBlockBytes % 4 == 0 &&
            container->rootBlockBytes <= MRHI_MAX_CONTAINER_ROOT_BLOCK_BYTES && strings && spirv &&
            wgsl && metallib;
 }

@@ -1,5 +1,6 @@
 {
   "root_block_bytes": 0,
+  "math": "free",
   "entries": [
     {"name": "skin", "stage": "compute", "workgroup": [64, 1, 1]}
   ],

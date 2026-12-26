@@ -127,6 +127,8 @@ Lighting is computed in linear light, in physical units. A pass that writes ligh
 
 Slang is the one first-party GPU language. No shipped program compiles a shader: `tools/gen_shaders.py` compiles each module's shaders offline with the pinned Slang compiler into containers carrying every driver family's code (SPIR-V for Vulkan, WGSL for WebGPU, MSL for Metal, DXIL for Direct3D 12), which are committed. A build embeds only the container its driver reads, so the web client carries no Metal or Direct3D 12 code. Every engine shader's WGSL is compiled by a real browser's WebGPU in the `full` tier.
 
+A container whose programs only draw says `"math": "free"` in its interface (`shaders/<name>.json`): Metal may then fold its float math from macOS 15 and iOS 18 on, which takes a third to a half off a picture of a large scene there, and every other backend compiles it as it is written. What places plants (`cover_gpu`) is exact, since it is to give one answer on every machine. Programs whose depths a later pass tests for equal need the same math on both sides, so a depth pass and the lit pass behind it are one container, and a game's material is linked into it. The digest a material's program carries covers the interface too: one linked with other math is refused, not torn.
+
 A fragment shader must read every input it declares: crossed to HLSL for Direct3D 12, an unread input is left out and the rest no longer line up with the vertex stage's outputs. `tools/check_repo.py` enforces it.
 
 ## What a server carries

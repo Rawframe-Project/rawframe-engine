@@ -1,5 +1,6 @@
 {
   "root_block_bytes": 0,
+  "math": "free",
   "entries": [
     {"name": "billows", "stage": "compute", "workgroup": [4, 4, 4]}
   ],

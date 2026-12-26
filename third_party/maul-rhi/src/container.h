@@ -141,6 +141,11 @@ typedef struct mrhiContainer
     bool float16;
     bool subgroups;
     bool int64;
+    // Whether the float math is free: a driver may then compile the code to
+    // regroup and fuse it and to use less exact functions, but keeps invariant
+    // positions, and does not let a compiler assume that no value is a NaN or
+    // an infinity. Otherwise it keeps the math as the code writes it.
+    bool freeMath;
     mrhiShaderBuiltins builtins;
     mrhiShaderHeapUses heapUses;
     const uint8_t* strings;

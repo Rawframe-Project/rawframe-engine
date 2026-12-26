@@ -1,5 +1,6 @@
 {
   "root_block_bytes": 0,
+  "math": "free",
   "entries": [
     {"name": "vs", "stage": "vertex",
      "variables": [{"location": 0, "type": "float32", "components": 2}]},

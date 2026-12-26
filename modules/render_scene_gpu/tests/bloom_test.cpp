@@ -20,6 +20,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -263,14 +264,20 @@ RAWFRAME_TEST(ALightWithoutEndBlacksOutNothing) {
         return kBox;
     };
     // A small box that glows without end before a grey sky, through the
-    // passes that spread one texel over others.
-    for (const bool kTemporal : {false, true}) {
+    // passes that spread one texel over others; and one whose glow is no
+    // number, which is none, also where the shaders' math is free.
+    constexpr float kEndless = std::numeric_limits<float>::infinity();
+    constexpr float kNoNumber = std::numeric_limits<float>::quiet_NaN();
+    for (const auto& [kTemporal, kGlow] : {std::pair{false, kEndless},
+                                           std::pair{true, kEndless},
+                                           std::pair{false, kNoNumber},
+                                           std::pair{true, kNoNumber}}) {
         SceneFrame frame = looking(kTemporal);
         frame.shadows.count = 0;
         SceneDraw lamp = box(4, 0.2F, {1, 1, 1, 1});
         lamp.material = 1;
         render_scene::MaterialBlob endless = render_scene::noMaterial();
-        endless[8] = endless[9] = endless[10] = std::numeric_limits<float>::infinity();
+        endless[8] = endless[9] = endless[10] = kGlow;
         frame.materials = {render_scene::noMaterial(), endless};
         frame.draws = {lamp};
         frame.bloom = {.enabled = true, .intensity = 0.05F};
@@ -287,8 +294,17 @@ RAWFRAME_TEST(ALightWithoutEndBlacksOutNothing) {
         }
         const std::array<int, 2> kBlack = blackIn(*kPixels);
         const int kLamp = at(*kPixels, kSide / 2, kSide / 2)[1];
-        std::printf(
-            "temporal %d: %d of %u pixels black, the lamp %d\n", kTemporal ? 1 : 0, kBlack[0], kSide * kSide, kLamp);
-        RAWFRAME_EXPECT(kBlack[0] == 0 && kLamp > 240);
+        std::printf("temporal %d, glowing %f: %d of %u pixels black, the lamp %d\n",
+                    kTemporal ? 1 : 0,
+                    static_cast<double>(kGlow),
+                    kBlack[0],
+                    kSide * kSide,
+                    kLamp);
+        if (std::isnan(kGlow)) {
+            // The lamp alone is dark.
+            RAWFRAME_EXPECT(kBlack[0] < static_cast<int>(kSide * kSide / 20) && kLamp < 10);
+        } else {
+            RAWFRAME_EXPECT(kBlack[0] == 0 && kLamp > 240);
+        }
     }
 }

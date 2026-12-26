@@ -20,10 +20,10 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 31
+#define MRHI_SPI_VERSION 32
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: ab6882678c607f3e7f133cf067a90e7f41c98136c828d05a154f735426fe1b7a
+// SPI digest: 740dc83d566cecd8c458251ff9a1672d0c9077b0c0632e1a1e14a607211cb5e4
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
