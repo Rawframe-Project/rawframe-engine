@@ -206,28 +206,24 @@ public float roughlyGiven(Surface surface, float3 normal, float3 toEye, float3 t
     return given;
 }
 
-// The most `roughlyGiven` says of a surface for any lamp, wherever it stands: each
-// highlight at its peak and narrowest, under a whole Fresnel.
+// The most `roughlyGiven` says of a surface for any lamp, wherever it stands and
+// however small: each highlight at its middle, under a whole Fresnel.
 public float mostGiven(Surface surface, float3 normal, float3 toEye)
 {
-    const float peak = 1.0 / (kPi * 4.0 * max(dot(normal, toEye), 0.05));
-    const float stretch = surface.anisotropy * surface.anisotropy;
+    const float nv = dot(normal, toEye);
     const float alpha = max(surface.roughness * surface.roughness, 1e-3);
-    const float3 matt = max(surface.diffuse, surface.beyond);
-    const float3 mirrors = max(surface.headOn, surface.grazing);
-    float most = max(max(matt.r, matt.g), matt.b) / kPi +
-                 max(max(mirrors.r, mirrors.g), mirrors.b) * peak / (alpha * lerp(alpha, 1.0, stretch));
+    float3 sum = (surface.scatters ? max(surface.diffuse, surface.beyond) : surface.diffuse) / kPi +
+                 max(surface.headOn, surface.grazing) * lobeAtMost(1.0, nv, alpha, surface.anisotropy, 0.0);
     if (surface.transmission > 0.0)
     {
         const float rough = surface.roughness * clamp(surface.ior * 2.0 - 2.0, 0.0, 1.0);
-        const float beyond = max(rough * rough, 1e-3);
-        most += surface.transmission * max(max(surface.tint.r, surface.tint.g), surface.tint.b) * peak /
-                (beyond * lerp(beyond, 1.0, stretch));
+        sum += surface.transmission * surface.tint * lobeAtMost(1.0, nv, max(rough * rough, 1e-3), 0.0, 0.0);
     }
+    float most = max(max(sum.r, sum.g), sum.b);
     if (surface.coat > 0.0)
     {
         const float coats = max(surface.coatRoughness * surface.coatRoughness, 1e-3);
-        most += surface.coat * peak / (coats * coats);
+        most += surface.coat * lobeAtMost(1.0, dot(surface.coatNormal, toEye), coats, 0.0, 0.0);
     }
     return most;
 }

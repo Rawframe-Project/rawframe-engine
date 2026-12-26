@@ -241,6 +241,8 @@ float4 find(Bare bare) : SV_Target0
     // Two lots, half a range apart, each drawn as the lamps go by.
     float2 lots = frac(float2(noiseOf(pixel) * 3.31 + shades.state.x * 0.6180339887) + float2(0.0, 0.5));
     float3 whole = float3(0.0);
+    // Of the same light what a mirror image is made of, whichever way it comes.
+    float glints = 0.0;
     float weight = 0.0;
     uint2 drawn = uint2(0u);
     float3 gives[2] = {float3(0.0), float3(0.0)};
@@ -252,11 +254,13 @@ float4 find(Bare bare) : SV_Target0
         const float3 toLight = light.placeRange.xyz - placed;
         const float square = dot(toLight, toLight);
         const float3 toward = toLight * rsqrt(max(square, 1e-8));
-        const float3 given = light.intensity.rgb * falloffOf(light, toward, square) * max(dot(normal, toward), 0.0);
+        const float3 arrives = light.intensity.rgb * falloffOf(light, toward, square);
+        const float3 given = arrives * max(dot(normal, toward), 0.0);
         const float weighed = dot(given, float3(0.2126, 0.7152, 0.0722));
         if (light.shadow.z > 0.0 && light.shadow.y > 0.5 && weighed > 0.0)
         {
             whole += given;
+            glints += light.shadow.w * max(max(arrives.r, arrives.g), arrives.b);
             weight += weighed;
             const float chance = weighed / weight;
             for (uint lot = 0u; lot < 2u; ++lot)
@@ -272,11 +276,14 @@ float4 find(Bare bare) : SV_Target0
     }
     const float exposed = exposure[0].value.y;
     // The most the lamps could give here, against what the picture before
-    // showed: a white wall gives their light over pi back, and a mirror as
-    // smooth as this place its narrowest highlight, which without this would
-    // hide its own shade.
+    // showed: a white wall gives their light over pi back, and a surface as
+    // smooth as this place its narrowest highlight (`lobeAtMost` in
+    // lighting.slang), which without this would hide its own shade.
     const float rough = max(surface.w - 2.0 * floor(surface.w * 0.5), 0.05);
-    const float most = 0.3183 + 0.0796 / (rough * rough * rough * rough);
+    const float alpha2 = rough * rough * rough * rough;
+    const float nv = clamp(-dot(normal, placed) / max(length(placed), 1e-6), 1e-4, 1.0);
+    const float peak = 0.1592 / (alpha2 * (nv + sqrt(nv * nv * (1.0 - alpha2) + alpha2)));
+    const float most = 0.3183 * max(max(whole.r, whole.g), whole.b) + peak * glints;
     float seen = kDarkest;
     if (shades.state.w > 0.5)
     {
@@ -285,7 +292,7 @@ float4 find(Bare bare) : SV_Target0
         const float3 light = kept.Load(int3(clamp(int2(then), int2(0), int2(size) - 1), 0)).rgb;
         seen = max(seen, max(max(light.r, light.g), light.b));
     }
-    const float shows = saturate(max(max(whole.r, whole.g), whole.b) * most * exposed / (kFaint * seen) - 1.0);
+    const float shows = saturate(most * exposed / (kFaint * seen) - 1.0);
     if (!(shows > 0.0))
     {
         return float4(1.0, 1.0, 1.0, ahead);
