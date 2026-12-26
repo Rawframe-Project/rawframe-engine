@@ -18,24 +18,23 @@ public:
     OneStart(const OneStart&) = delete;
     OneStart& operator=(const OneStart&) = delete;
 
-    /// Whether another launcher holds it. Where the file system has no locks
-    /// nobody is known to, and the game starts.
-    [[nodiscard]] bool elsewhere() const noexcept {
-        return elsewhere_;
-    }
+    /// Whether this one has it, asking again where another launcher held it. Where
+    /// the file system has no locks nobody is known to, and the game starts.
+    [[nodiscard]] bool held() noexcept;
+    /// Lets the next launcher have it.
+    void release() noexcept;
 
 private:
-    bool elsewhere_ = false;
 #if defined(_WIN32)
     void* file_ = nullptr;
+    bool locked_ = false;
 #else
     int file_ = -1;
 #endif
 };
 
-/// Brings the window of the running program `client` forward, waiting a moment for
-/// one that is only starting; whether there was one. On Windows alone: elsewhere
-/// the desktop decides which window is in front.
+/// Brings the window of the running program `client` forward; whether there was
+/// one. On Windows alone: elsewhere the desktop decides which window is in front.
 bool bringForward(const std::filesystem::path& client) noexcept;
 
 } // namespace rawframe::play

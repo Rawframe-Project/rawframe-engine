@@ -220,8 +220,8 @@ bool writeNative(const Exported& exported, const std::array<fs::path, 4>& progra
         "play.title = " +
         exported.title + "\n" +
         (exported.portGiven ? std::string{}
-                            : "# On a port nothing holds as it starts; without this line, on the one in\n"
-                              "# server.conf and client.conf.\n"
+                            : "# On a port nothing holds as it starts; without this line, or with a save\n"
+                              "# (save.directory in server.conf), on the one in server.conf and client.conf.\n"
                               "play.free_port = true\n") +
         (exported.follow.has_value()
              ? "# Before each play, the game's channel followed and its Release installed.\n"

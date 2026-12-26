@@ -24,21 +24,28 @@ OneStart::OneStart(const std::filesystem::path& configuration) noexcept {
                                        OPEN_EXISTING,
                                        FILE_ATTRIBUTE_NORMAL,
                                        nullptr);
-    if (kFile == INVALID_HANDLE_VALUE) {
-        return;
-    }
-    file_ = kFile;
-    // A byte far past the file's end: a locked one could be read by nobody else.
-    OVERLAPPED where{};
-    where.OffsetHigh = 0x7FFFFFFF;
-    if (::LockFileEx(kFile, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &where) == FALSE) {
-        elsewhere_ = ::GetLastError() == ERROR_LOCK_VIOLATION;
-    }
+    file_ = kFile == INVALID_HANDLE_VALUE ? nullptr : kFile;
 }
 
 OneStart::~OneStart() {
+    release();
+}
+
+bool OneStart::held() noexcept {
+    if (file_ == nullptr || locked_) {
+        return true;
+    }
+    // A byte far past the file's end: a locked one could be read by nobody else.
+    OVERLAPPED where{};
+    where.OffsetHigh = 0x7FFFFFFF;
+    locked_ = ::LockFileEx(file_, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &where) != FALSE;
+    return locked_ || ::GetLastError() != ERROR_LOCK_VIOLATION;
+}
+
+void OneStart::release() noexcept {
     if (file_ != nullptr) {
         ::CloseHandle(file_);
+        file_ = nullptr;
     }
 }
 
@@ -78,34 +85,36 @@ BOOL CALLBACK look(HWND window, LPARAM given) {
 } // namespace
 
 bool bringForward(const std::filesystem::path& client) noexcept {
-    // The window is there a third of a second after a start.
-    for (int tried = 0; tried < 30; ++tried) {
-        Sought sought{.client = &client};
-        ::EnumWindows(&look, reinterpret_cast<LPARAM>(&sought));
-        if (sought.window != nullptr) {
-            if (::IsIconic(sought.window) != FALSE) {
-                ::ShowWindow(sought.window, SW_RESTORE);
-            }
-            ::SetForegroundWindow(sought.window);
-            return true;
-        }
-        ::Sleep(100);
+    Sought sought{.client = &client};
+    ::EnumWindows(&look, reinterpret_cast<LPARAM>(&sought));
+    if (sought.window == nullptr) {
+        return false;
     }
-    return false;
+    if (::IsIconic(sought.window) != FALSE) {
+        ::ShowWindow(sought.window, SW_RESTORE);
+    }
+    ::SetForegroundWindow(sought.window);
+    return true;
 }
 
 #else
 
 OneStart::OneStart(const std::filesystem::path& configuration) noexcept
     : file_(::open(configuration.c_str(), O_RDONLY | O_CLOEXEC)) {
-    if (file_ >= 0 && ::flock(file_, LOCK_EX | LOCK_NB) != 0) {
-        elsewhere_ = errno == EWOULDBLOCK;
-    }
 }
 
 OneStart::~OneStart() {
+    release();
+}
+
+bool OneStart::held() noexcept {
+    return file_ < 0 || ::flock(file_, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK;
+}
+
+void OneStart::release() noexcept {
     if (file_ >= 0) {
         ::close(file_);
+        file_ = -1;
     }
 }
 

@@ -51,12 +51,12 @@ play.client_config = client.conf
 play.client_log = client.log
 CONF
 echo "play.free_port = true" >>"$work/play.conf"
-# A copy of the game, with logs of its own.
-sed -e 's/client\.log/copy-client.log/; s/server\.log/copy-server.log/' "$work/play.conf" >"$work/copy.conf"
+mkdir "$work/copy"
+cp "$work"/*.conf "$work/copy/"
 
 "$play" --config "$work/play.conf" &
 playing=$!
-"$play" --config "$work/copy.conf" &
+"$play" --config "$work/copy/play.conf" &
 beside=$!
 for _ in $(seq 200); do
     [ -e "$work/client.log" ] && break
@@ -68,5 +68,5 @@ status=0
 wait "$playing" || status=$?
 copy=0
 wait "$beside" || copy=$?
-cat "$work/client.log" "$work/server.log" "$work/copy-client.log" "$work/copy-server.log" "$work/again.txt"
+cat "$work/client.log" "$work/server.log" "$work/copy/client.log" "$work/copy/server.log" "$work/again.txt"
 echo "play: exit $status, a copy $copy, started again $again"
