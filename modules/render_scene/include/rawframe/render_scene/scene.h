@@ -1121,8 +1121,10 @@ struct ShadowSettings {
     float first = 0;
     float logarithmicBlend = 0.8F;
     std::uint32_t side = 1024;
-    /// For the sun's cascades and the punctual lights' atlas alike.
-    ShadowFilter filter = ShadowFilter::Soft;
+    /// For the sun's cascades and the punctual lights' atlas alike. None goes by
+    /// the view: hardening at contact where the sun has a width and the picture
+    /// is smoothed over time, which that filter's noise needs, and else soft.
+    std::optional<ShadowFilter> filter;
 };
 
 /// `settings` with the reach a game's `SunShadows` asks for, made sound:

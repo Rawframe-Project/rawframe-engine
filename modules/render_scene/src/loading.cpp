@@ -131,8 +131,8 @@ result::Result<SceneConfiguration> readConfiguration(const composition::Configur
                 .error()};
     }
     // Its filter, a class of the ladder.
-    const std::string_view kFilter = configuration.text("scene.shadow_filter").value_or("soft");
-    if (kFilter != "hardware" && kFilter != "soft" && kFilter != "contact_hardening") {
+    const std::optional<std::string_view> kFilter = configuration.text("scene.shadow_filter");
+    if (kFilter.has_value() && *kFilter != "hardware" && *kFilter != "soft" && *kFilter != "contact_hardening") {
         return std::unexpected<result::Error>{
             result::fail(result::ErrorClass::InvalidArgument,
                          composition::kCompositionDomain,
@@ -140,13 +140,17 @@ result::Result<SceneConfiguration> readConfiguration(const composition::Configur
                          "scene.shadow_filter is hardware, soft, or contact_hardening")
                 .error()};
     }
+    std::optional<ShadowFilter> filter;
+    if (kFilter.has_value()) {
+        filter = *kFilter == "contact_hardening" ? ShadowFilter::ContactHardening
+                 : *kFilter == "soft"            ? ShadowFilter::Soft
+                                                 : ShadowFilter::Hardware;
+    }
     read.shadows = ShadowSettings{.cascades = static_cast<std::uint32_t>(kCascades),
                                   .distance = static_cast<float>(kDistance),
                                   .logarithmicBlend = kShadowDefaults.logarithmicBlend,
                                   .side = static_cast<std::uint32_t>(kSide),
-                                  .filter = kFilter == "contact_hardening" ? ShadowFilter::ContactHardening
-                                            : kFilter == "soft"            ? ShadowFilter::Soft
-                                                                           : ShadowFilter::Hardware};
+                                  .filter = filter};
     // The punctual lights' shadow atlas: its side, a power of two,
     // or nought for none; its squares from a quarter of it, at most 512
     // texels, down to a quarter of that.

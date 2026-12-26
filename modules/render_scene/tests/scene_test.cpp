@@ -332,6 +332,8 @@ RAWFRAME_TEST(TheSunAndSkyLightInPhysicalUnits) {
                     kDefault.lights.sky[0] < kDefault.lights.sky[2] && kDefault.lights.toSun[1] > 0.8F);
     // The default sun is the Sun's size, half a degree.
     RAWFRAME_EXPECT(near(kDefault.lights.sunWidth, 0.0093F, 0.0001F));
+    // So its shadows are as wide at the rim as it makes them, unasked.
+    RAWFRAME_EXPECT(kDefault.shadows.filter == ShadowFilter::ContactHardening);
     // The default ground gives back a fifth of the sun's light at its
     // height and the sky's.
     const float kFifth = std::pow((0x7C / 255.0F + 0.055F) / 1.055F, 2.4F);
@@ -372,7 +374,8 @@ RAWFRAME_TEST(TheSunAndSkyLightInPhysicalUnits) {
     RAWFRAME_EXPECT(near(rig.frame({}).lights.sunWidth, 2 * std::tan(0.175F), 0.0001F));
     broken.angle = std::numeric_limits<float>::quiet_NaN();
     RAWFRAME_EXPECT(rig.world.insertErased(kLight, *rig.schema->find(kSunId), &broken).has_value());
-    RAWFRAME_EXPECT(rig.frame({}).lights.sunWidth == 0);
+    const SceneFrame& kPoint = rig.frame({});
+    RAWFRAME_EXPECT(kPoint.lights.sunWidth == 0 && kPoint.shadows.filter == ShadowFilter::Soft);
 }
 
 RAWFRAME_TEST(WhatTheSkyGivesAndTheSunsDiscAreTheGames) {

@@ -239,7 +239,6 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.unknownMaterials = 0;
     frame.overLimit = 0;
     frame.shadows.count = 0;
-    frame.shadows.filter = settings.shadows.filter;
     frame.shadows.casters.clear();
     frame.shadows.overLimit = 0;
     frame.lights3d.clear();
@@ -247,6 +246,9 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
     frame.lightsOverLimit = 0;
     frame.clusterOverflow = 0;
     lights();
+    frame.shadows.filter = settings.shadows.filter.value_or(
+        frame.lights.sunWidth > 0 && settings.antiAliasing == AntiAliasing::Taa ? ShadowFilter::ContactHardening
+                                                                                : ShadowFilter::Soft);
     candidates.clear();
     sunCandidates.clear();
     frame.shadows.beside.clear();
