@@ -223,10 +223,16 @@ std::string programScene(const std::filesystem::path& python, const std::filesys
 std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::filesystem::path>& cache) {
     namespace fs = std::filesystem;
     std::error_code error;
-    const fs::path kPackaged = fs::canonical(rawframe::process::ownExecutable(), error).parent_path() / "shader-tools";
+    const fs::path kFolder = fs::canonical(rawframe::process::ownExecutable(), error).parent_path();
+    const fs::path kPackaged = kFolder / "shader-tools";
     const fs::path kBesideGenerator = kPackaged / "tools" / "gen_shaders.py";
     const bool kBeside = fs::is_regular_file(kBesideGenerator, error);
-    const fs::path kGenerator = kBeside ? kBesideGenerator : fs::path{RAWFRAME_SHADER_GENERATOR};
+    // Only where the tool lies as it was built: from anywhere else that way
+    // leads to somebody else's file.
+    const bool kBuilt = kFolder.filename() == "cook" && kFolder.parent_path().filename() == "hosts";
+    const fs::path kGenerator = kBeside  ? kBesideGenerator
+                                : kBuilt ? (kFolder / RAWFRAME_SHADER_GENERATOR).lexically_normal()
+                                         : fs::path{};
     const auto kTool = [&kPackaged](std::string_view name) {
         const fs::path kFound = packagedTool(kPackaged, name);
         return kFound.empty() ? onPath(name) : kFound;

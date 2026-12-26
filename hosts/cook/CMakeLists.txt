@@ -5,9 +5,10 @@ rawframe_host(NAME cook_tool OUTPUT rawframe-cook
     DEPS cook host process localization animation material graph mesh_import mesh scene world_kest input kest_library kest audio_import audio content document execution result base
 )
 rawframe_checks_importer_digests(TARGET rawframe_host_cook_tool)
-# The engine's shader generator, which builds a program material.
-target_compile_definitions(rawframe_host_cook_tool PRIVATE
-    RAWFRAME_SHADER_GENERATOR="${PROJECT_SOURCE_DIR}/tools/gen_shaders.py")
+# The engine's shader generator, which builds a program material, named from
+# where the tool is built: a whole path would tell whose machine that was.
+file(RELATIVE_PATH shader_generator ${CMAKE_CURRENT_BINARY_DIR} ${PROJECT_SOURCE_DIR}/tools/gen_shaders.py)
+target_compile_definitions(rawframe_host_cook_tool PRIVATE RAWFRAME_SHADER_GENERATOR="${shader_generator}")
 
 if(RAWFRAME_BUILD_TESTS)
     # A bad argument is a usage error, not a crash.
