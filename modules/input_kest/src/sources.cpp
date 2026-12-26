@@ -276,7 +276,7 @@ private:
 /// What every source of one game shares.
 struct Shared {
     input::ActionSet actions;
-    /// None for a game without controls, whose player's input stays at nought.
+    /// None for a game without a sample, whose player's input stays at nought.
     std::shared_ptr<const kest::Program> program;
     std::string element;
     std::string entry;
@@ -394,6 +394,7 @@ public:
         if (kNavigates) {
             navigation_ = shared.navigation;
             navigationActions_ = shared.navigationActions;
+            entersAlone_ = shared.actions.actions.empty();
             mapper_->setEnabled({}, navigationActions_.context, false);
             ui_.navigation = navigation_;
         }
@@ -471,8 +472,11 @@ public:
             }
         }
         const bool kNavigating = navigation_ != nullptr && navigation_->focused();
+        // Where no control is the game's, a navigation key enters the UI by
+        // itself; a game with actions says when (`input.uiNavigate()`).
+        const bool kEnters = navigation_ != nullptr && !kNavigating && entersAlone_ && navigation_->reachable();
         if (navigation_ != nullptr) {
-            mapper_->setEnabled({}, navigationActions_.context, kNavigating);
+            mapper_->setEnabled({}, navigationActions_.context, kNavigating || kEnters);
         }
         if (hand_.has_value()) {
             hand_->act(*mapper_);
@@ -489,6 +493,8 @@ public:
         mapper_->commit(tick);
         if (kNavigating) {
             navigate();
+        } else if (kEnters && pressesNavigation()) {
+            static_cast<void>(navigation_->enter());
         }
         // A node a screen reader pressed is the sample's press as
         // navigation's is, unless one came first.
@@ -519,6 +525,18 @@ public:
                           "the sample function was stopped");
         }
         return {};
+    }
+
+    /// Whether a navigation action was pressed this tick, one that leaves the UI
+    /// aside.
+    [[nodiscard]] bool pressesNavigation() const {
+        for (std::size_t each = 0; each < input::kNavigationActions; ++each) {
+            if (static_cast<input::NavigationAction>(each) != input::NavigationAction::Dismiss &&
+                mapper_->pressedThisTick({}, navigationActions_.actions[each])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// The navigation actions pressed this tick, to the UI in their order:
@@ -598,6 +616,8 @@ private:
     view::UiTyping* submissions_ = nullptr;
     const view::UiNavigation* navigation_ = nullptr;
     input::Navigation navigationActions_;
+    /// Whether the game declares no action, so that no control is its own.
+    bool entersAlone_ = false;
     CommandDoorContext commands_;
     std::unique_ptr<kest::Machine> machine_;
     kest::Entry entry_;

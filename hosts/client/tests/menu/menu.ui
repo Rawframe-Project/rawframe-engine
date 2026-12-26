@@ -1,0 +1,25 @@
+{
+  "kind": "ui.document",
+  "formatVersion": 1,
+  "nodes": [
+    {
+      "component": "menu.play",
+      "widthOffset": 200,
+      "heightOffset": 60,
+      "margin": 20,
+      "fill": "#3a6ea5ff",
+      "press": 1,
+      "hit": "self"
+    },
+    {
+      "component": "menu.quit",
+      "widthOffset": 200,
+      "heightOffset": 60,
+      "margin": 20,
+      "fill": "#a53a3aff",
+      "order": 1,
+      "press": 2,
+      "hit": "self"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 // Bot input made as a player's is: a hand on the controls the sample game
 // binds, its action set, and its Kest sample function, deterministic by
-// seed; games without controls, or whose sample does not fit, refused; the
+// seed; a bot in a game without controls, or a sample that does not fit, refused; the
 // player's effects felt on its gamepads; the player's view read by
 // its sample through `rawframe.view`; and a press the UI takes read
 // by the sample as its node's press code, never by an action; and

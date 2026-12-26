@@ -1,0 +1,14 @@
+# The smallest game that is a menu and nothing else: no input, no actions and
+# no sample function. Two nodes to press, on what every client is sent.
+program menu.kest
+
+component 06af6d79-deb5-43e3-a003-cf9aac6e0ba8 menu.table Table
+component 77a4fc6b-67c4-47d8-a7c7-5eb11aef5cb1 menu.play rawframe.ui.Node
+component dd0f1e9e-202b-434c-81ae-054e3ebd9a4e menu.quit rawframe.ui.Node
+
+spawn 1 menu.table seats=1
+replicate menu.table
+
+presentation menu.play menu.quit on menu.table
+present menu.show show read menu.table write menu.play
+ui menu.ui

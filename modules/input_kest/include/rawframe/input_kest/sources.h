@@ -227,8 +227,8 @@ class InputSources : public world_replication::InputSourcePlan, public PlayerHap
 
 /// Reads the game's controls and compiles its sample program once; each
 /// bot source then has its own mapper, machine, and hand, and the player's
-/// source its mapper and machine over the lent devices. In a game without
-/// controls the player's source still gives a UI its presses, its text and its
+/// source its mapper and machine over the lent devices. In a game without a
+/// sample the player's source still gives a UI its presses, its text and its
 /// focus while the input stays at nought, and a bot's is refused (`NotFound`,
 /// `NoControls`). Refuses (`NotFound`, `NoControls`) where no game is named, and
 /// (`UnknownHaptic`) an effect felt by a haptic output its actions lack.

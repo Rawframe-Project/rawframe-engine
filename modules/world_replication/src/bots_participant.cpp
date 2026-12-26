@@ -142,6 +142,8 @@ struct Bot {
     /// declares one; random input otherwise.
     std::unique_ptr<InputSource> source;
     std::vector<std::byte> input;
+    /// How often the source was asked in a game without an input component.
+    std::uint64_t asked = 0;
     bool connecting = false;
     /// Asked again after a refusal as unavailable or an end without
     /// the server's word: how often since it was last
@@ -510,6 +512,10 @@ public:
                 if (sampled) {
                     static_cast<void>(bot.client->sendInputWindow());
                 }
+            } else if (phase == composition::HostPhase::Egress && bot.client->admitted() && bot.source != nullptr) {
+                // A game without an input component is sent nothing, and its
+                // player's devices still reach its UI, once a frame.
+                steer(bot, bot.asked++);
             }
         }
         // Once, when every bot is in: what a script driving a server waits

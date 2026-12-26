@@ -96,6 +96,19 @@ if(RAWFRAME_BUILD_TESTS AND RAWFRAME_XVFB)
                              SKIP_REGULAR_EXPRESSION "skip: no device"
                              PASS_REGULAR_EXPRESSION
                              "typed ann at 60,95.*\"commandsTaken\":1,\"commandsLimited\":0.*\"bodiesMade\":1,.*\"code\":\"ui_summary\"[^\n]*\"presses\":1,\"focused\":1,\"typed\":[4-9][0-9]*,\"submitted\":1,\"typedShown\":[1-9][0-9]*,.*\"commandsSent\":1,")
+        # The smallest game with a menu and nothing else, played by its own
+        # client: a click on one of its two nodes, and Tab and Enter alone, which
+        # enter the UI, move to the other node and press it.
+        add_test(NAME client_presses_menu
+                 COMMAND ${RAWFRAME_SHELL} ${PROJECT_SOURCE_DIR}/tools/xvfb_run.sh -s "-screen 0 1280x720x24 -br" ${RAWFRAME_SHELL}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/clicked.sh $<TARGET_FILE:rawframe_host_dedicated_server>
+                         $<TARGET_FILE:rawframe_host_client> ${CMAKE_CURRENT_SOURCE_DIR}/tests/menu/menu.conf
+                         hosts/client/tests/menu/menu.game until=frames_made 100,50 keys=Escape keys=Tab,Tab,Return
+                 WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        set_tests_properties(client_presses_menu PROPERTIES
+                             SKIP_REGULAR_EXPRESSION "skip: no device"
+                             PASS_REGULAR_EXPRESSION
+                             "\"code\":\"ui_activated\"[^\n]*\"press\":2,\"pressed\":true.*\"code\":\"ui_summary\"[^\n]*\"presses\":1,")
         # The plaza, its walker's scene drawn in 3D and shown in the window:
         # the scene's models drawn in frames the window showed, antialiased
         # over time, each reusing the picture before, its exposure metered,
@@ -159,7 +172,7 @@ if(RAWFRAME_BUILD_TESTS AND RAWFRAME_XVFB)
         # Each draws a window on lavapipe beside a server, two of a preset's
         # processors each, so a check starts fewer at once and none is
         # starved past its input.
-        set_tests_properties(client_plays_runners client_drawn client_reads_runners_aloud client_types_stalls client_plaza_drawn client_previews_plaza
+        set_tests_properties(client_plays_runners client_drawn client_reads_runners_aloud client_types_stalls client_presses_menu client_plaza_drawn client_previews_plaza
                              PROPERTIES PROCESSORS 2)
     endif()
     # A record a test waited for and never saw fails it at once, and so
