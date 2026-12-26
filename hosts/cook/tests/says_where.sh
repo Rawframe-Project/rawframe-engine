@@ -68,6 +68,7 @@ refused() {
 refused 'there is no .*apart.shader-tools\)$'
 tools="$apart/shader-tools"
 mkdir -p "$tools/tools" "$tools/bin"
+refused 'there is no .*apart.shader-tools.tools.gen_shaders\.py\)$'
 for each in slangc dxc spirv-cross spirv-val spirv-dis spirv-as; do
     touch "$tools/bin/$each" "$tools/bin/$each.exe"
 done
