@@ -12,7 +12,7 @@ Every third-party library is vendored under `third_party/` at an exact revision 
 
 | Library | Upstream | Revision | License | What is vendored |
 |---|---|---|---|---|
-| Kest | `Rawframe-Project/kest` | `fc60fe4b2d968e8ef3da91d219a7d404e49c85d5` | MIT | `include/`, `src/` except `main.c`, `lib/`, `LICENSE` |
+| Kest | `Rawframe-Project/kest` | `3807de18bd1da72c7b9860e97991ab66a17785ad` | MIT | `include/`, `src/` except `main.c`, `lib/`, `LICENSE` |
 | Maul2D 1.11.0 | `Rawframe-Project/maul2d` release archive `maul2d-1.11.0.tar.gz`, SHA-256 `316df054a356355e44e2120570518e11ea7526164bd65431ae0becf1c9c179c4` | `712831f83506c0c9aa35875c1522e5a49c2452af` (`v1.11.0`) | MIT | `include/`, `src/`, `LICENSE`; the build file is the engine's |
 | Maul3D 1.14.0 | `Rawframe-Project/maul3d` release archive `maul3d-1.14.0.tar.gz`, SHA-256 `fb13158f6c4653fe40433a91b87101ea7adfb1ec5d3525f23af8a3b0dfe3a8d6` | `6ef34a7f7f7d0c148e8371ba9c044f101da3be53` (`v1.14.0`) | MIT | `include/`, `src/`, `LICENSE`; the build file is the engine's |
 | Maul Unicode 1.3.2 | `Rawframe-Project/maul-unicode` release archive `maul-unicode-1.3.2.tar.gz`, SHA-256 `0944b8ccb63d61e564368dfcfe9c06389f98b07cef74b7f939493b7b61b0ad94` | `33aa3f6467fc32d93535149f7352410232e01396` (`v1.3.2`) | MIT; its Unicode tables Unicode-3.0 | `include/`, `src/`, `cmake/`, `CMakeLists.txt`, `LICENSE` |

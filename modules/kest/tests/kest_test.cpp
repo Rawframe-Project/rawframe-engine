@@ -312,6 +312,34 @@ RAWFRAME_TEST(NoTextOfAScratchBlockGetsOutByWhatACallGaveBack) {
                     report.contains("K0507"));
 }
 
+// The same by a call that gives one array back in two places: until Kest 0.23.2.
+RAWFRAME_TEST(NoTextOfAScratchBlockGetsOutByAnArrayGivenBackTwice) {
+    const std::array<SourceFile, 1> kFiles = {SourceFile{.path = "main.kest",
+                                                         .text = "module t\n"
+                                                                 "\n"
+                                                                 "struct Two {\n"
+                                                                 "    rows: [[text]]\n"
+                                                                 "    more: [[[text]]]\n"
+                                                                 "}\n"
+                                                                 "\n"
+                                                                 "fn bothRows() -> Two {\n"
+                                                                 "    let rows: [[text]] = array()\n"
+                                                                 "    return Two(rows, [rows])\n"
+                                                                 "}\n"
+                                                                 "\n"
+                                                                 "fn step(names: [text], n: i32) {\n"
+                                                                 "    scratch {\n"
+                                                                 "        let two = bothRows()\n"
+                                                                 "        push(two.more[0], names)\n"
+                                                                 "        let again = two.rows[0]\n"
+                                                                 "        again[0] = \"made {n} here\"\n"
+                                                                 "    }\n"
+                                                                 "}\n"}};
+    std::string report;
+    RAWFRAME_EXPECT(refusedWith(Program::compile(kFiles, {}, &report), KestError::DoesNotCompile) &&
+                    report.contains("K0507"));
+}
+
 RAWFRAME_TEST(DoorsAreCheckedBeforeAnythingRuns) {
     const auto kProgram = compile(kDoors);
     Doorway doorway;
