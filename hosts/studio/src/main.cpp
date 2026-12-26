@@ -21,7 +21,10 @@
 
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -63,6 +66,18 @@ host::HostExit play(const host::HostRequest& request) noexcept {
 } // namespace
 
 int main(int argc, char** argv) {
+    // Opened as an application is, with no file: drawn on the best device there
+    // is, a game given as its argument opened. The viewport's picture uploaded
+    // each frame at the window's pixels: a 4K viewport takes 33 MB. A part of
+    // the picture that fails ends a test and not an author's work
+    // (CMakeLists.txt).
+    std::string defaults = "render.device = any\nrender.unavailable_says = true\nwindow.shown_when_asked = true\n"
+                           "window.maximized = true\nwindow.width = 1280\nwindow.height = 760\n"
+                           "render.frame_transfer_mib = 48\n";
+    const char* const kStrict = std::getenv("RAWFRAME_STRICT_PARTS");
+    if (kStrict == nullptr || std::string_view{kStrict} == "0") {
+        defaults += "render.leave_out_parts = true\n";
+    }
     return host::hostMain(argc,
                           argv,
                           {.name = "rawframe-studio",
@@ -73,13 +88,6 @@ int main(int argc, char** argv) {
                            // beside the others', and the game it edits up
                            // to 3.4 more.
                            .defaultShutdownBudgetMs = 12600,
-                           // Opened as an application is, with no file: drawn on the
-                           // best device there is, a game given as its argument opened.
-                           // The viewport's picture uploaded each frame at the
-                           // window's pixels: a 4K viewport takes 33 MB.
-                           .defaults = "render.device = any\nrender.unavailable_says = true\nwindow.shown_when_asked = "
-                                       "true\nwindow.maximized = "
-                                       "true\nwindow.width = 1280\nwindow.height = 760\n"
-                                       "render.frame_transfer_mib = 48\n",
+                           .defaults = defaults,
                            .fileKey = "studio.game"});
 }

@@ -14,6 +14,7 @@
 #include "rawframe/composition/participant.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/loading.h"
+#include "rawframe/render/parts.h"
 #include "rawframe/render/uploads.h"
 #include "rawframe/result/result.h"
 
@@ -40,6 +41,13 @@ struct Frame {
     /// What the frame may upload, which every recorder's meshes and
     /// textures take from as it declares; always there.
     UploadBudget* uploads = nullptr;
+    /// The parts that failed and that this frame is made without: a recorder
+    /// asks before it declares one of its own. None where a frame is asked for
+    /// by itself, whose every failure is the caller's to judge.
+    const PartsLeftOut* leftOut = nullptr;
+    [[nodiscard]] bool without(std::string_view part) const noexcept {
+        return leftOut != nullptr && leftOut->has(part);
+    }
     /// The view's size in pixels.
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -179,6 +187,8 @@ struct FrameTarget {
     /// Whether its passes are timed on the GPU, where the device writes
     /// timestamps: an editor's preview asks.
     bool timed = false;
+    /// The parts the frame is made without (`Frame::without`); outlives it.
+    const PartsLeftOut* leftOut = nullptr;
     /// Windows beside the one shown, where an editor shows a panel apart:
     /// each one's prepared surface, its size in pixels, and which
     /// window it is (`window::WindowId`'s value). The UI draws each one's

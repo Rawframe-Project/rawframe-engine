@@ -638,6 +638,141 @@ RAWFRAME_TEST(AFrameRefusedBesideTakesTheNextWithIt) {
 }
 #endif
 
+// It waits for the device on a thread of its own, as the one before.
+#if RAWFRAME_THREADS
+namespace {
+
+/// Draws in each iteration a part that always fails and that the picture can
+/// be without, as `glow`, and counts how often it was tried and left out.
+class Failing final : public composition::Participant, public render::FrameRecorder {
+public:
+    static inline int tried = 0;
+    static inline int leftOut = 0;
+    static inline bool stopped = false;
+
+    result::Status load(composition::ParticipantContext& context) {
+        RAWFRAME_TRY_ASSIGN(frames_, context.capability(render::kFrames));
+        return {};
+    }
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+        stopped = joined_ && frames_->device() == nullptr;
+        if (!joined_ && frames_->device() != nullptr) {
+            frames_->join(*this, 0);
+            joined_ = true;
+        } else if (joined_ && frames_->planned().has_value()) {
+            frames_->ready(*this);
+        }
+    }
+    void stop() noexcept override {
+        if (joined_) {
+            frames_->leave(*this);
+        }
+    }
+    void plan(render::UploadBudget& /*uploads*/, std::uint32_t /*height*/) override {
+    }
+    result::Status declare(render::Frame& frame) override {
+        ++(frame.without("glow") ? leftOut : tried);
+        return {};
+    }
+    result::Status record(render::Frame& frame) override {
+        if (frame.without("glow")) {
+            return {};
+        }
+        return render::ofPart("glow",
+                              result::fail(result::ErrorClass::Unavailable,
+                                           render::kRenderDomain,
+                                           render::code(render::RenderError::Device),
+                                           "no glow"));
+    }
+    void ended(bool /*submitted*/) noexcept override {
+    }
+
+private:
+    render::Frames* frames_ = nullptr;
+    bool joined_ = false;
+};
+
+result::Result<composition::ParticipantOwner> makeFailing(composition::ParticipantContext& context) noexcept {
+    auto made = std::make_unique<Failing>();
+    RAWFRAME_TRY(made->load(context));
+    return composition::ParticipantOwner{made.release()};
+}
+
+constexpr std::string_view kFailingNeeds[] = {render::kFrames.name};
+
+void registerFailing(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.failing",
+        .factory = &makeFailing,
+        .scope = composition::LifetimeScope::World,
+        .requiredCapabilities = kFailingNeeds,
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+        .hostPhases = composition::hostPhaseBit(composition::HostPhase::Present),
+    });
+}
+
+} // namespace
+
+RAWFRAME_TEST(APartThatFailsIsLeftOutWhereAGameMayGoOn) {
+    if (opened() == nullptr) {
+        return;
+    }
+    constexpr std::array<composition::RegistrarEntry, 2> kRegistrars = {
+        composition::RegistrarEntry{"render", &render::registerParticipants, render::kScopes},
+        composition::RegistrarEntry{"test", &registerFailing, render::kScopes}};
+    std::vector<composition::Problem> problems;
+    const auto kPlan = composition::compose(
+        composition::CompositionRequest{.registrars = kRegistrars,
+                                        .shutdownBudget = execution::MonotonicDuration::fromSeconds(5)},
+        problems);
+    RAWFRAME_EXPECT(kPlan.has_value() && problems.empty());
+    // A tool's picture is whole or none: the first failure ends it.
+    for (const bool kGoesOn : {false, true}) {
+        const auto kConfiguration = composition::Configuration::parse(
+            std::string{"render.device = any\nrender.offscreen = true\nrender.width = 8\nrender.height = 8\n"
+                        "render.read_every = 0\nrender.submitting_beside = false\n"} +
+            (kGoesOn ? "render.leave_out_parts = true\n" : ""));
+        RAWFRAME_EXPECT(kConfiguration.has_value());
+        if (!kPlan.has_value() || !kConfiguration.has_value()) {
+            return;
+        }
+        Failing::tried = 0;
+        Failing::leftOut = 0;
+        Failing::stopped = false;
+        execution::Executor workers{{.kind = execution::ExecutorKind::BlockingIo, .workers = 1}};
+        execution::ManualClock clock;
+        execution::CancellationScope root{clock};
+        composition::Composition composition{*kPlan,
+                                             composition::HostServices{.clock = &clock,
+                                                                       .scope = &root,
+                                                                       .cpu = &test::cpuExecutor(),
+                                                                       .blockingIo = &workers,
+                                                                       .configuration = &*kConfiguration}};
+        RAWFRAME_EXPECT(composition.start().has_value());
+        std::uint64_t iteration = 0;
+        const auto kRunUntil = [&](const auto& done) {
+            for (const std::uint64_t kLast = iteration + 5000; ++iteration < kLast && !done();) {
+                const composition::HostFrame kFrame{.iteration = iteration, .now = clock.now()};
+                composition.runHostPhase(composition::HostPhase::PlatformPoll, kFrame);
+                composition.runHostPhase(composition::HostPhase::Present, kFrame);
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+        };
+        // Tried once each minute, three times in all.
+        for (int minute = 1; minute <= (kGoesOn ? 5 : 1); ++minute) {
+            const int kBefore = Failing::leftOut;
+            kRunUntil([&] {
+                return Failing::stopped || Failing::leftOut >= kBefore + 3;
+            });
+            RAWFRAME_EXPECT(Failing::stopped == !kGoesOn && Failing::tried == std::min(minute, 3) &&
+                            Failing::leftOut == (kGoesOn ? kBefore + 3 : 0));
+            clock.advance(execution::MonotonicDuration::fromSeconds(61));
+        }
+        composition.stop();
+    }
+}
+#endif
+
 namespace {
 
 /// Writes a word into a buffer of the frame and asks for it.
