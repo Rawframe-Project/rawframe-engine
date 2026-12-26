@@ -56,12 +56,15 @@ public:
         const std::byte* source = nullptr;
         /// The publish that last encoded it.
         std::uint64_t seen = 0;
+        /// The entity had it and has it no more: there are no bytes, and those
+        /// who were sent it are to hear so.
+        bool gone = false;
     };
 
     /// What a publish found changed, each in entity order.
     struct Changes {
-        /// The entities with a value that changed or appeared, or that names
-        /// entities.
+        /// The entities with a value that changed, appeared or went, or that
+        /// names entities.
         std::vector<world::EntityHandle> entities;
         /// The entities that appeared and that were gone.
         std::vector<world::EntityHandle> appeared;
@@ -109,7 +112,7 @@ public:
         return values_[at];
     }
     [[nodiscard]] std::span<const std::byte> bytesOf(const Value& value) const noexcept {
-        return std::span{bytes_}.subspan(value.offset, value.length);
+        return value.gone ? std::span<const std::byte>{} : std::span{bytes_}.subspan(value.offset, value.length);
     }
 
     [[nodiscard]] std::size_t heldBytes() const noexcept;
@@ -129,7 +132,9 @@ private:
     /// The entity's value of `component`, made if it has none.
     Value& valueFor(world::EntityHandle entity, std::size_t component, std::size_t length, bool& made);
     void drop(Slot& slot);
-    void remove(const Value& value);
+    /// Lets the value go: with `told`, it is kept as one that is gone. An entity
+    /// that has none left is gone itself.
+    void remove(Value& value, bool told);
     /// The entity's value of `component`, or null.
     [[nodiscard]] Value* find(world::EntityHandle entity, std::size_t component) noexcept;
     /// Encodes the rows from `first` to `end`, and says how many there are.

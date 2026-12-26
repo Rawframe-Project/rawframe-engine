@@ -117,15 +117,20 @@ result::Result<StateHeader> decodeStateHeader(network::Reader& reader) {
     return header;
 }
 
-result::Status encodeStateRecordHead(network::Writer& writer, const StateRecordHead& head) {
+result::Status encodeStateRecordHead(network::Writer& writer, const StateRecordHead& head, std::size_t componentCount) {
     RAWFRAME_TRY(writer.varint(head.entity.value));
-    return writer.varint(head.component);
+    return writer.varint(head.component + (head.gone ? componentCount : 0));
 }
 
 result::Result<StateRecordHead> decodeStateRecordHead(network::Reader& reader, std::size_t componentCount) {
     StateRecordHead head;
     RAWFRAME_TRY_ASSIGN(head.entity, readEntity(reader));
     RAWFRAME_TRY_ASSIGN(head.component, reader.varint());
+    // Past the table, its components once more: those that are gone.
+    if (head.component >= componentCount && head.component < 2 * std::uint64_t{componentCount}) {
+        head.component -= componentCount;
+        head.gone = true;
+    }
     if (head.component >= componentCount) {
         return result::fail(result::ErrorClass::InvalidArgument,
                             kReplicationDomain,

@@ -5,6 +5,18 @@
 
 namespace rawframe::world_replication {
 
+namespace {
+
+std::optional<std::vector<std::byte>> owned(std::optional<std::span<const std::byte>> value) {
+    return value.has_value() ? std::optional{std::vector<std::byte>{value->begin(), value->end()}} : std::nullopt;
+}
+
+std::optional<std::span<const std::byte>> viewed(const std::optional<std::vector<std::byte>>& value) {
+    return value.has_value() ? std::optional{std::span<const std::byte>{*value}} : std::nullopt;
+}
+
+} // namespace
+
 Prediction::Prediction(PredictionSettings settings, std::size_t inputSize)
     : settings_(std::move(settings)), inputSize_(inputSize), known_(settings_.predicted.size()) {
 }
@@ -33,15 +45,14 @@ std::vector<std::byte> Prediction::commandFor(std::uint64_t tick) const {
 Prediction::State Prediction::read() const {
     State state;
     for (const schema::ComponentTypeId kComponent : settings_.predicted) {
-        const auto kValue = settings_.predictor->get(kComponent);
-        state.emplace_back(kValue.begin(), kValue.end());
+        state.push_back(owned(settings_.predictor->get(kComponent)));
     }
     return state;
 }
 
 void Prediction::write(const State& state) {
     for (std::size_t index = 0; index < state.size(); ++index) {
-        static_cast<void>(settings_.predictor->set(settings_.predicted[index], state[index]));
+        static_cast<void>(settings_.predictor->set(settings_.predicted[index], viewed(state[index])));
     }
 }
 
@@ -139,32 +150,34 @@ void Prediction::command(std::uint64_t tick, std::span<const std::byte> value) {
     }
 }
 
-bool Prediction::authoritative(std::uint64_t consumed, std::span<const std::span<const std::byte>> given, bool whole) {
+bool Prediction::authoritative(std::uint64_t consumed, std::span<const Told> given, bool whole) {
     for (std::size_t index = 0; index < given.size() && index < known_.size(); ++index) {
-        if (!given[index].empty()) {
-            known_[index].assign(given[index].begin(), given[index].end());
+        if (given[index].has_value()) {
+            known_[index].emplace(owned(*given[index]));
         }
     }
     // A whole state's missing values are those last heard: compared like
     // the rest, so a misprediction of a value the server holds still is
     // caught, not confirmed.
-    std::vector<std::span<const std::byte>> values(given.begin(), given.end());
+    std::vector<Told> values(given.begin(), given.end());
     if (whole) {
         values.resize(known_.size());
         for (std::size_t index = 0; index < known_.size(); ++index) {
-            if (values[index].empty()) {
-                values[index] = known_[index];
+            if (!values[index].has_value() && known_[index].has_value()) {
+                values[index].emplace(viewed(*known_[index]));
             }
         }
     }
     if (!started_) {
         // Start once every predicted component has been heard of.
-        if (std::ranges::any_of(known_, [](const std::vector<std::byte>& value) {
-                return value.empty();
-            })) {
-            return false;
+        State start;
+        for (const auto& kKnown : known_) {
+            if (!kKnown.has_value()) {
+                return false;
+            }
+            start.push_back(*kKnown);
         }
-        write(known_);
+        write(start);
         if (place_) {
             place_();
         }
@@ -183,9 +196,10 @@ bool Prediction::authoritative(std::uint64_t consumed, std::span<const std::span
     bool equal = kPredicted != history_.end();
     State base = equal ? kPredicted->second : read();
     for (std::size_t index = 0; index < values.size() && index < base.size(); ++index) {
-        if (!values[index].empty()) {
-            equal = equal && std::ranges::equal(base[index], values[index]);
-            base[index].assign(values[index].begin(), values[index].end());
+        if (values[index].has_value()) {
+            std::optional<std::vector<std::byte>> heard = owned(*values[index]);
+            equal = equal && base[index] == heard;
+            base[index] = std::move(heard);
         }
     }
     // Commands the server is done with are only needed to hold the last one.
@@ -229,11 +243,11 @@ bool Prediction::authoritative(std::uint64_t consumed, std::span<const std::span
     return false;
 }
 
-std::optional<std::span<const std::byte>> Prediction::current(std::size_t index) const {
+Told Prediction::current(std::size_t index) const {
     if (!started_ || index >= settings_.predicted.size()) {
         return std::nullopt;
     }
-    return settings_.predictor->get(settings_.predicted[index]);
+    return Told{std::in_place, settings_.predictor->get(settings_.predicted[index])};
 }
 
 } // namespace rawframe::world_replication

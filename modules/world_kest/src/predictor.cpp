@@ -296,27 +296,21 @@ public:
         return {};
     }
 
-    std::span<const std::byte> get(schema::ComponentTypeId component) const noexcept override {
+    std::optional<std::span<const std::byte>> get(schema::ComponentTypeId component) const noexcept override {
         const auto kRuntime = registry_->find(component);
-        if (!kRuntime.has_value()) {
-            return {};
+        if (!kRuntime.has_value() || !world_->hasErased(player_, *kRuntime)) {
+            return std::nullopt;
         }
-        const auto* value = static_cast<const std::byte*>(world_->getErased(player_, *kRuntime));
-        return value == nullptr ? std::span<const std::byte>{}
-                                : std::span{value, registry_->descriptor(*kRuntime).size};
+        return std::span{static_cast<const std::byte*>(world_->getErased(player_, *kRuntime)),
+                         registry_->descriptor(*kRuntime).size};
     }
 
-    result::Status set(schema::ComponentTypeId component, std::span<const std::byte> value) override {
+    result::Status set(schema::ComponentTypeId component, std::optional<std::span<const std::byte>> value) override {
         RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kRuntime, registry_->find(component));
-        void* const kInto = world_->writeErased(player_, kRuntime);
-        if (kInto == nullptr || value.size() != registry_->descriptor(kRuntime).size) {
-            return result::fail(result::ErrorClass::InvalidArgument,
-                                kWorldKestDomain,
-                                code(WorldKestError::UnknownName),
-                                "the player has no such component, or the value is not its size");
+        if (!value.has_value()) {
+            return world_->hasErased(player_, kRuntime) ? world_->removeErased(player_, kRuntime) : result::Status{};
         }
-        std::memcpy(kInto, value.data(), value.size());
-        return {};
+        return put(player_, kRuntime, *value);
     }
 
     void rate(world::TickRate rate) noexcept override {
@@ -333,7 +327,7 @@ public:
                    std::to_integer<std::uint8_t>(value.value[kFacts.motion]) ==
                        static_cast<std::uint8_t>(physics::Motion::Static);
         };
-        std::map<std::uint32_t, world::EntityHandle> kept;
+        std::map<std::uint32_t, Neighbor> kept;
         for (std::size_t first = 0; first < values.size();) {
             std::size_t last = first;
             bool skip = false;
@@ -347,9 +341,9 @@ public:
             first = last;
         }
         // Whatever the client no longer mirrors is gone here too.
-        for (const auto& [net, entity] : neighbors_) {
+        for (const auto& [net, neighbor] : neighbors_) {
             if (!kept.contains(net)) {
-                static_cast<void>(world_->destroy(entity));
+                static_cast<void>(world_->destroy(neighbor.entity));
             }
         }
         neighbors_ = std::move(kept);
@@ -380,27 +374,58 @@ public:
     }
 
 private:
+    /// The entity standing for another entity the client mirrors, and the
+    /// components it was given of it.
+    struct Neighbor {
+        world::EntityHandle entity;
+        std::vector<schema::ComponentRuntimeId> given;
+    };
+
+    /// Gives the entity the value, over its own where it has the component.
+    result::Status
+    put(world::EntityHandle entity, schema::ComponentRuntimeId component, std::span<const std::byte> value) {
+        if (value.size() != registry_->descriptor(component).size) {
+            return result::fail(result::ErrorClass::InvalidArgument,
+                                kWorldKestDomain,
+                                code(WorldKestError::UnknownName),
+                                "the value is not of its component's size");
+        }
+        if (void* const into = world_->writeErased(entity, component); into != nullptr) {
+            std::memcpy(into, value.data(), value.size());
+            return {};
+        }
+        std::vector<std::byte> copy(value.begin(), value.end());
+        // A tag has no bytes, and is given from somewhere all the same.
+        copy.resize(std::max<std::size_t>(copy.size(), 1));
+        return world_->insertErased(entity, component, copy.data());
+    }
+
     /// One other entity's values, onto the entity that stands for it here.
     result::Status placeOne(std::span<const world_replication::NeighborValue> values,
-                            std::map<std::uint32_t, world::EntityHandle>& kept) {
+                            std::map<std::uint32_t, Neighbor>& kept) {
         const std::uint32_t kNet = values.front().entity;
-        world::EntityHandle entity;
+        Neighbor& neighbor = kept[kNet];
+        std::vector<schema::ComponentRuntimeId> before;
         if (const auto kFound = neighbors_.find(kNet); kFound != neighbors_.end()) {
-            entity = kFound->second;
+            neighbor.entity = kFound->second.entity;
+            before = kFound->second.given;
         } else {
-            RAWFRAME_TRY_ASSIGN(entity, world_->create());
+            RAWFRAME_TRY_ASSIGN(neighbor.entity, world_->create());
         }
-        kept[kNet] = entity;
         for (const world_replication::NeighborValue& value : values) {
             RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kRuntime, registry_->find(value.component));
             if (value.value.size() != registry_->descriptor(kRuntime).size) {
                 continue;
             }
-            if (void* const kInto = world_->writeErased(entity, kRuntime)) {
-                std::memcpy(kInto, value.value.data(), value.value.size());
-            } else {
-                std::vector<std::byte> copy(value.value.begin(), value.value.end());
-                RAWFRAME_TRY(world_->insertErased(entity, kRuntime, copy.data()));
+            RAWFRAME_TRY(put(neighbor.entity, kRuntime, value.value));
+            neighbor.given.push_back(kRuntime);
+        }
+        // What it has no more is gone from here too, such as a collider taken
+        // off, which the player would else still run into.
+        for (const schema::ComponentRuntimeId kBefore : before) {
+            if (std::ranges::find(neighbor.given, kBefore) == neighbor.given.end() &&
+                world_->hasErased(neighbor.entity, kBefore)) {
+                RAWFRAME_TRY(world_->removeErased(neighbor.entity, kBefore));
             }
         }
         return {};
@@ -446,8 +471,7 @@ private:
     AnimationDoorContext animationDoors_;
     std::optional<world::Schedule> schedule_;
     world::TickRate rate_;
-    /// The entities standing for other entities the client mirrors.
-    std::map<std::uint32_t, world::EntityHandle> neighbors_;
+    std::map<std::uint32_t, Neighbor> neighbors_;
 };
 
 } // namespace

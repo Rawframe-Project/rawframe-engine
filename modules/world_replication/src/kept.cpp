@@ -41,26 +41,27 @@ KeptValues::Counts KeptValues::update(world::World& world,
     freeBytes_.resize(rows.size());
     for (std::size_t component = 0; component < rows.size(); ++component) {
         const ComponentCodec& codec = codecs[component];
-        rows[component].walk(world,
-                             [&](const world::ColumnChunk& chunk, std::size_t first, std::size_t end, bool changed) {
-                                 if (changed) {
-                                     counts.encoded += takeRows(chunk, first, end, component, codec);
-                                 } else {
-                                     counts.dormant += end - first;
-                                 }
-                                 for (std::size_t row = first; naming[component] != 0 && row < end; ++row) {
-                                     // Its column moves in memory though nothing wrote it.
-                                     if (Value* const value = find(chunk.entities[row], component); value != nullptr) {
-                                         value->source = chunk.columns[0] + (row * codec.size);
-                                         changed_.add(chunk.entities[row].slot);
-                                     }
-                                 }
-                             });
+        rows[component].walk(
+            world, [&](const world::ColumnChunk& chunk, std::size_t first, std::size_t end, bool changed) {
+                if (changed) {
+                    counts.encoded += takeRows(chunk, first, end, component, codec);
+                } else {
+                    counts.dormant += end - first;
+                }
+                for (std::size_t row = first; naming[component] != 0 && row < end; ++row) {
+                    // Its column moves in memory though nothing wrote it.
+                    if (Value* const value = find(chunk.entities[row], component); value != nullptr && !value->gone) {
+                        value->source = chunk.columns[0] + (row * codec.size);
+                        changed_.add(chunk.entities[row].slot);
+                    }
+                }
+            });
         // One that left its row is in another by now, or has the component no
         // more.
         for (const world::EntityHandle kLeft : rows[component].left()) {
-            if (const Value* const value = find(kLeft, component); value != nullptr && value->seen != publishes_) {
-                remove(*value);
+            if (Value* const value = find(kLeft, component);
+                value != nullptr && !value->gone && value->seen != publishes_) {
+                remove(*value, true);
             }
         }
     }
@@ -95,8 +96,8 @@ std::size_t KeptValues::takeRows(const world::ColumnChunk& chunk,
         const world::EntityHandle kEntity = chunk.entities[row];
         network::Writer writer{encoded_};
         if (!codec.encode(chunk.columns[0] + (row * codec.size), writer).has_value()) {
-            if (const Value* const value = find(kEntity, component); value != nullptr) {
-                remove(*value);
+            if (Value* const value = find(kEntity, component); value != nullptr && !value->gone) {
+                remove(*value, false);
             }
             continue;
         }
@@ -145,10 +146,25 @@ KeptValues::valueFor(world::EntityHandle entity, std::size_t component, std::siz
     while (at < slot.first + slot.count && values_[at].component < component) {
         ++at;
     }
-    if (at < slot.first + slot.count && values_[at].component == component) {
+    const auto kPlaceFor = [&] {
+        std::vector<std::size_t>& free = freeBytes_[component];
+        if (free.empty()) {
+            bytes_.resize(bytes_.size() + length);
+            return bytes_.size() - length;
+        }
+        const std::size_t kOffset = free.back();
+        free.pop_back();
+        return kOffset;
+    };
+    made = at == slot.first + slot.count || values_[at].component != component || values_[at].gone;
+    if (!made) {
         return values_[at];
     }
-    made = true;
+    if (at < slot.first + slot.count && values_[at].component == component) {
+        // Given back.
+        values_[at] = {.entity = entity, .component = component, .offset = kPlaceFor(), .length = length};
+        return values_[at];
+    }
     if (slot.count == slot.room) {
         // Into a run with twice the room.
         const std::size_t kRoom = std::bit_ceil(slot.count + 1);
@@ -174,20 +190,15 @@ KeptValues::valueFor(world::EntityHandle entity, std::size_t component, std::siz
     const auto kEnd = values_.begin() + static_cast<std::ptrdiff_t>(slot.first + slot.count);
     std::copy_backward(kPlace, kEnd, kEnd + 1);
     ++slot.count;
-    Value value{.entity = entity, .component = component, .offset = bytes_.size(), .length = length};
-    if (std::vector<std::size_t>& free = freeBytes_[component]; free.empty()) {
-        bytes_.resize(bytes_.size() + length);
-    } else {
-        value.offset = free.back();
-        free.pop_back();
-    }
-    values_[at] = value;
+    values_[at] = {.entity = entity, .component = component, .offset = kPlaceFor(), .length = length};
     return values_[at];
 }
 
 void KeptValues::drop(Slot& slot) {
     for (std::size_t at = slot.first; at < slot.first + slot.count; ++at) {
-        freeBytes_[values_[at].component].push_back(values_[at].offset);
+        if (!values_[at].gone) {
+            freeBytes_[values_[at].component].push_back(values_[at].offset);
+        }
     }
     if (slot.room != 0) {
         freeRuns_[static_cast<std::size_t>(std::countr_zero(slot.room))].push_back(slot.first);
@@ -195,14 +206,19 @@ void KeptValues::drop(Slot& slot) {
     slot = {};
 }
 
-void KeptValues::remove(const Value& value) {
+void KeptValues::remove(Value& value, bool told) {
     Slot& slot = slots_[value.entity.slot];
-    if (slot.count == 1) {
+    if (std::ranges::count(std::span{values_}.subspan(slot.first, slot.count), false, &Value::gone) == 1) {
         touch(value.entity.slot);
         drop(slot);
         return;
     }
     freeBytes_[value.component].push_back(value.offset);
+    changed_.add(value.entity.slot);
+    if (told) {
+        value = {.entity = value.entity, .component = value.component, .gone = true};
+        return;
+    }
     const std::size_t kAt = static_cast<std::size_t>(&value - values_.data());
     std::copy(values_.begin() + static_cast<std::ptrdiff_t>(kAt + 1),
               values_.begin() + static_cast<std::ptrdiff_t>(slot.first + slot.count),

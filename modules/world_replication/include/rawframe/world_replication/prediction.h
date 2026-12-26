@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -77,9 +78,13 @@ public:
     Predictor& operator=(const Predictor&) = delete;
     virtual ~Predictor() = default;
 
-    /// The player's value of `component`; empty if the player has none.
-    [[nodiscard]] virtual std::span<const std::byte> get(schema::ComponentTypeId component) const noexcept = 0;
-    [[nodiscard]] virtual result::Status set(schema::ComponentTypeId component, std::span<const std::byte> value) = 0;
+    /// The player's value of `component`, which has no bytes for a tag; none if
+    /// the player does not have it.
+    [[nodiscard]] virtual std::optional<std::span<const std::byte>>
+    get(schema::ComponentTypeId component) const noexcept = 0;
+    /// Gives the player this value of `component`, or with none takes it off.
+    [[nodiscard]] virtual result::Status set(schema::ComponentTypeId component,
+                                             std::optional<std::span<const std::byte>> value) = 0;
     /// Tick `tick`: `input` into the input component, then every predicted
     /// system in schedule order, as the server runs that tick, numbered as
     /// it numbers it, so a system reading the tick reads the same.

@@ -13,6 +13,10 @@
 
 namespace rawframe::world_replication {
 
+/// What a state says of one predicted component: nothing, its value, or that the
+/// player does not have it.
+using Told = std::optional<std::optional<std::span<const std::byte>>>;
+
 class Prediction {
 public:
     Prediction(PredictionSettings settings, std::size_t inputSize);
@@ -21,21 +25,21 @@ public:
     /// player's state is known, predicted with every tick before it.
     void command(std::uint64_t tick, std::span<const std::byte> value);
     /// The server's values for some predicted components of the player,
-    /// after consuming input `consumed`, in `predicted` order with an empty
-    /// span for one not in this state. With `whole`, the server says an
-    /// empty one is the value last heard, which is compared too.
+    /// after consuming input `consumed`, in `predicted` order. With `whole`, the
+    /// server says one that is not in this state is as it was last heard, which
+    /// is compared too.
     /// True when they confirmed the prediction, whose state is then
     /// `confirmed()`.
-    bool authoritative(std::uint64_t consumed, std::span<const std::span<const std::byte>> values, bool whole);
+    bool authoritative(std::uint64_t consumed, std::span<const Told> values, bool whole);
     /// Every predicted component's value, in memory layout, at the last
-    /// confirmed input tick. After a confirmation of the whole state, it is
+    /// confirmed input tick, and none for one the player did not have. After a confirmation of the whole state, it is
     /// the server's there: what a checksum record hashes.
-    [[nodiscard]] const std::vector<std::vector<std::byte>>& confirmed() const noexcept {
+    [[nodiscard]] const std::vector<std::optional<std::vector<std::byte>>>& confirmed() const noexcept {
         return confirmed_;
     }
-    /// The predicted value of the `index`th predicted component, if the
+    /// What is predicted of the `index`th predicted component; nothing before the
     /// prediction has started.
-    [[nodiscard]] std::optional<std::span<const std::byte>> current(std::size_t index) const;
+    [[nodiscard]] Told current(std::size_t index) const;
     [[nodiscard]] std::size_t count() const noexcept {
         return settings_.predicted.size();
     }
@@ -55,7 +59,8 @@ public:
     }
 
 private:
-    using State = std::vector<std::vector<std::byte>>;
+    /// Each predicted component's value, and none where the player has none.
+    using State = std::vector<std::optional<std::vector<std::byte>>>;
 
     /// What the server applies at `tick`: its command, the last command held
     /// for up to `holdLast` ticks, or neutral.
@@ -79,8 +84,8 @@ private:
     std::size_t inputSize_;
     std::map<std::uint64_t, std::vector<std::byte>> commands_;
     std::map<std::uint64_t, State> history_;
-    /// The newest authoritative value of each predicted component.
-    State known_;
+    /// What was last heard of each predicted component, if anything was.
+    std::vector<std::optional<State::value_type>> known_;
     bool started_ = false;
     std::uint64_t predictedTick_ = 0;
     std::uint64_t newestCommand_ = 0;

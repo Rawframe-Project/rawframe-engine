@@ -70,6 +70,8 @@ private:
 struct Replica {
     HeldBytes lastSent;
     bool sent = false;
+    /// Whether it was last sent that the entity has the component no more.
+    bool gone = false;
     std::uint64_t changedAt = 0;
     std::uint64_t sentAt = 0;
     /// Whether the datagram it was last sent in is known to be lost.
@@ -78,8 +80,13 @@ struct Replica {
     /// Grows every tick the value needs sending and is not sent.
     std::uint64_t priority = 0;
 
-    [[nodiscard]] bool held(std::span<const std::byte> value) const noexcept {
-        return sent && acknowledgedAt.has_value() && *acknowledgedAt >= changedAt && sameBytes(lastSent.bytes(), value);
+    /// Whether what was last sent is `value`, or with `isGone` that there is
+    /// none.
+    [[nodiscard]] bool same(std::span<const std::byte> value, bool isGone) const noexcept {
+        return gone == isGone && sameBytes(lastSent.bytes(), value);
+    }
+    [[nodiscard]] bool held(std::span<const std::byte> value, bool isGone) const noexcept {
+        return sent && acknowledgedAt.has_value() && *acknowledgedAt >= changedAt && same(value, isGone);
     }
 };
 

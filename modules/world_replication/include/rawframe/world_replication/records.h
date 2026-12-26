@@ -130,9 +130,12 @@ struct StateHeader {
 struct StateRecordHead {
     NetEntityId entity;
     std::uint64_t component = 0;
+    /// The entity has the component no more, and no value follows.
+    bool gone = false;
 };
 
-[[nodiscard]] result::Status encodeStateRecordHead(network::Writer& writer, const StateRecordHead& head);
+[[nodiscard]] result::Status
+encodeStateRecordHead(network::Writer& writer, const StateRecordHead& head, std::size_t componentCount);
 [[nodiscard]] result::Result<StateRecordHead> decodeStateRecordHead(network::Reader& reader,
                                                                     std::size_t componentCount);
 

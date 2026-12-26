@@ -171,6 +171,87 @@ RAWFRAME_TEST(AComponentKeptToItsHolderReachesNoOtherConnection) {
     }
 }
 
+RAWFRAME_TEST(AComponentTakenOffIsGoneFromTheClient) {
+    // Over a link that loses, shown as it arrives, between states, and a tick
+    // late: another's input component, and the player's own predicted place.
+    for (int shown = 0; shown < 4; ++shown) {
+        // Once more with another that goes out of sight meanwhile.
+        const bool kHides = shown == 3;
+        Scenario scenario{
+            {.latency = MonotonicDuration::fromMilliseconds(20), .datagramLossPerMillion = 200'000, .seed = 3},
+            {.predicting = true,
+             .interest =
+                 kHides ? std::optional{world_replication::InterestSettings{
+                              .position = Position::kComponentTypeId,
+                              .axes = {{offsetof(Position, x), WireKind::F32}, {offsetof(Position, y), WireKind::F32}},
+                              .radius = 1000,
+                              .leaveRadius = 1200}}
+                        : std::nullopt,
+             .interpolating = shown == 1,
+             .blending = shown == 2,
+             .shownBetween = {Position::kComponentTypeId, Steer::kComponentTypeId}}};
+        const auto kPosition = *scenario.schema->key<Position>();
+        const auto kSteer = *scenario.schema->key<Steer>();
+        world::World& server = scenario.serverWorld;
+        const world::EntityHandle kAnother = *server.create();
+        const world::EntityHandle kNever = *server.create();
+        for (const world::EntityHandle kEach : {kAnother, kNever}) {
+            RAWFRAME_EXPECT(server.insert(kEach, kPosition, Position{5, 0}).has_value() &&
+                            server.insert(kEach, kSteer, Steer{}).has_value());
+        }
+        const auto kRun = [&](int steps) {
+            for (int step = 0; step < steps; ++step) {
+                scenario.step(Steer{1, 0});
+            }
+        };
+        // Of the others, how many are there and how many have the component.
+        const auto kOthers = [&] {
+            std::pair<int, int> found;
+            auto query = world::Query<world::Read<Position>>::resolve(*scenario.schema);
+            query->forEach(scenario.clientWorld, [&](world::EntityHandle entity, const Position&) {
+                if (entity != scenario.client->owned()) {
+                    ++found.first;
+                    found.second += scenario.clientWorld.get(entity, kSteer) != nullptr ? 1 : 0;
+                }
+            });
+            return found;
+        };
+        // Taken off before the client is there: it never had it.
+        kRun(1);
+        RAWFRAME_EXPECT(!scenario.client->admitted() && server.remove(kNever, kSteer).has_value());
+        kRun(80);
+        RAWFRAME_EXPECT(kOthers() == (std::pair{2, 1}));
+        if (kHides) {
+            server.get(kAnother, kPosition)->x = 100'000;
+            kRun(30);
+            RAWFRAME_EXPECT(kOthers() == (std::pair{1, 0}) && server.remove(kAnother, kSteer).has_value());
+            server.get(kAnother, kPosition)->x = 5;
+            kRun(30);
+            RAWFRAME_EXPECT(kOthers() == (std::pair{2, 0}));
+            continue;
+        }
+        const world::EntityHandle kPlayer = scenario.server->player(network::ConnectionId{1});
+        RAWFRAME_EXPECT(server.remove(kAnother, kSteer).has_value() && server.remove(kPlayer, kPosition).has_value());
+        kRun(60);
+        const auto kMine = [&] {
+            return scenario.clientWorld.get(scenario.client->owned(), kPosition);
+        };
+        RAWFRAME_EXPECT(kOthers() == (std::pair{2, 0}) && !scenario.client->owned().isNull() && kMine() == nullptr);
+        // What is predicted without it agrees with the server.
+        const std::uint64_t kRollbacks = scenario.client->predictionStatistics().rollbacks;
+        const std::uint64_t kConfirmed = scenario.client->predictionStatistics().confirmed;
+        kRun(30);
+        RAWFRAME_EXPECT(scenario.client->predictionStatistics().rollbacks == kRollbacks &&
+                        scenario.client->predictionStatistics().confirmed > kConfirmed + 10);
+        // Given back, both are there again, the player's ahead of the server's.
+        RAWFRAME_EXPECT(server.insert(kAnother, kSteer, Steer{}).has_value() &&
+                        server.insert(kPlayer, kPosition, Position{50, 0}).has_value());
+        kRun(60);
+        RAWFRAME_EXPECT(kOthers() == (std::pair{2, 1}) && kMine() != nullptr && kMine()->x > 100 &&
+                        kMine()->x > server.get(kPlayer, kPosition)->x);
+    }
+}
+
 RAWFRAME_TEST(AConnectionAdmittedAfterTheStoppingNoticeIsToldToo) {
     // The stopping notice, asked for each iteration a server drains:
     // a connection a tick admits after the first asking hears it

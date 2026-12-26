@@ -16,6 +16,8 @@ Each connected player gets an entity with the `player` components. The client's 
 
 Only `replicate` components reach clients. A client mirrors them in its own World and draws that mirror; what it draws (models, sprites, cameras) are presentation components its present systems write, which never reach the server.
 
+What a client is told of an entity is what it has: a component the server takes off is taken off there too, and one given back comes with its value. Shown with `interpolate`, it goes at the moment that is shown, with everything else of that tick. The player's own predicted one goes as the server's state arrives, and what was predicted since is played again without it. So a present system may go by a tag (`with shield`). Do not take off and give back a component to say that something happened: a client that missed the ticks between sees no change. Send a message for that.
+
 ## Responding at once: prediction
 
 Without prediction a player sees their own actions a round trip late. To have a client respond at once:
@@ -46,7 +48,7 @@ replicate rawframe.physics3d.pose rawframe.physics3d.attach rawframe.world.jumps
 interpolate rawframe.physics3d.pose rawframe.physics3d.attach rawframe.world.jumps
 ```
 
-The server then moves whoever rides, and each client shows them in their seat by the pose the train is shown at, in every frame: the player, the camera and the listener on it, and what is attached to the player in turn. To let them out, name the player itself as the `parent`. Do not take the component off: clients would keep it ([#854](https://github.com/Rawframe-Project/rawframe-engine/issues/854)).
+The server then moves whoever rides, and each client shows them in their seat by the pose the train is shown at, in every frame: the player, the camera and the listener on it, and what is attached to the player in turn. To let them out, take the component off, or name the player itself as the `parent`.
 
 Getting into or out of something that moves, the player goes between the two moments within 150 ms; nothing is heard to change its pitch for it. Where it stands, there is no difference. One who gets in or out somewhere else, by a portal or a camera's cut, would be seen flying there: say `world.jumped(player)` in the same tick, and they are there at once.
 

@@ -111,37 +111,41 @@ private:
 /// arithmetic on the same values in the same order.
 class MovePredictor final : public world_replication::Predictor {
 public:
-    std::span<const std::byte> get(schema::ComponentTypeId component) const noexcept override {
-        if (component == Position::kComponentTypeId) {
-            return std::as_bytes(std::span{&position_, 1});
+    std::optional<std::span<const std::byte>> get(schema::ComponentTypeId component) const noexcept override {
+        if (component == Position::kComponentTypeId && position_.has_value()) {
+            return std::as_bytes(std::span{&*position_, 1});
         }
         if (component == Steer::kComponentTypeId) {
             return std::as_bytes(std::span{&steer_, 1});
         }
-        return {};
+        return std::nullopt;
     }
     void rate(world::TickRate) noexcept override {
     }
     result::Status place(std::span<const world_replication::NeighborValue>) override {
         return {};
     }
-    result::Status set(schema::ComponentTypeId component, std::span<const std::byte> value) override {
-        if (component == Position::kComponentTypeId && value.size() == sizeof position_) {
-            std::memcpy(&position_, value.data(), sizeof position_);
-        } else if (component == Steer::kComponentTypeId && value.size() == sizeof steer_) {
-            std::memcpy(&steer_, value.data(), sizeof steer_);
+    result::Status set(schema::ComponentTypeId component, std::optional<std::span<const std::byte>> value) override {
+        if (component == Position::kComponentTypeId && !value.has_value()) {
+            position_.reset();
+        } else if (component == Position::kComponentTypeId && value->size() == sizeof(Position)) {
+            std::memcpy(&position_.emplace(), value->data(), sizeof(Position));
+        } else if (component == Steer::kComponentTypeId && value.has_value() && value->size() == sizeof steer_) {
+            std::memcpy(&steer_, value->data(), sizeof steer_);
         }
         return {};
     }
     result::Status step(std::span<const std::byte> input, world::TickIndex /*tick*/) override {
         std::memcpy(&steer_, input.data(), sizeof steer_);
-        position_.x += steer_.dx;
-        position_.y += steer_.dy;
+        if (position_.has_value()) {
+            position_->x += steer_.dx;
+            position_->y += steer_.dy;
+        }
         return {};
     }
 
 private:
-    Position position_;
+    std::optional<Position> position_ = Position{};
     Steer steer_;
 };
 

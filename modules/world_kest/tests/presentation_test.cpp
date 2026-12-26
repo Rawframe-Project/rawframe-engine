@@ -943,6 +943,7 @@ RAWFRAME_TEST(ARiderIsShownInItsSeat) {
     double before = 0;
     world_replication::ShownInstead instead;
     Pose3D hung;
+    Attach3D seat;
     for (int drawn = 0; drawn < kFrames; ++drawn) {
         // What is heard next finds each one's own.
         hung = drawn <= kOut ? *mirror.get(kLantern, kPose) : hung;
@@ -952,13 +953,15 @@ RAWFRAME_TEST(ARiderIsShownInItsSeat) {
             RAWFRAME_EXPECT(
                 mirror.insert(kPlayer, kAttach, Attach3D{.parent = kCoach, .x = 1, .y = 2, .z = 3}).has_value());
         } else if (drawn == kJumpsIn) {
-            mirror.get(kPlayer, kAttach)->parent = kCoach;
+            RAWFRAME_EXPECT(mirror.insert(kPlayer, kAttach, seat).has_value());
             RAWFRAME_EXPECT(mirror.insert(kPlayer, kCount, world::Jumps{1}).has_value());
         } else if (drawn == kJumpsOut) {
             mirror.get(kPlayer, kAttach)->parent = kPlayer;
             mirror.get(kPlayer, kCount)->count = 2;
         } else if (drawn == kOut) {
-            mirror.get(kPlayer, kAttach)->parent = kPlayer;
+            // Out by the component taken off, and later by one that names itself.
+            seat = *mirror.get(kPlayer, kAttach);
+            RAWFRAME_EXPECT(mirror.remove(kPlayer, kAttach).has_value());
             RAWFRAME_EXPECT(mirror.remove(kLantern, kAttach).has_value());
             // Put down where it was last shown.
             *mirror.get(kLantern, kPose) = hung;
