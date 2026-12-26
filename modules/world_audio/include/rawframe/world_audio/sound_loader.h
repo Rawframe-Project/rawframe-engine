@@ -78,6 +78,13 @@ public:
     /// Their clips and bytes stay held while this loader lives.
     [[nodiscard]] result::Result<std::vector<std::pair<std::uint64_t, audio::LoadedSound>>> sounds(std::uint64_t tick);
 
+    /// Once ready: gives `into` each declared sound, in declaration order, and
+    /// returns their identities in it. One that it refuses, a streamed clip that is
+    /// not Opus or a loop past its wave's end, goes unheard as one that cannot be
+    /// read does.
+    [[nodiscard]] result::Result<std::vector<std::pair<std::uint64_t, std::size_t>>> addTo(audio::Sounds& into,
+                                                                                           std::uint64_t tick);
+
     /// Asks for the variants of on-demand sound `sound`, by its place in
     /// the declared list; asking again does nothing. Refused for a sound
     /// that is not on demand, and as a request is refused.

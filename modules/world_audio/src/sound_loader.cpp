@@ -56,6 +56,29 @@ struct SoundLoader::State {
     std::vector<std::pair<std::size_t, result::Error>> unread;
 };
 
+namespace {
+
+/// A sound none of whose variants are in: to the mixer, one that a play asks for.
+audio::LoadedSound unheard(const audio::SoundDeclaration& declaration) {
+    audio::LoadedSound made{.declaration = declaration, .clips = {}, .cooked = {}};
+    made.declaration.loading = audio::Loading::OnDemand;
+    made.clips.resize(declaration.variants.size());
+    return made;
+}
+
+/// A sound that lacks a variant is not heard at all, and holds no room.
+void letFailedGo(SoundLoader::State& state) {
+    std::erase_if(state.wanted, [&state](const Wanted& wanted) {
+        if (!state.failed[wanted.sound]) {
+            return false;
+        }
+        (wanted.streamed ? *state.cooked : *state.clips).release(wanted.requester);
+        return true;
+    });
+}
+
+} // namespace
+
 SoundLoader::SoundLoader(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
 }
 
@@ -110,14 +133,7 @@ bool SoundLoader::update(std::uint64_t tick) {
         }
         ready = ready && (kReadiness == assets::Readiness::Ready || state.failed[wanted.sound]);
     }
-    // One that lacks a variant is not heard at all, and holds no room.
-    std::erase_if(state.wanted, [&state](const Wanted& wanted) {
-        if (!state.failed[wanted.sound]) {
-            return false;
-        }
-        (wanted.streamed ? *state.cooked : *state.clips).release(wanted.requester);
-        return true;
-    });
+    letFailedGo(state);
     return ready;
 }
 
@@ -125,15 +141,10 @@ result::Result<std::vector<std::pair<std::uint64_t, audio::LoadedSound>>> SoundL
     State& state = *state_;
     std::vector<std::pair<std::uint64_t, audio::LoadedSound>> made;
     for (const auto& [kId, kDeclaration] : state.declared) {
-        audio::LoadedSound sound{.declaration = kDeclaration, .clips = {}, .cooked = {}};
-        if (state.failed[made.size()]) {
-            // To the mixer it is one whose variants never come.
-            sound.declaration.loading = audio::Loading::OnDemand;
-        }
-        if (sound.declaration.loading == audio::Loading::OnDemand) {
-            sound.clips.resize(kDeclaration.variants.size());
-        }
-        made.emplace_back(kId, std::move(sound));
+        made.emplace_back(kId,
+                          state.failed[made.size()] || kDeclaration.loading == audio::Loading::OnDemand
+                              ? unheard(kDeclaration)
+                              : audio::LoadedSound{.declaration = kDeclaration, .clips = {}, .cooked = {}});
     }
     for (const Wanted& wanted : state.wanted) {
         audio::LoadedSound& sound = made[wanted.sound].second;
@@ -156,6 +167,27 @@ result::Result<std::vector<std::pair<std::uint64_t, audio::LoadedSound>>> SoundL
         }
     }
     return made;
+}
+
+result::Result<std::vector<std::pair<std::uint64_t, std::size_t>>> SoundLoader::addTo(audio::Sounds& into,
+                                                                                      std::uint64_t tick) {
+    State& state = *state_;
+    RAWFRAME_TRY_ASSIGN(auto made, sounds(tick));
+    std::vector<std::pair<std::uint64_t, std::size_t>> added;
+    for (std::size_t sound = 0; sound < made.size(); ++sound) {
+        auto index = into.add(std::move(made[sound].second));
+        if (!index.has_value() && !state.failed[sound]) {
+            state.failed[sound] = true;
+            state.unread.emplace_back(sound, std::move(index).error());
+            letFailedGo(state);
+            index = into.add(unheard(state.declared[sound].second));
+        }
+        if (!index.has_value()) {
+            return std::unexpected<result::Error>{std::move(index).error()};
+        }
+        added.emplace_back(made[sound].first, *index);
+    }
+    return added;
 }
 
 result::Status SoundLoader::demand(std::size_t sound) {

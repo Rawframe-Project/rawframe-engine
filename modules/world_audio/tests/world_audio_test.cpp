@@ -800,9 +800,16 @@ RAWFRAME_TEST(SoundsAreReadByIdentityFromCookedContent) {
     RAWFRAME_EXPECT(!content.loader({{kHum, declared({9}, audio::Loading::Preload)}}).has_value());
     {
         // A sound with a variant that is no clip goes unheard, told once, and
-        // the other plays.
-        auto loader = content.loader(
-            {{kHum, declared({1, 3}, audio::Loading::Preload)}, {kClick, declared({2}, audio::Loading::Preload)}});
+        // so does one the mixer refuses once it is read: a clip that is not
+        // Opus, streamed, and a loop that ends past its wave. The other plays.
+        audio::SoundDeclaration past = declared({2}, audio::Loading::Preload);
+        past.loop = true;
+        past.loopStart = 0;
+        past.loopEnd = 9;
+        auto loader = content.loader({{kHum, declared({1, 3}, audio::Loading::Preload)},
+                                      {kClick, declared({2}, audio::Loading::Preload)},
+                                      {0xa3, declared({1}, audio::Loading::Stream)},
+                                      {0xa4, past}});
         RAWFRAME_EXPECT(loader.has_value());
         if (!loader.has_value()) {
             return;
@@ -810,14 +817,13 @@ RAWFRAME_TEST(SoundsAreReadByIdentityFromCookedContent) {
         RAWFRAME_EXPECT(settle(content, **loader));
         auto mixer = *audio::Mixer::create(layout(), {});
         auto sounds = *audio::Sounds::create(*mixer, layout(), {});
-        auto made = (*loader)->sounds(1);
-        RAWFRAME_EXPECT(made.has_value() && made->size() == 2);
-        for (auto& [kId, sound] : *made) {
-            RAWFRAME_EXPECT(sounds->add(std::move(sound)).has_value());
-        }
-        RAWFRAME_EXPECT(!sounds->play(0).has_value() && sounds->play(1).has_value());
+        const auto kAdded = (*loader)->addTo(*sounds, 1);
+        RAWFRAME_EXPECT(kAdded.has_value() && kAdded->size() == 4 && (*kAdded)[1] == std::pair{kClick, std::size_t{1}});
+        RAWFRAME_EXPECT(!sounds->play(0).has_value() && sounds->play(1).has_value() && !sounds->play(2).has_value() &&
+                        !sounds->play(3).has_value());
         const Served kServed = (*loader)->serve(*sounds, 2);
-        RAWFRAME_EXPECT(kServed.unread.size() == 1 && kServed.unread[0].first == 0 &&
+        RAWFRAME_EXPECT(kServed.unread.size() == 3 && kServed.unread[0].first == 0 && kServed.unread[1].first == 2 &&
+                        kServed.unread[2].first == 3 &&
                         kServed.unread[0].second.code() == code(assets::AssetError::DecodeFailed));
         RAWFRAME_EXPECT((*loader)->serve(*sounds, 3).unread.empty() && (*loader)->clipStatistics().resident == 1);
     }

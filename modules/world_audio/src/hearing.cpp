@@ -227,17 +227,11 @@ struct Hearing {
             if (!kDone) {
                 return false;
             }
-            auto made = loader->sounds(tick);
-            if (!made.has_value()) {
-                return fail(made.error());
+            auto added = loader->addTo(*sounds, tick);
+            if (!added.has_value()) {
+                return fail(added.error());
             }
-            for (auto& [kId, sound] : *made) {
-                auto index = sounds->add(std::move(sound));
-                if (!index.has_value()) {
-                    return fail(index.error());
-                }
-                settings.sounds.emplace_back(kId, *index);
-            }
+            settings.sounds = std::move(*added);
             loaded = true;
             emitter.log(diagnostics::Severity::Info,
                         kSoundsRead,
