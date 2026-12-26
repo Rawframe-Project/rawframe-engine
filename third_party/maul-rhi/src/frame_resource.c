@@ -298,7 +298,7 @@ void mrhiFollowHeapReaders(mrhiDevice* device, const mrhiFrameResource* resource
         const mrhiFramePass* pass = &device->framePasses[p];
         if (pass->kept && pass->heap != 0 && pass->passClass != mrhi_passTransfer)
         {
-            readers[pass->passClass] = p + 1;
+            readers[pass->runs] = p + 1;
         }
     }
     for (uint32_t at = resource->unsealedAt == 0 ? 0 : resource->firstUse; at != 0;)
@@ -308,7 +308,7 @@ void mrhiFollowHeapReaders(mrhiDevice* device, const mrhiFrameResource* resource
         at = use->next;
         for (uint32_t c = 0; use->pass >= resource->unsealedAt && c < MRHI_PASS_CLASSES; ++c)
         {
-            if (c != (uint32_t)pass->passClass && readers[c] > pass->waitFor[c])
+            if (c != (uint32_t)pass->runs && readers[c] > pass->waitFor[c])
             {
                 pass->waitFor[c] = readers[c];
             }

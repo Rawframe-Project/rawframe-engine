@@ -1,23 +1,27 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// A Metal device's lanes (metal_lanes.m): the graphics, async compute and
-// transfer command queues a frame's passes run on, an event each, and a
-// frame's batches of work on them. A pass runs on its class's queue,
-// except that a pass touching a surface image and a native pass run on
-// the graphics queue, where the frame presents. A pass follows the passes
-// its waitFor names and the pass of its class before it, which keeps a
-// class in order across lanes. A lane's passes go in the frame's order
-// into batches, a new one where a pass follows another lane's pass that
-// its lane has not waited for in the frame, and after a pass that another
-// lane is the first to wait for. A batch is one command buffer: it
-// waits first for the batch before it on its lane, for the other lanes'
-// batches its first pass follows and, as its lane's first in the frame,
-// for every lane's work before the frame; and it signals its lane's
-// event last. Metal signals an event once the command buffer's earlier
-// commands finish, not the queue's, so the wait for the lane's batch
-// before is what makes a signal stand for the lane's work up to it, and a
-// batch's wait hold for the lane's batches after it.
+// A Metal device's lanes (metal_lanes.m): the graphics and async compute
+// command queues a frame's passes run on, an event each, and a frame's
+// batches of work on them. An async compute pass runs on the queue of its
+// class, and every other pass, or one touching a surface image, on the
+// graphics queue, where the frame presents. A pass follows the passes its
+// waitFor names and the pass of its class before it. A lane's passes go in
+// the frame's order into batches, a new one where a pass follows another
+// lane's pass that its lane has not waited for in the frame, and after a
+// pass that another lane is the first to wait for.
+//
+// A batch is one command buffer. Within a lane Metal orders the batches
+// itself, by what their encoders read and write and by stage, so that a
+// pass's vertices may run beside the pixels of the passes before it. A wait
+// for an event holds back every stage after it, so a batch waits at its
+// start only for what that cannot order: the other lane's batches, a native
+// pass, and its lane's own batches where Metal sees no hazard, as in a read
+// through a heap (metal_lanes.m, Unseen). At its end it waits for its lane's
+// batch before it and signals its lane's event: Metal signals an event once
+// the command buffer's earlier commands finish, not the queue's, so that
+// wait is what makes a signal stand for all of the lane's work up to it.
+//
 // A native pass's command buffer is the program's, which takes no wait
 // at its start: a command buffer of the library's that only waits runs
 // before it on the graphics queue, which blocks there until the waits
@@ -44,11 +48,13 @@
 #include <dispatch/dispatch.h>
 #include <stdatomic.h>
 
+// The frames a device lets run at once.
+#define MRHI_METAL_FRAMES 3
+
 typedef enum mrhiMetalLane
 {
     mrhiMetalLaneGraphics,
     mrhiMetalLaneCompute,
-    mrhiMetalLaneTransfer,
     mrhiMetalLaneCount,
 } mrhiMetalLane;
 
@@ -116,32 +122,43 @@ typedef struct mrhiMetalLanes
     mrhiMetalLane* passLanes;
     uint32_t* passBatches;
     bool* followed;
+    // Each event's value at the end of the last frames, by their count, and
+    // the frames so far. As many frames ago as may run, all have finished.
+    uint64_t ends[MRHI_METAL_FRAMES][MRHI_METAL_EVENTS];
+    uint64_t frameCount;
     // The frame recording: its view and the commits it adds to; each
-    // event's value before the frame; each lane's open batch (its index
-    // plus one, 0 for none), its command buffer and whether it took a
-    // batch; and the last pass of each class so far.
+    // event's value the frames known to have finished left, and before the
+    // frame, 0 where they are the same; each lane's open batch (its index
+    // plus one, 0 for none) and its command buffer; and the last pass of
+    // each class so far.
     const mrhiDriverFrame* frame;
     mrhiMetalCommits* commits;
+    uint64_t done[MRHI_METAL_EVENTS];
     uint64_t before[MRHI_METAL_EVENTS];
     uint32_t open[mrhiMetalLaneCount];
     id<MTLCommandBuffer> commands[mrhiMetalLaneCount];
-    bool started[mrhiMetalLaneCount];
-    // By lane, the greatest value of each event that its command buffers of
-    // the frame wait for. A pass that needs no greater one opens no batch.
+    // By lane, the greatest value of each event that its command buffers
+    // of the frame wait for at their starts. A pass that needs no greater one
+    // opens no batch, and each later batch waits for them again, since
+    // Metal promises a wait to hold only for its own command buffer.
     uint64_t waited[mrhiMetalLaneCount][MRHI_METAL_EVENTS];
-    // What the gates of the native passes since the last graphics batch
-    // wait for, which the next graphics batch waits for as well.
-    uint64_t gated[MRHI_METAL_EVENTS];
-    // Whether a pass in each lane's open batch names a heap.
-    bool heaped[mrhiMetalLaneCount];
+    // What Metal does not track, as the value each lane's event has once it
+    // is done (0 for none): its last batch with a pass that names a heap,
+    // its work when a frame last sealed an object, and, up to the frame
+    // recording, its last batch that writes or resolves timestamps, with
+    // the frame's own beside it.
+    uint64_t heaped[mrhiMetalLaneCount];
+    uint64_t sealed[mrhiMetalLaneCount];
+    uint64_t sampledBefore[mrhiMetalLaneCount];
+    uint64_t sampled[mrhiMetalLaneCount];
     uint32_t lastOf[MRHI_PASS_CLASSES];
     // The frame's barriers looked at so far, which are in the passes' order.
     uint32_t barrierAt;
 } mrhiMetalLanes;
 
-// Makes the async compute and transfer queues beside the device's, each
-// labelled as the device is with its lane's name after, and the events:
-// false when Metal makes one not, with those made released.
+// Makes the async compute queue beside the device's, labelled as the
+// device is with the lane's name after, and the events: false when Metal
+// makes one not, with those made released.
 MRHI_NODISCARD bool mrhiMetalOpenLanes(mrhiMetalLanes* lanes, id<MTLDevice> device,
                                        id<MTLCommandQueue> queue, NSString* label);
 
@@ -162,10 +179,9 @@ id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriver
                                          mrhiMetalCommits* commits);
 
 // Before a pass records: returns its lane's command buffer, in a new
-// batch where it follows another lane's pass that its lane has not waited
-// for in the frame, or where it takes an object out of the sealed state
-// that a heap may have read, waiting first for the timestamps the frame
-// wrote so far to be settled where the pass resolves some.
+// batch where its lane has not yet waited for something the pass follows
+// that Metal does not order itself, waiting first for the timestamps the
+// frame wrote so far to be settled where the pass resolves some.
 id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass,
                                         bool resolvesTimestamps);
 
@@ -184,7 +200,7 @@ void mrhiMetalNativePass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass);
 // otherwise.
 id<MTLCommandBuffer> mrhiMetalEndLanes(mrhiMetalLanes* lanes, bool presents);
 
-// Commits every batch still open.
+// Commits every batch still open, and notes whether the frame seals.
 void mrhiMetalFinishLanes(mrhiMetalLanes* lanes);
 
 #endif // MAUL_RHI_SRC_METAL_LANES_H

@@ -124,8 +124,8 @@ void mrhiD3d12DrawRun(mrhiD3d12Recorder* recorder, const mrhiCommand* command, u
                                               nullptr, 0);
 }
 
-// A counted multi-draw, its records found as Indirect finds them. Without
-// a count, ExecuteIndirect has no count buffer and draws the most.
+// A counted multi-draw, its records found as mrhiD3d12DrawRun finds them.
+// Without a count, ExecuteIndirect has no count buffer and draws the most.
 static void Counted(mrhiD3d12Recorder* recorder, const mrhiCommand* command, bool indexed,
                     bool info)
 {

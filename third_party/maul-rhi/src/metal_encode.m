@@ -39,13 +39,20 @@ typedef enum Work
     WORK_COMPUTE,
 } Work;
 
+// A pass without targets that only copies or resolves is a transfer's work
+// whatever its class.
 static Work WorkOf(const mrhiDriverPass* pass)
 {
-    if (pass->passClass == mrhi_passTransfer)
+    const uint64_t labels = MRHI_COMMAND_BIT(mrhiCommandPushDebugGroup) |
+                            MRHI_COMMAND_BIT(mrhiCommandPopDebugGroup) |
+                            MRHI_COMMAND_BIT(mrhiCommandDebugMarker);
+    const uint64_t work = pass->commandTypes & ~labels;
+    bool targets = pass->colorTargetCount > 0 || pass->depthTarget.resource.index1 != 0;
+    bool copies = work != 0 && work % MRHI_COMMAND_BIT(mrhiCommandResolveQueries) == 0;
+    if (pass->passClass == mrhi_passTransfer || (!targets && copies))
     {
         return WORK_TRANSFER;
     }
-    bool targets = pass->colorTargetCount > 0 || pass->depthTarget.resource.index1 != 0;
     return targets ? WORK_RENDER : WORK_COMPUTE;
 }
 

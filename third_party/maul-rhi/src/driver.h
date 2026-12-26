@@ -185,7 +185,9 @@ typedef struct mrhiDriverAccess
 } mrhiDriverAccess;
 
 // A kept pass of a submitted frame: its id, which its barriers name; its
-// class and label (labelLength bytes of UTF-8 without NUL); its targets,
+// class, for a program's transfer pass that of the passes in the frame that
+// use what it copies, and its label (labelLength bytes of UTF-8 without
+// NUL); its targets,
 // naming frame resources by slot plus one, a color target 0 for a
 // location without one (WebGPU's null attachment) but never the last,
 // with the stores the compile derived; its render area; its occlusion query set's handle (0 for
