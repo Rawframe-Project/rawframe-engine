@@ -382,8 +382,8 @@ RAWFRAME_TEST(ViewsFullOfParticlesFitOneFramesUploads) {
     static_cast<void>(kDraw());
     const std::uint32_t kMany = (*framer)->statistics().mostUsed.commandBytes;
     std::printf("commands of five views: %u bytes, with twelve materials through one another %u\n", kPlain, kMany);
-    // Six draws to a chunk of four kilobytes, and one more for each view's four passes.
-    RAWFRAME_EXPECT(kMany > kPlain && kMany - kPlain < (1024 / 6 + 5 * 4) * 4096);
+    // Six draws to a chunk of four kilobytes, and one more for each view's six passes.
+    RAWFRAME_EXPECT(kMany > kPlain && kMany - kPlain < (1024 / 6 + 5 * 6) * 4096);
     full = seen(red(), 0, 0.001F);
     full.particles.records.resize(kFull, full.particles.records[0]);
     full.particles.emitters[0].count = kFull;

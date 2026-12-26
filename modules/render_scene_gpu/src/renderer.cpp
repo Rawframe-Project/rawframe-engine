@@ -924,6 +924,7 @@ struct SceneRenderer::State {
             particleMaterialsOf(now.materials, frame->textures, *textures, *pipelines),
             particleView,
             {.picture = kKey(models->scene()),
+             .size = {open.width, open.height},
              .exposure = kKey(metering->exposure()),
              .depth = kKey(models->depth()),
              .sunMap = kKey(shadows->sunMap()),
