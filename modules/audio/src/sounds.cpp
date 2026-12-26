@@ -419,13 +419,28 @@ struct Sounds::State {
         live.playback.reset();
     }
 
+    /// Puts an instance where its sound begins: at the wave's start, or for a loop
+    /// that begins anywhere at a place drawn anew.
+    void begin(Live& live) noexcept {
+        const SoundDeclaration& declaration = sounds[live.sound].declaration;
+        live.frame = 0;
+        if (declaration.loop && declaration.loopBegin == LoopBegin::Anywhere) {
+            const auto [kFrames, kRate] = lengths[live.sound][live.variant];
+            const float kFrom = declaration.loopStart.value_or(0) * static_cast<float>(kRate);
+            const float kTo =
+                declaration.loopEnd ? *declaration.loopEnd * static_cast<float>(kRate) : static_cast<float>(kFrames);
+            live.frame = std::min(std::floor(draw(kFrom, kTo)), static_cast<float>(kFrames - 1));
+        }
+        live.within = live.frame > 0;
+    }
+
     void virtualize(Live& live) {
         if (live.playback) {
             mixer->stop(*live.playback, 0.05F);
             live.playback.reset();
         }
         if (sounds[live.sound].declaration.virtualization == Virtualization::Restart) {
-            live.frame = 0;
+            begin(live);
         }
         live.state = InstanceState::Virtual;
         ++statistics.virtualized;
@@ -657,14 +672,7 @@ result::Result<Instance> Sounds::play(std::size_t sound,
                 .gain = gainOf(state.draw(declaration.volumeMinimum, declaration.volumeMaximum)),
                 .pitch = state.draw(declaration.pitchMinimum, declaration.pitchMaximum),
                 .started = ++state.serial};
-    if (declaration.loop && declaration.loopBegin == LoopBegin::Anywhere) {
-        const auto [kFrames, kRate] = state.lengths[sound][live.variant];
-        const float kFrom = declaration.loopStart.value_or(0) * static_cast<float>(kRate);
-        const float kTo =
-            declaration.loopEnd ? *declaration.loopEnd * static_cast<float>(kRate) : static_cast<float>(kFrames);
-        live.frame = std::min(std::floor(state.draw(kFrom, kTo)), static_cast<float>(kFrames - 1));
-        live.within = live.frame > 0;
-    }
+    state.begin(live);
     state.give(live, given);
     state.idle[sound] = 0;
     state.addSource(live);
