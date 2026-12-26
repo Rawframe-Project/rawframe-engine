@@ -499,7 +499,8 @@ RAWFRAME_TEST(WhatIsInTheAirStaysWhenAnEmitterIsPastTheViewsNumber) {
     static_cast<void>(rig.update(kEighth));
     RAWFRAME_EXPECT(rig.frame.emitters.size() == 1 && rig.of(0).size() == 64);
     static_cast<void>(rig.update(kEighth));
-    RAWFRAME_EXPECT(rig.frame.emittersLeftOut == 1);
+    RAWFRAME_EXPECT(rig.frame.emittersLeftOut == 1 && rig.frame.firstLeftOut->entity == rig.emitters[0].entity &&
+                    rig.frame.firstLeftOut->why == LeftOut::PastTheLimit);
 }
 
 RAWFRAME_TEST(AViewSimulatesNoMoreThanItsLimit) {
@@ -522,7 +523,8 @@ RAWFRAME_TEST(AViewSimulatesNoMoreThanItsLimit) {
         RAWFRAME_EXPECT(rig.frame.records.size() <= 1152 && rig.frame.particlesLeftOut == 0);
     }
     RAWFRAME_EXPECT(rig.frame.emitters.size() >= 5 && rig.frame.emittersLeftOut + rig.frame.emitters.size() == 8);
-    RAWFRAME_EXPECT(rig.frame.records.size() > 900 && rig.frame.emittersHeld > 0);
+    RAWFRAME_EXPECT(rig.frame.records.size() > 900 && rig.frame.emittersHeld > 0 &&
+                    rig.frame.firstLeftOut->why == LeftOut::NoRoom);
     const std::size_t kLast = rig.frame.emitters.size() - 1;
     RAWFRAME_EXPECT(near(rig.of(kLast)[0].place[2], -20, 5) && rig.of(kLast).size() >= 199);
 }
@@ -717,6 +719,11 @@ RAWFRAME_TEST(AFrameHoldingParticlesIsTold) {
     // Past the rate's limit point: held, told, and summed.
     rig.emitters[0].emitter.rate = 5000;
     tally.add(rig.update(0.1F), router.emitter());
+    RAWFRAME_EXPECT(counted.held == 1);
+    // What only waits to warm up is no fault.
+    Frame waits;
+    waits.leaveOut({.why = LeftOut::WarmsLater});
+    tally.add(waits, router.emitter());
     RAWFRAME_EXPECT(counted.held == 1);
     const auto kFields = tally.fields();
     RAWFRAME_EXPECT(kFields.size() == 8);

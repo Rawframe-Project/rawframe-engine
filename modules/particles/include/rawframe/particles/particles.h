@@ -339,6 +339,25 @@ struct Turn {
     friend bool operator==(const Turn&, const Turn&) = default;
 };
 
+/// Why an emitter or an effect that should play does not in a frame, what is
+/// least worth telling first.
+enum class LeftOut : std::uint8_t {
+    /// Others warmed up in this frame: it waits for one of the next. No fault.
+    WarmsLater,
+    /// What it is told or where it is is not sound, or its document is not there.
+    Unsound,
+    /// It has its room, but what is still in the air is in it: it waits.
+    WaitsForRoom,
+    /// Others have all the particles that the view may hold.
+    NoRoom,
+    /// More play nearer to the eye than the view may play.
+    PastTheLimit,
+    /// The simulation could not be made, or not started.
+    NotStarted,
+};
+
+[[nodiscard]] std::string_view textOf(LeftOut why) noexcept;
+
 /// What a view's frame draws of them: the emitters with particles that
 /// reach the view, at most the limit and as many past it that spawn no more,
 /// farthest first by where the emitters are, so one drawn after another
@@ -373,6 +392,19 @@ struct Frame {
     std::vector<BodyShadow> shadows;
     std::vector<ShadowCell> shadowCells;
     std::size_t emittersLeftOut = 0;
+    /// How many of them only wait to warm up.
+    std::size_t emittersWarmLater = 0;
+    /// The first of them whose reason is the most worth telling.
+    struct NotDrawn {
+        world::EntityHandle entity;
+        /// Its place among the components of its kind.
+        std::uint32_t component = 0;
+        /// An effect of a document, or an emitter.
+        bool effect = false;
+        LeftOut why = LeftOut::Unsound;
+        friend bool operator==(const NotDrawn&, const NotDrawn&) = default;
+    };
+    std::optional<NotDrawn> firstLeftOut;
     std::size_t emittersHeld = 0;
     std::size_t particlesLeftOut = 0;
     std::vector<Ribbon> ribbons;
@@ -382,6 +414,15 @@ struct Frame {
     /// The lit effects whose particles hide no light from one another, as
     /// the view's cover cells went to ones larger as seen.
     std::size_t bodiesUncovered = 0;
+
+    /// Counts one left out.
+    void leaveOut(const NotDrawn& one) noexcept {
+        ++emittersLeftOut;
+        emittersWarmLater += one.why == LeftOut::WarmsLater ? 1 : 0;
+        if (!firstLeftOut.has_value() || firstLeftOut->why < one.why) {
+            firstLeftOut = one;
+        }
+    }
 
     friend bool operator==(const Frame&, const Frame&) = default;
 };
@@ -420,7 +461,7 @@ public:
     /// Adds `frame`'s counts. A frame that leaves out or holds any is told
     /// on `emitter` (`particles_held`, a warning the identity's rate limit
     /// thins): the limit points are a typed event, never a silent
-    /// drop.
+    /// drop. What only waits to warm up is counted and not told.
     void add(const Frame& frame, const diagnostics::Emitter& emitter) noexcept;
 
     /// Its counts as a summary's fields.

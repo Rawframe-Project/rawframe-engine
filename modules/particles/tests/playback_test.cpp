@@ -260,6 +260,12 @@ RAWFRAME_TEST(AWarmEffectIsInFullFlowAtOnce) {
     for (std::size_t frame = 1; frame <= 3; ++frame) {
         static_cast<void>(row.update(0.0625F));
         RAWFRAME_EXPECT(row.frame.emitters.size() == frame && row.frame.emittersLeftOut == 3 - frame);
+        // The nearest of those that wait is named, and why.
+        RAWFRAME_EXPECT(row.frame.firstLeftOut.has_value() == (frame < 3));
+        if (frame < 3) {
+            RAWFRAME_EXPECT(row.frame.firstLeftOut->entity == row.effects[2 - frame].entity &&
+                            row.frame.firstLeftOut->why == LeftOut::WarmsLater);
+        }
         RAWFRAME_EXPECT(row.frame.records.size() >= frame * 63 &&
                         row.frame.records[row.frame.emitters.back().first].place[2] > -11);
     }
@@ -675,6 +681,15 @@ RAWFRAME_TEST(WhatAnEffectHasInTheAirStaysWhenANearerOneStarts) {
     RAWFRAME_EXPECT(kFar() > 0 && std::ranges::none_of(rig.frame.records, [](const ParticleRecord& each) {
                         return each.place[2] > -30.5F && each.place[2] < -25;
                     }));
+    // Begun anew alone, it waits until what it has in the air makes room, and is
+    // told as one that waits.
+    rig.effects.resize(1);
+    static_cast<void>(rig.run(48, 0.0625F));
+    RAWFRAME_EXPECT(rig.frame.emittersLeftOut == 0);
+    rig.effects[0].player.restarts += 1;
+    static_cast<void>(rig.update(0.0625F));
+    RAWFRAME_EXPECT(rig.frame.emittersLeftOut == 1 && rig.frame.firstLeftOut->effect &&
+                    rig.frame.firstLeftOut->why == LeftOut::WaitsForRoom);
 }
 
 /// A document as it is kept: each value on a line of its own, two spaces
@@ -857,7 +872,8 @@ RAWFRAME_TEST(AnEffectThatCannotPlayIsLeftOut) {
     rig.place(-5).rotation = {0, 0, 0, 2};
     rig.place(-5).position[0] = std::numeric_limits<double>::infinity();
     static_cast<void>(rig.run(3, 0.125F));
-    RAWFRAME_EXPECT(rig.frame.records.empty() && rig.frame.emittersLeftOut == 3);
+    RAWFRAME_EXPECT(rig.frame.records.empty() && rig.frame.emittersLeftOut == 3 &&
+                    rig.frame.firstLeftOut->why == LeftOut::Unsound);
     // One that names none any more plays none, and nothing is wrong; what
     // it had in the air lives on.
     rig.effects.resize(1);

@@ -311,7 +311,12 @@ std::vector<Particles::Playback::Kept> Particles::Playback::choose(
         // One whose pose is not sound for a while plays on where it was.
         const bool kPlayable = kDocument != nullptr && (kSound || kPlayer != nullptr);
         if (!kPlayable) {
-            frame.emittersLeftOut += kInstance.player.vfx != 0 ? 1 : 0;
+            if (kInstance.player.vfx != 0) {
+                frame.leaveOut({.entity = kInstance.entity,
+                                .component = kInstance.component,
+                                .effect = true,
+                                .why = LeftOut::Unsound});
+            }
             if (kPlayer == nullptr) {
                 continue;
             }
@@ -345,6 +350,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::choose(
     std::size_t count = 0;
     for (Kept& each : kept) {
         each.planned = each.wanted && count < limits.maximumEffects && each.capacity <= room;
+        each.why = count < limits.maximumEffects ? LeftOut::NoRoom : LeftOut::PastTheLimit;
         if (each.planned) {
             ++count;
             room -= each.capacity;
@@ -405,6 +411,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
     for (Kept& each : kept) {
         const VfxInstance& kInstance = *each.instance;
         const Key kKey{kInstance.entity, kInstance.component};
+        LeftOut why = each.why;
         if (each.planned && (each.player == nullptr || !each.player->playing)) {
             waiting = waiting || each.capacity > room;
             room -= std::min(room, each.capacity);
@@ -420,15 +427,23 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
             if (!waiting && !kPastTheFrame && each.player->stages.size() < kMostStages) {
                 warmed += kWarms;
                 start(*each.player, kInstance, each.document, limits.maximumInheritedSpeed);
+                why = LeftOut::NotStarted;
+            } else {
+                why = !waiting && kPastTheFrame ? LeftOut::WarmsLater : LeftOut::WaitsForRoom;
             }
         }
         if (each.player == nullptr) {
             // Nothing to play is nothing left out.
-            frame.emittersLeftOut += each.wanted ? 1 : 0;
+            if (each.wanted) {
+                frame.leaveOut(
+                    {.entity = kInstance.entity, .component = kInstance.component, .effect = true, .why = why});
+            }
             continue;
         }
         Player& player = *each.player;
-        frame.emittersLeftOut += each.wanted && !player.playing ? 1 : 0;
+        if (each.wanted && !player.playing) {
+            frame.leaveOut({.entity = kInstance.entity, .component = kInstance.component, .effect = true, .why = why});
+        }
         player.rotation = each.rotation;
         // One that waits, or played through, is remembered.
         present.insert(kKey);
@@ -736,7 +751,10 @@ std::uint32_t Particles::Playback::update(Frame& frame,
     viewer_ = &viewer;
     materials_ = &materials;
     if (!open(limits)) {
-        frame.emittersLeftOut += effects.size();
+        for (const VfxInstance& each : effects) {
+            frame.leaveOut(
+                {.entity = each.entity, .component = each.component, .effect = true, .why = LeftOut::NotStarted});
+        }
         return room;
     }
     room -= std::min(room, flying);

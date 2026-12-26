@@ -225,7 +225,7 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
     for (const EmitterInstance& kInstance : emitters) {
         const ParticleEmitter& kEmitter = kInstance.emitter;
         if (!sound(kInstance)) {
-            ++frame.emittersLeftOut;
+            frame.leaveOut({.entity = kInstance.entity, .component = kInstance.component, .why = LeftOut::Unsound});
             continue;
         }
         // Nothing to show: no particles, no life, or no size.
@@ -353,7 +353,11 @@ void Particles::Simulation::share(Frame& frame, std::vector<Kept>& kept, const L
         if (kPast || each.drains) {
             // Of those past the limit, as many drain as the limit.
             goes[at] = held[at] == 0 || at >= 2 * limits.maximumEmitters;
-            frame.emittersLeftOut += goes[at] && !each.drains ? 1 : 0;
+            if (goes[at] && !each.drains) {
+                frame.leaveOut({.entity = each.instance->entity,
+                                .component = each.instance->component,
+                                .why = at >= limits.maximumEmitters ? LeftOut::PastTheLimit : LeftOut::NoRoom});
+            }
             each.held = kPast && !each.drains;
             each.drains = true;
             left -= std::min(left, stays[at]);
@@ -650,7 +654,7 @@ void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept, doubl
         };
         if (kStarts() && !start(each, each.jumped ? kInstance.position : emitter.position, kBegins) &&
             emitter.stages.empty()) {
-            ++frame.emittersLeftOut;
+            frame.leaveOut({.entity = kInstance.entity, .component = kInstance.component, .why = LeftOut::NotStarted});
         }
         if (!emitter.stages.empty()) {
             set(emitter.stages.back(), each.flow);
@@ -841,7 +845,9 @@ void Particles::Simulation::update(Frame& frame,
         return;
     }
     if (!open(limits)) {
-        frame.emittersLeftOut = emitters.size();
+        for (const EmitterInstance& each : emitters) {
+            frame.leaveOut({.entity = each.entity, .component = each.component, .why = LeftOut::NotStarted});
+        }
         return;
     }
     now_ = clock;

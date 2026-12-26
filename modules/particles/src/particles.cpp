@@ -99,6 +99,24 @@ std::span<const Field> vfxFields() noexcept {
     return kFields;
 }
 
+std::string_view textOf(LeftOut why) noexcept {
+    switch (why) {
+    case LeftOut::WarmsLater:
+        return "waits to warm up in one of the next frames";
+    case LeftOut::Unsound:
+        return "what it is told, or where it is, is not sound, or its document is not there";
+    case LeftOut::WaitsForRoom:
+        return "waits for its room: particles still in the air are in it";
+    case LeftOut::NoRoom:
+        return "others have all the particles that the view may hold";
+    case LeftOut::PastTheLimit:
+        return "more play nearer to the eye than the view may play";
+    case LeftOut::NotStarted:
+        return "its simulation could not be started";
+    }
+    return "";
+}
+
 void Tally::add(const Frame& frame, const diagnostics::Emitter& emitter) noexcept {
     static constexpr diagnostics::EventIdentity kHeld{"particles", "particles_held"};
     emittersDrawn_ += frame.emitters.size();
@@ -117,12 +135,20 @@ void Tally::add(const Frame& frame, const diagnostics::Emitter& emitter) noexcep
                     "as seen are lit without their particles hiding the light from one another",
                     {diagnostics::field("effects", static_cast<std::uint64_t>(frame.bodiesUncovered))});
     }
-    if (frame.emittersLeftOut + frame.emittersHeld + frame.particlesLeftOut + frame.ribbonsLeftOut + frame.ribbonsHeld >
-        0) {
+    const std::size_t kLost = frame.emittersLeftOut - frame.emittersWarmLater;
+    if (kLost + frame.emittersHeld + frame.particlesLeftOut + frame.ribbonsLeftOut + frame.ribbonsHeld > 0) {
+        const std::optional<Frame::NotDrawn>& first = frame.firstLeftOut;
         emitter.log(diagnostics::Severity::Warning,
                     kHeld,
                     "a frame left out or held particles at a limit point",
                     {diagnostics::field("emittersLeftOut", static_cast<std::uint64_t>(frame.emittersLeftOut)),
+                     diagnostics::field("firstEntity", std::uint64_t{first.has_value() ? first->entity.slot : 0}),
+                     diagnostics::field("firstComponent", std::uint64_t{first.has_value() ? first->component : 0}),
+                     diagnostics::field("firstKind",
+                                        !first.has_value() ? std::string_view{}
+                                        : first->effect    ? std::string_view{"effect"}
+                                                           : std::string_view{"emitter"}),
+                     diagnostics::field("firstWhy", first.has_value() ? textOf(first->why) : std::string_view{}),
                      diagnostics::field("emittersHeld", static_cast<std::uint64_t>(frame.emittersHeld)),
                      diagnostics::field("particlesLeftOut", static_cast<std::uint64_t>(frame.particlesLeftOut)),
                      diagnostics::field("ribbonsLeftOut", static_cast<std::uint64_t>(frame.ribbonsLeftOut)),
@@ -492,6 +518,8 @@ void Particles::update(Frame& frame,
     frame.shadows.clear();
     frame.shadowCells.clear();
     frame.emittersLeftOut = 0;
+    frame.emittersWarmLater = 0;
+    frame.firstLeftOut.reset();
     frame.emittersHeld = 0;
     frame.particlesLeftOut = 0;
     frame.bodiesUncovered = 0;
