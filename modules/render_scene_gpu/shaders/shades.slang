@@ -21,9 +21,16 @@ struct Shades
     float4 clusterGrid;
     float4 clusterDepth;
     float4 forward;
-    // The frame's place in the noise; how much of the shades is new; and how far
-    // those before may lie past what is found about their place now.
+    // The frame's place in the noise; how much of the shades is new; how far
+    // those before may lie past what is found about their place now; and one
+    // where there is a picture before to see by.
     float4 state;
+}
+
+// The exposure the device holds, as the lit shaders read it.
+struct Exposure
+{
+    float4 value;
 }
 
 [[vk::binding(0, 0)]] ConstantBuffer<Shades> shades;
@@ -34,11 +41,13 @@ struct Shades
 [[vk::binding(5, 0)]] StructuredBuffer<uint> indices;
 [[vk::binding(6, 0)]] DepthTexture2D lightShadowMap;
 [[vk::binding(7, 0)]] StructuredBuffer<ShadowSlot> slots;
-// The pass before this one's picture; what was joined up to the frame before;
-// and how far each place went, in the target's coordinates.
+// The pass before this one's picture; what was joined up to the frame before,
+// or for "find" the whole picture before; and how far each place went, in the
+// target's coordinates.
 [[vk::binding(8, 0)]] Texture2D found;
 [[vk::binding(9, 0)]] Texture2D kept;
 [[vk::binding(10, 0)]] Texture2D went;
+[[vk::binding(11, 0)]] StructuredBuffer<Exposure> exposure;
 
 static const float kTurn = 6.2831853;
 static const int kLooks = 5;
@@ -47,6 +56,11 @@ static const int kSteps = 6;
 // How many texels of its square a lamp's light is followed on the picture.
 static const float kNear = 4.0;
 static const int kReach = 2;
+// Lamps that together give a place less than this share of the light seen there
+// shade nothing anyone sees, and those that give twice as much shade it whole;
+// and the least light a picture shows, one being white.
+static const float kFaint = 0.01;
+static const float kDarkest = 0.0003;
 
 [shader("vertex")]
 Bare vs(uint vertex : SV_VulkanVertexID)
@@ -212,7 +226,8 @@ float4 find(Bare bare) : SV_Target0
         return float4(1.0, 1.0, 1.0, 0.0);
     }
     const float3 placed = placeAt(at);
-    const float3 normal = surfaces.Load(int3(at, 0)).xyz;
+    const float4 surface = surfaces.Load(int3(at, 0));
+    const float3 normal = surface.xyz;
     const float ahead = dot(placed, shades.forward.xyz);
     uint4 range = uint4(0u);
     if (shades.clusterDepth.y > 0.0)
@@ -255,7 +270,23 @@ float4 find(Bare bare) : SV_Target0
             }
         }
     }
-    if (weight <= 0.0)
+    const float exposed = exposure[0].value.y;
+    // The most the lamps could give here, against what the picture before
+    // showed: a white wall gives their light over pi back, and a mirror as
+    // smooth as this place its narrowest highlight, which without this would
+    // hide its own shade.
+    const float rough = max(surface.w - 2.0 * floor(surface.w * 0.5), 0.05);
+    const float most = 0.3183 + 0.0796 / (rough * rough * rough * rough);
+    float seen = kDarkest;
+    if (shades.state.w > 0.5)
+    {
+        const float2 size = sizeOf(kept);
+        const float2 then = float2(at) + 0.5 - went.Load(int3(at / 2, 0)).xy * size;
+        const float3 light = kept.Load(int3(clamp(int2(then), int2(0), int2(size) - 1), 0)).rgb;
+        seen = max(seen, max(max(light.r, light.g), light.b));
+    }
+    const float shows = saturate(max(max(whole.r, whole.g), whole.b) * most * exposed / (kFaint * seen) - 1.0);
+    if (!(shows > 0.0))
     {
         return float4(1.0, 1.0, 1.0, ahead);
     }
@@ -274,7 +305,7 @@ float4 find(Bare bare) : SV_Target0
         }
         sum += 0.5 * left * gives[lot] * (weight / weighs[lot]);
     }
-    return float4(sum / max(whole, float3(1e-12)), ahead);
+    return float4(lerp(float3(1.0), sum / max(whole, float3(1e-12)), shows), ahead);
 }
 
 [shader("fragment")]
@@ -287,6 +318,19 @@ float4 even(Bare bare) : SV_Target0
         return here;
     }
     const int2 size = int2(sizeOf(found));
+    // Where nothing about it is shaded there is nothing to smooth.
+    float least = min(min(here.r, here.g), here.b);
+    for (int corner = 0; corner < 8 && least >= 1.0; ++corner)
+    {
+        const int place = corner < 4 ? corner : corner + 1;
+        const float4 beside =
+            found.Load(int3(clamp(at + (int2(place % 3, place / 3) - 1) * kReach, int2(0), size - 1), 0));
+        least = min(least, min(min(beside.r, beside.g), beside.b));
+    }
+    if (least >= 1.0)
+    {
+        return here;
+    }
     const float3 normal = surfaces.Load(int3(at * 2, 0)).xyz;
     const float3 way = wayAt(at * 2);
     const float3 right = wayAt(at * 2 + int2(2, 0)) - way;
