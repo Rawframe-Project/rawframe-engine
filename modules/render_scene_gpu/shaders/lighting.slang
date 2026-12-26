@@ -206,6 +206,32 @@ public float roughlyGiven(Surface surface, float3 normal, float3 toEye, float3 t
     return given;
 }
 
+// The most `roughlyGiven` says of a surface for any lamp, wherever it stands: each
+// highlight at its peak and narrowest, under a whole Fresnel.
+public float mostGiven(Surface surface, float3 normal, float3 toEye)
+{
+    const float peak = 1.0 / (kPi * 4.0 * max(dot(normal, toEye), 0.05));
+    const float stretch = surface.anisotropy * surface.anisotropy;
+    const float alpha = max(surface.roughness * surface.roughness, 1e-3);
+    const float3 matt = max(surface.diffuse, surface.beyond);
+    const float3 mirrors = max(surface.headOn, surface.grazing);
+    float most = max(max(matt.r, matt.g), matt.b) / kPi +
+                 max(max(mirrors.r, mirrors.g), mirrors.b) * peak / (alpha * lerp(alpha, 1.0, stretch));
+    if (surface.transmission > 0.0)
+    {
+        const float rough = surface.roughness * clamp(surface.ior * 2.0 - 2.0, 0.0, 1.0);
+        const float beyond = max(rough * rough, 1e-3);
+        most += surface.transmission * max(max(surface.tint.r, surface.tint.g), surface.tint.b) * peak /
+                (beyond * lerp(beyond, 1.0, stretch));
+    }
+    if (surface.coat > 0.0)
+    {
+        const float coats = max(surface.coatRoughness * surface.coatRoughness, 1e-3);
+        most += surface.coat * peak / (coats * coats);
+    }
+    return most;
+}
+
 // What a lamp with a size gives a surface: what it spreads all about, and the
 // lamp's mirror image in it.
 public struct FromLamp

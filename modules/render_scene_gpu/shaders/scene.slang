@@ -913,28 +913,43 @@ float3 punctual(uint4 range,
     // the baked and the surface's own, so the lamps' order says nothing.
     const float there = max(max(max(beside.r, beside.g), beside.b), kDarkest / max(exposure[0].value.y, 1e-12));
     const float faint = kFaint * there / float(max(range.y, 1u));
+    // Most lamps are known by this alone not to show, at no more than a product
+    // each.
+    const float most = mostGiven(surface, normal, toEye);
     float3 sum = float3(0.0);
     float3 soft = float3(0.0);
     for (uint at = range.x; at < range.x + range.y; ++at)
     {
-        const Light light = lights[indices[at]];
-        const float3 toLight = light.placeRange.xyz - placed;
+        // Of a lamp that does not reach here only its place is read.
+        const uint index = indices[at];
+        const float4 stands = lights[index].placeRange;
+        const float3 toLight = stands.xyz - placed;
         const float square = dot(toLight, toLight);
         const float3 toward = toLight * rsqrt(max(square, 1e-8));
-        float falloff = falloffOf(light, toward, square);
+        float falloff = square < stands.w * stands.w ? falloffOf(lights[index], toward, square) : 0.0;
         // Only a light that reaches the point adds to it, and it adds inside
         // the body: SPIRV-Cross's HLSL read a light's intensity for the sum
         // after the loop had moved to the next one, so Direct3D 12 lit each
         // light's place with the next one's color.
         if (falloff > 0.0)
         {
-            const float half = light.shadow.z * rsqrt(max(square, 1e-8));
-            const float gives = max(max(light.intensity.r, light.intensity.g), light.intensity.b) * falloff *
-                                roughlyGiven(surface, normal, toEye, toward, half, light.shadow.w);
-            falloff *= saturate(gives / faint - 1.0);
+            const float3 color = lights[index].intensity.rgb;
+            const float arrives = max(max(color.r, color.g), color.b) * falloff;
+            if (arrives * most > faint)
+            {
+                const float2 size = lights[index].shadow.zw;
+                const float gives =
+                    arrives * roughlyGiven(surface, normal, toEye, toward, size.x * rsqrt(max(square, 1e-8)), size.y);
+                falloff *= saturate(gives / faint - 1.0);
+            }
+            else
+            {
+                falloff = 0.0;
+            }
         }
         if (falloff > 0.0)
         {
+            const Light light = lights[index];
             const bool sized = light.shadow.z > 0.0 || light.shadow.w < 1.0;
             // The shades are those of the side the surface faces the eye with.
             const bool softly = shaded && light.shadow.z > 0.0 && light.shadow.y > 0.5 &&
