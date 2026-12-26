@@ -13,3 +13,6 @@ input.gamepads = false
 # Thirty frames a second: drawn by software, as many as the Host iterates
 # held most of a full check's processors.
 render.frame_rate = 30
+# Told once this many are shown after the loading, which fades within twenty: what
+# covers the game keeps presses and keys from it.
+render.tell_frames = 48
