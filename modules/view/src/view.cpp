@@ -25,6 +25,15 @@ bool sized(ViewSize size) noexcept {
     return std::isfinite(size.width) && std::isfinite(size.height) && size.width > 0 && size.height > 0;
 }
 
+/// A point as asked, none where a place too far off for its numbers left one
+/// that is none.
+std::expected<ViewPoint, Failure> told(const ViewPoint& point) noexcept {
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.depth)) {
+        return std::unexpected{Failure::NotFinite};
+    }
+    return point;
+}
+
 /// A perspective view's failure before any point, if it has one.
 std::expected<void, Failure> checked(const Perspective& view, ViewSize size) noexcept {
     if (!sized(size)) {
@@ -114,7 +123,15 @@ std::expected<Ray, Failure> pointToRay(const Perspective& view, ViewSize size, f
     for (std::size_t axis = 0; axis < 3; ++axis) {
         ahead[axis] = (kRight[axis] * kAcross) + (kUp[axis] * kUpward) + kForward[axis];
     }
+    // A point so far to a side that its direction has no length.
     Ray ray{.direction = normalized(ahead)};
+    if (!std::ranges::all_of(ahead,
+                             [](float value) {
+                                 return std::isfinite(value);
+                             }) ||
+        ray.direction == Vector{0, 0, 0}) {
+        return std::unexpected{Failure::NotFinite};
+    }
     for (std::size_t axis = 0; axis < 3; ++axis) {
         ray.origin[axis] = view.eye[axis] + (static_cast<double>(ahead[axis]) * view.near);
     }
@@ -146,7 +163,7 @@ worldToPoint(const Perspective& view, ViewSize size, const std::array<double, 3>
     const float kSlope = std::tan(view.fovY / 2);
     const float kAcross = kDot(kRight) / (kDepth * kSlope * (size.width / size.height));
     const float kUpward = kDot(kUp) / (kDepth * kSlope);
-    return ViewPoint{.x = (kAcross + 1) / 2 * size.width, .y = (1 - kUpward) / 2 * size.height, .depth = kDepth};
+    return told({.x = (kAcross + 1) / 2 * size.width, .y = (1 - kUpward) / 2 * size.height, .depth = kDepth});
 }
 
 std::expected<std::array<double, 2>, Failure>
@@ -173,8 +190,8 @@ worldToPoint(const Orthographic& view, ViewSize size, const std::array<double, 2
     }
     const double kHalfHeight = view.height / 2.0;
     const double kHalfWidth = kHalfHeight * size.width / size.height;
-    return ViewPoint{.x = static_cast<float>(((world[0] - view.middle[0]) / kHalfWidth + 1) / 2 * size.width),
-                     .y = static_cast<float>((1 - ((world[1] - view.middle[1]) / kHalfHeight)) / 2 * size.height)};
+    return told({.x = static_cast<float>(((world[0] - view.middle[0]) / kHalfWidth + 1) / 2 * size.width),
+                 .y = static_cast<float>((1 - ((world[1] - view.middle[1]) / kHalfHeight)) / 2 * size.height)});
 }
 
 std::optional<ViewMode> viewModeNamed(std::string_view name) noexcept {

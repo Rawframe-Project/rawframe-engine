@@ -108,6 +108,14 @@ RAWFRAME_TEST(EveryFailureIsOneOfTheClosedSet) {
     RAWFRAME_EXPECT(
         view::worldToPoint(view::Perspective{.eye = {kNaN, 0, 0}}, kSize, std::array<double, 3>{0, 0, -5}).error() ==
         Failure::NotFinite);
+    // A finite place past what a float holds, and a point whose ray would have
+    // no direction.
+    RAWFRAME_EXPECT(view::worldToPoint(kView, kSize, std::array<double, 3>{1e39, 0, -5}).error() == Failure::NotFinite);
+    RAWFRAME_EXPECT(view::worldToPoint(kView, kSize, std::array<double, 3>{0, 0, -1e39}).error() == Failure::NotFinite);
+    RAWFRAME_EXPECT(view::worldToPoint(view::Orthographic{}, kSize, std::array<double, 2>{1e39, 0}).error() ==
+                    Failure::NotFinite);
+    RAWFRAME_EXPECT(view::pointToRay(kView, kSize, 3e38F, 1).error() == Failure::NotFinite &&
+                    view::pointToRay(kView, kSize, 1e30F, 1).error() == Failure::NotFinite);
     RAWFRAME_EXPECT(view::pointToWorld(view::Orthographic{.height = 0}, kSize, 1, 1).error() == Failure::SeesNothing);
     RAWFRAME_EXPECT(view::pointToWorld(view::Orthographic{}, {.width = 10, .height = 0}, 1, 1).error() ==
                     Failure::NoViewSize);

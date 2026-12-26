@@ -21,7 +21,8 @@ endforeach()
 add_executable(rawframe_scenario_scene_preview_tests scene_preview_test.cpp)
 rawframe_windows_program(rawframe_scenario_scene_preview_tests)
 target_link_libraries(rawframe_scenario_scene_preview_tests PRIVATE
-    rawframe_policy rawframe::render_scene rawframe::world_kest rawframe::physics3d rawframe::world_replication
+    rawframe_policy rawframe::render_canvas rawframe::render_scene rawframe::world_kest rawframe::physics3d
+    rawframe::world_replication
     rawframe::game_content rawframe::world_animation rawframe::view rawframe::cook
     rawframe::test)
 target_compile_definitions(rawframe_scenario_scene_preview_tests PRIVATE

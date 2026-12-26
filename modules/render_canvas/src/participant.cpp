@@ -309,8 +309,8 @@ public:
             extract();
             if (extracted_) {
                 layOutPlayers();
-                tellViews();
             }
+            tellViews();
         } else if (phase == composition::HostPhase::Present && extracted_) {
             extracted_ = false;
             // The seconds since the frame before, by which the particles go
@@ -356,6 +356,8 @@ public:
     }
 
     void stop() noexcept override {
+        extracted_ = false;
+        tellViews();
         if (clients_ == nullptr) {
             return;
         }
@@ -570,6 +572,7 @@ private:
     void extractPlayers() {
         for (LocalPlayer& each : localPlayers_) {
             each.extracted = false;
+            each.seen = false;
             const world_replication::ClientView kView = clients_->client(each.client);
             if (kView.world == nullptr) {
                 continue;
@@ -586,6 +589,7 @@ private:
             each.flownTo = each.running.has_value() ? each.flownTo : std::nullopt;
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
                 static_cast<void>(readCamera(*kView.world, kView.owned, each.camera));
+                each.seen = true;
             }
             each.extracted = true;
         }
@@ -662,13 +666,16 @@ private:
                                 .width = static_cast<float>(kRegion.width) / kWidth,
                                 .height = static_cast<float>(kRegion.height) / kHeight};
         };
-        views_->tell(0, kRegionOf(0), orthographicOf(camera_));
-        for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
-            if (shown(at)) {
-                views_->tell(at + 1, kRegionOf(at + 1), orthographicOf(localPlayers_[at].camera));
+        const auto kTell = [&](std::size_t player, bool seen, const auto& camera) {
+            if (seen) {
+                views_->tell(player, kRegionOf(player), orthographicOf(camera));
             } else {
-                views_->forgetOrthographic(at + 1);
+                views_->forgetOrthographic(player);
             }
+        };
+        kTell(0, extracted_ && seen_, camera_);
+        for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
+            kTell(at + 1, extracted_ && shown(at) && localPlayers_[at].seen, localPlayers_[at].camera);
         }
     }
 
@@ -697,6 +704,8 @@ private:
         std::optional<double> running;
         std::optional<double> flownTo;
         bool extracted = false;
+        /// Whether its player was in its World as that was extracted.
+        bool seen = false;
     };
     std::vector<world_kest::GameRegion> regions_;
     /// The game's constrained aspect, each region's view centered between
