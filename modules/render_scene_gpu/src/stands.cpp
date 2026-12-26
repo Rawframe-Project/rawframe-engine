@@ -70,7 +70,7 @@ void Stood::plan(const render_scene::SceneFrame& frame, std::uint32_t mostPlants
     // A headset's eyes share their cascades, and so may a mirror and its view;
     // the depth of several samples has one of them alone.
     static const char* const kAsk = std::getenv("RF_ASK"); // MEASURING
-    askable_ = (kAsk == nullptr || std::atoi(kAsk) != 0) && (!base::texel.on || base::texelTurn() == 1) && !frame.headset && frame.samples == 1 &&
+    askable_ = (kAsk == nullptr || std::atoi(kAsk) != 0) && !frame.headset && frame.samples == 1 &&
                (!frame.mirror.has_value() || frame.mirror->frame->shadows.count > 0) &&
                std::ranges::any_of(plan_.batches, [this](const cover_gpu::StandBatch& batch) {
                    return batch.view > 0 && batch.view < mirror_;

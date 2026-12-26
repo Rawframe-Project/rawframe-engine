@@ -1,3 +1,4 @@
+#include "rawframe/base/texel_measuring.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 
 #include "ahead.h"
@@ -720,7 +721,7 @@ struct SceneRenderer::State {
         RAWFRAME_TRY_ASSIGN(const bool kDecaling, made(!frame->decals.empty(), Effect::Decals));
         RAWFRAME_TRY(decalAtlas->declare(*frame, kDecaling, *textures, writes));
         now.block.decals = {decalAtlas->drawn() > 0 ? 1.0F : 0.0F, 0, 0, 0};
-        now.block.mode = {static_cast<float>(frame->mode), 0, 0, 0};
+        now.block.mode = {static_cast<float>(frame->mode), static_cast<float>(base::texelForm()), std::getenv("RF_FAINT") != nullptr ? static_cast<float>(std::atof(std::getenv("RF_FAINT"))) : 0.01F, 0};
         RAWFRAME_TRY_ASSIGN(const bool kProbing, made(!frame->probes.empty(), Effect::Probes));
         landInto(now.block);
         RAWFRAME_TRY(probeAtlas->declare(*frame, kProbing, *textures, now.block));
