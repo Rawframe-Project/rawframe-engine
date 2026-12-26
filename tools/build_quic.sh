@@ -150,7 +150,9 @@ mv "$work/installed${nowhere#C:}/include" "$work/installed${nowhere#C:}/lib" "$p
                    -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH)
     fi
     if [ "$windows" = 0 ]; then
-        compilers+=(-DCMAKE_C_FLAGS="-ffile-prefix-map=$PWD/=" -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$PWD/=")
+        # In quotes, since CMake splits the flags at a space.
+        leave="-ffile-prefix-map=\"$PWD/\"="
+        compilers+=(-DCMAKE_C_FLAGS="$leave" -DCMAKE_CXX_FLAGS="$leave")
     fi
     cmake -S "$root/msquic" -B "$work/msquic" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         "${compilers[@]}" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \

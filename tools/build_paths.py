@@ -27,14 +27,22 @@ def plain(data: bytes) -> bytes:
     return data
 
 
-def told(path: pathlib.Path, names: list[bytes]) -> str | None:
-    """What of `names` the file holds, with some of what follows it."""
-    data = path.read_bytes()
-    for text in (plain(data), plain(data.replace(b"\0", b""))):
-        for name in names:
-            at = text.find(name)
-            if at >= 0:
-                return text[at : at + len(name) + 60].split(b"\0")[0].decode("utf-8", "replace")
+def names(folders: list[pathlib.PurePath]) -> list[str]:
+    """Any two of the folders' names one in the other. One alone, such as
+    `/root` or a user called `rawframe`, would be found in anything."""
+    return sorted({f"{one}/{next}/" for folder in folders for one, next in itertools.pairwise(folder.parts[1:])})
+
+
+def told(data: bytes, wanted: list[str]) -> str | None:
+    """What of `wanted` the bytes hold, with some of what follows it. A name is
+    made bytes first and goes the way the data goes, so a letter that is more
+    than one byte is the same on both sides."""
+    for encoding, bare in (("utf-8", lambda text: text), ("utf-16-le", lambda text: text.replace(b"\0", b""))):
+        text = plain(bare(data))
+        for name in wanted:
+            looked = plain(bare(name.encode(encoding)))
+            if (at := text.find(looked)) >= 0:
+                return name + text[at + len(looked) :][:60].split(b"\0")[0].decode("ascii", "replace")
     return None
 
 
@@ -42,15 +50,7 @@ def main(arguments: list[str]) -> int:
     if not arguments:
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    # One alone, such as `/root` or a user called `rawframe`, would be found in
-    # anything.
-    names = sorted(
-        {
-            f"{one}/{next}/".lower().encode()
-            for folder in (ROOT, pathlib.Path.home())
-            for one, next in itertools.pairwise(folder.parts[1:])
-        }
-    )
+    wanted = names([ROOT, pathlib.Path.home()])
     bad = 0
     looked = 0
     for argument in arguments:
@@ -59,7 +59,7 @@ def main(arguments: list[str]) -> int:
             if not path.is_file() or path.suffix in (".pdb", ".desktop"):
                 continue
             looked += 1
-            if (found := told(path, names)) is not None:
+            if (found := told(path.read_bytes(), wanted)) is not None:
                 bad += 1
                 print(f"build_paths: {path} holds {found}", file=sys.stderr)
     print(f"build_paths: {bad} of {looked} files name the machine that built them")
