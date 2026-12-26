@@ -12,6 +12,11 @@ struct Entity {
     own generation: u32
 }
 
+// No entity: what a field that may name one holds where it names none.
+fn nobody() -> Entity {
+    return Entity(u32(0), u32(0))
+}
+
 extern fn World.create() -> Entity
 extern fn World.destroy(entity: Entity)
 extern fn World.jumped(entity: Entity)

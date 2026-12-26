@@ -98,7 +98,16 @@ constexpr std::array<ComponentField, 3> kOverlapFields = {{
     {"entity.generation", offsetof(Overlap3D, entity) + offsetof(world::EntityHandle, generation), FieldType::U32},
 }};
 
-const std::array<ComponentLayout, 2> kAnswerLayouts = {
+constexpr std::array<ComponentField, 6> kProbeFields = {{
+    {"shape", offsetof(Probe3D, shape), FieldType::U8},
+    {"width", offsetof(Probe3D, width), FieldType::F32},
+    {"height", offsetof(Probe3D, height), FieldType::F32},
+    {"depth", offsetof(Probe3D, depth), FieldType::F32},
+    {"without.slot", offsetof(Probe3D, without) + offsetof(world::EntityHandle, slot), FieldType::U32},
+    {"without.generation", offsetof(Probe3D, without) + offsetof(world::EntityHandle, generation), FieldType::U32},
+}};
+
+const std::array<ComponentLayout, 3> kAnswerLayouts = {
     ComponentLayout{.id = {},
                     .name = {},
                     .scriptType = "RayHit3D",
@@ -111,6 +120,12 @@ const std::array<ComponentLayout, 2> kAnswerLayouts = {
                     .size = sizeof(Overlap3D),
                     .alignment = alignof(Overlap3D),
                     .fields = kOverlapFields},
+    ComponentLayout{.id = {},
+                    .name = {},
+                    .scriptType = "Probe3D",
+                    .size = sizeof(Probe3D),
+                    .alignment = alignof(Probe3D),
+                    .fields = kProbeFields},
 };
 
 constexpr std::array<ComponentField, 11> kCharacterFields = {{

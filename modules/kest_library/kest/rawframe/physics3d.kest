@@ -501,6 +501,9 @@ fn castRayAtAmong(among: u64, originX: f64, originY: f64, originZ: f64, towardX:
 // What an overlap query found: how many bodies overlap the shape asked about,
 // and the one at the asked index among them in entity order (the null
 // Entity past the last). Ask with index 0 to learn the count, then 1, 2, ...
+// The physics is asked once: a system's last four questions are held until its
+// run ends, and the same one with another index is read from there. A question
+// asked anew costs the program fuel for each shape it finds, some 64 steps.
 struct Overlap3D {
     count: u32
     entity: world.Entity
@@ -524,4 +527,66 @@ extern fn Physics3D.overlapSphere(among: u64, x: f64, y: f64, z: f64, radius: f3
 // `index` in entity order.
 fn overlapSphere(among: u64, x: f64, y: f64, z: f64, radius: f32, index: u32) -> Overlap3D {
     return Physics3D.overlapSphere(among, x, y, z, radius, index)
+}
+
+// What is swept through the World or held into it: a `shape` and its sizes
+// as a Body3D's, but never a MESH. The body `without` is not met: a door that
+// asks whether it can close, or a character whether it can stand, names
+// itself, or it is the first it meets.
+struct Probe3D {
+    shape: u8
+    width: f32
+    height: f32
+    depth: f32
+    without: world.Entity
+}
+
+// A probe that meets every body: `physics3d.probe(BOX, 0.5, 1.0, 0.25)` is a box. For one
+// that leaves out the body that asks, write
+// `physics3d.Probe3D(BOX, 0.5, 1.0, 0.25, entity)`.
+fn probe(shape: u8, width: f32, height: f32, depth: f32) -> Probe3D {
+    return Probe3D(shape, width, height, depth, world.nobody())
+}
+
+extern fn Physics3D.castShape(among: u64, probe: Probe3D, from: Pose3D, towardX: f32, towardY: f32, towardZ: f32) -> RayHit3D
+
+// `probe` swept from where and as `from` puts it along `toward`, turned the
+// same all the way, meeting bodies of the collision class `among` (nought:
+// any): the first it meets, as a ray's answer. One it starts inside is met
+// `inside`, at its start. A probe without a size meets nothing. Sensors are met
+// as well: give a class where only what stops a body is meant.
+fn castShape(among: u64, probe: Probe3D, from: Pose3D, towardX: f32, towardY: f32, towardZ: f32) -> RayHit3D {
+    return Physics3D.castShape(among, probe, from, towardX, towardY, towardZ)
+}
+
+extern fn Physics3D.castShapeEach(among: u64, probe: Probe3D, from: Pose3D, towardX: f32, towardY: f32, towardZ: f32, index: u32) -> RayHit3D
+
+// Every body that sweep meets, sensors included, each once and where the
+// probe first meets it: the one at `index`, the nearest first. What a sword's
+// swing passes, or the zones before a wall. Asked as `castRayEach` is.
+fn castShapeEach(among: u64, probe: Probe3D, from: Pose3D, towardX: f32, towardY: f32, towardZ: f32, index: u32) -> RayHit3D {
+    return Physics3D.castShapeEach(among, probe, from, towardX, towardY, towardZ, index)
+}
+
+extern fn Physics3D.overlapShape(among: u64, probe: Probe3D, at: Pose3D, index: u32) -> Overlap3D
+
+// The bodies of the class `among` (nought: any) that `probe` overlaps where
+// and as `at` puts it, sensors included, each once: how many, and the one at
+// `index` in entity order.
+fn overlapShape(among: u64, probe: Probe3D, at: Pose3D, index: u32) -> Overlap3D {
+    return Physics3D.overlapShape(among, probe, at, index)
+}
+
+extern fn Physics3D.castRayEach(among: u64, originX: f64, originY: f64, originZ: f64, towardX: f32, towardY: f32, towardZ: f32, index: u32) -> RayHit3D
+
+// Every body of the class `among` (nought: any) along a ray, sensors
+// included, each once and where the ray first meets it: the one at `index`,
+// the nearest first. Ask with 0, then 1, 2, ... until one is no hit.
+// It costs the program fuel for each shape met, once a question, as an overlap
+// does.
+// Two met at the very same moment come in an order of the physics' own: the
+// same in every run of a server, but a client that predicts may have them the
+// other way round.
+fn castRayEach(among: u64, originX: f64, originY: f64, originZ: f64, towardX: f32, towardY: f32, towardZ: f32, index: u32) -> RayHit3D {
+    return Physics3D.castRayEach(among, originX, originY, originZ, towardX, towardY, towardZ, index)
 }

@@ -4,9 +4,12 @@ program hostile3d.kest
 physics3d gravity 0 -10 0
 
 component 13fbb802-8fea-4b06-a6c7-01d749ff4b0e hostile.poke hostile.Poke
+component 5d1c0f6e-0c5b-4c0f-9d5e-6a2f1b7e8c31 hostile.greed hostile.Poke
 
 system hostile.poke simulation poke3 write hostile.poke after rawframe.physics3d.step
+system hostile.greed simulation greed write hostile.greed after rawframe.physics3d.step
 
 spawn 1 rawframe.physics3d.body motion=0 shape=1 width=10 height=0.5 depth=10 rawframe.physics3d.pose rawframe.physics3d.velocity
 spawn 1 rawframe.physics3d.body motion=2 shape=0 width=0.4 density=1 rawframe.physics3d.pose y=3 rawframe.physics3d.velocity
 spawn 1 hostile.poke
+spawn 1 hostile.greed

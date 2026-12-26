@@ -2,9 +2,11 @@
 
 #include "rawframe/world_replication/perception.h"
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <span>
+#include <type_traits>
 
 namespace rawframe::world_kest {
 
@@ -39,6 +41,19 @@ constexpr std::array<kest::Parameter, 8> kSphereTakes = {kClass, kReal, kReal, k
 constexpr std::array<kest::Parameter, 6> kOverlapSphereTakes = {kClass, kReal, kReal, kReal, kFloat, kIndex};
 constexpr std::array<kest::Parameter, 1> kOverlap3Gives = {
     kest::Parameter{kest::Slot::Value, "rawframe.physics3d.Overlap3D"}};
+
+constexpr kest::Parameter kProbe2{kest::Slot::Value, "rawframe.physics2d.Probe2D"};
+constexpr kest::Parameter kPose2{kest::Slot::Value, "rawframe.physics2d.Pose2D"};
+constexpr kest::Parameter kProbe3{kest::Slot::Value, "rawframe.physics3d.Probe3D"};
+constexpr kest::Parameter kPose3{kest::Slot::Value, "rawframe.physics3d.Pose3D"};
+constexpr std::array<kest::Parameter, 5> kShapeTakes = {kClass, kProbe2, kPose2, kFloat, kFloat};
+constexpr std::array<kest::Parameter, 6> kShapeEachTakes = {kClass, kProbe2, kPose2, kFloat, kFloat, kIndex};
+constexpr std::array<kest::Parameter, 4> kOverlapShapeTakes = {kClass, kProbe2, kPose2, kIndex};
+constexpr std::array<kest::Parameter, 6> kEachTakes = {kClass, kReal, kReal, kFloat, kFloat, kIndex};
+constexpr std::array<kest::Parameter, 6> kShape3Takes = {kClass, kProbe3, kPose3, kFloat, kFloat, kFloat};
+constexpr std::array<kest::Parameter, 7> kShapeEach3Takes = {kClass, kProbe3, kPose3, kFloat, kFloat, kFloat, kIndex};
+constexpr std::array<kest::Parameter, 4> kOverlapShape3Takes = {kClass, kProbe3, kPose3, kIndex};
+constexpr std::array<kest::Parameter, 8> kEach3Takes = {kClass, kReal, kReal, kReal, kFloat, kFloat, kFloat, kIndex};
 
 /// Takes back what one connection was sent, no further than it was sent.
 class SentGate final : public physics::RewindGate {
@@ -196,39 +211,302 @@ void sphereDoor(kest::DoorCall& call, void* context) noexcept {
     }
 }
 
-/// An overlap door: how many bodies overlap, and the one at the index
-/// asked, the last argument.
-template <bool Three> void overlapDoor(kest::DoorCall& call, void* context) noexcept {
-    PhysicsDoorContext& doors = *static_cast<PhysicsDoorContext*>(context);
-    const std::uint64_t kAmong = static_cast<std::uint64_t>(call.integer(0));
-    std::size_t index = 0;
-    if constexpr (Three) {
-        if (doors.queries3d == nullptr) {
-            call.fail("this World has no physics to ask");
-            return;
-        }
-        doors.queries3d->overlapSphere(
-            call.real(1), call.real(2), call.real(3), static_cast<float>(call.real(4)), kAmong, doors.found);
-        index = static_cast<std::size_t>(call.integer(5));
-    } else {
-        if (doors.queries == nullptr) {
-            call.fail("this World has no physics to ask");
-            return;
-        }
-        doors.queries->overlapCircle(call.real(1), call.real(2), static_cast<float>(call.real(3)), kAmong, doors.found);
-        index = static_cast<std::size_t>(call.integer(4));
+/// What each shape a question is told of costs its program, in the work
+/// `DoorCall::spendFuel` counts: as much as some sixty instructions.
+constexpr std::uint64_t kShapeWork = std::uint64_t{64} * 64;
+
+/// A question in bytes: its door, then what it was asked.
+class Question {
+public:
+    explicit Question(kest::DoorFunction door) noexcept {
+        add(door);
     }
+    template <typename Value> void add(const Value& value) noexcept {
+        static_assert(std::is_trivially_copyable_v<Value>);
+        const auto kBytes = std::as_bytes(std::span{&value, 1});
+        std::ranges::copy(kBytes, bytes_.begin() + static_cast<std::ptrdiff_t>(size_));
+        size_ += kBytes.size();
+    }
+    [[nodiscard]] std::span<const std::byte> bytes() const noexcept {
+        return std::span{bytes_}.first(size_);
+    }
+
+private:
+    std::array<std::byte, 160> bytes_{};
+    std::size_t size_ = 0;
+};
+
+/// The answer to `question`: the one held, or what `ask` writes into it, charged
+/// for the shapes the physics told it of.
+template <typename Ask>
+const HeldAnswers::Answer&
+answerTo(kest::DoorCall& call, HeldAnswers& held, const Question& question, const auto& queries, Ask ask) {
+    const auto [kAnswer, kHeld] = held.of(question.bytes());
+    if (!kHeld) {
+        ask(*kAnswer);
+        call.spendFuel(kShapeWork * queries.toldLast());
+    }
+    return *kAnswer;
+}
+
+/// Answers with how many bodies overlap, and the one at `index`.
+void answerOverlap(kest::DoorCall& call, const HeldAnswers::Answer& answer, std::int64_t index) noexcept {
     // Both dimensions answer with the same layout.
     static_assert(sizeof(physics2d::Overlap2D) == sizeof(physics3d::Overlap3D));
-    const physics2d::Overlap2D kFound{.count = static_cast<std::uint32_t>(doors.found.size()),
-                                      .entity =
-                                          index < doors.found.size() ? doors.found[index] : world::EntityHandle{}};
+    const auto kAt = static_cast<std::size_t>(index);
+    const physics2d::Overlap2D kFound{.count = static_cast<std::uint32_t>(answer.found.size()),
+                                      .entity = kAt < answer.found.size() ? answer.found[kAt] : world::EntityHandle{}};
     if (!call.answerValue(std::as_bytes(std::span{&kFound, 1}))) {
         call.fail("the program's overlap answer is not the engine's");
     }
 }
 
+/// An overlap door: how many bodies overlap, and the one at the index
+/// asked, the last argument.
+template <bool Three> void overlapDoor(kest::DoorCall& call, void* context) noexcept {
+    PhysicsDoorContext& doors = *static_cast<PhysicsDoorContext*>(context);
+    const std::uint64_t kAmong = static_cast<std::uint64_t>(call.integer(0));
+    Question question{&overlapDoor<Three>};
+    question.add(kAmong);
+    constexpr std::size_t kLast = Three ? 5 : 4;
+    for (std::size_t at = 1; at < kLast; ++at) {
+        question.add(call.real(at));
+    }
+    if constexpr (Three) {
+        if (doors.queries3d == nullptr) {
+            call.fail("this World has no physics to ask");
+            return;
+        }
+        answerOverlap(call,
+                      answerTo(call,
+                               doors.held,
+                               question,
+                               *doors.queries3d,
+                               [&](HeldAnswers::Answer& into) {
+                                   doors.queries3d->overlapSphere(call.real(1),
+                                                                  call.real(2),
+                                                                  call.real(3),
+                                                                  static_cast<float>(call.real(4)),
+                                                                  kAmong,
+                                                                  into.found);
+                               }),
+                      call.integer(kLast));
+    } else {
+        if (doors.queries == nullptr) {
+            call.fail("this World has no physics to ask");
+            return;
+        }
+        answerOverlap(
+            call,
+            answerTo(call,
+                     doors.held,
+                     question,
+                     *doors.queries,
+                     [&](HeldAnswers::Answer& into) {
+                         doors.queries->overlapCircle(
+                             call.real(1), call.real(2), static_cast<float>(call.real(3)), kAmong, into.found);
+                     }),
+            call.integer(kLast));
+    }
+}
+
+/// What differs between the dimensions for the doors below.
+struct Flat {
+    using Probe = physics2d::Probe2D;
+    using Pose = physics2d::Pose2D;
+    using Hit = physics2d::RayHit2D;
+    using Overlap = physics2d::Overlap2D;
+    static constexpr std::size_t kAxes = 2;
+    [[nodiscard]] static const physics2d::Physics2DQueries* in(const PhysicsDoorContext& doors) noexcept {
+        return doors.queries;
+    }
+    [[nodiscard]] static auto& hits(auto& answer) noexcept {
+        return answer.hits2d;
+    }
+};
+struct Deep {
+    using Probe = physics3d::Probe3D;
+    using Pose = physics3d::Pose3D;
+    using Hit = physics3d::RayHit3D;
+    using Overlap = physics3d::Overlap3D;
+    static constexpr std::size_t kAxes = 3;
+    [[nodiscard]] static const physics3d::Physics3DQueries* in(const PhysicsDoorContext& doors) noexcept {
+        return doors.queries3d;
+    }
+    [[nodiscard]] static auto& hits(auto& answer) noexcept {
+        return answer.hits3d;
+    }
+};
+
+/// Answers with the hit at `index`, none past the last.
+template <typename Of>
+void answerHit(kest::DoorCall& call, const HeldAnswers::Answer& answer, std::int64_t index) noexcept {
+    const auto& kHits = Of::hits(answer);
+    const auto kAt = static_cast<std::size_t>(index);
+    const typename Of::Hit kHit = kAt < kHits.size() ? kHits[kAt] : typename Of::Hit{};
+    if (!call.answerValue(std::as_bytes(std::span{&kHit, 1}))) {
+        call.fail("the program's hit is not the engine's");
+    }
+}
+
+/// Reads a shape and where it is, the second and third arguments.
+template <typename Of>
+[[nodiscard]] bool readShape(kest::DoorCall& call, typename Of::Probe& probe, typename Of::Pose& pose) {
+    if (!call.value(1, std::as_writable_bytes(std::span{&probe, 1})) ||
+        !call.value(2, std::as_writable_bytes(std::span{&pose, 1}))) {
+        call.fail("the program's probe or pose is not the engine's");
+        return false;
+    }
+    return true;
+}
+
+/// `castShape(among, probe, from, toward...)`, and `castShapeEach`, which
+/// takes an index after them.
+template <typename Of, bool Each> void shapeDoor(kest::DoorCall& call, void* context) noexcept {
+    PhysicsDoorContext& doors = *static_cast<PhysicsDoorContext*>(context);
+    const auto* const kQueries = Of::in(doors);
+    if (kQueries == nullptr) {
+        call.fail("this World has no physics to ask");
+        return;
+    }
+    typename Of::Probe probe;
+    typename Of::Pose from;
+    if (!readShape<Of>(call, probe, from)) {
+        return;
+    }
+    std::array<float, Of::kAxes> toward{};
+    for (std::size_t axis = 0; axis < Of::kAxes; ++axis) {
+        toward[axis] = static_cast<float>(call.real(3 + axis));
+    }
+    const auto kAmong = static_cast<std::uint64_t>(call.integer(0));
+    if constexpr (Each) {
+        Question question{&shapeDoor<Of, Each>};
+        question.add(kAmong);
+        question.add(probe);
+        question.add(from);
+        question.add(toward);
+        answerHit<Of>(call,
+                      answerTo(call,
+                               doors.held,
+                               question,
+                               *kQueries,
+                               [&](HeldAnswers::Answer& into) {
+                                   kQueries->castShapeEach(probe, from, toward, kAmong, Of::hits(into));
+                               }),
+                      call.integer(3 + Of::kAxes));
+    } else {
+        const typename Of::Hit kHit = kQueries->castShape(probe, from, toward, kAmong);
+        call.spendFuel(kShapeWork * kQueries->toldLast());
+        if (!call.answerValue(std::as_bytes(std::span{&kHit, 1}))) {
+            call.fail("the program's hit is not the engine's");
+        }
+    }
+}
+
+/// `overlapShape(among, probe, at, index)`.
+template <typename Of> void overlapShapeDoor(kest::DoorCall& call, void* context) noexcept {
+    PhysicsDoorContext& doors = *static_cast<PhysicsDoorContext*>(context);
+    const auto* const kQueries = Of::in(doors);
+    if (kQueries == nullptr) {
+        call.fail("this World has no physics to ask");
+        return;
+    }
+    typename Of::Probe probe;
+    typename Of::Pose at;
+    if (!readShape<Of>(call, probe, at)) {
+        return;
+    }
+    const auto kAmong = static_cast<std::uint64_t>(call.integer(0));
+    Question question{&overlapShapeDoor<Of>};
+    question.add(kAmong);
+    question.add(probe);
+    question.add(at);
+    answerOverlap(call,
+                  answerTo(call,
+                           doors.held,
+                           question,
+                           *kQueries,
+                           [&](HeldAnswers::Answer& into) {
+                               kQueries->overlapShape(probe, at, kAmong, into.found);
+                           }),
+                  call.integer(3));
+}
+
+/// `castRayEach(among, origin..., toward..., index)`.
+template <typename Of> void eachDoor(kest::DoorCall& call, void* context) noexcept {
+    PhysicsDoorContext& doors = *static_cast<PhysicsDoorContext*>(context);
+    const auto* const kQueries = Of::in(doors);
+    if (kQueries == nullptr) {
+        call.fail("this World has no physics to ask");
+        return;
+    }
+    const auto kAmong = static_cast<std::uint64_t>(call.integer(0));
+    constexpr std::size_t kLast = 1 + 2 * Of::kAxes;
+    Question question{&eachDoor<Of>};
+    question.add(kAmong);
+    for (std::size_t at = 1; at < kLast; ++at) {
+        question.add(call.real(at));
+    }
+    const HeldAnswers::Answer& kAnswer =
+        answerTo(call, doors.held, question, *kQueries, [&](HeldAnswers::Answer& into) {
+            if constexpr (Of::kAxes == 3) {
+                kQueries->castRayEach(call.real(1),
+                                      call.real(2),
+                                      call.real(3),
+                                      static_cast<float>(call.real(4)),
+                                      static_cast<float>(call.real(5)),
+                                      static_cast<float>(call.real(6)),
+                                      kAmong,
+                                      into.hits3d);
+            } else {
+                kQueries->castRayEach(call.real(1),
+                                      call.real(2),
+                                      static_cast<float>(call.real(3)),
+                                      static_cast<float>(call.real(4)),
+                                      kAmong,
+                                      into.hits2d);
+            }
+        });
+    answerHit<Of>(call, kAnswer, call.integer(kLast));
+}
+
 } // namespace
+
+void HeldAnswers::begin(world::SystemContext& /*context*/) noexcept {
+    forget();
+    running_ = true;
+}
+
+void HeldAnswers::end(bool /*kept*/) noexcept {
+    forget();
+    running_ = false;
+}
+
+void HeldAnswers::forget() noexcept {
+    for (Answer& each : answers_) {
+        each.question.clear();
+        each.asked = 0;
+    }
+}
+
+std::pair<HeldAnswers::Answer*, bool> HeldAnswers::of(std::span<const std::byte> question) {
+    ++asked_;
+    if (const auto kSame = std::ranges::find_if(answers_,
+                                                [&](const Answer& each) {
+                                                    return std::ranges::equal(each.question, question);
+                                                });
+        kSame != answers_.end()) {
+        kSame->asked = asked_;
+        return {&*kSame, true};
+    }
+    Answer& oldest = *std::ranges::min_element(answers_, {}, &Answer::asked);
+    oldest.question.clear();
+    if (running_) {
+        oldest.question.assign(question.begin(), question.end());
+        oldest.asked = asked_;
+    }
+    return {&oldest, false};
+}
 
 result::Status addPhysicsDoors(kest::DoorTable& doors, std::uint8_t dimensions, const PhysicsDoorContext* context) {
     auto* const kContext = const_cast<PhysicsDoorContext*>(context);
@@ -258,6 +536,26 @@ result::Status addPhysicsDoors(kest::DoorTable& doors, std::uint8_t dimensions, 
                                           .context = kContext,
                                           .takes = kSphereTakes,
                                           .gives = kRay3Gives}));
+        RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics3D.castShape",
+                                          .function = &shapeDoor<Deep, false>,
+                                          .context = kContext,
+                                          .takes = kShape3Takes,
+                                          .gives = kRay3Gives}));
+        RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics3D.castShapeEach",
+                                          .function = &shapeDoor<Deep, true>,
+                                          .context = kContext,
+                                          .takes = kShapeEach3Takes,
+                                          .gives = kRay3Gives}));
+        RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics3D.castRayEach",
+                                          .function = &eachDoor<Deep>,
+                                          .context = kContext,
+                                          .takes = kEach3Takes,
+                                          .gives = kRay3Gives}));
+        RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics3D.overlapShape",
+                                          .function = &overlapShapeDoor<Deep>,
+                                          .context = kContext,
+                                          .takes = kOverlapShape3Takes,
+                                          .gives = kOverlap3Gives}));
         return doors.add(kest::Door{.name = "Physics3D.overlapSphere",
                                     .function = &overlapDoor<true>,
                                     .context = kContext,
@@ -289,6 +587,26 @@ result::Status addPhysicsDoors(kest::DoorTable& doors, std::uint8_t dimensions, 
                                       .context = kContext,
                                       .takes = kCircleTakes,
                                       .gives = kRayGives}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics2D.castShape",
+                                      .function = &shapeDoor<Flat, false>,
+                                      .context = kContext,
+                                      .takes = kShapeTakes,
+                                      .gives = kRayGives}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics2D.castShapeEach",
+                                      .function = &shapeDoor<Flat, true>,
+                                      .context = kContext,
+                                      .takes = kShapeEachTakes,
+                                      .gives = kRayGives}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics2D.castRayEach",
+                                      .function = &eachDoor<Flat>,
+                                      .context = kContext,
+                                      .takes = kEachTakes,
+                                      .gives = kRayGives}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Physics2D.overlapShape",
+                                      .function = &overlapShapeDoor<Flat>,
+                                      .context = kContext,
+                                      .takes = kOverlapShapeTakes,
+                                      .gives = kOverlapGives}));
     return doors.add(kest::Door{.name = "Physics2D.overlapCircle",
                                 .function = &overlapDoor<false>,
                                 .context = kContext,

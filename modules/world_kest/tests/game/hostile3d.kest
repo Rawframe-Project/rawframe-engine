@@ -36,10 +36,46 @@ fn poke3(count: i32, pokes: [hostile.Poke]) {
                 hits = hits + u32(1)
             }
             hits = hits + physics3d.overlapSphere(hostile.among(kind), a0, a1, a2, a3, hostile.index(kind)).count
-            calls = calls + u32(6)
+            let probe = physics3d.probe(u8(at % 6), a3, a4, a5)
+            let pose = physics3d.Pose3D(a0, a1, a2, a3, a4, a5, a6)
+            if physics3d.castShape(hostile.among(kind), probe, pose, a4, a5, a6).hit {
+                hits = hits + u32(1)
+            }
+            if physics3d.castShapeEach(hostile.among(kind), probe, pose, a4, a5, a6, hostile.index(kind)).hit {
+                hits = hits + u32(1)
+            }
+            hits = hits + physics3d.overlapShape(hostile.among(kind), probe, pose, hostile.index(kind)).count
+            if physics3d.castRayEach(hostile.among(kind), a0, a1, a2, a3, a4, a5, hostile.index(kind)).hit {
+                hits = hits + u32(1)
+            }
+            calls = calls + u32(10)
             at = at + 1
         }
         kind = kind + 1
+    }
+    // One question gone over by its index is paid for once, with another between.
+    let index = u32(0)
+    while index < 4000 {
+        hits = hits + physics3d.overlapSphere(0, 0.0, 0.0, 0.0, 10.0, index).count
+        hits = hits + physics3d.overlapSphere(0, 1.0, 0.0, 0.0, 10.0, index).count
+        index = index + u32(1)
+    }
+    let i = 0
+    while i < count {
+        pokes[i].calls = calls
+        pokes[i].hits = hits
+        i = i + 1
+    }
+}
+
+// Asks of the floor and the ball over and over, from another place each time: few
+// steps of its own, so it is what the questions found that spends its fuel.
+fn greed(count: i32, pokes: [hostile.Poke]) {
+    let calls: u32 = 0
+    let hits: u32 = 0
+    while calls < 4000 {
+        hits = hits + physics3d.overlapSphere(0, f64(calls) * 0.001, 0.0, 0.0, 10.0, 0).count
+        calls = calls + u32(1)
     }
     let i = 0
     while i < count {

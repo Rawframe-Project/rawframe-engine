@@ -23,6 +23,7 @@
 #include <map>
 #include <maul2d/maul2d.h>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -90,6 +91,11 @@ struct Physics2D::State {
     std::vector<m2ShapeId> overlaps;
     /// Scratch for overlap queries, which are const.
     mutable std::vector<m2ShapeId> overlapShapes;
+    /// Scratch for rays that tell every hit.
+    mutable std::vector<m2CastHit> rayHits;
+    mutable std::vector<std::pair<world::EntityHandle, std::uint32_t>> met;
+    /// How many shapes the last question had told it (`toldLast`).
+    mutable std::size_t told = 0;
     std::vector<m2ContactData> touching;
     std::vector<schema::ComponentRuntimeId> reads;
     std::vector<schema::ComponentRuntimeId> writes;
@@ -279,6 +285,59 @@ struct Physics2D::State {
         }
         filter.maskBits = physics::CollisionFilters::solidBit(*kClass) | physics::CollisionFilters::sensorBit(*kClass);
         return filter;
+    }
+
+    /// Every hit `ask` finds, one a shape, the nearest first; good until the next.
+    template <typename Ask> [[nodiscard]] std::span<const m2CastHit> everyHit(Ask ask) const {
+        rayHits.resize(std::max<std::size_t>(rayHits.size(), 16));
+        std::int32_t total = ask(std::span{rayHits});
+        if (static_cast<std::size_t>(total) > rayHits.size()) {
+            rayHits.resize(static_cast<std::size_t>(total));
+            total = ask(std::span{rayHits});
+        }
+        told = static_cast<std::size_t>(total);
+        return std::span{rayHits}.first(std::min(told, rayHits.size()));
+    }
+    /// The bodies of `hits`, which come the nearest first, but for `without`: into
+    /// `met`, each with its first hit's place and in their order. One of several
+    /// shapes, or with a sensor twin, is met at the first.
+    void bodiesMet(std::span<const m2CastHit> hits, world::EntityHandle without) const {
+        met.clear();
+        for (std::size_t at = 0; at < hits.size(); ++at) {
+            const world::EntityHandle kOwner = ownerOf(hits[at].shapeId);
+            if (!kOwner.isNull() && kOwner != without) {
+                met.emplace_back(kOwner, static_cast<std::uint32_t>(at));
+            }
+        }
+        std::ranges::sort(met);
+        met.erase(std::ranges::unique(met, {}, &std::pair<world::EntityHandle, std::uint32_t>::first).begin(),
+                  met.end());
+        std::ranges::sort(met, {}, &std::pair<world::EntityHandle, std::uint32_t>::second);
+    }
+
+    /// What `ask` finds of the class `among`, with the bodies in `met`.
+    template <typename Ask>
+    [[nodiscard]] std::span<const m2CastHit>
+    everyBody(std::uint64_t among, world::EntityHandle without, Ask ask) const {
+        told = 0;
+        met.clear();
+        const auto kFilter = amongFilter(among);
+        if (!kFilter.has_value()) {
+            return {};
+        }
+        const std::span<const m2CastHit> kHits = everyHit([&](std::span<m2CastHit> into) {
+            return ask(*kFilter, into);
+        });
+        bodiesMet(kHits, without);
+        return kHits;
+    }
+
+    /// `met` of `hits`, as a script reads them, into `into`.
+    void tellMet(std::span<const m2CastHit> hits, std::vector<RayHit2D>& into) const {
+        into.clear();
+        for (const auto& [kEntity, kAt] : met) {
+            into.push_back(hitOf(true, hits[kAt]));
+        }
     }
 
     /// A cast's closest hit as the answer a script reads; `hit` says
@@ -951,19 +1010,7 @@ Physics2D::castRay(double originX, double originY, float towardX, float towardY,
 
 RayHit2D Physics2D::castCircle(
     double originX, double originY, float radius, float towardX, float towardY, std::uint64_t among) const noexcept {
-    const auto kFilter = state_->amongFilter(among);
-    if (!kFilter.has_value() || !(radius > 0) || !std::isfinite(radius)) {
-        return RayHit2D{};
-    }
-    const m2Circle kCircle{.center = {0, 0}, .radius = radius};
-    m2CastHit hit{};
-    const bool kHit = m2World_CastCircleClosest(state_->physics,
-                                                &kCircle,
-                                                m2Transform{.p = {originX, originY}, .q = {1, 0}},
-                                                m2Vec2{towardX, towardY},
-                                                *kFilter,
-                                                &hit);
-    return state_->hitOf(kHit, hit);
+    return castShape({.width = radius}, {.x = originX, .y = originY}, {towardX, towardY}, among);
 }
 
 std::uint64_t Physics2D::reachVersion() const noexcept {
@@ -977,30 +1024,7 @@ double Physics2D::reach(world::EntityHandle entity) const noexcept {
 
 void Physics2D::overlapCircle(
     double x, double y, float radius, std::uint64_t among, std::vector<world::EntityHandle>& into) const {
-    into.clear();
-    const auto kFilter = state_->amongFilter(among);
-    if (!kFilter.has_value() || !(radius > 0) || !std::isfinite(radius)) {
-        return;
-    }
-    const m2Circle kCircle{.center = {0, 0}, .radius = radius};
-    const m2Transform kAt{.p = {x, y}, .q = {1, 0}};
-    std::vector<m2ShapeId>& shapes = state_->overlapShapes;
-    shapes.resize(std::max<std::size_t>(shapes.size(), 16));
-    std::int32_t total = m2World_OverlapCircle(
-        state_->physics, &kCircle, kAt, *kFilter, shapes.data(), static_cast<std::int32_t>(shapes.size()));
-    if (static_cast<std::size_t>(total) > shapes.size()) {
-        shapes.resize(static_cast<std::size_t>(total));
-        total = m2World_OverlapCircle(state_->physics, &kCircle, kAt, *kFilter, shapes.data(), total);
-    }
-    for (std::int32_t index = 0; index < total; ++index) {
-        const world::EntityHandle kOwner = state_->ownerOf(shapes[static_cast<std::size_t>(index)]);
-        if (!kOwner.isNull()) {
-            into.push_back(kOwner);
-        }
-    }
-    // A body met through its sensor twin too is told once.
-    std::ranges::sort(into);
-    into.erase(std::unique(into.begin(), into.end()), into.end());
+    overlapShape({.width = radius}, {.x = x, .y = y}, among, into);
 }
 
 namespace {
@@ -1015,6 +1039,188 @@ namespace {
     return m2Transform{.p = {pose.x, pose.y},
                        .q = {static_cast<float>(pose.c / kLength), static_cast<float>(pose.s / kLength)}};
 }
+
+/// Whether a probe is of a shape that may be swept, with its sizes.
+[[nodiscard]] bool sweeps(const Probe2D& probe) noexcept {
+    const auto kSize = [](float value) {
+        return value > 0 && std::isfinite(value);
+    };
+    switch (static_cast<Shape>(probe.shape)) {
+    case Shape::Circle:
+        return kSize(probe.width);
+    case Shape::Box:
+    case Shape::Capsule:
+        return kSize(probe.width) && kSize(probe.height);
+    case Shape::Tiles:
+        break;
+    }
+    return false;
+}
+
+/// Calls the one of three functions that is for the probe's shape, and `none`
+/// for a shape that is not swept.
+template <typename Result, typename ToCircle, typename ToPolygon, typename ToCapsule>
+[[nodiscard]] Result
+withShape(const Probe2D& probe, Result none, ToCircle toCircle, ToPolygon toPolygon, ToCapsule toCapsule) {
+    if (!sweeps(probe)) {
+        return none;
+    }
+    switch (static_cast<Shape>(probe.shape)) {
+    case Shape::Circle:
+        return toCircle(m2Circle{.center = {0, 0}, .radius = probe.width});
+    case Shape::Box:
+        return toPolygon(m2MakeBox(probe.width, probe.height));
+    case Shape::Capsule:
+        return toCapsule(m2Capsule{.point1 = {0, -probe.height}, .point2 = {0, probe.height}, .radius = probe.width});
+    case Shape::Tiles:
+        break;
+    }
+    return none;
+}
+
+} // namespace
+
+namespace {
+
+/// Every hit of a shape swept, with the bodies in the state's `met`.
+std::span<const m2CastHit> sweptBy(const Physics2D::State& state,
+                                   const Probe2D& probe,
+                                   const Pose2D& from,
+                                   const std::array<float, 2>& toward,
+                                   std::uint64_t among) {
+    return state.everyBody(among, probe.without, [&](m2QueryFilter filter, std::span<m2CastHit> room) {
+        const m2World* const kIn = state.physics;
+        const m2Transform kFrom = transformOf(from);
+        const m2Vec2 kToward{toward[0], toward[1]};
+        const auto kRoom = static_cast<std::int32_t>(room.size());
+        return withShape(
+            probe,
+            std::int32_t{0},
+            [&](const m2Circle& circle) {
+                return m2World_CastCircleAll(kIn, &circle, kFrom, kToward, filter, room.data(), kRoom);
+            },
+            [&](const m2Polygon& box) {
+                return m2World_CastPolygonAll(kIn, &box, kFrom, kToward, filter, room.data(), kRoom);
+            },
+            [&](const m2Capsule& capsule) {
+                return m2World_CastCapsuleAll(kIn, &capsule, kFrom, kToward, filter, room.data(), kRoom);
+            });
+    });
+}
+
+} // namespace
+
+RayHit2D Physics2D::castShape(const Probe2D& probe,
+                              const Pose2D& from,
+                              const std::array<float, 2>& toward,
+                              std::uint64_t among) const noexcept {
+    // The physics leaves out by class, not by body.
+    if (!probe.without.isNull()) {
+        const std::span<const m2CastHit> kHits = sweptBy(*state_, probe, from, toward, among);
+        return state_->met.empty() ? RayHit2D{} : state_->hitOf(true, kHits[state_->met.front().second]);
+    }
+    state_->told = 0;
+    const auto kFilter = state_->amongFilter(among);
+    if (!kFilter.has_value()) {
+        return RayHit2D{};
+    }
+    const m2World* const kIn = state_->physics;
+    const m2Transform kFrom = transformOf(from);
+    const m2Vec2 kToward{toward[0], toward[1]};
+    m2CastHit at{};
+    const bool kHit = withShape(
+        probe,
+        false,
+        [&](const m2Circle& circle) {
+            return m2World_CastCircleClosest(kIn, &circle, kFrom, kToward, *kFilter, &at);
+        },
+        [&](const m2Polygon& box) {
+            return m2World_CastPolygonClosest(kIn, &box, kFrom, kToward, *kFilter, &at);
+        },
+        [&](const m2Capsule& capsule) {
+            return m2World_CastCapsuleClosest(kIn, &capsule, kFrom, kToward, *kFilter, &at);
+        });
+    return state_->hitOf(kHit, at);
+}
+
+void Physics2D::castShapeEach(const Probe2D& probe,
+                              const Pose2D& from,
+                              const std::array<float, 2>& toward,
+                              std::uint64_t among,
+                              std::vector<RayHit2D>& into) const {
+    const std::span<const m2CastHit> kHits = sweptBy(*state_, probe, from, toward, among);
+    state_->tellMet(kHits, into);
+}
+
+void Physics2D::castRayEach(double originX,
+                            double originY,
+                            float towardX,
+                            float towardY,
+                            std::uint64_t among,
+                            std::vector<RayHit2D>& into) const {
+    const std::span<const m2CastHit> kHits =
+        state_->everyBody(among, {}, [&](m2QueryFilter filter, std::span<m2CastHit> room) {
+            return m2World_CastRayAll(state_->physics,
+                                      m2Pos2{originX, originY},
+                                      m2Vec2{towardX, towardY},
+                                      filter,
+                                      room.data(),
+                                      static_cast<std::int32_t>(room.size()));
+        });
+    state_->tellMet(kHits, into);
+}
+
+std::size_t Physics2D::toldLast() const noexcept {
+    return state_->told;
+}
+
+void Physics2D::overlapShape(const Probe2D& probe,
+                             const Pose2D& at,
+                             std::uint64_t among,
+                             std::vector<world::EntityHandle>& into) const {
+    into.clear();
+    state_->told = 0;
+    const auto kFilter = state_->amongFilter(among);
+    if (!kFilter.has_value()) {
+        return;
+    }
+    const m2World* const kIn = state_->physics;
+    const m2Transform kAt = transformOf(at);
+    std::vector<m2ShapeId>& shapes = state_->overlapShapes;
+    const auto kAsk = [&] {
+        const auto kRoom = static_cast<std::int32_t>(shapes.size());
+        return withShape(
+            probe,
+            std::int32_t{0},
+            [&](const m2Circle& circle) {
+                return m2World_OverlapCircle(kIn, &circle, kAt, *kFilter, shapes.data(), kRoom);
+            },
+            [&](const m2Polygon& box) {
+                return m2World_OverlapPolygon(kIn, &box, kAt, *kFilter, shapes.data(), kRoom);
+            },
+            [&](const m2Capsule& capsule) {
+                return m2World_OverlapCapsule(kIn, &capsule, kAt, *kFilter, shapes.data(), kRoom);
+            });
+    };
+    shapes.resize(std::max<std::size_t>(shapes.size(), 16));
+    std::int32_t total = kAsk();
+    if (static_cast<std::size_t>(total) > shapes.size()) {
+        shapes.resize(static_cast<std::size_t>(total));
+        total = kAsk();
+    }
+    state_->told = static_cast<std::size_t>(total);
+    for (std::int32_t index = 0; index < total; ++index) {
+        const world::EntityHandle kOwner = state_->ownerOf(shapes[static_cast<std::size_t>(index)]);
+        if (!kOwner.isNull() && kOwner != probe.without) {
+            into.push_back(kOwner);
+        }
+    }
+    // A body met through its sensor twin too is told once.
+    std::ranges::sort(into);
+    into.erase(std::unique(into.begin(), into.end()), into.end());
+}
+
+namespace {
 
 /// Where a pose's frame puts a world point or direction, and back.
 [[nodiscard]] m2Pos2 toLocal(const m2Transform& frame, m2Pos2 point) noexcept {

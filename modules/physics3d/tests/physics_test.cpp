@@ -458,9 +458,11 @@ RAWFRAME_TEST(SettingsAndDocumentsAreChecked) {
     RAWFRAME_EXPECT(!kBad.has_value() && kBad.error().code() == physics::code(physics::PhysicsError::InvalidDocument));
 }
 
-RAWFRAME_TEST(ASphereSweptAndASphereOverlappedFindTheirBodies) {
+RAWFRAME_TEST(AShapeSweptAndAShapeOverlappedFindTheirBodies) {
     constexpr std::uint64_t kMarked = 0x81;
-    Scene scene{{.gravityY = 0, .collision = {.classes = {{kMarked, "marked"}}}}};
+    Scene scene{{.gravityY = 0,
+                 .collision = {.classes = {{kMarked, "marked"}},
+                               .rules = {{kMarked, kMarked, physics::CollisionRule::Trigger}}}}};
     const Body3D kBlock{.motion = static_cast<std::uint8_t>(Motion::Static),
                         .shape = static_cast<std::uint8_t>(Shape::Box),
                         .width = 0.5F,
@@ -485,6 +487,46 @@ RAWFRAME_TEST(ASphereSweptAndASphereOverlappedFindTheirBodies) {
     RAWFRAME_EXPECT(found.empty());
     scene.physics->overlapSphere(3.5, 0, 0, 1.2F, kMarked, found);
     RAWFRAME_EXPECT(found.size() == 1 && found[0] == kSecond);
+    // A stick two meters long, upright a meter and more before the first block:
+    // lying down it reaches the block, and going up it meets its underside.
+    constexpr Pose3D kLying{.x = 0.7, .qz = 0.70710677F, .qw = 0.70710677F};
+    for (const Shape kShape : {Shape::Box, Shape::Capsule, Shape::Cylinder}) {
+        const Probe3D kStick{.shape = static_cast<std::uint8_t>(kShape), .width = 0.1F, .height = 1, .depth = 0.1F};
+        scene.physics->overlapShape(kStick, {.x = 0.7}, physics::kEveryClass, found);
+        RAWFRAME_EXPECT(found.empty());
+        scene.physics->overlapShape(kStick, kLying, physics::kEveryClass, found);
+        RAWFRAME_EXPECT(found.size() == 1 && found[0] == kFirst);
+        RAWFRAME_EXPECT(!scene.physics->castShape(kStick, {.x = 0.7, .y = -3}, {0, 6, 0}, physics::kEveryClass).hit);
+        Pose3D under = kLying;
+        under.y = -3;
+        const RayHit3D kUp = scene.physics->castShape(kStick, under, {0, 6, 0}, physics::kEveryClass);
+        RAWFRAME_EXPECT(kUp.entity == kFirst && std::abs(kUp.fraction - 0.4F) < 0.01F && kUp.normalY < -0.9F);
+    }
+    // Everything along a ray, the nearest first and each body once, though the
+    // second has a sensor twin.
+    std::vector<RayHit3D> hits;
+    const auto kEach = [&](std::uint64_t among, std::uint32_t index) {
+        scene.physics->castRayEach(-2, 0, 0, 10, 0, 0, among, hits);
+        return index < hits.size() ? hits[index] : RayHit3D{};
+    };
+    RAWFRAME_EXPECT(kEach(physics::kEveryClass, 0).entity == kFirst);
+    RAWFRAME_EXPECT(kEach(physics::kEveryClass, 1).entity == kSecond);
+    RAWFRAME_EXPECT(std::abs(kEach(physics::kEveryClass, 1).fraction - 0.65F) < 0.001F);
+    RAWFRAME_EXPECT(!kEach(physics::kEveryClass, 2).hit && kEach(kMarked, 0).entity == kSecond);
+    // And along the sweep of a shape, met as much sooner as it is wide.
+    const Probe3D kRound{.width = 0.5F};
+    const auto kAlong = [&](std::uint32_t index) {
+        scene.physics->castShapeEach(kRound, {.x = -2}, {10, 0, 0}, physics::kEveryClass, hits);
+        return index < hits.size() ? hits[index] : RayHit3D{};
+    };
+    RAWFRAME_EXPECT(kAlong(0).entity == kFirst && kAlong(1).entity == kSecond && !kAlong(2).hit);
+    // But for the one that asks, which would be the first.
+    const Probe3D kSelf{.width = 0.5F, .without = kFirst};
+    RAWFRAME_EXPECT(scene.physics->castShape(kSelf, {.x = -2}, {10, 0, 0}, physics::kEveryClass).entity == kSecond);
+    RAWFRAME_EXPECT(scene.physics->toldLast() == 3);
+    scene.physics->overlapShape(kSelf, {.x = 1.4}, physics::kEveryClass, found);
+    RAWFRAME_EXPECT(found.empty() && scene.physics->toldLast() == 1);
+    RAWFRAME_EXPECT(std::abs(kAlong(1).fraction - 0.6F) < 0.001F);
     // Many at once, more than the first room the query makes.
     for (int index = 0; index < 40; ++index) {
         scene.body(kBlock, {.x = 20 + (index % 8) * 1.1, .z = (index / 8) * 1.1});

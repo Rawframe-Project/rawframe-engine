@@ -34,7 +34,19 @@ fn poke2(count: i32, pokes: [hostile.Poke]) {
                 hits = hits + u32(1)
             }
             hits = hits + physics2d.overlapCircle(hostile.among(kind), a0, a1, a2, hostile.index(kind)).count
-            calls = calls + u32(6)
+            let probe = physics2d.probe(u8(at % 5), a2, a3)
+            let pose = physics2d.Pose2D(a0, a1, a2, a3)
+            if physics2d.castShape(hostile.among(kind), probe, pose, a3, a4).hit {
+                hits = hits + u32(1)
+            }
+            if physics2d.castShapeEach(hostile.among(kind), probe, pose, a3, a4, hostile.index(kind)).hit {
+                hits = hits + u32(1)
+            }
+            hits = hits + physics2d.overlapShape(hostile.among(kind), probe, pose, hostile.index(kind)).count
+            if physics2d.castRayEach(hostile.among(kind), a0, a1, a2, a3, hostile.index(kind)).hit {
+                hits = hits + u32(1)
+            }
+            calls = calls + u32(10)
             at = at + 1
         }
         kind = kind + 1

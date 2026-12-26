@@ -168,6 +168,36 @@ public:
     /// included, each once and in entity order, into `into`.
     virtual void overlapCircle(
         double x, double y, float radius, std::uint64_t among, std::vector<world::EntityHandle>& into) const = 0;
+    /// The same of any shape a body may have but tiles, turned as `from` is.
+    /// One without a size meets nothing.
+    [[nodiscard]] virtual RayHit2D castShape(const Probe2D& probe,
+                                             const Pose2D& from,
+                                             const std::array<float, 2>& toward,
+                                             std::uint64_t among) const noexcept = 0;
+    /// Every body that sweep meets, each once and where the shape first meets
+    /// it, the nearest first, into `into`.
+    virtual void castShapeEach(const Probe2D& probe,
+                               const Pose2D& from,
+                               const std::array<float, 2>& toward,
+                               std::uint64_t among,
+                               std::vector<RayHit2D>& into) const = 0;
+    /// Every body along the ray of `castRay`, each once and where the ray first
+    /// meets it, the nearest first, into `into`.
+    virtual void castRayEach(double originX,
+                             double originY,
+                             float towardX,
+                             float towardY,
+                             std::uint64_t among,
+                             std::vector<RayHit2D>& into) const = 0;
+    /// Every body a shape overlaps where `at` puts it, as the circle's.
+    virtual void overlapShape(const Probe2D& probe,
+                              const Pose2D& at,
+                              std::uint64_t among,
+                              std::vector<world::EntityHandle>& into) const = 0;
+    /// How many shapes the last of these questions had told it by the physics:
+    /// each that an `Each` or an overlap found, and nought for the nearest of a
+    /// ray or a sweep. A door charges its program by it.
+    [[nodiscard]] virtual std::size_t toldLast() const noexcept = 0;
     /// How far from its origin any of the body of `entity` reaches, as the
     /// body was made: a tiles body's farthest solid cell from the map's
     /// top-left; nought for an entity without a body, or one the physics
@@ -223,6 +253,26 @@ public:
                                       std::uint64_t among) const noexcept override;
     void overlapCircle(
         double x, double y, float radius, std::uint64_t among, std::vector<world::EntityHandle>& into) const override;
+    [[nodiscard]] RayHit2D castShape(const Probe2D& probe,
+                                     const Pose2D& from,
+                                     const std::array<float, 2>& toward,
+                                     std::uint64_t among) const noexcept override;
+    void castShapeEach(const Probe2D& probe,
+                       const Pose2D& from,
+                       const std::array<float, 2>& toward,
+                       std::uint64_t among,
+                       std::vector<RayHit2D>& into) const override;
+    void castRayEach(double originX,
+                     double originY,
+                     float towardX,
+                     float towardY,
+                     std::uint64_t among,
+                     std::vector<RayHit2D>& into) const override;
+    void overlapShape(const Probe2D& probe,
+                      const Pose2D& at,
+                      std::uint64_t among,
+                      std::vector<world::EntityHandle>& into) const override;
+    [[nodiscard]] std::size_t toldLast() const noexcept override;
     [[nodiscard]] double reach(world::EntityHandle entity) const noexcept override;
     [[nodiscard]] std::uint64_t reachVersion() const noexcept override;
 

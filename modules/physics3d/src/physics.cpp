@@ -10,6 +10,7 @@
 #include "joints.h"
 #include "kept.h"
 #include "meshes.h"
+#include "probes.h"
 #include "rawframe/physics/filters.h"
 #include "rawframe/physics/rewind.h"
 #include "rawframe/physics/step_workers.h"
@@ -24,6 +25,7 @@
 #include <map>
 #include <maul3d/maul3d.h>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -69,6 +71,9 @@ struct Physics3D::State {
     mutable std::uint64_t rewindsClamped = 0;
     mutable std::vector<m3CastHit> rayHits;
     mutable std::vector<m3ShapeId> overlapShapes;
+    mutable std::vector<std::pair<world::EntityHandle, std::uint32_t>> met;
+    /// How many shapes the last question had told it (`toldLast`).
+    mutable std::size_t told = 0;
     m3World* physics = nullptr;
     Physics3DStatistics statistics;
     /// The bodies refused and not yet told of, and why.
@@ -829,6 +834,66 @@ struct Physics3D::State {
         return kMesh->second.materialOf(static_cast<std::size_t>(kPiece - kEntry->second.pieces.begin()) + 1, element);
     }
 
+    /// Every hit `ask` finds, one a shape, the nearest first; good until the next.
+    template <typename Ask> [[nodiscard]] std::span<const m3CastHit> everyHit(Ask ask) const {
+        rayHits.resize(std::max<std::size_t>(rayHits.size(), 16));
+        std::int32_t total = ask(std::span{rayHits});
+        if (static_cast<std::size_t>(total) > rayHits.size()) {
+            rayHits.resize(static_cast<std::size_t>(total));
+            total = ask(std::span{rayHits});
+        }
+        told = static_cast<std::size_t>(total);
+        return std::span{rayHits}.first(std::min(told, rayHits.size()));
+    }
+    [[nodiscard]] std::span<const m3CastHit> everyHit(m3Pos3 from, m3Vec3 toward, m3QueryFilter filter) const {
+        return everyHit([&](std::span<m3CastHit> into) {
+            return m3World_CastRayAll(
+                physics, from, toward, filter, into.data(), static_cast<std::int32_t>(into.size()));
+        });
+    }
+
+    /// The bodies of `hits`, which come the nearest first, but for `without`: into
+    /// `met`, each with its first hit's place and in their order. One of several
+    /// shapes, or with a sensor twin, is met at the first.
+    void bodiesMet(std::span<const m3CastHit> hits, world::EntityHandle without) const {
+        met.clear();
+        for (std::size_t at = 0; at < hits.size(); ++at) {
+            const world::EntityHandle kOwner = ownerOf(hits[at].shapeId);
+            if (!kOwner.isNull() && kOwner != without) {
+                met.emplace_back(kOwner, static_cast<std::uint32_t>(at));
+            }
+        }
+        std::ranges::sort(met);
+        met.erase(std::ranges::unique(met, {}, &std::pair<world::EntityHandle, std::uint32_t>::first).begin(),
+                  met.end());
+        std::ranges::sort(met, {}, &std::pair<world::EntityHandle, std::uint32_t>::second);
+    }
+
+    /// What `ask` finds of the class `among`, with the bodies in `met`.
+    template <typename Ask>
+    [[nodiscard]] std::span<const m3CastHit>
+    everyBody(std::uint64_t among, world::EntityHandle without, Ask ask) const {
+        told = 0;
+        met.clear();
+        const auto kFilter = amongFilter(among);
+        if (!kFilter.has_value()) {
+            return {};
+        }
+        const std::span<const m3CastHit> kHits = everyHit([&](std::span<m3CastHit> into) {
+            return ask(*kFilter, into);
+        });
+        bodiesMet(kHits, without);
+        return kHits;
+    }
+
+    /// `met` of `hits`, as a script reads them, into `into`.
+    void tellMet(std::span<const m3CastHit> hits, std::vector<RayHit3D>& into) const {
+        into.clear();
+        for (const auto& [kEntity, kAt] : met) {
+            into.push_back(hitOf(castResult(true, hits[kAt])));
+        }
+    }
+
     /// A cast's closest hit as the answer a script reads.
     [[nodiscard]] RayHit3D hitOf(const CastResult& result) const {
         if (!result.hit) {
@@ -1097,14 +1162,74 @@ RayHit3D Physics3D::castSphere(double originX,
                                float towardY,
                                float towardZ,
                                std::uint64_t among) const noexcept {
+    return castShape({.width = radius}, {.x = originX, .y = originY, .z = originZ}, {towardX, towardY, towardZ}, among);
+}
+
+namespace {
+
+/// Every hit of a shape swept, with the bodies in the state's `met`.
+std::span<const m3CastHit> sweptBy(const Physics3D::State& state,
+                                   const Probe3D& probe,
+                                   const Pose3D& from,
+                                   const std::array<float, 3>& toward,
+                                   std::uint64_t among) {
+    return state.everyBody(among, probe.without, [&](m3QueryFilter filter, std::span<m3CastHit> room) {
+        return castAll({.world = state.physics, .probe = probe, .at = from, .filter = filter},
+                       m3Vec3{toward[0], toward[1], toward[2]},
+                       room);
+    });
+}
+
+} // namespace
+
+RayHit3D Physics3D::castShape(const Probe3D& probe,
+                              const Pose3D& from,
+                              const std::array<float, 3>& toward,
+                              std::uint64_t among) const noexcept {
+    // The physics leaves out by class, not by body.
+    if (!probe.without.isNull()) {
+        const std::span<const m3CastHit> kHits = sweptBy(*state_, probe, from, toward, among);
+        return state_->met.empty() ? RayHit3D{} : state_->hitOf(castResult(true, kHits[state_->met.front().second]));
+    }
+    state_->told = 0;
     const auto kFilter = state_->amongFilter(among);
-    if (!kFilter.has_value() || !(radius > 0) || !std::isfinite(radius)) {
+    if (!kFilter.has_value()) {
         return RayHit3D{};
     }
     m3CastHit at{};
-    const bool kHit = m3World_CastSphereClosest(
-        state_->physics, m3Pos3{originX, originY, originZ}, radius, m3Vec3{towardX, towardY, towardZ}, *kFilter, &at);
+    const bool kHit = castClosest({.world = state_->physics, .probe = probe, .at = from, .filter = *kFilter},
+                                  m3Vec3{toward[0], toward[1], toward[2]},
+                                  at);
     return state_->hitOf(castResult(kHit, at));
+}
+
+void Physics3D::castShapeEach(const Probe3D& probe,
+                              const Pose3D& from,
+                              const std::array<float, 3>& toward,
+                              std::uint64_t among,
+                              std::vector<RayHit3D>& into) const {
+    const std::span<const m3CastHit> kHits = sweptBy(*state_, probe, from, toward, among);
+    state_->tellMet(kHits, into);
+}
+
+void Physics3D::castRayEach(double originX,
+                            double originY,
+                            double originZ,
+                            float towardX,
+                            float towardY,
+                            float towardZ,
+                            std::uint64_t among,
+                            std::vector<RayHit3D>& into) const {
+    const std::span<const m3CastHit> kHits =
+        state_->everyBody(among, {}, [&](m3QueryFilter filter, std::span<m3CastHit> room) {
+            return m3World_CastRayAll(state_->physics,
+                                      m3Pos3{originX, originY, originZ},
+                                      m3Vec3{towardX, towardY, towardZ},
+                                      filter,
+                                      room.data(),
+                                      static_cast<std::int32_t>(room.size()));
+        });
+    state_->tellMet(kHits, into);
 }
 
 float Physics3D::clearOf(const std::array<double, 3>& from,
@@ -1131,31 +1256,35 @@ float Physics3D::clearOf(const std::array<double, 3>& from,
 
 void Physics3D::overlapSphere(
     double x, double y, double z, float radius, std::uint64_t among, std::vector<world::EntityHandle>& into) const {
+    overlapShape({.width = radius}, {.x = x, .y = y, .z = z}, among, into);
+}
+
+std::size_t Physics3D::toldLast() const noexcept {
+    return state_->told;
+}
+
+void Physics3D::overlapShape(const Probe3D& probe,
+                             const Pose3D& at,
+                             std::uint64_t among,
+                             std::vector<world::EntityHandle>& into) const {
     into.clear();
+    state_->told = 0;
     const auto kFilter = state_->amongFilter(among);
-    if (!kFilter.has_value() || !(radius > 0) || !std::isfinite(radius)) {
+    if (!kFilter.has_value()) {
         return;
     }
-    // Maul3D says how many it wrote, not how many there are: ask again
-    // with more room until some is left over.
+    const ProbeQuery kQuery{.world = state_->physics, .probe = probe, .at = at, .filter = *kFilter};
     std::vector<m3ShapeId>& shapes = state_->overlapShapes;
     shapes.resize(std::max<std::size_t>(shapes.size(), 16));
-    std::int32_t written = 0;
-    while (true) {
-        written = m3World_OverlapSphere(state_->physics,
-                                        m3Pos3{x, y, z},
-                                        radius,
-                                        *kFilter,
-                                        shapes.data(),
-                                        static_cast<std::int32_t>(shapes.size()));
-        if (static_cast<std::size_t>(written) < shapes.size()) {
-            break;
-        }
-        shapes.resize(shapes.size() * 2);
+    std::int32_t total = overlapAll(kQuery, shapes);
+    if (static_cast<std::size_t>(total) > shapes.size()) {
+        shapes.resize(static_cast<std::size_t>(total));
+        total = overlapAll(kQuery, shapes);
     }
-    for (std::int32_t index = 0; index < written; ++index) {
+    state_->told = static_cast<std::size_t>(total);
+    for (std::int32_t index = 0; index < total; ++index) {
         const world::EntityHandle kOwner = state_->ownerOf(shapes[static_cast<std::size_t>(index)]);
-        if (!kOwner.isNull()) {
+        if (!kOwner.isNull() && kOwner != probe.without) {
             into.push_back(kOwner);
         }
     }
@@ -1252,26 +1381,15 @@ RayHit3D Physics3D::castRayAt(double originX,
         const m3Pos3 kStart{kFrom.x, kFrom.y, kFrom.z};
         const m3Vec3 kDirection{
             static_cast<float>(kAcross.x), static_cast<float>(kAcross.y), static_cast<float>(kAcross.z)};
-        state.rayHits.resize(std::max<std::size_t>(state.rayHits.size(), 16));
-        std::int32_t total = m3World_CastRayAll(state.physics,
-                                                kStart,
-                                                kDirection,
-                                                *kFilter,
-                                                state.rayHits.data(),
-                                                static_cast<std::int32_t>(state.rayHits.size()));
-        if (static_cast<std::size_t>(total) > state.rayHits.size()) {
-            state.rayHits.resize(static_cast<std::size_t>(total));
-            total = m3World_CastRayAll(state.physics, kStart, kDirection, *kFilter, state.rayHits.data(), total);
-        }
-        const auto kEnd = state.rayHits.begin() + std::min<std::ptrdiff_t>(total, std::ssize(state.rayHits));
-        const auto kHit = std::find_if(state.rayHits.begin(), kEnd, [&entry](const m3CastHit& hit) {
+        const std::span<const m3CastHit> kHits = state.everyHit(kStart, kDirection, *kFilter);
+        const auto kHit = std::ranges::find_if(kHits, [&entry](const m3CastHit& hit) {
             return sameShape(hit.shapeId, entry.shape) ||
                    (entry.trigger.index1 != 0 && sameShape(hit.shapeId, entry.trigger)) ||
                    std::ranges::any_of(entry.pieces, [&hit](m3ShapeId piece) {
                        return sameShape(hit.shapeId, piece);
                    });
         });
-        if (kHit == kEnd || (closest.hit && kHit->fraction >= closest.fraction)) {
+        if (kHit == kHits.end() || (closest.hit && kHit->fraction >= closest.fraction)) {
             continue;
         }
         const Turned kPoint = toWorld(then, toLocal(kNow, Turned{kHit->point.x, kHit->point.y, kHit->point.z}));
