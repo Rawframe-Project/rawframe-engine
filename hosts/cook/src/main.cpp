@@ -279,7 +279,8 @@ std::expected<rawframe::cook::ShaderTools, std::string> shaderTools(const std::o
         missing += (missing.empty() ? "" : ", ") + std::string{what};
     };
     if (!fs::is_regular_file(kGenerator, error)) {
-        return std::unexpected{"there is no " + kPackaged.string()};
+        const fs::path kNone = fs::is_directory(kPackaged, error) ? kBesideGenerator : kPackaged;
+        return std::unexpected{"there is no " + kNone.string()};
     }
     if (!fs::is_regular_file(kSlangc, error)) {
         kLacks(kNamed != nullptr && kOwnSlangc.empty() ? "slangc (RAWFRAME_SLANGC names " + std::string{kNamed} + ")"
@@ -384,8 +385,12 @@ std::expected<rawframe::cook::ShaderTools, std::string> shaderTools(const std::o
     }
     // Linked with another scene, no program is one this engine draws with.
     if (*kScene != kEngine) {
-        return std::unexpected{"those in " + kRoot.string() + " are another engine's, which link with scene " +
-                               *kScene + " where this one draws with " + std::string{kEngine}};
+        // In the tree it was built in, a shader was changed since.
+        const bool kOwn = kRoot != kPackaged;
+        return std::unexpected{"those in " + kRoot.string() + (kOwn ? "" : " are another engine's, which") +
+                               " link with scene " + *kScene + " where this " + (kOwn ? "cook's engine" : "one") +
+                               " draws with " + std::string{kEngine} +
+                               (kOwn ? "; run tools/gen_shaders.py there and build again" : "")};
     }
     rawframe::base::Sha256 identity;
     identity.update("rawframe.toolchain.v2 " + *kScene);

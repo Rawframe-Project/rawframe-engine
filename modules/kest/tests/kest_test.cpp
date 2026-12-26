@@ -12,11 +12,11 @@
 #include <atomic>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if RAWFRAME_THREADS
 #include <thread>
-#include <utility>
 #endif
 
 using namespace rawframe;
