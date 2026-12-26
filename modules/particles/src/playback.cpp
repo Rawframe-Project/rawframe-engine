@@ -424,7 +424,11 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
             }
             const double kWarms = double{each.document->warmup} * each.capacity;
             const bool kPastTheFrame = warmed > 0 && warmed + kWarms > kWarmedInAFrame;
-            if (!waiting && !kPastTheFrame && each.player->stages.size() < kMostStages) {
+            if (!sound(kInstance)) {
+                // One told to begin anew in a frame whose pose is not whole, as a
+                // blend over a jump is not, begins with the next that is.
+                why = LeftOut::Unsound;
+            } else if (!waiting && !kPastTheFrame && each.player->stages.size() < kMostStages) {
                 warmed += kWarms;
                 start(*each.player, kInstance, each.document, limits.maximumInheritedSpeed);
                 why = LeftOut::NotStarted;
