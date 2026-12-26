@@ -36,7 +36,7 @@ RAWFRAME_TEST(AGroundsPicturesHoldItsSamples) {
     float first = 0;
     float last = 0;
     std::memcpy(&first, kWhole.height.levels[0].bytes.data(), sizeof first);
-    std::memcpy(&last, kWhole.height.levels[0].bytes.data() + (14 * sizeof last), sizeof last);
+    std::memcpy(&last, &kWhole.height.levels[0].bytes[14 * sizeof last], sizeof last);
     RAWFRAME_EXPECT(first == -0.007F && last == 0.007F);
     // Made as a game loads, never cooked.
     RAWFRAME_EXPECT(!texture::encode(kWhole.height).has_value());

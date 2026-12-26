@@ -9,7 +9,9 @@
 #                            the full check.
 #   tools/check.sh changed   also clang-development built, and the tests the
 #                            change reaches but the integration ones.
-#   tools/check.sh pr        what the pull request check runs: every rule on
+#   tools/check.sh pr        what the pull request check runs, with the
+#                            integration tests that CI leaves to main unless
+#                            hosts/ or launcher/ changed: every rule on
 #                            every file, clang-development and clang-sanitize
 #                            built, the reached tests in both trees,
 #                            gcc-debug and wasm-development built, every

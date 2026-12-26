@@ -42,6 +42,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #if RAWFRAME_FILE_SYSTEM
 #include <filesystem>
 #endif
@@ -521,7 +525,8 @@ RAWFRAME_TEST(AFrameSaysWhatItTookOfItsLimitsAndWhichOneRefusedIt) {
     RAWFRAME_EXPECT((*framer)->make(std::span{recorders}.first(1), kTarget).value_or(false));
 }
 
-#if RAWFRAME_THREADS
+// Where a frame is submitted beside what follows it: not on a phone (frames.cpp).
+#if RAWFRAME_THREADS && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
 namespace {
 
 /// Draws in each iteration a frame is planned in, and keeps for each how many
