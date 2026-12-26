@@ -49,10 +49,12 @@ struct Sought {
     HWND window = nullptr;
 };
 
-/// Stops at the first window a player sees that the client's program has.
+/// Stops at the first window with a title that the client's program has: Windows
+/// puts some of its own, which have none, into a program that takes text.
 BOOL CALLBACK look(HWND window, LPARAM given) {
     auto& sought = *reinterpret_cast<Sought*>(given);
-    if (::IsWindowVisible(window) == FALSE || ::GetWindow(window, GW_OWNER) != nullptr) {
+    if (::IsWindowVisible(window) == FALSE || ::GetWindow(window, GW_OWNER) != nullptr ||
+        ::GetWindowTextLengthW(window) == 0) {
         return TRUE;
     }
     DWORD process = 0;
