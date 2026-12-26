@@ -142,6 +142,55 @@ public float3 reflected(Surface surface, float3 normal, float3 toEye, float3 tow
     return under * (1.0 - surface.coat * coatFresnel) + surface.coat * coatFresnel * coatLobe;
 }
 
+// GGX's distribution where the normal and the halfway are `nh` apart.
+float distributionAt(float nh, float alpha)
+{
+    const float spread = nh * nh * (alpha * alpha - 1.0) + 1.0;
+    return alpha * alpha / (kPi * spread * spread);
+}
+
+// About how much of a lamp's light, per unit of illuminance, a surface gives the
+// eye in the color it gives most of, `half` the lamp's radius over its distance
+// and `shines` how much of its mirror image is its own: what `reflected`,
+// `passed` and `scattered` say in full, without the masking of a rough surface
+// by itself, so that a lamp nobody would see is known before.
+public float roughlyGiven(Surface surface, float3 normal, float3 toEye, float3 toward, float half, float shines)
+{
+    const float cosine = dot(normal, toward);
+    const bool behind = cosine < 0.0;
+    if (behind && !surface.scatters && surface.transmission <= 0.0 && surface.coat <= 0.0)
+    {
+        return 0.0;
+    }
+    // From behind it is the way mirrored through the wall that shines, as
+    // `passed` has it.
+    const float3 halfway = normalize(toEye + (behind ? toward - 2.0 * cosine * normal : toward));
+    const float fresnel = fifth(max(dot(toEye, halfway), 0.0));
+    const float rough = surface.roughness * (behind ? clamp(surface.ior * 2.0 - 2.0, 0.0, 1.0) : 1.0);
+    // A lamp's size widens its mirror image as `spreadOver` has it.
+    const float wider = 0.5 * half;
+    const float alpha = max(rough * rough, 1e-3) + wider;
+    // Of a stretched highlight the wide side's reach at the narrow one's height,
+    // whichever way it lies.
+    const float wide = lerp(alpha, 1.0, surface.anisotropy * surface.anisotropy);
+    const float nv = 4.0 * max(dot(normal, toEye), 0.05);
+    const float image = shines * distributionAt(max(dot(normal, halfway), 0.0), wide) * wide / (alpha * nv);
+    const float3 matt = behind ? surface.beyond : surface.diffuse;
+    const float3 mirrors = behind ? surface.transmission * surface.tint
+                                  : surface.headOn + (surface.grazing - surface.headOn) * fresnel;
+    const float3 sum = matt * (abs(cosine) / kPi) + mirrors * image;
+    float given = max(max(sum.r, sum.g), sum.b);
+    if (surface.coat > 0.0)
+    {
+        const float3 between = normalize(toEye + toward);
+        const float coatAlpha = max(surface.coatRoughness * surface.coatRoughness, 1e-3) + wider;
+        const float coatFresnel = kCoatHeadOn + (1.0 - kCoatHeadOn) * fifth(max(dot(toEye, between), 0.0));
+        given += shines * surface.coat * coatFresnel *
+                 distributionAt(max(dot(surface.coatNormal, between), 0.0), coatAlpha) / nv;
+    }
+    return given;
+}
+
 // What a lamp with a size gives a surface: what it spreads all about, and the
 // lamp's mirror image in it.
 public struct FromLamp
@@ -173,25 +222,26 @@ float spreadOver(float roughness, float half)
 
 // What `reflected` is for a lamp with a size, per unit of illuminance: the
 // diffuse light as from its middle, and its mirror image as large as the lamp is
-// seen from here.
-public FromLamp fromLamp(Surface surface, float3 normal, float3 toEye, float3 toLamp, float radius)
+// seen from here, of which `shines` is the lamp's own and not its model's.
+public FromLamp fromLamp(Surface surface, float3 normal, float3 toEye, float3 toLamp, float radius, float shines)
 {
     const float away = max(length(toLamp), 1e-4);
     const float3 toward = toLamp / away;
     const float half = radius / away;
     Surface glossy = surface;
     glossy.diffuse = float3(0.0);
-    Surface matt = surface;
-    matt.headOn = float3(0.0);
-    matt.grazing = float3(0.0);
     // The diffuse light by what the Fresnel at the lamp's middle leaves.
     const float3 halfway = normalize(toEye + toward);
     const float3 fresnel =
         surface.headOn + (surface.grazing - surface.headOn) * fifth(max(dot(toEye, halfway), 0.0));
     FromLamp given;
-    given.matt = (1.0 - fresnel) * beneath(matt, normal, toEye, toward);
-    given.image = beneath(glossy, normal, toEye, mirroredPart(normal, toEye, toLamp, radius)) *
-                  spreadOver(surface.roughness, half);
+    given.matt = (1.0 - fresnel) * surface.diffuse * (max(dot(normal, toward), 0.0) / kPi);
+    given.image = float3(0.0);
+    if (shines > 0.0)
+    {
+        given.image = beneath(glossy, normal, toEye, mirroredPart(normal, toEye, toLamp, radius)) *
+                      spreadOver(surface.roughness, half);
+    }
     if (surface.coat > 0.0)
     {
         const float3 shine = mirroredPart(surface.coatNormal, toEye, toLamp, radius);
@@ -204,6 +254,7 @@ public FromLamp fromLamp(Surface surface, float3 normal, float3 toEye, float3 to
         given.matt *= 1.0 - surface.coat * coatFresnel;
         given.image = given.image * (1.0 - surface.coat * coatFresnel) + surface.coat * coatFresnel * coatLobe;
     }
+    given.image *= shines;
     return given;
 }
 
