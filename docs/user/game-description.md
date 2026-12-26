@@ -89,8 +89,8 @@ See [multiplayer](multiplayer.md).
 
 | Line | Meaning |
 |---|---|
-| `actions <file>` | The game's action set ([input](input.md)). A game without one is only watched: its player's input stays at nought. |
-| `sample <program> <function>` | The client's sample function, which fills the input component from committed actions. Needs `actions` and `input`. |
+| `actions <file>` | The game's action set ([input](input.md)). Needs `sample`. |
+| `sample <program> <function>` | The client's sample function, which fills the input component from committed actions and the UI's presses. Needs `input`; without `actions` the game is played through its [UI](ui.md) alone. A game without `sample` is only watched: its player's input stays at nought. |
 
 ## Presentation
 

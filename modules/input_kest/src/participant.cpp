@@ -29,16 +29,7 @@ constexpr std::string_view kMayUse[] = {kFeed.name,
                                         kTrackedHands.name,
                                         world_localization::kGameText.name};
 
-/// The input of a player with nothing to play by: nought, as it was given.
-class StillSource final : public world_replication::InputSource {
-public:
-    result::Status next(std::uint64_t, std::span<std::byte>) override {
-        return {};
-    }
-};
-
-/// Sources for a game without controls: bots steer at random, a player watches,
-/// and nothing is felt.
+/// Sources where no game is named: every one refuses, and nothing is felt.
 class NoSources final : public InputSources {
 public:
     [[nodiscard]] bool feelsEffects() const noexcept override {
@@ -49,13 +40,16 @@ public:
     }
 
     result::Result<std::unique_ptr<world_replication::InputSource>> botSource(std::uint64_t) override {
-        return result::fail(result::ErrorClass::NotFound,
-                            kInputKestDomain,
-                            code(InputKestError::NoControls),
-                            "the game declares no controls");
+        return refuse();
     }
     result::Result<std::unique_ptr<world_replication::InputSource>> playerSource(std::size_t) override {
-        return std::make_unique<StillSource>();
+        return refuse();
+    }
+
+private:
+    static std::unexpected<result::Error> refuse() {
+        return result::fail(
+            result::ErrorClass::NotFound, kInputKestDomain, code(InputKestError::NoControls), "no game is named");
     }
 };
 
@@ -77,11 +71,14 @@ public:
             RAWFRAME_TRY_ASSIGN(covering, context.capability(view::kCovering));
         }
         views_.answerFrom(views, covering);
-        if (!game->named() || !plan->input().has_value()) {
+        if (!game->named()) {
             sources_ = std::make_unique<NoSources>();
             return {};
         }
-        SourceSettings settings{.game = game, .inputSize = plan->input()->size, .views = views, .covering = covering};
+        SourceSettings settings{.game = game,
+                                .inputSize = plan->input().has_value() ? plan->input()->size : 0,
+                                .views = views,
+                                .covering = covering};
         settings.emitter = context.emitter();
         if (context.has(kFeed.name)) {
             RAWFRAME_TRY_ASSIGN(settings.feed, context.capability(kFeed));
@@ -119,14 +116,7 @@ public:
                             configuration.unsignedInteger("kest.sample_heap_bytes", settings.limits.heapBytes));
         RAWFRAME_TRY_ASSIGN(settings.limits.fuelPerCall,
                             configuration.unsignedInteger("kest.sample_fuel", settings.limits.fuelPerCall));
-        auto sources = makeInputSources(settings);
-        if (sources.has_value()) {
-            sources_ = std::move(*sources);
-        } else if (sources.error().code() == code(InputKestError::NoControls)) {
-            sources_ = std::make_unique<NoSources>();
-        } else {
-            return std::unexpected<result::Error>{std::move(sources).error()};
-        }
+        RAWFRAME_TRY_ASSIGN(sources_, makeInputSources(settings));
         return {};
     }
 

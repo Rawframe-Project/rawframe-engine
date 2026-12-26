@@ -418,6 +418,7 @@ struct GameFieldHint {
 /// the input component from committed actions. Paths are beside the
 /// description. Clients read them; a server never opens either.
 struct GameControls {
+    /// Empty for a game played through its UI alone.
     std::string actions;
     std::string program;
     std::string entry;
