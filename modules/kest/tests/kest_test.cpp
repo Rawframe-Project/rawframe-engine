@@ -16,6 +16,7 @@
 
 #if RAWFRAME_THREADS
 #include <thread>
+#include <utility>
 #endif
 
 using namespace rawframe;
@@ -97,6 +98,9 @@ struct Doorway {
     std::int64_t scale = 10;
     std::int64_t ticks = 0;
     bool refuse = false;
+    /// A machine the clock's door calls, and whether it was let in.
+    kest::Machine* within = nullptr;
+    bool refused = false;
 };
 
 void scale(kest::DoorCall& call, void* context) noexcept {
@@ -114,7 +118,13 @@ void named(kest::DoorCall& call, void*) noexcept {
 }
 
 void tick(kest::DoorCall&, void* context) noexcept {
-    ++static_cast<Doorway*>(context)->ticks;
+    Doorway& doorway = *static_cast<Doorway*>(context);
+    ++doorway.ticks;
+    if (kest::Machine* const kWithin = std::exchange(doorway.within, nullptr); kWithin != nullptr) {
+        std::array<Value, 1> frame{};
+        const auto kOutcome = kWithin->call(*kWithin->entry("run"), frame);
+        doorway.refused = kOutcome.isError() && kOutcome.error().code() == kest::code(KestError::AlreadyRunning);
+    }
 }
 
 constexpr std::array<kest::Parameter, 1> kI32 = {Slot::I32};
@@ -240,6 +250,11 @@ RAWFRAME_TEST(DoorsCrossBothWaysAndChargeFuel) {
     RAWFRAME_EXPECT(doorway.ticks == 1);
     // The door charged a unit for crossing and a thousand for its work.
     RAWFRAME_EXPECT((*machine)->fuelLeft() < kLimits.fuelPerCall - 1001);
+    // One that calls its own machine is refused, and the call goes on.
+    doorway.within = machine->get();
+    frame[0].integer = 4;
+    RAWFRAME_EXPECT((*machine)->call(*run, frame).hasValue() && frame[0].integer == 45);
+    RAWFRAME_EXPECT(doorway.refused && doorway.ticks == 2);
 }
 
 RAWFRAME_TEST(ADoorThatFailsRefusesTheCallWithItsWords) {
