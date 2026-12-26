@@ -45,6 +45,8 @@ constexpr auto kOwnEmitterId = schema::ComponentTypeId::fromText("5b0e2d7c-1a93-
 constexpr auto kSurfaceId = schema::ComponentTypeId::fromText("7d2c9e41-3b6a-4f08-a5d1-8e0f2c4b6a93");
 constexpr auto kZoneId = schema::ComponentTypeId::fromText("2f6b8d13-7c4e-4a91-b0d5-3e9a1c7f5b24");
 constexpr auto kParametersId = schema::ComponentTypeId::fromText("6a1d4f82-0c5e-4b37-9e28-f3b7c6d05a14");
+/// A second parameters component, as a game with values for several kinds has.
+constexpr auto kOwnParametersId = schema::ComponentTypeId::fromText("c4e81b36-9f27-4d50-86ab-2b7d3f0e9c15");
 constexpr std::uint64_t kHum = 0xa1;
 constexpr std::uint64_t kClick = 0xa2;
 constexpr base::Bits128 kClickClip{.high = 0, .low = 0xc1};
@@ -75,6 +77,11 @@ std::shared_ptr<const schema::SchemaRegistry> registry() {
         .id = kZoneId, .name = "test.zone", .size = sizeof(Zone), .alignment = alignof(Zone), .plainData = true});
     builder.add(schema::ComponentDescriptor{.id = kParametersId,
                                             .name = "test.parameters",
+                                            .size = sizeof(Parameters),
+                                            .alignment = alignof(Parameters),
+                                            .plainData = true});
+    builder.add(schema::ComponentDescriptor{.id = kOwnParametersId,
+                                            .name = "test.own_parameters",
                                             .size = sizeof(Parameters),
                                             .alignment = alignof(Parameters),
                                             .plainData = true});
@@ -118,7 +125,7 @@ struct Rig {
                                     {.emitters = {kEmitterId, kOwnEmitterId},
                                      .listener = kListenerId,
                                      .sounds = {{kHum, kHumIndex}, {kClick, kClickIndex}},
-                                     .parameters = kParametersId});
+                                     .parameters = {kParametersId, kOwnParametersId}});
     }
 
     world::EntityHandle spawn(std::optional<Emitter> emitter, std::optional<Listener> listener, double x) {
@@ -166,8 +173,14 @@ RAWFRAME_TEST(AnEmitterSoundsFromItsPose) {
     static_cast<void>(rig.frame());
     std::tie(left, right) = rig.frame();
     RAWFRAME_EXPECT(near(left, 0.5F) && near(right, 0));
-    // It follows the parameter its entity gives, and what the sound says
-    // where the entity gives none.
+    // It follows the parameter its entity gives, in whichever component for
+    // that, and what the sound says where the entity gives none. Of two
+    // components the first named counts.
+    Parameters own{.given = 2, .values = {9, 2, 0, 0}};
+    RAWFRAME_EXPECT(rig.world.insertErased(kHummer, *rig.schema->find(kOwnParametersId), &own).has_value());
+    static_cast<void>(rig.frame());
+    std::tie(left, right) = rig.frame();
+    RAWFRAME_EXPECT(near(left, 0.1F));
     for (const std::uint32_t kGiven : {2U, 1U}) {
         Parameters said{.given = kGiven, .values = {9, 5, 0, 0}};
         RAWFRAME_EXPECT(rig.world.insertErased(kHummer, *rig.schema->find(kParametersId), &said).has_value());
@@ -602,12 +615,43 @@ RAWFRAME_TEST(AGamesAudioLoadsAgainstItsProgram) {
                 "component 3c1f0a8e-5b2d-4e7a-9f64-1d8c2b7a0e53 heard.emitter Emitter\n"
                 "component 9e4b7c21-6d0a-4f38-b5e2-7a1c3d9f8b06 heard.listener rawframe.sound.Listener\n"
                 "component 2f6b8d13-7c4e-4a91-b0d5-3e9a1c7f5b24 heard.zone rawframe.sound.Zone\n"
-                "component 6a1d4f82-0c5e-4b37-9e28-f3b7c6d05a14 heard.parameters rawframe.sound.Parameters\n");
+                "component 6a1d4f82-0c5e-4b37-9e28-f3b7c6d05a14 heard.parameters rawframe.sound.Parameters\n"
+                "component c4e81b36-9f27-4d50-86ab-2b7d3f0e9c15 heard.own rawframe.sound.Parameters\n");
+    const std::vector kBoth = {kParametersId, kOwnParametersId};
     RAWFRAME_EXPECT(kAudio.has_value() && kAudio->emitters == std::vector{kEmitterId} &&
-                    kAudio->listener == kListenerId && kAudio->zone == kZoneId && kAudio->parameters == kParametersId &&
+                    kAudio->listener == kListenerId && kAudio->zone == kZoneId && kAudio->parameters == kBoth &&
                     kAudio->sounds.size() == 1 && kAudio->sounds[0].first == kClick &&
                     kAudio->sounds[0].second.variants.size() == 1 &&
                     kAudio->sounds[0].second.variants[0].resource == kClickClip && kAudio->layout.buses.size() == 1);
+}
+
+RAWFRAME_TEST(ASecondListenerZoneOrSurfaceIsRefused) {
+    for (const std::string_view kType : {"Listener", "Zone", "Surface"}) {
+        const std::string kLine = " rawframe.sound." + std::string{kType} + "\n";
+        const std::string kOne = "component 3c1f0a8e-5b2d-4e7a-9f64-1d8c2b7a0e53 heard.emitter Emitter\n"
+                                 "component 9e4b7c21-6d0a-4f38-b5e2-7a1c3d9f8b06 heard.one" +
+                                 kLine;
+        const std::string kSource = "module heard\n\nimport rawframe.sound\n\nfn hear(count: i32, emitters: "
+                                    "[sound.Emitter], given: [sound." +
+                                    std::string{kType} + "]) {\n}\n";
+        RAWFRAME_EXPECT(audioOf(kSource, kOne).has_value());
+        const auto kTwo = audioOf(kSource, kOne + "component 2f6b8d13-7c4e-4a91-b0d5-3e9a1c7f5b24 heard.two" + kLine);
+        RAWFRAME_EXPECT(!kTwo.has_value() && kTwo.error().description().contains("as one component"));
+    }
+}
+
+RAWFRAME_TEST(AGamesOwnTypeCalledListenerStandsBesideTheSounds) {
+    // Declared before the sound's own, or after it.
+    const std::string kEmitter = "component 3c1f0a8e-5b2d-4e7a-9f64-1d8c2b7a0e53 heard.emitter Emitter\n";
+    const std::string kOwn = "component 2f6b8d13-7c4e-4a91-b0d5-3e9a1c7f5b24 heard.own Listener\n";
+    const std::string kEars = "component 9e4b7c21-6d0a-4f38-b5e2-7a1c3d9f8b06 heard.listener rawframe.sound.Listener\n";
+    for (const std::string& kBoth : {kOwn + kEars, kEars + kOwn}) {
+        const auto kAudio = audioOf("module heard\n\nimport rawframe.sound\n\nstruct Listener {\n    owner: i32\n}\n\n"
+                                    "fn hear(count: i32, emitters: [sound.Emitter], ears: [sound.Listener], owns: "
+                                    "[Listener]) {\n}\n",
+                                    kEmitter + kBoth);
+        RAWFRAME_EXPECT(kAudio.has_value() && kAudio->listener == kListenerId);
+    }
 }
 
 RAWFRAME_TEST(AGamesOwnTypeCalledZoneIsNoSoundZone) {

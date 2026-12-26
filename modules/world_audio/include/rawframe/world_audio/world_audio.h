@@ -95,8 +95,9 @@ struct WorldAudioSettings {
     std::optional<schema::ComponentTypeId> zone;
     audio::Snapshots* snapshots = nullptr;
     std::vector<std::pair<std::uint64_t, std::string>> snapshotNames;
-    /// Its parameters component, if it has one.
-    std::optional<schema::ComponentTypeId> parameters;
+    /// Its parameters components. An entity with several of them has the values
+    /// of the first here.
+    std::vector<schema::ComponentTypeId> parameters;
 };
 
 struct WorldAudioStatistics {
@@ -196,8 +197,8 @@ struct GameAudio {
     std::vector<audio::DeclaredMaterial> materials;
     /// Its `rawframe.sound.Zone` component, if it has one.
     std::optional<schema::ComponentTypeId> zone;
-    /// Its `rawframe.sound.Parameters` component, if it has one.
-    std::optional<schema::ComponentTypeId> parameters;
+    /// Its `rawframe.sound.Parameters` components, in the order it declares them.
+    std::vector<schema::ComponentTypeId> parameters;
 };
 
 /// Reads the mixer layout and sound declarations the game's `mixer` and
