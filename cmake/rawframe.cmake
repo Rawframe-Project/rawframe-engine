@@ -55,6 +55,10 @@ if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
 elseif(NOT MSVC)
     add_compile_options("-fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=")
 endif()
+if(MSVC)
+    # A program names its symbols' file: by its name alone, beside it.
+    add_link_options("/PDBALTPATH:%_PDB%")
+endif()
 
 add_library(rawframe_policy INTERFACE)
 # What the address sanitizer tree compiles every module with, beside the
