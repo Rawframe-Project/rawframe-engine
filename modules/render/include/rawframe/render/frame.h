@@ -115,7 +115,9 @@ struct Frame {
     /// once the frame is seen done, some frames later, whether or not its
     /// recorder is still there; a frame that is dropped puts nothing, nor does
     /// one whose picture is read back and takes more than half of what the
-    /// device keeps for that (`Device::readbackBytes`).
+    /// device keeps for that (`Device::readbackBytes`). What stands there
+    /// already, its recorder's own answer, is left. A recorder that draws
+    /// others in frames of their own hands on what those ask here.
     struct Told {
         std::uint64_t buffer = 0;
         std::shared_ptr<std::optional<std::uint32_t>> into;

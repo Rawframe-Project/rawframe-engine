@@ -15,6 +15,7 @@
 #include <maul-rhi/frame.h>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace rawframe::render_scene_gpu {
@@ -35,7 +36,9 @@ static_assert(sizeof(LookingBlock) == 592, "sight.slang reads its view as 592 by
 
 /// Nothing in the frame waits for the answer. A mirror that had to wait for it
 /// would wait for the view's depth, and the lit pass for the mirror: ten passes
-/// in a row that a tiling device runs beside others.
+/// in a row that a tiling device runs beside others. Nor does a question that
+/// fails cost the frame: every mirror asked about counts as seen then, and is
+/// drawn.
 class MirrorSight {
 public:
     explicit MirrorSight(mrhiDevice* native) noexcept : native_(native) {
@@ -44,19 +47,26 @@ public:
     /// Joins the open frame if `frame` asks and its pipeline is `made`. `view`
     /// is the view's block, for a target of `width` by `height`. What the
     /// upload pass writes is added to `writes`.
-    result::Status declare(const render_scene::SceneFrame& frame,
-                           bool made,
-                           const FrameBlock& view,
-                           std::uint32_t width,
-                           std::uint32_t height,
-                           std::vector<mrhiAccess>& writes);
+    void declare(const render_scene::SceneFrame& frame,
+                 bool made,
+                 const FrameBlock& view,
+                 std::uint32_t width,
+                 std::uint32_t height,
+                 std::vector<mrhiAccess>& writes);
     /// Its pass, after what makes `depth`, the waters' in it; `open` tells what
     /// it finds.
-    result::Status addPass(render::Frame& open, mrhiResourceId depth);
+    void addPass(render::Frame& open, mrhiResourceId depth);
     result::Status write(mrhiPassId upload) const;
-    result::Status record(const Pipelines& pipelines) const;
+    void record(const Pipelines& pipelines);
+    /// Why the first question that failed did, once.
+    [[nodiscard]] std::optional<result::Error> unasked() noexcept {
+        return std::exchange(unasked_, std::nullopt);
+    }
 
 private:
+    /// Leaves this frame's question, which failed.
+    void leave(const result::Error& why);
+
     mrhiDevice* native_ = nullptr;
     bool enabled_ = false;
     LookingBlock block_;
@@ -67,6 +77,8 @@ private:
     mrhiResourceId blockResource_{};
     mrhiResourceId seenResource_{};
     mrhiPassId look_{};
+    std::optional<result::Error> unasked_;
+    bool said_ = false;
 };
 
 } // namespace rawframe::render_scene_gpu

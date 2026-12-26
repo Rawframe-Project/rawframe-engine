@@ -39,6 +39,7 @@ constexpr diagnostics::EventIdentity kTextureRefused{"scene", "scene_texture_ref
 constexpr diagnostics::EventIdentity kProgramRefused{"scene", "scene_program_refused"};
 constexpr diagnostics::EventIdentity kProgramsOfAnotherScene{"scene", "scene_programs_of_another_scene"};
 constexpr diagnostics::EventIdentity kMeshesPast{"scene", "scene_meshes_past"};
+constexpr diagnostics::EventIdentity kMirrorsUnasked{"scene", "scene_mirrors_unasked"};
 constexpr diagnostics::EventIdentity kHeldSummary{"scene", "scene_held_summary"};
 constexpr diagnostics::EventIdentity kCoversSummary{"scene", "scene_covers_summary"};
 constexpr diagnostics::EventIdentity kLandSummary{"scene", "scene_land_summary"};
@@ -677,8 +678,9 @@ private:
 
     /// Says what the views' last frames went without, once whichever of them
     /// it was: a texture cooked in a format this device cannot sample, past
-    /// those held, or that it could not make, sampled as white; and the meshes
-    /// a frame had no room for.
+    /// those held, or that it could not make, sampled as white; the meshes a
+    /// frame had no room for; and why it could not be asked which mirrors are
+    /// seen.
     void sayLeftOut() {
         const auto kSay = [this](auto& view) {
             render::sayRefused(emitter_, kTextureRefused, view.refusedTextures(), texturesSaid_);
@@ -693,6 +695,18 @@ private:
                              {diagnostics::field("mesh", std::string_view{id}),
                               diagnostics::field("leftOut", kPast->count),
                               diagnostics::field("drawn", kPast->drawn)});
+            }
+            if (const std::optional<result::Error> kWhy = view.mirrorsUnasked(); kWhy.has_value() && !mirrorsSaid_) {
+                mirrorsSaid_ = true;
+                std::string detail;
+                for (const result::ContextField& field : kWhy->context()) {
+                    detail += (detail.empty() ? "" : ", ") + std::string{field.key} + " " + std::string{field.value};
+                }
+                emitter_.log(diagnostics::Severity::Warning,
+                             kMirrorsUnasked,
+                             "the device could not be asked which mirrors are seen: each in view is drawn",
+                             {diagnostics::field("reason", std::string{kWhy->description()}),
+                              diagnostics::field("detail", detail)});
             }
         };
         kSay(*renderer_);
@@ -804,9 +818,11 @@ private:
     /// A headset's eyes' views.
     std::vector<std::unique_ptr<TextureView>> eyes_;
     /// The textures any of the views said it goes without, and whether one
-    /// said that a frame had no room for its meshes.
+    /// said that a frame had no room for its meshes, or that its mirrors could
+    /// not be asked about.
     std::set<std::uint64_t> texturesSaid_;
     bool meshesSaid_ = false;
+    bool mirrorsSaid_ = false;
     /// Whether the scene's picture has stood.
     render_scene::Stillness stillness_;
     /// And each render texture's view's.

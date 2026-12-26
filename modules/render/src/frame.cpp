@@ -169,7 +169,7 @@ struct Framer::State {
                 }
             }
             for (const auto& [kRequest, kInto] : kDone.told) {
-                if (std::uint32_t word = 0; take(kRequest, &word, sizeof(word))) {
+                if (std::uint32_t word = 0; take(kRequest, &word, sizeof(word)) && !kInto->has_value()) {
                     *kInto = word;
                 }
             }
