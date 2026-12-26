@@ -38,6 +38,7 @@ void mnavDestroyQuery(mnavQuery* query)
     mnavRelease(memory, query->points, 2 * nodes + 1, sizeof(mnavPos3), alignof(mnavPos3));
     mnavRelease(memory, query->portals, 2 * nodes + 1, sizeof(mnavPortal), alignof(mnavPortal));
     mnavRelease(memory, query->corridor, nodes, sizeof(mnavPolygonId), alignof(mnavPolygonId));
+    mnavRelease(memory, query->nodeCells, nodes, sizeof(uint32_t), alignof(uint32_t));
     mnavRelease(memory, query->table, (size_t)query->tableMask + 1, sizeof(int32_t),
                 alignof(int32_t));
     mnavRelease(memory, query->heap, nodes, sizeof(mnavHeapEntry), alignof(mnavHeapEntry));
@@ -217,6 +218,11 @@ static MNAV_NOINLINE mnavResult CreateQueryWork(const mnavQueryDef* def, mnavQue
     {
         result = mnavAllocate(&query->memory, table, sizeof(int32_t), alignof(int32_t),
                               (void**)&query->table);
+    }
+    if (result == mnav_success)
+    {
+        result = mnavAllocate(&query->memory, nodes, sizeof(uint32_t), alignof(uint32_t),
+                              (void**)&query->nodeCells);
     }
     if (result == mnav_success)
     {

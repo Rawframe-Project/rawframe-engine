@@ -31,6 +31,17 @@ typedef struct mnavLink
     mnavPolygonId target;
 } mnavLink;
 
+// A tile's frame: its cell (0, 0) corner in world meters and its cells'
+// sizes.
+typedef struct mnavFrame
+{
+    double x0;
+    double z0;
+    double y0;
+    double cell;
+    double height;
+} mnavFrame;
+
 // A tile as loaded, the tree of its polygons' bounds, and its links,
 // polygon by polygon: polygon p's are links[firstLink[p]] up to
 // links[firstLink[p + 1]].
@@ -43,6 +54,8 @@ typedef struct mnavTile
     mnavLink* links;
     int32_t linkCount;
     int32_t* firstLink;
+    // The frame of the tile's place, which the tile keeps while loaded.
+    mnavFrame frame;
 } mnavTile;
 
 // A staged change of a polygon's area.
@@ -176,18 +189,30 @@ const mnavPolygon* mnavPolygonOf(const mnavNavmesh* navmesh, mnavPolygonId id,
 
 // The place one step from (x, z) across a side, 1 to 4 for -X, +Z, +X
 // and -Z, and the side facing back.
-void mnavAcross(int32_t side, int32_t* x, int32_t* z, int32_t* facing);
-
-// A tile's frame: its cell (0, 0) corner in world meters and its cells'
-// sizes.
-typedef struct mnavFrame
+static inline void mnavAcross(int32_t side, int32_t* x, int32_t* z, int32_t* facing)
 {
-    double x0;
-    double z0;
-    double y0;
-    double cell;
-    double height;
-} mnavFrame;
+    *x += side == 1 ? -1 : (side == 3 ? 1 : 0);
+    *z += side == 4 ? -1 : (side == 2 ? 1 : 0);
+    *facing = side <= 2 ? side + 2 : side - 2;
+}
+
+// The point a fraction t of the way from a to b, a and b themselves at
+// the ends.
+static inline mnavPos3 mnavBetween(mnavPos3 a, mnavPos3 b, double t)
+{
+    if (t >= 1.0)
+    {
+        return b;
+    }
+    return (mnavPos3){a.x + t * (b.x - a.x), a.y + t * (b.y - a.y), a.z + t * (b.z - a.z)};
+}
+
+// How far the links across a polygon's side edge j cover it on from a
+// point, as fractions of the edge from its first vertex: the point itself
+// when none covers it, and then *next is where the next one starts (1 when
+// none does). Only links into an area of the set, a bit each, count.
+double mnavSideReach(const mnavNavmesh* navmesh, const mnavTile* tile, int32_t polygon, int32_t j,
+                     uint64_t areas, double from, double* next);
 
 mnavFrame mnavFrameOf(const mnavNavmesh* navmesh, int32_t x, int32_t z);
 

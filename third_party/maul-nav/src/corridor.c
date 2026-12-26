@@ -340,22 +340,40 @@ static MNAV_NOINLINE mnavResult CorridorCornersWork(mnavQuery* query, const mnav
     // Every link kind: the corridor came from a search that chose them.
     const mnavQueryFilter* all = nullptr;
     (void)mnavCheckFilter(nullptr, &all);
-    bool stale = false;
-    if (Valid(navmesh, all, corridor, &stale) < corridor->polygonCount)
-    {
-        return stale ? mnav_errorStale : mnav_errorInvalid;
-    }
-    // A portal per join, two per off-mesh link, and the two points: at
-    // most twice the node limit and one, the context's room.
+    // The corridor is checked as its portals are found, each portal once:
+    // the first polygon that is not current, not included or not joined
+    // to the one before refuses the call, as Valid finds it. A portal per
+    // join, two per off-mesh link, and the two points: at most twice the
+    // node limit and one, the context's room.
     int32_t count = 0;
-    float seen = mnavPortalCost(navmesh, weigh, corridor->polygons[0]);
+    float seen = 0.0f;
     bool varied = false;
-    query->portals[count++] = (mnavPortal){corridor->position, corridor->position, -1, seen};
-    for (int32_t i = 1; i < corridor->polygonCount; ++i)
+    for (int32_t i = 0; i < corridor->polygonCount; ++i)
     {
-        int32_t joined = Join(navmesh, all, corridor->polygons[i - 1], corridor->polygons[i],
-                              &query->portals[count]);
-        float cost = mnavPortalCost(navmesh, weigh, corridor->polygons[i]);
+        mnavPolygonId id = corridor->polygons[i];
+        mnavResult checked = mnavCheckPolygon(navmesh, id);
+        if (checked != mnav_success)
+        {
+            return checked == mnav_errorStale ? mnav_errorStale : mnav_errorInvalid;
+        }
+        const mnavTile* tile = nullptr;
+        const mnavPolygon* polygon = mnavPolygonOf(navmesh, id, &tile);
+        float cost = mnavPortalCost(navmesh, weigh, id);
+        if (i == 0)
+        {
+            seen = cost;
+            query->portals[count++] =
+                (mnavPortal){corridor->position, corridor->position, -1, seen};
+            continue;
+        }
+        int32_t joined =
+            mnavIncludes(all, polygon->area)
+                ? Join(navmesh, all, corridor->polygons[i - 1], id, &query->portals[count])
+                : 0;
+        if (joined == 0)
+        {
+            return mnav_errorInvalid;
+        }
         varied = varied || cost != seen;
         seen = cost;
         for (int32_t k = 0; k < joined; ++k)

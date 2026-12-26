@@ -171,6 +171,12 @@ typedef struct mnavSearch
     bool weighs;
 } mnavSearch;
 
+// Whether a slot's tile lies outside the cluster a search is confined to.
+MNAV_NODISCARD static inline bool mnavOutsideCluster(const mnavSearch* s, int32_t slot)
+{
+    return s->clusterOf != nullptr && s->clusterOf[slot] != s->cluster;
+}
+
 // A flight search in progress, in plain data so that the
 // context keeps it between slices: the volume and its commits when it
 // began, the end, what stopped ways on, and the nodes found. A search
@@ -248,6 +254,9 @@ struct mnavQuery
     // Whether every cell is empty: a search that takes its own entries
     // out again leaves the next one nothing to clear.
     bool tableClean;
+    // The cell each node of a navmesh path search went into, so that the
+    // search can take its nodes out of the table again (path.c).
+    uint32_t* nodeCells;
     mnavPolygonId* corridor;
     // The corridor's portals, then the straight path: a node gives one
     // portal, an off-mesh link two, and the end one more, so twice the

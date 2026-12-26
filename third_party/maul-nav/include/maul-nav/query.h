@@ -945,8 +945,9 @@ extern "C"
     /// its slowing distance of the target by the distance left along the
     /// corners over it; stopped within the arrival distance of the target
     /// or of the next link's takeoff. Keeps no state: call it each step
-    /// with the corners mnavQuery_FindCorridorCorners gives, feed the velocity to
-    /// avoidance, and limit acceleration and move the agent yourself. The
+    /// with the corners mnavQuery_FindCorridorCorners gives, limit the velocity
+    /// by the agent's acceleration yourself, feed it to avoidance, and move
+    /// the agent at the velocity avoidance gives. The
     /// corners may be the caller's own: their arrays are the caller's
     /// memory, read only within `pointCount` and `linkCount`, every point
     /// checked; a link's `point` is compared, never followed.

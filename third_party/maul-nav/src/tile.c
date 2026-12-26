@@ -369,6 +369,11 @@ static mnavResult AllocateMesh(mnavMemory* memory, const Counts* counts, int32_t
     if (result == mnav_success)
     {
         mesh->polygonCapacity = counts->polygons;
+        result = mnavAllocate(memory, polygons * MNAV_POLYGON_VERTICES, sizeof(uint8_t),
+                              alignof(uint8_t), (void**)&mesh->backs);
+    }
+    if (result == mnav_success)
+    {
         result = mnavAllocate(memory, polygons, sizeof(mnavDetailPart), alignof(mnavDetailPart),
                               (void**)&detail->parts);
     }
@@ -485,8 +490,9 @@ static uint8_t SideOf(const mnavMeshVertex* a, const mnavMeshVertex* b, int32_t 
 
 // Whether each edge's neighbor runs the same edge back to it, and each
 // edge without one carries exactly the tile side it lies on. A polygon
-// naming itself fails, as it never runs its own edge backward.
-MNAV_NODISCARD static bool Linked(const mnavPolyMesh* mesh, int32_t p)
+// naming itself fails, as it never runs its own edge backward. Notes in
+// backs the first of the neighbor's edges with the same ends backward.
+MNAV_NODISCARD static bool Linked(mnavPolyMesh* mesh, int32_t p)
 {
     const mnavPolygon* polygon = &mesh->polygons[p];
     for (int32_t k = 0; k < polygon->count; ++k)
@@ -496,6 +502,7 @@ MNAV_NODISCARD static bool Linked(const mnavPolyMesh* mesh, int32_t p)
         uint16_t n = polygon->neighbors[k];
         if (n == MNAV_NO_INDEX)
         {
+            mesh->backs[p * MNAV_POLYGON_VERTICES + k] = UINT8_MAX;
             if (polygon->sides[k] !=
                 SideOf(&mesh->vertices[a], &mesh->vertices[b], mesh->tileCells))
             {
@@ -505,12 +512,14 @@ MNAV_NODISCARD static bool Linked(const mnavPolyMesh* mesh, int32_t p)
         }
         const mnavPolygon* other = &mesh->polygons[n];
         bool back = false;
+        int32_t found = -1;
         for (int32_t j = 0; j < other->count; ++j)
         {
-            back =
-                back || (other->vertices[j] == b && other->vertices[(j + 1) % other->count] == a &&
-                         other->neighbors[j] == p);
+            bool runs = other->vertices[j] == b && other->vertices[(j + 1) % other->count] == a;
+            found = found < 0 && runs ? j : found;
+            back = back || (runs && other->neighbors[j] == p);
         }
+        mesh->backs[p * MNAV_POLYGON_VERTICES + k] = (uint8_t)found;
         if (polygon->sides[k] != 0 || !back)
         {
             return false;
