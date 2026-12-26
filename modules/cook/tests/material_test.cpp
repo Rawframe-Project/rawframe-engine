@@ -184,11 +184,20 @@ std::optional<ShaderTools> shaderTools() {
     if (kSlangc == nullptr || kPath == nullptr || !fs::exists(kSlangc)) {
         return std::nullopt;
     }
+#if defined(_WIN32)
+    constexpr char kSeparator = ';';
+    constexpr std::string_view kProgram = "python.exe";
+#else
+    constexpr char kSeparator = ':';
+    constexpr std::string_view kProgram = "python3";
+#endif
     std::string_view path{kPath};
     while (!path.empty()) {
-        const std::size_t kEnd = std::min(path.find(':'), path.size());
-        const fs::path kPython = fs::path{std::string{path.substr(0, kEnd)}} / "python3";
-        if (fs::exists(kPython)) {
+        const std::size_t kEnd = std::min(path.find(kSeparator), path.size());
+        const std::string_view kFolder = path.substr(0, kEnd);
+        const fs::path kPython = fs::path{std::string{kFolder}} / kProgram;
+        // Windows' WindowsApps holds python.exe that opens the Store.
+        if (!kFolder.ends_with("WindowsApps") && fs::is_regular_file(kPython)) {
             return ShaderTools{.python = kPython,
                                .generator = RAWFRAME_SHADER_GENERATOR,
                                .identity = base::sha256(readText(RAWFRAME_SHADER_GENERATOR))};
