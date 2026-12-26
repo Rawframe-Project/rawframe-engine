@@ -16,6 +16,7 @@
 //       ]
 //     }
 
+#include "rawframe/base/threads.h"
 #include "rawframe/composition/participant.h"
 #include "rawframe/content/catalog.h"
 #include "rawframe/result/result.h"
@@ -94,6 +95,19 @@ inline constexpr std::size_t kMaximumLoadingLayers = 16;
 /// are read before the player sees any of it.
 inline constexpr std::uint32_t kMaximumLoadingSide = 4096;
 inline constexpr std::size_t kMaximumLoadingBytes = std::size_t{96} << 20U;
+/// The most an image of these sides takes of them, whatever form it is cooked to:
+/// four bytes a pixel, with each smaller level, and what a file says of itself.
+[[nodiscard]] constexpr std::size_t loadingImageBytes(std::uint32_t width, std::uint32_t height) noexcept {
+    std::size_t bytes = 1024;
+    for (;;) {
+        bytes += std::size_t{width} * height * 4;
+        if (width <= 1 && height <= 1) {
+            return bytes;
+        }
+        width = width > 1 ? width / 2 : 1;
+        height = height > 1 ? height / 2 : 1;
+    }
+}
 
 /// Reads a `ui.loading` document of format version 1: canonical bytes, the
 /// members above alone, and none written at its default.
@@ -107,42 +121,51 @@ struct LoadingPicture {
 };
 
 /// Where whoever reads a game puts its picture for whoever draws the loading,
-/// each on a thread of its own. Lent by a program with a window.
+/// each on a thread of its own. Lent by a program with a window. It keeps the
+/// picture until it is taken, and none that nobody waits for.
 class LoadingPlace {
 public:
+    /// The game's picture, none where it has none of its own, or why it cannot be
+    /// shown: a game is not refused for its loading.
+    using Answer = result::Result<std::shared_ptr<const LoadingPicture>>;
+
     /// Whoever draws asks for one, saying what an image is to be. It is done
     /// before the game is read, since the drawing starts ahead.
     void ask(const content::AdmittedRepresentation& image) {
-        const std::scoped_lock kLock{mutex_};
+        const std::lock_guard kLock{mutex_};
         asked_ = image;
         // A game played before in the same window had its own.
-        answered_ = false;
-        picture_.reset();
+        answer_.reset();
+    }
+    /// Whoever draws waits no longer.
+    void leave() {
+        const std::lock_guard kLock{mutex_};
+        asked_.reset();
+        answer_.reset();
     }
     [[nodiscard]] std::optional<content::AdmittedRepresentation> asked() const {
-        const std::scoped_lock kLock{mutex_};
+        const std::lock_guard kLock{mutex_};
         return asked_;
     }
-    /// The game's picture, or none where it has none of its own.
-    void answer(std::shared_ptr<const LoadingPicture> picture) {
-        const std::scoped_lock kLock{mutex_};
-        answered_ = true;
-        picture_ = std::move(picture);
+    void answer(Answer answer) {
+        const std::lock_guard kLock{mutex_};
+        if (asked_.has_value()) {
+            answer_.emplace(std::move(answer));
+        }
     }
-    [[nodiscard]] bool answered() const {
-        const std::scoped_lock kLock{mutex_};
-        return answered_;
-    }
-    [[nodiscard]] std::shared_ptr<const LoadingPicture> picture() const {
-        const std::scoped_lock kLock{mutex_};
-        return picture_;
+    /// The answer once there is one, and the end of the asking.
+    [[nodiscard]] std::optional<Answer> take() {
+        const std::lock_guard kLock{mutex_};
+        if (answer_.has_value()) {
+            asked_.reset();
+        }
+        return std::exchange(answer_, std::nullopt);
     }
 
 private:
-    mutable std::mutex mutex_;
+    mutable base::Mutex mutex_;
     std::optional<content::AdmittedRepresentation> asked_;
-    std::shared_ptr<const LoadingPicture> picture_;
-    bool answered_ = false;
+    std::optional<Answer> answer_;
 };
 
 inline constexpr composition::Capability<LoadingPlace> kLoadingPlace{"rawframe.world_kest.loading_place"};

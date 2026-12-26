@@ -99,8 +99,7 @@ result::Status checkLoadingImages(const world_kest::LoadingLayers& loading,
             return unreadable(
                 "a loading's image is a picture of 4096 pixels a side at the most", kTexture->path, kImage.error());
         }
-        // With its smaller levels, and as large as a format makes it.
-        bytes += kImage->rgba.size() / 3 * 4;
+        bytes += world_kest::loadingImageBytes(kImage->width, kImage->height);
         if (bytes > world_kest::kMaximumLoadingBytes) {
             return refuse("a loading's images together take 96 MiB of memory at the most", kTexture->path);
         }

@@ -45,6 +45,11 @@ result::Result<composition::ParticipantOwner> makeGameFiles(composition::Partici
                             code(WorldKestError::UnknownName),
                             "a game is named by kest.game or kest.game_resource, not both");
     }
+    // From files there is no picture, since their images are not cooked: said
+    // before they are read, so that the engine's own bar does not wait for it.
+    if (loading != nullptr && !kResource) {
+        loading->answer(nullptr);
+    }
     if (kPath) {
         game_content::GameContent* content = nullptr;
         if (context.has(game_content::kGameContent.name)) {
@@ -85,10 +90,6 @@ result::Result<composition::ParticipantOwner> makeGameFiles(composition::Partici
         RAWFRAME_TRY_ASSIGN(game_content::GameContent * content, context.capability(game_content::kGameContent));
         RAWFRAME_TRY_ASSIGN(participant->files,
                             GameFiles::fromContent(*content, content::ResourceId{kId.value}, kHelpers, loading));
-    }
-    // From files there is no picture: their images are not cooked.
-    if (loading != nullptr && !loading->answered()) {
-        loading->answer(nullptr);
     }
     // An editor's preview hides a layer, which its client sees only
     // replicated; its server is told the same, so both agree.

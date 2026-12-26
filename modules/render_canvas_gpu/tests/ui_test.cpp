@@ -741,9 +741,9 @@ RAWFRAME_TEST(AGamesOwnLoadingMovesByHowFarItIs) {
     RAWFRAME_EXPECT(kAt(1'000, 4)->boxes.size() == 1);
     // Over that ground a line from its left edge to its right, half way down it,
     // and a picture at the line's head.
-    world_kest::LoadingPicture picture;
-    picture.layers.ground = 0xFFFFFFFF;
-    picture.layers.layers = {
+    world_kest::LoadingLayers picture;
+    picture.ground = 0xFFFFFFFF;
+    picture.layers = {
         {.name = "ground", .image = 5, .fit = world_kest::LoadingFit::Cover},
         {.name = "line",
          .on = 0,
@@ -752,7 +752,7 @@ RAWFRAME_TEST(AGamesOwnLoadingMovesByHowFarItIs) {
          .width = {.to = {.share = 1}},
          .height = {{0, 4}, {0, 4}}},
         {.name = "head", .on = 1, .image = 7, .x = {{1, -100}, {1, -100}}, .width = {{0, 100}, {0, 100}}}};
-    screen.shows(std::make_shared<const world_kest::LoadingPicture>(picture), {{5, 2.0F}, {7, 1.0F}});
+    screen.shows(std::make_shared<const world_kest::LoadingLayers>(picture), {{5, 2.0F}, {7, 1.0F}});
     const ui::DrawList* list = kAt(1'010, 4);
     // Nothing is done: the line has no length and is not drawn. The ground's
     // picture fills the view, 210 of its 1500 pixels cut above and below.
@@ -773,7 +773,7 @@ RAWFRAME_TEST(AGamesOwnLoadingMovesByHowFarItIs) {
     RAWFRAME_EXPECT(std::abs(screen.strength() - 0.5F) < 0.01F && list->boxes[0].fill[3] == 1 &&
                     list->images[1].tint[3] == 1);
     // One that takes no time goes at once.
-    picture.layers.fade = 0;
-    screen.shows(std::make_shared<const world_kest::LoadingPicture>(picture));
+    picture.fade = 0;
+    screen.shows(std::make_shared<const world_kest::LoadingLayers>(picture));
     RAWFRAME_EXPECT(kAt(9'140, 0, true) == nullptr && screen.gone());
 }

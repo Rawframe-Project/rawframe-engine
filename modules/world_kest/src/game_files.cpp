@@ -190,9 +190,6 @@ std::vector<std::string> documentNames(const GameDescription& description) {
     if (!description.ui.empty()) {
         names.push_back(description.ui);
     }
-    if (!description.loading.empty()) {
-        names.push_back(description.loading);
-    }
     if (description.audio) {
         names.push_back(description.audio->mixer);
         if (!description.audio->acoustics.empty()) {
@@ -981,11 +978,10 @@ namespace {
 
 /// What the game shows while the rest of it is read; none where it says nothing
 /// of it or nobody draws it.
-result::Result<std::shared_ptr<const LoadingPicture>>
-loadingPictureOf(game_content::GameContent& content,
-                 const GameDescription& description,
-                 const CookedGame& cooked,
-                 const std::optional<content::AdmittedRepresentation>& image) {
+LoadingPlace::Answer loadingPictureOf(game_content::GameContent& content,
+                                      const GameDescription& description,
+                                      const CookedGame& cooked,
+                                      const std::optional<content::AdmittedRepresentation>& image) {
     if (description.loading.empty() || !image.has_value()) {
         return nullptr;
     }
@@ -1016,8 +1012,7 @@ loadingPictureOf(game_content::GameContent& content,
             std::string read,
             readResource(content.store(),
                          content::ResourceRef{.id = content::ResourceId{kTexture->texture}, .type = image->type}));
-        // A cooked texture is held as it lies in memory, so its bytes are what
-        // it takes there.
+        // The cook counts at least as much (`loadingImageBytes`).
         bytes += read.size();
         if (bytes > kMaximumLoadingBytes) {
             return invalid("a loading's images take more than they may", layer.name);
@@ -1067,8 +1062,7 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
     game.text_ = kCooked.text;
     RAWFRAME_TRY_ASSIGN(game.description_, parseGame(game.text_));
     if (loading != nullptr) {
-        RAWFRAME_TRY_ASSIGN(auto picture, loadingPictureOf(content, game.description_, kCooked, loading->asked()));
-        loading->answer(std::move(picture));
+        loading->answer(loadingPictureOf(content, game.description_, kCooked, loading->asked()));
     }
     for (std::string& name : documentNames(game.description_)) {
         const CookedGameFile* const kFile = kCooked.file(name);

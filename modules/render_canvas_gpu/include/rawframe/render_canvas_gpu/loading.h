@@ -39,7 +39,7 @@ public:
     /// What the game shows in place of the bar, from now on; null for nothing
     /// of its own. Until it is known the bar waits, `kLoadingUnknown` at most.
     /// `shapes` has how wide each of its images is for its height.
-    void shows(std::shared_ptr<const world_kest::LoadingPicture> picture,
+    void shows(std::shared_ptr<const world_kest::LoadingLayers> picture,
                std::map<std::uint64_t, float> shapes = {}) noexcept {
         picture_ = std::move(picture);
         shapes_ = std::move(shapes);
@@ -72,7 +72,7 @@ private:
     void bar(float told, float width, float height);
 
     LoadingShare share_;
-    std::shared_ptr<const world_kest::LoadingPicture> picture_;
+    std::shared_ptr<const world_kest::LoadingLayers> picture_;
     std::map<std::uint64_t, float> shapes_;
     bool known_ = false;
     ui::DrawList list_;

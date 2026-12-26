@@ -59,7 +59,7 @@ const ui::DrawList* LoadingScreen::at(
             whole_ = now;
         }
     }
-    const float kFades = picture_ != nullptr ? picture_->layers.fade : secondsOf(kLoadingFades);
+    const float kFades = picture_ != nullptr ? picture_->fade : secondsOf(kLoadingFades);
     const float kFading = !whole_.has_value() ? 0 : kFades > 0 ? secondsOf(now - *whole_) / kFades : 1;
     if (kFading >= 1) {
         gone_ = true;
@@ -72,7 +72,7 @@ const ui::DrawList* LoadingScreen::at(
     list_.scale = scale;
     // The bar's share follows the true one rather than jump with it.
     drawn_ += (share_.share() - drawn_) * (1 - std::exp(-kPassed * 8));
-    const std::array<float, 3> kGround = picture_ != nullptr ? linearOf(picture_->layers.ground, 1) : kLoadingGround;
+    const std::array<float, 3> kGround = picture_ != nullptr ? linearOf(picture_->ground, 1) : kLoadingGround;
     add({.x = 0, .y = 0, .width = width, .height = height}, 0, {kGround[0], kGround[1], kGround[2], 1});
     const execution::MonotonicDuration kFor = now - *began_;
     if (picture_ != nullptr) {
@@ -103,8 +103,8 @@ void LoadingScreen::layers(float seconds, float width, float height) {
     };
     // What the layers on each have their shares of.
     std::vector<ui::Rect> frames;
-    frames.reserve(picture_->layers.layers.size());
-    for (const world_kest::LoadingLayer& layer : picture_->layers.layers) {
+    frames.reserve(picture_->layers.size());
+    for (const world_kest::LoadingLayer& layer : picture_->layers) {
         const ui::Rect kOn = layer.on.has_value() ? frames[*layer.on] : ui::Rect{0, 0, width, height};
         const float kSway = layer.sway * kPixel * std::sin(seconds / layer.every * 2 * 3.14159265F);
         ui::Rect rect{.x = kOn.x + kAt(layer.x, kOn.width),
