@@ -262,6 +262,9 @@ fn sample(into: [controls.Stick]) {
     into[0].aimX = f32(world.x)
     into[0].aimY = f32(world.y)
     into[0].fire = back.x + f32(back.failure) * 1000.0
+    if view.loading() {
+        into[0].fire = -1.0
+    }
 }
 )";
 
@@ -270,13 +273,15 @@ fn sample(into: [controls.Stick]) {
 RAWFRAME_TEST(TheSampleReadsThePlayersView) {
     input::Feed feed;
     view::PlayerViews views;
+    view::Covering covering;
     SourceSettings settings{.game = &gameAt("runners/runners.game",
                                             "sample sample.kest sample",
                                             "sample pointed.kest sample",
                                             {{"pointed.kest", std::string{kPointed}}}),
                             .inputSize = sizeof(Stick),
                             .feed = &feed,
-                            .views = &views};
+                            .views = &views,
+                            .covering = &covering};
     auto sources = makeInputSources(settings);
     RAWFRAME_EXPECT(sources.has_value());
     if (!sources.has_value()) {
@@ -290,6 +295,11 @@ RAWFRAME_TEST(TheSampleReadsThePlayersView) {
     }
     // Before the presentation tells a view, and for a bot always: no view.
     const Stick kNone{1000, 111, 0, 0, 1000};
+    RAWFRAME_EXPECT(play(**player, 1)[0] == kNone);
+    // While the game loads its player is told so, and a bot is not.
+    covering.tell(true);
+    RAWFRAME_EXPECT(play(**player, 1)[0][4] == -1 && play(**bot, 1)[0] == kNone);
+    covering.tell(false);
     RAWFRAME_EXPECT(play(**player, 1)[0] == kNone);
     // The canvas's view, the window's right half: its place, and view
     // point (320, 180) a quarter of its height above its middle, which is

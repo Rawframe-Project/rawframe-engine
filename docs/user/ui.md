@@ -53,6 +53,7 @@ While the screen is up, neither the game nor its UI gets the player's keys, pres
 
 - The bar never goes back. When more turns out to be needed, it goes slower.
 - A picture that lacks something for good, such as a mesh that cannot be read, is shown once nothing more has come for five seconds. A pipeline that is still being compiled counts as something coming, however long it takes; one that takes longer than a minute is named in the log (`pipeline_slow`), so a driver that never ends one is not taken for a server that does not answer. A render texture is not waited for: it fills in as it is drawn.
+- **A game that is to begin with its player** asks `view.loading()` of `rawframe.view` in its sample function, and sends what it gives in its input. It is true until the screen begins to fade; a bot's is always false. The server runs from the moment it starts, so a race or a ride that does not wait has begun before anybody sees it.
 - A game may show [a picture of its own](#a-loading-picture-of-the-games-own) in place of the ground and the bar.
 - `render.loading_screen = false` leaves the screen out. A run with `render.capture` never has it, nor has a headset, nor a preview while an editor looks into it.
 

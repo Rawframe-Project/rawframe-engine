@@ -586,6 +586,9 @@ fn clear(count: i32, views: [canvas.Camera]) {
                                  const std::array<double, 2>& /*world*/) const noexcept override {
             return {};
         }
+        bool loading() const noexcept override {
+            return false;
+        }
     } seen;
     (*presentation)->askUi(&covered, 0);
     (*presentation)->seeThrough(&seen, 0);

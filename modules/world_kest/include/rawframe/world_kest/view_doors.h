@@ -69,6 +69,9 @@ public:
                                                      const std::array<float, 2>& point) const noexcept = 0;
     [[nodiscard]] virtual ViewPoint world2DToPoint(std::size_t player,
                                                    const std::array<double, 2>& world) const noexcept = 0;
+    /// Whether the game's loading still covers every view, so that nobody sees
+    /// the game yet.
+    [[nodiscard]] virtual bool loading() const noexcept = 0;
 };
 
 inline constexpr composition::Capability<ViewQueries> kViewQueries{"rawframe.world_kest.view_queries"};
@@ -83,6 +86,7 @@ struct ViewDoorContext {
 /// `View.worldToPoint` through the player's scene camera, `View.pointToWorld2D`
 /// and `View.world2DToPoint` through its canvas camera. Each answers a failure
 /// number, never a NaN; for a null `context`, as in every simulation, `kNoView`.
+/// And `View.loading`, false for a null `context` and for a bot, which nobody waits for.
 /// They read and change nothing else, so each is safe for untrusted code.
 /// `context` outlives every machine started with the table.
 [[nodiscard]] result::Status addViewDoors(kest::DoorTable& doors, const ViewDoorContext* context);

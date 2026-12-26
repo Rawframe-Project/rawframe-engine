@@ -11,6 +11,7 @@ constexpr kest::Parameter kReal{kest::Slot::F64};
 constexpr std::array<kest::Parameter, 2> kPointTakes = {kFloat, kFloat};
 constexpr std::array<kest::Parameter, 3> kWorldTakes = {kReal, kReal, kReal};
 constexpr std::array<kest::Parameter, 2> kWorld2DTakes = {kReal, kReal};
+constexpr std::array<kest::Parameter, 1> kLoadingGives = {kest::Parameter{kest::Slot::Bool}};
 constexpr std::array<kest::Parameter, 1> kPlaceGives = {kest::Parameter{kest::Slot::Value, "rawframe.view.Place"}};
 constexpr std::array<kest::Parameter, 1> kRayGives = {kest::Parameter{kest::Slot::Value, "rawframe.view.Ray"}};
 constexpr std::array<kest::Parameter, 1> kPointGives = {kest::Parameter{kest::Slot::Value, "rawframe.view.Point"}};
@@ -54,6 +55,11 @@ template <auto kAsk> void askedDoor(kest::DoorCall& call, void* context) noexcep
     }
 }
 
+void loading(kest::DoorCall& call, void* context) noexcept {
+    const auto* kOf = static_cast<const ViewDoorContext*>(context);
+    call.answerBoolean(kOf != nullptr && kOf->queries != nullptr && kOf->queries->loading());
+}
+
 } // namespace
 
 result::Status addViewDoors(kest::DoorTable& doors, const ViewDoorContext* context) {
@@ -62,6 +68,11 @@ result::Status addViewDoors(kest::DoorTable& doors, const ViewDoorContext* conte
                                       .function = &askedDoor<&scenePlace>,
                                       .context = kContext,
                                       .gives = kPlaceGives,
+                                      .safeForUntrusted = true}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "View.loading",
+                                      .function = &loading,
+                                      .context = kContext,
+                                      .gives = kLoadingGives,
                                       .safeForUntrusted = true}));
     RAWFRAME_TRY(doors.add(kest::Door{.name = "View.canvasPlace",
                                       .function = &askedDoor<&canvasPlace>,
