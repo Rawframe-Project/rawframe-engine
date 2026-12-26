@@ -12,7 +12,6 @@
 #include "snapshot_values.h"
 
 #include "body_state.h"
-#include "joint.h"
 #include "joint_solver.h"
 #include "shape.h"
 
@@ -171,39 +170,22 @@ M3_NODISCARD static bool StaticGeometryValid(const m3Incoming* inc)
 
 // --- Rotations -----------------------------------------------------------------
 
-// A rotation the engine could hold: within the band of unit length its
-// setters accept. Rotation code assumes unit length; a long one scales
-// what it rotates.
-M3_NODISCARD static bool UnitQuat(const uint8_t* block, size_t stride, size_t at, int32_t i)
-{
-    m3Quat q;
-    memcpy(&q, block + stride * (size_t)i + at, sizeof(q));
-    float qq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-    return qq > 0.98f && qq < 1.02f;
-}
-
-// A joint's target rotation as its create and setters keep it: on a
-// spherical joint, a target its setter takes, by the setter's own rule; a
-// unit rotation on a motor joint's aim, which its setter normalizes; the
-// identity on every other type that has one. A wheel joint's slots hold
-// its steering drive's hertz, damping and effort, bounded in
-// snapshot_bounds.c.
+// A joint's target rotation as its create and setters keep it: a unit
+// rotation on a spherical and on a motor joint, the identity on every other
+// type that has one. A wheel joint's slots hold its steering drive's hertz,
+// damping and effort, bounded in snapshot_bounds.c.
 M3_NODISCARD static bool TargetRotationValid(uint8_t type, const uint8_t* block, int32_t j)
 {
     if (type == (uint8_t)m3_wheelJoint)
     {
         return true;
     }
-    if (type == (uint8_t)m3_motorJoint)
+    if (type == (uint8_t)m3_sphericalJoint || type == (uint8_t)m3_motorJoint)
     {
-        return UnitQuat(block, sizeof(m3Quat), 0, j);
+        return m3InUnitQuat(block, sizeof(m3Quat), 0, j);
     }
     m3Quat q;
     memcpy(&q, block + sizeof(m3Quat) * (size_t)j, sizeof(q));
-    if (type == (uint8_t)m3_sphericalJoint)
-    {
-        return m3JointTargetValid(type, 0.0f, q);
-    }
     return q.x == 0.0f && q.y == 0.0f && q.z == 0.0f && q.w == 1.0f;
 }
 
@@ -219,8 +201,8 @@ M3_NODISCARD static bool RotationsValid(const m3Incoming* inc)
     size_t rot = offsetof(m3Transform, q);
     for (int32_t b = 0; b < m3InUsed(inc, m3_pool_body); ++b)
     {
-        if (bodyAlive[b] != 0 &&
-            (!UnitQuat(poses, xf, rot, b) || (hasTarget[b] != 0 && !UnitQuat(targets, xf, rot, b))))
+        if (bodyAlive[b] != 0 && (!m3InUnitQuat(poses, xf, rot, b) ||
+                                  (hasTarget[b] != 0 && !m3InUnitQuat(targets, xf, rot, b))))
         {
             return false;
         }
@@ -229,7 +211,7 @@ M3_NODISCARD static bool RotationsValid(const m3Incoming* inc)
     const uint8_t* offsets = m3InField(inc, offsetof(m3World, shapes.shapeLocalRot));
     for (int32_t s = 0; s < m3InUsed(inc, m3_pool_shape); ++s)
     {
-        if (shapeAlive[s] != 0 && !UnitQuat(offsets, sizeof(m3Quat), 0, s))
+        if (shapeAlive[s] != 0 && !m3InUnitQuat(offsets, sizeof(m3Quat), 0, s))
         {
             return false;
         }
@@ -241,9 +223,9 @@ M3_NODISCARD static bool RotationsValid(const m3Incoming* inc)
     const uint8_t* types = m3InField(inc, offsetof(m3World, joints.jointType));
     for (int32_t j = 0; j < m3InUsed(inc, m3_pool_joint); ++j)
     {
-        if (jointAlive[j] != 0 &&
-            (!UnitQuat(frameA, sizeof(m3Quat), 0, j) || !UnitQuat(frameB, sizeof(m3Quat), 0, j) ||
-             !TargetRotationValid(types[j], target, j)))
+        if (jointAlive[j] != 0 && (!m3InUnitQuat(frameA, sizeof(m3Quat), 0, j) ||
+                                   !m3InUnitQuat(frameB, sizeof(m3Quat), 0, j) ||
+                                   !TargetRotationValid(types[j], target, j)))
         {
             return false;
         }

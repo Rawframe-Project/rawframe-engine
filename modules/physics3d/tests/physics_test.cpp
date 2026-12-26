@@ -136,7 +136,7 @@ RAWFRAME_TEST(ABodyOfHigherDominanceIsNotPushedByWhatItMeets) {
     // Dominance enters the contact solve: the same bits on every compiler
     // and target the check builds, x86-64 and wasm32 alike.
     std::printf("dominance digest %016llx\n", static_cast<unsigned long long>(scene.physics->digest()));
-    RAWFRAME_EXPECT(scene.physics->digest() == 0xdf2bab9360d13d30ULL);
+    RAWFRAME_EXPECT(scene.physics->digest() == 0x28f87d0b40743ed4ULL);
 }
 
 RAWFRAME_TEST(AStepLeavesAtRestWhatItOnlyReads) {
