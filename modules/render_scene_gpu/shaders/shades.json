@@ -28,7 +28,8 @@
     {"table": 0, "slot": 9, "kind": "sampled_texture", "stages": ["fragment"],
      "sample_type": "float", "view_dimension": "2d", "multisampled": false},
     {"table": 0, "slot": 10, "kind": "sampled_texture", "stages": ["fragment"],
-     "sample_type": "float", "view_dimension": "2d", "multisampled": false}
+     "sample_type": "float", "view_dimension": "2d", "multisampled": false},
+    {"table": 0, "slot": 11, "kind": "read_only_storage_buffer", "stages": ["fragment"], "min_size": 16}
   ],
   "constants": []
 }
