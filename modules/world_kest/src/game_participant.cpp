@@ -326,7 +326,7 @@ public:
         RAWFRAME_TRY(queues_->addDoors(doors));
         log_ = std::make_unique<GameLog>(logSettings_);
         RAWFRAME_TRY(log_->addDoors(doors));
-        staging_ = {messages_.get(), commands_.get(), queues_.get(), log_.get(), nullptr};
+        staging_ = {messages_.get(), commands_.get(), queues_.get(), log_.get(), &doorContext_.held, nullptr};
         for (const GameEffect& effect : game_.effects) {
             effectClasses_.push_back(effect.effectClass);
         }
@@ -1237,7 +1237,7 @@ private:
     std::unique_ptr<QueueDoors> queues_;
     LogSettings logSettings_;
     std::unique_ptr<GameLog> log_;
-    std::array<KestStaging*, 5> staging_{};
+    std::array<KestStaging*, 6> staging_{};
     std::vector<world_replication::EffectClass> effectClasses_;
     /// Before the systems, so it outlives the machine that calls it.
     GameDebugging debugging_;

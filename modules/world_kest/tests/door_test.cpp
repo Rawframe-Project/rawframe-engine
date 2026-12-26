@@ -94,9 +94,12 @@ void play(std::string_view name, std::uint64_t ticks, const Check& check, diagno
     simulation = nullptr;
 }
 
-/// The calls the poke made on its last run.
-std::uint32_t callsMade(world::World& world) {
-    const auto kPoke = world.registry().find(schema::ComponentTypeId::fromText("13fbb802-8fea-4b06-a6c7-01d749ff4b0e"));
+constexpr auto kPokes = schema::ComponentTypeId::fromText("13fbb802-8fea-4b06-a6c7-01d749ff4b0e");
+
+/// The calls the system that writes `component`, the poke unless told, made on
+/// its last run that ended.
+std::uint32_t callsMade(world::World& world, schema::ComponentTypeId component = kPokes) {
+    const auto kPoke = world.registry().find(component);
     const std::array<world::ColumnTerm, 1> kTerms = {world::ColumnTerm{*kPoke, world::Access::Read}};
     auto query = world::ColumnQuery::resolve(kTerms, world.registry());
     std::uint32_t calls = 0;
@@ -113,8 +116,11 @@ std::uint32_t callsMade(world::World& world) {
 RAWFRAME_TEST(EveryThreeDimensionalQueryAnswersHostileValues) {
     play("hostile3d.game", 30, [](world::World& world) {
         // Ten kinds of value, in each of seven arguments and in all at once,
-        // through six doors.
-        RAWFRAME_EXPECT(callsMade(world) == 10 * 8 * 6);
+        // through ten doors.
+        RAWFRAME_EXPECT(callsMade(world) == 10 * 8 * 10);
+        // One that asks without end pays for what it is told of, and is stopped.
+        RAWFRAME_EXPECT(callsMade(world, schema::ComponentTypeId::fromText("5d1c0f6e-0c5b-4c0f-9d5e-6a2f1b7e8c31")) ==
+                        0);
         auto bodies =
             *world::Query<world::Read<physics3d::Body3D>, world::Read<physics3d::Pose3D>>::resolve(world.registry());
         bodies.forEach(world, [](world::EntityHandle, const physics3d::Body3D& body, const physics3d::Pose3D& pose) {
@@ -125,7 +131,7 @@ RAWFRAME_TEST(EveryThreeDimensionalQueryAnswersHostileValues) {
 
 RAWFRAME_TEST(EveryTwoDimensionalQueryAnswersHostileValues) {
     play("hostile2d.game", 30, [](world::World& world) {
-        RAWFRAME_EXPECT(callsMade(world) == 10 * 6 * 6);
+        RAWFRAME_EXPECT(callsMade(world) == 10 * 6 * 10);
         auto bodies =
             *world::Query<world::Read<physics2d::Body2D>, world::Read<physics2d::Pose2D>>::resolve(world.registry());
         bodies.forEach(world, [](world::EntityHandle, const physics2d::Body2D& body, const physics2d::Pose2D& pose) {

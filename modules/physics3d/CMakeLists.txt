@@ -5,7 +5,7 @@
 rawframe_module(NAME physics3d
     SOURCES src/attachments.cpp src/characters.cpp src/components.cpp src/contacts.cpp src/drives.cpp src/geometry.cpp
             src/joints.cpp src/kept.cpp src/meshes.cpp
-            src/participant.cpp src/physics.cpp
+            src/participant.cpp src/physics.cpp src/probes.cpp
     DEPS terrain mesh physics wind world_runtime world_snapshot world composition schema execution diagnostics result base
 )
 target_link_libraries(rawframe_physics3d PRIVATE maul3d::maul3d)

@@ -445,7 +445,19 @@ struct Overlap3D {
     world::EntityHandle entity;
 };
 
-/// RayHit3D and Overlap3D as a script must declare them; their identities
+/// What is swept through the World or held into it: a shape and its sizes as a
+/// Body3D's, of no body. Not a component: a value a query takes.
+struct Probe3D {
+    std::uint8_t shape = 0;
+    float width = 0;
+    float height = 0;
+    float depth = 0;
+    /// A body that is not met, though it is there: the one that asks. None where
+    /// it is null.
+    world::EntityHandle without;
+};
+
+/// RayHit3D, Overlap3D and Probe3D as a script must declare them; their identities
 /// are none.
 [[nodiscard]] std::span<const schema::ComponentLayout> answerLayouts() noexcept;
 
