@@ -1,5 +1,6 @@
 #include "checkpoints.h"
 
+#include "rawframe/base/files.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/world_runtime/checkpoint.h"
@@ -70,20 +71,16 @@ result::Result<std::vector<std::byte>> readArtifact(const std::string& path, std
     return bytes;
 }
 
-/// Writes beside the target and renames, so a checkpoint is at its path
-/// only once it is whole.
-result::Status writeArtifact(const std::string& path, std::span<const std::byte> bytes) {
-    const std::string kPartial = path + ".partial";
-    std::FILE* file = std::fopen(kPartial.c_str(), "wb");
-    if (file == nullptr) {
-        return failed("the checkpoint cannot be written");
+/// A checkpoint is at its path only once it is whole, and takes an older one's
+/// place there. Nowhere where there are no files, as on the web.
+result::Status writeArtifact([[maybe_unused]] const std::string& path,
+                             [[maybe_unused]] std::span<const std::byte> bytes) {
+#if RAWFRAME_FILE_SYSTEM
+    if (base::replaceFile(path, bytes)) {
+        return {};
     }
-    const bool kWritten = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
-    if (std::fclose(file) != 0 || !kWritten || std::rename(kPartial.c_str(), path.c_str()) != 0) {
-        std::remove(kPartial.c_str());
-        return failed("the checkpoint cannot be written");
-    }
-    return {};
+#endif
+    return failed("the checkpoint cannot be written");
 }
 
 /// One capture past its safe point: sealed on the CPU executor, then
