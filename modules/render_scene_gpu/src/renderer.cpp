@@ -569,7 +569,17 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(stood->hold(*frame, share));
         const std::map<std::uint64_t, const HeldMesh*> kUsable = meshesOf(meshes, share);
         texturesOf(*frame, share);
-        now.take(*frame, kUsable, open.width, open.height, statistics.modelsLeftOut);
+        // The lamps' squares stay while what stands still in them does.
+        RAWFRAME_TRY_ASSIGN(const bool kKeeping, made(!frame->lightShadows.slots.empty(), Effect::KeptShadows));
+        shadows->plan(*frame,
+                      kUsable,
+                      kKeeping ? looksOf(*frame, *textures, *pipelines, statistics.frames)
+                               : std::vector<std::uint64_t>{},
+                      kKeeping);
+        statistics.lightSquares += frame->lightShadows.slots.size();
+        statistics.lightSquaresAnew += kKeeping ? static_cast<std::uint64_t>(std::ranges::count(shadows->anew(), 1))
+                                                : frame->lightShadows.slots.size();
+        now.take(*frame, kUsable, open.width, open.height, statistics.modelsLeftOut, shadows->anew());
         RAWFRAME_TRY(clumps->declare(*frame, kUsable, now.placed));
         unfinished = unfinished || clumps->waiting();
         RAWFRAME_TRY(stood->declare(*frame, kUsable, now.block, open.width, open.height, now.placed));
@@ -1176,6 +1186,7 @@ struct SceneRenderer::State {
         unfinished = unfinished || !submitted;
         held->ended(submitted, statistics);
         stood->ended(submitted);
+        shadows->ended(submitted);
         const std::uint64_t kUploaded = textures->statistics().texturesUploaded;
         const std::uint64_t kBytes = textures->statistics().uploadBytes;
         textures->ended(submitted);

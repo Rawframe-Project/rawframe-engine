@@ -224,9 +224,10 @@ enum class Effect : std::uint8_t {
     LocalExposure,
     Land,
     LampShades,
-    MirrorSight
+    MirrorSight,
+    KeptShadows
 };
-inline constexpr std::size_t kEffects = 21;
+inline constexpr std::size_t kEffects = 22;
 
 /// The scene's shaders, samplers, and pipelines: what every
 /// frame draws with asked of the device at once, each effect's when a view
@@ -258,6 +259,7 @@ struct Pipelines {
     mrhiShaderId sightShader{};
     mrhiShaderId skiesShader{};
     mrhiShaderId landShader{};
+    mrhiShaderId keptShader{};
     mrhiShaderId resolveShader{};
     mrhiShaderId reexposeShader{};
     mrhiShaderId postShader{};
@@ -327,6 +329,9 @@ struct Pipelines {
     Asked landSeed;
     Asked landBegin;
     Asked landReach;
+    /// A lamp's shadow square emptied, and begun with what was kept of it.
+    Asked keptEmpty;
+    Asked keptRestore;
     Asked lit;
     /// The masked models lit only where their depth is the prepass's.
     Asked maskedLit;

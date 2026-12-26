@@ -9,7 +9,7 @@
 
 namespace rawframe::render_scene_gpu {
 
-result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square> squares) {
+result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square> squares, mrhiResourceId kept) {
     mrhiDevice* native = with.native;
     const Pipelines& pipelines = *with.pipelines;
     if (const mrhiResult kOutcome = mrhiPass_Begin(native, pass); kOutcome != mrhi_success) {
@@ -22,7 +22,7 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
         return drawRun(native, pass, run, boundMesh, with.instances, placed);
     };
     for (const Square& kSquare : squares) {
-        if (kSquare.casters->empty()) {
+        if (kSquare.casters->empty() && kSquare.under == Square::Under::Map) {
             continue;
         }
         // The cascade's square, then the material's bindings, as the
@@ -43,6 +43,18 @@ result::Status cast(const Casting& with, mrhiPassId pass, std::span<const Square
         if (const mrhiResult kOutcome = mrhiPass_SetViewport(native, pass, &kSquare.viewport);
             kOutcome != mrhi_success) {
             return failed("a shadow square could not be set up", kOutcome);
+        }
+        if (kSquare.under != Square::Under::Map) {
+            const bool kRestored = kSquare.under == Square::Under::Kept;
+            const mrhiBinding kFrom = depthAt(0, kept);
+            if (mrhiResult outcome = mrhi_success;
+                (outcome = mrhiPass_SetGraphicsPipeline(
+                     native, pass, kRestored ? pipelines.keptRestore.pipeline : pipelines.keptEmpty.pipeline)) !=
+                    mrhi_success ||
+                (outcome = mrhiPass_SetBindings(native, pass, 0, &kFrom, 1)) != mrhi_success ||
+                (outcome = mrhiPass_Draw(native, pass, 3, 1, 0, 0)) != mrhi_success) {
+                return failed("a kept shadow square could not be begun", outcome);
+            }
         }
         if (!kSquare.casters->solid.empty()) {
             mrhiGraphicsPipelineId set = pipelines.casting.pipeline;
@@ -168,7 +180,27 @@ mrhiAccess depthOf(mrhiResourceId resource) noexcept {
 
 } // namespace
 
-ShadowPasses::ShadowPasses(mrhiDevice* native, bool lights) noexcept : native_(native), lights_(lights) {
+ShadowPasses::ShadowPasses(mrhiDevice* native, bool lights) noexcept : native_(native), lights_(lights), kept_(native) {
+}
+
+void ShadowPasses::plan(const render_scene::SceneFrame& frame,
+                        const std::map<std::uint64_t, const HeldMesh*>& usable,
+                        std::span<const std::uint64_t> looks,
+                        bool keeps) {
+    keeps_ = keeps && !frame.lightShadows.slots.empty();
+    if (keeps_) {
+        kept_.plan(frame.lightShadows, usable, looks);
+    } else {
+        kept_.drop();
+    }
+}
+
+std::span<const std::uint8_t> ShadowPasses::anew() const noexcept {
+    return kept_.anew();
+}
+
+void ShadowPasses::ended(bool submitted) noexcept {
+    kept_.ended(submitted);
 }
 
 result::Status
@@ -211,12 +243,20 @@ ShadowPasses::declare(const render_scene::SceneFrame& frame, const FrameBlock& b
     slotBlocks_.clear();
     slotViews_.clear();
     slotViewports_.clear();
-    mrhiTextureDef atlasDef = mrhiDefaultTextureDef();
-    atlasDef.format = kShadowFormat;
-    atlasDef.width = std::max<std::uint32_t>(kLightShadows.side, 1);
-    atlasDef.height = atlasDef.width;
-    if (const mrhiResult kDeclared = mrhiDeclareTexture(native_, &atlasDef, &lightMap_); kDeclared != mrhi_success) {
-        return failed("the lights' shadow atlas could not be declared", kDeclared);
+    drawsStill_ = keeps_ && kept_.anyAnew();
+    drawsShown_ = !keeps_ || kept_.anyBegun();
+    if (keeps_) {
+        RAWFRAME_TRY(kept_.declare(kLightShadows.side));
+        lightMap_ = kept_.shown();
+    } else {
+        mrhiTextureDef atlasDef = mrhiDefaultTextureDef();
+        atlasDef.format = kShadowFormat;
+        atlasDef.width = std::max<std::uint32_t>(kLightShadows.side, 1);
+        atlasDef.height = atlasDef.width;
+        if (const mrhiResult kDeclared = mrhiDeclareTexture(native_, &atlasDef, &lightMap_);
+            kDeclared != mrhi_success) {
+            return failed("the lights' shadow atlas could not be declared", kDeclared);
+        }
     }
     mrhiBufferDef slotsDef = mrhiDefaultBufferDef();
     slotsDef.size = squareBytes();
@@ -308,6 +348,31 @@ result::Status ShadowPasses::addPasses(const std::vector<mrhiAccess>& reads, boo
         slotReads.push_back(wholeOf(kView, mrhi_accessUniform));
     }
     mrhiPassDef lightDef = drawnInto(lightMap_, slotReads);
+    // What is kept is drawn over; nothing is there before the first frame.
+    lightDef.depthTarget.depthLoad = keeps_ && !kept_.empty() ? mrhi_loadKeep : mrhi_loadClear;
+    if (drawsStill_) {
+        // One emptied reads none, but a draw has its whole table bound.
+        std::vector<mrhiAccess> stillReads = slotReads;
+        stillReads.push_back(depthOf(kept_.shown()));
+        mrhiPassDef stillDef = lightDef;
+        stillDef.accesses = stillReads.data();
+        stillDef.accessCount = static_cast<std::uint32_t>(stillReads.size());
+        stillDef.depthTarget.resource = kept_.still();
+        if (timer_ != nullptr) {
+            timer_->time(stillDef, "light shadows kept");
+        }
+        if (const mrhiResult kAdded = mrhiAddPass(native_, &stillDef, &stillPass_); kAdded != mrhi_success) {
+            return failed("the lights' kept shadow pass could not be added", kAdded);
+        }
+    }
+    if (!drawsShown_) {
+        return {};
+    }
+    if (keeps_) {
+        slotReads.push_back(depthOf(kept_.still()));
+        lightDef.accesses = slotReads.data();
+        lightDef.accessCount = static_cast<std::uint32_t>(slotReads.size());
+    }
     if (timer_ != nullptr) {
         timer_->time(lightDef, "light shadows");
     }
@@ -372,10 +437,30 @@ result::Status ShadowPasses::record(const Casting& with, const Placed& placed) {
         return {};
     }
     std::vector<Square> squares;
-    for (std::size_t at = 0; at < slotViews_.size(); ++at) {
-        squares.push_back({.view = slotViews_[at], .viewport = slotViewports_[at], .casters = &placed.slotRuns[at]});
+    if (drawsStill_) {
+        for (std::size_t at = 0; at < slotViews_.size(); ++at) {
+            if (kept_.anew()[at] != 0) {
+                squares.push_back({.view = slotViews_[at],
+                                   .viewport = slotViewports_[at],
+                                   .casters = &placed.stillRuns[at],
+                                   .under = Square::Under::Nothing});
+            }
+        }
+        RAWFRAME_TRY(cast(with, stillPass_, squares, kept_.shown()));
     }
-    return cast(with, lightPass_, squares);
+    if (!drawsShown_) {
+        return {};
+    }
+    squares.clear();
+    for (std::size_t at = 0; at < slotViews_.size(); ++at) {
+        if (!keeps_ || kept_.begun()[at] != 0) {
+            squares.push_back({.view = slotViews_[at],
+                               .viewport = slotViewports_[at],
+                               .casters = &placed.slotRuns[at],
+                               .under = keeps_ ? Square::Under::Kept : Square::Under::Map});
+        }
+    }
+    return cast(with, lightPass_, squares, keeps_ ? kept_.still() : mrhiResourceId{});
 }
 
 void ShadowPasses::readBy(std::vector<mrhiAccess>& reads) const {

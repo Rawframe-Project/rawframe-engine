@@ -546,6 +546,106 @@ RAWFRAME_TEST(AModelCastsAsItsEntitySays) {
                     kCasters({.x = 9, .y = 4, .z = -10, .qz = kQuarter, .qw = kQuarter}) == 5);
 }
 
+RAWFRAME_TEST(WhatRidesWithALampStandsStillToIt) {
+    // A lamp over a table with a cup on it in a coach, which goes on and turns;
+    // beneath it the ground, which does not go along.
+    Rig rig;
+    const world::EntityHandle kLamp = *rig.world.create();
+    PointLight light{.lumens = 800, .range = 6, .color = 0xFFFFFFFF, .shadows = true};
+    RAWFRAME_EXPECT(rig.world.insertErased(kLamp, *rig.schema->find(kPointId), &light).has_value());
+    RAWFRAME_EXPECT(rig.world.insert(kLamp, *rig.schema->key<physics3d::Pose3D>(), {}).has_value());
+    const world::EntityHandle kTable = rig.spawn(Model{.mesh = kBox, .scaleX = 2, .scaleY = 0.1F, .scaleZ = 2}, {});
+    const world::EntityHandle kCup = rig.spawn(Model{.mesh = kBox, .scaleX = 0.1F, .scaleY = 0.1F, .scaleZ = 0.1F}, {});
+    static_cast<void>(rig.spawn(Model{.mesh = kBox, .scaleX = 50, .scaleY = 0.1F, .scaleZ = 50},
+                                physics3d::Pose3D{.x = 1000, .y = -4, .z = -10, .qw = 1}));
+    float gone = 0;
+    const auto kGoOn = [&](float cup) -> const SceneFrame& {
+        gone += 0.3F;
+        const float kTurn = gone * 0.05F;
+        const auto kPlace = [&](world::EntityHandle entity, float x, float y, float z) {
+            const float kSin = std::sin(kTurn);
+            const float kCos = std::cos(kTurn);
+            RAWFRAME_EXPECT(rig.world
+                                .insert(entity,
+                                        *rig.schema->key<physics3d::Pose3D>(),
+                                        {.x = 1000 + double{(kCos * x) + (kSin * z)},
+                                         .y = double{y},
+                                         .z = -10 - double{gone} + double{(kCos * z) - (kSin * x)},
+                                         .qy = std::sin(kTurn / 2),
+                                         .qw = std::cos(kTurn / 2)})
+                                .has_value());
+        };
+        kPlace(kLamp, 0.5F, 0, 0);
+        kPlace(kTable, 0, -1.5F, 0);
+        kPlace(kCup, 1 - cup, -1.3F, 0);
+        return rig.frame({.eye = {1000, 0, -double{gone}}, .fovY = 1.5F, .near = 0.1F, .aspect = 1.5F});
+    };
+    const auto kSquares = [](const SceneFrame& frame) {
+        return frame.lightShadows.slots;
+    };
+    const auto kIn = [](const SceneFrame& frame, const ShadowSlot& slot, world::EntityHandle entity, bool still) {
+        const auto kAll = std::span{frame.lightShadows.casters}.subspan(slot.firstCaster, slot.casterCount);
+        return std::ranges::contains(
+            still ? kAll.first(slot.stillCount) : kAll.subspan(slot.stillCount), entity, &SceneDraw::entity);
+    };
+    static_cast<void>(kGoOn(0));
+    const std::vector<ShadowSlot> kAtFirst = kSquares(kGoOn(0));
+    RAWFRAME_EXPECT(kAtFirst.size() == 6);
+    for (int each = 0; each < 40; ++each) {
+        const SceneFrame& kFrame = kGoOn(0);
+        // The square below it holds all three; the table and the cup stand.
+        const ShadowSlot& kBelow = kFrame.lightShadows.slots[3];
+        RAWFRAME_EXPECT(kBelow.casterCount == 3 && kBelow.stillCount == 2 && kIn(kFrame, kBelow, kTable, true) &&
+                        kIn(kFrame, kBelow, kCup, true));
+        for (std::size_t face = 0; face < 6; ++face) {
+            RAWFRAME_EXPECT(kFrame.lightShadows.slots[face].still == kAtFirst[face].still);
+        }
+    }
+    // The cup is taken away over the table: the square is another one, and
+    // from then on the same, the cup drawn into it anew.
+    const std::uint64_t kWithout = kGoOn(0.2F).lightShadows.slots[3].still;
+    RAWFRAME_EXPECT(kWithout != kAtFirst[3].still);
+    const SceneFrame& kTaken = kGoOn(0.4F);
+    RAWFRAME_EXPECT(kTaken.lightShadows.slots[3].still == kWithout && kTaken.lightShadows.slots[3].stillCount == 1 &&
+                    kIn(kTaken, kTaken.lightShadows.slots[3], kCup, false));
+    // Put down, it joins the table after a while, and once.
+    std::vector<std::uint64_t> after;
+    for (int each = 0; each < 40; ++each) {
+        after.push_back(kGoOn(0.4F).lightShadows.slots[3].still);
+    }
+    RAWFRAME_EXPECT(after.front() == kWithout && after.back() != kWithout && std::ranges::unique(after).size() == 38 &&
+                    kGoOn(0.4F).lightShadows.slots[3].stillCount == 2);
+    // Six cups put down at once around another lamp, one on each side, join
+    // their squares over two frames.
+    Rig round;
+    const world::EntityHandle kMiddle = *round.world.create();
+    RAWFRAME_EXPECT(round.world.insertErased(kMiddle, *round.schema->find(kPointId), &light).has_value() &&
+                    round.world.insert(kMiddle, *round.schema->key<physics3d::Pose3D>(), {.z = -10}).has_value());
+    std::vector<world::EntityHandle> cups;
+    for (int each = 0; each < 6; ++each) {
+        cups.push_back(round.spawn(Model{.mesh = kBox, .scaleX = 0.1F, .scaleY = 0.1F, .scaleZ = 0.1F}, {}));
+    }
+    std::vector<std::ptrdiff_t> joined;
+    for (int each = 0; each < 40; ++each) {
+        const double kOut = each < 2 ? 1 + (0.5 * each) : 2;
+        for (std::size_t at = 0; at < cups.size(); ++at) {
+            const double kWay = at % 2 == 0 ? kOut : -kOut;
+            RAWFRAME_EXPECT(
+                round.world
+                    .insert(
+                        cups[at],
+                        *round.schema->key<physics3d::Pose3D>(),
+                        {.x = at / 2 == 0 ? kWay : 0, .y = at / 2 == 1 ? kWay : 0, .z = -10 + (at / 2 == 2 ? kWay : 0)})
+                    .has_value());
+        }
+        joined.push_back(std::ranges::count(
+            round.frame({.fovY = 1.5F, .near = 0.1F, .aspect = 1.5F}).lightShadows.slots, 1U, &ShadowSlot::stillCount));
+    }
+    const auto kFirst = std::ranges::find(joined, 4);
+    RAWFRAME_EXPECT(joined[2] == 0 && kFirst != joined.end() && std::next(kFirst) != joined.end() &&
+                    *std::prev(kFirst) == 0 && *std::next(kFirst) == 6 && joined.back() == 6);
+}
+
 RAWFRAME_TEST(ProbesInViewAreOrderedAsAPointTakesThemAndClustered) {
     // Far from the origin, so the boxes are placed relative to the eye.
     constexpr double kX = 100000;

@@ -509,7 +509,13 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
             for (const SceneDraw& kRun : casters) {
                 if (kLightShadows) {
-                    candidates.push_back({.draw = kRun, .center = center, .radius = radius, .half = half});
+                    const auto* const kProgram =
+                        kRun.material < frame.programs.size() ? frame.programs[kRun.material].get() : nullptr;
+                    candidates.push_back({.draw = kRun,
+                                          .center = center,
+                                          .radius = radius,
+                                          .half = half,
+                                          .moves = instance->joints != 0 || castsWithTime(kProgram)});
                 }
                 if (frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance) {
                     sunCandidates.push_back({.draw = kRun, .center = center, .radius = radius, .half = half});
@@ -712,7 +718,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   settings.limits,
                   named);
     packClusters(frame, named, settings.limits);
-    shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits);
+    shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits, resting);
     playParticles(camera, eyes);
     // The lines shown, on the material after the frame's own.
     addLines(frame, lines, camera.eye);
