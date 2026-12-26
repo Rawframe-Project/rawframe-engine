@@ -75,6 +75,14 @@ struct ProviderProfile {
     /// Events waiting for the Runtime per connection, and their bytes.
     std::size_t maximumQueuedEvents = 0;
     std::size_t maximumQueuedBytes = 0;
+    /// Whether a stream's bytes wait with the peer that sends them where the
+    /// queue has no room, held by QUIC's own flow control until the Runtime has
+    /// read on. MsQuic holds as much again of each connection meanwhile.
+    /// Off, they end the connection: a game's server lets a peer go that
+    /// sends more than it is to. On for protocols with long records, whose
+    /// peers are trusted with them. A browser's connection and one on loopback
+    /// end either way.
+    bool receivingWaits = false;
 };
 
 /// Why a connection ended, as its peer and its owner are told.

@@ -299,6 +299,13 @@ RAWFRAME_TEST(WhatAnEndpointSaysUnaskedIsKeptToItsLastBytes) {
     RAWFRAME_EXPECT(kAskAll());
     const std::vector<std::string> kNext = kLink->heard();
     RAWFRAME_EXPECT(kNext.size() == 64 && kNext.front() + "\n" == saidLine(76, kLine));
+    // What comes while nobody reads waits with the endpoint, far more than the
+    // link holds, and the link goes on.
+    for (std::size_t each = 0; each < 3; ++each) {
+        RAWFRAME_EXPECT(kLink->send(R"({"kind":"test.say","id":1})"));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds{300});
+    RAWFRAME_EXPECT(kLink->ask(R"({"kind":"test.say","id":2})").has_value());
 }
 
 namespace {

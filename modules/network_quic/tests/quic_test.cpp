@@ -568,14 +568,16 @@ RAWFRAME_TEST(WhatIsNotReadWaitsWithItsSender) {
     // all of it comes, in order, once it does.
     constexpr std::size_t kSent = std::size_t{1} << 20U;
     const auto kIdentity = *network_quic::makeSelfSignedCertificate("rawframe-test", 1);
-    auto network = QuicNetwork::create(QuicSettings{.certificate = kIdentity, .receivingWaits = true});
+    auto network = QuicNetwork::create(QuicSettings{.certificate = kIdentity});
     auto clients = QuicNetwork::create(
         QuicSettings{.pin = *network_quic::fingerprintOf(kIdentity), .maximumSendingBytes = 2 * kSent});
     RAWFRAME_EXPECT(network.has_value() && clients.has_value());
     if (!network.has_value() || !clients.has_value()) {
         return;
     }
-    auto server = *(*network)->provider(kProfile);
+    network::ProviderProfile waits = kProfile;
+    waits.receivingWaits = true;
+    auto server = *(*network)->provider(waits);
     auto client = *(*clients)->provider(kProfile);
     const auto kConnection = client->connect({endpointAt(listening(*server))});
     std::vector<Event> serverEvents;

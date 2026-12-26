@@ -417,7 +417,7 @@ public:
             into.push_back(std::move(event));
             ++moved;
         }
-        if (core_->settings->receivingWaits && moved > 0) {
+        if (core_->profile.receivingWaits && moved > 0) {
             receiveOn();
         }
         return moved;
