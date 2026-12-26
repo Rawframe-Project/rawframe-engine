@@ -4,6 +4,7 @@
 #include <cmath>
 #include <utility>
 #include <vector>
+#include "rawframe/base/texel_measuring.h"
 
 namespace rawframe::render_scene {
 
@@ -43,6 +44,54 @@ bool outsideView(const std::array<Vector, 3>& axes,
            (-kAcross * std::cos(kWide)) - (kAhead * std::sin(kWide)) > radius;
 }
 
+static void nameSphereBefore(const SceneClusters& clusters,
+                const std::array<Vector, 3>& axes,
+                const ViewShape& view,
+                const Vector& center,
+                float radius,
+                ClusterItem item,
+                std::uint32_t index,
+                std::vector<ClusterName>& named) {
+    const auto& [kRight, kUp, kForward] = axes;
+    const auto kDot = [&center](const Vector& axis) {
+        return (axis[0] * center[0]) + (axis[1] * center[1]) + (axis[2] * center[2]);
+    };
+    const float kAcross = kDot(kRight);
+    const float kUpward = kDot(kUp);
+    const float kAhead = kDot(kForward);
+    const float kTanY = std::tan(view.half);
+    const float kTanX = kTanY * view.aspect;
+    const float kNearest = std::max(kAhead - radius, view.near);
+    const float kFarthest = std::max(kAhead + radius, kNearest);
+    const auto kTouching = [kAhead, radius](float along, float tangent) {
+        if (kAhead <= radius) {
+            return std::pair{-1.0F, 1.0F};
+        }
+        const float kSquare = (kAhead * kAhead) - (radius * radius);
+        const float kSpread = radius * std::sqrt((along * along) + kSquare);
+        return std::pair{((along * kAhead) - kSpread) / kSquare / tangent,
+                         ((along * kAhead) + kSpread) / kSquare / tangent};
+    };
+    const auto [left, right] = kTouching(kAcross, kTanX);
+    const auto [bottom, top] = kTouching(kUpward, kTanY);
+    const auto kTile = [](float ndc, bool downward, std::uint32_t tiles) {
+        const float kAt = (downward ? 0.5F - (ndc * 0.5F) : (ndc * 0.5F) + 0.5F) * static_cast<float>(tiles);
+        return static_cast<std::uint32_t>(std::clamp(kAt, 0.0F, static_cast<float>(tiles - 1)));
+    };
+    const std::uint32_t kX0 = kTile(left, false, clusters.tilesX);
+    const std::uint32_t kX1 = kTile(right, false, clusters.tilesX);
+    const std::uint32_t kY0 = kTile(top, true, clusters.tilesY);
+    const std::uint32_t kY1 = kTile(bottom, true, clusters.tilesY);
+    for (std::uint32_t slice = sliceOf(clusters, kNearest); slice <= sliceOf(clusters, kFarthest); ++slice) {
+        for (std::uint32_t y = kY0; y <= kY1; ++y) {
+            for (std::uint32_t x = kX0; x <= kX1; ++x) {
+                named.push_back(
+                    {.cluster = (((slice * clusters.tilesY) + y) * clusters.tilesX) + x, .item = item, .index = index});
+            }
+        }
+    }
+}
+
 void nameReach(const SceneClusters& clusters,
                const std::array<Vector, 3>& axes,
                const ViewShape& view,
@@ -50,6 +99,10 @@ void nameReach(const SceneClusters& clusters,
                ClusterItem item,
                std::uint32_t index,
                std::vector<ClusterName>& named) {
+    if (base::texelForm() == 0) {
+        nameSphereBefore(clusters, axes, view, reach.center, reach.radius, item, index, named);
+        return;
+    }
     const auto kSeen = [&axes](const Vector& way) {
         Vector made{};
         for (std::size_t axis = 0; axis < 3; ++axis) {
