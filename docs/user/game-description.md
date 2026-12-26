@@ -132,6 +132,7 @@ Each names a source beside the description by the identity components use for it
 | `text <file>` | A string table or its translations ([localization](localization.md)). |
 | `locale <tag>` | The project's default locale. |
 | `label <16 hex digits> <table> <key> [<argument>]` | Words a UI node shows, by key. |
+| `loading <file>` | What a player sees while the game loads ([UI](ui.md#a-loading-picture-of-the-games-own)). |
 | `ui <file> [designed <width> <height> [least <times>]]` | The UI document: which nodes nest in which, how they start and what they show ([UI](ui.md)). `designed` names the view it is made for, and it is drawn larger or smaller with the player's, never under `least` times its size. |
 | `styles <file>` | The UI's style classes. |
 

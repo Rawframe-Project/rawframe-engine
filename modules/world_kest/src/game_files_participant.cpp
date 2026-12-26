@@ -15,7 +15,7 @@ namespace rawframe::world_kest {
 namespace {
 
 constexpr std::string_view kProvides[] = {kGameFiles.name};
-constexpr std::string_view kMaybe[] = {game_content::kGameContent.name};
+constexpr std::string_view kMaybe[] = {game_content::kGameContent.name, kLoadingPlace.name};
 
 class GameFilesParticipant final : public composition::Participant {
 public:
@@ -33,6 +33,10 @@ result::Result<composition::ParticipantOwner> makeGameFiles(composition::Partici
     auto participant = std::make_unique<GameFilesParticipant>();
     const execution::Helpers kHelpers{
         .executor = context.cpuExecutor(), .owner = context.owner(), .scope = &context.scope()};
+    LoadingPlace* loading = nullptr;
+    if (context.has(kLoadingPlace.name)) {
+        RAWFRAME_TRY_ASSIGN(loading, context.capability(kLoadingPlace));
+    }
     const auto kPath = context.configuration().path("kest.game");
     const auto kResource = context.configuration().text("kest.game_resource");
     if (kPath && kResource) {
@@ -40,6 +44,11 @@ result::Result<composition::ParticipantOwner> makeGameFiles(composition::Partici
                             kWorldKestDomain,
                             code(WorldKestError::UnknownName),
                             "a game is named by kest.game or kest.game_resource, not both");
+    }
+    // From files there is no picture, since their images are not cooked: said
+    // before they are read, so that the engine's own bar does not wait for it.
+    if (loading != nullptr && !kResource) {
+        loading->answer(nullptr);
     }
     if (kPath) {
         game_content::GameContent* content = nullptr;
@@ -80,7 +89,7 @@ result::Result<composition::ParticipantOwner> makeGameFiles(composition::Partici
         }
         RAWFRAME_TRY_ASSIGN(game_content::GameContent * content, context.capability(game_content::kGameContent));
         RAWFRAME_TRY_ASSIGN(participant->files,
-                            GameFiles::fromContent(*content, content::ResourceId{kId.value}, kHelpers));
+                            GameFiles::fromContent(*content, content::ResourceId{kId.value}, kHelpers, loading));
     }
     // An editor's preview hides a layer, which its client sees only
     // replicated; its server is told the same, so both agree.

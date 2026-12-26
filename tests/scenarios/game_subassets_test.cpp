@@ -17,15 +17,20 @@
 #include "rawframe/execution/cancellation.h"
 #include "rawframe/execution/executor.h"
 #include "rawframe/game_content/cooked_content.h"
+#include "rawframe/scene/scene.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
+#include "rawframe/texture/texture.h"
 #include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/loading_picture.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace rawframe;
@@ -73,7 +78,15 @@ RAWFRAME_TEST(AGameKnowsItsMeshesSubassetsCookedOrNot) {
                                                               cook::sceneImporter(),
                                                               cook::textImporter(),
                                                               cook::textureImporter()};
-    const fs::path kPlaza = fs::path{RAWFRAME_SAMPLE_GAMES} / "plaza";
+    // With a loading picture of the paving, which only this case gives it.
+    const fs::path kPlaza = kBase / "plaza";
+    fs::create_directories(kBase);
+    fs::copy(fs::path{RAWFRAME_SAMPLE_GAMES} / "plaza", kPlaza, fs::copy_options::recursive);
+    std::ofstream{kPlaza / "plaza.game", std::ios::app | std::ios::binary} << "loading first.loading\n";
+    std::ofstream{kPlaza / "first.loading", std::ios::binary}
+        << "{\n  \"kind\": \"ui.loading\",\n  \"formatVersion\": 1,\n  \"ground\": \"#1b1420ff\",\n"
+           "  \"layers\": [\n    {\n      \"name\": \"paving\",\n      \"image\": \"9f822820a44af4fc\"\n    }\n  "
+           "]\n}\n";
     const auto kCooked =
         cook::cookSources(cook::CookRequest{.sources = kPlaza, .output = kOutput, .importers = kImporters});
     RAWFRAME_EXPECT(kCooked.has_value() && kCooked->failures.empty());
@@ -112,6 +125,26 @@ RAWFRAME_TEST(AGameKnowsItsMeshesSubassetsCookedOrNot) {
                 }
                 RAWFRAME_EXPECT(kKnown.size() == 12);
             }
+            // Its picture is there for whoever waits for one, once. One that
+            // cannot be read, here for its image is asked for as a scene, is said and
+            // keeps no game from starting.
+            world_kest::LoadingPlace place;
+            const auto kShownAs = [&](const base::Bits128& type) {
+                place.ask({.type = content::ResourceTypeId{type},
+                           .representation = *content::RepresentationId::parse(texture::kTextureRepresentation)});
+                const auto kGame = world_kest::GameFiles::fromContent(
+                    **content,
+                    content::ResourceId{base::parseBits128Hex("9c729ea87f092246fec883d1a3f8d6cf").value},
+                    {},
+                    &place);
+                RAWFRAME_EXPECT(kGame.has_value());
+                return place.take();
+            };
+            const auto kShown = kShownAs(texture::kTextureType);
+            RAWFRAME_EXPECT(kShown.has_value() && kShown->has_value() && **kShown != nullptr &&
+                            (**kShown)->images.size() == 1 && !place.take().has_value());
+            const auto kBroken = kShownAs(scene::kSceneType);
+            RAWFRAME_EXPECT(kBroken.has_value() && !kBroken->has_value());
         }
     }
     io.stop();

@@ -29,6 +29,7 @@
 #include "rawframe/vfx/vfx.h"
 #include "rawframe/world/layer.h"
 #include "rawframe/world_kest/game.h"
+#include "rawframe/world_kest/loading_picture.h"
 #include "rawframe/world_kest/mod.h"
 
 #include <algorithm>
@@ -253,7 +254,8 @@ public:
     /// as in the others.
     [[nodiscard]] static result::Result<GameFiles> fromContent(game_content::GameContent& content,
                                                                content::ResourceId description,
-                                                               const execution::Helpers& helpers = {});
+                                                               const execution::Helpers& helpers = {},
+                                                               LoadingPlace* loading = nullptr);
 
     [[nodiscard]] bool named() const noexcept {
         return named_;

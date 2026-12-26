@@ -846,6 +846,10 @@ struct GameDescription {
     std::string ui;
     /// From the same line's `designed <width> <height> [least <times>]`.
     std::optional<GameUiDesign> uiDesign;
+    /// The `ui.loading` document that says what a client shows while the game
+    /// loads (loading_picture.h), from a `loading <file>` line; empty for the
+    /// engine's own ground and bar.
+    std::string loading;
     /// From `label <16 hex digits> <table> <key> [<argument>]` lines, each
     /// table one a `text` line names.
     std::vector<GameLabel> labels;
