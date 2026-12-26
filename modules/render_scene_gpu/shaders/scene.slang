@@ -736,9 +736,11 @@ float hardened(float2 inMap, float depth, int at, float2 pixel)
             casters += 1.0;
         }
     }
-    if (casters == 0.0)
+    // Where nothing near stands before it, it is lit; where all does, the
+    // penumbra, no wider than what was searched, holds nothing else.
+    if (casters == 0.0 || casters == 16.0)
     {
-        return 1.0;
+        return casters == 0.0 ? 1.0 : 0.0;
     }
     const float penumbra = clamp(above / (casters * perMeter) * frame.sun.w / frame.cascadeTexel[at], 1.0, 8.0);
     float lit = 0.0;
@@ -924,9 +926,12 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
                 given.image = float3(0.0);
             }
             given.matt += passed(surface, normal, toEye, toward) + scattered(surface, normal, toEye, toward);
+            // A lamp behind the surface shows nothing, so its map is not asked.
             // A highlight that is hardly seen is not worth the look, and is
             // shaded as the rest.
-            const bool asks = !softly || dot(given.image, float3(1.0)) > 0.02 * dot(given.matt, float3(1.0));
+            const float matt = dot(given.matt, float3(1.0));
+            const float image = dot(given.image, float3(1.0));
+            const bool asks = softly ? image > 0.02 * matt : matt + image > 0.0;
             float held = asks ? 1.0 : left.g;
             if (light.shadow.y > 0.5 && asks)
             {
@@ -1650,7 +1655,12 @@ Lit shaded(Corner corner, bool decaled, bool front)
     const bool prepassed = RAWFRAME_BEHIND == 0 && transmission <= 0.0 && !blends;
     const float2 contacts = frame.contact.x > 0.5 && prepassed ? contactTexture.Load(int3(texel, 0)).rg : float2(1.0);
     const float contact = contacts.x;
-    const float3 sun = frame.sun.rgb * sunlit(corner.placed, litSide(surface, normal, frame.toSun.xyz), pixel);
+    // One turned from the sun, with nothing let through from behind, asks no
+    // map for what it does not show.
+    const bool sunward = surface.scatters || transmission > 0.0 || dot(normal, frame.toSun.xyz) > 0.0 ||
+                         (surface.coat > 0.0 && dot(surface.coatNormal, frame.toSun.xyz) > 0.0);
+    const float3 sun =
+        sunward ? frame.sun.rgb * sunlit(corner.placed, litSide(surface, normal, frame.toSun.xyz), pixel) : float3(0.0);
     // What a pane mirrors of the room before it, at its place in the pane's
     // picture: the view's turned over, its right and left exchanged. The lamps
     // are in it, so their highlights are not laid on besides. Where it has
