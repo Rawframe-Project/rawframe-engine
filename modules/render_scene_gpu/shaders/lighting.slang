@@ -173,25 +173,26 @@ float spreadOver(float roughness, float half)
 
 // What `reflected` is for a lamp with a size, per unit of illuminance: the
 // diffuse light as from its middle, and its mirror image as large as the lamp is
-// seen from here.
-public FromLamp fromLamp(Surface surface, float3 normal, float3 toEye, float3 toLamp, float radius)
+// seen from here, of which `shines` is the lamp's own and not its model's.
+public FromLamp fromLamp(Surface surface, float3 normal, float3 toEye, float3 toLamp, float radius, float shines)
 {
     const float away = max(length(toLamp), 1e-4);
     const float3 toward = toLamp / away;
     const float half = radius / away;
     Surface glossy = surface;
     glossy.diffuse = float3(0.0);
-    Surface matt = surface;
-    matt.headOn = float3(0.0);
-    matt.grazing = float3(0.0);
     // The diffuse light by what the Fresnel at the lamp's middle leaves.
     const float3 halfway = normalize(toEye + toward);
     const float3 fresnel =
         surface.headOn + (surface.grazing - surface.headOn) * fifth(max(dot(toEye, halfway), 0.0));
     FromLamp given;
-    given.matt = (1.0 - fresnel) * beneath(matt, normal, toEye, toward);
-    given.image = beneath(glossy, normal, toEye, mirroredPart(normal, toEye, toLamp, radius)) *
-                  spreadOver(surface.roughness, half);
+    given.matt = (1.0 - fresnel) * surface.diffuse * (max(dot(normal, toward), 0.0) / kPi);
+    given.image = float3(0.0);
+    if (shines > 0.0)
+    {
+        given.image = beneath(glossy, normal, toEye, mirroredPart(normal, toEye, toLamp, radius)) *
+                      spreadOver(surface.roughness, half);
+    }
     if (surface.coat > 0.0)
     {
         const float3 shine = mirroredPart(surface.coatNormal, toEye, toLamp, radius);
@@ -204,6 +205,7 @@ public FromLamp fromLamp(Surface surface, float3 normal, float3 toEye, float3 to
         given.matt *= 1.0 - surface.coat * coatFresnel;
         given.image = given.image * (1.0 - surface.coat * coatFresnel) + surface.coat * coatFresnel * coatLobe;
     }
+    given.image *= shines;
     return given;
 }
 

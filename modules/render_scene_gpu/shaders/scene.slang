@@ -917,8 +917,7 @@ float3 punctual(uint4 range, float3 placed, float3 normal, Surface surface, floa
             FromLamp given;
             if (sized)
             {
-                given = fromLamp(surface, normal, toEye, toLight, light.shadow.z);
-                given.image *= light.shadow.w;
+                given = fromLamp(surface, normal, toEye, toLight, light.shadow.z, light.shadow.w);
             }
             else
             {
