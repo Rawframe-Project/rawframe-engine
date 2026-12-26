@@ -510,9 +510,13 @@ public:
         frame_[0] = kLent;
         auto outcome = machine_->call(entry_, frame_);
         machine_->endLend(kLent);
-        if (outcome.isCancelled() || outcome.isError()) {
-            return refuse(
-                result::ErrorClass::FailedPrecondition, InputKestError::SampleFailed, "the sample function refused");
+        if (outcome.isError()) {
+            return std::unexpected<result::Error>{std::move(outcome).takeError()};
+        }
+        if (outcome.isCancelled()) {
+            return refuse(result::ErrorClass::FailedPrecondition,
+                          InputKestError::SampleFailed,
+                          "the sample function was stopped");
         }
         return {};
     }

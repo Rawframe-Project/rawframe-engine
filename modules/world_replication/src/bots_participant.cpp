@@ -39,6 +39,7 @@ constexpr EventIdentity kRollbackAlarm{"replication", "rollback_rate_alarm"};
 constexpr EventIdentity kBotsSummary{"replication", "bots_summary"};
 constexpr EventIdentity kBotsShownSummary{"replication", "bots_shown_summary"};
 constexpr EventIdentity kBotsAdmitted{"replication", "bots_admitted"};
+constexpr EventIdentity kSourceFailed{"replication", "input_source_failed"};
 constexpr EventIdentity kChecksumCapture{"replication", "checksum_capture"};
 constexpr EventIdentity kConnectionLost{"replication", "connection_lost"};
 constexpr EventIdentity kRefusedByServer{"replication", "refused_by_server"};
@@ -675,7 +676,19 @@ private:
     void steer(Bot& bot, std::uint64_t tick) {
         if (bot.source != nullptr) {
             // A source that fails leaves the last input in place.
-            sourceFailures_ += bot.source->next(tick, bot.input).has_value() ? 0 : 1;
+            const result::Status kMade = bot.source->next(tick, bot.input);
+            if (!kMade.has_value() && sourceFailures_++ == 0) {
+                // Told once: what fails in one tick mostly fails in each.
+                std::string context;
+                for (const result::ContextField& each : kMade.error().context()) {
+                    context += (context.empty() ? "" : "; ") + std::string{each.key} + ": " + std::string{each.value};
+                }
+                emitter_.log(diagnostics::Severity::Warning,
+                             kSourceFailed,
+                             "a player's input could not be made and stays as it was; the summary counts the ticks",
+                             {diagnostics::field("error", kMade.error().description()),
+                              diagnostics::field("context", std::string_view{context})});
+            }
             return;
         }
         if (tick % 60 != 0) {
