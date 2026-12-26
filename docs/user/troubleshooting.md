@@ -37,6 +37,7 @@ A game's admission rule that fails keeps the client out. The server's log has th
 
 - **No device.** A client with no GPU and no software rasterizer logs `device_unavailable`. On Linux, Mesa's lavapipe (`mesa-vulkan-drivers`) is enough to play.
 - **No sound.** Playback is on only with `audio.play`; a game that declares no mixer plays in silence.
+- **An effect is missing.** A part of the picture failed on this graphics device and the game went on without it. The log names it and the reason once, as `part_left_out`. Please [report it](#reporting-a-problem) with that record: it is a fault of the engine or of the graphics driver. Setting `render.leave_out_parts` to `false` ends the game there instead.
 - **A material is white, or a leaf is a flat card.** The device refused the material's own shader, most often because the game was cooked with another version of the engine. The log says so (`scene_program_refused`, with the material and the device's reason). Cook the game again with the engine that plays it.
 - **A material is missing.** A material that needs a shader of its own is refused by a cook without the shader toolchain; the cook's report names it.
 

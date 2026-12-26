@@ -6,6 +6,7 @@
 
 #include "fixture.h"
 #include "rawframe/mesh/shape.h"
+#include "rawframe/render/errors.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
@@ -91,6 +92,34 @@ RAWFRAME_TEST(ABrightGlowSpreadsWithTheBloom) {
     RAWFRAME_EXPECT(middle[0][0] > 200 && beside[0][0] < 3);
     RAWFRAME_EXPECT(beside[1][0] > beside[0][0] + 10 && beside[2][0] > beside[1][0] + 10);
     RAWFRAME_EXPECT(middle[2][0] > 150);
+    // Once it failed, the picture is the one without it.
+    render::PartsLeftOut leftOut;
+    const auto kFailed = render::ofPart("bloom",
+                                        result::fail(result::ErrorClass::Unavailable,
+                                                     render::kRenderDomain,
+                                                     render::code(render::RenderError::Device),
+                                                     "the bloom could not be drawn"));
+    RAWFRAME_EXPECT(leftOut.failed(kFailed.error(), {}) == "bloom");
+    const auto kWithout = drawn(**framer, **made, glowing(0.4F), kMeshes, {}, kSide, &leftOut);
+    RAWFRAME_EXPECT(kWithout.has_value() && at(*kWithout, kSide / 2 + 8, kSide / 2) == beside[0]);
+    // So is one drawn into a picture of its own, as a split screen's half is.
+    auto view = render_scene_gpu::TextureView::create(*kDevice, **made, 0, kSide, kSide);
+    RAWFRAME_EXPECT(view.has_value());
+    const std::array<render::FrameRecorder*, 2> kRecorders = {view->get(), made->get()};
+    const SceneFrame kGlowing = glowing(0.4F);
+    std::array<std::array<int, 3>, 2> inner{};
+    for (int attempt = 0; attempt < 1000 && inner[0][0] < 200; ++attempt) {
+        (**view).prepare(&kGlowing, kMeshes, {}, {}, render_scene_gpu::Placement{.width = kSide, .height = kSide});
+        (**made).prepare(nullptr, kMeshes);
+        RAWFRAME_EXPECT((*framer)
+                            ->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true, .leftOut = &leftOut})
+                            .has_value());
+        RAWFRAME_EXPECT((*framer)->finish(kFrameWait).has_value());
+        if (const auto& kPixels = (*framer)->pixels(); kPixels.has_value()) {
+            inner = {at(*kPixels, kSide / 2, kSide / 2), at(*kPixels, kSide / 2 + 8, kSide / 2)};
+        }
+    }
+    RAWFRAME_EXPECT(inner[0][0] > 200 && inner[1] == beside[0]);
     // Over a threshold it is added; and what is under one does not spread.
     for (const float kThreshold : {1.0F, 1e9F}) {
         SceneFrame frame = glowing(0.4F);

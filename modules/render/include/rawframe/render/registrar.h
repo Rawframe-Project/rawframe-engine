@@ -66,6 +66,9 @@ namespace rawframe::render {
 ///                      shares textures; once the editor's note beside it
 ///                      says it took them, the picture is no longer read
 ///                      back for the stream
+///   render.leave_out_parts  `true` to go on without a part of the picture
+///                      that fails (parts.h), as a player's game does; else
+///                      no more frames are made and the Host stops (false)
 ///   render.tell_frames  after this many frames a record, `frames_made`, is
 ///                      logged once, for what waits for them however fast
 ///                      the machine draws. The count begins with the first

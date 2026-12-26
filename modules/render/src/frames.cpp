@@ -44,6 +44,8 @@ constexpr diagnostics::EventIdentity kPipelineSlow{"render", "pipeline_slow"};
 constexpr diagnostics::EventIdentity kFailed{"render", "frame_failed"};
 constexpr diagnostics::EventIdentity kLeftOut{"render", "frame_left_out"};
 constexpr diagnostics::EventIdentity kLeftOutSummary{"render", "frames_left_out"};
+constexpr diagnostics::EventIdentity kPartLeftOut{"render", "part_left_out"};
+constexpr diagnostics::EventIdentity kPartsLeftOut{"render", "parts_left_out"};
 #if RAWFRAME_FILE_SYSTEM
 constexpr diagnostics::EventIdentity kFrameShare{"render", "frame_share"};
 #endif
@@ -158,6 +160,7 @@ public:
         RAWFRAME_TRY_ASSIGN(submitsBeside_,
                             configuration.truth("render.submitting_beside", execution::effectiveParallelism() >= 3));
         submitsBeside_ = submitsBeside_ && kMaySubmitBeside;
+        RAWFRAME_TRY_ASSIGN(leavesPartsOut_, configuration.truth("render.leave_out_parts", false));
         RAWFRAME_TRY_ASSIGN(tellFrames_, configuration.unsignedInteger("render.tell_frames", 0));
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kFrameRate, configuration.unsignedInteger("render.frame_rate", 0));
         if (kFrameRate > 1000) {
@@ -371,6 +374,8 @@ public:
         if (!shareFrame(*device)) {
             return;
         }
+        parts_.tryAgain(now_);
+        target_.leftOut = &parts_;
         planned_ = std::pair{target_.width, target_.height};
         // Until it is made, or found to be the picture that stands.
         lost_ = std::max(lost_, 1U);
@@ -465,6 +470,16 @@ public:
                          {diagnostics::field("refused", refused_),
                           diagnostics::field("made", statistics.frames),
                           diagnostics::field("limits", limits)});
+        }
+        if (!parts_.all().empty()) {
+            std::string parts;
+            for (const auto& [name, part] : parts_.all()) {
+                parts += (parts.empty() ? "" : ", ") + name + " " + std::to_string(part.failures);
+            }
+            emitter_.log(diagnostics::Severity::Warning,
+                         kPartsLeftOut,
+                         "parts of the picture failed and were left out, each so many times",
+                         {diagnostics::field("parts", parts)});
         }
 #if RAWFRAME_FILE_SYSTEM
         if (ring_.has_value()) {
@@ -607,7 +622,7 @@ public:
                                                   : std::function<void()>{});
         endHeadset(kMade.has_value() && *kMade);
         if (!kMade.has_value()) {
-            if (!leftOut(kMade.error())) {
+            if (!leftOut(kMade.error()) && !partLeftOut(kMade.error())) {
                 fail(kMade.error());
             }
             return;
@@ -883,6 +898,33 @@ private:
         return true;
     }
 
+    /// Whether the frame `error` ended is left out and the next are made
+    /// without the part that failed. Said once for each part: how often it
+    /// failed, the end tells.
+    bool partLeftOut(const result::Error& error) {
+        if (!leavesPartsOut_ || devices_->ready() == nullptr) {
+            return false;
+        }
+        const std::string_view kPart = parts_.failed(error, now_);
+        if (kPart.empty()) {
+            return false;
+        }
+        madeAt_.reset();
+        if (parts_.all().find(kPart)->second.failures == 1) {
+            std::string detail;
+            for (const auto& each : error.context()) {
+                detail += (detail.empty() ? "" : ", ") + std::string{each.key} + " " + std::string{each.value};
+            }
+            emitter_.log(diagnostics::Severity::Warning,
+                         kPartLeftOut,
+                         "a part of the picture failed: the game goes on without it",
+                         {diagnostics::field("part", std::string{kPart}),
+                          diagnostics::field("reason", std::string{error.description()}),
+                          diagnostics::field("detail", detail)});
+        }
+        return true;
+    }
+
     /// Names each pipeline that a compiler does not end, once.
     void tellSlowPipelines(const Device& device, execution::MonotonicInstant now) {
         if (device.builds() == nullptr || !device.compiling()) {
@@ -964,6 +1006,10 @@ private:
     int refusedInRow_ = 0;
     /// The last frame was refused for what it read back.
     bool readBackRefused_ = false;
+    /// The parts that failed, and whether they may be left out at all: a test's
+    /// or a tool's picture is whole or none.
+    PartsLeftOut parts_;
+    bool leavesPartsOut_ = false;
     std::set<std::string> refusedFor_;
     std::uint32_t width_ = 1280;
     std::uint32_t height_ = 720;

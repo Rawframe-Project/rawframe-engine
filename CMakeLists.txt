@@ -221,7 +221,9 @@ endif()
 
 # Every test, and every process it starts, carries its name in
 # RAWFRAME_TEST_NAME, so tools/reap.py kills what a test left running only
-# once that test has ended. Every test of a thread build also reads
+# once that test has ended. RAWFRAME_STRICT_PARTS has what a test exports, and
+# Studio, end where a part of the picture fails, as a player's does not
+# (render/parts.h). Every test of a thread build also reads
 # ThreadSanitizer's suppressions for the libraries built without it
 # (tools/thread.tsan).
 if(RAWFRAME_BUILD_TESTS)
@@ -229,7 +231,7 @@ if(RAWFRAME_BUILD_TESTS)
         get_property(tests DIRECTORY ${directory} PROPERTY TESTS)
         foreach(each IN LISTS tests)
             set_property(TEST ${each} DIRECTORY ${directory} APPEND PROPERTY ENVIRONMENT_MODIFICATION
-                         "RAWFRAME_TEST_NAME=set:${each}")
+                         "RAWFRAME_TEST_NAME=set:${each}" "RAWFRAME_STRICT_PARTS=set:1")
             if(RAWFRAME_SANITIZE STREQUAL "thread")
                 set_property(TEST ${each} DIRECTORY ${directory} APPEND PROPERTY ENVIRONMENT_MODIFICATION
                              "TSAN_OPTIONS=set:suppressions=${PROJECT_SOURCE_DIR}/tools/thread.tsan")
