@@ -10,6 +10,12 @@ on:
   schedule:
     - cron: "41 1 * * *"
 
+# Only the newest main is looked at: a merge every few minutes held a machine
+# each, and pull requests waited for one.
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
 permissions: {}
 
 defaults:
