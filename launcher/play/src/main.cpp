@@ -396,27 +396,32 @@ void tell(const composition::Configuration& configuration, const std::string& wh
 #endif
 }
 
-/// The game is played from this folder already: brings its window forward, looking a
-/// moment for one that is only starting, and says so where there is none.
-void sayRunning([[maybe_unused]] const composition::Configuration& configuration, const std::string& client) {
+/// Where the game is played from this folder already: brings its window forward,
+/// or says so where there is none after a moment, one that is only starting or a
+/// player of another account. Whether the game ended in that moment instead, its
+/// window closed just before.
+bool endedMeanwhile(play::OneStart& playing,
+                    [[maybe_unused]] const composition::Configuration& configuration,
+                    const std::string& client) {
+    const auto kUntil = std::chrono::steady_clock::now() + std::chrono::seconds{4};
+    bool forward = false;
+    while (!forward && std::chrono::steady_clock::now() < kUntil) {
+        std::this_thread::sleep_for(kPoll);
+        if (playing.held()) {
+            return true;
+        }
+        forward = play::bringForward(client);
+    }
     std::fputs("rawframe-play: the game is running already, started from this folder\n", stderr);
 #if defined(_WIN32)
-    const auto kUntil = std::chrono::steady_clock::now() + std::chrono::seconds{3};
-    while (!play::bringForward(client)) {
-        if (std::chrono::steady_clock::now() > kUntil) {
-            if (unread) {
-                show(configuration,
-                     "The game is starting or running already.\n\nIf you do not see it, another user of this "
-                     "computer may be playing it.",
-                     MB_ICONINFORMATION);
-            }
-            return;
-        }
-        std::this_thread::sleep_for(kPoll);
+    if (unread && !forward) {
+        show(configuration,
+             "The game is starting or running already.\n\nIf you do not see it, another user of this computer may be "
+             "playing it.",
+             MB_ICONINFORMATION);
     }
-#else
-    static_cast<void>(play::bringForward(client));
 #endif
+    return false;
 }
 
 /// Waits for a launcher whose game was closed and whose server is still stopping;
@@ -490,8 +495,7 @@ int main(int argc, char** argv) {
     // between the two waits a moment and plays.
     play::OneStart playing{*kClientConfig};
     play::OneStart folder{file};
-    if (!playing.held()) {
-        sayRunning(configuration, *kClient);
+    if (!playing.held() && !endedMeanwhile(playing, configuration, *kClient)) {
         return 3;
     }
     if (!ended(folder, kGraceTime + std::chrono::seconds{1})) {

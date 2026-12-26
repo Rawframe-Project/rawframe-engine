@@ -19,17 +19,18 @@ endif()
 if(RAWFRAME_BUILD_TESTS)
     add_test(NAME play_usage COMMAND rawframe_host_play_tool --config)
     set_tests_properties(play_usage PROPERTIES WILL_FAIL TRUE)
-    # The arena game and a copy of it played through the launcher at the same
+    # Runners and a copy of it played through the launcher at the same
     # time: each time the server started and listening, the client (a bots
     # process) admitted and ending on its own, and the server then asked to stop,
-    # stopping cleanly. A second start of the one that runs ends with 3.
+    # stopping cleanly. The copy keeps a save, and with it its port. A second
+    # start of the one that runs ends with 3.
     add_test(NAME play_launched
              COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/launched.sh
                      $<TARGET_FILE:rawframe_host_play_tool> $<TARGET_FILE:rawframe_host_dedicated_server>
-                     $<TARGET_FILE:rawframe_host_bots> games/arena/arena.game
+                     $<TARGET_FILE:rawframe_host_bots> games/runners/runners.game
              WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(play_launched PROPERTIES
-                         PASS_REGULAR_EXPRESSION "\"bots\":1,\"admitted\":1,.*\"exit\":\"clean_stop\".*\"bots\":1,\"admitted\":1,.*\"exit\":\"clean_stop\".*the game is running already.*play: exit 0, a copy 0, started again 3")
+                         PASS_REGULAR_EXPRESSION "\"bots\":1,\"admitted\":1,.*\"exit\":\"clean_stop\".*\"bots\":1,\"admitted\":1,.*\"exit\":\"clean_stop\".*the game is running already.*play: exit 0, a copy 0, its port kept, started again 3")
     # The launcher killed: its server and client stop with it.
     add_test(NAME play_orphaned
              COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/orphaned.sh

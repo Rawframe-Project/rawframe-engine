@@ -53,6 +53,8 @@ CONF
 echo "play.free_port = true" >>"$work/play.conf"
 mkdir "$work/copy"
 cp "$work"/*.conf "$work/copy/"
+# Its server keeps a save, and so the port the files name.
+printf '%s\n' "save.directory = save" "save.namespace = 72756e6e657273000000000000000001" >>"$work/copy/server.conf"
 
 "$play" --config "$work/play.conf" &
 playing=$!
@@ -69,4 +71,7 @@ wait "$playing" || status=$?
 copy=0
 wait "$beside" || copy=$?
 cat "$work/client.log" "$work/server.log" "$work/copy/client.log" "$work/copy/server.log" "$work/again.txt"
-echo "play: exit $status, a copy $copy, started again $again"
+kept=moved
+grep -q "\"endpoint\":\"127.0.0.1:$port\"" "$work/copy/server.log" && kept=kept
+grep -q "\"endpoint\":\"127.0.0.1:$port\"" "$work/server.log" && kept=shared
+echo "play: exit $status, a copy $copy, its port $kept, started again $again"
