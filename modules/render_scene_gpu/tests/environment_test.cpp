@@ -837,4 +837,10 @@ RAWFRAME_TEST(TheAirOfARoomHasTheRoomsLight) {
         RAWFRAME_EXPECT(std::abs(kPixel[0] - kRed) < 0.01F && std::abs(kPixel[1] - (kWhole * kCase.green)) < 0.01F &&
                         std::abs(kPixel[2] - (kWhole * kCase.blue)) < 0.01F);
     }
+    // A closet of next to no air in the hall the eye is in, which a picture opened
+    // six stops for the dark shows all the same.
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 20000}, 0);
+    frame.exposure -= 6;
+    const float kThin = kWhole * 64 * (kPasses(49) - kPasses(51));
+    RAWFRAME_EXPECT(std::abs(kSeen({kRoom(50, 1, kOther), kRoom(0, 120)})[2] - kThin) < kThin / 4);
 }
