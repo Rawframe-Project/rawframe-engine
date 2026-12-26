@@ -42,12 +42,14 @@
 
 #include "rawframe/host/main.h"
 
+#include "generated/program_scene_digest.h"
 #include "rawframe/base/bits128.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/cook/animation.h"
 #include "rawframe/cook/audio.h"
 #include "rawframe/cook/cook.h"
+#include "rawframe/cook/errors.h"
 #include "rawframe/cook/font.h"
 #include "rawframe/cook/game.h"
 #include "rawframe/cook/importers.h"
@@ -70,6 +72,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -98,8 +101,8 @@ std::string_view fileOf(const rawframe::result::Error& error) {
 
 /// One failure on one line: the file, the place in it, what is wrong, and
 /// whatever else the error holds. An editor reads the file up to the first
-/// colon.
-void print(const rawframe::result::Error& error) {
+/// colon. `why` is what this tool knows of the reason besides.
+void print(const rawframe::result::Error& error, std::string_view why = {}) {
     const std::string_view kFile = fileOf(error);
     std::string line{"rawframe-cook: "};
     line += kFile;
@@ -119,6 +122,7 @@ void print(const rawframe::result::Error& error) {
     }
     line += error.description();
     line += more;
+    line += why;
     std::fprintf(stderr, "%s\n", line.c_str());
 }
 
@@ -182,9 +186,10 @@ std::filesystem::path packagedTool(const std::filesystem::path& packaged, std::s
 }
 
 /// The digest of the scene a program is linked with, as the generator tells
-/// it: of the sources a program can import and of no other shader. Empty
-/// where it does not.
-std::string programScene(const std::filesystem::path& python, const std::filesystem::path& generator) {
+/// it: of the sources a program can import and of no other shader. Else what
+/// it said.
+std::expected<std::string, std::string> programScene(const std::filesystem::path& python,
+                                                     const std::filesystem::path& generator) {
     namespace fs = std::filesystem;
     std::error_code ignored;
     std::array<char, rawframe::base::kBits128HexDigits> name{};
@@ -192,9 +197,11 @@ std::string programScene(const std::filesystem::path& python, const std::filesys
     const fs::path kInto =
         fs::temp_directory_path(ignored) / ("rawframe-scene-" + std::string{name.data(), name.size()});
     fs::create_directories(kInto, ignored);
+    const fs::path kLog = kInto / "said";
     auto child = rawframe::process::Child::start(
-        {.program = python, .arguments = {generator.string(), "--program-scene", kInto.string()}});
+        {.program = python, .arguments = {generator.string(), "--program-scene", kInto.string()}, .output = kLog});
     std::string told;
+    std::string said;
     if (child.has_value()) {
         std::optional<int> exited;
         while (!(exited = child->exited()).has_value()) {
@@ -204,8 +211,19 @@ std::string programScene(const std::filesystem::path& python, const std::filesys
         if (*exited == 0) {
             std::getline(file, told);
         }
+        // An error of Python's ends with what went wrong.
+        std::ifstream log{kLog};
+        for (std::string line; std::getline(log, line);) {
+            said = line.empty() ? said : line;
+        }
+    } else {
+        said = child.error().description();
     }
     fs::remove_all(kInto, ignored);
+    if (told.empty()) {
+        return std::unexpected{generator.string() + " run by " + python.string() + " failed" +
+                               (said.empty() ? std::string{} : ": " + said)};
+    }
     return told;
 }
 
@@ -213,14 +231,15 @@ std::string programScene(const std::filesystem::path& python, const std::filesys
 /// digest of every file that has a say in a program: the generator, Maul
 /// RHI's tools and the contract its container writer reads, the sources of
 /// the scene a program is linked with, the Slang compiler with its libraries,
-/// dxc, spirv-cross, spirv-val, spirv-dis, and spirv-as; none where any is
-/// missing. A toolchain packaged beside this tool (`shader-tools`, as Studio's package
+/// dxc, spirv-cross, spirv-val, spirv-dis, and spirv-as; else why there is
+/// none: what is missing and where it was looked for, or that it is another
+/// engine's. A toolchain packaged beside this tool (`shader-tools`, as Studio's package
 /// lays one out) is taken first: the generator and the sources under
 /// it as in the engine's tree, the programs in its `bin`; else the engine
 /// tree's generator this tool was built from, and the programs on the path
 /// (the Slang compiler where RAWFRAME_SLANGC names it, unless the package
 /// has its own). Python is `python3`, or on Windows `python` or `py`.
-std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::filesystem::path>& cache) {
+std::expected<rawframe::cook::ShaderTools, std::string> shaderTools(const std::optional<std::filesystem::path>& cache) {
     namespace fs = std::filesystem;
     std::error_code error;
     const fs::path kFolder = fs::canonical(rawframe::process::ownExecutable(), error).parent_path();
@@ -255,9 +274,31 @@ std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::
     const fs::path kValidator = kTool("spirv-val");
     const fs::path kDisassembler = kTool("spirv-dis");
     const fs::path kAssembler = kTool("spirv-as");
-    if (!fs::is_regular_file(kGenerator) || !fs::is_regular_file(kSlangc) || python.empty() || kDxc.empty() ||
-        kCross.empty() || kValidator.empty() || kDisassembler.empty() || kAssembler.empty()) {
-        return std::nullopt;
+    std::string missing;
+    const auto kLacks = [&missing](std::string_view what) {
+        missing += (missing.empty() ? "" : ", ") + std::string{what};
+    };
+    if (!fs::is_regular_file(kGenerator, error)) {
+        return std::unexpected{"there is no " + kPackaged.string()};
+    }
+    if (!fs::is_regular_file(kSlangc, error)) {
+        kLacks(kNamed != nullptr && kOwnSlangc.empty() ? "slangc (RAWFRAME_SLANGC names " + std::string{kNamed} + ")"
+                                                       : std::string{"slangc"});
+    }
+    if (python.empty()) {
+        kLacks("python3");
+    }
+    for (const auto& [kName, kFound] : {std::pair<std::string_view, const fs::path&>{"dxc", kDxc},
+                                        {"spirv-cross", kCross},
+                                        {"spirv-val", kValidator},
+                                        {"spirv-dis", kDisassembler},
+                                        {"spirv-as", kAssembler}}) {
+        if (kFound.empty()) {
+            kLacks(kName);
+        }
+    }
+    if (!missing.empty()) {
+        return std::unexpected{missing + " found neither in " + (kPackaged / "bin").string() + " nor on the path"};
     }
     const fs::path kRoot = kGenerator.parent_path().parent_path();
     std::vector<fs::path> files = {kGenerator,
@@ -323,7 +364,10 @@ std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::
         stampName += kHex[std::to_integer<unsigned>(kByte) >> 4U];
         stampName += kHex[std::to_integer<unsigned>(kByte) & 0xFU];
     }
-    const fs::path kKept = cache.has_value() ? *cache / "toolchains" / stampName : fs::path{};
+    // Under the engine's own scene: another engine's cook takes other tools.
+    const std::string_view kEngine{reinterpret_cast<const char*>(kProgramScene.data()),
+                                   rawframe::base::kBits128HexDigits};
+    const fs::path kKept = cache.has_value() ? *cache / "toolchains" / kEngine / stampName : fs::path{};
     if (cache.has_value()) {
         if (std::FILE* file = std::fopen(kKept.string().c_str(), "rb"); file != nullptr) {
             const bool kRead =
@@ -334,12 +378,17 @@ std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::
             }
         }
     }
-    const std::string kScene = programScene(python, kGenerator);
-    if (kScene.empty()) {
-        return std::nullopt;
+    const std::expected<std::string, std::string> kScene = programScene(python, kGenerator);
+    if (!kScene.has_value()) {
+        return std::unexpected{kScene.error()};
+    }
+    // Linked with another scene, no program is one this engine draws with.
+    if (*kScene != kEngine) {
+        return std::unexpected{"those in " + kRoot.string() + " are another engine's, which link with scene " +
+                               *kScene + " where this one draws with " + std::string{kEngine}};
     }
     rawframe::base::Sha256 identity;
-    identity.update("rawframe.toolchain.v2 " + kScene);
+    identity.update("rawframe.toolchain.v2 " + *kScene);
     for (const fs::path& kFile : files) {
         // The shaders have their say through the scene's digest.
         if (kFile.parent_path().filename() == "shaders") {
@@ -347,7 +396,7 @@ std::optional<rawframe::cook::ShaderTools> shaderTools(const std::optional<std::
         }
         const auto kDigest = rawframe::cook::digestOfFile(kFile);
         if (!kDigest.has_value()) {
-            return std::nullopt;
+            return std::unexpected{kFile.string() + " cannot be read"};
         }
         identity.update(kFile.filename().string());
         identity.update(*kDigest);
@@ -416,10 +465,12 @@ int main(int argc, char** argv) {
         return 1;
     }
     auto tools = shaderTools(!kMap && argc == 4 ? std::optional<std::filesystem::path>{argv[3]} : std::nullopt);
+    const std::string kNoTools = tools.has_value() ? std::string{} : " (no shader tools: " + tools.error() + ")";
     if (tools.has_value()) {
         tools->once = once;
     }
-    const std::vector<rawframe::cook::Importer> kImporters = rawframe::cook::engineImporters(std::move(tools));
+    const std::vector<rawframe::cook::Importer> kImporters =
+        rawframe::cook::engineImporters(tools.has_value() ? std::optional{*std::move(tools)} : std::nullopt);
     if (kMap) {
         // One source alone where named, its path under the sources.
         const auto kReport = rawframe::cook::mapSubassets(
@@ -464,8 +515,11 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
         return true;
     };
-    request.refused = [](const rawframe::result::Error& failure, std::string_view said) {
-        print(failure);
+    request.refused = [&kNoTools](const rawframe::result::Error& failure, std::string_view said) {
+        // Without the shader tools, a tool that failed is theirs.
+        const bool kWants = failure.domain() == rawframe::cook::kCookDomain &&
+                            failure.code() == rawframe::cook::code(rawframe::cook::CookError::ToolFailed);
+        print(failure, kWants ? std::string_view{kNoTools} : std::string_view{});
         printSaid(said);
     };
     const auto kReport = rawframe::cook::cookSources(request);

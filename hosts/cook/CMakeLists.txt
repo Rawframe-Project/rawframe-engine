@@ -9,6 +9,11 @@ rawframe_checks_importer_digests(TARGET rawframe_host_cook_tool)
 # where the tool is built: a whole path would tell whose machine that was.
 file(RELATIVE_PATH shader_generator ${CMAKE_CURRENT_BINARY_DIR} ${PROJECT_SOURCE_DIR}/tools/gen_shaders.py)
 target_compile_definitions(rawframe_host_cook_tool PRIVATE RAWFRAME_SHADER_GENERATOR="${shader_generator}")
+# The scene the renderer beside this tool draws with: programs linked with
+# another are none it takes.
+rawframe_embedded_file(TARGET rawframe_host_cook_tool
+                       FILE "${PROJECT_SOURCE_DIR}/modules/render_scene_gpu/src/generated/program_scene.digest"
+                       HEADER program_scene_digest.h SYMBOL kProgramScene)
 
 if(RAWFRAME_BUILD_TESTS)
     # A bad argument is a usage error, not a crash.
@@ -28,6 +33,7 @@ if(RAWFRAME_BUILD_TESTS)
     # What a refused source says: the file, the place in it, and why.
     add_test(NAME cook_says_where
              COMMAND ${RAWFRAME_SHELL} ${CMAKE_CURRENT_SOURCE_DIR}/tests/says_where.sh
-                     $<TARGET_FILE:rawframe_host_cook_tool> ${CMAKE_CURRENT_BINARY_DIR}/says_where)
+                     $<TARGET_FILE:rawframe_host_cook_tool> ${CMAKE_CURRENT_BINARY_DIR}/says_where
+                     ${PROJECT_SOURCE_DIR}/modules/material/tests/seeds/faded.material)
     set_tests_properties(cook_says_where PROPERTIES PASS_REGULAR_EXPRESSION "said where")
 endif()

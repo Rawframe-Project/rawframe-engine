@@ -23,9 +23,20 @@
 # RAWFRAME_PLAYER_TREE names its tree (the `windows-shipping` preset, or
 # `clang-shipping`): the folder's own server and client serve Studio.
 #
-#   tools/package_studio.sh <build tree> <folder> <game>...
+# The folder is a new or an empty one: what an older package had and this one
+# has not would stay in it, and a shader that moved would lie there twice.
+# --anew empties an older package's folder first, with whatever an author made
+# in it.
+#
+#   tools/package_studio.sh [--anew] <build tree> <folder> <game>...
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+anew=
+if [ "${1:-}" = --anew ]; then
+    anew=1
+    shift
+fi
 
 tree="$1"
 into="$2"
@@ -42,6 +53,17 @@ if [ "$web" != none ]; then
 fi
 exe=""
 [ -e "$tree/hosts/studio/rawframe-studio.exe" ] && exe=.exe
+if [ -n "$(ls -A "$into" 2>/dev/null)" ]; then
+    if [ -z "$anew" ]; then
+        echo "package_studio.sh: $into holds something already: name a new folder, or say --anew to empty an older package's" >&2
+        exit 1
+    fi
+    if [ ! -e "$into/rawframe-studio$exe" ]; then
+        echo "package_studio.sh: $into holds no package of Studio, so it is not emptied" >&2
+        exit 1
+    fi
+    find "$into" -mindepth 1 -delete
+fi
 mkdir -p "$into/games"
 cp "$tree/hosts/studio/rawframe-studio$exe" "$tree/hosts/cook/rawframe-cook$exe" \
     "$tree/hosts/dedicated_server/rawframe-server$exe" "$tree/hosts/client/rawframe-client$exe" \
@@ -58,8 +80,6 @@ cp tools/vscode/* "$into/vscode/"
 # What Studio's Export runs: the export tool finds the others beside it.
 cp "$tree/hosts/export/rawframe-export$exe" "$tree/hosts/build/rawframe-build$exe" \
     "$tree/launcher/play/rawframe-play$exe" "$tree/launcher/install/rawframe-install$exe" "$into/"
-# The player's programs of an earlier package are not this one's.
-rm -rf "$into/player"
 if [ -n "${RAWFRAME_PLAYER_TREE:-}" ]; then
     mkdir -p "$into/player"
     cp "$RAWFRAME_PLAYER_TREE/hosts/dedicated_server/rawframe-server$exe" \
