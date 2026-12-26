@@ -125,6 +125,9 @@ public:
     /// its answer. A cancellation already asked for answers `cancelled`
     /// without running. A refusal carries the machine's report as its
     /// description.
+    /// Refuses (`AlreadyRunning`) a call from within one, as from a door of this
+    /// machine: what it made would go with a `scratch` block of the outer call,
+    /// wherever it was put.
     [[nodiscard]] execution::TaskOutcome<void> call(Entry entry, std::span<Value> frame, Fuel fuel = Fuel::Refill);
 
     /// Lends the program `length` elements of engine memory as an array of

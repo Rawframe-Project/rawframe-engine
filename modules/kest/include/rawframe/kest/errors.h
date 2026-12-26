@@ -46,6 +46,8 @@ enum class KestError : std::uint32_t {
     /// A function takes or answers other than what the engine calls it
     /// with.
     EntryShapeMismatch = 17,
+    /// One of a machine's own doors called it while it ran.
+    AlreadyRunning = 18,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(KestError error) noexcept {

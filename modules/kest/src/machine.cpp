@@ -231,6 +231,8 @@ struct Machine::State {
     std::atomic<execution::CancelReason> cancelReason{execution::CancelReason::Requested};
 
     std::function<void()> whenStopped;
+    /// Whether a call of it has begun and not ended, one stopped too.
+    bool running = false;
     std::uint64_t stops = 0;
     /// Whether this machine wrote the program's breakpoints.
     bool breaking = false;
@@ -611,6 +613,12 @@ execution::TaskOutcome<void> Machine::call(Entry entry, std::span<Value> frame, 
                                       "the frame is narrower than the function needs")
                                    .error());
     }
+    if (state_->running) {
+        return Outcome::failed(refuse(result::ErrorClass::FailedPrecondition,
+                                      KestError::AlreadyRunning,
+                                      "a machine is not called from within a call of its own")
+                                   .error());
+    }
     // Refilling fuel also takes back Kest's own cancellation, so the request
     // is read after it: a cancel landing between the two is either seen here
     // or reaches the machine after the refill.
@@ -621,6 +629,7 @@ execution::TaskOutcome<void> Machine::call(Entry entry, std::span<Value> frame, 
         return Outcome::cancelled(state_->cancelReason.load(std::memory_order_relaxed));
     }
     KestValue* const kFrame = frame.empty() ? nullptr : reinterpret_cast<KestValue*>(frame.data());
+    state_->running = true;
     bool went = kest_call(state_->runtime, entry.index, kFrame, static_cast<std::uint32_t>(frame.size()));
     // Stopped at a breakpoint: the handler sees it, and the call
     // carries on from it, stepping past it or a line as the handler
@@ -635,6 +644,7 @@ execution::TaskOutcome<void> Machine::call(Entry entry, std::span<Value> frame, 
         state_->carryOn();
         went = kest_resume(state_->runtime, kFrame, static_cast<std::uint32_t>(frame.size()));
     }
+    state_->running = false;
     // A step the call ended before is over.
     state_->stepping.reset();
     state_->putBack();
