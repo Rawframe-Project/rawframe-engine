@@ -368,17 +368,22 @@ public float3 airOverSky(Air air, float3 toward, float3 light, float exposure)
 // The light at `placed`, relative to the eye, of which `seen` arrived with
 // the air's: the air before `placed` taken off again, for a surface there
 // that lets it through and is itself seen through that air.
-public float3 airOff(Air air, float3 placed, float3 seen)
+// `exposure` is the picture's, as where the air came over it.
+public float3 airOff(Air air, float3 placed, float3 seen, float exposure)
 {
     const float passes = max(airPasses(air, placed), 1e-4);
-    return max(seen - airBefore(air, placed, passes), float3(0.0)) / passes;
+    const float far = max(length(placed), 1e-6);
+    const float unseen = unseenBeside(seen * exposure, exposure);
+    const float3 added = airAdded<false>(air, float3(0.0), placed / far, far, passes, unseen);
+    return max(seen - added, float3(0.0)) / passes;
 }
 
 // The same for the part of a way that goes on past `start`, `placed` relative
 // to that.
-public float3 airOffFrom(Air air, float3 start, float3 placed, float3 seen)
+public float3 airOffFrom(Air air, float3 start, float3 placed, float3 seen, float exposure)
 {
     const float passes = max(airPassesFrom<true>(air, start, placed), 1e-4);
     const float far = max(length(placed), 1e-6);
-    return max(seen - airAdded<true>(air, start, placed / far, far, passes, 0.0), float3(0.0)) / passes;
+    const float unseen = unseenBeside(seen * exposure, exposure);
+    return max(seen - airAdded<true>(air, start, placed / far, far, passes, unseen), float3(0.0)) / passes;
 }
