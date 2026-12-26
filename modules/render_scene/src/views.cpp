@@ -126,6 +126,10 @@ void TextureViews::extract(world::World& world,
             // there are.
             SceneSettings own = settings;
             own.limits.particles.maximumDraws = std::min(own.limits.particles.maximumDraws, kMostParticleDraws);
+            // One drawn on demand stands until it is asked for again: what the
+            // device tells of its mirrors is of a picture asked for long before,
+            // and one left out for it would stay out.
+            own.mirrorsRest = own.mirrorsRest && !each.onDemand;
             auto made = Scene::create(world.registry(), std::move(own));
             if (!made.has_value()) {
                 each.entity.reset();
