@@ -37,6 +37,7 @@
 #include "rawframe/texture/texture.h"
 #include "rawframe/world_kest/cooked_game.h"
 #include "rawframe/world_kest/cooked_mod.h"
+#include "rawframe/world_kest/loading_picture.h"
 
 #include <algorithm>
 #include <atomic>
@@ -585,6 +586,26 @@ RAWFRAME_TEST(AKestProjectCooksIntoItsFiles) {
     RAWFRAME_EXPECT(failedWith(kCook(), CookError::BadSidecar));
 }
 
+/// A bitmap a pixel high.
+static std::string wideImage(std::uint32_t width) {
+    const std::uint32_t kRow = ((width * 3) + 3) / 4 * 4;
+    std::string made = "BM";
+    const auto kPut = [&made](std::uint32_t value, std::size_t bytes) {
+        for (std::size_t at = 0; at < bytes; ++at) {
+            made.push_back(static_cast<char>((value >> (8 * at)) & 0xFFU));
+        }
+    };
+    for (const std::uint32_t kField : {54 + kRow, 0U, 54U, 40U, width, 1U}) {
+        kPut(kField, 4);
+    }
+    kPut(1, 2);
+    kPut(24, 2);
+    for (const std::uint32_t kField : {0U, kRow, 2835U, 2835U, 0U, 0U}) {
+        kPut(kField, 4);
+    }
+    return made + std::string(kRow, '\x7F');
+}
+
 RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     const Project kProject;
     const fs::path kGame = kProject.sources / "runners";
@@ -729,6 +750,46 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     }));
     writeText(kGame / "runners.game", kDescription);
     fs::remove(kGame / "runners.acoustics");
+    RAWFRAME_EXPECT(kCook().failures.empty());
+
+    // What it shows while it loads: an image of a texture line, and no other;
+    // and none larger than a loading may have.
+    const auto kLoadingOf = [](std::string_view image) {
+        return "{\n  \"kind\": \"ui.loading\",\n  \"formatVersion\": 1,\n  \"ground\": \"#1b1420ff\",\n"
+               "  \"layers\": [\n    {\n      \"name\": \"evening\",\n      \"image\": \"" +
+               std::string{image} + "\"\n    }\n  ]\n}\n";
+    };
+    writeText(kGame / "runners.game", kDescription + "loading first.loading\n");
+    writeText(kGame / "first.loading", kLoadingOf("c067c4be8ce86d12"));
+    RAWFRAME_EXPECT(kCook().failures.empty() && kCooked().has_value() && kCooked()->file("first.loading") != nullptr);
+    const auto kRefusedFor = [&kCook](std::string_view why) {
+        return std::ranges::any_of(kCook().failures, [why](const result::Error& each) {
+            return each.description().starts_with(why);
+        });
+    };
+    writeText(kGame / "first.loading", kLoadingOf("c067c4be8ce86d13"));
+    RAWFRAME_EXPECT(kRefusedFor("a loading's image is one a texture line names"));
+    writeText(kGame / "first.loading", kLoadingOf("c067c4be8ce86d12"));
+    // What the cook counts for an image is no less than any file of it takes.
+    for (const auto& [kWide, kHigh] : {std::pair{2048U, 1024U}, std::pair{5U, 3U}, std::pair{1U, 1U}}) {
+        texture::Texture exact;
+        for (std::uint32_t wide = kWide, high = kHigh;; wide = std::max(wide / 2, 1U), high = std::max(high / 2, 1U)) {
+            exact.levels.push_back({.width = wide,
+                                    .height = high,
+                                    .bytes = std::vector<std::byte>(texture::levelBytes(exact.format, wide, high))});
+            if (wide == 1 && high == 1) {
+                break;
+            }
+        }
+        const auto kFile = texture::encode(exact);
+        RAWFRAME_EXPECT(kFile.has_value() && kFile->size() <= world_kest::loadingImageBytes(kWide, kHigh));
+    }
+    const std::string kHud = readText(kGame / "hud.png");
+    writeText(kGame / "hud.png", wideImage(4097));
+    RAWFRAME_EXPECT(kRefusedFor("a loading's image is a picture of 4096 pixels a side at the most"));
+    writeText(kGame / "hud.png", kHud);
+    writeText(kGame / "runners.game", kDescription);
+    fs::remove(kGame / "first.loading");
     RAWFRAME_EXPECT(kCook().failures.empty());
 
     // Two sounds of one file, in a description that names its documents out

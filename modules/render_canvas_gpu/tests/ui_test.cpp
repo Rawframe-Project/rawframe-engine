@@ -66,7 +66,8 @@ std::optional<std::vector<std::byte>> drawn(render::Device& device,
                                             const ui::DrawList& list,
                                             render_canvas_gpu::ImageSource images = {},
                                             render_canvas_gpu::UiStatistics* statistics = nullptr,
-                                            render_canvas_gpu::DeviceImageSource deviceImages = {}) {
+                                            render_canvas_gpu::DeviceImageSource deviceImages = {},
+                                            float strength = 1) {
     auto framer = render::Framer::create(device);
     auto boxes = render_canvas_gpu::UiRenderer::create(device);
     RAWFRAME_EXPECT(framer.has_value() && boxes.has_value());
@@ -75,6 +76,7 @@ std::optional<std::vector<std::byte>> drawn(render::Device& device,
     }
     const std::array<render::FrameRecorder*, 1> kRecorders = {boxes->get()};
     for (int attempt = 0; attempt < 1000 && (**boxes).statistics().frames == 0; ++attempt) {
+        (**boxes).fade(strength);
         (**boxes).prepare(&list, images, deviceImages);
         RAWFRAME_EXPECT(
             (*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true}).value_or(false));
@@ -684,8 +686,30 @@ RAWFRAME_TEST(AnImageOnTheDeviceIsDrawnWhereItIs) {
     RAWFRAME_EXPECT(statistics.images == 1 && statistics.imagesWaiting == 0);
 }
 
+RAWFRAME_TEST(AListThatFadesHidesWhatItHid) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    // White over all, and a red box on it, half as strong over black.
+    ui::DrawList list;
+    list.clips.emplace_back();
+    list.gradients.emplace_back();
+    list.commands = {{.kind = ui::DrawCommand::Kind::Box, .index = 0},
+                     {.kind = ui::DrawCommand::Kind::Box, .index = 1}};
+    list.boxes.push_back({.rect = {0, 0, kSide, kSide}, .fill = {1, 1, 1, 1}});
+    list.boxes.push_back({.rect = {8, 8, 16, 16}, .fill = {1, 0, 0, 1}});
+    const auto kPixels = drawn(*kDevice, list, {}, nullptr, {}, 0.5F);
+    RAWFRAME_EXPECT(kPixels.has_value());
+    if (!kPixels.has_value()) {
+        return;
+    }
+    RAWFRAME_EXPECT(near(at(*kPixels, 40, 40), {188, 188, 188}) && near(at(*kPixels, 16, 16), {188, 0, 0}));
+}
+
 RAWFRAME_TEST(ALoadingNeverGoesBackAndGivesWayToThePicture) {
     render_canvas_gpu::LoadingScreen screen;
+    screen.shows(nullptr);
     const auto kAt = [&screen](std::int64_t milliseconds, std::uint32_t left, bool over = false) {
         const ui::DrawList* list = screen.at({.nanoseconds = milliseconds * 1'000'000}, left, over, 1280, 720, 1);
         return list != nullptr ? std::optional{list->boxes.size()} : std::nullopt;
@@ -704,4 +728,52 @@ RAWFRAME_TEST(ALoadingNeverGoesBackAndGivesWayToThePicture) {
     // Whole: it fades over the picture and is gone, whatever loads later.
     RAWFRAME_EXPECT(kAt(1'300, 0, true) == 4 && screen.share() == 1);
     RAWFRAME_EXPECT(!kAt(1'600, 0, true).has_value() && !kAt(1'700, 9).has_value());
+}
+
+RAWFRAME_TEST(AGamesOwnLoadingMovesByHowFarItIs) {
+    render_canvas_gpu::LoadingScreen screen;
+    // A view wider than the picture of its ground, which is twice as wide as high.
+    const auto kAt = [&screen](std::int64_t milliseconds, std::uint32_t left, bool over = false) {
+        return screen.at({.nanoseconds = milliseconds * 1'000'000}, left, over, 3000, 1080, 1);
+    };
+    // Not known yet whether the game has a picture: no bar, though it is time.
+    static_cast<void>(kAt(0, 4));
+    RAWFRAME_EXPECT(kAt(1'000, 4)->boxes.size() == 1);
+    // Over that ground a line from its left edge to its right, half way down it,
+    // and a picture at the line's head.
+    world_kest::LoadingLayers picture;
+    picture.ground = 0xFFFFFFFF;
+    picture.layers = {
+        {.name = "ground", .image = 5, .fit = world_kest::LoadingFit::Cover},
+        {.name = "line",
+         .on = 0,
+         .color = 0xFF0000FF,
+         .y = {{0.5F, 0}, {0.5F, 0}},
+         .width = {.to = {.share = 1}},
+         .height = {{0, 4}, {0, 4}}},
+        {.name = "head", .on = 1, .image = 7, .x = {{1, -100}, {1, -100}}, .width = {{0, 100}, {0, 100}}}};
+    screen.shows(std::make_shared<const world_kest::LoadingLayers>(picture), {{5, 2.0F}, {7, 1.0F}});
+    const ui::DrawList* list = kAt(1'010, 4);
+    // Nothing is done: the line has no length and is not drawn. The ground's
+    // picture fills the view, 210 of its 1500 pixels cut above and below.
+    RAWFRAME_EXPECT(list->boxes.size() == 1 && list->boxes[0].fill[0] == 1 && list->images.size() == 2 &&
+                    list->images[1].image == 7 && list->images[1].rect.x == -100);
+    const ui::Rect kGround = list->images[0].rect;
+    const ui::Rect kUv = list->images[0].uv;
+    RAWFRAME_EXPECT(kGround.x == 0 && kGround.y == 0 && kGround.width == 3000 && kGround.height == 1080 && kUv.x == 0 &&
+                    kUv.width == 1 && std::abs(kUv.y - 0.14F) < 1e-4F && std::abs(kUv.height - 0.72F) < 1e-4F);
+    // Half is done, and long enough for the drawn share to be there.
+    static_cast<void>(kAt(1'020, 2));
+    list = kAt(9'000, 2);
+    RAWFRAME_EXPECT(list->boxes.size() == 2 && std::abs(list->boxes[1].rect.width - 1500) < 1 &&
+                    std::abs(list->boxes[1].rect.y - 540) < 0.01F && std::abs(list->images[1].rect.x - 1400) < 1);
+    // It fades as a whole: none of it by itself.
+    static_cast<void>(kAt(9'010, 0, true));
+    list = kAt(9'135, 0, true);
+    RAWFRAME_EXPECT(std::abs(screen.strength() - 0.5F) < 0.01F && list->boxes[0].fill[3] == 1 &&
+                    list->images[1].tint[3] == 1);
+    // One that takes no time goes at once.
+    picture.fade = 0;
+    screen.shows(std::make_shared<const world_kest::LoadingLayers>(picture));
+    RAWFRAME_EXPECT(kAt(9'140, 0, true) == nullptr && screen.gone());
 }

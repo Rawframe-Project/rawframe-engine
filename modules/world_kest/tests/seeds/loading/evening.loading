@@ -1,0 +1,39 @@
+{
+  "kind": "ui.loading",
+  "formatVersion": 1,
+  "ground": "#1b1420ff",
+  "fade": 0.5,
+  "layers": [
+    {
+      "name": "evening",
+      "image": "5f0c6a1b2d3e4f50",
+      "fit": "cover"
+    },
+    {
+      "name": "line",
+      "on": "evening",
+      "color": "#ffc45cff",
+      "y": "73.5%",
+      "width": {
+        "from": "5%",
+        "to": "95%"
+      },
+      "height": "3"
+    },
+    {
+      "name": "train",
+      "on": "evening",
+      "image": "5f0c6a1b2d3e4f51",
+      "color": "#ffffff80",
+      "x": {
+        "from": "-86.7%",
+        "to": "3.2%-4"
+      },
+      "y": "63.7%",
+      "width": "91.7%",
+      "height": "9.7%",
+      "sway": 1,
+      "every": 0.5
+    }
+  ]
+}
