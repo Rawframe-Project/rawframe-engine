@@ -109,8 +109,8 @@ void ShellParticipant::readNetwork(double seconds) {
                       static_cast<double>(now.inputWindows - network_.last->inputWindows) / kSpan);
         lines.emplace_back(rates);
     }
-    lines.push_back("inputs stale " + std::to_string(kCount("inputsStale")) + ", refused " +
-                    std::to_string(kCount("inputsRefused")) + "; messages sent " +
+    lines.push_back("ticks without input " + std::to_string(kCount("inputsHeld") + kCount("inputsNeutral")) +
+                    ", inputs refused " + std::to_string(kCount("inputsRefused")) + "; messages sent " +
                     std::to_string(kCount("messagesSent")));
     lines.push_back("records sent " + std::to_string(kCount("recordsSent")) + ", held back as the client had them " +
                     std::to_string(kCount("recordsHeld")) + ", deferred by the budget " +

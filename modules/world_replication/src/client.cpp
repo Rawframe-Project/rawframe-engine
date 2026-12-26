@@ -29,6 +29,9 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, Replication
 /// ticks ahead of the target lead is brought back by leaving one sample in
 /// `kDilationSamples` unlabelled (`client_dilation_max`, a fifth).
 constexpr std::uint64_t kDilationSamples = 5;
+/// The most a client late more than once names later ticks at a time: a
+/// fifteenth of a second.
+constexpr std::int64_t kJumpsASecond = 15;
 
 struct Staged {
     std::uint32_t net = 0;
@@ -125,7 +128,7 @@ struct ReplicationClient::State {
         std::uint64_t holdBack = 0;
         std::uint64_t sinceHeld = 0;
         /// Whether every sample is left so, not one in a few: so far ahead
-        /// that the server plays none of its commands.
+        /// that the server refuses its commands.
         bool unheard = false;
         /// Samples left unlabelled since the last pace.
         std::uint64_t heldSince = 0;
@@ -309,16 +312,15 @@ struct ReplicationClient::State {
     /// is late labels its next commands further ahead at once, and one far
     /// early, as a client is that stalled, was paced ahead, and made up what
     /// it owed, leaves samples unlabelled until it is not: one in five, or
-    /// all of them where it stays past the greatest lead. None of its commands
-    /// is played there, so there is nothing to spare, and the ticks a
-    /// predicting client steps again for each state are as many as its lead.
+    /// all of them where it stays past the greatest lead, whose commands the
+    /// server refuses. A predicting client steps again for each state as many
+    /// ticks as its lead.
     /// A client late after a stall is making up the ticks it owed,
     /// over a frame or a few, and a jump for that left it as far early once
-    /// it had, a burst's commands waiting past their age and dropped, for
-    /// as long as the fifths took: so a client jumps only for a
+    /// it had, for as long as the fifths took: so a client jumps only for a
     /// lateness two signals in a row find, the second no less late, and
     /// not while it shrinks as the owed ticks are made up; and then never
-    /// past the greatest lead less the target, lateness left over being
+    /// by more than a fifteenth of a second, lateness left over being
     /// the next signal's. The first signal, on admission, late for the way
     /// there, jumps all of it at once. A tick once labelled keeps its
     /// command.
@@ -359,8 +361,10 @@ struct ReplicationClient::State {
             // it is while the ticks owed are made up. The server leaves out
             // what it measured while a client was silent.
             if (!kBefore.has_value() || (*kBefore < kTarget && kPace->measuredLead <= *kBefore)) {
-                const std::int64_t kRoom =
-                    std::max<std::int64_t>(static_cast<std::int64_t>(kPace->greatestLead) - kTarget, 1);
+                const std::int64_t kTicks = session.accept->tickRateTicks;
+                const std::int64_t kRoom = std::max<std::int64_t>(
+                    kTicks / (kJumpsASecond * std::max<std::int64_t>(session.accept->tickRateSeconds, 1)),
+                    static_cast<std::int64_t>(kInputLeadSlack));
                 const std::int64_t kLate = kTarget - kPace->measuredLead;
                 const std::int64_t kJump = kBefore.has_value() ? std::min(kLate, kRoom) : kLate;
                 session.nextInputTick += static_cast<std::uint64_t>(kJump);
@@ -769,7 +773,11 @@ ReplicationClient::create(network::Sessions& sessions, world::World& world, Clie
             state->predictedTable.push_back(static_cast<std::size_t>(kIn - settings.table.components.begin()));
         }
         state->scope = scopeFingerprint(settings.prediction->predicted);
-        state->prediction.emplace(kPrediction, settings.input->size);
+        const auto kInput = std::ranges::find(kPrediction.predicted, settings.input->component);
+        const auto kAt = static_cast<std::size_t>(kInput - kPrediction.predicted.begin());
+        state->prediction.emplace(kPrediction,
+                                  settings.input->size,
+                                  kInput != kPrediction.predicted.end() ? std::optional{kAt} : std::nullopt);
     }
     if (settings.interpolation) {
         const InterpolationSettings& kInterpolation = *settings.interpolation;

@@ -165,6 +165,11 @@ struct PredictionStatistics {
     std::uint64_t confirmed = 0;
     /// Server states that did not, and the ticks simulated again after them.
     std::uint64_t rollbacks = 0;
+    /// Those where the server had not played the client's command for the tick:
+    /// it came too late, was lost, or was not made yet. The others are what the
+    /// two computed differently. Told apart where the game predicts its input
+    /// component.
+    std::uint64_t rollbacksByCommand = 0;
     std::uint64_t resimulatedTicks = 0;
     /// Commands not predicted because the window was full.
     std::uint64_t stalled = 0;
@@ -174,6 +179,8 @@ struct PredictionStatistics {
     std::uint64_t checksumsSent = 0;
     /// Seconds of input ticks with more rollbacks than the alarm allows.
     std::uint64_t rollbackAlarms = 0;
+    /// Of the rollbacks that raised the last alarm, those by a command.
+    std::uint64_t alarmByCommand = 0;
     /// Effects delivered, emitted again by a resimulation and so not,
     /// cancelled, and held for confirmation then dropped unconfirmed or
     /// forgotten past the ledger's bound.

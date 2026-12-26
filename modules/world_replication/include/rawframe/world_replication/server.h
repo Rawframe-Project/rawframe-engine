@@ -140,12 +140,11 @@ struct ServerReplicationSettings {
     /// Ticks the last command is held for when the next has not arrived,
     /// before the input goes neutral (zero).
     std::uint32_t inputHoldLast = 4;
-    /// The replaceable input age: a command that waited longer than
-    /// this for its tick is dropped when the tick comes, and the tick is
-    /// played as if it had not arrived. Never less than the ticks the server
-    /// lets a client be ahead (`targetInputLead` and `kInputLeadSlack`),
-    /// which are longer than this in a World of few ticks a second.
-    std::uint64_t inputMaximumAgeMilliseconds = 100;
+    /// A client not heard for longer than this stalled, and what its lead was
+    /// meanwhile paces it nowhere. Never less than the ticks the server lets a
+    /// client be ahead (`targetInputLead` and `kInputLeadSlack`), which are
+    /// longer than this in a World of few ticks a second.
+    std::uint64_t inputSilenceMilliseconds = 100;
     /// How many ticks ahead of consumption input should arrive, and how
     /// often each connection is told how far ahead its input stood at the
     /// least.
@@ -278,8 +277,6 @@ struct ServerReplicationStatistics {
     std::uint64_t inputsConsumed = 0;
     std::uint64_t inputsHeld = 0;
     std::uint64_t inputsNeutral = 0;
-    /// Commands dropped for waiting too long for their tick.
-    std::uint64_t inputsStale = 0;
     std::uint64_t inputsRefused = 0;
     /// Claimed moments moved to within the skew.
     std::uint64_t perceptionsClamped = 0;

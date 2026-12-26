@@ -518,7 +518,7 @@ void ReplicationServer::State::sendPace(Peer& peer) {
     network::Writer writer{payload};
     const Pace kPace{.measuredLead = *peer.leastLead,
                      .targetLead = settings.targetInputLead,
-                     .greatestLead = std::min(maximumAgeTicks(peer), kMaximumPaceLead)};
+                     .greatestLead = std::min(settings.inputFutureWindow - 1, kMaximumPaceLead)};
     peer.leastLead.reset();
     if (encodePace(writer, kPace).has_value()) {
         static_cast<void>(sessions->sendDatagram(peer.connection,
