@@ -287,6 +287,40 @@ RAWFRAME_TEST(PointAndSpotLightsLightInCandelaAndNameTheirClusters) {
     RAWFRAME_EXPECT(!kNames(0, 0, kSliceOf(10), 0) && !kNames(kClusters.tilesX / 2, kClusters.tilesY / 2, 0, 0) &&
                     !kNames(kClusters.tilesX / 2, kClusters.tilesY / 2, kSliceOf(100), 0));
     RAWFRAME_EXPECT(kNames(kClusters.tilesX / 2, kClusters.tilesY / 2, kSliceOf(20), 1) && kFrame.clusterOverflow == 0);
+    // Not one over the torch, which shines down, though it lies in its reach;
+    // nor those at the other side of the view from a lamp the eye stands by.
+    RAWFRAME_EXPECT(!kNames(9, 1, kSliceOf(20), 1));
+    kPlace(PointLight{.lumens = 9, .range = 3.5F, .color = 0xFFFFFFFF}, kPointId, {.x = 503, .y = 1, .z = -1, .qw = 1});
+    RAWFRAME_EXPECT(rig.frame(kCamera).lights3d.size() == 3);
+    RAWFRAME_EXPECT(kNames(kClusters.tilesX - 1, 4, kSliceOf(2), 2) && !kNames(0, 4, kSliceOf(2), 2));
+    // Wherever a light falls, the cluster there names it.
+    std::size_t missed = 0;
+    std::size_t lit = 0;
+    const float kTall = std::tan(0.5F);
+    for (std::uint32_t at = 0; at < 48 * 27 * 72; ++at) {
+        const std::array<std::uint32_t, 3> kStep = {at % 48, at / 48 % 27, at / (48 * 27)};
+        const auto kAcross = [&kStep](std::size_t axis) {
+            return static_cast<float>(kStep[axis] / 3) + std::array{0.01F, 0.5F, 0.99F}[kStep[axis] % 3];
+        };
+        const float kAhead = kClusters.near * std::pow(kClusters.far / kClusters.near, kAcross(2) / 24);
+        const std::array<float, 3> kSpot = {
+            ((kAcross(0) / 8) - 1) * kTall * 16 / 9 * kAhead, (1 - (kAcross(1) / 4.5F)) * kTall * kAhead, -kAhead};
+        for (std::uint32_t light = 0; light < 3; ++light) {
+            const SceneLight& kLight = kFrame.lights3d[light];
+            float square = 0;
+            float along = 0;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                const float kOff = kSpot[axis] - kLight.position[axis];
+                square += kOff * kOff;
+                along += kOff * kLight.direction[axis];
+            }
+            if (square < kLight.range * kLight.range && (!kLight.spot || along > kLight.cosOuter * std::sqrt(square))) {
+                ++lit;
+                missed += kNames(kStep[0] / 3, kStep[1] / 3, kStep[2] / 3, light) ? 0 : 1;
+            }
+        }
+    }
+    RAWFRAME_EXPECT(lit > 1000 && missed == 0);
 
     // More lights than a cluster holds: the rest are counted, not lost
     // silently.
