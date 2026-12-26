@@ -6,8 +6,8 @@
 # gives for maul-rhi-VERSION.tar.gz: a tag can move, an archive of that
 # digest cannot. A move of the pin sets both.
 
-set(MAUL_VFX_RHI_VERSION 0.45.1)
-set(MAUL_VFX_RHI_SHA256 86b44d7950d58685af29480cf5056685835d392b0982d7ddd784c5fb4789721c)
+set(MAUL_VFX_RHI_VERSION 0.47.0)
+set(MAUL_VFX_RHI_SHA256 d9724eeeefee7e565612074ecaea1e4a75ce9d9ed5e722a4a803184208d13478)
 find_package(maul-rhi ${MAUL_VFX_RHI_VERSION} QUIET)
 if(NOT maul-rhi_FOUND)
     set(MAUL_RHI_BUILD_TESTS OFF)
@@ -30,7 +30,7 @@ add_library(maul-vfx-rhi STATIC rhi/src/allocator.c rhi/src/collider_words.c rhi
     rhi/src/sim.c rhi/src/sim_cover.c rhi/src/sim_contacts.c rhi/src/sim_events.c rhi/src/sim_gas.c rhi/src/sim_grid.c
     rhi/src/sim_attach.c rhi/src/sim_follow.c rhi/src/sim_liquid.c rhi/src/sim_liquid_gas.c
     rhi/src/sim_frame.c rhi/src/sim_lanes.c rhi/src/sim_mesh.c
-    rhi/src/sim_sizes.c rhi/src/sim_plexus.c rhi/src/sim_records.c rhi/src/sim_self.c rhi/src/sim_step.c
+    rhi/src/sim_sizes.c rhi/src/sim_plexus.c rhi/src/sim_records.c rhi/src/sim_rigid.c rhi/src/sim_self.c rhi/src/sim_step.c
     rhi/src/sim_spawn.c rhi/src/sim_splat.c rhi/src/sim_surface_gas.c rhi/src/sim_tables.c
     rhi/src/sim_water.c rhi/src/sim_water_sample.c rhi/src/samples.c rhi/src/sim_gas_read.c
     rhi/src/marching_words.c rhi/src/sim_surface_mesh.c)
