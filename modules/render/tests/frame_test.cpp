@@ -375,6 +375,11 @@ RAWFRAME_TEST(FramesAreMadeOfTheirRecordersInOrder) {
     green.refuse = false;
     RAWFRAME_EXPECT(kMade(kBoth).value_or(false));
     RAWFRAME_EXPECT((*framer)->statistics().frames == 3);
+
+    // Nothing drew in one before any had a picture, which is no flash; one between
+    // two that have is, once the picture is back.
+    RAWFRAME_EXPECT(kMade({}).value_or(false) && (*framer)->statistics().framesEmpty == 0);
+    RAWFRAME_EXPECT(kMade(kBoth).value_or(false) && (*framer)->statistics().framesEmpty == 1);
 }
 
 RAWFRAME_TEST(TwoFramesRunAtATimeAndEachGivesItsOwnPicture) {

@@ -44,6 +44,8 @@ constexpr diagnostics::EventIdentity kPipelineSlow{"render", "pipeline_slow"};
 constexpr diagnostics::EventIdentity kFailed{"render", "frame_failed"};
 constexpr diagnostics::EventIdentity kLeftOut{"render", "frame_left_out"};
 constexpr diagnostics::EventIdentity kLeftOutSummary{"render", "frames_left_out"};
+constexpr diagnostics::EventIdentity kEmpty{"render", "frame_empty"};
+constexpr diagnostics::EventIdentity kEmptySummary{"render", "frames_empty"};
 constexpr diagnostics::EventIdentity kPartLeftOut{"render", "part_left_out"};
 constexpr diagnostics::EventIdentity kPartsLeftOut{"render", "parts_left_out"};
 #if RAWFRAME_FILE_SYSTEM
@@ -459,6 +461,13 @@ public:
                       diagnostics::field("streamed", streamed_),
                       diagnostics::field("streamFailures", streamFailures_)});
         // Apart from the summary, which holds as many fields as a record may.
+        if (statistics.framesEmpty != 0) {
+            emitter_.log(
+                diagnostics::Severity::Warning,
+                kEmptySummary,
+                "nothing was drawn in some frames between others that had a picture",
+                {diagnostics::field("empty", statistics.framesEmpty), diagnostics::field("made", statistics.frames)});
+        }
         if (refused_ != 0) {
             std::string limits;
             for (const std::string& kLimit : refusedFor_) {
@@ -627,6 +636,7 @@ public:
             }
             return;
         }
+        tellEmpty();
         if (*kMade) {
             lost_ = 0;
             ++submitted_;
@@ -898,6 +908,19 @@ private:
         return true;
     }
 
+    /// Says the first time that the picture was gone for a frame and came back:
+    /// how often, the end tells.
+    void tellEmpty() {
+        const std::uint64_t kEmptied = framer_->statistics().framesEmpty;
+        if (kEmptied == 0 || std::exchange(emptyTold_, true)) {
+            return;
+        }
+        emitter_.log(diagnostics::Severity::Warning,
+                     kEmpty,
+                     "nothing was drawn in a frame between two that had a picture, which flashes",
+                     {diagnostics::field("empty", kEmptied), diagnostics::field("made", submitted_)});
+    }
+
     /// Whether the frame `error` ended is left out and the next are made
     /// without the part that failed. Said once for each part: how often it
     /// failed, the end tells.
@@ -1004,6 +1027,8 @@ private:
     /// the limits said.
     std::uint64_t refused_ = 0;
     int refusedInRow_ = 0;
+    /// Whether it was said that nothing was drawn in a frame.
+    bool emptyTold_ = false;
     /// The last frame was refused for what it read back.
     bool readBackRefused_ = false;
     /// The parts that failed, and whether they may be left out at all: a test's
