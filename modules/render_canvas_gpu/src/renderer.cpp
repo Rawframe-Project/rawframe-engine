@@ -717,6 +717,7 @@ struct CanvasRenderer::State {
     }
 
     void ended(bool submitted) noexcept {
+        particles->ended(submitted && declared);
         if (!std::exchange(declared, false)) {
             return;
         }

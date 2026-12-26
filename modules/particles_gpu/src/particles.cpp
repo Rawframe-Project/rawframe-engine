@@ -802,7 +802,6 @@ struct Particles::State {
             (outcome = mrhiPass_End(native, *billowsPass)) != mrhi_success) {
             return failed("the billows could not be filled", outcome);
         }
-        programs->billowsFilled = true;
         return {};
     }
 
@@ -1309,6 +1308,14 @@ result::Status Particles::declare(const particles::Frame& frame,
 
 result::Status Particles::record() {
     return state_->record();
+}
+
+void Particles::ended(bool submitted) noexcept {
+    // Written on the device only then: a dropped frame leaves the noise to the next.
+    if (state_->billowsPass.has_value() && submitted) {
+        state_->programs->billowsFilled = true;
+    }
+    state_->billowsPass.reset();
 }
 
 bool Particles::enabled() const noexcept {
