@@ -1187,6 +1187,9 @@ struct SceneRenderer::State {
         if (!declared.has_value()) {
             held->ended(false, statistics);
             textures->ended(false);
+            // A frame that failed as it was declared never filled these.
+            decalAtlas->ended(false);
+            probeAtlas->ended(false);
             return;
         }
         unfinished = unfinished || !submitted;

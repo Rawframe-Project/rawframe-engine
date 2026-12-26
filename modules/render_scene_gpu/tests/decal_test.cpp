@@ -99,6 +99,77 @@ RAWFRAME_TEST(ADecalLaysItsTextureOverTheSurfaceInItsBox) {
                     kBeside[1] > 190 && kBeside[2] > 190);
 }
 
+RAWFRAME_TEST(ADecalOfAFrameThatFailedIsDrawnInTheNext) {
+    const auto kTexel = [](std::byte red, std::byte green) {
+        texture::Texture texel{.format = texture::Format::Rgba8Srgb};
+        texel.levels.push_back({.width = 1, .height = 1, .bytes = {red, green, std::byte{0}, std::byte{255}}});
+        return std::make_shared<const texture::Texture>(std::move(texel));
+    };
+    const auto kRed = kTexel(std::byte{255}, std::byte{0});
+    const auto kGreen = kTexel(std::byte{0}, std::byte{255});
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == 0xde ? kGreen : id == 0xdf ? kRed : nullptr;
+    };
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // A decal over the middle of a box's face, if one is given.
+    const auto kFrame = [](std::uint64_t decal, bool bloom) {
+        SceneFrame frame = looking();
+        frame.shadows.count = 0;
+        frame.draws = {box(4, 1.5F, {1, 1, 1, 1})};
+        frame.bloom.enabled = bloom;
+        if (decal != 0) {
+            render_scene::SceneDecal over{.color = {1, 1, 1, 1}, .texture = decal};
+            over.toBox = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 2.5F, 1};
+            frame.decals = {over};
+            frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, 0, 1, 0}, .indices = {0}};
+        }
+        return frame;
+    };
+    using Statistics = render_scene_gpu::RendererStatistics;
+    // First how many passes a frame with a bloom has, then a device that holds
+    // no more: one that has a decal to fill as well fails after that.
+    std::uint32_t passes = 512;
+    for (const bool kFull : {false, true}) {
+        const auto kDevice = opened({.adapters = render::Adapters::Any, .framePasses = passes});
+        if (kDevice == nullptr) {
+            return;
+        }
+        auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+        auto framer = render::Framer::create(*kDevice);
+        RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+        if (!made.has_value() || !framer.has_value()) {
+            return;
+        }
+        RAWFRAME_EXPECT(
+            drawnWith(**framer, **made, kFrame(0, true), kMeshes, &Statistics::framesBloomed, kTextures).has_value());
+        passes = (*framer)->statistics().mostUsed.passes;
+        if (!kFull) {
+            continue;
+        }
+        // The decals' pipelines made, by another.
+        RAWFRAME_EXPECT(
+            drawnWith(**framer, **made, kFrame(0xdf, false), kMeshes, &Statistics::decalsDrawn, kTextures).has_value());
+        const std::array<render::FrameRecorder*, 1> kRecorders = {made->get()};
+        const SceneFrame kTooMuch = kFrame(0xde, true);
+        bool failed = false;
+        for (int attempt = 0; attempt < 10 && !failed; ++attempt) {
+            (*made)->prepare(&kTooMuch, kMeshes, kTextures);
+            RAWFRAME_EXPECT((*framer)->finish(kFrameWait).has_value());
+            failed = !(*framer)->make(kRecorders, {.width = kSide, .height = kSide, .readBack = true}).has_value();
+        }
+        const auto kPixels = drawn(**framer, **made, kFrame(0xde, false), kMeshes, kTextures);
+        RAWFRAME_EXPECT(failed && kPixels.has_value());
+        if (kPixels.has_value()) {
+            const auto kMiddle = at(*kPixels, kSide / 2, kSide / 2);
+            std::printf(
+                "%u passes; the decal after a failed frame: %d %d %d\n", passes, kMiddle[0], kMiddle[1], kMiddle[2]);
+            RAWFRAME_EXPECT(kMiddle[1] > kMiddle[0] + 60);
+        }
+    }
+}
+
 RAWFRAME_TEST(ADecalBendsTheNormalsAndLaysTheRoughnessInItsBox) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
