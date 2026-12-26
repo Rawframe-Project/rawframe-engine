@@ -887,10 +887,11 @@ float3 leftOfLamps(float3 placed, float3 across, float3 down, float3 up, float2 
     return weight > 0.0 ? sum / weight : float3(1.0);
 }
 
-// A lamp that gives a place less than this share of the light it has besides
-// is not seen there, and one that gives twice as much is seen whole; and the
-// least light a picture shows, one being white.
-static const float kFaint = 0.002;
+// All the lamps of a cluster together may be left out of a place by this share
+// of the light it has besides: one that gives less than its part of that is not
+// seen there, and one that gives twice as much is seen whole. And the least
+// light a picture shows, one being white.
+static const float kFaint = 0.01;
 static const float kDarkest = 0.0003;
 
 // The illuminance the point and spot lights of the cluster `range` give
@@ -965,8 +966,9 @@ float3 punctual(uint4 range,
     {
         return punctualBefore(range, placed, normal, surface, toEye, shaded, left);
     }
-    // What of the light that is there already no eye would miss.
-    const float faint = kFaint * max(max(max(beside.r, beside.g), beside.b), kDarkest / max(exposure[0].value.y, 1e-12));
+    // A lamp's part of what no eye would miss. The light besides is the sun's,
+    // the baked and the surface's own, so the lamps' order says nothing.
+    const float faint = frame.mode.z / float(max(range.y, 1u)) * max(max(max(beside.r, beside.g), beside.b), kDarkest / max(exposure[0].value.y, 1e-12));
     float3 sum = float3(0.0);
     float3 soft = float3(0.0);
     for (uint at = range.x; at < range.x + range.y; ++at)
