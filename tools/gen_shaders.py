@@ -91,6 +91,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+import uuid
 import zipfile
 
 # Before the first import of ours: no bytecode goes beside this file, into the
@@ -875,6 +876,54 @@ def build(work, shaders, name, material=None):
     return made
 
 
+def driveOf(path):
+    """The Windows drive or network share a path lies on; the same for all elsewhere."""
+    return os.path.splitdrive(os.path.realpath(path))[0].lower()
+
+
+def folderBeside(slangc):
+    """A new folder on the compiler's drive, and none where nothing there may be
+    written. Never in the compiler's own folder, which it searches first. Made
+    by itself: `tempfile` tries a folder it may not write to again and again on
+    Windows."""
+    for place in (tempfile.gettempdir(), os.path.expanduser("~"), os.path.dirname(os.path.dirname(slangc))):
+        folder = os.path.join(place, f"rawframe-shaders-{uuid.uuid4().hex}")
+        if driveOf(place) == driveOf(slangc):
+            try:
+                os.mkdir(folder)
+                return folder
+            except OSError:
+                pass
+    return None
+
+
+def besideSlang(slangc, material, into):
+    """`--material` where this tree lies on another drive than the Slang
+    compiler: done by a copy of it on the compiler's. Of a source on another
+    drive it writes the whole path into the compiled module, and the link then
+    looks for what that imports beside the source and not beside the module,
+    where it is compiled. The material alone may lie anywhere: nothing imports
+    it."""
+    work = folderBeside(slangc)
+    if work is None:
+        sys.exit(f"gen_shaders: {slangc} lies on another drive than {ROOT}, and there is no folder to work in there: "
+                 "set TMP to one")
+    try:
+        # What Studio's package lays out for the same (tools/package_studio.sh).
+        for part in ("tools", "third_party/maul-rhi/tools", "third_party/maul-rhi/contract", "modules/render/shaders",
+                     "modules/render_scene_gpu/shaders"):
+            shutil.copytree(os.path.join(ROOT, part), os.path.join(work, part))
+        ended = subprocess.run([sys.executable, "-B", os.path.join(work, "tools", "gen_shaders.py"), "--material",
+                                material, os.path.abspath(into)], capture_output=True, text=True,
+                               env=os.environ | {"RAWFRAME_SLANGC": slangc})
+        # What it says of a file is said of the one that was copied.
+        for told, to in ((ended.stdout, sys.stdout), (ended.stderr, sys.stderr)):
+            to.write(told.replace(work, ROOT).replace(work.replace(os.sep, "/"), ROOT))
+        return ended.returncode
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     if len(sys.argv) in (2, 3) and sys.argv[1] == "--check":
         sys.exit(check(os.path.abspath(sys.argv[2]) if len(sys.argv) == 3 else ROOT))
@@ -898,6 +947,9 @@ def main():
     # name, tells the slots of the material's own table, and those of the
     # engine's it reads another way.
     if len(sys.argv) == 4 and sys.argv[1] == "--material":
+        slangc = os.path.abspath(shutil.which(SLANGC) or SLANGC)
+        if driveOf(ROOT) != driveOf(slangc):
+            sys.exit(besideSlang(slangc, os.path.abspath(sys.argv[2]), sys.argv[3]))
         shaders = os.path.join(ROOT, "modules", "render_scene_gpu", "shaders")
         with tempfile.TemporaryDirectory() as work:
             for name in LINKED:
