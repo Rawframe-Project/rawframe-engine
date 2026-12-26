@@ -5,6 +5,8 @@
 
 #include "android_pad_map.h"
 
+#include <math.h>
+
 // Android's key codes and axes (android/keycodes.h, android/input.h),
 // spelled here so that this file builds on any platform.
 enum
@@ -218,12 +220,13 @@ void mwinAndroidPadKey(mwinContext* context, uint32_t slot, const mwinAndroidPad
     }
 }
 
-// A value of an axis from its range to 0..1.
+// A value of an axis from its range to 0..1 (an infinite range's NaN as
+// 0).
 static float Unit(const mwinAndroidPadLayout* layout, uint32_t index, float value)
 {
     float span = layout->max[index] - layout->min[index];
     float unit = span > 0.0f ? (value - layout->min[index]) / span : 0.0f;
-    return unit < 0.0f ? 0.0f : unit > 1.0f ? 1.0f : unit;
+    return !(unit > 0.0f) ? 0.0f : unit > 1.0f ? 1.0f : unit;
 }
 
 bool mwinAndroidIsPadKey(int32_t keyCode)
@@ -241,18 +244,24 @@ bool mwinAndroidIsPadKey(int32_t keyCode)
 void mwinAndroidPadAxes(mwinContext* context, uint32_t slot, mwinAndroidPadLayout* layout,
                         const float* values, uint64_t timeNs)
 {
+    // The values come from another process and a device: NaN reads
+    // nothing, the axis keeping its value, and a raw value is held from
+    // -1 to 1.
     if (!layout->mapped)
     {
         for (uint32_t i = 0; i < layout->axisCount; i++)
         {
-            mwinPostGamepadAxis(context, slot, i, values[i], timeNs);
+            if (!isnan(values[i]))
+            {
+                mwinPostGamepadAxis(context, slot, i, fminf(fmaxf(values[i], -1.0f), 1.0f), timeNs);
+            }
         }
         return;
     }
     for (uint8_t axis = 0; axis < MWIN_GAMEPAD_AXES; axis++)
     {
         int8_t index = layout->sources[axis];
-        if (index < 0)
+        if (index < 0 || isnan(values[index]))
         {
             continue;
         }
@@ -266,7 +275,7 @@ void mwinAndroidPadAxes(mwinContext* context, uint32_t slot, mwinAndroidPadLayou
         }
         mwinPostGamepadAxis(context, slot, axis, trigger ? unit : unit * 2.0f - 1.0f, timeNs);
     }
-    if (layout->hat[0] >= 0)
+    if (layout->hat[0] >= 0 && !isnan(values[layout->hat[0]]) && !isnan(values[layout->hat[1]]))
     {
         float x = values[layout->hat[0]];
         float y = values[layout->hat[1]];

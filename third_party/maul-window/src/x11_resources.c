@@ -27,21 +27,24 @@ static float ParseDpi(const char* text, size_t length)
             i++;
         }
         float value = 0.0f;
-        // The weight of the next fraction digit, 0 before the point.
+        // Whether the point was read, and the weight of the next fraction
+        // digit, which a long fraction takes down to 0.
+        bool point = false;
         float fraction = 0.0f;
         for (; i < length && ((text[i] >= '0' && text[i] <= '9') || text[i] == '.'); i++)
         {
             if (text[i] == '.')
             {
-                if (fraction > 0.0f)
+                if (point)
                 {
                     break;
                 }
+                point = true;
                 fraction = 0.1f;
                 continue;
             }
             float digit = (float)(text[i] - '0');
-            value = fraction > 0.0f ? value + digit * fraction : value * 10.0f + digit;
+            value = point ? value + digit * fraction : value * 10.0f + digit;
             fraction /= 10.0f;
         }
         return value;

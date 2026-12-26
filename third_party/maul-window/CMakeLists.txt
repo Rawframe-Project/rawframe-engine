@@ -797,10 +797,6 @@ if(MAUL_WINDOW_BUILD_TESTS)
             set_tests_properties(${name} PROPERTIES TIMEOUT 240 RESOURCE_LOCK simulator
                                  FIXTURES_REQUIRED ios_simulator LABELS "${name};integration")
         endforeach()
-        # Intermittent in the simulator: a tap through idb coming after the
-        # test's deadline, or not at all, until it passes 14 nights (issue
-        # #500).
-        maul_quarantine(ios_touch)
         # A device's first install and launch of a test application, paid
         # before the tests so that their time is their own.
         add_test(NAME ios_warm_up COMMAND ${PROJECT_SOURCE_DIR}/tools/warm_ios_simulator.sh
@@ -817,6 +813,9 @@ if(MAUL_WINDOW_BUILD_TESTS)
         target_link_libraries(test_win32 PRIVATE user32 shcore dwmapi)
         # hygiene: exit 77 is a missing platform, and CI fails any skipped test
         set_tests_properties(win32 PROPERTIES SKIP_RETURN_CODE 77)
+        # Reads the window's pixels from the screen.
+        maul_add_test(win32_background)
+        target_link_libraries(test_win32_background PRIVATE user32 gdi32)
         # Drives the desktop through SendInput.
         maul_add_test(win32_input)
         target_link_libraries(test_win32_input PRIVATE user32)
@@ -889,12 +888,12 @@ if(MAUL_WINDOW_BUILD_TESTS)
         # The accessibility root handed to UI Automation.
         maul_add_test(win32_accessibility)
         target_link_libraries(test_win32_accessibility PRIVATE user32 ole32 oleaut32 uuid)
-        set_tests_properties(win32 win32_input win32_pointer win32_ime win32_system
+        set_tests_properties(win32 win32_background win32_input win32_pointer win32_ime win32_system
                              win32_clipboard win32_drop win32_services win32_dialog win32_owned
                              win32_chrome win32_touch_keyboard win32_message_box
                              win32_window_props
                              PROPERTIES RESOURCE_LOCK desktop)
-        mwin_integration_tests(win32 win32_input win32_pointer win32_ime win32_system
+        mwin_integration_tests(win32 win32_background win32_input win32_pointer win32_ime win32_system
                                win32_clipboard win32_services win32_dialog win32_owned
                                win32_chrome win32_message_box win32_window_props win32_icon
                                win32_class_icon win32_accessibility)
@@ -917,14 +916,15 @@ if(MAUL_WINDOW_FUZZ)
     target_compile_options(maul-window PRIVATE -fsanitize=fuzzer-no-link,address,undefined
                                                -fno-sanitize-recover=all)
     target_link_options(maul-window PUBLIC -fsanitize=address,undefined)
-    # The web backend's records run on the host too (web_records).
-    set(MWIN_FUZZ_AREAS edid payload preedit web_records)
+    # The web backend's records and Android's motion translator run on the
+    # host too (web_records, android_motion).
+    set(MWIN_FUZZ_AREAS android_motion edid payload preedit web_records)
     if(MAUL_WINDOW_WAYLAND OR MAUL_WINDOW_X11)
         list(APPEND MWIN_FUZZ_AREAS locale)
     endif()
     if(MAUL_WINDOW_X11)
         # The bus target reaches the input method too, which only X11 has.
-        list(APPEND MWIN_FUZZ_AREAS linux_bus scroll x11_drop x11_selection)
+        list(APPEND MWIN_FUZZ_AREAS linux_bus scroll x11_drop x11_pointers x11_selection)
     endif()
     if(MAUL_WINDOW_WAYLAND)
         list(APPEND MWIN_FUZZ_AREAS wayland_offer wayland_text)
@@ -954,12 +954,15 @@ if(MAUL_WINDOW_FUZZ)
     target_sources(fuzz_web_records PRIVATE src/backend_web.c src/web_clipboard.c
                    src/web_cursor.c src/web_drop.c src/web_input.c src/web_motion.c
                    src/web_page.c src/web_services.c src/web_text.c src/web_window.c)
+    # Android's pointers as the contract's records, built for the host.
+    target_sources(fuzz_android_motion PRIVATE src/android_motion.c)
     # Windows' HID gamepads' numbering and reports, built for the host.
     if(TARGET fuzz_hid)
         target_sources(fuzz_hid PRIVATE src/hid_controls.c)
     endif()
     if(MAUL_WINDOW_X11)
         target_include_directories(fuzz_scroll SYSTEM PRIVATE ${MWIN_XCB_INCLUDE_DIRS})
+        target_include_directories(fuzz_x11_pointers SYSTEM PRIVATE ${MWIN_XCB_INCLUDE_DIRS})
         target_include_directories(fuzz_x11_selection SYSTEM PRIVATE ${MWIN_XCB_INCLUDE_DIRS})
         target_include_directories(fuzz_x11_drop SYSTEM PRIVATE ${MWIN_XCB_INCLUDE_DIRS})
         target_compile_definitions(fuzz_x11_selection PRIVATE _POSIX_C_SOURCE=200809L)

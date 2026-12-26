@@ -65,10 +65,23 @@ static void OnDone(void* data, struct zwp_tablet_tool_v2* object)
     (void)object;
 }
 
-// Lets go of a tool, which posts its lift first if it is down.
+// Lets go of the barrel button a tool holds over a window, where no
+// release will come for it.
+static void LetGoOfBarrel(mwinWaylandTool* tool, uint64_t timeNs)
+{
+    if (tool->focus >= 0 && (tool->pen.flags & mwin_penBarrel) != 0)
+    {
+        tool->pen.flags &= (mwinPenFlags)~mwin_penBarrel;
+        PostPen(tool, mwin_eventPenButtonUp, mwin_penButtonBarrel, timeNs);
+    }
+}
+
+// Lets go of a tool, which posts its button's release and its lift first
+// if they are held.
 static void Drop(mwinWaylandTool* tool)
 {
     const mwinWaylandApi* api = &tool->platform->api;
+    LetGoOfBarrel(tool, mwinMonotonicNow());
     if (tool->focus >= 0 && (tool->pen.flags & mwin_penContact) != 0)
     {
         tool->pen.flags &= (mwinPenFlags)~mwin_penContact;
@@ -222,8 +235,26 @@ static float PressureOf(const mwinWaylandTool* tool)
     return tool->presses ? tool->pressure : 1.0f;
 }
 
+// The barrel button's change a frame tells over a window: a release for
+// a button not held, or a press for one held, is no change.
+static void ChangeBarrel(mwinWaylandTool* tool, uint64_t timeNs)
+{
+    mwinPenFlags barrel = tool->barrel > 0   ? tool->pen.flags | mwin_penBarrel
+                          : tool->barrel < 0 ? tool->pen.flags & (mwinPenFlags)~mwin_penBarrel
+                                             : tool->pen.flags;
+    if (barrel != tool->pen.flags)
+    {
+        tool->pen.flags = barrel;
+        tool->pen.pressure = PressureOf(tool);
+        PostPen(tool, tool->barrel > 0 ? mwin_eventPenButtonDown : mwin_eventPenButtonUp,
+                mwin_penButtonBarrel, timeNs);
+    }
+}
+
 // The changes of a frame hold together: the barrel button's change,
-// then contact or motion, then leaving.
+// then contact or motion, then leaving. A compositor need not release a
+// button when the pen goes to another surface, so leaving lets go of the
+// barrel button.
 static void OnFrame(void* data, struct zwp_tablet_tool_v2* object, uint32_t time)
 {
     (void)object;
@@ -235,14 +266,7 @@ static void OnFrame(void* data, struct zwp_tablet_tool_v2* object, uint32_t time
     }
     if (tool->focus >= 0)
     {
-        if (tool->barrel != 0)
-        {
-            tool->pen.flags = tool->barrel > 0 ? tool->pen.flags | mwin_penBarrel
-                                               : tool->pen.flags & (mwinPenFlags)~mwin_penBarrel;
-            tool->pen.pressure = PressureOf(tool);
-            PostPen(tool, tool->barrel > 0 ? mwin_eventPenButtonDown : mwin_eventPenButtonUp,
-                    mwin_penButtonBarrel, timeNs);
-        }
+        ChangeBarrel(tool, timeNs);
         if (tool->down)
         {
             tool->pen.flags |= mwin_penContact;
@@ -260,6 +284,10 @@ static void OnFrame(void* data, struct zwp_tablet_tool_v2* object, uint32_t time
         else if (tool->moved || tool->near)
         {
             PostPen(tool, mwin_eventPenMoved, mwin_penButtonNone, timeNs);
+        }
+        if (tool->left)
+        {
+            LetGoOfBarrel(tool, timeNs);
         }
         if (tool->left && (tool->pen.flags & mwin_penContact) != 0)
         {

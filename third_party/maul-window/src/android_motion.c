@@ -10,6 +10,9 @@
 
 #define DEGREES_PER_RADIAN 57.29577951308232f
 
+// A stylus lying flat: Android's tilt runs from 0, upright, to this.
+#define FLAT_RADIANS 1.5707963267948966f
+
 static void Post(mwinContext* context, uint32_t slot, const mwinAndroidMotion* motion,
                  mwinEvent* event)
 {
@@ -17,9 +20,36 @@ static void Post(mwinContext* context, uint32_t slot, const mwinAndroidMotion* m
     mwinPost(context, slot, event);
 }
 
+// A value from 0 to 1; one that is not a number is 0.
 static float Unit(float value)
 {
-    return value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value;
+    return !(value > 0.0f) ? 0.0f : value > 1.0f ? 1.0f : value;
+}
+
+// A value that is not finite, as 0.
+static float Finite(float value)
+{
+    return isfinite(value) ? value : 0.0f;
+}
+
+// A sample as the contract can hold it: the system's values come from
+// another process and an input device, so positions, scrolling and
+// orientations that are not finite are 0, and a tilt is kept from
+// upright to flat (pressures are kept from 0 to 1 where they are posted).
+static void Repair(mwinAndroidMotion* motion)
+{
+    motion->scroll.x = Finite(motion->scroll.x);
+    motion->scroll.y = Finite(motion->scroll.y);
+    for (uint32_t i = 0; i < motion->count; i++)
+    {
+        mwinAndroidPointer* pointer = &motion->pointers[i];
+        pointer->position.x = Finite(pointer->position.x);
+        pointer->position.y = Finite(pointer->position.y);
+        pointer->orientation = Finite(pointer->orientation);
+        pointer->tilt = !(pointer->tilt > 0.0f)        ? 0.0f
+                        : pointer->tilt > FLAT_RADIANS ? FLAT_RADIANS
+                                                       : pointer->tilt;
+    }
 }
 
 // The touch of an Android pointer id, or null.
@@ -105,7 +135,8 @@ static void PostPen(mwinContext* context, uint32_t slot, const mwinAndroidPointe
     // As Chromium turns Android's tilt and orientation into tilts toward
     // x and y.
     float across = sinf(pointer->tilt);
-    float up = cosf(pointer->tilt);
+    // Lying flat, the cosine's rounding may fall below 0, past 90 degrees.
+    float up = fmaxf(cosf(pointer->tilt), 0.0f);
     mwinPenFlags flags = (mwinPenFlags)((pointer->tool == mwin_androidEraser ? mwin_penEraser : 0) |
                                         (pointers->penContact ? mwin_penContact : 0) |
                                         (pointers->penBarrel ? mwin_penBarrel : 0));
@@ -339,8 +370,11 @@ static void Cursor(mwinContext* context, uint32_t slot, mwinAndroidPointers* poi
 }
 
 void mwinAndroidMotionSample(mwinContext* context, uint32_t slot, mwinAndroidPointers* pointers,
-                             const mwinAndroidMotion* motion)
+                             const mwinAndroidMotion* sample)
 {
+    mwinAndroidMotion repaired = *sample;
+    Repair(&repaired);
+    const mwinAndroidMotion* motion = &repaired;
     const mwinAndroidPointer* first = motion->count > 0 ? &motion->pointers[0] : nullptr;
     bool pen = first != nullptr &&
                (first->tool == mwin_androidStylus || first->tool == mwin_androidEraser);

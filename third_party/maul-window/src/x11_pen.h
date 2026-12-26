@@ -82,6 +82,12 @@ void mwinX11SetPenAxis(mwinX11Pen* pen, mwinX11PenAxis axis, uint16_t number,
 // The pen of a device, or NULL for a device that is not one.
 mwinX11Pen* mwinX11FindPen(mwinX11Pens* pens, uint16_t device);
 
+// Gives the pens of a table read again what the table before knew of
+// the same devices: the tip's and the barrel's states, and each axis's
+// last value where the same valuator gives it, as a stroke goes on while
+// the devices are read again.
+void mwinX11KeepPens(mwinX11Pens* pens, const mwinX11Pens* before);
+
 // The XInput2 events of a pen.
 typedef enum mwinX11PenInput
 {

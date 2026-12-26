@@ -358,6 +358,31 @@ static LRESULT HitTest(const mwinWin32Window* window, LPARAM place)
     return codes[kind];
 }
 
+// Black before the program's first picture, as on the other platforms.
+// Nothing painted, a new window is white, and what a larger size adds is
+// whatever Windows left there. Only that is painted: over what the program
+// has drawn it would flicker. A minimized window has no client area.
+static void PaintBackground(mwinWin32Window* window, HDC device)
+{
+    RECT client;
+    if (!GetClientRect(window->hwnd, &client) || IsRectEmpty(&client))
+    {
+        return;
+    }
+    HBRUSH black = GetStockObject(BLACK_BRUSH);
+    RECT right = {window->painted.cx, 0, client.right, client.bottom};
+    RECT below = {0, window->painted.cy, client.right, client.bottom};
+    if (!IsRectEmpty(&right))
+    {
+        FillRect(device, &right, black);
+    }
+    if (!IsRectEmpty(&below))
+    {
+        FillRect(device, &below, black);
+    }
+    window->painted = (SIZE){client.right, client.bottom};
+}
+
 // The messages about the window as a whole: true when handled, with
 // the result in *result.
 MWIN_NODISCARD static bool HandleWindowMessage(mwinWin32Window* window, UINT message, WPARAM wParam,
@@ -388,6 +413,10 @@ MWIN_NODISCARD static bool HandleWindowMessage(mwinWin32Window* window, UINT mes
         }
         return true;
     case WM_SHOWWINDOW:
+        // Windows drops what a window showed as it hides, the program's
+        // picture too, so all of it is painted when it shows again. One
+        // that shows already may be told so again, and keeps its picture.
+        window->painted = wParam != 0 ? window->painted : (SIZE){0, 0};
         PostType(window, wParam != 0 ? mwin_eventShown : mwin_eventHidden);
         return true;
     case WM_DPICHANGED:
@@ -401,7 +430,7 @@ MWIN_NODISCARD static bool HandleWindowMessage(mwinWin32Window* window, UINT mes
         *result = TRUE;
         return true;
     case WM_ERASEBKGND:
-        // The renderer draws every pixel; erasing would flicker.
+        PaintBackground(window, (HDC)wParam);
         *result = 1;
         return true;
     case WM_NCCALCSIZE:

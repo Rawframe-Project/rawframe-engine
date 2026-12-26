@@ -20,9 +20,10 @@
 //   are scaled from their range to -1..1, triggers to 0..1.
 // - A raw gamepad's buttons are the keys of mwinAndroidPadKeys it has,
 //   numbered in that order, and its axes its joystick axes in increasing
-//   order, with Android's values. Android keeps a pointer's axes in a set
-//   of 64 bits, so no axis id is 64 or more and a gamepad has at most 64
-//   axes: all of them are kept.
+//   order, with Android's values held from -1 to 1. Android keeps a
+//   pointer's axes in a set of 64 bits, so no axis id is 64 or more and
+//   a gamepad has at most 64 axes: all of them are kept.
+// - An axis's value of NaN reads nothing: the axis keeps its value.
 
 #ifndef MAUL_WINDOW_SRC_ANDROID_PAD_MAP_H
 #define MAUL_WINDOW_SRC_ANDROID_PAD_MAP_H

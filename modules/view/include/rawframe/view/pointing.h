@@ -118,6 +118,14 @@ public:
     void left() noexcept {
         pointed_ = false;
     }
+    /// The host's side: the window forgot what was held, and no release of it
+    /// comes. Off the window first, as a cancelled touch is: what the press held
+    /// is let go of over nothing.
+    void calledOff() {
+        left();
+        finger_.reset();
+        released();
+    }
 
     /// How a finger touched the window.
     enum class Touching : std::uint8_t {

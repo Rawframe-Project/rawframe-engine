@@ -91,6 +91,30 @@ void ShellParticipant::followSplitter() {
     }
 }
 
+// What was pressed in Studio's window, or in the pane apart whose key `apart` is,
+// is held no longer, though nobody let go of it: a splitter stays where it came to,
+// and nothing held is dropped or clicked, wherever the pointer is. A press in
+// another of the windows stays: the one it came from tells last that it lost the
+// focus.
+void ShellParticipant::callOffPress(std::uint64_t apart) {
+    if (docking_.pressedApart != apart) {
+        return;
+    }
+    // A release no frame has taken yet is an earlier press's.
+    if (released_) {
+        followSplitter();
+    }
+    heldEntity_.reset();
+    browser_.held.reset();
+    browser_.opening.reset();
+    browser_.choosing = false;
+    held_.wiring.reset();
+    held_.cardHeld.reset();
+    held_.planPressed = false;
+    docking_.held.reset();
+    releaseSplitter();
+}
+
 void ShellParticipant::releaseSplitter() {
     if (!resizing_.has_value()) {
         return;

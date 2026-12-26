@@ -111,6 +111,9 @@ bool WindowHost::aside(const window::Windows& windows, const window::Event& even
     case window::EventKind::CursorLeft:
         happened.kind = Kind::Left;
         break;
+    case window::EventKind::InputStateReset:
+        happened.kind = Kind::CalledOff;
+        break;
     case window::EventKind::Moved:
     case window::EventKind::Resized:
         if (!kApart.has_value()) {

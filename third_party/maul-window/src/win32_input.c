@@ -256,7 +256,8 @@ static mwinMouseButton ButtonOf(UINT message, WPARAM wParam)
     }
 }
 
-// A button: the window keeps the mouse while any is held.
+// A button: the window keeps the mouse while any is held. A release of
+// one not held, its press forgotten with a reset, posts nothing.
 static void OnButton(mwinWin32Window* window, UINT message, WPARAM wParam, LPARAM place)
 {
     mwinMouseButton button = ButtonOf(message, wParam);
@@ -276,6 +277,10 @@ static void OnButton(mwinWin32Window* window, UINT message, WPARAM wParam, LPARA
                                    (uint64_t)GetDoubleClickTime() * 1000000u,
                                    (float)GetSystemMetrics(SM_CXDOUBLECLK) / 2.0f / scale);
     }
+    else if ((window->buttons & bit) == 0)
+    {
+        return;
+    }
     else
     {
         window->buttons &= ~bit;
@@ -285,6 +290,21 @@ static void OnButton(mwinWin32Window* window, UINT message, WPARAM wParam, LPARA
         }
     }
     PostPointer(window, down ? mwin_eventButtonDown : mwin_eventButtonUp, position, button);
+}
+
+// Windows or another window took the mouse, for a menu or a drag: the
+// releases of the buttons still held will not come. The window's own end
+// of its capture finds none held.
+static void OnCaptureLost(mwinWin32Window* window)
+{
+    if (window->buttons == 0)
+    {
+        return;
+    }
+    window->buttons = 0;
+    mwinEvent reset = {.kind = mwin_eventInputStateReset,
+                       .timeNs = mwinWin32InputTime(window->platform, mwinWin32Now())};
+    Post(window, &reset);
 }
 
 // A press or release over a maximize button in the client area, which
@@ -423,8 +443,7 @@ bool mwinWin32HandleInput(mwinWin32Window* window, UINT message, WPARAM wParam, 
         *result = message == WM_XBUTTONDOWN || message == WM_XBUTTONUP ? TRUE : 0;
         return true;
     case WM_CAPTURECHANGED:
-        // Windows took the mouse, for a menu or a drag of the frame.
-        window->buttons = 0;
+        OnCaptureLost(window);
         return false;
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL:
