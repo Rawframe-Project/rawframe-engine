@@ -51,12 +51,12 @@ private:
 
 std::unique_ptr<GameWinds> GameWinds::of(const GameDescription& game) {
     auto made = std::make_unique<GameWinds>();
-    for (const GameComponent& component : game.components) {
-        if (ofEngineType(component, "rawframe.model.Wind")) {
-            made->windId_ = component.id;
-        } else if (ofEngineType(component, "rawframe.model.WindSource")) {
-            made->sourceIds_.push_back(component.id);
-        }
+    // The description was refused with two winds.
+    if (const auto kWinds = componentsOf(game, "rawframe.model.Wind"); !kWinds.empty()) {
+        made->windId_ = kWinds.front()->id;
+    }
+    for (const GameComponent* source : componentsOf(game, "rawframe.model.WindSource")) {
+        made->sourceIds_.push_back(source->id);
     }
     return made->windId_.has_value() || !made->sourceIds_.empty() ? std::move(made) : nullptr;
 }

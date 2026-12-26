@@ -84,6 +84,12 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
         slot = id;
         return {};
     };
+    RAWFRAME_TRY_ASSIGN(loaded.wind,
+                        world_kest::oneComponentOf(kDescription, "rawframe.model.Wind", "a game has at most one wind"));
+    for (const world_kest::GameComponent* source :
+         world_kest::componentsOf(kDescription, "rawframe.model.WindSource")) {
+        loaded.windSources.push_back(source->id);
+    }
     for (const world_kest::GameComponent& component : kDescription.components) {
         if (world_kest::ofEngineType(component, "rawframe.model.Model")) {
             loaded.models.push_back(component.id);
@@ -133,10 +139,6 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
             RAWFRAME_TRY(kOne(loaded.clouds, component.id, "a game has at most one of clouds"));
         } else if (world_kest::ofEngineType(component, "rawframe.model.Fog")) {
             RAWFRAME_TRY(kOne(loaded.fog, component.id, "a game has at most one fog"));
-        } else if (world_kest::ofEngineType(component, "rawframe.model.Wind")) {
-            RAWFRAME_TRY(kOne(loaded.wind, component.id, "a game has at most one wind"));
-        } else if (world_kest::ofEngineType(component, "rawframe.model.WindSource")) {
-            loaded.windSources.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Placed")) {
             loaded.placements.push_back(component.id);
         } else if (world_kest::ofEngineType(component, "rawframe.model.Casting")) {

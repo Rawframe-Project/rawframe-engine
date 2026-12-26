@@ -20,6 +20,8 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <functional>
+#include <map>
 #include <optional>
 #include <set>
 
@@ -170,6 +172,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     std::size_t number = 0;
     ModLines modLines;
     std::vector<std::size_t> labelLines;
+    std::map<std::string, std::size_t, std::less<>> componentLines;
     // Names are checked once every component line has been read, so a
     // description may list components after the systems that use them.
     std::vector<std::pair<std::size_t, std::string>> uses;
@@ -590,6 +593,7 @@ result::Result<GameDescription> parseGame(std::string_view text) {
             game.components.push_back(GameComponent{.id = schema::ComponentTypeId{kId.value},
                                                     .name = std::string{kWords[2]},
                                                     .kestType = std::string{kWords[3]}});
+            componentLines.emplace(kWords[2], number);
         } else if (kKeyword == "system") {
             const auto kPhase = kWords.size() >= 4 ? phaseNamed(kWords[2]) : std::nullopt;
             if (!kPhase) {
@@ -1253,6 +1257,10 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                 }
             }
         }
+    }
+    // The server's rules and every client's picture have the one air.
+    if (const auto kWinds = componentsOf(game, "rawframe.model.Wind"); kWinds.size() > 1) {
+        return badLine(componentLines[kWinds[1]->name], WorldKestError::BadGameLine, "a game has at most one wind");
     }
     // A label's table is one the game's text comes from.
     for (std::size_t at = 0; at < game.labels.size(); ++at) {
