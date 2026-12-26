@@ -4461,3 +4461,22 @@ uint64_t kest_slot_bits(uint32_t first, uint32_t count) {
     }
     return slots;
 }
+
+bool kest_chunk_puts_itself(const KestModule *module, const KestChunk *chunk,
+                            KestInsides *insides) {
+    uint32_t at = 0;
+    for (uint32_t p = 0; p < chunk->takes_count; p++) {
+        uint32_t slots = module->layouts[chunk->takes[p]].slots;
+        if ((kest_slot_bits(at, slots) &
+             (chunk->puts_into | chunk->puts_made_into)) != 0) {
+            KestInside held =
+                kest_inside(insides, module->layout_types[chunk->takes[p]]);
+            if ((held.within_types & (chunk->puts_handed | chunk->puts_made)) !=
+                0) {
+                return false;
+            }
+        }
+        at += slots;
+    }
+    return true;
+}

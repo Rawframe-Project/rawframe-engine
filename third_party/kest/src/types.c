@@ -2576,6 +2576,17 @@ uint64_t kest_inside_put(const KestInside *held, uint64_t into,
     return (around & into) != 0 ? kest_inside_types(held, level) : 0;
 }
 
+unsigned kest_inside_holds(const KestInside *held, uint64_t into,
+                           uint32_t level) {
+    uint64_t around = 0;
+    for (uint32_t i = 0; i <= level; i++) {
+        around |= kest_inside_types(held, i);
+    }
+    return kest_inside_types(held, level) == 0 || (around & into) == 0 ? 0u
+           : level == 0 ? held->first
+                        : held->further;
+}
+
 unsigned kest_inside_taken(KestInside held, uint64_t into) {
     return ((held.itself_types & into) != 0 ? held.first : 0u) |
            ((held.within_types & into) != 0 ? held.further : 0u);

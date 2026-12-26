@@ -1250,6 +1250,11 @@ uint64_t kest_inside_types(const KestInside *held, uint32_t level);
 // or may have in it.
 uint64_t kest_inside_put(const KestInside *held, uint64_t into, uint32_t level);
 
+// Which kinds the arrays and stores `level` in hold, where one of a type in
+// `into` is no further in than those: what is put there may be put into them.
+unsigned kest_inside_holds(const KestInside *held, uint64_t into,
+                           uint32_t level);
+
 // The answers for the types that were asked about. Each is worked out once,
 // with those of all it reaches, so asking costs what the types are and not how
 // many ways there are through them.

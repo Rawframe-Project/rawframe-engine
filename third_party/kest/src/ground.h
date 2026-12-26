@@ -166,9 +166,10 @@ bool kest_ground_fronts(const KestGround *ground, const void *at,
 bool kest_ground_reached(KestGround *ground, const void *at, void **start,
                          KestGroundKind *kind);
 
-// Gives back every place nothing marked, and forgets the marks. What a place
-// held is not read again, so a value that was there is gone as far as anything
-// can see, and the place is handed out again to whatever asks next.
+// Gives back every place nothing marked, and forgets the marks. What open
+// blocks took has to be marked before it: see `kest_ground_next_taken`. What a
+// place held is not read again, so a value that was there is gone as far as
+// anything can see, and the place is handed out again to whatever asks next.
 void kest_ground_sweep(KestGround *ground);
 
 // The same ground, emptied: every place given back, every plot handed to the
@@ -195,17 +196,22 @@ void kest_ground_unmark(KestGround *ground);
 // the one way opening one fails.
 bool kest_ground_open(KestGround *ground);
 void kest_ground_close(KestGround *ground);
-// How many are open, so a machine can put itself back if one is left open by a
-// run that stopped in the middle.
-uint32_t kest_ground_open_count(const KestGround *ground);
+// What the open blocks took, one after another, and nothing after the last.
+// Both counts begin at nought. A walk follows all of it, reached or not: the
+// block gives it back and nothing else does, so what it holds has to stand as
+// long.
+const void *kest_ground_next_taken(const KestGround *ground, uint32_t *block,
+                                   size_t *which);
 
 // Whose what is taken from here on is: that of the innermost of the first
 // `blocks` open blocks, which gives it back when it closes, or of none for
-// nought. A thing made outside a block and grown inside it is given room that
-// lasts as long as it does. KEST_GROUND_INNERMOST is what it is otherwise, and
-// what a caller puts back.
-#define KEST_GROUND_INNERMOST UINT32_MAX
+// nought, which is what it is of a new ground. A thing made outside a block and
+// grown inside it is given room that lasts as long as it does.
 void kest_ground_taken_by(KestGround *ground, uint32_t blocks);
+
+// Which of the open blocks gives back the place that `at` is in, counted from
+// one, or nought for none.
+uint32_t kest_ground_block_of(const KestGround *ground, const void *at);
 
 // What is in places that are handed out, which is what a ceiling is held
 // against and what a host is told a program is holding. It goes down when a
