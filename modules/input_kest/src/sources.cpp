@@ -276,6 +276,7 @@ private:
 /// What every source of one game shares.
 struct Shared {
     input::ActionSet actions;
+    /// None for a game without a sample, whose player's input stays at nought.
     std::shared_ptr<const kest::Program> program;
     std::string element;
     std::string entry;
@@ -393,9 +394,32 @@ public:
         if (kNavigates) {
             navigation_ = shared.navigation;
             navigationActions_ = shared.navigationActions;
+            entersAlone_ = shared.actions.actions.empty();
             mapper_->setEnabled({}, navigationActions_.context, false);
             ui_.navigation = navigation_;
         }
+        // The mouse is the first local player's; so is what fields give.
+        if (!seed.has_value() && player == 0) {
+            ui_.pointing = shared.pointing;
+            submissions_ = shared.typing;
+        }
+        typing_ = seed.has_value() ? nullptr : shared.typing;
+        // The UI as the topmost routing node: a press it takes is the
+        // sample's to read, never an action's.
+        if (const view::UiPointing* pointing = seed.has_value() ? nullptr : shared.pointing) {
+            mapper_->setPointerTaker([this, pointing](input::PlayerSlot /*slot*/, float x, float y) {
+                const std::optional<std::int64_t> kCode = pointing->press(x, y);
+                if (kCode.has_value() && ui_.pressed == 0) {
+                    ui_.pressed = *kCode;
+                }
+                return kCode.has_value();
+            });
+        }
+        return shared.program != nullptr ? startSample(shared, seed, player) : result::Status{};
+    }
+
+    /// The game's sample function, with every door it may ask.
+    result::Status startSample(const Shared& shared, std::optional<std::uint64_t> seed, std::size_t player) {
         const bool kWears = !seed.has_value() && player == 0;
         doors_ = InputDoorContext{.mapper = mapper_.get(),
                                   .player = {},
@@ -407,12 +431,6 @@ public:
         views_.answerFrom(seed.has_value() ? nullptr : shared.views, seed.has_value() ? nullptr : shared.covering);
         view_ = world_kest::ViewDoorContext{.queries = &views_, .player = player};
         RAWFRAME_TRY(world_kest::addViewDoors(table, &view_));
-        // The mouse is the first local player's; so is what fields give.
-        if (!seed.has_value() && player == 0) {
-            ui_.pointing = shared.pointing;
-            submissions_ = shared.typing;
-        }
-        typing_ = seed.has_value() ? nullptr : shared.typing;
         RAWFRAME_TRY(addUiDoors(table, &ui_));
         text_ = TextDoorContext{.text = seed.has_value() ? nullptr : shared.text, .player = player};
         RAWFRAME_TRY(addTextDoors(table, &text_));
@@ -427,17 +445,6 @@ public:
             commands_.kinds.push_back(std::move(kind));
         }
         RAWFRAME_TRY(addCommandDoors(table, commands_));
-        // The UI as the topmost routing node: a press it takes is the
-        // sample's to read, never an action's.
-        if (const view::UiPointing* pointing = seed.has_value() ? nullptr : shared.pointing) {
-            mapper_->setPointerTaker([this, pointing](input::PlayerSlot /*slot*/, float x, float y) {
-                const std::optional<std::int64_t> kCode = pointing->press(x, y);
-                if (kCode.has_value() && ui_.pressed == 0) {
-                    ui_.pressed = *kCode;
-                }
-                return kCode.has_value();
-            });
-        }
         RAWFRAME_TRY_ASSIGN(machine_, kest::Machine::start(shared.program, table, kest::Trust::Trusted, shared.limits));
         auto entry = machine_->entry(shared.entry);
         if (!entry.has_value()) {
@@ -465,8 +472,11 @@ public:
             }
         }
         const bool kNavigating = navigation_ != nullptr && navigation_->focused();
+        // Where no control is the game's, a navigation key enters the UI by
+        // itself; a game with actions says when (`input.uiNavigate()`).
+        const bool kEnters = navigation_ != nullptr && !kNavigating && entersAlone_ && navigation_->reachable();
         if (navigation_ != nullptr) {
-            mapper_->setEnabled({}, navigationActions_.context, kNavigating);
+            mapper_->setEnabled({}, navigationActions_.context, kNavigating || kEnters);
         }
         if (hand_.has_value()) {
             hand_->act(*mapper_);
@@ -483,6 +493,8 @@ public:
         mapper_->commit(tick);
         if (kNavigating) {
             navigate();
+        } else if (kEnters && pressesNavigation()) {
+            static_cast<void>(navigation_->enter());
         }
         // A node a screen reader pressed is the sample's press as
         // navigation's is, unless one came first.
@@ -492,6 +504,9 @@ public:
             ui_.pressed = *kCode;
         }
         mapper_->endFrame();
+        if (machine_ == nullptr) {
+            return {};
+        }
         // The sample starts from the input it made the tick before, nought
         // at first: a value it keeps there, as a view's heading, is whole in
         // every command, so a command the server holds over for a late one
@@ -501,11 +516,27 @@ public:
         frame_[0] = kLent;
         auto outcome = machine_->call(entry_, frame_);
         machine_->endLend(kLent);
-        if (outcome.isCancelled() || outcome.isError()) {
-            return refuse(
-                result::ErrorClass::FailedPrecondition, InputKestError::SampleFailed, "the sample function refused");
+        if (outcome.isError()) {
+            return std::unexpected<result::Error>{std::move(outcome).takeError()};
+        }
+        if (outcome.isCancelled()) {
+            return refuse(result::ErrorClass::FailedPrecondition,
+                          InputKestError::SampleFailed,
+                          "the sample function was stopped");
         }
         return {};
+    }
+
+    /// Whether a navigation action was pressed this tick, one that leaves the UI
+    /// aside.
+    [[nodiscard]] bool pressesNavigation() const {
+        for (std::size_t each = 0; each < input::kNavigationActions; ++each) {
+            if (static_cast<input::NavigationAction>(each) != input::NavigationAction::Dismiss &&
+                mapper_->pressedThisTick({}, navigationActions_.actions[each])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// The navigation actions pressed this tick, to the UI in their order:
@@ -585,11 +616,21 @@ private:
     view::UiTyping* submissions_ = nullptr;
     const view::UiNavigation* navigation_ = nullptr;
     input::Navigation navigationActions_;
+    /// Whether the game declares no action, so that no control is its own.
+    bool entersAlone_ = false;
     CommandDoorContext commands_;
     std::unique_ptr<kest::Machine> machine_;
     kest::Entry entry_;
     std::vector<kest::Value> frame_;
     std::string element_;
+};
+
+/// The input of a player with nothing to play by: nought, as it was given.
+class StillSource final : public world_replication::InputSource {
+public:
+    result::Status next(std::uint64_t, std::span<std::byte>) override {
+        return {};
+    }
 };
 
 class Sources final : public InputSources {
@@ -598,12 +639,18 @@ public:
     }
 
     result::Result<std::unique_ptr<world_replication::InputSource>> botSource(std::uint64_t seed) override {
+        if (shared_.program == nullptr) {
+            return refuse(result::ErrorClass::NotFound, InputKestError::NoControls, "the game declares no controls");
+        }
         auto source = std::make_unique<Source>();
         RAWFRAME_TRY(source->build(shared_, seed));
         return std::unique_ptr<world_replication::InputSource>{std::move(source)};
     }
 
     result::Result<std::unique_ptr<world_replication::InputSource>> playerSource(std::size_t player) override {
+        if (shared_.feed == nullptr && shared_.program == nullptr) {
+            return std::make_unique<StillSource>();
+        }
         if (shared_.feed == nullptr) {
             return refuse(result::ErrorClass::NotFound, InputKestError::NoDevices, "the host lends no devices");
         }
@@ -763,16 +810,38 @@ result::Result<std::unique_ptr<InputSources>> makeInputSources(const SourceSetti
         return refuse(result::ErrorClass::NotFound, InputKestError::NoControls, "no game is named");
     }
     const world_kest::GameDescription& kGame = settings.game->description();
-    if (!kGame.controls) {
-        return refuse(result::ErrorClass::NotFound, InputKestError::NoControls, "the game declares no controls");
-    }
     Shared shared;
-    RAWFRAME_TRY_ASSIGN(const std::string_view kActions, settings.game->document(kGame.controls->actions));
-    auto actions = input::readActionSet(kActions);
-    if (!actions.has_value()) {
-        return std::unexpected<result::Error>{std::move(actions).error().withContext("name", kGame.controls->actions)};
+    shared.limits = settings.limits;
+    shared.inputSize = settings.inputSize;
+    shared.feed = settings.feed;
+    shared.pairing = settings.pairing;
+    shared.views = settings.views;
+    shared.covering = settings.covering;
+    shared.pointing = settings.pointing;
+    shared.typing = settings.typing;
+    shared.text = settings.text;
+    shared.headset = settings.headset;
+    shared.hands = settings.hands;
+    shared.emitter = settings.emitter;
+    if (kGame.controls && !kGame.controls->actions.empty()) {
+        RAWFRAME_TRY_ASSIGN(const std::string_view kActions, settings.game->document(kGame.controls->actions));
+        auto actions = input::readActionSet(kActions);
+        if (!actions.has_value()) {
+            return std::unexpected<result::Error>{
+                std::move(actions).error().withContext("name", kGame.controls->actions)};
+        }
+        shared.actions = std::move(*actions);
     }
-    shared.actions = std::move(*actions);
+    // A UI takes its presses, its text and its focus from the player, whether
+    // the game has actions of its own or not.
+    if (settings.navigation != nullptr) {
+        shared.navigation = settings.navigation;
+        shared.navigable = shared.actions;
+        RAWFRAME_TRY_ASSIGN(shared.navigationActions, input::addNavigation(*shared.navigable));
+    }
+    if (!kGame.controls) {
+        return std::unique_ptr<InputSources>{new Sources{std::move(shared)}};
+    }
     for (const world_kest::GameEffect& effect : kGame.effects) {
         if (!effect.felt.has_value()) {
             shared.felt.emplace_back();
@@ -812,23 +881,6 @@ result::Result<std::unique_ptr<InputSources>> makeInputSources(const SourceSetti
                       "the sample program's input type is not the size of the game's input component");
     }
     shared.entry = kGame.controls->entry;
-    shared.limits = settings.limits;
-    shared.inputSize = settings.inputSize;
-    shared.feed = settings.feed;
-    shared.pairing = settings.pairing;
-    shared.views = settings.views;
-    shared.covering = settings.covering;
-    shared.pointing = settings.pointing;
-    shared.typing = settings.typing;
-    shared.text = settings.text;
-    shared.headset = settings.headset;
-    shared.hands = settings.hands;
-    if (settings.navigation != nullptr) {
-        shared.navigation = settings.navigation;
-        shared.navigable = shared.actions;
-        RAWFRAME_TRY_ASSIGN(shared.navigationActions, input::addNavigation(*shared.navigable));
-    }
-    shared.emitter = settings.emitter;
     RAWFRAME_TRY_ASSIGN(shared.commands, world_kest::commandKindsOf(kGame, *shared.program, false));
     return std::unique_ptr<InputSources>{new Sources{std::move(shared)}};
 }

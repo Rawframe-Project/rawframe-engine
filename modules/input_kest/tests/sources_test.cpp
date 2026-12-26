@@ -1,6 +1,6 @@
 // Bot input made as a player's is: a hand on the controls the sample game
 // binds, its action set, and its Kest sample function, deterministic by
-// seed; games without controls, or whose sample does not fit, refused; the
+// seed; a bot in a game without controls, or a sample that does not fit, refused; the
 // player's effects felt on its gamepads; the player's view read by
 // its sample through `rawframe.view`; and a press the UI takes read
 // by the sample as its node's press code, never by an action; and
@@ -124,12 +124,16 @@ RAWFRAME_TEST(ABotPlaysThroughTheGamesActionsAndSample) {
     }
 }
 
-RAWFRAME_TEST(GamesWithoutControlsOrWithAMisfitSampleAreRefused) {
+RAWFRAME_TEST(ABotWithoutControlsAndAMisfitSampleAreRefused) {
     SourceSettings crates = runners();
     crates.game = &gameAt("crates/crates.game");
     const auto kCrates = makeInputSources(crates);
-    RAWFRAME_EXPECT(!kCrates.has_value() && kCrates.error().code() == code(InputKestError::NoControls) &&
-                    kCrates.error().errorClass() == result::ErrorClass::NotFound);
+    RAWFRAME_EXPECT(kCrates.has_value());
+    if (kCrates.has_value()) {
+        const auto kBot = (*kCrates)->botSource(1);
+        RAWFRAME_EXPECT(!kBot.has_value() && kBot.error().code() == code(InputKestError::NoControls) &&
+                        kBot.error().errorClass() == result::ErrorClass::NotFound);
+    }
     const auto kMisfit = makeInputSources(runners(sizeof(Stick) + 4));
     RAWFRAME_EXPECT(!kMisfit.has_value() && kMisfit.error().code() == code(InputKestError::BadSample));
 }
@@ -417,6 +421,51 @@ RAWFRAME_TEST(APressTheUiTakesReachesTheSampleAndNoAction) {
     // No UI answering: every press is the game's.
     pointing.answer({});
     RAWFRAME_EXPECT(kPress(40, true)[4] == 1.0F);
+}
+
+RAWFRAME_TEST(AMenuIsPressedInAGameWithoutActions) {
+    // Crates declares no actions: with a sample of its own the game reads what
+    // was pressed, and without one the UI has the press all the same.
+    for (const bool kSampled : {true, false}) {
+        const world_kest::GameFiles* game = &gameAt("crates/crates.game",
+                                                    kSampled ? "input crates.steer\n" : "",
+                                                    "input crates.steer\nsample pressed.kest sample\n",
+                                                    {{"pressed.kest",
+                                                      "module pressed\n"
+                                                      "import rawframe.input\n"
+                                                      "struct Steer {\n    x: f32\n    y: f32\n}\n"
+                                                      "fn sample(into: [Steer]) {\n"
+                                                      "    into[0].x = f32(input.uiPressed())\n"
+                                                      "}\n"}});
+        input::Feed feed;
+        view::UiPointing pointing;
+        int asked = 0;
+        pointing.answer([&asked](float, float, bool pressing) -> std::optional<std::int64_t> {
+            asked += pressing ? 1 : 0;
+            return 7;
+        });
+        using Steer = std::array<float, 2>;
+        auto sources = makeInputSources(
+            SourceSettings{.game = game, .inputSize = sizeof(Steer), .feed = &feed, .pointing = &pointing});
+        RAWFRAME_EXPECT(sources.has_value());
+        if (!sources.has_value()) {
+            continue;
+        }
+        auto source = (*sources)->playerSource(0);
+        RAWFRAME_EXPECT(source.has_value());
+        if (!source.has_value()) {
+            continue;
+        }
+        constexpr input::DeviceId kMouse{1};
+        feed.connect(kMouse, input::DeviceClass::Mouse);
+        feed.submit({.device = kMouse, .control = *input::controlNamed(input::DeviceClass::Mouse, "pointer"), .x = 40});
+        feed.submit({.device = kMouse, .control = *input::controlNamed(input::DeviceClass::Mouse, "left"), .x = 1});
+        alignas(Steer) std::array<std::byte, sizeof(Steer)> input{};
+        RAWFRAME_EXPECT((*source)->next(1, input).has_value());
+        Steer steer{};
+        std::memcpy(steer.data(), input.data(), sizeof steer);
+        RAWFRAME_EXPECT(steer[0] == (kSampled ? 7.0F : 0.0F) && asked == 1);
+    }
 }
 
 RAWFRAME_TEST(AFieldsTextReachesTheSampleAndItsKeysNoAction) {

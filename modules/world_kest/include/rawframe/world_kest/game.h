@@ -417,11 +417,12 @@ struct GameFieldHint {
     std::string asset;
 };
 
-/// How a client makes its input from a player's controls: an
-/// `input.actions` document, and a Kest program whose function `entry` fills
-/// the input component from committed actions. Paths are beside the
+/// How a client makes its input from a player's controls: a Kest program whose
+/// function `entry` fills the input component from committed actions and the UI's
+/// presses, and the `input.actions` document those actions are of. Paths are beside the
 /// description. Clients read them; a server never opens either.
 struct GameControls {
+    /// Empty for a game played through its UI alone.
     std::string actions;
     std::string program;
     std::string entry;

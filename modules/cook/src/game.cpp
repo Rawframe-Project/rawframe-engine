@@ -372,7 +372,7 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
 
     // Each document, read as its owner reads it.
     Documents documents{reads, game};
-    if (kDescription.controls) {
+    if (kDescription.controls && !kDescription.controls->actions.empty()) {
         RAWFRAME_TRY_ASSIGN(const std::string_view kActions, documents.keep(kDescription.controls->actions));
         if (const auto kRead = input::readActionSet(kActions); !kRead.has_value()) {
             return unreadable("an actions document does not read", kDescription.controls->actions, kRead.error());

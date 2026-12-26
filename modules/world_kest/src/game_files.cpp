@@ -181,7 +181,7 @@ result::Result<std::vector<std::string>> filesUnder(const std::filesystem::path&
 /// Every document name the description uses.
 std::vector<std::string> documentNames(const GameDescription& description) {
     std::vector<std::string> names;
-    if (description.controls) {
+    if (description.controls && !description.controls->actions.empty()) {
         names.push_back(description.controls->actions);
     }
     if (!description.styles.empty()) {

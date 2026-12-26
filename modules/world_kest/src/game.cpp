@@ -1147,12 +1147,12 @@ result::Result<GameDescription> parseGame(std::string_view text) {
     if ((!game.collision.classes.empty() || haveDefault) && !game.physics.has_value()) {
         return badLine(number, WorldKestError::BadGameLine, "collision lines need a physics line");
     }
-    if ((actionsLine == 0) != (sampleLine == 0) || (actionsLine != 0 && game.input.empty())) {
+    if ((actionsLine != 0 && sampleLine == 0) || (sampleLine != 0 && game.input.empty())) {
         return badLine(std::max(actionsLine, sampleLine),
                        WorldKestError::BadGameLine,
-                       "`actions` and `sample` come together, with an `input` line");
+                       "`actions` needs a `sample` line, and `sample` an `input` line");
     }
-    if (actionsLine != 0) {
+    if (sampleLine != 0) {
         game.controls = std::move(controls);
     }
     if (!game.playerSave.document.empty()) {

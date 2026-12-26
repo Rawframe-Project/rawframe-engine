@@ -12,7 +12,7 @@ inline constexpr result::ErrorDomain kInputKestDomain{base::parseBits128Hex("e67
 
 /// Codes within kInputKestDomain.
 enum class InputKestError : std::uint32_t {
-    /// The game declares no `actions` and `sample` lines.
+    /// The game declares no `sample` line, or none is named.
     NoControls = 1,
     /// The sample program does not fit the game: no such entry, or its input
     /// type is not the size the game's input component is.

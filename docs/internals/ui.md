@@ -30,7 +30,7 @@ Text fields (`EDIT_LINE`, `EDIT_MESSAGE`, `EDIT_LINES`) take the keyboard when p
 
 The UI is the topmost routing node for a local player's pointers: a press that lands on a node whose `hit` is `HIT_SELF` is the UI's, and no game action sees it. Nodes may root activation, modal and overlay layers. A zeroed node passes every press on, so a game without UI behaves as before.
 
-Without a pointer, the engine's navigation actions (arrow keys and the d-pad, Tab and the shoulders, Enter and the south button, Escape and the east) move focus to the nearest node in a direction or the next in reading order, activate it, and leave; no game action sees them meanwhile. The sample function reads what the UI took (`input.uiPressed()`, `input.uiTyped()`, `input.uiSubmitted()`), and present systems read the hovered node through `ui.hovered()`.
+Without a pointer, the engine's navigation actions (arrow keys and the d-pad, Tab and the shoulders, Enter and the south button, Escape and the east) move focus to the nearest node in a direction or the next in reading order, activate it, and leave; no game action sees them meanwhile. The sample function gives the UI focus (`input.uiNavigate()`); in a game without actions, where no control is the game's, the first of them does. The sample function reads what the UI took (`input.uiPressed()`, `input.uiTyped()`, `input.uiSubmitted()`), and present systems read the hovered node through `ui.hovered()`.
 
 ## Accessibility
 
