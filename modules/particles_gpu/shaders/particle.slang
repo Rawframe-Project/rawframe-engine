@@ -176,6 +176,10 @@ struct Exposure
 // and how far ahead of the eye the two are there, the first turned over.
 [[vk::binding(15, 0)]] Texture2D thicknessMap;
 [[vk::binding(19, 0)]] Texture2D wayEnds;
+// And how thick each is over all of the eye's way with its puffs whole, as its
+// light is reckoned by: the other tells what the air has left of them, as they are
+// drawn.
+[[vk::binding(20, 0)]] Texture2D wholeMap;
 // For "put" alone, in the places of two others: a body's particles added up, and
 // how thick they are together.
 [[vk::binding(15, 0)]] Texture2D weighedLight;
@@ -392,6 +396,13 @@ static const float kFromAll = 0.8;
 float wornTo(float wear)
 {
     return pow(max(1.0 - wear * wear, 0.0), 1.8);
+}
+
+// How much of a particle the air has eaten by its age.
+float wearOf(Particle particle, Emitter emitter)
+{
+    const float gone = max(particle.velocityThrough.w - emitter.lit.y, 0.0) / max(1.0 - emitter.lit.y, 1e-4);
+    return clamp(emitter.wear.x + emitter.wear.y * gone, 0.0, 1.0);
 }
 
 // A place as a lamp's square of the shadows has it: the four texels about it,
@@ -704,8 +715,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
     if (emitter.wear.z > 0.0)
     {
-        const float gone = max(particle.velocityThrough.w - emitter.lit.y, 0.0) / max(1.0 - emitter.lit.y, 1e-4);
-        const float wear = clamp(emitter.wear.x + emitter.wear.y * gone, 0.0, 1.0);
+        const float wear = wearOf(particle, emitter);
         corner.worn = float4(placed * emitter.wear.z + emitter.billows.xyz, wear);
         corner.gone.xy = float2(emitter.billows.w, float(cells.x));
         // Where it is worn away is asked of the noise, not of the mean.
@@ -891,7 +901,7 @@ float2 withinView(float3 placed)
 float thickAt(float3 placed, uint channel)
 {
     const float2 at = squareAt(withinView(placed), channel, kThickCells);
-    return min(thicknessMap.SampleLevel(billowsSampler, at, 0.0).w, kThickest);
+    return min(wholeMap.SampleLevel(billowsSampler, at, 0.0).x, kThickest);
 }
 
 // The thickest that is told apart before a place: past it nothing is seen of it,
@@ -1077,12 +1087,18 @@ float thickness(Corner corner)
 // light through its middle; a young one is as thick as its emitter says.
 static const float kWornPuff = 2.7;
 
+// How deep the air has mixed into what is left of a puff from its rim, as twice
+// its share of the radius: over so much of the way in it goes from none to as dense
+// as inside. The inside is the denser for it, by so much that a puff holds as much
+// as one that is whole at once.
+static const float kSkin = 0.2;
+static const float kSkinned = 1.4111;
+
 // What the air has left of a puff that covers `alpha` here, in thicknesses of a
 // whole one: its own less what the billows' noise takes of it. The rim goes
 // first, and where the noise is thin; every particle asks the same noise at the
 // same place, so a tear runs through the whole plume. What is left is a smaller
-// ball and not a flatter one: from its new rim inward the way through it grows
-// as the root again, so a worn puff keeps a firm edge.
+// ball and not a flatter one, with a skin of its own.
 float leftOf(Corner corner, float alpha, float wide)
 {
     if (alpha <= 0.0)
@@ -1099,7 +1115,9 @@ float leftOf(Corner corner, float alpha, float wide)
     const float wear = corner.worn.w;
     const float thick = alpha * thickness(corner);
     const float taken = (0.18 + 1.15 * wear) * thin + 0.4 * wear * wear;
-    return sqrt(max(thick * thick - taken * taken, 0.0));
+    const float past = max(thick * thick - taken * taken, 0.0);
+    const float skin = kSkin * max(1.0 - taken * taken, 1e-3);
+    return kSkinned * past * sqrt(past) / (past + skin);
 }
 
 // A particle's or a ribbon's color times its material's color, a
@@ -1247,8 +1265,11 @@ Weighed weigh(Corner corner)
     const float inside = sqrt(max(1.0 - dot(corner.shape, corner.shape), 0.0));
     const float ahead = view.lens.x / corner.position.z - 0.5 * corner.soft * inside;
     Weighed made;
-    made.light = shown * seenBy(corner.placed, uint(corner.gone.z), ahead);
     made.thick = -log(1.0 - min(shown.a, 0.9999));
+    // A quarter of what lies before that place is its own, which `shownOf` has
+    // counted: taken twice, a thick one would weigh less than a rim before it.
+    const float seen = min(seenBy(corner.placed, uint(corner.gone.z), ahead) * exp(0.25 * made.thick), 1.0);
+    made.light = shown * seen;
     return made;
 }
 
@@ -1329,6 +1350,9 @@ struct ThickCorner
     [[vk::location(2)]] float2 shape;
     // How thick a whole one is, its radius, and its body's channel.
     [[vk::location(3)]] nointerpolation float3 ball;
+    // What the air has eaten of it, as "vs" has them.
+    [[vk::location(4)]] float4 worn;
+    [[vk::location(5)]] nointerpolation float2 gone;
 }
 
 [shader("vertex")]
@@ -1339,7 +1363,7 @@ ThickCorner thickVs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     if (!isHaze(emitter))
     {
         // Among them and of their material, it adds to no thickness.
-        return ThickCorner(float4(2.0, 2.0, 0.0, 1.0), float2(0.0), 0.0, float2(0.0), float3(0.0));
+        return ThickCorner(float4(2.0, 2.0, 0.0, 1.0), float2(0.0), 0.0, float2(0.0), float3(0.0), float4(0.0), float2(0.0));
     }
     const Square square = squareOf(particle, kCorners[vertex % 6], cellsOf(emitter.shown));
     ThickCorner corner;
@@ -1349,20 +1373,55 @@ ThickCorner thickVs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanIn
     corner.ball = float3(emitter.wear.w, 0.5 * particle.placeSize.w, emitter.lit.z);
     const float3 placed =
         particle.placeSize.xyz + (view.right.xyz * square.turned.x + view.up.xyz * square.turned.y) * particle.placeSize.w;
+    corner.worn = float4(0.0, 0.0, 0.0, -1.0);
+    corner.gone = float2(0.0, 1.0);
+    if (emitter.wear.z > 0.0)
+    {
+        corner.worn = float4(placed * emitter.wear.z + emitter.billows.xyz, wearOf(particle, emitter));
+        corner.gone = float2(emitter.billows.w, float(cellsOf(emitter.shown).x));
+    }
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
     return corner;
+}
+
+struct Thicknesses
+{
+    float4 before : SV_Target0;
+    float whole : SV_Target1;
 }
 
 // Nothing hides it: where it is hidden nothing reads it, and beside what hides
 // it the light must not see an edge.
 [shader("fragment")]
-float4 thick(ThickCorner corner) : SV_Target0
+Thicknesses thick(ThickCorner corner)
 {
-    const float drawn = material.color.a +
-        material.colorTexture.a * baseTexture.Sample(baseSampler, corner.uv * material.baseMap.xy + material.baseMap.zw).a;
-    const float disc = (material.flags.x & 1u) != 0u ? 1.0 : 1.0 - smoothstep(0.5, 1.0, length(corner.shape));
-    const float share = max(drawn * corner.opacity * disc, 0.0);
-    const float thick = corner.ball.x > 0.0 ? corner.ball.x * share : kThickOfDrawn * -log(1.0 - min(share, 0.98));
+    const float covers =
+        baseTexture.Sample(baseSampler, corner.uv * material.baseMap.xy + material.baseMap.zw).a;
+    const bool shaped = (material.flags.x & 1u) != 0u;
+    const float disc = shaped ? 1.0 : 1.0 - smoothstep(0.5, 1.0, length(corner.shape));
+    const float shape = max((material.color.a + material.colorTexture.a * covers) * disc, 0.0);
+    const float share = shape * corner.opacity;
+    const float wide = 64.0 * length(fwidth(corner.worn.xyz));
+    Thicknesses made;
+    made.whole = corner.ball.x > 0.0 ? corner.ball.x * share : kThickOfDrawn * -log(1.0 - min(share, 0.98));
+    // What the air has left of it hides as `shownOf` has it, or its rim would hide
+    // what is behind before there is any of it to see.
+    float thick = made.whole;
+    if (corner.ball.x > 0.0 && corner.worn.w >= 0.0)
+    {
+        Corner worn = (Corner)0;
+        worn.uv = corner.uv;
+        worn.shape = corner.shape;
+        worn.worn = corner.worn;
+        worn.gone = float4(corner.gone, 0.0, corner.ball.x);
+        const float alpha = shaped ? covers : disc;
+        const float left = shape * leftOf(worn, alpha, wide) / max(alpha, 1e-4);
+        const float wear = corner.worn.w;
+        const float whole = lerp(corner.ball.x, min(corner.ball.x, kWornPuff), clamp((wear - 0.25) / 0.6, 0.0, 1.0));
+        const float opacity = min(corner.opacity / max(wornTo(wear), 1e-3), 1.0);
+        const float hides = (1.0 - exp(-whole * opacity * left)) * (1.0 - wear * wear * wear);
+        thick = -log(1.0 - min(hides, 0.9999));
+    }
     // A ball about its middle: what of it lies before each of the body's places here,
     // and past the eye. The ends run smoothly over the balls' own, so some reach out
     // of them: what lies nearer counts at the first place, and all of it at the last.
@@ -1373,7 +1432,11 @@ float4 thick(ThickCorner corner) : SV_Target0
     const float reach = max(corner.ball.y * sqrt(max(1.0 - dot(corner.shape, corner.shape), 0.0)), 1e-3);
     const float ahead = view.lens.x / corner.position.z;
     const float4 before = float4(clamp((places - ahead) / (2.0 * reach) + 0.5, 0.0, 1.0), 1.0);
-    return thick * max(before - clamp(0.5 - ahead / (2.0 * reach), 0.0, 1.0), 0.0);
+    // What of it is behind the eye.
+    const float past = clamp(0.5 - ahead / (2.0 * reach), 0.0, 1.0);
+    made.before = thick * max(before - past, 0.0);
+    made.whole *= 1.0 - past;
+    return made;
 }
 
 // A lit particle as the sun sees it, in its body's square of the map.

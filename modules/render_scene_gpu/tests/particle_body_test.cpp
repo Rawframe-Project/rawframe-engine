@@ -8,7 +8,9 @@
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -29,6 +31,9 @@ struct Puff {
     float ahead = 5;
     std::uint32_t channel = 0;
     float thickness = 2;
+    /// How much of it the air has eaten, nought for none, and how large it is.
+    float wear = 0;
+    float size = 3;
 };
 
 SceneFrame puffs(const std::vector<Puff>& these, float spark = 0) {
@@ -53,8 +58,13 @@ SceneFrame puffs(const std::vector<Puff>& these, float spark = 0) {
                                            .lit = true,
                                            .thickness = kPuff.thickness,
                                            .channel = kPuff.channel});
-        made.particles.records.push_back(
-            {.place = {0, 0, -kPuff.ahead}, .size = 3, .color = {kPuff.color[0], kPuff.color[1], kPuff.color[2], 1}});
+        if (kPuff.wear > 0) {
+            made.particles.emitters.back().wear = particles::WearDraw{
+                .wear = {.from = kPuff.wear, .to = kPuff.wear, .after = 0, .scale = 1}, .across = 4};
+        }
+        made.particles.records.push_back({.place = {0, 0, -kPuff.ahead},
+                                          .size = kPuff.size,
+                                          .color = {kPuff.color[0], kPuff.color[1], kPuff.color[2], 1}});
     }
     if (spark > 0) {
         made.particles.emitters.push_back({.material = 1,
@@ -113,4 +123,52 @@ RAWFRAME_TEST(ALitBodyIsPutTogetherInAnyOrder) {
     const int kAmong = kColor("in it", puffs(kBody, 4.5F))[1] - kDark;
     const int kBehind = kColor("behind it", puffs(kBody, 9))[1] - kDark;
     RAWFRAME_EXPECT(kBright > kAmong + 10 && kAmong > kBehind + 5 && kBehind >= 0);
+}
+
+RAWFRAME_TEST(ARimHidesAsMuchOfTheSmokeBehindItAsOfTheSky) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // A black puff that the air has half eaten, before the sky and before a gray
+    // one that fills the view; and each of those two without it.
+    const Puff kWorn{.ahead = 2.2F, .thickness = 7, .wear = 0.5F};
+    const Puff kWhite{.color = {0.6F, 0.6F, 0.6F}, .ahead = 16, .thickness = 9, .size = 20};
+    const auto kSeen = [&](const std::vector<Puff>& these) {
+        const auto kPixels =
+            litWith(**framer, **made, puffs(these), kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        std::vector<double> light;
+        for (std::uint32_t each = 0; each < 64 * 64 && kPixels.has_value(); ++each) {
+            const double kShown = at(*kPixels, each % 64, each / 64)[1] / 255.0;
+            light.push_back(std::pow((kShown + 0.055) / 1.055, 2.4));
+        }
+        return light;
+    };
+    const std::vector<double> kSky = kSeen({});
+    const std::vector<double> kBefore = kSeen({kWorn});
+    const std::vector<double> kSmoke = kSeen({kWhite});
+    const std::vector<double> kAmong = kSeen({kWhite, kWorn});
+    int rim = 0;
+    double off = 0;
+    double most = 0;
+    for (std::size_t at = 0; at < kSky.size() && at < kAmong.size(); ++at) {
+        const double kLeft = kBefore[at] / kSky[at];
+        if (kLeft > 0.1 && kLeft < 0.9) {
+            const double kOff = std::abs(kAmong[at] / kSmoke[at] - kLeft);
+            ++rim;
+            off += kOff;
+            most = std::max(most, kOff);
+        }
+    }
+    std::printf("%d pixels of rim, off by %.3f, at most %.3f\n", rim, off / std::max(rim, 1), most);
+    RAWFRAME_EXPECT(rim > 100 && off / rim < 0.13);
 }
