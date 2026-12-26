@@ -1,22 +1,20 @@
 #include "rawframe/particles_gpu/particles.h"
 
-#include "generated/billows_container.h"
-#include "generated/particle_container.h"
-#include "rawframe/particles_gpu/errors.h"
-#include "rawframe/render/pipelines.h"
+#include "programs.h"
 #include "rawframe/render/timing.h"
 #include "rawframe/render/uploads.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/pipeline.h>
 #include <maul-rhi/resources.h>
-#include <maul-rhi/shader.h>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -29,14 +27,6 @@
 namespace rawframe::particles_gpu {
 
 namespace {
-
-/// Maul RHI's refusal, named.
-std::unexpected<result::Error> failed(std::string_view why, mrhiResult outcome) {
-    return std::unexpected<result::Error>{
-        result::fail(result::ErrorClass::Unavailable, kParticlesGpuDomain, code(ParticlesGpuError::Device), why)
-            .error()
-            .withContext("outcome", std::string{mrhiGetResultName(outcome)})};
-}
 
 mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
     return mrhiAccess{
@@ -160,14 +150,6 @@ mrhiSamplerId samplerOf(std::uint64_t key) noexcept {
                          .generation = static_cast<std::uint32_t>(key)};
 }
 
-/// A pipeline asked of the device: the request's key until it is answered,
-/// and whether it was asked for and made.
-struct Asked {
-    std::uint64_t request = 0;
-    bool asked = false;
-    bool made = false;
-};
-
 /// An emitter the open frame draws: the first of the frame's records it draws,
 /// and how many; and how it is drawn.
 struct Drawn {
@@ -179,11 +161,15 @@ struct Drawn {
     bool hazy = false;
     /// Whether it is a part of a body that the sun shines on.
     bool sunned = false;
+    /// Whether it is put together with all of its body, in any order; and its
+    /// body's channel.
+    bool weighed = false;
+    std::uint32_t channel = 0;
 };
 
 /// Particles the open frame draws together, one after another in its records:
-/// of one material, with as many corners each; and whether any of them is hazy
-/// or sunned.
+/// of one material, with as many corners each, and those that are hazy of one body
+/// (`channel`); and whether any of them is hazy or sunned.
 struct Together {
     std::uint32_t first = 0;
     std::uint32_t count = 0;
@@ -191,312 +177,42 @@ struct Together {
     std::uint32_t corners = 6;
     bool hazy = false;
     bool sunned = false;
+    std::uint32_t channel = 0;
+};
+
+/// What one pass over the host's picture draws, farthest first: a lit body, put
+/// together before it in a pass of its own (none in the first), then what lies in
+/// its reach or before it. Both name some of the frame's `Together`.
+struct Layer {
+    std::uint32_t firstWeighed = 0;
+    std::uint32_t weighed = 0;
+    std::uint32_t firstPlain = 0;
+    std::uint32_t plain = 0;
+    /// The part of the picture the body is seen in: left, top, width, height.
+    std::array<std::uint32_t, 4> seen{};
+    std::optional<mrhiPassId> weighing;
+    std::optional<mrhiPassId> drawing;
 };
 
 /// The most emitters of a frame, and cells of a flipbook: a record's word has
 /// both.
 constexpr std::uint32_t kMostInHalf = 0x10000;
 
-static_assert(particles::kBodyChannels == 4, "a body's thickness is one of a texel's four channels");
+static_assert(particles::kBodyChannels == 4, "a view names where each of four bodies begins and ends");
 
-/// The picture of how thick the lit bodies are, its cells across and down
-/// whatever the view's: the light asks for it softer than this.
-constexpr std::array<std::uint32_t, 2> kThicknessSides = {240, 135};
+/// The two pictures of the lit bodies as the eye sees them, how thick they are and
+/// where they begin and end: a square of so many cells across and down for each,
+/// whatever the view's, two by two as the shader has it.
+constexpr std::uint32_t kThickBodies = 2;
+constexpr std::array<std::uint32_t, 2> kThickCells = {384, 216};
+constexpr std::array<std::uint32_t, 2> kEndsCells = {64, 36};
 
 /// The picture of the lit bodies as the sun sees them: 128 texels a side for
 /// each of four, two by two, as the shader has it.
 constexpr std::uint32_t kSunSide = 2 * particles::kSunTexels;
 
-/// Its passes: where each body begins and ends, and how thick it is from its
-/// end nearest the sun on.
-constexpr std::size_t kSunPasses = 2;
-
 /// A streak's corners: eight quads, as the shaders cut it.
 constexpr std::uint32_t kStreakCorners = 8 * 6;
-
-/// The cells of the billows' noise a side, and those its shader fills at once.
-constexpr std::uint32_t kBillowsSide = 64;
-constexpr std::uint32_t kBillowsGroup = 4;
-
-/// The drawing's shader and pipelines on one device, for one picture's
-/// format: made once and shared by every view drawing into a picture of it,
-/// so the device compiles them once.
-struct Programs {
-    render::Device* device = nullptr;
-    mrhiDevice* native = nullptr;
-    Target target = Target::Light;
-    /// The shader, and the particles' and the ribbons' pipelines by blend.
-    mrhiShaderId shader{};
-    bool made = false;
-    std::array<mrhiGraphicsPipelineId, kBlends> particles{};
-    std::array<mrhiGraphicsPipelineId, kBlends> ribbons{};
-    std::array<Asked, kBlends> particlesAsked{};
-    std::array<Asked, kBlends> ribbonsAsked{};
-    /// The noise smoke wears away by, and what fills it, once: made for the
-    /// first frame that draws any that wears. A frame that draws none binds
-    /// `noBillows`, one cell nothing reads.
-    mrhiShaderId billowsShader{};
-    mrhiComputePipelineId billowsPipeline{};
-    Asked billowsAsked{};
-    mrhiTextureId billows{};
-    mrhiTextureId noBillows{};
-    mrhiSamplerId billowsSampler{};
-    mrhiGraphicsPipelineId thickness{};
-    Asked thicknessAsked{};
-    /// What draws the lit bodies as the sun sees them.
-    std::array<mrhiGraphicsPipelineId, kSunPasses> sun{};
-    std::array<Asked, kSunPasses> sunAsked{};
-    bool billowsFilled = false;
-
-    Programs() = default;
-    Programs(const Programs&) = delete;
-    Programs& operator=(const Programs&) = delete;
-
-    ~Programs() {
-        if (native == nullptr) {
-            return;
-        }
-        // Maul RHI retires what a frame still uses once the frame is done.
-        for (const auto& kPipelines : {particles, ribbons}) {
-            for (const mrhiGraphicsPipelineId kPipeline : kPipelines) {
-                static_cast<void>(mrhiDestroyGraphicsPipeline(native, kPipeline));
-            }
-        }
-        static_cast<void>(mrhiDestroyGraphicsPipeline(native, thickness));
-        for (const mrhiGraphicsPipelineId kEach : sun) {
-            static_cast<void>(mrhiDestroyGraphicsPipeline(native, kEach));
-        }
-        static_cast<void>(mrhiDestroyComputePipeline(native, billowsPipeline));
-        static_cast<void>(mrhiDestroyShader(native, billowsShader));
-        static_cast<void>(mrhiDestroySampler(native, billowsSampler));
-        static_cast<void>(mrhiDestroyTexture(native, billows));
-        static_cast<void>(mrhiDestroyTexture(native, noBillows));
-        static_cast<void>(mrhiDestroyShader(native, shader));
-    }
-
-    /// The picture's format.
-    [[nodiscard]] mrhiFormat format() const noexcept {
-        return target == Target::Light ? mrhi_formatRgba16Float : mrhi_formatRgba8UnormSrgb;
-    }
-
-    result::Status makeShader() {
-        mrhiShaderDef def = mrhiDefaultShaderDef();
-        const std::span<const std::uint8_t> kContainer{kParticleContainer};
-        def.bytes = kContainer.data();
-        def.byteCount = kContainer.size();
-        if (const mrhiResult kMade = mrhiCreateShader(native, &def, &shader); kMade != mrhi_success) {
-            return failed("the particles' shader could not be made", kMade);
-        }
-        mrhiSamplerDef samplerDef = mrhiDefaultSamplerDef();
-        samplerDef.magFilter = mrhi_filterLinear;
-        samplerDef.minFilter = mrhi_filterLinear;
-        samplerDef.addressU = mrhi_addressRepeat;
-        samplerDef.addressV = mrhi_addressRepeat;
-        samplerDef.addressW = mrhi_addressRepeat;
-        if (const mrhiResult kMade = mrhiCreateSampler(native, &samplerDef, &billowsSampler); kMade != mrhi_success) {
-            return failed("the billows' sampler could not be made", kMade);
-        }
-        RAWFRAME_TRY(makeNoise(1, mrhi_textureSampled, noBillows));
-        made = true;
-        return {};
-    }
-
-    /// A noise's texture, `side` cells a side.
-    result::Status makeNoise(std::uint32_t side, mrhiTextureUsage usage, mrhiTextureId& noise) {
-        mrhiTextureDef def = mrhiDefaultTextureDef();
-        def.kind = mrhi_texture3d;
-        def.format = mrhi_formatRgba8Unorm;
-        def.width = side;
-        def.height = side;
-        def.depthOrLayers = side;
-        def.usage = usage;
-        if (const mrhiResult kMade = mrhiCreateTexture(native, &def, &noise); kMade != mrhi_success) {
-            return failed("the billows could not be made", kMade);
-        }
-        return {};
-    }
-
-    result::Status makeBillows() {
-        mrhiShaderDef shaderDef = mrhiDefaultShaderDef();
-        const std::span<const std::uint8_t> kContainer{kBillowsContainer};
-        shaderDef.bytes = kContainer.data();
-        shaderDef.byteCount = kContainer.size();
-        if (const mrhiResult kMade = mrhiCreateShader(native, &shaderDef, &billowsShader); kMade != mrhi_success) {
-            return failed("the billows' shader could not be made", kMade);
-        }
-        mrhiComputePipelineDef def = mrhiDefaultComputePipelineDef();
-        constexpr std::string_view kEntry = "billows";
-        def.shader = billowsShader;
-        def.entry = kEntry.data();
-        def.entryLength = kEntry.size();
-        mrhiRequestId request{};
-        if (const mrhiResult kMade = render::createPipeline(*device, def, billowsPipeline, request);
-            kMade != mrhi_success) {
-            return failed("the billows' pipeline could not be asked for", kMade);
-        }
-        RAWFRAME_TRY(makeNoise(kBillowsSide, mrhi_textureSampled | mrhi_textureStorage, billows));
-        billowsAsked = Asked{.request = render::requestKey(request.index1, request.generation), .asked = true};
-        return {};
-    }
-
-    /// Whether what wears can be drawn, asked for the first time one is.
-    result::Result<bool> wears() {
-        if (!billowsAsked.asked) {
-            RAWFRAME_TRY(makeBillows());
-        }
-        return answered(billowsAsked);
-    }
-
-    /// The particles' or the ribbons' pipeline for `blend` asked for:
-    /// premultiplied, over what is behind, its coverage hiding it; added to
-    /// it; or multiplying it; the last two leaving its alpha as it was.
-    result::Status askDrawing(Blend blend, bool ribbon) {
-        mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
-        const std::string_view kLabel = target == Target::Light
-                                            ? (ribbon ? "rawframe.scene.ribbons" : "rawframe.scene.particles")
-                                            : (ribbon ? "rawframe.canvas.ribbons" : "rawframe.canvas.particles");
-        def.label = kLabel.data();
-        def.labelLength = kLabel.size();
-        def.shader = shader;
-        constexpr std::string_view kParticles = "vs";
-        constexpr std::string_view kRibbons = "ribbon";
-        constexpr std::string_view kFragments = "fs";
-        def.vertexEntry = ribbon ? kRibbons.data() : kParticles.data();
-        def.vertexEntryLength = ribbon ? kRibbons.size() : kParticles.size();
-        def.fragmentEntry = kFragments.data();
-        def.fragmentEntryLength = kFragments.size();
-        def.cullMode = mrhi_cullNone;
-        def.colorTargetCount = 1;
-        def.colorTargets[0].format = format();
-        def.colorTargets[0].blend = true;
-        switch (blend) {
-        case Blend::Over:
-            def.colorTargets[0].color = {
-                .srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOneMinusSrcAlpha, .operation = mrhi_blendAdd};
-            def.colorTargets[0].alpha = {
-                .srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOneMinusSrcAlpha, .operation = mrhi_blendAdd};
-            break;
-        case Blend::Add:
-            def.colorTargets[0].color = {
-                .srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOne, .operation = mrhi_blendAdd};
-            def.colorTargets[0].alpha = {
-                .srcFactor = mrhi_blendZero, .dstFactor = mrhi_blendOne, .operation = mrhi_blendAdd};
-            break;
-        case Blend::Multiply:
-            def.colorTargets[0].color = {
-                .srcFactor = mrhi_blendDst, .dstFactor = mrhi_blendZero, .operation = mrhi_blendAdd};
-            def.colorTargets[0].alpha = {
-                .srcFactor = mrhi_blendZero, .dstFactor = mrhi_blendOne, .operation = mrhi_blendAdd};
-            break;
-        }
-        const auto kAt = static_cast<std::size_t>(blend);
-        Asked& asked = ribbon ? ribbonsAsked.at(kAt) : particlesAsked.at(kAt);
-        mrhiRequestId request{};
-        if (const mrhiResult kMade =
-                render::createPipeline(*device, def, ribbon ? ribbons.at(kAt) : particles.at(kAt), request);
-            kMade != mrhi_success) {
-            return failed("a particles' pipeline could not be asked for", kMade);
-        }
-        asked = Asked{.request = render::requestKey(request.index1, request.generation), .asked = true};
-        return {};
-    }
-
-    /// A pipeline that draws the lit particles into a picture their light
-    /// reads, their texels put together by `blend`.
-    result::Status askInto(std::string_view label,
-                           std::string_view vertex,
-                           std::string_view fragment,
-                           mrhiBlendOperation blend,
-                           mrhiGraphicsPipelineId& into,
-                           Asked& asked) {
-        mrhiGraphicsPipelineDef def = mrhiDefaultGraphicsPipelineDef();
-        def.label = label.data();
-        def.labelLength = label.size();
-        def.shader = shader;
-        def.vertexEntry = vertex.data();
-        def.vertexEntryLength = vertex.size();
-        def.fragmentEntry = fragment.data();
-        def.fragmentEntryLength = fragment.size();
-        def.cullMode = mrhi_cullNone;
-        def.colorTargetCount = 1;
-        def.colorTargets[0].format = mrhi_formatRgba16Float;
-        def.colorTargets[0].blend = true;
-        def.colorTargets[0].color = {.srcFactor = mrhi_blendOne, .dstFactor = mrhi_blendOne, .operation = blend};
-        def.colorTargets[0].alpha = def.colorTargets[0].color;
-        mrhiRequestId request{};
-        if (const mrhiResult kMade = render::createPipeline(*device, def, into, request); kMade != mrhi_success) {
-            return failed("a pipeline of the particles' light could not be asked for", kMade);
-        }
-        asked = Asked{.request = render::requestKey(request.index1, request.generation), .asked = true};
-        return {};
-    }
-
-    /// Those that add up how thick the lit particles are along the eye's way,
-    /// and draw them as the sun sees them.
-    result::Status askLight() {
-        RAWFRAME_TRY(
-            askInto("rawframe.particles.thickness", "thickVs", "thick", mrhi_blendAdd, thickness, thicknessAsked));
-        RAWFRAME_TRY(askInto("rawframe.particles.sun.ends", "sunVs", "sunEnds", mrhi_blendMax, sun[0], sunAsked[0]));
-        return askInto("rawframe.particles.sun.quarters", "sunVs", "sunQuarters", mrhi_blendAdd, sun[1], sunAsked[1]);
-    }
-
-    /// Whether a pipeline asked for is made, looking for its answer.
-    result::Result<bool> answered(Asked& asked) {
-        if (asked.made || !asked.asked) {
-            return asked.made;
-        }
-        if (const auto kAnswer = device->answer(asked.request)) {
-            if (!kAnswer->has_value()) {
-                return std::unexpected<result::Error>{kAnswer->error().clone()};
-            }
-            asked.made = true;
-        }
-        return asked.made;
-    }
-
-    /// Which of the pipelines are made.
-    struct Made {
-        std::array<bool, kBlends> particles{};
-        std::array<bool, kBlends> ribbons{};
-        /// All that lit ones need.
-        bool light = false;
-    };
-
-    /// The pipelines of the blends `wanted`, asked for the first time one is,
-    /// and which of all are made. A scene's first particles ask for the
-    /// light's too, lit or not, so the first lit ones seldom wait for them.
-    result::Result<Made> ready(const std::array<bool, kBlends>& wanted) {
-        if (!made) {
-            RAWFRAME_TRY(makeShader());
-        }
-        Made now;
-        if (target == Target::Light && !thicknessAsked.asked) {
-            RAWFRAME_TRY(askLight());
-        }
-        RAWFRAME_TRY_ASSIGN(now.light, answered(thicknessAsked));
-        for (Asked& asked : sunAsked) {
-            RAWFRAME_TRY_ASSIGN(const bool kMade, answered(asked));
-            now.light = now.light && kMade;
-        }
-        for (std::size_t blend = 0; blend < kBlends; ++blend) {
-            if (!wanted.at(blend)) {
-                continue;
-            }
-            for (const bool kRibbon : {false, true}) {
-                Asked& asked = (kRibbon ? ribbonsAsked : particlesAsked).at(blend);
-                if (!asked.asked) {
-                    RAWFRAME_TRY(askDrawing(static_cast<Blend>(blend), kRibbon));
-                }
-                RAWFRAME_TRY_ASSIGN((kRibbon ? now.ribbons : now.particles).at(blend), answered(asked));
-            }
-        }
-        return now;
-    }
-};
-
-} // namespace
-
-namespace {
 
 /// What of a frame's particles and ribbons is uploaded: how many of each
 /// emitter's, whether the ribbons are, and what it takes of the frame's
@@ -574,6 +290,14 @@ struct Particles::State {
     /// only shade others.
     std::vector<Together> together;
     std::vector<Together> shading;
+    /// The passes over the host's picture, and the particles of each in turn: what
+    /// is plain and lies before all bodies, then each body and what is plain and
+    /// lies past none farther (`layOut`).
+    std::vector<Layer> layers;
+    std::array<std::vector<particles::Turn>, (2 * particles::kBodyChannels) + 1> turns;
+    std::size_t apart = 0;
+    /// The body put together, and how thick it is there.
+    std::array<mrhiResourceId, 2> weighedInto{};
     std::vector<particles::ParticleRecord> records;
     std::uint64_t leftOut = 0;
     std::vector<std::array<float, 12>> points;
@@ -598,6 +322,8 @@ struct Particles::State {
     std::array<mrhiBinding, 4> lampBuffers{};
     mrhiResourceId exposure{};
     mrhiResourceId billows{};
+    mrhiResourceId wayEnds{};
+    std::optional<mrhiPassId> endsPass;
     mrhiResourceId thickness{};
     std::optional<mrhiPassId> thicknessPass;
     std::array<mrhiResourceId, kSunPasses> sunBodies{};
@@ -610,7 +336,6 @@ struct Particles::State {
     Programs::Made pipelines;
     std::optional<mrhiPassId> uploadPass;
     std::optional<mrhiPassId> depthPass;
-    std::optional<mrhiPassId> drawPass;
 
     [[nodiscard]] std::uint64_t recordBytes() const noexcept {
         return records.size() * sizeof(particles::ParticleRecord);
@@ -630,23 +355,30 @@ struct Particles::State {
         std::memcpy(blocks.data() + kAt, &kBlock, sizeof(kBlock));
         // A streak is lit by nothing, and a surface adds to no haze.
         const bool kHazy = emitter.lit && !emitter.surface && emitter.streak <= 0;
+        // What hides nothing only shines, and is no part of what a body hides.
+        const Material& kMaterial = materials[placeOf(emitter.material)];
+        const bool kHides = kMaterial.block.color[3] + kMaterial.block.colorTexture[3] > 0;
         // Its last are its nearest.
         return {.first = emitter.first + (emitter.count - count),
                 .count = count,
                 .material = placeOf(emitter.material),
                 .corners = emitter.streak > 0 ? kStreakCorners : 6,
                 .hazy = kHazy,
-                .sunned = kHazy && emitter.sun.width > 0};
+                .sunned = kHazy && emitter.sun.width > 0,
+                .weighed = kHazy && kHides && kMaterial.blend == Blend::Over,
+                .channel = emitter.channel % particles::kBodyChannels};
     }
 
     /// One particle, of the emitter whose block is at `emitter`, after those
-    /// `into` has.
+    /// `into` has; the first `apart` of those are drawn by themselves.
     void
     append(particles::ParticleRecord record, std::uint32_t emitter, const Drawn& drawn, std::vector<Together>& into) {
-        if (into.empty() || into.back().material != drawn.material || into.back().corners != drawn.corners) {
+        if (into.empty() || into.back().material != drawn.material || into.back().corners != drawn.corners ||
+            (into.back().hazy && drawn.hazy && into.back().channel != drawn.channel) || into.size() <= apart) {
             into.push_back({.first = static_cast<std::uint32_t>(records.size()),
                             .material = drawn.material,
-                            .corners = drawn.corners});
+                            .corners = drawn.corners,
+                            .channel = drawn.channel});
         }
         Together& these = into.back();
         ++these.count;
@@ -654,6 +386,133 @@ struct Particles::State {
         these.sunned = these.sunned || drawn.sunned;
         record.cell = std::min(record.cell, kMostInHalf - 1) | (emitter << 16U);
         records.push_back(record);
+    }
+
+    /// Where a lit body lies as the view sees it: how far ahead it ends, and its
+    /// sides in the picture from -1 to 1, its least first.
+    struct Seen {
+        float far = 0;
+        std::array<float, 2> least{1, 1};
+        std::array<float, 2> most{-1, -1};
+    };
+
+    /// How far ahead of the eye a place is.
+    [[nodiscard]] float aheadOf(const std::array<float, 3>& place) const noexcept {
+        const std::array<float, 16>& kBy = view.viewProjection;
+        return (kBy[3] * place[0]) + (kBy[7] * place[1]) + (kBy[11] * place[2]) + kBy[15];
+    }
+
+    void widen(Seen& body, const particles::ParticleRecord& record) const noexcept {
+        const float kAhead = aheadOf(record.place);
+        const float kRadius = 0.5F * record.size;
+        body.far = std::max(body.far, std::max(kAhead + kRadius, 1e-3F));
+        if (kAhead <= 0) {
+            return;
+        }
+        // A square that faces the eye, turned any way.
+        const std::array<float, 16>& kBy = view.viewProjection;
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            const std::array<float, 4>& kAlong = axis == 0 ? view.right : view.up;
+            float middle = kBy.at(12 + axis);
+            float wide = 0;
+            for (std::size_t each = 0; each < 3; ++each) {
+                middle += kBy.at((4 * each) + axis) * record.place.at(each);
+                wide += kBy.at((4 * each) + axis) * kAlong.at(each);
+            }
+            wide = std::abs(wide) * 1.4143F * kRadius;
+            body.least.at(axis) = std::min(body.least.at(axis), (middle - wide) / kAhead);
+            body.most.at(axis) = std::max(body.most.at(axis), (middle + wide) / kAhead);
+        }
+    }
+
+    /// The host's region of the picture: left, top, width and height.
+    [[nodiscard]] std::array<std::uint32_t, 4> regionOf() const noexcept {
+        return with.region.value_or(std::array<std::uint32_t, 4>{0, 0, with.size[0], with.size[1]});
+    }
+
+    /// The pixels a body is seen in.
+    [[nodiscard]] std::array<std::uint32_t, 4> pixelsOf(const Seen& body) const noexcept {
+        const std::array<std::uint32_t, 4> kRegion = regionOf();
+        std::array<std::uint32_t, 4> made{};
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            // Down the picture is down in the view.
+            const float kFrom = axis == 0 ? body.least[0] : -body.most[1];
+            const float kTo = axis == 0 ? body.most[0] : -body.least[1];
+            const auto kSide = static_cast<float>(kRegion.at(2 + axis));
+            const float kFirst = std::floor(std::clamp((kFrom + 1) * 0.5F, 0.0F, 1.0F) * kSide);
+            const float kLast = std::ceil(std::clamp((kTo + 1) * 0.5F, 0.0F, 1.0F) * kSide);
+            made.at(axis) = kRegion.at(axis) + static_cast<std::uint32_t>(kFirst);
+            made.at(2 + axis) = static_cast<std::uint32_t>(std::max(kLast - kFirst, 0.0F));
+        }
+        return made;
+    }
+
+    /// The particles `taken` (their emitters by their places in `drawing`),
+    /// farthest first, laid out in layers. A lit body is put together in any order
+    /// and has one place among the rest: what lies past its end comes before it,
+    /// and what lies in its reach or before it comes after, dimmed by the shader by
+    /// as much of the body as is before that.
+    void layOut(const particles::Frame& frame, std::span<const particles::Turn> taken) {
+        std::array<Seen, particles::kBodyChannels> bodies{};
+        for (const particles::Turn& kTurn : taken) {
+            if (const Drawn& kDrawn = drawing[kTurn.emitter]; kDrawn.weighed) {
+                widen(bodies.at(kDrawn.channel), frame.records[kTurn.record]);
+            }
+        }
+        // The bodies there are, the one that ends farthest first, and each one's
+        // place among them.
+        std::array<std::uint32_t, particles::kBodyChannels> order{};
+        std::iota(order.begin(), order.end(), 0U);
+        std::ranges::stable_sort(order, std::greater{}, [&](std::uint32_t channel) {
+            return bodies.at(channel).far;
+        });
+        std::array<std::size_t, particles::kBodyChannels> places{};
+        std::size_t count = 0;
+        for (const std::uint32_t kChannel : order) {
+            const Seen& kBody = bodies.at(kChannel);
+            view.bodyFar.at(kChannel) = kBody.far;
+            places.at(kChannel) = count;
+            count += kBody.far > 0 ? 1U : 0U;
+        }
+        for (std::vector<particles::Turn>& each : turns) {
+            each.clear();
+        }
+        for (const particles::Turn& kTurn : taken) {
+            const Drawn& kDrawn = drawing[kTurn.emitter];
+            std::size_t place = kDrawn.weighed ? (2 * places.at(kDrawn.channel)) + 1 : 0;
+            if (!kDrawn.weighed && count > 0) {
+                const float kAhead = aheadOf(frame.records[kTurn.record].place);
+                place = 2 * static_cast<std::size_t>(std::ranges::count_if(bodies, [&](const Seen& body) {
+                            return body.far > 0 && body.far >= kAhead;
+                        }));
+            }
+            turns.at(place).push_back(kTurn);
+        }
+        const auto kLay = [&](const std::vector<particles::Turn>& these, std::uint32_t& first, std::uint32_t& many) {
+            apart = together.size();
+            for (const particles::Turn& kTurn : these) {
+                append(frame.records[kTurn.record], kTurn.emitter, drawing[kTurn.emitter], together);
+            }
+            first = static_cast<std::uint32_t>(apart);
+            many = static_cast<std::uint32_t>(together.size() - apart);
+        };
+        for (std::size_t at = 0; at <= count; ++at) {
+            Layer layer;
+            if (at > 0) {
+                // In any order, so those of a material are drawn together.
+                const auto kMaterial = [&](const particles::Turn& turn) {
+                    return drawing[turn.emitter].material;
+                };
+                std::vector<particles::Turn>& body = turns.at((2 * at) - 1);
+                if (!std::ranges::is_sorted(body, {}, kMaterial)) {
+                    std::ranges::stable_sort(body, {}, kMaterial);
+                }
+                kLay(body, layer.firstWeighed, layer.weighed);
+                layer.seen = pixelsOf(bodies.at(order.at(at - 1)));
+            }
+            kLay(turns.at(2 * at), layer.firstPlain, layer.plain);
+            layers.push_back(layer);
+        }
     }
 
     void declareEmitters(const particles::Frame& frame, const Fitting& fits) {
@@ -677,24 +536,29 @@ struct Particles::State {
             drawing.push_back(take(emitter, kCount));
         }
         // By the frame's turns, or one emitter after another.
+        std::vector<particles::Turn> taken;
         for (const particles::Turn& kTurn : frame.order) {
             if (kTurn.emitter >= places.size() || !places[kTurn.emitter].has_value()) {
                 continue;
             }
             const Drawn& kDrawn = drawing[*places[kTurn.emitter]];
             if (kTurn.record >= kDrawn.first && kTurn.record - kDrawn.first < kDrawn.count) {
-                append(frame.records[kTurn.record], *places[kTurn.emitter], kDrawn, together);
+                taken.push_back({.record = kTurn.record, .emitter = *places[kTurn.emitter]});
             }
         }
         for (std::uint32_t at = 0; at < drawing.size() && frame.order.empty(); ++at) {
-            appendAll(frame, at, drawing[at], together);
+            for (std::uint32_t each = 0; each < drawing[at].count; ++each) {
+                taken.push_back({.record = drawing[at].first + each, .emitter = at});
+            }
         }
+        layOut(frame, taken);
         emitting = !together.empty();
         if (!emitting) {
             // Nothing drawn has a turn: a frame that no player made.
             drawing.clear();
         }
         const bool kSunned = std::ranges::any_of(drawing, &Drawn::sunned);
+        apart = 0;
         // In any order, so those of a material are drawn together.
         std::vector<std::size_t> shades(kSunned ? frame.unseen.size() : 0);
         std::iota(shades.begin(), shades.end(), std::size_t{0});
@@ -822,12 +686,13 @@ struct Particles::State {
         ribbonBlocks.clear();
         ribbonCounts.clear();
         ribbonMaterials.clear();
+        endsPass.reset();
         thicknessPass.reset();
         sunPasses = {};
         billowsPass.reset();
         uploadPass.reset();
         depthPass.reset();
-        drawPass.reset();
+        layers.clear();
         if (frame.emitters.empty() && frame.ribbons.empty()) {
             return {};
         }
@@ -853,13 +718,14 @@ struct Particles::State {
             RAWFRAME_TRY_ASSIGN(wearing, programs->wears());
         }
         const Fitting kFits = fittingOf(frame, drawingWith.uploadBytes);
+        view = seen;
+        with = drawingWith;
         declareEmitters(frame, kFits);
         declareRibbons(frame, kFits);
         if (!emitting && !ribboned) {
+            layers.clear();
             return {};
         }
-        view = seen;
-        with = drawingWith;
         materialBlocks.assign(materials.size() * kBlockStride, 0);
         for (std::size_t at = 0; at < materials.size(); ++at) {
             std::memcpy(materialBlocks.data() + (at * kBlockStride), &materials[at].block, sizeof(MaterialBlock));
@@ -967,20 +833,66 @@ struct Particles::State {
             }
         }
         RAWFRAME_TRY(declareLight(reads));
-        mrhiPassDef drawDef = mrhiDefaultPassDef();
-        drawDef.colorTargets[0].resource = resourceOf(with.picture);
-        drawDef.colorTargets[0].load = mrhi_loadKeep;
-        drawDef.colorTargets[0].store = mrhi_storeKeep;
-        drawDef.colorTargetCount = 1;
-        drawDef.accesses = reads.data();
-        drawDef.accessCount = static_cast<std::uint32_t>(reads.size());
-        // Kept even where nothing in the frame reads the picture after: it
-        // may be shown or read back outside the frame's passes.
-        drawDef.neverCull = true;
-        if (with.timed != nullptr) {
-            render::timePass(*with.timed, drawDef, "particles");
+        return declareLayers(reads);
+    }
+
+    /// The passes that put each lit body together and draw over the host's picture,
+    /// all of which may read `reads`. The bodies share the pictures they are put
+    /// together in, one after another.
+    result::Status declareLayers(std::vector<mrhiAccess>& reads) {
+        if (layers.size() > 1) {
+            mrhiTextureDef def = mrhiDefaultTextureDef();
+            def.width = with.size[0];
+            def.height = with.size[1];
+            for (std::size_t at = 0; at < weighedInto.size(); ++at) {
+                def.format = at == 0 ? mrhi_formatRgba16Float : mrhi_formatR16Float;
+                if (const mrhiResult kDeclared = mrhiDeclareTexture(native, &def, &weighedInto.at(at));
+                    kDeclared != mrhi_success) {
+                    return failed("the picture of a lit body could not be declared", kDeclared);
+                }
+            }
         }
-        return addPass(drawDef, drawPass);
+        const std::size_t kReads = reads.size();
+        for (std::size_t at = 0; at < layers.size(); ++at) {
+            Layer& layer = layers[at];
+            reads.resize(kReads);
+            if (layer.weighed > 0) {
+                mrhiPassDef def = mrhiDefaultPassDef();
+                for (std::size_t each = 0; each < weighedInto.size(); ++each) {
+                    def.colorTargets[each].resource = weighedInto.at(each);
+                    def.colorTargets[each].load = mrhi_loadClear;
+                    def.colorTargets[each].store = mrhi_storeKeep;
+                }
+                def.colorTargetCount = weighedInto.size();
+                def.accesses = reads.data();
+                def.accessCount = static_cast<std::uint32_t>(reads.size());
+                if (with.timed != nullptr) {
+                    render::timePass(*with.timed, def, "particle-bodies");
+                }
+                RAWFRAME_TRY(addPass(def, layer.weighing));
+                for (const mrhiResourceId kEach : weighedInto) {
+                    reads.push_back(wholeOf(kEach, mrhi_accessSampled));
+                }
+            }
+            if (layer.weighed == 0 && layer.plain == 0 && (at > 0 || !ribboned)) {
+                continue;
+            }
+            mrhiPassDef drawDef = mrhiDefaultPassDef();
+            drawDef.colorTargets[0].resource = resourceOf(with.picture);
+            drawDef.colorTargets[0].load = mrhi_loadKeep;
+            drawDef.colorTargets[0].store = mrhi_storeKeep;
+            drawDef.colorTargetCount = 1;
+            drawDef.accesses = reads.data();
+            drawDef.accessCount = static_cast<std::uint32_t>(reads.size());
+            // Kept even where nothing in the frame reads the picture after: it
+            // may be shown or read back outside the frame's passes.
+            drawDef.neverCull = true;
+            if (with.timed != nullptr) {
+                render::timePass(*with.timed, drawDef, "particles");
+            }
+            RAWFRAME_TRY(addPass(drawDef, layer.drawing));
+        }
+        return {};
     }
 
     /// A picture the lit particles' light reads, one cell unless there is
@@ -1024,7 +936,12 @@ struct Particles::State {
         mrhiResourceId& quarters = sunBodies[1];
         const bool kHazy = std::ranges::any_of(drawing, &Drawn::hazy);
         const bool kSunned = std::ranges::any_of(drawing, &Drawn::sunned);
-        RAWFRAME_TRY(declareInto(kHazy, kThicknessSides, 0, "particle-thickness", reads, thickness, thicknessPass));
+        const auto kSides = [](const std::array<std::uint32_t, 2>& cells) {
+            return std::array<std::uint32_t, 2>{kThickBodies * cells[0], kThickBodies * cells[1]};
+        };
+        RAWFRAME_TRY(declareInto(kHazy, kSides(kEndsCells), kNowhere, "particle-ends", reads, wayEnds, endsPass));
+        reads.push_back(wholeOf(wayEnds, mrhi_accessSampled));
+        RAWFRAME_TRY(declareInto(kHazy, kSides(kThickCells), 0, "particle-thickness", reads, thickness, thicknessPass));
         RAWFRAME_TRY(
             declareInto(kSunned, {kSunSide, kSunSide}, kNowhere, "particle-sun-ends", reads, ends, sunPasses[0]));
         reads.push_back(wholeOf(ends, mrhi_accessSampled));
@@ -1032,6 +949,23 @@ struct Particles::State {
             declareInto(kSunned, {kSunSide, kSunSide}, 0, "particle-sun-quarters", reads, quarters, sunPasses[1]));
         reads.push_back(wholeOf(quarters, mrhi_accessSampled));
         reads.push_back(wholeOf(thickness, mrhi_accessSampled));
+        return {};
+    }
+
+    /// Has `pass` draw in a part of its picture alone: left, top, width, height.
+    result::Status within(mrhiPassId pass, const std::array<std::uint32_t, 4>& part) const {
+        const mrhiViewport kViewport{.x = static_cast<float>(part[0]),
+                                     .y = static_cast<float>(part[1]),
+                                     .width = static_cast<float>(part[2]),
+                                     .height = static_cast<float>(part[3]),
+                                     .minDepth = 0,
+                                     .maxDepth = 1};
+        const mrhiScissorRect kScissor{.x = part[0], .y = part[1], .width = part[2], .height = part[3]};
+        if (mrhiResult outcome = mrhi_success;
+            (outcome = mrhiPass_SetViewport(native, pass, &kViewport)) != mrhi_success ||
+            (outcome = mrhiPass_SetScissor(native, pass, &kScissor)) != mrhi_success) {
+            return failed("the particles' region could not be set", outcome);
+        }
         return {};
     }
 
@@ -1044,18 +978,31 @@ struct Particles::State {
                             std::optional<std::uint32_t> textured,
                             bool Together::* wanted,
                             std::optional<mrhiResourceId> ends) {
-        std::array<mrhiBinding, 19> table = tableOf();
+        std::array<mrhiBinding, 20> table = tableOf();
         // A ribbon's alone; any uniform block stands there.
         table[1] = bufferAt(1, viewResource, sizeof(ViewBlock));
         table[2] = bufferAt(2, recordsResource, recordBytes());
         table[18] = bufferAt(18, blocksResource, blocks.size());
+        const bool kEnds = endsPass.has_value() && pass.index1 == endsPass->index1;
         for (const Together& kThese : parts) {
             if (!(kThese.*wanted)) {
                 continue;
             }
+            if (wanted == &Together::hazy) {
+                // Its body's own square.
+                const std::array<std::uint32_t, 2>& kCells = kEnds ? kEndsCells : kThickCells;
+                RAWFRAME_TRY(within(pass,
+                                    {(kThese.channel % kThickBodies) * kCells[0],
+                                     (kThese.channel / kThickBodies) * kCells[1],
+                                     kCells[0],
+                                     kCells[1]}));
+            }
             bindMaterial(table, materials[textured.value_or(kThese.material)], kThese.material);
             // It cannot read what it writes: any texture stands there.
             table[15].resource = table[6].resource;
+            if (kEnds) {
+                table[19].resource = table[6].resource;
+            }
             table[16].resource = ends.value_or(table[6].resource);
             table[17].resource = table[6].resource;
             if (mrhiResult outcome = mrhi_success;
@@ -1136,8 +1083,8 @@ struct Particles::State {
     }
 
     /// What every draw binds, its emitter or ribbon and its material aside.
-    [[nodiscard]] std::array<mrhiBinding, 19> tableOf() const noexcept {
-        std::array<mrhiBinding, 19> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
+    [[nodiscard]] std::array<mrhiBinding, 20> tableOf() const noexcept {
+        std::array<mrhiBinding, 20> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
                                              bufferAt(1, {}, sizeof(EmitterBlock)),
                                              bufferAt(2, {}, 0),
                                              bufferAt(3, exposure, 16),
@@ -1155,7 +1102,9 @@ struct Particles::State {
                                              textureAt(15),
                                              textureAt(16),
                                              textureAt(17),
-                                             bufferAt(18, exposure, 16)};
+                                             bufferAt(18, exposure, 16),
+                                             textureAt(19)};
+        table[19].resource = wayEnds;
         table[13].resource = billows;
         table[13].viewKind = mrhi_texture3d;
         table[14].sampler = programs->billowsSampler;
@@ -1163,7 +1112,7 @@ struct Particles::State {
     }
 
     /// A draw's material bound: its block, and its textures.
-    static void bindMaterial(std::array<mrhiBinding, 19>& table, const Material& material, std::uint32_t place) {
+    static void bindMaterial(std::array<mrhiBinding, 20>& table, const Material& material, std::uint32_t place) {
         table[4].offset = place * kBlockStride;
         table[6].resource = resourceOf(material.color.texture);
         table[7].sampler = samplerOf(material.color.sampler);
@@ -1173,82 +1122,125 @@ struct Particles::State {
         table[12].sampler = samplerOf(material.normal.sampler);
     }
 
-    result::Status recordDraws() {
-        const mrhiPassId kPass = *drawPass;
+    /// A lit body put together, or what is plain of a layer drawn over the host's
+    /// picture, `these` of `together`, with `pipeline` for all of them or each its
+    /// own blend's.
+    result::Status drawTogether(mrhiPassId pass,
+                                std::array<mrhiBinding, 20>& table,
+                                std::span<const Together> these,
+                                std::optional<mrhiGraphicsPipelineId> pipeline) {
+        // A ribbon's alone; any uniform block stands there.
+        table[1] = bufferAt(1, viewResource, sizeof(ViewBlock));
+        table[2] = bufferAt(2, recordsResource, recordBytes());
+        table[18] = bufferAt(18, blocksResource, blocks.size());
+        std::optional<Blend> blending;
+        // Those that are drawn together, an instance each.
+        for (const Together& kThese : these) {
+            const Material& kMaterial = materials[kThese.material];
+            if (blending != kMaterial.blend) {
+                const bool kFirst = !blending.has_value();
+                blending = kMaterial.blend;
+                if (const mrhiResult kOutcome = goOn(
+                        pass, pipeline.value_or(programs->particles.at(static_cast<std::size_t>(*blending))), kFirst);
+                    kOutcome != mrhi_success) {
+                    return failed("the particles could not begin", kOutcome);
+                }
+            }
+            bindMaterial(table, kMaterial, kThese.material);
+            if (mrhiResult outcome = mrhi_success;
+                (outcome = mrhiPass_SetBindings(native, pass, 0, table.data(), table.size())) != mrhi_success ||
+                (outcome = mrhiPass_Draw(native, pass, kThese.corners, kThese.count, 0, kThese.first)) !=
+                    mrhi_success) {
+                return failed("the particles could not be drawn", outcome);
+            }
+        }
+        return {};
+    }
+
+    /// Each ribbon, two triangles between each point and the next.
+    result::Status drawRibbons(mrhiPassId pass, std::array<mrhiBinding, 20>& table) {
+        table[1].resource = ribbonsResource;
+        table[2] = bufferAt(2, pointsResource, points.size() * kPointBytes);
+        std::optional<Blend> blending;
+        for (std::size_t at = 0; at < ribbonCounts.size(); ++at) {
+            const Material& kMaterial = materials[ribbonMaterials[at]];
+            if (blending != kMaterial.blend) {
+                const bool kFirst = !blending.has_value();
+                blending = kMaterial.blend;
+                if (const mrhiResult kOutcome =
+                        goOn(pass, programs->ribbons.at(static_cast<std::size_t>(*blending)), kFirst);
+                    kOutcome != mrhi_success) {
+                    return failed("the ribbons could not begin", kOutcome);
+                }
+            }
+            table[1].offset = at * kBlockStride;
+            bindMaterial(table, kMaterial, ribbonMaterials[at]);
+            if (mrhiResult outcome = mrhi_success;
+                (outcome = mrhiPass_SetBindings(native, pass, 0, table.data(), table.size())) != mrhi_success ||
+                (outcome = mrhiPass_Draw(native, pass, (ribbonCounts[at] - 1) * 6, 1, 0, 0)) != mrhi_success) {
+                return failed("a ribbon could not be drawn", outcome);
+            }
+        }
+        return {};
+    }
+
+    /// The body put together, laid over the host's picture where it is seen.
+    result::Status
+    putDown(mrhiPassId pass, std::array<mrhiBinding, 20> table, const std::array<std::uint32_t, 4>& seen) {
+        const mrhiScissorRect kScissor{.x = seen[0], .y = seen[1], .width = seen[2], .height = seen[3]};
+        table[1] = bufferAt(1, viewResource, sizeof(ViewBlock));
+        table[2] = bufferAt(2, recordsResource, recordBytes());
+        table[18] = bufferAt(18, blocksResource, blocks.size());
+        bindMaterial(table, materials.front(), 0);
+        table[15].resource = weighedInto[0];
+        table[16].resource = weighedInto[1];
+        if (mrhiResult outcome = mrhi_success;
+            (outcome = goOn(pass, programs->putting, true)) != mrhi_success ||
+            (outcome = mrhiPass_SetScissor(native, pass, &kScissor)) != mrhi_success ||
+            (outcome = mrhiPass_SetBindings(native, pass, 0, table.data(), table.size())) != mrhi_success ||
+            (outcome = mrhiPass_Draw(native, pass, 3, 1, 0, 0)) != mrhi_success) {
+            return failed("a lit body could not be laid down", outcome);
+        }
+        return {};
+    }
+
+    result::Status recordLayer(const Layer& layer, bool first) {
+        std::array<mrhiBinding, 20> table = tableOf();
+        table[15].resource = thickness;
+        table[16].resource = sunBodies[0];
+        table[17].resource = sunBodies[1];
+        if (layer.weighing.has_value()) {
+            if (const mrhiResult kOutcome = mrhiPass_Begin(native, *layer.weighing); kOutcome != mrhi_success) {
+                return failed("a lit body could not begin", kOutcome);
+            }
+            RAWFRAME_TRY(within(*layer.weighing, regionOf()));
+            RAWFRAME_TRY(drawTogether(*layer.weighing,
+                                      table,
+                                      std::span{together}.subspan(layer.firstWeighed, layer.weighed),
+                                      programs->weighing));
+            if (const mrhiResult kOutcome = mrhiPass_End(native, *layer.weighing); kOutcome != mrhi_success) {
+                return failed("a lit body could not end", kOutcome);
+            }
+        }
+        if (!layer.drawing.has_value()) {
+            return {};
+        }
+        const mrhiPassId kPass = *layer.drawing;
         if (const mrhiResult kOutcome = mrhiPass_Begin(native, kPass); kOutcome != mrhi_success) {
             return failed("the particles' drawing could not begin", kOutcome);
         }
         if (with.region.has_value()) {
-            const auto& [kX, kY, kWidth, kHeight] = *with.region;
-            const mrhiViewport kViewport{.x = static_cast<float>(kX),
-                                         .y = static_cast<float>(kY),
-                                         .width = static_cast<float>(kWidth),
-                                         .height = static_cast<float>(kHeight),
-                                         .minDepth = 0,
-                                         .maxDepth = 1};
-            const mrhiScissorRect kScissor{.x = kX, .y = kY, .width = kWidth, .height = kHeight};
-            if (mrhiResult outcome = mrhi_success;
-                (outcome = mrhiPass_SetViewport(native, kPass, &kViewport)) != mrhi_success ||
-                (outcome = mrhiPass_SetScissor(native, kPass, &kScissor)) != mrhi_success) {
-                return failed("the particles' region could not be set", outcome);
-            }
+            RAWFRAME_TRY(within(kPass, *with.region));
         }
-        std::array<mrhiBinding, 19> table = tableOf();
-        table[15].resource = thickness;
-        table[16].resource = sunBodies[0];
-        table[17].resource = sunBodies[1];
-        if (ribboned) {
-            table[1].resource = ribbonsResource;
-            table[2] = bufferAt(2, pointsResource, points.size() * kPointBytes);
-            std::optional<Blend> blending;
-            // Each ribbon, two triangles between each point and the next.
-            for (std::size_t at = 0; at < ribbonCounts.size(); ++at) {
-                const Material& kMaterial = materials[ribbonMaterials[at]];
-                if (blending != kMaterial.blend) {
-                    const bool kFirst = !blending.has_value();
-                    blending = kMaterial.blend;
-                    if (const mrhiResult kOutcome =
-                            goOn(kPass, programs->ribbons.at(static_cast<std::size_t>(*blending)), kFirst);
-                        kOutcome != mrhi_success) {
-                        return failed("the ribbons could not begin", kOutcome);
-                    }
-                }
-                table[1].offset = at * kBlockStride;
-                bindMaterial(table, kMaterial, ribbonMaterials[at]);
-                if (mrhiResult outcome = mrhi_success;
-                    (outcome = mrhiPass_SetBindings(native, kPass, 0, table.data(), table.size())) != mrhi_success ||
-                    (outcome = mrhiPass_Draw(native, kPass, (ribbonCounts[at] - 1) * 6, 1, 0, 0)) != mrhi_success) {
-                    return failed("a ribbon could not be drawn", outcome);
-                }
-            }
+        if (first && ribboned) {
+            RAWFRAME_TRY(drawRibbons(kPass, table));
         }
-        if (emitting) {
-            // A ribbon's alone; any uniform block stands there.
-            table[1] = bufferAt(1, viewResource, sizeof(ViewBlock));
-            table[2] = bufferAt(2, recordsResource, recordBytes());
-            table[18] = bufferAt(18, blocksResource, blocks.size());
-            std::optional<Blend> blending;
-            // Those that are drawn together, an instance each.
-            for (const Together& kThese : together) {
-                const Material& kMaterial = materials[kThese.material];
-                if (blending != kMaterial.blend) {
-                    const bool kFirst = !blending.has_value();
-                    blending = kMaterial.blend;
-                    if (const mrhiResult kOutcome =
-                            goOn(kPass, programs->particles.at(static_cast<std::size_t>(*blending)), kFirst);
-                        kOutcome != mrhi_success) {
-                        return failed("the particles could not begin", kOutcome);
-                    }
-                }
-                bindMaterial(table, kMaterial, kThese.material);
-                if (mrhiResult outcome = mrhi_success;
-                    (outcome = mrhiPass_SetBindings(native, kPass, 0, table.data(), table.size())) != mrhi_success ||
-                    (outcome = mrhiPass_Draw(native, kPass, kThese.corners, kThese.count, 0, kThese.first)) !=
-                        mrhi_success) {
-                    return failed("the particles could not be drawn", outcome);
-                }
-            }
+        if (layer.weighed > 0 && layer.seen[2] > 0 && layer.seen[3] > 0) {
+            RAWFRAME_TRY(putDown(kPass, table, layer.seen));
+            RAWFRAME_TRY(within(kPass, regionOf()));
         }
+        RAWFRAME_TRY(
+            drawTogether(kPass, table, std::span{together}.subspan(layer.firstPlain, layer.plain), std::nullopt));
         if (const mrhiResult kOutcome = mrhiPass_End(native, kPass); kOutcome != mrhi_success) {
             return failed("the particles' drawing could not end", kOutcome);
         }
@@ -1256,7 +1248,7 @@ struct Particles::State {
     }
 
     result::Status record() {
-        if (!drawPass.has_value()) {
+        if (layers.empty()) {
             return {};
         }
         if (billowsPass.has_value()) {
@@ -1268,10 +1260,14 @@ struct Particles::State {
                                       (outcome = mrhiPass_End(native, *depthPass)) != mrhi_success)) {
             return failed("the particles' depth could not be cleared", outcome);
         }
+        RAWFRAME_TRY(recordInto(*endsPass, programs->ends, &Together::hazy, std::nullopt));
         RAWFRAME_TRY(recordInto(*thicknessPass, programs->thickness, &Together::hazy, std::nullopt));
         RAWFRAME_TRY(recordInto(*sunPasses[0], programs->sun[0], &Together::sunned, std::nullopt));
         RAWFRAME_TRY(recordInto(*sunPasses[1], programs->sun[1], &Together::sunned, sunBodies[0]));
-        return recordDraws();
+        for (const Layer& kLayer : layers) {
+            RAWFRAME_TRY(recordLayer(kLayer, &kLayer == &layers.front()));
+        }
+        return {};
     }
 };
 
@@ -1319,7 +1315,7 @@ void Particles::ended(bool submitted) noexcept {
 }
 
 bool Particles::enabled() const noexcept {
-    return state_->drawPass.has_value();
+    return !state_->layers.empty();
 }
 
 bool Particles::waits() const noexcept {

@@ -76,8 +76,11 @@ struct ViewBlock {
     render::AirBlock air{};
     /// The light on the emitters it falls on (`particles::EmitterDraw::lit`).
     LightBlock light{};
+    /// How far ahead of the eye each lit body ends, a channel each; nought for
+    /// none. `Particles` fills it from what it draws.
+    std::array<float, 4> bodyFar{};
 };
-static_assert(sizeof(ViewBlock) == 6752, "the particles' shaders read the view as 6752 bytes");
+static_assert(sizeof(ViewBlock) == 6768, "the particles' shaders read the view as 6768 bytes");
 
 /// A material as the shaders read it (std140): its color, a constant
 /// plus a constant times its texture's color (its alpha in the fourth);
@@ -166,6 +169,9 @@ struct Lamps {
 /// height in pixels (a local player's in split-screen), or none for the whole.
 struct Drawing {
     std::uint64_t picture = 0;
+    /// How wide and high the picture is, in pixels: a lit body is put together
+    /// beside it, in one as large.
+    std::array<std::uint32_t, 2> size{1, 1};
     std::optional<std::uint64_t> exposure;
     std::optional<std::uint64_t> depth;
     std::optional<std::uint64_t> sunMap;

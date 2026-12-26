@@ -5,5 +5,5 @@ if(NOT TARGET rawframe_render)
     return()
 endif()
 
-rawframe_module(NAME particles_gpu SOURCES src/particles.cpp DEPS render particles result base)
+rawframe_module(NAME particles_gpu SOURCES src/particles.cpp src/programs.cpp DEPS render particles result base)
 rawframe_shader_containers(TARGET rawframe_particles_gpu NAMES billows particle)
