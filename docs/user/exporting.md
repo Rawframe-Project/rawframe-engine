@@ -6,7 +6,9 @@
 rawframe-export <game directory> <output directory> [options]
 ```
 
-The game is `<directory name>.game` unless `--game` names it. The tools (`rawframe-cook`, `rawframe-build`, `rawframe-server`, `rawframe-client`, `rawframe-play`) are found beside `rawframe-export` unless `--tools <directory>` or `--cook`, `--build`, `--server`, `--client` and `--play` name them. The output directory must not exist or be empty.
+The game is `<directory name>.game` unless `--game` names it. The tools (`rawframe-cook`, `rawframe-build`, `rawframe-server`, `rawframe-client`, `rawframe-play`) are found beside `rawframe-export` unless `--tools <directory>` or `--cook`, `--build`, `--server`, `--client` and `--play` name them. The programs a player gets come from `player/` beside the tools where the package has it: the shipping build, without what serves development alone. The output directory must not exist or be empty.
+
+**Before you give a game away,** look at where its programs come from. Those of a Studio package are ready. From a build tree of your own, build a shipping preset (`clang-shipping`, `windows-shipping`) and name its programs with `--server`, `--client` and `--play`. A development program on Linux or a Mac holds the folders it was built in: run `strip -S` on those three programs before you export, not on the export, whose receipt lists each file's SHA-256.
 
 ## A native folder
 

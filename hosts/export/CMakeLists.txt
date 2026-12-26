@@ -6,6 +6,8 @@ rawframe_host(NAME export_tool OUTPUT rawframe-export
     DEPS process release content document input network_quic texture_import texture composition result base
 )
 
+target_compile_definitions(rawframe_host_export_tool PRIVATE RAWFRAME_ENGINE_VERSION="${PROJECT_VERSION}")
+
 if(RAWFRAME_BUILD_TESTS)
     add_test(NAME export_usage COMMAND rawframe_host_export_tool)
     set_tests_properties(export_usage PROPERTIES WILL_FAIL TRUE)
@@ -18,7 +20,7 @@ if(RAWFRAME_BUILD_TESTS)
              WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(export_missing_player PROPERTIES
                          PASS_REGULAR_EXPRESSION
-                         "export: 1\nrawframe-export: the web player's rawframe-web-client.wasm is not at [^\n]*nowhere[^\n]*\nfolder left: no\nwithout a player: 1\nrawframe-export: the tools at [^\n]* came without the web player")
+                         "export: 1\nrawframe-export: the web player's rawframe-web-client.wasm is not at [^\n]*nowhere[^\n]*\nfolder left: no\nwithout a player: 1\nrawframe-export: the tools at [^\n]* came without the web player[^\n]*(\n[^\n]*)*half a player: 1\nrawframe-export: the dedicated server is not at [^\n]*player[^\n]*\nanother player: 1\nrawframe-export: the programs in [^\n]*player are of version 0.0.1 and these tools of")
     # Runners exported for Android: its package's configuration pinned
     # to the identity the exported server holds, and that server, started as
     # written, admitting a bot that plays from the package's library.
@@ -78,7 +80,7 @@ if(RAWFRAME_BUILD_TESTS)
                              LABELS integration
                              SKIP_REGULAR_EXPRESSION "skip: no device"
                              PASS_REGULAR_EXPRESSION
-                             "export: keys studio.keys fonts read 1, admitted 1, frames shown [1-9][0-9]*, titled: yes, icons: 64 32 16 , client stopped (clean_stop|controlled_overload), server stopped clean_stop, the launcher's code the client's: yes, controls readable: yes")
+                             "export: keys studio.keys fonts read 1, admitted 1, frames shown [1-9][0-9]*, titled: yes, icons: 64 32 16 , client stopped (clean_stop|controlled_overload), server stopped clean_stop, the launcher's code the client's: yes, controls readable: yes, tells no build folder: yes")
         if(RAWFRAME_SANITIZE MATCHES "address")
             # A client drawn long under load leaves a thread's allocations in
             # a library unloaded before LeakSanitizer reports, so no

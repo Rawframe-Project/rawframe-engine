@@ -302,7 +302,9 @@ jobs:
       - name: Configure
         run: cmake --preset wasm-shipping
       - name: Build
-        run: cmake --build out/wasm-shipping --target rawframe_host_web_client
+        run: |
+          cmake --build out/wasm-shipping --target rawframe_host_web_client
+          python3 tools/build_paths.py out/wasm-shipping/hosts/web_client/rawframe-web-client.wasm
       - name: Keep the player
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

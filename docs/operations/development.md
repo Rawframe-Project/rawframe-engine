@@ -50,6 +50,7 @@ cmake --build out/clang-development
 | `clang-thread` | ThreadSanitizer. |
 | `wasm-development`, `wasm-shipping` | The web build (wasm32-wasi without threads): the modules `tools/web_modules.txt` lists and the web client. Tests run under Node. |
 | `windows-development` | `clang-cl` on Windows, drawing through Direct3D 12. |
+| `windows-shipping` | The programs a player on Windows gets: optimised, without what serves development alone, each with its symbols in a `.pdb` beside it, which stays with us. |
 | `android-development` | arm64-v8a at API 29, with `RAWFRAME_ANDROID_NDK` naming NDK r29. |
 | `ios-simulator` | The iOS simulator, against LLVM 20's libc++ built by `tools/build_libcxx_ios.sh`. |
 
@@ -68,6 +69,8 @@ out/clang-development/modules/world/rawframe_world_tests Barrier  # the cases wh
 ```
 
 Tests read the source tree's files through `RAWFRAME_TEST_FILES` and start programs from the build tree. Window, browser, headset and played-game tests run under their own X server (`tools/xvfb_run.sh`) and carry the label `integration`; see [checks.md](checks.md). Xvfb makes its socket in `/tmp/.X11-unix`, which must be writable (mode 1777): under WSL, WSLg mounts that folder read-only, and Xvfb then does not start.
+
+No pull request runs the tests on Windows; the night does, on GitHub's machine, with the exports and Studio's package. For a change to how files are written, processes are started or paths are built, start it by hand before the request is ready (some 35 minutes): `gh workflow run extended.yml --ref <branch> -f only=windows`.
 
 ## Playing a game from a build
 
