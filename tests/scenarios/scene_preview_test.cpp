@@ -19,23 +19,29 @@
 #include "rawframe/execution/time.h"
 #include "rawframe/game_content/registrar.h"
 #include "rawframe/physics3d/registrar.h"
+#include "rawframe/render_canvas/registrar.h"
 #include "rawframe/render_scene/frames.h"
 #include "rawframe/render_scene/registrar.h"
 #include "rawframe/test/executors.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
+#include "rawframe/view/players.h"
 #include "rawframe/view/preview.h"
 #include "rawframe/view/view.h"
 #include "rawframe/world_animation/registrar.h"
 #include "rawframe/world_kest/registrar.h"
+#include "rawframe/world_replication/client_worlds.h"
 #include "rawframe/world_replication/registrar.h"
 #include "rawframe/world_runtime/registrar.h"
+#include "rawframe/world_runtime/simulation.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -75,6 +81,67 @@ const std::array<composition::RegistrarEntry, 8> kRegistrars = {
     composition::RegistrarEntry{"world_animation", &world_animation::registerParticipants, world_animation::kScopes},
     composition::RegistrarEntry{"render_scene", &render_scene::registerParticipants, render_scene::kScopes},
     composition::RegistrarEntry{"test", &registerReader, world_runtime::kScopes},
+};
+
+/// Two clients that play side by side, each lent the process's World with the
+/// player the test says it has now: a replicating client's World is there from
+/// its start to its end, and it is the player that comes and goes with the
+/// server.
+struct Playing final : composition::Participant, world_replication::ClientWorlds {
+    composition::CapabilityObject provide(std::string_view capability) noexcept override {
+        return capability == world_replication::kClientWorlds.name ? composition::provideAs<ClientWorlds>(*this)
+                                                                   : composition::CapabilityObject{};
+    }
+    [[nodiscard]] std::size_t clientCount() const noexcept override {
+        return owned.size();
+    }
+    [[nodiscard]] world_replication::ClientView client(std::size_t index) const noexcept override {
+        return index < owned.size()
+                   ? world_replication::ClientView{.world = simulation->world(), .owned = owned.at(index), .seconds = 0}
+                   : world_replication::ClientView{};
+    }
+    [[nodiscard]] std::optional<std::size_t> playerClient() const noexcept override {
+        return 0;
+    }
+    [[nodiscard]] std::size_t localPlayers() const noexcept override {
+        return owned.size();
+    }
+
+    world_runtime::Simulation* simulation = nullptr;
+    std::array<world::EntityHandle, 2> owned{};
+};
+Playing* playing = nullptr;
+
+constexpr std::string_view kPlayingNeeds[] = {world_runtime::kSimulation.name};
+constexpr std::string_view kPlayingProvides[] = {world_replication::kClientWorlds.name};
+
+result::Result<composition::ParticipantOwner> makePlaying(composition::ParticipantContext& context) noexcept {
+    auto made = std::make_unique<Playing>();
+    RAWFRAME_TRY_ASSIGN(made->simulation, context.capability(world_runtime::kSimulation));
+    playing = made.get();
+    return composition::ParticipantOwner{made.release()};
+}
+
+void registerPlaying(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.playing",
+        .factory = &makePlaying,
+        .scope = composition::LifetimeScope::World,
+        .providedCapabilities = kPlayingProvides,
+        .requiredCapabilities = kPlayingNeeds,
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+    });
+}
+
+const std::array<composition::RegistrarEntry, 8> kPlayed = {
+    composition::RegistrarEntry{"game_content", &game_content::registerParticipants, game_content::kScopes},
+    composition::RegistrarEntry{"physics3d", &physics3d::registerParticipants, physics3d::kScopes},
+    composition::RegistrarEntry{"world_kest", &world_kest::registerParticipants, world_kest::kScopes},
+    composition::RegistrarEntry{"world_runtime", &world_runtime::registerParticipants, world_runtime::kScopes},
+    composition::RegistrarEntry{"test", &registerPlaying, world_runtime::kScopes},
+    composition::RegistrarEntry{"world_animation", &world_animation::registerParticipants, world_animation::kScopes},
+    composition::RegistrarEntry{"render_scene", &render_scene::registerParticipants, render_scene::kScopes},
+    composition::RegistrarEntry{"render_canvas", &render_canvas::registerParticipants, render_canvas::kScopes},
 };
 
 void iterate(composition::Composition& composition, std::uint64_t iteration, execution::MonotonicInstant now) {
@@ -206,5 +273,86 @@ RAWFRAME_TEST(AnEditorsWorldIsDrawnFromWherePreviewLooks) {
     RAWFRAME_EXPECT(frames->queued() != nullptr);
     composition.stop();
     frames = nullptr;
+    std::filesystem::remove_all(kBase);
+}
+
+RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
+    // A game with a model and a sprite, two players side by side.
+    const std::filesystem::path kBase = test::scratchDirectory("player_views");
+    std::filesystem::remove_all(kBase);
+    std::filesystem::create_directories(kBase);
+    std::ofstream{kBase / "views.kest", std::ios::binary}
+        << "module views\n\nimport rawframe.canvas\nimport rawframe.model\n\n"
+           "fn dress(looks: [canvas.Sprite], shapes: [model.Model]) {\n}\n";
+    std::ofstream{kBase / "views.game", std::ios::binary}
+        << "program views.kest\n"
+           "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b01 views.look rawframe.canvas.Sprite\n"
+           "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b02 views.shape rawframe.model.Model\n"
+           "layout 2 0 0 0.5 1 0.5 0 0.5 1\n";
+    view::PlayerViews views;
+    views.window({.width = 1280, .height = 720});
+    constexpr std::string_view kLent[] = {view::kPlayerViews.name};
+    const std::array<composition::LentCapability, 1> kLending = {
+        composition::LentCapability{view::kPlayerViews.name, composition::provideAs(views)}};
+    std::vector<composition::Problem> problems;
+    const auto kPlan = composition::compose(
+        composition::CompositionRequest{
+            .registrars = kPlayed, .lent = kLent, .shutdownBudget = execution::MonotonicDuration::fromSeconds(4)},
+        problems);
+    const auto kConfiguration =
+        composition::Configuration::parse("kest.game = " + (kBase / "views.game").generic_string() + "\n");
+    RAWFRAME_EXPECT(kPlan.has_value() && kConfiguration.has_value());
+    for (const composition::Problem& kProblem : problems) {
+        std::fprintf(stderr, "problem: %s: %s\n", kProblem.subject.c_str(), kProblem.detail.c_str());
+    }
+    if (!kPlan.has_value() || !kConfiguration.has_value()) {
+        return;
+    }
+    execution::ManualClock clock;
+    execution::CancellationScope root{clock};
+    composition::Composition composition{*kPlan,
+                                         composition::HostServices{.clock = &clock,
+                                                                   .scope = &root,
+                                                                   .cpu = &test::cpuExecutor(),
+                                                                   .blockingIo = &test::blockingIoExecutor(),
+                                                                   .configuration = &*kConfiguration,
+                                                                   .lent = kLending}};
+    const result::Status kStarted = composition.start();
+    RAWFRAME_EXPECT(kStarted.has_value() && playing != nullptr);
+    if (!kStarted.has_value() || playing == nullptr) {
+        std::fprintf(stderr,
+                     "start: %.*s\n",
+                     static_cast<int>(kStarted.has_value() ? 0 : kStarted.error().description().size()),
+                     kStarted.has_value() ? "" : kStarted.error().description().data());
+        return;
+    }
+    // Which of the two players has a view of the scene, and which one of the
+    // canvas, after a frame.
+    std::uint64_t iteration = 0;
+    const auto kViews = [&] {
+        clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
+        iterate(composition, iteration++, clock.now());
+        return std::array<bool, 4>{views.perspective(0).has_value(),
+                                   views.perspective(1).has_value(),
+                                   views.orthographic(0).has_value(),
+                                   views.orthographic(1).has_value()};
+    };
+    using Seen = std::array<bool, 4>;
+    world::World& world = *playing->simulation->world();
+    // Admitted by nobody yet; both admitted; the first one's server lost, then
+    // the second's; and the first joined anew.
+    RAWFRAME_EXPECT((kViews() == Seen{}));
+    playing->owned = {*world.create(), *world.create()};
+    RAWFRAME_EXPECT((kViews() == Seen{true, true, true, true}));
+    RAWFRAME_EXPECT(world.destroy(playing->owned[0]).has_value());
+    RAWFRAME_EXPECT((kViews() == Seen{false, true, false, true}));
+    playing->owned[1] = {};
+    RAWFRAME_EXPECT((kViews() == Seen{}));
+    playing->owned[0] = *world.create();
+    RAWFRAME_EXPECT((kViews() == Seen{true, false, true, false}));
+    // Nor does one outlive the game that showed it.
+    composition.stop();
+    playing = nullptr;
+    RAWFRAME_EXPECT(!views.perspective(0).has_value() && !views.orthographic(0).has_value());
     std::filesystem::remove_all(kBase);
 }

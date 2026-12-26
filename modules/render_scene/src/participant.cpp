@@ -305,8 +305,8 @@ public:
             }
             if (extracted_) {
                 layOut();
-                tellViews();
             }
+            tellViews();
         } else if (phase == composition::HostPhase::Present && extracted_) {
             extracted_ = false;
             if (resting_ && resting_(frame)) {
@@ -395,6 +395,8 @@ public:
     }
 
     void stop() noexcept override {
+        extracted_ = false;
+        tellViews();
         if (clients_ == nullptr) {
             return;
         }
@@ -679,6 +681,8 @@ private:
         extracted_ = true;
         extractSplits(*kView.world, kSeen);
         extractEyes(*kView.world, hands);
+        // The others go on while the first one is in no World.
+        extractPlayers(now);
         if (!kSeen) {
             return;
         }
@@ -762,7 +766,6 @@ private:
         }
         textureViews_.extract(
             *kView.world, settings_, shown_, stands_, wind_, cloudsWent_, posesOf(*kView.world), cameras_, emitter_);
-        extractPlayers(now);
     }
 
     /// What was taken for shown was not: every scene goes on as after a cut.
@@ -869,6 +872,7 @@ private:
     void extractPlayers(execution::MonotonicInstant now) {
         for (LocalPlayer& each : localPlayers_) {
             each.extracted = false;
+            each.seen = false;
             const world_replication::ClientView kView = clients_->client(each.client);
             if (kView.world == nullptr) {
                 continue;
@@ -886,6 +890,7 @@ private:
             each.scene->extract(*kView.world, posesOf(*kView.world));
             if (!kView.owned.isNull() && kView.world->alive(kView.owned)) {
                 static_cast<void>(cameras_.read(*kView.world, kView.owned, each.camera));
+                each.seen = true;
                 cameras_.clear(*kView.world, kView.owned, stills(), each.clearing, now, each.camera);
             }
             each.extracted = true;
@@ -1070,9 +1075,10 @@ private:
         }
     }
 
-    /// Each local player's view as this frame derived it: the
-    /// first's region and camera, then the others', a player not presented
-    /// having none.
+    /// Each local player's view as this frame derived it, its region and
+    /// camera: of those whose player was in its World in this frame, or that a
+    /// preview looks through. Any other has none, such as one whose client lost
+    /// its server, or has a World no player is in yet.
     void tellViews() {
         if (views_ == nullptr) {
             return;
@@ -1089,13 +1095,16 @@ private:
                                 .width = static_cast<float>(kRegion.width) / kWidth,
                                 .height = static_cast<float>(kRegion.height) / kHeight};
         };
-        views_->tell(0, kRegionOf(0), perspectiveOf(camera_));
-        for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
-            if (shown(at)) {
-                views_->tell(at + 1, kRegionOf(at + 1), perspectiveOf(localPlayers_[at].camera));
+        const auto kTell = [&](std::size_t player, bool seen, const auto& camera) {
+            if (seen) {
+                views_->tell(player, kRegionOf(player), perspectiveOf(camera));
             } else {
-                views_->forgetPerspective(at + 1);
+                views_->forgetPerspective(player);
             }
+        };
+        kTell(0, extracted_ && seen_, camera_);
+        for (std::size_t at = 0; at < localPlayers_.size(); ++at) {
+            kTell(at + 1, extracted_ && shown(at) && localPlayers_[at].seen, localPlayers_[at].camera);
         }
     }
 
@@ -1166,6 +1175,8 @@ private:
         std::optional<execution::MonotonicInstant> presented;
         Clearing clearing;
         bool extracted = false;
+        /// Whether its player was in its World as that was extracted.
+        bool seen = false;
     };
     std::vector<world_kest::GameRegion> regions_;
     /// The game's constrained aspect, each region's view centered between
