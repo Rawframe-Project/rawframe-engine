@@ -88,8 +88,8 @@
 #include <vector>
 
 #if defined(_WIN32)
-// WIN32_LEAN_AND_MEAN and NOMINMAX come from the build, for every file.
-// winsock2.h goes before windows.h.
+// WIN32_LEAN_AND_MEAN and NOMINMAX come from the build, for every file; the first
+// keeps windows.h from bringing the older winsock.h in, so winsock2.h may follow.
 #include <windows.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -383,12 +383,17 @@ void show(const composition::Configuration& configuration, const std::string& sa
 /// player who reads no console, in a message.
 void tell(const composition::Configuration& configuration, const std::string& who, std::string how) {
     const std::string kLog = configuration.path("play." + who + "_log").value_or("");
+    // A client that knows why, as one without a graphics card does, says so in
+    // the player's language and writes that it has: no second message then.
+    std::string text;
+    const bool kTold = !kLog.empty() && readFile(kLog, text) && text.contains("\"code\":\"player_told\"");
     if (const std::string kReason = reasonIn(kLog); !kReason.empty()) {
         how += " (" + kReason + ")";
     }
-    std::fprintf(stderr, "rawframe-play: the %s %s\n", who.c_str(), how.c_str());
+    std::fprintf(
+        stderr, "rawframe-play: the %s %s%s\n", who.c_str(), how.c_str(), kTold ? ", and told the player why" : "");
 #if defined(_WIN32)
-    if (unread) {
+    if (unread && !kTold) {
         show(configuration,
              "The game stopped: its " + who + " " + how + "." + (kLog.empty() ? "" : "\n\nWhat it said is in\n" + kLog),
              MB_ICONERROR);
@@ -500,6 +505,11 @@ int main(int argc, char** argv) {
     }
     if (!ended(folder, kGraceTime + std::chrono::seconds{1})) {
         std::fputs("rawframe-play: the game's last server does not end\n", stderr);
+#if defined(_WIN32)
+        if (unread) {
+            show(configuration, "The game is still closing. Start it again in a moment.", MB_ICONINFORMATION);
+        }
+#endif
         return 3;
     }
 #if defined(_WIN32)
