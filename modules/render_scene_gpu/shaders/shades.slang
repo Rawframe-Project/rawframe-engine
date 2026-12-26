@@ -139,7 +139,7 @@ float leftOf(Light light, float3 placed, float3 up, float2 pixel)
         for (int look = 0; look < kLooks; ++look)
         {
             const float3 toward = along + (look == 0 ? 0.6 * outer : sqrt(inner * outer)) * spoke;
-            const ShadowSlot slot = slots[first + (around ? faceOf(toward) : 0u)];
+            const ShadowSlot slot = slots[first + (around ? faceOf(toward, light.direction) : 0u)];
             const float ahead = dot(toward, slot.forward.xyz);
             const float2 across = float2(dot(toward, slot.right.xyz), dot(toward, slot.up.xyz)) / (ahead * slot.right.w);
             if (ahead > 0.0 && all(abs(across) < 1.0))
