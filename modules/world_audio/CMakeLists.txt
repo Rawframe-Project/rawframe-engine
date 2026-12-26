@@ -7,3 +7,6 @@ rawframe_module(NAME world_audio
 )
 
 rawframe_module_tests(NAME world_audio SOURCES tests/world_audio_test.cpp)
+if(TARGET rawframe_world_audio_tests)
+    target_compile_definitions(rawframe_world_audio_tests PRIVATE RAWFRAME_AUDIO_DATA="${RAWFRAME_TEST_FILES}/modules/audio/tests/data/")
+endif()
