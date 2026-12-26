@@ -519,6 +519,72 @@ RAWFRAME_TEST(ParticlesTakeTurnsByWhereTheyAreWhosesoeverTheyAre) {
     RAWFRAME_EXPECT(kHeld.size() == told.size() && runs > 2 && runs <= 20);
 }
 
+RAWFRAME_TEST(GlowsOfTwoBodiesAreJoinedAsTheyAreDrawn) {
+    // One effect of lit sparks that hide nothing, placed twice so that the two
+    // lie in one another: a draw tells one body's.
+    vfx::Emitter sparks = steam();
+    sparks.shape = {.kind = vfx::ShapeKind::Sphere, .radius = 2};
+    Rig rig{effectOf({sparks}), {.maximumDraws = 200}};
+    static_cast<void>(rig.place(-10));
+    static_cast<void>(rig.place(-10));
+    rig.materials = {{sparks.material, 0}};
+    rig.viewer.sun = Vector{0, 1, 0};
+    rig.viewer.lit = [](std::uint32_t) {
+        return Falls::Glow;
+    };
+    const Frame& kFrame = rig.run(12, 0.125F);
+    RAWFRAME_EXPECT(kFrame.emitters.size() == 2 && kFrame.emitters[0].channel != kFrame.emitters[1].channel);
+    std::size_t draws = 0;
+    for (std::size_t at = 0; at < kFrame.order.size(); ++at) {
+        const EmitterDraw& kDraw = kFrame.emitters.at(kFrame.order[at].emitter);
+        if (at == 0 || kFrame.order[at - 1].emitter != kFrame.order[at].emitter) {
+            draws += kDraw.sun.width > 0 ? 5 : 3;
+        }
+    }
+    std::printf("%zu draws of %zu sparks\n", draws, kFrame.order.size());
+    RAWFRAME_EXPECT(kFrame.order.size() > 100 && draws > 40 && draws <= 200);
+}
+
+RAWFRAME_TEST(WhatFliesThroughSmokeKeepsItsTurns) {
+    // Smoke of two materials, and sparks of two that no light falls on, all
+    // through one another.
+    std::vector<vfx::Emitter> emitters(4, steam());
+    std::map<std::uint64_t, std::uint32_t> materials;
+    for (std::uint32_t at = 0; at < 4; ++at) {
+        emitters[at].name = std::string(1, static_cast<char>('a' + at));
+        emitters[at].angle = {.minimum = -1, .maximum = 1, .parameter = std::nullopt};
+        emitters[at].shape = {.kind = vfx::ShapeKind::Sphere, .radius = 2};
+        emitters[at].material = at + 5;
+        materials[at + 5] = at;
+    }
+    Rig rig{effectOf(emitters), {.maximumDraws = 200}};
+    static_cast<void>(rig.place(-10));
+    rig.materials = materials;
+    rig.viewer.sun = Vector{0, 1, 0};
+    rig.viewer.lit = [](std::uint32_t material) {
+        return material < 2 ? Falls::Haze : Falls::Nothing;
+    };
+    const Frame& kFrame = rig.run(12, 0.125F);
+    std::set<std::uint32_t> told;
+    std::size_t sparks = 0;
+    std::size_t smoke = 0;
+    bool sorted = true;
+    for (std::size_t at = 0; at < kFrame.order.size(); ++at) {
+        const Turn& kTurn = kFrame.order[at];
+        told.insert(kTurn.record);
+        const Turn* const kLast = at > 0 ? &kFrame.order[at - 1] : nullptr;
+        const bool kNext = kLast == nullptr || kLast->emitter != kTurn.emitter;
+        const bool kSmoke = gathers(kFrame.emitters.at(kTurn.emitter));
+        (kSmoke ? smoke : sparks) += kNext ? 1 : 0;
+        sorted = sorted && (kSmoke || kLast == nullptr || kLast->ahead >= kTurn.ahead);
+    }
+    // The sparks change places with none, though the smoke among them would
+    // take more draws than there are; and it takes a run a material.
+    std::printf("%zu runs of sparks, %zu of smoke\n", sparks, smoke);
+    RAWFRAME_EXPECT(sorted && sparks > 20 && smoke == 2);
+    RAWFRAME_EXPECT(told.size() == kFrame.records.size() && kFrame.order.size() == told.size());
+}
+
 RAWFRAME_TEST(TurnsOfManyMaterialsTakeNoMoreDrawsThanTheyMay) {
     // Twelve lit materials all through one another, three thousand particles
     // from thirty meters off to three.

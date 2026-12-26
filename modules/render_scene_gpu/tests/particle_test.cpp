@@ -800,6 +800,7 @@ RAWFRAME_TEST(OnlySmokeGoesByHowThickItIs) {
         bool surface = false;
         bool streak = false;
         bool wear = false;
+        bool glows = false;
     };
     const auto kOf = [&](const material::Material& of, const Kind& kind, float opacity) {
         SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(of)), 0, 3);
@@ -807,6 +808,7 @@ RAWFRAME_TEST(OnlySmokeGoesByHowThickItIs) {
         particles::EmitterDraw& emitter = given.particles.emitters[0];
         emitter.lit = kind.lit;
         emitter.surface = kind.surface;
+        emitter.glows = kind.glows;
         if (kind.streak) {
             emitter.streak = 1;
             given.particles.records[0].velocity = {2, 0, 0};
@@ -836,7 +838,10 @@ RAWFRAME_TEST(OnlySmokeGoesByHowThickItIs) {
     RAWFRAME_EXPECT(kHides("unlit and worn", {.wear = true}) > 60);
     RAWFRAME_EXPECT(kHides("smoke that wears", {.lit = true, .wear = true}) > 60);
     // What hides nothing shines by its share, lit or not, worn or not.
-    for (const Kind& kKind : {Kind{}, Kind{.lit = true}, Kind{.wear = true}, Kind{.lit = true, .wear = true}}) {
+    for (const Kind& kKind : {Kind{},
+                              Kind{.lit = true, .glows = true},
+                              Kind{.wear = true},
+                              Kind{.lit = true, .wear = true, .glows = true}}) {
         const double kWhole = kOf(spark, kKind, 0.8F)[1];
         const double kFaded = kOf(spark, kKind, 0.2F)[1];
         std::printf("a spark, lit %d, worn %d: %.1f, at a quarter %.1f\n", kKind.lit, kKind.wear, kWhole, kFaded);

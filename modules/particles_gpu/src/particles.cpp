@@ -355,9 +355,6 @@ struct Particles::State {
         std::memcpy(blocks.data() + kAt, &kBlock, sizeof(kBlock));
         // A streak is lit by nothing, and a surface adds to no haze.
         const bool kHazy = emitter.lit && !emitter.surface && emitter.streak <= 0;
-        // What hides nothing only shines, and is no part of what a body hides.
-        const Material& kMaterial = materials[placeOf(emitter.material)];
-        const bool kHides = kMaterial.block.color[3] + kMaterial.block.colorTexture[3] > 0;
         // Its last are its nearest.
         return {.first = emitter.first + (emitter.count - count),
                 .count = count,
@@ -365,7 +362,7 @@ struct Particles::State {
                 .corners = emitter.streak > 0 ? kStreakCorners : 6,
                 .hazy = kHazy,
                 .sunned = kHazy && emitter.sun.width > 0,
-                .weighed = kHazy && kHides && kMaterial.blend == Blend::Over,
+                .weighed = particles::gathers(emitter),
                 .channel = emitter.channel % particles::kBodyChannels};
     }
 
@@ -448,10 +445,9 @@ struct Particles::State {
     }
 
     /// The particles `taken` (their emitters by their places in `drawing`),
-    /// farthest first, laid out in layers. A lit body is put together in any order
-    /// and has one place among the rest: what lies past its end comes before it,
-    /// and what lies in its reach or before it comes after, dimmed by the shader by
-    /// as much of the body as is before that.
+    /// farthest first but for the bodies' own, which come last, laid out in layers. A lit body is put together in any
+    /// order and has one place among the rest: what lies past its end comes before it, and what lies in its reach or
+    /// before it comes after, dimmed by the shader by as much of the body as is before that.
     void layOut(const particles::Frame& frame, std::span<const particles::Turn> taken) {
         std::array<Seen, particles::kBodyChannels> bodies{};
         for (const particles::Turn& kTurn : taken) {
@@ -563,7 +559,7 @@ struct Particles::State {
         std::vector<std::size_t> shades(kSunned ? frame.unseen.size() : 0);
         std::iota(shades.begin(), shades.end(), std::size_t{0});
         std::ranges::stable_sort(shades, {}, [&](std::size_t at) {
-            return placeOf(frame.unseen[at].material);
+            return std::pair{placeOf(frame.unseen[at].material), frame.unseen[at].channel};
         });
         for (const std::size_t at : shades) {
             const std::size_t kBlock = blocks.size() / kBlockStride;
