@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <utility>
 
@@ -100,6 +101,19 @@ RAWFRAME_TEST(AHingeSwingsAWeldHoldsAndASliderStopsAtItsLimit) {
     stops.angularLowerZ = -0.5F;
     stops.angularUpperZ = 0.5F;
     static_cast<void>(joint(scene, stops));
+    // A ball beside its post, turned about the joint's axis by a push, until
+    // it has twisted by half a radian.
+    const world::EntityHandle kTwisted = scene.body(kBar, {.y = 5, .z = 6});
+    scene.velocity(kTwisted).angularZ = 3;
+    static_cast<void>(joint(scene,
+                            {.a = kPost,
+                             .b = kTwisted,
+                             .anchorAZ = 6,
+                             .angularLowerZ = -0.5F,
+                             .angularUpperZ = 0.5F,
+                             .angularX = kFree,
+                             .angularY = kFree,
+                             .angularZ = kLimited}));
     // Locked every way: it stays where it was made.
     const world::EntityHandle kWelded = scene.body(kBar, {.x = 0.5, .y = 5, .z = 2});
     Joint3D weld = heldAtItsEnd(kPost, kWelded);
@@ -120,10 +134,12 @@ RAWFRAME_TEST(AHingeSwingsAWeldHoldsAndASliderStopsAtItsLimit) {
     const Pose3D& kSwung = scene.pose(kSwinging);
     RAWFRAME_EXPECT(std::abs(distance(kSwung, 0, 5, 0) - 0.5) < 0.02 && kSwung.y < 4.9 && std::abs(kSwung.z) < 0.01);
     RAWFRAME_EXPECT(distance(scene.pose(kStopped), 0.5 * std::cos(0.5), 5 - (0.5 * std::sin(0.5)), 4) < 0.02);
+    const double kTwist = 2 * std::atan2(scene.pose(kTwisted).qz, scene.pose(kTwisted).qw);
+    RAWFRAME_EXPECT(distance(scene.pose(kTwisted), 0, 5, 6) < 0.01 && kTwist > 0.3 && kTwist < 0.52);
     RAWFRAME_EXPECT(distance(scene.pose(kWelded), 0.5, 5, 2) < 0.01);
     const Pose3D& kSlid = scene.pose(kSliding);
     RAWFRAME_EXPECT(std::abs(kSlid.y - 4.5) < 0.02 && std::abs(kSlid.x - 0.5) < 0.01);
-    RAWFRAME_EXPECT(scene.physics->statistics().jointsMade == 4 && scene.physics->statistics().jointsRefused == 0);
+    RAWFRAME_EXPECT(scene.physics->statistics().jointsMade == 5 && scene.physics->statistics().jointsRefused == 0);
 }
 
 RAWFRAME_TEST(AMotorDrivesItsAxis) {
@@ -174,17 +190,22 @@ RAWFRAME_TEST(AJointThatCannotBeMadeWaits) {
     noMode.linearX = 3;
     Joint3D lockedMotor = heldAtItsEnd(kPost, kBarEntity);
     lockedMotor.motor = 1;
+    // Not a number, where a hinge does not read it.
+    Joint3D noNumber = heldAtItsEnd(kPost, kBarEntity);
+    noNumber.angularZ = kFree;
+    noNumber.linearUpperX = std::numeric_limits<float>::quiet_NaN();
     for (const Joint3D& kRefused : {Joint3D{.a = kPost, .b = kOtherPost},
                                     Joint3D{.a = kPost, .b = world::EntityHandle{}},
                                     Joint3D{.a = kBarEntity, .b = kBarEntity},
                                     twoLimited,
                                     noMode,
-                                    lockedMotor}) {
+                                    lockedMotor,
+                                    noNumber}) {
         static_cast<void>(joint(scene, kRefused));
     }
     const world::EntityHandle kLater = joint(scene, Joint3D{.a = kPost, .b = world::EntityHandle{}});
     scene.run(2);
-    RAWFRAME_EXPECT(scene.physics->statistics().jointsRefused == 7 && scene.physics->statistics().jointsMade == 0);
+    RAWFRAME_EXPECT(scene.physics->statistics().jointsRefused == 8 && scene.physics->statistics().jointsMade == 0);
     // Named again with a body to hold: made.
     scene.world.get(kLater, *scene.schema->key<Joint3D>())->b = kBarEntity;
     scene.run(1);
