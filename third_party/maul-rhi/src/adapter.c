@@ -151,9 +151,13 @@ MRHI_NODISCARD static bool Suits(const mrhiInstance* instance, const mrhiPending
                                                                       : MRHI_ADAPTER_NAME_BYTES;
     adapter->info.nameLength = mrhiValidTextLength(adapter->info.name, room);
     mrhiMaskFeatures(&adapter->features, adapter->info.driver);
-    adapter->features.presentTiming = adapter->features.presentTiming && MRHI_PRESENT_TIMES;
-    adapter->features.presentTimingTarget =
-        adapter->features.presentTimingTarget && MRHI_PRESENT_TIMES;
+    // What the build leaves out, whatever driver the program brings.
+    mrhiFeatures* features = &adapter->features;
+    features->presentTiming = features->presentTiming && MRHI_PRESENT_TIMES;
+    features->presentTimingTarget = features->presentTimingTarget && MRHI_PRESENT_TIMES;
+    features->bindlessSampling = features->bindlessSampling && MRHI_HEAPS;
+    features->bindlessHeterogeneous = features->bindlessHeterogeneous && MRHI_HEAPS;
+    features->sharedTextures = features->sharedTextures && MRHI_SHARED_TEXTURES;
     return (search->allowSoftware || adapter->info.kind != mrhi_adapterSoftware) &&
            mrhiFeaturesWithin(&search->features, &adapter->features) &&
            mrhiLimitsWithin(&search->limits, &adapter->limits) && MeetsFloor(instance, adapter) &&

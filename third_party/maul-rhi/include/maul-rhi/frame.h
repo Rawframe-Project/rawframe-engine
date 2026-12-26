@@ -478,7 +478,10 @@ extern "C"
         mrhi_passGraphics = 0,
         // Compute beside the graphics work; no targets, vertices or indices.
         mrhi_passAsyncCompute = 1,
-        // Copies only.
+        // Copies only. It runs beside the graphics work where no pass of
+        // another class in the frame uses what it copies, as an upload for a
+        // later frame, and else with the passes that do, so that neither waits
+        // for a queue.
         mrhi_passTransfer = 2,
     };
 

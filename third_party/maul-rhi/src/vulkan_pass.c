@@ -237,17 +237,28 @@ static void DepthOf(mrhiVulkanRecording* recording, VkRenderingAttachmentInfo* d
     *hasStencil = mrhiFormatHasStencil(format);
 }
 
+VkPipelineStageFlags2 mrhiVulkanResolveStages(const mrhiVulkanRecording* recording)
+{
+    bool amd = recording->frames->pipelines->properties.vendorID == MRHI_VENDOR_AMD;
+    return VK_PIPELINE_STAGE_2_COPY_BIT | (amd ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : 0);
+}
+
 void mrhiVulkanOrderWrite(mrhiVulkanRecording* recording, const mrhiVulkanWrite* write)
 {
     if (!mrhiVulkanAddWrite(&recording->writes, write))
     {
         return;
     }
+    const VkPipelineStageFlags2 stages =
+        VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |
+        ((recording->pass->commandTypes & MRHI_COMMAND_BIT(mrhiCommandResolveQueries)) != 0
+             ? mrhiVulkanResolveStages(recording)
+             : 0);
     const VkMemoryBarrier2 barrier = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        .srcStageMask = stages,
         .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        .dstStageMask = stages,
         .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
     };
     const VkDependencyInfo dependency = {

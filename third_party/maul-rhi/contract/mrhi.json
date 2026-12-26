@@ -6986,7 +6986,7 @@
             },
             "metal": {
               "class": "direct",
-              "note": "the MTLDevice and a new command queue, with an async compute and a transfer queue beside it"
+              "note": "the MTLDevice and a new command queue, with an async compute queue beside it"
             },
             "web_gpu": {
               "class": "direct",
@@ -13498,7 +13498,7 @@
             {
               "name": "pass_transfer",
               "value": 2,
-              "doc": "Copies only.",
+              "doc": "Copies only. It runs beside the graphics work where no pass of another class in the frame uses what it copies, as an upload for a later frame, and else with the passes that do, so that neither waits for a queue.",
               "mapping": {
                 "vulkan": {
                   "class": "restricted",
@@ -13510,7 +13510,7 @@
                 },
                 "metal": {
                   "class": "restricted",
-                  "note": "a blit encoder on the transfer command queue, after the passes it follows through MTLEvent waits; the graphics queue for a pass touching a surface image"
+                  "note": "a blit encoder on the graphics command queue, which Metal runs beside the passes that do not touch what it copies"
                 },
                 "web_gpu": {
                   "class": "direct",
@@ -23895,5 +23895,5 @@
       ]
     }
   ],
-  "contract_version": 62
+  "contract_version": 63
 }

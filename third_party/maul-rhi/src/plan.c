@@ -269,7 +269,7 @@ static void Follow(mrhiFramePass* pass, const uint32_t* passes)
 {
     for (uint32_t c = 0; c < MRHI_PASS_CLASSES; ++c)
     {
-        if (c != (uint32_t)pass->passClass && passes[c] > pass->waitFor[c])
+        if (c != (uint32_t)pass->runs && passes[c] > pass->waitFor[c])
         {
             pass->waitFor[c] = passes[c];
         }
@@ -326,8 +326,8 @@ static void Move(Map* map, uint32_t pass, mrhiBox cut)
     }
     if (framePass != nullptr)
     {
-        cut.users[framePass->passClass] = pass;
-        cut.setters[framePass->passClass] = sets ? pass : cut.setters[framePass->passClass];
+        cut.users[framePass->runs] = pass;
+        cut.setters[framePass->runs] = sets ? pass : cut.setters[framePass->runs];
     }
     Push(map, cut);
     Swap(map);
@@ -400,7 +400,7 @@ static mrhiDiagnosticCode PlanResource(mrhiDevice* device, uint32_t slot)
         resource->firstState = resource->firstPass == 0 ? use->state : resource->firstState;
         resource->firstPass = resource->firstPass == 0 ? p + 1 : resource->firstPass;
         resource->lastPass = p + 1;
-        resource->lastPassOf[pass->passClass] = p + 1;
+        resource->lastPassOf[pass->runs] = p + 1;
         resource->finalState = use->state;
         bool target = use->use == mrhiUseColorTarget || use->use == mrhiUseDepthTarget;
         targetsOnly = targetsOnly && target && use->writes && !use->reads;
@@ -711,7 +711,7 @@ MRHI_NODISCARD [[maybe_unused]] static bool Follows(const mrhiDevice* device, ui
                                                     uint32_t earlier)
 {
     const mrhiFramePass* first = &device->framePasses[earlier - 1];
-    return device->framePasses[later - 1].follows[first->passClass] >= earlier;
+    return device->framePasses[later - 1].follows[first->runs] >= earlier;
 }
 
 // Whether a kept pass uses a resource. Only assertions call it.
@@ -861,7 +861,7 @@ static void FindFollows(mrhiDevice* device, uint32_t index, uint32_t previous)
             pass->follows[c] = waited[c] > pass->follows[c] ? waited[c] : pass->follows[c];
         }
     }
-    pass->follows[pass->passClass] = index;
+    pass->follows[pass->runs] = index;
 }
 
 void mrhiOrderPasses(mrhiDevice* device)
@@ -898,12 +898,12 @@ void mrhiOrderPasses(mrhiDevice* device)
         if (pass->native)
         {
             Follow(pass, latest);
-            natives[pass->passClass] = p + 1;
+            natives[pass->runs] = p + 1;
         }
-        FindFollows(device, p + 1, latest[pass->passClass]);
-        latest[pass->passClass] = p + 1;
-        timed[pass->passClass] = pass->timestampSet != 0 ? p + 1 : timed[pass->passClass];
-        resolving[pass->passClass] = resolves ? p + 1 : resolving[pass->passClass];
+        FindFollows(device, p + 1, latest[pass->runs]);
+        latest[pass->runs] = p + 1;
+        timed[pass->runs] = pass->timestampSet != 0 ? p + 1 : timed[pass->runs];
+        resolving[pass->runs] = resolves ? p + 1 : resolving[pass->runs];
     }
     MRHI_ASSERT(RacesFollow(device));
     MRHI_ASSERT(MemoryFollows(device));

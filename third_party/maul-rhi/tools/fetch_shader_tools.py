@@ -7,7 +7,7 @@
 # against the SHA-256 LunarG publishes for it, which shader_tools.py
 # keeps, before anything in it runs.
 #
-# On Linux it unpacks glslang, SPIRV-Tools' spirv-link and spirv-val,
+# On Linux it unpacks glslang, SPIRV-Tools' spirv-link, spirv-opt and spirv-val,
 # spirv-cross and DXC with libdxcompiler into DIR/bin and DIR/lib. On
 # macOS it runs the SDK's installer with its root in DIR/sdk and
 # copy_only=1, which installs nothing outside DIR and needs no admin
@@ -34,8 +34,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shader_tools  # noqa: E402
 
 # The tools of the Linux SDK's x86_64/bin and x86_64/lib a generator runs.
-LINUX_TOOLS = ("glslang", "glslangValidator", "spirv-link", "spirv-val", "spirv-cross", "dxc-3.7",
-               "dxc")
+LINUX_TOOLS = ("glslang", "glslangValidator", "spirv-link", "spirv-opt", "spirv-val",
+               "spirv-cross", "dxc-3.7", "dxc")
 LINUX_LIBRARY = "libdxcompiler.so"
 
 

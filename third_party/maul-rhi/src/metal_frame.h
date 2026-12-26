@@ -15,9 +15,6 @@
 
 #include "maul-rhi/frame.h"
 
-// The frames a device lets run at once.
-#define MRHI_METAL_FRAMES 3
-
 // A running frame: its tag, and the command buffers it committed with its
 // set of transients; its staging and readback buffers, kept for the frames
 // that use the slot after it; and the core's readback ring, with the range
@@ -41,6 +38,10 @@ typedef struct mrhiMetalFrames
     mrhiMetalLanes lanes;
     // The depth and stencil state of a pipeline without one.
     id<MTLDepthStencilState> noDepth;
+    // The fence that keeps the frames' vertices in turn (metal_state.h),
+    // and whether a frame has updated it.
+    id<MTLFence> turn;
+    bool turned;
     // The zeros copies into new textures read, with as many set bytes
     // after them on a device that fills transients.
     id<MTLBuffer> zeros;
