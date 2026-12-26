@@ -12,6 +12,17 @@ float secondsOf(execution::MonotonicDuration span) noexcept {
     return static_cast<float>(static_cast<double>(span.nanoseconds) / 1e9);
 }
 
+/// The color of a `0xRRGGBBAA`, its alpha aside, in linear light times `alpha`.
+std::array<float, 3> linearOf(std::uint32_t color, float alpha) noexcept {
+    std::array<float, 3> linear{};
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+        const float kCoded = static_cast<float>((color >> (24 - (8 * channel))) & 0xFFU) / 255;
+        linear.at(channel) =
+            alpha * (kCoded <= 0.04045F ? kCoded / 12.92F : std::pow((kCoded + 0.055F) / 1.055F, 2.4F));
+    }
+    return linear;
+}
+
 /// White, so strong, with premultiplied alpha.
 std::array<float, 4> white(float alpha) noexcept {
     return {alpha, alpha, alpha, alpha};
@@ -48,49 +59,117 @@ const ui::DrawList* LoadingScreen::at(
             whole_ = now;
         }
     }
-    const float kFading = whole_.has_value() ? secondsOf(now - *whole_) / secondsOf(kLoadingFades) : 0;
+    const float kFades = picture_ != nullptr ? picture_->layers.fade : secondsOf(kLoadingFades);
+    const float kFading = !whole_.has_value() ? 0 : kFades > 0 ? secondsOf(now - *whole_) / kFades : 1;
     if (kFading >= 1) {
         gone_ = true;
         return nullptr;
     }
-    const float kOver = 1 - kFading;
+    strength_ = 1 - kFading;
     list_ = {};
     list_.clips.emplace_back();
     list_.gradients.emplace_back();
     list_.scale = scale;
-    const auto kAdd = [this](ui::Rect rect, float radius, std::array<float, 4> fill) {
-        list_.commands.push_back(
-            {.kind = ui::DrawCommand::Kind::Box, .index = static_cast<std::uint32_t>(list_.boxes.size())});
-        list_.boxes.push_back({.rect = rect, .radii = {radius, radius, radius, radius}, .fill = fill});
-    };
-    kAdd({.x = 0, .y = 0, .width = width, .height = height},
-         0,
-         {kLoadingGround[0] * kOver, kLoadingGround[1] * kOver, kLoadingGround[2] * kOver, kOver});
-    const float kTold = secondsOf(now - *began_) - secondsOf(kLoadingUntold);
-    // One that ends before its bar would show goes without it.
-    if (kTold <= 0 || (whole_.has_value() && *whole_ - *began_ < kLoadingUntold)) {
+    // The bar's share follows the true one rather than jump with it.
+    drawn_ += (share_.share() - drawn_) * (1 - std::exp(-kPassed * 8));
+    const std::array<float, 3> kGround = picture_ != nullptr ? linearOf(picture_->layers.ground, 1) : kLoadingGround;
+    add({.x = 0, .y = 0, .width = width, .height = height}, 0, {kGround[0], kGround[1], kGround[2], 1});
+    const execution::MonotonicDuration kFor = now - *began_;
+    if (picture_ != nullptr) {
+        layers(secondsOf(kFor), width, height);
         return &list_;
     }
-    // The bar comes in a fifth of a second, and follows the share rather than
-    // jump with it.
-    const float kBar = std::min(kTold * 5, 1.0F) * kOver;
-    drawn_ += (share_.share() - drawn_) * (1 - std::exp(-kPassed * 8));
+    const float kTold = secondsOf(kFor) - secondsOf(kLoadingUntold);
+    // One that ends before its bar would show goes without it.
+    if (kTold > 0 && (known_ || kFor > kLoadingUnknown) &&
+        !(whole_.has_value() && *whole_ - *began_ < kLoadingUntold)) {
+        bar(kTold, width, height);
+    }
+    return &list_;
+}
+
+void LoadingScreen::add(ui::Rect rect, float radius, const std::array<float, 4>& fill) {
+    list_.commands.push_back(
+        {.kind = ui::DrawCommand::Kind::Box, .index = static_cast<std::uint32_t>(list_.boxes.size())});
+    list_.boxes.push_back({.rect = rect, .radii = {radius, radius, radius, radius}, .fill = fill});
+}
+
+void LoadingScreen::layers(float seconds, float width, float height) {
+    // A pixel of a view 1080 high, whatever this one is.
+    const float kPixel = height / 1080;
+    const auto kAt = [this, kPixel](const world_kest::LoadingExtent& extent, float whole) {
+        const float kFrom = (extent.from.share * whole) + (extent.from.pixels * kPixel);
+        return kFrom + (((extent.to.share * whole) + (extent.to.pixels * kPixel) - kFrom) * drawn_);
+    };
+    // What the layers on each have their shares of.
+    std::vector<ui::Rect> frames;
+    frames.reserve(picture_->layers.layers.size());
+    for (const world_kest::LoadingLayer& layer : picture_->layers.layers) {
+        const ui::Rect kOn = layer.on.has_value() ? frames[*layer.on] : ui::Rect{0, 0, width, height};
+        const float kSway = layer.sway * kPixel * std::sin(seconds / layer.every * 2 * 3.14159265F);
+        ui::Rect rect{.x = kOn.x + kAt(layer.x, kOn.width),
+                      .y = kOn.y + kAt(layer.y, kOn.height) + kSway,
+                      .width = kAt(layer.width, kOn.width),
+                      .height = kAt(layer.height, kOn.height)};
+        ui::Rect uv{.x = 0, .y = 0, .width = 1, .height = 1};
+        const auto kShape = shapes_.find(layer.image);
+        const bool kSeen = rect.width > 0 && rect.height > 0;
+        if (kSeen && kShape != shapes_.end() && layer.fit != world_kest::LoadingFit::Fill) {
+            const bool kCover = layer.fit == world_kest::LoadingFit::Cover;
+            // The whole image in its own shape, about the layer's middle.
+            const float kOther = rect.height * kShape->second;
+            const float kWide = kCover ? std::max(rect.width, kOther) : std::min(rect.width, kOther);
+            const float kHigh = kWide / kShape->second;
+            const ui::Rect kWhole{.x = rect.x + ((rect.width - kWide) / 2),
+                                  .y = rect.y + ((rect.height - kHigh) / 2),
+                                  .width = kWide,
+                                  .height = kHigh};
+            frames.push_back(kWhole);
+            if (kCover) {
+                uv = {.x = (rect.x - kWhole.x) / kWide,
+                      .y = (rect.y - kWhole.y) / kHigh,
+                      .width = rect.width / kWide,
+                      .height = rect.height / kHigh};
+            } else {
+                rect = kWhole;
+            }
+        } else {
+            frames.push_back(rect);
+        }
+        if (!kSeen) {
+            continue;
+        }
+        const float kAlpha = static_cast<float>(layer.color & 0xFFU) / 255;
+        const std::array<float, 3> kColor = linearOf(layer.color, kAlpha);
+        const std::array<float, 4> kTint = {kColor[0], kColor[1], kColor[2], kAlpha};
+        if (layer.image == 0) {
+            add(rect, 0, kTint);
+            continue;
+        }
+        list_.commands.push_back(
+            {.kind = ui::DrawCommand::Kind::Image, .index = static_cast<std::uint32_t>(list_.images.size())});
+        list_.images.push_back({.rect = rect, .image = layer.image, .uv = uv, .tint = kTint});
+    }
+}
+
+void LoadingScreen::bar(float told, float width, float height) {
+    // It comes in a fifth of a second.
+    const float kBar = std::min(told * 5, 1.0F);
     const float kLength = std::min(width * 0.4F, 320.0F);
     constexpr float kThick = 3;
     const float kX = (width - kLength) / 2;
     const float kY = height * 0.86F;
-    kAdd({.x = kX, .y = kY, .width = kLength, .height = kThick}, kThick / 2, white(0.10F * kBar));
-    kAdd({.x = kX, .y = kY, .width = std::max(kLength * drawn_, kThick), .height = kThick},
-         kThick / 2,
-         white(0.75F * kBar));
+    add({.x = kX, .y = kY, .width = kLength, .height = kThick}, kThick / 2, white(0.10F * kBar));
+    add({.x = kX, .y = kY, .width = std::max(kLength * drawn_, kThick), .height = kThick},
+        kThick / 2,
+        white(0.75F * kBar));
     // A light runs along it, so that it moves while one thing takes long. It is
     // faint at both ends, where it would come and go at once.
-    const float kAlong = std::fmod(kTold / 1.6F, 1.0F);
+    const float kAlong = std::fmod(told / 1.6F, 1.0F);
     const float kLight = kLength * 0.12F;
-    kAdd({.x = kX + ((kLength - kLight) * kAlong), .y = kY, .width = kLight, .height = kThick},
-         kThick / 2,
-         white(0.35F * kBar * std::sin(kAlong * 3.14159265F)));
-    return &list_;
+    add({.x = kX + ((kLength - kLight) * kAlong), .y = kY, .width = kLight, .height = kThick},
+        kThick / 2,
+        white(0.35F * kBar * std::sin(kAlong * 3.14159265F)));
 }
 
 } // namespace rawframe::render_canvas_gpu

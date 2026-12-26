@@ -38,7 +38,49 @@ While the screen is up, neither the game nor its UI gets the player's keys, pres
 
 - The bar never goes back. When more turns out to be needed, it goes slower.
 - A picture that lacks something for good, such as a mesh that cannot be read, is shown once nothing more has come for five seconds. A pipeline that is still being compiled counts as something coming, however long it takes; one that takes longer than a minute is named in the log (`pipeline_slow`), so a driver that never ends one is not taken for a server that does not answer. A render texture is not waited for: it fills in as it is drawn.
+- A game may show [a picture of its own](#a-loading-picture-of-the-games-own) in place of the ground and the bar.
 - `render.loading_screen = false` leaves the screen out. A run with `render.capture` never has it, nor has a headset, nor a preview while an editor looks into it.
+
+### A loading picture of the game's own
+
+A `loading <file>` line in the [game description](game-description.md) names a `ui.loading` document: a ground, and up to sixteen layers over it, the later over the earlier. It is part of the cooked game (`kest.game_resource`). A game that runs from its own files (`kest.game`) shows the engine's ground and bar.
+
+```json
+{
+  "kind": "ui.loading",
+  "formatVersion": 1,
+  "ground": "#1b1420ff",
+  "layers": [
+    {
+      "name": "evening",
+      "image": "5f0c6a1b2d3e4f50",
+      "fit": "cover"
+    },
+    {
+      "name": "line",
+      "on": "evening",
+      "color": "#ffc45cff",
+      "y": "73.5%",
+      "width": {
+        "from": "5%",
+        "to": "95%"
+      },
+      "height": "3"
+    }
+  ]
+}
+```
+
+- **A layer** is a `color` (`#rrggbbaa`), or an `image` that a `texture` line names, multiplied by the color where it has both. `x` and `y` are its top left corner. Without lengths it fills what it lies on. What lies past the view is cut.
+- **A length** is a share of what the layer lies on, pixels of a view 1080 high, or both: `"50%"`, `"40"`, `"50%-20"`.
+- **`from` and `to`** are for a loading that has begun and one that is done. In between, the layer is where the loading's share puts it, so the line above grows. An image with an `x` of its own that moves runs at its head. It never goes back.
+- **`on`** puts a layer on an earlier one in place of the view: its shares are of that layer, and it moves with it.
+- **`fit`** keeps an image's shape. `cover` fills the layer and cuts what is past it, the same on both sides; `contain` shows the whole image in the middle. Layers on an image that covers have their shares of the whole image, with what is cut, so the line above stays at the same place of the picture on a screen of any shape. On an upright phone a wide picture is cut left and right, and with it both ends of such a line: a game made for one gives the layers that follow the loading the shares of the view.
+- **`fade`,** beside `ground`, is how many seconds the whole of it takes to give way to the game: 0.25 where it is left out, 0 for at once, 10 at the most.
+- **`sway`** moves a layer up and down by so many pixels, once in `every` seconds (2 where it is left out), so that something moves while one thing takes long.
+- **It has no words,** since the game's fonts and the player's language come later than the picture does. Words that are the same in every language can be a part of an image.
+- **It is read before anything else of the game,** and shown from then on, so keep its images small. The cook refuses one that is missing, has a side of more than 4096 pixels, or takes more than 96 MiB of memory together with the others.
+- **Only a cooked game has one.** A game played from its source files shows the bar.
 
 ## Presses and text
 

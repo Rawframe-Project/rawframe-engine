@@ -84,6 +84,11 @@ public:
     /// no black comes before it.
     void meanwhile(const std::array<float, 3>& ground) noexcept;
 
+    /// How strongly a list that covers all lies over what is behind it, 0 to 1,
+    /// from the next frame on. It fades as one picture: what a box or an image
+    /// of it hides stays hidden.
+    void fade(float strength) noexcept;
+
     void plan(render::UploadBudget& uploads, std::uint32_t height) override;
     [[nodiscard]] result::Status declare(render::Frame& frame) override;
     [[nodiscard]] result::Status record(render::Frame& frame) override;

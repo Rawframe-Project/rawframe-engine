@@ -9,11 +9,13 @@
 #include "rawframe/cook/errors.h"
 #include "rawframe/input/actions.h"
 #include "rawframe/localization/catalog.h"
+#include "rawframe/texture_import/import.h"
 #include "rawframe/ui/document.h"
 #include "rawframe/ui/styles.h"
 #include "rawframe/world_kest/cooked_game.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/loading_picture.h"
 
 #include <algorithm>
 #include <functional>
@@ -75,6 +77,36 @@ private:
     world_kest::CookedGame* game_;
     std::set<std::string, std::less<>> kept_;
 };
+
+/// Each image of a loading is a `texture` line's, and all of them are small
+/// enough to be read before the player sees any of it.
+result::Status checkLoadingImages(const world_kest::LoadingLayers& loading,
+                                  const world_kest::GameDescription& description,
+                                  Reads& reads) {
+    std::set<std::uint64_t> seen;
+    std::size_t bytes = 0;
+    for (const world_kest::LoadingLayer& layer : loading.layers) {
+        if (layer.image == 0 || !seen.insert(layer.image).second) {
+            continue;
+        }
+        const auto kTexture = std::ranges::find(description.textures, layer.image, &world_kest::GameTexture::id);
+        if (kTexture == description.textures.end()) {
+            return refuse("a loading's image is one a texture line names", layer.name);
+        }
+        RAWFRAME_TRY_ASSIGN(const std::span<const std::byte> kSource, reads.file(kTexture->path));
+        const auto kImage = texture_import::decodeImage(kSource, {.maximumSide = world_kest::kMaximumLoadingSide});
+        if (!kImage.has_value()) {
+            return unreadable(
+                "a loading's image is a picture of 4096 pixels a side at the most", kTexture->path, kImage.error());
+        }
+        // With its smaller levels, and as large as a format makes it.
+        bytes += kImage->rgba.size() / 3 * 4;
+        if (bytes > world_kest::kMaximumLoadingBytes) {
+            return refuse("a loading's images together take 96 MiB of memory at the most", kTexture->path);
+        }
+    }
+    return {};
+}
 
 result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string_view, Reads& reads) {
     const std::string_view kText = textOf(source);
@@ -355,6 +387,14 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
         if (const auto kRead = ui::readDocument(kUi); !kRead.has_value()) {
             return unreadable("a UI document does not read", kDescription.ui, kRead.error());
         }
+    }
+    if (!kDescription.loading.empty()) {
+        RAWFRAME_TRY_ASSIGN(const std::string_view kLoading, documents.keep(kDescription.loading));
+        const auto kRead = world_kest::readLoading(kLoading);
+        if (!kRead.has_value()) {
+            return unreadable("a loading document does not read", kDescription.loading, kRead.error());
+        }
+        RAWFRAME_TRY(checkLoadingImages(*kRead, kDescription, reads));
     }
     if (kDescription.audio) {
         RAWFRAME_TRY_ASSIGN(const std::string_view kMixer, documents.keep(kDescription.audio->mixer));

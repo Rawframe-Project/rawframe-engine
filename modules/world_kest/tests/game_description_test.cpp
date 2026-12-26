@@ -4,16 +4,19 @@
 
 #include "../src/game_plans.h"
 #include "game_harness.h"
+#include "rawframe/document/json.h"
 #include "rawframe/test/mutations.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world_kest/errors.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/loading_picture.h"
 #include "rawframe/world_kest/spawn_scene.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -996,6 +999,57 @@ RAWFRAME_TEST(AGameNamesOneStylesDocument) {
     for (const std::string_view kLines : {"styles a.styles\nstyles b.styles\n", "styles\n", "styles a b\n"}) {
         RAWFRAME_EXPECT(!parseGame("program p.kest\n" + std::string{kLines}).has_value());
     }
+}
+
+RAWFRAME_TEST(AGameSaysWhatIsShownWhileItLoads) {
+    const auto kGame = parseGame("program p.kest\nloading ui/first.loading\n");
+    RAWFRAME_EXPECT(kGame.has_value() && kGame->loading == "ui/first.loading");
+    RAWFRAME_EXPECT(refusedAt("program p.kest\nloading a\nloading b\n", WorldKestError::BadGameLine, "3"));
+    // The document of these layers, as its writer lays it out.
+    const auto kReadOf = [](std::string_view layers, std::string_view beside = "") {
+        const auto kParsed = document::parse(R"({"kind": "ui.loading", "formatVersion": 1, "ground": "#102030ff", )" +
+                                             std::string{beside} + R"("layers": [)" + std::string{layers} + "]}");
+        // One that is no JSON at all would be refused for that alone.
+        RAWFRAME_EXPECT(kParsed.has_value());
+        return world_kest::readLoading(kParsed.has_value() ? document::write(*kParsed) : std::string{});
+    };
+    const auto kRead = kReadOf(
+        R"({"name": "line", "color": "#ff8000c0", "x": "10%+4", "y": "50%-20", "width": {"from": "0", "to": "100%-120"}},)"
+        R"({"name": "train", "on": "line", "image": "00000000000000a1", "fit": "cover", "x": {"from": "-40", "to": "90%"}, "sway": 3, "every": 1.5})");
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->layers.size() == 2);
+    if (!kRead.has_value() || kRead->layers.size() != 2) {
+        return;
+    }
+    const world_kest::LoadingLayer& line = kRead->layers[0];
+    const world_kest::LoadingLayer& train = kRead->layers[1];
+    const auto kIs = [](const world_kest::LoadingLength& length, float share, float pixels) {
+        return std::abs(length.share - share) < 1e-6F && length.pixels == pixels;
+    };
+    RAWFRAME_EXPECT(kRead->ground == 0x102030FF && line.color == 0xFF8000C0 && line.image == 0 && !line.on);
+    RAWFRAME_EXPECT(kIs(line.x.from, 0.1F, 4) && kIs(line.x.to, 0.1F, 4) && kIs(line.y.to, 0.5F, -20));
+    RAWFRAME_EXPECT(kIs(line.width.from, 0, 0) && kIs(line.width.to, 1, -120) && kIs(line.height.from, 1, 0));
+    RAWFRAME_EXPECT(train.image == 0xA1 && train.color == 0xFFFFFFFF && train.sway == 3 && train.every == 1.5F);
+    RAWFRAME_EXPECT(kIs(train.x.from, 0, -40) && kIs(train.x.to, 0.9F, 0) && train.on == 0U &&
+                    train.fit == world_kest::LoadingFit::Cover);
+    for (const std::string_view kLayer :
+         {R"({"name": ""})",
+          R"({"name": "a"})",
+          R"({"name": "a", "color": "#ff80"})",
+          R"({"name": "a", "image": "a1"})",
+          R"({"name": "a", "on": "a", "color": "#ff8000c0"})",
+          R"({"name": "a", "color": "#ff8000c0", "fit": "cover"})",
+          R"({"name": "a", "color": "#ff8000c0", "x": 4})",
+          R"({"name": "a", "color": "#ff8000c0", "x": "0"})",
+          R"({"name": "a", "color": "#ff8000c0", "x": "1%%"})",
+          R"({"name": "a", "color": "#ff8000c0", "x": "1%+-2"})",
+          R"({"name": "a", "color": "#ff8000c0", "x": "nan"})",
+          R"({"name": "a", "color": "#ff8000c0", "x": {"from": "1"}})",
+          R"({"name": "a", "color": "#ff8000c0", "every": 0})",
+          R"({"name": "a", "color": "#ff8000c0"}, {"name": "a", "color": "#ff8000c0"})"}) {
+        RAWFRAME_EXPECT(!kReadOf(kLayer).has_value());
+    }
+    RAWFRAME_EXPECT(kRead->fade == 0.25F && kReadOf("", R"("fade": 2, )").has_value());
+    RAWFRAME_EXPECT(!kReadOf("", R"("fade": 11, )").has_value() && !kReadOf("", R"("fade": 0.25, )").has_value());
 }
 
 RAWFRAME_TEST(LifecycleTermsAreDeclaredByLine) {

@@ -190,6 +190,9 @@ std::vector<std::string> documentNames(const GameDescription& description) {
     if (!description.ui.empty()) {
         names.push_back(description.ui);
     }
+    if (!description.loading.empty()) {
+        names.push_back(description.loading);
+    }
     if (description.audio) {
         names.push_back(description.audio->mixer);
         if (!description.audio->acoustics.empty()) {
@@ -974,9 +977,62 @@ result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
     return fromReader(description, kReader, content, MeshReading::Cooked, helpers);
 }
 
+namespace {
+
+/// What the game shows while the rest of it is read; none where it says nothing
+/// of it or nobody draws it.
+result::Result<std::shared_ptr<const LoadingPicture>>
+loadingPictureOf(game_content::GameContent& content,
+                 const GameDescription& description,
+                 const CookedGame& cooked,
+                 const std::optional<content::AdmittedRepresentation>& image) {
+    if (description.loading.empty() || !image.has_value()) {
+        return nullptr;
+    }
+    const CookedGameFile* const kFile = cooked.file(description.loading);
+    if (kFile == nullptr) {
+        return invalid("the cooked description does not hold a document it names", description.loading);
+    }
+    auto layers = readLoading(kFile->text);
+    if (!layers.has_value()) {
+        return std::unexpected<result::Error>{std::move(layers).error().withContext("name", description.loading)};
+    }
+    auto picture = std::make_shared<LoadingPicture>();
+    picture->layers = std::move(*layers);
+    RAWFRAME_TRY(content.admit(std::span{&*image, 1}));
+    std::size_t bytes = 0;
+    for (const LoadingLayer& layer : picture->layers.layers) {
+        if (layer.image == 0 ||
+            std::ranges::contains(picture->images, layer.image, &std::pair<std::uint64_t, std::string>::first)) {
+            continue;
+        }
+        const auto kDeclared = std::ranges::find(description.textures, layer.image, &GameTexture::id);
+        const CookedGameTexture* const kTexture =
+            kDeclared != description.textures.end() ? cooked.texture(kDeclared->path) : nullptr;
+        if (kTexture == nullptr) {
+            return invalid("a loading's image is one a texture line names", layer.name);
+        }
+        RAWFRAME_TRY_ASSIGN(
+            std::string read,
+            readResource(content.store(),
+                         content::ResourceRef{.id = content::ResourceId{kTexture->texture}, .type = image->type}));
+        // A cooked texture is held as it lies in memory, so its bytes are what
+        // it takes there.
+        bytes += read.size();
+        if (bytes > kMaximumLoadingBytes) {
+            return invalid("a loading's images take more than they may", layer.name);
+        }
+        picture->images.emplace_back(layer.image, std::move(read));
+    }
+    return picture;
+}
+
+} // namespace
+
 result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& content,
                                                  content::ResourceId description,
-                                                 const execution::Helpers& helpers) {
+                                                 const execution::Helpers& helpers,
+                                                 LoadingPlace* loading) {
     const content::ResourceTypeId kGameType{kCookedGameType};
     const content::ResourceTypeId kSourcesType{kest_library::kGameSourcesType};
     const content::ResourceTypeId kSceneType{scene::kSceneType};
@@ -1010,6 +1066,10 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
     game.named_ = true;
     game.text_ = kCooked.text;
     RAWFRAME_TRY_ASSIGN(game.description_, parseGame(game.text_));
+    if (loading != nullptr) {
+        RAWFRAME_TRY_ASSIGN(auto picture, loadingPictureOf(content, game.description_, kCooked, loading->asked()));
+        loading->answer(std::move(picture));
+    }
     for (std::string& name : documentNames(game.description_)) {
         const CookedGameFile* const kFile = kCooked.file(name);
         if (kFile == nullptr) {

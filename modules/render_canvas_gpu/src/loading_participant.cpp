@@ -1,26 +1,34 @@
 #include "loading_participant.h"
 
 #include "rawframe/composition/composition.h"
+#include "rawframe/diagnostics/emitter.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_canvas_gpu/loading.h"
 #include "rawframe/render_canvas_gpu/ui.h"
+#include "rawframe/texture/texture.h"
 #include "rawframe/view/covering.h"
 #include "rawframe/view/preview.h"
+#include "rawframe/world_kest/loading_picture.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
+#include <utility>
 
 namespace rawframe::render_canvas_gpu {
 
 namespace {
 
-constexpr std::string_view kMaybe[] = {render::kFrames.name, view::kPreviewCamera.name, view::kCovering.name};
+constexpr std::string_view kMaybe[] = {
+    render::kFrames.name, view::kPreviewCamera.name, view::kCovering.name, world_kest::kLoadingPlace.name};
 constexpr std::uint32_t kServer = composition::only(composition::TargetRole::DedicatedServer);
 /// Its place in a frame: over the UI.
 constexpr std::uint32_t kOrder = 4;
+constexpr diagnostics::EventIdentity kUnread{"canvas", "loading_picture_unread"};
 
 /// Draws how far a game's loading is over everything, from the device's first
 /// frame to the game's first whole picture. It starts ahead, so it is there
@@ -39,6 +47,7 @@ public:
             settings.path("render.capture").has_value()) {
             return {};
         }
+        emitter_ = context.emitter();
         RAWFRAME_TRY_ASSIGN(frames_, context.capability(render::kFrames));
         if (context.has(view::kPreviewCamera.name)) {
             RAWFRAME_TRY_ASSIGN(preview_, context.capability(view::kPreviewCamera));
@@ -46,7 +55,15 @@ public:
         if (context.has(view::kCovering.name)) {
             RAWFRAME_TRY_ASSIGN(covering_, context.capability(view::kCovering));
         }
+        if (context.has(world_kest::kLoadingPlace.name)) {
+            RAWFRAME_TRY_ASSIGN(place_, context.capability(world_kest::kLoadingPlace));
+            place_->ask({.type = content::ResourceTypeId{texture::kTextureType},
+                         .representation = *content::RepresentationId::parse(texture::kTextureRepresentation)});
+        }
         screen_.emplace();
+        if (place_ == nullptr) {
+            screen_->shows(nullptr);
+        }
         tell(true);
         return {};
     }
@@ -86,6 +103,10 @@ public:
         if (!kPlanned.has_value()) {
             return;
         }
+        if (place_ != nullptr && place_->answered()) {
+            take(place_->picture());
+            place_ = nullptr;
+        }
         const auto kWidth = static_cast<float>(kPlanned->first);
         const auto kHeight = static_cast<float>(kPlanned->second);
         const float kScale = std::max(kHeight / 1080, 1.0F);
@@ -95,7 +116,11 @@ public:
             leave();
             return;
         }
-        renderer_->prepare(drawn, {}, {});
+        renderer_->fade(screen_->strength());
+        renderer_->prepare(drawn, [this](std::uint64_t id) {
+            const auto kImage = images_.find(id);
+            return kImage != images_.end() ? kImage->second : nullptr;
+        });
         frames_->ready(*renderer_);
     }
 
@@ -104,6 +129,31 @@ public:
     }
 
 private:
+    /// The game's picture from here on, its images read; the engine's own where
+    /// one is no texture or has a side too long, which no cook lets through.
+    void take(std::shared_ptr<const world_kest::LoadingPicture> picture) {
+        std::map<std::uint64_t, float> shapes;
+        for (std::size_t at = 0; picture != nullptr && at < picture->images.size(); ++at) {
+            const auto& [kId, kBytes] = picture->images[at];
+            auto read = texture::decode(
+                std::as_bytes(std::span{kBytes.data(), kBytes.size()}),
+                {.maximumSide = world_kest::kMaximumLoadingSide, .maximumBytes = world_kest::kMaximumLoadingBytes});
+            if (!read.has_value()) {
+                emitter_.log(diagnostics::Severity::Warning,
+                             kUnread,
+                             "an image of the game's loading does not read: the engine's own bar is shown",
+                             {diagnostics::field("reason", std::string{read.error().description()})});
+                images_.clear();
+                screen_->shows(nullptr);
+                return;
+            }
+            const texture::Level& kWhole = read->levels.front();
+            shapes.emplace(kId, static_cast<float>(kWhole.width) / static_cast<float>(kWhole.height));
+            images_.emplace(kId, std::make_shared<const texture::Texture>(std::move(*read)));
+        }
+        screen_->shows(std::move(picture), std::move(shapes));
+    }
+
     void leave() noexcept {
         if (renderer_ != nullptr) {
             frames_->leave(*renderer_);
@@ -119,9 +169,13 @@ private:
         }
     }
 
+    diagnostics::Emitter emitter_;
     render::Frames* frames_ = nullptr;
     view::PreviewCamera* preview_ = nullptr;
     view::Covering* covering_ = nullptr;
+    /// Until the game's picture is taken from it.
+    world_kest::LoadingPlace* place_ = nullptr;
+    std::map<std::uint64_t, std::shared_ptr<const texture::Texture>> images_;
     std::unique_ptr<UiRenderer> renderer_;
     std::optional<LoadingScreen> screen_;
 };

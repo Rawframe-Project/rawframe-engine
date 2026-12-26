@@ -47,7 +47,7 @@ window: composition result base
 render: texture window composition execution diagnostics result base
 xr: render view input_kest input composition diagnostics execution result base
 input_window: input window result base
-window_host: host world_tooling view input_kest input_window input window ui texture composition execution result base
+window_host: host world_kest world_tooling view input_kest input_window input window ui texture composition execution result base
 schema: result base
 world: schema execution diagnostics result base
 kest: execution result base
@@ -82,7 +82,7 @@ cover_gpu: render cover stand terrain result base
 render_canvas: tilemap view particles game_textures game_content assets content material texture physics2d world_replication world_kest kest world composition schema execution diagnostics result base
 render_scene: wind view particles game_textures texture material graph game_content content physics3d cover stand light_volume spline terrain mesh world_replication world_animation animation world_kest kest world composition schema execution diagnostics result base
 render_scene_gpu: render render_scene view cover_gpu cover stand light_volume terrain particles_gpu particles material texture mesh composition diagnostics result base
-render_canvas_gpu: render render_canvas view ui particles_gpu particles material texture composition execution diagnostics result base
+render_canvas_gpu: render render_canvas content world_kest view ui particles_gpu particles material texture composition execution diagnostics result base
 scene_bake: render_scene_gpu render_scene texture_import texture world_kest graph composition diagnostics result base
 game_textures: world_kest assets content texture execution result base
 world_localization: localization world_kest game_content content composition execution diagnostics result base

@@ -281,6 +281,7 @@ struct UiRenderer::State {
     /// The window whose aside it draws in, if any.
     std::optional<std::uint64_t> aimed;
     std::optional<std::array<float, 3>> meanwhile;
+    float strength = 1;
     std::vector<float> blocks;
     std::vector<float> clips;
     std::vector<float> imageBlocks;
@@ -312,6 +313,10 @@ struct UiRenderer::State {
     mrhiResourceId glyphsResource{};
     mrhiPassId upload{};
     mrhiPassId drawing{};
+    /// A list that fades is drawn into a picture of its own, which this pass
+    /// lays over the frame's.
+    mrhiResourceId whole{};
+    std::optional<mrhiPassId> laying;
 
     ~State() {
         if (native == nullptr) {
@@ -405,7 +410,7 @@ struct UiRenderer::State {
                                               std::pair{list->gradients.size(), kGradientFloats},
                                               std::pair{list->glyphs.size(), kGlyphFloats},
                                               std::pair{list->shadows.size(), kShadowFloats},
-                                              std::pair{list->images.size(), kImageFloats}}) {
+                                              std::pair{list->images.size() + (strength < 1 ? 1 : 0), kImageFloats}}) {
             bytes += render::bufferUploadBytes(std::max<std::size_t>(kCount, 1) * kFloats * sizeof(float));
         }
         uploads.needs(bytes);
@@ -592,6 +597,18 @@ struct UiRenderer::State {
             : kOnPanel
                 ? std::array<float, 4>{static_cast<float>(open.panelWidth), static_cast<float>(open.panelHeight), 0, 0}
                 : std::array<float, 4>{static_cast<float>(open.width), static_cast<float>(open.height), 0, 0};
+        laying.reset();
+        const bool kFades = strength < 1;
+        if (kFades) {
+            const ui::Image kWhole{.rect = {.x = 0, .y = 0, .width = view[0], .height = view[1]},
+                                   .uv = {.x = 0, .y = 0, .width = 1, .height = 1},
+                                   .tint = {strength, strength, strength, strength}};
+            const std::array<float, kImageFloats> kBlock =
+                imageBlockOf(kWhole, 1, static_cast<std::uint32_t>(view[0]), static_cast<std::uint32_t>(view[1]));
+            // Behind those of the list, one block at least.
+            imageBlocks.resize(std::max<std::size_t>(list->images.size(), 1) * kImageFloats);
+            imageBlocks.insert(imageBlocks.end(), kBlock.begin(), kBlock.end());
+        }
         mrhiBufferDef viewDef = mrhiDefaultBufferDef();
         viewDef.size = sizeof(view);
         mrhiBufferDef boxesDef = mrhiDefaultBufferDef();
@@ -644,15 +661,23 @@ struct UiRenderer::State {
         }
         mrhiPassDef drawDef = mrhiDefaultPassDef();
         const bool kAsideDrawn = kAside != open.asides.end();
-        drawDef.colorTargets[0].resource = resourceOf(kAsideDrawn ? kAside->picture
-                                                      : kOnPanel  ? open.panel
-                                                                  : open.picture);
-        drawDef.colorTargets[0].load =
-            (kAsideDrawn ? open.clearsAside(static_cast<std::size_t>(kAside - open.asides.begin()))
-             : kOnPanel  ? open.clearsPanel()
-                         : open.clearsPicture())
-                ? mrhi_loadClear
-                : mrhi_loadKeep;
+        const mrhiResourceId kTarget = resourceOf(kAsideDrawn ? kAside->picture : kOnPanel ? open.panel : open.picture);
+        const auto kLoad = (kAsideDrawn ? open.clearsAside(static_cast<std::size_t>(kAside - open.asides.begin()))
+                            : kOnPanel  ? open.clearsPanel()
+                                        : open.clearsPicture())
+                               ? mrhi_loadClear
+                               : mrhi_loadKeep;
+        if (kFades) {
+            mrhiTextureDef wholeDef = mrhiDefaultTextureDef();
+            wholeDef.format = mrhi_formatRgba8UnormSrgb;
+            wholeDef.width = static_cast<std::uint32_t>(view[0]);
+            wholeDef.height = static_cast<std::uint32_t>(view[1]);
+            if (const mrhiResult kDeclared = mrhiDeclareTexture(native, &wholeDef, &whole); kDeclared != mrhi_success) {
+                return failed("a fading UI's picture could not be declared", kDeclared);
+            }
+        }
+        drawDef.colorTargets[0].resource = kFades ? whole : kTarget;
+        drawDef.colorTargets[0].load = kFades ? mrhi_loadClear : kLoad;
         drawDef.colorTargets[0].store = mrhi_storeKeep;
         drawDef.colorTargets[0].clear = mrhiColor{.red = 0, .green = 0, .blue = 0, .alpha = kOnPanel ? 0.0F : 1.0F};
         drawDef.colorTargetCount = 1;
@@ -662,6 +687,22 @@ struct UiRenderer::State {
         render::timePass(open, drawDef, "ui");
         if (const mrhiResult kAdded = mrhiAddPass(native, &drawDef, &drawing); kAdded != mrhi_success) {
             return failed("the UI's drawing could not be added", kAdded);
+        }
+        if (kFades) {
+            reads.push_back(wholeOf(whole, mrhi_accessSampled));
+            mrhiPassDef layDef = mrhiDefaultPassDef();
+            layDef.colorTargets[0] = drawDef.colorTargets[0];
+            layDef.colorTargets[0].resource = kTarget;
+            layDef.colorTargets[0].load = kLoad;
+            layDef.colorTargetCount = 1;
+            layDef.accesses = reads.data();
+            layDef.accessCount = static_cast<std::uint32_t>(reads.size());
+            layDef.neverCull = true;
+            mrhiPassId made{};
+            if (const mrhiResult kAdded = mrhiAddPass(native, &layDef, &made); kAdded != mrhi_success) {
+                return failed("a fading UI could not be laid over the picture", kAdded);
+            }
+            laying = made;
         }
         declared = true;
         onPanel = kOnPanel;
@@ -806,6 +847,19 @@ struct UiRenderer::State {
         if (const mrhiResult kOutcome = mrhiPass_End(native, drawing); kOutcome != mrhi_success) {
             return failed("the UI could not be drawn", kOutcome);
         }
+        if (laying.has_value()) {
+            std::array<mrhiBinding, 9> wholes = bindings(0);
+            wholes[4] = textureAt(4, whole);
+            const auto kAt = static_cast<std::uint32_t>((imageBlocks.size() / kImageFloats) - 1);
+            if (mrhiResult outcome = mrhi_success;
+                (outcome = mrhiPass_Begin(native, *laying)) != mrhi_success ||
+                (outcome = mrhiPass_SetGraphicsPipeline(native, *laying, pipelines[1])) != mrhi_success ||
+                (outcome = mrhiPass_SetBindings(native, *laying, 0, wholes.data(), wholes.size())) != mrhi_success ||
+                (outcome = mrhiPass_Draw(native, *laying, 6, 1, 0, kAt)) != mrhi_success ||
+                (outcome = mrhiPass_End(native, *laying)) != mrhi_success) {
+                return failed("a fading UI could not be laid over the picture", outcome);
+            }
+        }
         ++statistics.frames;
         statistics.framesOnPanel += onPanel ? 1U : 0U;
         statistics.boxes += boxes;
@@ -838,6 +892,10 @@ void UiRenderer::aim(std::optional<std::uint64_t> window) noexcept {
 
 void UiRenderer::meanwhile(const std::array<float, 3>& ground) noexcept {
     state_->meanwhile = ground;
+}
+
+void UiRenderer::fade(float strength) noexcept {
+    state_->strength = std::clamp(strength, 0.0F, 1.0F);
 }
 
 void UiRenderer::plan(render::UploadBudget& uploads, std::uint32_t /*height*/) {
