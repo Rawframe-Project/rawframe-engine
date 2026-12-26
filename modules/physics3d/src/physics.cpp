@@ -797,21 +797,44 @@ struct Physics3D::State {
         stepped = true;
     }
 
+    /// The game's material of the triangle or cell a cast met, by its place in
+    /// `shape` of a mesh body; nought for any other body.
+    [[nodiscard]] std::uint64_t
+    materialOf(world::EntityHandle entity, m3ShapeId shape, std::int32_t element) const noexcept {
+        const auto kEntry = element >= 0 ? mapped.find(entity) : mapped.end();
+        if (kEntry == mapped.end() || kEntry->second.made.shape != static_cast<std::uint8_t>(Shape::Mesh)) {
+            return 0;
+        }
+        const auto kMesh = meshes.find(kEntry->second.mesh);
+        if (kMesh == meshes.end()) {
+            return 0;
+        }
+        if (sameShape(shape, kEntry->second.shape)) {
+            return kMesh->second.materialOf(0, element);
+        }
+        const auto kPiece = std::ranges::find_if(kEntry->second.pieces, [&shape](m3ShapeId piece) {
+            return sameShape(shape, piece);
+        });
+        return kMesh->second.materialOf(static_cast<std::size_t>(kPiece - kEntry->second.pieces.begin()) + 1, element);
+    }
+
     /// A cast's closest hit as the answer a script reads.
     [[nodiscard]] RayHit3D hitOf(const CastResult& result) const {
         if (!result.hit) {
             return RayHit3D{};
         }
+        const world::EntityHandle kOwner = ownerOf(result.shapeId);
         return RayHit3D{.hit = true,
                         .inside = result.normal.x == 0 && result.normal.y == 0 && result.normal.z == 0,
-                        .entity = ownerOf(result.shapeId),
+                        .entity = kOwner,
                         .x = result.point.x,
                         .y = result.point.y,
                         .z = result.point.z,
                         .normalX = result.normal.x,
                         .normalY = result.normal.y,
                         .normalZ = result.normal.z,
-                        .fraction = result.fraction};
+                        .fraction = result.fraction,
+                        .material = materialOf(kOwner, result.shapeId, result.element)};
     }
 
     /// The query filter that sees the shapes of the class `among`, or all.
@@ -1246,7 +1269,8 @@ RayHit3D Physics3D::castRayAt(double originX,
                            .normalX = static_cast<float>(kNormal.x),
                            .normalY = static_cast<float>(kNormal.y),
                            .normalZ = static_cast<float>(kNormal.z),
-                           .fraction = kHit->fraction};
+                           .fraction = kHit->fraction,
+                           .material = state.materialOf(entity, kHit->shapeId, kHit->element)};
     }
     return closest;
 }

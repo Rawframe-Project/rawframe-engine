@@ -42,7 +42,7 @@ A character controller moves a body along the velocity a game wants, slides alon
 
 ## Queries
 
-Rays, sweeps and overlaps are doors of `rawframe.physics2d` and `rawframe.physics3d`, read against the last step. A lag-compensated query (`castRayAt`) casts back to the moment a player saw, against the poses the physics world kept for that many ticks, rewinding only what that player's connection had been sent. The bytes a World may keep of past poses are bounded. A mesh that is a sensor has no inside, which Maul3D's sensors need. So its shapes meet queries alone (`physics::kStill`): nothing touches it, and it is no ground for the navmesh. Every static shape meets that bit too, so a client's camera with a `Clearance` asks for what stands still and for nothing that moves (`StaticGeometrySource::clearOf`).
+Rays, sweeps and overlaps are doors of `rawframe.physics2d` and `rawframe.physics3d`, read against the last step. A lag-compensated query (`castRayAt`) casts back to the moment a player saw, against the poses the physics world kept for that many ticks, rewinding only what that player's connection had been sent. The bytes a World may keep of past poses are bounded. Maul3D says which triangle or cell a cast met, and the module keeps beside each mesh shape what each of them is of (`PreparedMesh::Materials`), so shapes are not cut by material and a contact knows nothing of it. A mesh that is a sensor has no inside, which Maul3D's sensors need. So its shapes meet queries alone (`physics::kStill`): nothing touches it, and it is no ground for the navmesh. Every static shape meets that bit too, so a client's camera with a `Clearance` asks for what stands still and for nothing that moves (`StaticGeometrySource::clearOf`).
 
 ## Navigation
 

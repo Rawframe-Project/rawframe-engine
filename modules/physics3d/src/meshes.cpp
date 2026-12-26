@@ -32,6 +32,35 @@ double reachOf(const mesh::Mesh& source) {
 
 } // namespace
 
+void PreparedMesh::Materials::add(std::uint64_t material) {
+    const auto kFound = std::ranges::find(named_, material);
+    const auto kPlace = static_cast<std::uint16_t>(kFound - named_.begin());
+    if (kFound == named_.end()) {
+        named_.push_back(material);
+    }
+    if (kPlace == 0 && places_.empty()) {
+        ++alike_;
+    } else {
+        places_.push_back(kPlace);
+    }
+}
+
+std::uint64_t PreparedMesh::Materials::at(std::int32_t element) const noexcept {
+    const auto kAt = static_cast<std::size_t>(element);
+    if (element < 0 || kAt >= alike_ + places_.size()) {
+        return 0;
+    }
+    return named_[kAt < alike_ ? 0 : places_[kAt - alike_]];
+}
+
+std::uint64_t PreparedMesh::materialOf(std::size_t shape, std::int32_t element) const noexcept {
+    if (shape < fields.size()) {
+        return fields[shape].materials.at(element);
+    }
+    shape -= fields.size();
+    return shape < pieces.size() ? pieces[shape].materials.at(element) : 0;
+}
+
 PreparedMesh prepare(const mesh::Mesh& source) {
     PreparedMesh out;
     std::vector<std::int32_t> local(source.positions.size(), -1);
@@ -47,6 +76,11 @@ PreparedMesh prepare(const mesh::Mesh& source) {
         }
         used.clear();
     };
+    // Each triangle is of the part it lies in, as it is drawn.
+    std::vector<std::uint64_t> materials(source.indices.size() / 3, 0);
+    for (const mesh::Part& kPart : source.parts) {
+        std::fill_n(materials.begin() + (kPart.firstIndex / 3), kPart.indexCount / 3, kPart.material);
+    }
     for (std::size_t first = 0; first < source.indices.size(); first += 3) {
         const std::array<std::uint32_t, 3> kCorners = {
             source.indices[first], source.indices[first + 1], source.indices[first + 2]};
@@ -64,6 +98,7 @@ PreparedMesh prepare(const mesh::Mesh& source) {
         if (piece.vertices.size() + 3 > kPieceMost || piece.indices.size() / 3 == kPieceMost) {
             kClose();
         }
+        piece.materials.add(materials[first / 3]);
         for (const std::uint32_t kGlobal : kCorners) {
             if (local[kGlobal] < 0) {
                 local[kGlobal] = static_cast<std::int32_t>(piece.vertices.size());
@@ -94,6 +129,7 @@ PreparedMesh prepare(const terrain::Ground& source) {
             const std::uint32_t kRows = std::min(kFieldCells, kTerrain.rows - 1 - row);
             PreparedMesh::Field field{.heights = {},
                                       .cells = std::vector<std::uint8_t>(std::size_t{kColumns} * kRows, 0),
+                                      .materials = {},
                                       .columns = static_cast<std::int32_t>(kColumns + 1),
                                       .rows = static_cast<std::int32_t>(kRows + 1),
                                       .cell = static_cast<float>(kTerrain.cell),
@@ -109,6 +145,10 @@ PreparedMesh prepare(const terrain::Ground& source) {
             std::size_t holes = 0;
             for (std::uint32_t z = 0; z < kRows; ++z) {
                 for (std::uint32_t x = 0; x < kColumns; ++x) {
+                    field.materials.add(
+                        kTerrain.layers.empty()
+                            ? 0
+                            : kTerrain.layers[terrain::strongestLayer(kTerrain, column + x, row + z)].material);
                     if (terrain::holeAt(kTerrain, column + x, row + z)) {
                         field.cells[(std::size_t{z} * kColumns) + x] = M3_HEIGHTFIELD_HOLE;
                         ++holes;
