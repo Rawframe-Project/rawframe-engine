@@ -85,26 +85,37 @@ Plain plainOf(const std::array<std::uint8_t, 6>& modes, const Joint3D& joint) no
     return modes[3] == kFree ? Plain::Ball : modes[3] == kLocked ? Plain::Hinge : Plain::No;
 }
 
+/// A Joint3D's fields that hold a number.
+constexpr std::array kReals = {
+    &Joint3D::anchorAX,      &Joint3D::anchorAY,      &Joint3D::anchorAZ,      &Joint3D::anchorBX,
+    &Joint3D::anchorBY,      &Joint3D::anchorBZ,      &Joint3D::axisAX,        &Joint3D::axisAY,
+    &Joint3D::axisAZ,        &Joint3D::axisBX,        &Joint3D::axisBY,        &Joint3D::axisBZ,
+    &Joint3D::linearLowerX,  &Joint3D::linearLowerY,  &Joint3D::linearLowerZ,  &Joint3D::linearUpperX,
+    &Joint3D::linearUpperY,  &Joint3D::linearUpperZ,  &Joint3D::angularLowerX, &Joint3D::angularLowerY,
+    &Joint3D::angularLowerZ, &Joint3D::angularUpperX, &Joint3D::angularUpperY, &Joint3D::angularUpperZ,
+    &Joint3D::motorSpeed,    &Joint3D::motorEffort,   &Joint3D::breakForce,    &Joint3D::breakTorque,
+    &Joint3D::minLength,     &Joint3D::maxLength,     &Joint3D::springHertz,   &Joint3D::springDampingRatio,
+    &Joint3D::springLength,  &Joint3D::ratio};
+constexpr std::array kWides = {&Joint3D::groundAX,
+                               &Joint3D::groundAY,
+                               &Joint3D::groundAZ,
+                               &Joint3D::groundBX,
+                               &Joint3D::groundBY,
+                               &Joint3D::groundBZ};
+
+/// Whether every number of it is one, those its kind does not read too: what
+/// a game got wrong is told whichever joint it is made as.
+bool finite(const Joint3D& joint) noexcept {
+    const auto kFinite = [&](auto field) {
+        return std::isfinite(joint.*field);
+    };
+    return std::ranges::all_of(kReals, kFinite) && std::ranges::all_of(kWides, kFinite);
+}
+
 } // namespace
 
 /// Field by field, for the padding a Joint3D may have.
 bool same(const Joint3D& left, const Joint3D& right) noexcept {
-    constexpr std::array kReals = {
-        &Joint3D::anchorAX,      &Joint3D::anchorAY,      &Joint3D::anchorAZ,      &Joint3D::anchorBX,
-        &Joint3D::anchorBY,      &Joint3D::anchorBZ,      &Joint3D::axisAX,        &Joint3D::axisAY,
-        &Joint3D::axisAZ,        &Joint3D::axisBX,        &Joint3D::axisBY,        &Joint3D::axisBZ,
-        &Joint3D::linearLowerX,  &Joint3D::linearLowerY,  &Joint3D::linearLowerZ,  &Joint3D::linearUpperX,
-        &Joint3D::linearUpperY,  &Joint3D::linearUpperZ,  &Joint3D::angularLowerX, &Joint3D::angularLowerY,
-        &Joint3D::angularLowerZ, &Joint3D::angularUpperX, &Joint3D::angularUpperY, &Joint3D::angularUpperZ,
-        &Joint3D::motorSpeed,    &Joint3D::motorEffort,   &Joint3D::breakForce,    &Joint3D::breakTorque,
-        &Joint3D::minLength,     &Joint3D::maxLength,     &Joint3D::springHertz,   &Joint3D::springDampingRatio,
-        &Joint3D::springLength,  &Joint3D::ratio};
-    constexpr std::array kWides = {&Joint3D::groundAX,
-                                   &Joint3D::groundAY,
-                                   &Joint3D::groundAZ,
-                                   &Joint3D::groundBX,
-                                   &Joint3D::groundBY,
-                                   &Joint3D::groundBZ};
     constexpr std::array kBytes = {&Joint3D::linearX,
                                    &Joint3D::linearY,
                                    &Joint3D::linearZ,
@@ -139,11 +150,12 @@ std::optional<m3JointId> makeJoint(m3World* physics, const Joint3D& joint, m3Bod
     const auto kAxisB = jointAxis(joint.axisBX, joint.axisBY, joint.axisBZ);
     const std::array<std::uint8_t, 6> kModes = {
         joint.linearX, joint.linearY, joint.linearZ, joint.angularX, joint.angularY, joint.angularZ};
-    if (!kAxisA || !kAxisB || joint.motor > 6 || !(joint.breakForce >= 0) || !std::isfinite(joint.breakForce) ||
-        !(joint.breakTorque >= 0) || !std::isfinite(joint.breakTorque) ||
-        std::ranges::any_of(kModes, [](std::uint8_t mode) {
-            return mode > static_cast<std::uint8_t>(physics::JointAxis::Limited);
-        })) {
+    if (!finite(joint) || !kAxisA || !kAxisB || joint.motor > 6 || joint.breakForce < 0 || joint.breakTorque < 0 ||
+        std::ranges::any_of(
+            kModes,
+            [](std::uint8_t mode) {
+                return mode > static_cast<std::uint8_t>(physics::JointAxis::Limited);
+            })) {
         return std::nullopt;
     }
     const m3Vec3 kAnchorA{joint.anchorAX, joint.anchorAY, joint.anchorAZ};
