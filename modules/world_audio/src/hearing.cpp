@@ -222,25 +222,16 @@ struct Hearing {
         if (failed) {
             return false;
         }
-        auto done = loader->update(tick);
-        if (!done.has_value()) {
-            return fail(done.error());
-        }
+        const bool kDone = loader->update(tick);
         if (!loaded) {
-            if (!*done) {
+            if (!kDone) {
                 return false;
             }
-            auto made = loader->sounds(tick);
-            if (!made.has_value()) {
-                return fail(made.error());
+            auto added = loader->addTo(*sounds, tick);
+            if (!added.has_value()) {
+                return fail(added.error());
             }
-            for (auto& [kId, sound] : *made) {
-                auto index = sounds->add(std::move(sound));
-                if (!index.has_value()) {
-                    return fail(index.error());
-                }
-                settings.sounds.emplace_back(kId, *index);
-            }
+            settings.sounds = std::move(*added);
             loaded = true;
             emitter.log(diagnostics::Severity::Info,
                         kSoundsRead,
@@ -258,7 +249,7 @@ struct Hearing {
         for (const auto& [kSound, kError] : kServed.unread) {
             emitter.log(diagnostics::Severity::Warning,
                         kUnreadSound,
-                        "an on-demand sound could not be read: it goes unheard",
+                        "a sound could not be read: it goes unheard, and the others play",
                         {diagnostics::field("sound", identityText(settings.sounds[kSound].first)),
                          diagnostics::field("reason", std::string{kError.description()})});
         }

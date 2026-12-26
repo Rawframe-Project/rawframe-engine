@@ -67,6 +67,8 @@ Drives that move the same thing multiply, within what one may give, and all of i
 
 Clips are WAVE, Ogg Vorbis or MP3 files the cook turns into short clips or Opus, as each clip's sidecar `tier` says; long sounds stream.
 
+What does not stream is held decoded, four bytes a sample at the clip's own rate, and all of it shares 64 MiB: about three minutes in two channels at 48 kHz. A sound that finds no room, or cannot be read, goes unheard; the log names it (`audio.sound_unavailable`) and the others play. So give long loops, ambiences and music `"loading": "stream"` with `"tier": "opus"` in the clip's sidecar: a minute of it takes under 2 MiB while it plays, not 22.
+
 ## Walls
 
 A client's acoustic scene is its level's static 3D bodies, as its prediction steps the player among them: a game whose client predicts with 3D physics hears its sounds through them, and a game without client 3D physics has no occlusion. The scene is made again when a static body or a surface changes.

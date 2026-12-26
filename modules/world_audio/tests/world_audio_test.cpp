@@ -12,10 +12,13 @@
 
 #include "rawframe/assets/errors.h"
 #include "rawframe/audio/decode.h"
+#include "rawframe/audio/errors.h"
 #include "rawframe/audio/mixer.h"
+#include "rawframe/audio/stream.h"
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/physics.h"
+#include "rawframe/test/files.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world_audio/sound_loader.h"
 #include "rawframe/world_audio/world_audio.h"
@@ -25,6 +28,7 @@
 #include <cmath>
 #include <iterator>
 #include <numbers>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -716,11 +720,20 @@ struct Content {
         const std::vector<std::byte> kShort = waveOf(2, 0.5F);
         const std::vector<std::byte> kLong = waveOf(6, 0.25F);
         const std::vector<std::byte> kNoClip(16, std::byte{7});
+        const std::string kTones = test::readFile(std::string{RAWFRAME_AUDIO_DATA} + "tones.rfopus");
+        const auto kRead = std::as_bytes(std::span{kTones});
+        RAWFRAME_EXPECT(kRead.size() > 4);
+        const std::vector<std::byte> kOpus{kRead.begin(), kRead.end()};
+        const std::vector<std::byte> kCut{kRead.begin(), kRead.end() - std::min<std::ptrdiff_t>(4, std::ssize(kRead))};
         std::vector<content::ContentSource> sources;
-        sources.push_back(std::move(
-            *content::ContentSource::memory({{"a", kShort}, {"b", kLong}, {"c", kNoClip}, {"d", waveOf(4, 0.125F)}})));
+        sources.push_back(std::move(*content::ContentSource::memory(
+            {{"a", kShort}, {"b", kLong}, {"c", kNoClip}, {"d", waveOf(4, 0.125F)}, {"opus", kOpus}, {"cut", kCut}})));
         store = std::move(*content::ContentStore::create(io, execution::OwnerId{1}, root, clock, std::move(sources)));
-        entries = {entryOf(1, "a", kShort), entryOf(2, "b", kLong), entryOf(3, "c", kNoClip)};
+        entries = {entryOf(1, "a", kShort),
+                   entryOf(2, "b", kLong),
+                   entryOf(3, "c", kNoClip),
+                   entryOf(5, "opus", kOpus),
+                   entryOf(6, "cut", kCut)};
         publish(1);
     }
 
@@ -756,13 +769,15 @@ struct Content {
     }
 };
 
-/// Updates `loader` until it is ready or fails, within ten seconds.
-result::Result<bool> settle(Content& content, SoundLoader& loader) {
+/// Updates `loader` until it is ready, within ten seconds.
+bool settle(Content& content, SoundLoader& loader) {
     const auto kDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     for (;;) {
-        auto done = loader.update(1);
-        if (!done.has_value() || *done || std::chrono::steady_clock::now() >= kDeadline) {
-            return done;
+        if (loader.update(1)) {
+            return true;
+        }
+        if (std::chrono::steady_clock::now() >= kDeadline) {
+            return false;
         }
         content.pause();
     }
@@ -781,8 +796,7 @@ RAWFRAME_TEST(SoundsAreReadByIdentityFromCookedContent) {
         if (!loader.has_value()) {
             return;
         }
-        const auto kReady = settle(content, **loader);
-        RAWFRAME_EXPECT(kReady.has_value() && *kReady);
+        RAWFRAME_EXPECT(settle(content, **loader));
         const auto kSounds = (*loader)->sounds(1);
         RAWFRAME_EXPECT(kSounds.has_value() && kSounds->size() == 2);
         if (kSounds.has_value() && kSounds->size() == 2) {
@@ -798,14 +812,44 @@ RAWFRAME_TEST(SoundsAreReadByIdentityFromCookedContent) {
     // A variant the content does not hold is refused when asked for.
     RAWFRAME_EXPECT(!content.loader({{kHum, declared({9}, audio::Loading::Preload)}}).has_value());
     {
-        // A variant that is no clip fails the whole loader, typed.
-        auto loader = content.loader({{kHum, declared({1, 3}, audio::Loading::Preload)}});
+        // A sound with a variant that is no clip goes unheard, told once, and
+        // so does one the mixer refuses once it is read: a streamed clip that is
+        // not Opus, or whose Opus lacks its last bytes, and a loop that ends past
+        // its wave. The others play.
+        audio::SoundDeclaration past = declared({2}, audio::Loading::Preload);
+        past.loop = true;
+        past.loopStart = 0;
+        past.loopEnd = 9;
+        auto loader = content.loader({{kHum, declared({1, 3}, audio::Loading::Preload)},
+                                      {kClick, declared({2}, audio::Loading::Preload)},
+                                      {0xa3, declared({1}, audio::Loading::Stream)},
+                                      {0xa4, past},
+                                      {0xa5, declared({5}, audio::Loading::Stream)},
+                                      {0xa6, declared({6}, audio::Loading::Stream)}});
         RAWFRAME_EXPECT(loader.has_value());
-        if (loader.has_value()) {
-            const auto kReady = settle(content, **loader);
-            RAWFRAME_EXPECT(!kReady.has_value() && kReady.error().domain() == assets::kAssetsDomain &&
-                            kReady.error().code() == code(assets::AssetError::DecodeFailed));
+        if (!loader.has_value()) {
+            return;
         }
+        RAWFRAME_EXPECT(settle(content, **loader));
+        auto mixer = *audio::Mixer::create(layout(), {});
+        audio::Streamer streamer;
+        auto sounds = *audio::Sounds::create(*mixer, layout(), {.streamer = &streamer});
+        const auto kAdded = (*loader)->addTo(*sounds, 1);
+        RAWFRAME_EXPECT(kAdded.has_value() && kAdded->size() == 6 && (*kAdded)[1].first == kClick &&
+                        (*kAdded)[1].second == 1);
+        for (std::size_t sound = 0; sound < 6; ++sound) {
+            RAWFRAME_EXPECT(sounds->play(sound).has_value() == (sound == 1 || sound == 4));
+        }
+        const Served kServed = (*loader)->serve(*sounds, 2);
+        const std::vector<std::pair<std::size_t, result::ErrorCode>> kRefused = {
+            {0, code(assets::AssetError::DecodeFailed)},
+            {2, code(audio::AudioError::BadSound)},
+            {3, code(audio::AudioError::BadPlay)},
+            {5, code(audio::AudioError::BadSound)}};
+        RAWFRAME_EXPECT(std::ranges::equal(kServed.unread, kRefused, [](const auto& told, const auto& refused) {
+            return told.first == refused.first && told.second.code() == refused.second;
+        }));
+        RAWFRAME_EXPECT((*loader)->serve(*sounds, 3).unread.empty() && (*loader)->clipStatistics().resident == 1);
     }
 }
 
@@ -822,8 +866,7 @@ RAWFRAME_TEST(OnDemandSoundsAreReadWhenFirstWanted) {
         return;
     }
     SoundLoader& sounds = **loader;
-    const auto kReady = settle(content, sounds);
-    RAWFRAME_EXPECT(kReady.has_value() && *kReady);
+    RAWFRAME_EXPECT(settle(content, sounds));
     const auto kMade = sounds.sounds(1);
     RAWFRAME_EXPECT(kMade.has_value() && kMade->size() == 4 && (*kMade)[0].second.clips.size() == 2 &&
                     (*kMade)[0].second.clips[0] == nullptr && (*kMade)[3].second.clips[0] != nullptr);
@@ -860,7 +903,7 @@ RAWFRAME_TEST(AMixerHearsAnOnDemandSoundOnceServed) {
     Content content;
     auto loader = content.loader(
         {{kHum, declared({1, 2}, audio::Loading::OnDemand)}, {kClick, declared({3}, audio::Loading::OnDemand)}});
-    RAWFRAME_EXPECT(loader.has_value() && settle(content, **loader).has_value());
+    RAWFRAME_EXPECT(loader.has_value() && settle(content, **loader));
     if (!loader.has_value()) {
         return;
     }
@@ -907,7 +950,7 @@ RAWFRAME_TEST(AReloadedSoundPlaysItsNewRevision) {
     Content content;
     auto loader = content.loader(
         {{kHum, declared({1}, audio::Loading::Preload)}, {kClick, declared({2}, audio::Loading::Preload)}});
-    RAWFRAME_EXPECT(loader.has_value() && settle(content, **loader).has_value());
+    RAWFRAME_EXPECT(loader.has_value() && settle(content, **loader));
     if (!loader.has_value()) {
         return;
     }
@@ -959,7 +1002,7 @@ RAWFRAME_TEST(AReloadedSoundPlaysItsNewRevision) {
 RAWFRAME_TEST(AnIdleOnDemandSoundIsReleasedAndReadAgain) {
     Content content;
     auto loader = content.loader({{kHum, declared({1}, audio::Loading::OnDemand)}});
-    RAWFRAME_EXPECT(loader.has_value() && settle(content, **loader).has_value());
+    RAWFRAME_EXPECT(loader.has_value() && settle(content, **loader));
     if (!loader.has_value()) {
         return;
     }
