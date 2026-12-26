@@ -38,7 +38,8 @@ struct Arrivals {
 
 /// What one frame's serving did, each sound by its place.
 struct Served {
-    /// On-demand sounds that cannot be read: they go unheard.
+    /// Sounds that cannot be read, or that their budget has no room for: they
+    /// go unheard, each told once, and the others play.
     std::vector<std::pair<std::size_t, result::Error>> unread;
     /// Sounds with a variant a reload replaced.
     std::vector<std::size_t> reloaded;
@@ -69,12 +70,12 @@ public:
     ~SoundLoader();
 
     /// Once a frame: true when every variant asked for at creation is
-    /// ready, or the first one's failure.
-    [[nodiscard]] result::Result<bool> update(std::uint64_t tick);
+    /// ready or its sound has failed.
+    [[nodiscard]] bool update(std::uint64_t tick);
 
     /// Once ready: each declared sound with its variants, in declaration
-    /// order, an on-demand sound's clips null. Their clips and bytes stay
-    /// held while this loader lives.
+    /// order, the clips of an on-demand sound and of one that failed null.
+    /// Their clips and bytes stay held while this loader lives.
     [[nodiscard]] result::Result<std::vector<std::pair<std::uint64_t, audio::LoadedSound>>> sounds(std::uint64_t tick);
 
     /// Asks for the variants of on-demand sound `sound`, by its place in
