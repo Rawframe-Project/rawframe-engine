@@ -20,6 +20,9 @@ struct JointFault {
     std::string_view field;
 };
 
+/// Why a sound joint was not made in a World that holds as many as it may.
+inline constexpr std::string_view kNoRoomForJoint = "it needs more joints than the World has room for";
+
 /// A number a joint component holds, with its field's name.
 template <typename Joint, typename Number> struct JointNumber {
     std::string_view name;

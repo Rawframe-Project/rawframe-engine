@@ -183,7 +183,7 @@ RAWFRAME_TEST(AJointFollowsItsEntityAndItsBodies) {
 }
 
 RAWFRAME_TEST(AJointThatCannotBeMadeWaits) {
-    Scene scene;
+    Scene scene{{.jointCapacity = 1}};
     const world::EntityHandle kPost = scene.body(kPostBody, {.y = 5});
     const world::EntityHandle kOtherPost = scene.body(kPostBody, {.y = 5, .z = 3});
     const world::EntityHandle kBarEntity = scene.body(kBar, {.x = 0.5, .y = 5});
@@ -214,7 +214,8 @@ RAWFRAME_TEST(AJointThatCannotBeMadeWaits) {
         std::vector<std::string> fields;
         void accept(const diagnostics::Record& record) noexcept override {
             if (record.identity.code == "joint_refused") {
-                fields.emplace_back(record.fields[2].value.text);
+                const bool kNoRoom = record.fields[3].value.text.contains("has room for");
+                fields.emplace_back(kNoRoom ? "no room" : record.fields[2].value.text);
             }
         }
     } told;
@@ -227,6 +228,11 @@ RAWFRAME_TEST(AJointThatCannotBeMadeWaits) {
     scene.world.get(kLater, *scene.schema->key<Joint3D>())->b = kBarEntity;
     scene.run(1);
     RAWFRAME_EXPECT(scene.physics->statistics().jointsMade == 1);
+    // A sound one past the room for them says so.
+    told.fields.clear();
+    static_cast<void>(joint(scene, heldAtItsEnd(kPost, kBarEntity)));
+    scene.run(1, router.emitter());
+    RAWFRAME_EXPECT(told.fields == std::vector<std::string>({"no room"}));
 }
 
 RAWFRAME_TEST(AJointBreaksPastItsThresholdAndWaitsToBeMended) {

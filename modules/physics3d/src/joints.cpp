@@ -340,8 +340,10 @@ makeJoint(m3World* physics, const Joint3D& joint, m3BodyId a, m3BodyId b) noexce
     }
     if (outcome != m3_success) {
         return std::unexpected{physics::JointFault{
-            .why = "one body at both its ends or no dynamic one, limits, a motor, a spring or a ratio that do not go "
-                   "together, or an anchor too far from a body for its size",
+            .why = outcome == m3_errorCapacity
+                       ? physics::kNoRoomForJoint
+                       : "one body at both its ends or no dynamic one, limits, a motor, a spring or a ratio that do "
+                         "not go together, or an anchor too far from a body for its size",
             .field = {}}};
     }
     return made;

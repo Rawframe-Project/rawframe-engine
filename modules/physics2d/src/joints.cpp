@@ -70,8 +70,8 @@ std::optional<physics::JointFault> faultOf(const Joint2D& joint) noexcept {
     return std::nullopt;
 }
 
-/// The Maul2D joint a sound Joint2D is; the null joint for what Maul2D refuses.
-m2JointId joined(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b) noexcept {
+/// Makes the Maul2D joint a sound Joint2D is in `made`; else why not.
+m2Result join(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b, m2JointId& made) noexcept {
     constexpr auto kLocked = static_cast<std::uint8_t>(physics::JointAxis::Locked);
     constexpr auto kFree = static_cast<std::uint8_t>(physics::JointAxis::Free);
     constexpr auto kLimited = static_cast<std::uint8_t>(physics::JointAxis::Limited);
@@ -81,7 +81,6 @@ m2JointId joined(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b)
                      : m2Vec2{static_cast<float>(joint.axisX / kLength), static_cast<float>(joint.axisY / kLength)};
     const m2Vec2 kAnchorA{joint.anchorAX, joint.anchorAY};
     const m2Vec2 kAnchorB{joint.anchorBX, joint.anchorBY};
-    m2JointId made{};
     switch (static_cast<physics::JointKind>(joint.kind)) {
     case physics::JointKind::Generic:
         break;
@@ -101,7 +100,7 @@ m2JointId joined(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b)
         definition.springHertz = joint.springHertz;
         definition.springDampingRatio = joint.springDampingRatio;
         definition.enableConnectedCollision = joint.collideConnected;
-        return m2CreateDistanceJoint(physics, &definition, &made) == m2_success ? made : m2JointId{};
+        return m2CreateDistanceJoint(physics, &definition, &made);
     }
     case physics::JointKind::Wheel: {
         m2WheelJointDef definition = m2DefaultWheelJointDef();
@@ -120,7 +119,7 @@ m2JointId joined(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b)
         definition.motorSpeed = joint.motorSpeed;
         definition.maxMotorEffort = joint.motorEffort;
         definition.enableConnectedCollision = joint.collideConnected;
-        return m2CreateWheelJoint(physics, &definition, &made) == m2_success ? made : m2JointId{};
+        return m2CreateWheelJoint(physics, &definition, &made);
     }
     case physics::JointKind::Pulley: {
         m2PulleyJointDef definition = m2DefaultPulleyJointDef();
@@ -132,7 +131,7 @@ m2JointId joined(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b)
         definition.localAnchorB = kAnchorB;
         definition.ratio = joint.ratio;
         definition.enableConnectedCollision = joint.collideConnected;
-        return m2CreatePulleyJoint(physics, &definition, &made) == m2_success ? made : m2JointId{};
+        return m2CreatePulleyJoint(physics, &definition, &made);
     }
     case physics::JointKind::Gear: {
         m2GearJointDef definition = m2DefaultGearJointDef();
@@ -140,10 +139,10 @@ m2JointId joined(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b)
         definition.bodyIdB = b;
         definition.ratio = joint.ratio;
         definition.enableConnectedCollision = joint.collideConnected;
-        return m2CreateGearJoint(physics, &definition, &made) == m2_success ? made : m2JointId{};
+        return m2CreateGearJoint(physics, &definition, &made);
     }
     default:
-        return m2JointId{};
+        return m2_errorInvalid;
     }
     const bool kLinearLocked = joint.linearX == kLocked && joint.linearY == kLocked;
     if (kLinearLocked && joint.angular == kLocked && joint.motor == 0) {
@@ -153,7 +152,7 @@ m2JointId joined(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b)
         definition.localAnchorA = kAnchorA;
         definition.localAnchorB = kAnchorB;
         definition.enableConnectedCollision = joint.collideConnected;
-        return m2CreateWeldJoint(physics, &definition, &made) == m2_success ? made : m2JointId{};
+        return m2CreateWeldJoint(physics, &definition, &made);
     }
     if (kLinearLocked && joint.angular != kLocked && (joint.motor == 0 || joint.motor == 3)) {
         m2RevoluteJointDef definition = m2DefaultRevoluteJointDef();
@@ -171,7 +170,7 @@ m2JointId joined(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b)
         definition.motorSpeed = joint.motorSpeed;
         definition.maxMotorEffort = joint.motorEffort;
         definition.enableConnectedCollision = joint.collideConnected;
-        return m2CreateRevoluteJoint(physics, &definition, &made) == m2_success ? made : m2JointId{};
+        return m2CreateRevoluteJoint(physics, &definition, &made);
     }
     const bool kAlongX = joint.linearX != kLocked && joint.linearY == kLocked;
     const bool kAlongY = joint.linearY != kLocked && joint.linearX == kLocked;
@@ -192,7 +191,7 @@ m2JointId joined(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b)
         definition.motorSpeed = joint.motorSpeed;
         definition.maxMotorEffort = joint.motorEffort;
         definition.enableConnectedCollision = joint.collideConnected;
-        return m2CreatePrismaticJoint(physics, &definition, &made) == m2_success ? made : m2JointId{};
+        return m2CreatePrismaticJoint(physics, &definition, &made);
     }
     if (joint.linearX == kFree && joint.linearY == kFree && joint.angular == kFree && joint.motor == 0 &&
         !joint.collideConnected) {
@@ -200,9 +199,9 @@ m2JointId joined(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b)
         m2FilterJointDef definition = m2DefaultFilterJointDef();
         definition.bodyIdA = a;
         definition.bodyIdB = b;
-        return m2CreateFilterJoint(physics, &definition, &made) == m2_success ? made : m2JointId{};
+        return m2CreateFilterJoint(physics, &definition, &made);
     }
-    return m2JointId{};
+    return m2_errorInvalid;
 }
 
 } // namespace
@@ -232,15 +231,16 @@ makeJoint(m2World* physics, const Joint2D& joint, m2BodyId a, m2BodyId b) noexce
     if (const auto kFault = faultOf(joint); kFault.has_value()) {
         return std::unexpected{*kFault};
     }
-    const m2JointId kMade = joined(physics, joint, a, b);
-    if (kMade.index1 == 0) {
+    m2JointId made{};
+    if (const m2Result kOutcome = join(physics, joint, a, b, made); kOutcome != m2_success) {
         return std::unexpected{physics::JointFault{
-            .why =
-                "one body at both its ends or no dynamic one, axes that move in no way a 2D joint does, or limits, a "
-                "motor, a spring or a ratio that do not go together",
+            .why = kOutcome == m2_errorCapacity
+                       ? physics::kNoRoomForJoint
+                       : "one body at both its ends or no dynamic one, axes that move in no way a 2D joint does, or "
+                         "limits, a motor, a spring or a ratio that do not go together",
             .field = {}}};
     }
-    return kMade;
+    return made;
 }
 
 } // namespace rawframe::physics2d
