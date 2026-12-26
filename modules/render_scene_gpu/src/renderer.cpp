@@ -178,16 +178,8 @@ struct SceneRenderer::State {
     /// sampling none samples, held as texture nought.
     std::unique_ptr<render::DeviceTextures> textures;
     std::optional<Ahead> ahead;
-    /// The sky's pictures last seen, a changing sky's two: each with its
-    /// irradiance, taken once, and a count of the readings.
-    struct SkyPicture {
-        std::uint64_t id = 0;
-        std::shared_ptr<const texture::Texture> texture;
-        std::array<std::array<float, 4>, 9> irradiance{};
-        std::uint64_t read = 0;
-    };
-    std::array<SkyPicture, 2> skyPictures;
-    std::uint64_t skyReadings = 0;
+    /// The sky's pictures last seen.
+    SkyPictures skies;
     /// The sky between two pictures.
     std::optional<SkyMix> skyMix;
     /// The samples a pixel the device renders every target of the models'
@@ -374,24 +366,13 @@ struct SceneRenderer::State {
         if (kPicture == nullptr || !texture::isEnvironment(*kPicture)) {
             return;
         }
-        auto place = std::ranges::find(skyPictures, id, &SkyPicture::id);
-        if (place == skyPictures.end()) {
-            place = skyPictures.begin() + (skyPictures.front().id == other ? 1 : 0);
-        }
-        if (place->id != id || place->texture != kPicture) {
-            *place = SkyPicture{.id = id,
-                                .texture = kPicture,
-                                .irradiance = kPicture->irradiance.has_value() ? *kPicture->irradiance
-                                                                               : texture::irradianceOf(*kPicture),
-                                .read = ++skyReadings};
-        }
+        skies.keep(id, other, kPicture);
     }
 
     /// The sky's picture `id` where this frame holds it, or none.
     [[nodiscard]] const SkyPicture* skyHeld(std::uint64_t id) const {
-        const auto kHeld = std::ranges::find(skyPictures, id, &SkyPicture::id);
-        return id != 0 && kHeld != skyPictures.end() && textures->cube(id) && textures->resource(id) != 0 ? &*kHeld
-                                                                                                          : nullptr;
+        const SkyPicture* const kHeld = skies.find(id);
+        return kHeld != nullptr && textures->cube(id) && textures->resource(id) != 0 ? kHeld : nullptr;
     }
 
     /// The textures `scene`'s materials sample, and those of its grounds; and
