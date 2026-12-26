@@ -7,7 +7,9 @@ namespace rawframe::render {
 
 /// A room the air is lit apart in, as `air.slang` reads it (std140): a box,
 /// where the eye is in it along its axes, with the row it is of; its half
-/// sides; how it is turned (a quaternion); and the light its air scatters.
+/// sides, with how much light a way sees more or less at the most where it and
+/// those before it had the air of the rooms they stand in; how it is turned (a
+/// quaternion); and the light its air scatters.
 /// The rooms are in the order a place takes them, and those that follow one
 /// another with one light are a row.
 struct AirRoom {
@@ -26,7 +28,8 @@ inline constexpr std::size_t kMostAirRooms = 32;
 /// much of it goes on ahead; the way to the sun, with how far from the eye
 /// the air begins; its two layers' extinction each meter at their height,
 /// with one over the meters each thins to 1/e across; where the eye is
-/// above that height, and how many rooms there are; those; and the ball
+/// above that height, how many rooms there are, and which holds the eye,
+/// the first where several do, counted from one; those rooms; and the ball
 /// round each, its middle relative to the eye with its radius's square.
 struct AirBlock {
     std::array<float, 4> around{};

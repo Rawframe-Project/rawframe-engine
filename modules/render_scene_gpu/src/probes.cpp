@@ -7,7 +7,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <maul-rhi/encoder.h>
+#include <span>
+#include <vector>
 
 namespace rawframe::render_scene_gpu {
 
@@ -257,16 +260,75 @@ std::uint64_t ProbeAtlas::blockBytes() const noexcept {
     return (blocks_.size() * sizeof(ProbeBlock)) + behind_;
 }
 
+namespace {
+
+/// A room of the air's before it is laid down: the box it is, relative to the
+/// eye, and how far from that.
+struct RoomGiven {
+    render::AirRoom room;
+    std::array<float, 4> ball{};
+    std::array<std::array<float, 3>, 3> axes{};
+    float away = 0;
+};
+
+float along(const std::array<float, 3>& axis, const std::array<float, 3>& way) noexcept {
+    return (axis[0] * way[0]) + (axis[1] * way[1]) + (axis[2] * way[2]);
+}
+
+/// Whether `outer` holds all of `inner`.
+bool holds(const RoomGiven& outer, const RoomGiven& inner) noexcept {
+    const std::array<float, 3> kApart = {
+        inner.ball[0] - outer.ball[0], inner.ball[1] - outer.ball[1], inner.ball[2] - outer.ball[2]};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        float reaches = std::abs(along(outer.axes[axis], kApart));
+        for (std::size_t side = 0; side < 3; ++side) {
+            reaches += std::abs(along(outer.axes[axis], inner.axes[side])) * inner.room.extent[side];
+        }
+        if (reaches > outer.room.extent[axis]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// How much light a way sees more or less at the most where the air in
+/// `given[at]` has the light of the rooms it stands in, which have it where this
+/// one does not. Endless for a room that stands whole in none.
+float airOwn(const render::AirBlock& air, std::span<const RoomGiven> given, std::size_t at) noexcept {
+    constexpr float kEndless = 1e30F;
+    const RoomGiven& kRoom = given[at];
+    const float kReach = std::sqrt(kRoom.ball[3]);
+    // As much as the longest way through it scatters, where its air is thickest.
+    float thick = 0;
+    for (std::size_t layer = 0; layer < 2; ++layer) {
+        const float kLow = air.eye[0] + kRoom.ball[1] - kReach;
+        thick += air.layers[layer] * std::exp(std::min(-kLow * air.layers[layer + 2], 2.0F));
+    }
+    float apart = 0;
+    for (const RoomGiven& other : given.subspan(at + 1)) {
+        const bool kHeld = holds(other, kRoom);
+        const std::array<float, 3> kApart = {
+            other.ball[0] - kRoom.ball[0], other.ball[1] - kRoom.ball[1], other.ball[2] - kRoom.ball[2]};
+        if (!kHeld && std::sqrt(along(kApart, kApart)) >= kReach + std::sqrt(other.ball[3])) {
+            continue;
+        }
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            apart = std::max(apart, std::abs(kRoom.room.light[channel] - other.room.light[channel]));
+        }
+        if (kHeld) {
+            return std::min(thick * 2 * kReach, 1.0F) * apart;
+        }
+    }
+    return kEndless;
+}
+
+} // namespace
+
 void ProbeAtlas::giveRooms(render::AirBlock& air, const render_scene::SceneFrame& frame) const {
     if (air.around[3] < 0.5F) {
         return;
     }
-    struct Given {
-        render::AirRoom room;
-        std::array<float, 4> ball{};
-        float away = 0;
-    };
-    std::vector<Given> given;
+    std::vector<RoomGiven> given;
     for (std::size_t at = 0; at < frame.probes.size() && given.size() < air.rooms.size(); ++at) {
         const ProbeBlock& kProbe = blocks_[at];
         if (kProbe.extent[3] < 0.5F) {
@@ -292,18 +354,27 @@ void ProbeAtlas::giveRooms(render::AirBlock& air, const render_scene::SceneFrame
                                   kProbe.place[2],
                                   (kProbe.extent[0] * kProbe.extent[0]) + (kProbe.extent[1] * kProbe.extent[1]) +
                                       (kProbe.extent[2] * kProbe.extent[2])},
+                         .axes = render_scene::axesOf(frame.probes[at]),
                          .away = render_scene::awayFrom(frame.probes[at])});
     }
     // Within a row the nearest first, so each a way goes through meets the
     // one before it.
-    std::ranges::stable_sort(given, {}, [](const Given& each) {
+    std::ranges::stable_sort(given, {}, [](const RoomGiven& each) {
         return std::pair{each.room.eye[3], each.away};
     });
+    float sum = 0;
     for (std::size_t at = 0; at < given.size(); ++at) {
         air.rooms[at] = given[at].room;
+        sum += airOwn(air, given, at);
+        air.rooms[at].extent[3] = sum;
         air.balls[at] = given[at].ball;
     }
     air.eye[1] = static_cast<float>(given.size());
+    // The first that holds the eye: a way that ends in it need look no further.
+    const auto kHolds = std::ranges::find_if(given, [](const RoomGiven& each) {
+        return each.away <= 0;
+    });
+    air.eye[2] = kHolds != given.end() ? static_cast<float>(kHolds - given.begin() + 1) : 0.0F;
 }
 
 void ProbeAtlas::giveRooms(particles_gpu::LightBlock& light, const render_scene::SceneFrame& frame) const {

@@ -1310,9 +1310,13 @@ float3 airTakenOff(float3 placed, float3 seen)
     if (frame.mirror.w > 0.0)
     {
         const float3 crossed = placed * min(frame.mirror.w / max(dot(frame.mirror.xyz, placed), 1e-6), 1.0);
-        return airOffFrom(frame.air, crossed - 2.0 * frame.mirror.w * frame.mirror.xyz, placed - crossed, seen);
+        return airOffFrom(frame.air,
+                          crossed - 2.0 * frame.mirror.w * frame.mirror.xyz,
+                          placed - crossed,
+                          seen,
+                          exposure[0].value.y);
     }
-    return airOff(frame.air, placed, seen);
+    return airOff(frame.air, placed, seen, exposure[0].value.y);
 }
 
 static const int kInto = 20;
@@ -1598,7 +1602,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
 #if RAWFRAME_BEHIND
             seen = airTakenOff(corner.placed, seen);
 #else
-            seen = airOff(frame.air, corner.placed, seen);
+            seen = airOff(frame.air, corner.placed, seen, exposure[0].value.y);
 #endif
         }
         through = evaluated.transmissionDepth > 0.0 && travelled > 0.0
@@ -1800,9 +1804,9 @@ Lit shaded(Corner corner, bool decaled, bool front)
         // What it met has the air of its own way to the eye, as long as the
         // way over this point, and what is before the point comes over it
         // again.
-        if (frame.air.around.w > 0.5)
+        if (found > 0.0 && frame.air.around.w > 0.5)
         {
-            shown = airOff(frame.air, corner.placed, shown);
+            shown = airOff(frame.air, corner.placed, shown, exposure[0].value.y);
         }
         // Found once for a coat and its base, by one roughness (surfaceOf): each
         // takes of it what it would by its own.
