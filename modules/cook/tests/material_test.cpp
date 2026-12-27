@@ -6,9 +6,20 @@
 #include "rawframe/base/file_lock.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/content/manifest.h"
+#include "rawframe/cook/animation.h"
+#include "rawframe/cook/audio.h"
 #include "rawframe/cook/cook.h"
 #include "rawframe/cook/errors.h"
+#include "rawframe/cook/font.h"
+#include "rawframe/cook/game.h"
+#include "rawframe/cook/importers.h"
+#include "rawframe/cook/kest.h"
 #include "rawframe/cook/material.h"
+#include "rawframe/cook/mesh.h"
+#include "rawframe/cook/mod.h"
+#include "rawframe/cook/scene.h"
+#include "rawframe/cook/text.h"
+#include "rawframe/cook/texture.h"
 #include "rawframe/material/canvas.h"
 #include "rawframe/material/instance.h"
 #include "rawframe/material/material.h"
@@ -47,6 +58,67 @@ RAWFRAME_TEST(AMaterialsQualitiesAreItsVariants) {
     RAWFRAME_EXPECT(readText(kProject.output / "cook.receipt")
                         .find("\"variants\": 2,\n        \"axes\": 1,\n        \"qualityCardinality\": 3,\n        "
                               "\"qualityVariants\": 1,\n        \"variantsHeadroom\": 1") != std::string::npos);
+}
+
+RAWFRAME_TEST(AGameBringsEveryTextureItsMaterialsSample) {
+    const Project kProject;
+    const fs::path kGame = kProject.sources / "runners";
+    fs::copy(fs::path{RAWFRAME_SAMPLE_GAMES} / "runners", kGame, fs::copy_options::recursive);
+    writeText(kGame / "runners.game.rfmeta", sidecar("000000000000000000000000000000a5", "", "rawframe.game"));
+    static const std::array<Importer, 11> kImporters = {animationImporter(),
+                                                        audioImporter(),
+                                                        canvasImporter(),
+                                                        fontImporter(),
+                                                        gameImporter(),
+                                                        kestImporter(),
+                                                        materialImporter(),
+                                                        meshImporter(),
+                                                        sceneImporter(),
+                                                        textImporter(),
+                                                        textureImporter()};
+    const auto kCook = [&kProject] {
+        auto report = cookSources(CookRequest{
+            .sources = kProject.sources, .output = kProject.output, .cache = kProject.cache, .importers = kImporters});
+        RAWFRAME_EXPECT(report.has_value());
+        return report.has_value() ? std::move(*report) : CookReport{};
+    };
+    // One from outside, in a canvas's material and in each of four surfaces':
+    // every pair told, however many.
+    constexpr std::string_view kForeign = "9f822820a44af4fc";
+    const std::string kCanvas = readText(fs::path{RAWFRAME_MATERIAL_SEEDS} / "glowing.canvas");
+    const std::string kTiled = readText(fs::path{RAWFRAME_SURFACE_SEEDS} / "tiled.material");
+    const auto kSampling = [&](std::string text, std::string_view texture) {
+        text.replace(text.find(kForeign), kForeign.size(), texture);
+        return text;
+    };
+    std::string game = readText(kGame / "runners.game");
+    writeText(kGame / "runner.rfmaterial", kCanvas);
+    writeText(kGame / "runner.rfmaterial.rfmeta",
+              sidecar("993372abad6940e78d690a660e31615a", "", "rawframe.canvasmaterial"));
+    std::string told = "runner.rfmaterial samples 9f822820a44af4fc\n";
+    for (const char kEach : std::string_view{"1234"}) {
+        const std::string kPath = std::string{"river_water_"} + kEach + ".rfmaterial";
+        writeText(kGame / kPath, kTiled);
+        writeText(kGame / (kPath + ".rfmeta"),
+                  sidecar(std::string{"000000000000000000000000000000d"} + kEach, "", "rawframe.material"));
+        game += std::string{"material 00000000000000d"} + kEach + " " + kPath + "\n";
+        told += kPath + " samples 9f822820a44af4fc\n";
+    }
+    writeText(kGame / "runners.game", game);
+    const CookReport kMany = kCook();
+    RAWFRAME_EXPECT(kMany.failures.size() == 1 && kMany.said.size() == 1 && kMany.said.begin()->second == told);
+    // One a texture line names, and the picture inside a model, by the first
+    // half of its resource.
+    writeText(kGame / "runner.rfmaterial", kSampling(kCanvas, "c067c4be8ce86d12"));
+    for (const char kEach : std::string_view{"1234"}) {
+        writeText(kGame / (std::string{"river_water_"} + kEach + ".rfmaterial"), kSampling(kTiled, "71cc8dbcf82d6cfa"));
+    }
+    RAWFRAME_EXPECT(kCook().failures.size() == 1);
+    for (const std::string_view kPart : {"crate.gltf", "crate.gltf.rfmeta", "crate.png"}) {
+        fs::copy_file(fs::path{RAWFRAME_SAMPLE_GAMES} / "plaza" / kPart, kGame / kPart);
+    }
+    writeText(kGame / "runners.game", game + "mesh 00000000000000c1 crate.gltf\n");
+    RAWFRAME_EXPECT(kCook().failures.empty());
 }
 
 RAWFRAME_TEST(APostProcessCooksIntoItsFoldedForm) {

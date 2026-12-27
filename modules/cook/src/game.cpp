@@ -2,6 +2,7 @@
 
 #include "carried.h"
 #include "game_sounds.h"
+#include "material_textures.h"
 #include "project.h"
 #include "rawframe/animation/resources.h"
 #include "rawframe/audio/acoustics.h"
@@ -9,6 +10,7 @@
 #include "rawframe/audio/music.h"
 #include "rawframe/audio/sound.h"
 #include "rawframe/cook/errors.h"
+#include "rawframe/graph/graph.h"
 #include "rawframe/input/actions.h"
 #include "rawframe/localization/catalog.h"
 #include "rawframe/texture_import/import.h"
@@ -81,6 +83,13 @@ private:
     std::set<std::string, std::less<>> kept_;
 };
 
+/// Whether a line of the game gives a material the texture `id`.
+bool declaresTexture(const world_kest::GameDescription& description, std::uint64_t id) {
+    return std::ranges::contains(description.textures, id, &world_kest::GameTexture::id) ||
+           std::ranges::contains(description.renderTextures, id, &world_kest::GameRenderTexture::id) ||
+           std::ranges::contains(description.groundTextures, id, &world_kest::GameGroundTexture::id);
+}
+
 /// Each image of a loading is a `texture` line's, and all of them are small
 /// enough to be read before the player sees any of it.
 result::Status checkLoadingImages(const world_kest::LoadingLayers& loading,
@@ -150,7 +159,9 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
     }
 
     // Each mesh: the resource its sidecar names, cooked by rawframe.mesh,
-    // or by rawframe.blockout from a blockout's text.
+    // or by rawframe.blockout from a blockout's text. A material may sample the
+    // textures a mesh brings, by the identity the game knows them by.
+    std::set<std::uint64_t> brought;
     for (const world_kest::GameMesh& mesh : kDescription.meshes) {
         auto sidecarBytes = reads.file(mesh.path + std::string{content::kSidecarSuffix});
         if (!sidecarBytes.has_value()) {
@@ -171,6 +182,7 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             } else if (kKey.starts_with("texture/")) {
                 game.textures.push_back(world_kest::CookedGameTexture{.path = world_kest::subassetPath(mesh.path, kKey),
                                                                       .texture = kId.value});
+                brought.insert(world_kest::subassetIdentity(kId.value));
             }
         }
     }
@@ -291,7 +303,11 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
 
     // Each material: the resource its sidecar names, cooked by
     // rawframe.material, or by rawframe.postprocess or
-    // rawframe.canvasmaterial for one of those domains.
+    // rawframe.canvasmaterial for one of those domains. What it samples is the
+    // game's, or it would be drawn with white in its place; all that are not are
+    // told of together, a line each.
+    std::string undeclared;
+    std::size_t undeclaredCount = 0;
     for (const world_kest::GameMaterial& material : kDescription.materials) {
         auto sidecarBytes = reads.file(material.path + std::string{content::kSidecarSuffix});
         if (!sidecarBytes.has_value()) {
@@ -305,6 +321,20 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
                           material.path);
         }
         game.materials.push_back(world_kest::CookedGameMaterial{.path = material.path, .material = kSidecar.id.value});
+        const auto kSampled = texturesOf(material.path, kSidecar.importer, reads);
+        for (const std::uint64_t texture : kSampled.value_or(std::set<std::uint64_t>{})) {
+            if (!brought.contains(texture) && !declaresTexture(kDescription, texture)) {
+                undeclared += material.path + " samples " + graph::nodeIdText(texture) + "\n";
+                ++undeclaredCount;
+            }
+        }
+    }
+    if (undeclaredCount != 0) {
+        reads.say(undeclared);
+        return refuse("a material samples a texture that no texture, rendertexture, groundtexture or mesh line of the "
+                      "game brings, " +
+                          std::to_string(undeclaredCount) + " in all, each on a line of its own",
+                      undeclared.substr(0, undeclared.find('\n')));
     }
 
     // Each animator's graph: the resource its sidecar names, cooked by

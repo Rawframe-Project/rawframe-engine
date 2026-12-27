@@ -65,8 +65,9 @@ RAWFRAME_TEST(AGameStartsWithItsScenes) {
              .components = {{.name = "movers.position", .fields = {{.name = "y", .value = kNumber("7.5")}}},
                             {.name = "movers.velocity", .fields = {{.name = "dx", .value = kNumber("2")}}}}},
         }};
-    const auto kRun =
-        [&kDirectory](const scene::Scene& written) -> std::optional<std::vector<std::pair<float, float>>> {
+    std::string refused;
+    const auto kRun = [&kDirectory,
+                       &refused](const scene::Scene& written) -> std::optional<std::vector<std::pair<float, float>>> {
         const auto kText = scene::writeScene(written);
         RAWFRAME_EXPECT(kText.has_value());
         if (!kText.has_value()) {
@@ -89,8 +90,9 @@ RAWFRAME_TEST(AGameStartsWithItsScenes) {
                                                                        .cpu = &test::cpuExecutor(),
                                                                        .blockingIo = &test::blockingIoExecutor(),
                                                                        .configuration = &*kConfiguration}};
-        if (!composition.start().has_value()) {
+        if (const auto kStarted = composition.start(); !kStarted.has_value()) {
             simulation = nullptr;
+            refused = kStarted.error().description();
             return std::nullopt;
         }
         clock.advance(execution::MonotonicDuration::fromSeconds(1));
@@ -110,11 +112,11 @@ RAWFRAME_TEST(AGameStartsWithItsScenes) {
         const std::vector<std::pair<float, float>> kExpected = {{-5.0F, 0.0F}, {1.0F, 1.0F}, {20.0F, 7.5F}};
         RAWFRAME_EXPECT(*kFound == kExpected);
     }
-    // Authored against another layout, or naming another component: the
-    // game does not start.
+    // Authored against another layout, which says how to mend it, or naming
+    // another component: the game does not start.
     scene::Scene stale = start;
     stale.schema[0].mark ^= 1U;
-    RAWFRAME_EXPECT(!kRun(stale).has_value());
+    RAWFRAME_EXPECT(!kRun(stale).has_value() && refused.contains("rawframe-author migrate"));
     scene::Scene stranger = start;
     stranger.schema.insert(stranger.schema.begin() + 1, {.component = "movers.spin", .mark = 1});
     stranger.entities[0].components.insert(stranger.entities[0].components.begin() + 1,

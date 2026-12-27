@@ -175,9 +175,11 @@ GameScenes::sceneSpawns(const GameFiles& files, result::Result<scene::Scene> aut
                 std::to_chars(digits.data(), digits.data() + digits.size(), layouts_[kIndex].mark, 16);
             std::string expected(digits.data(), kEnd);
             expected.insert(0, 16 - expected.size(), '0');
-            auto refused = kRefuse(WorldKestError::BadGameLine,
-                                   "a scene was authored against another layout of a component",
-                                   mark.component);
+            auto refused = kRefuse(
+                WorldKestError::BadGameLine,
+                "a scene was authored against another layout of a component: `rawframe-author migrate <game>.game "
+                "<scene>` brings it to the game's",
+                mark.component);
             return std::unexpected<result::Error>{std::move(refused).error().withContext("layout", expected)};
         }
     }
