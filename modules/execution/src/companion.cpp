@@ -1,17 +1,78 @@
 #include "rawframe/execution/companion.h"
 
+#include "rawframe/base/assert.h"
+#include "rawframe/execution/bounds.h"
+
 #include <chrono>
+#include <cstdint>
 #include <mutex>
 #include <utility>
+
+#if RAWFRAME_THREADS
+#if defined(_WIN32)
+// WIN32_LEAN_AND_MEAN and NOMINMAX come from the build, for every file.
+#include <process.h>
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+#endif
 
 namespace rawframe::execution {
 
 #if RAWFRAME_THREADS
 
-Companion::Companion(std::function<void()> work)
-    : work_(std::move(work)), thread_([this] {
-          loop();
-      }) {
+/// A thread with a stack of a stated size, which std::thread cannot be given.
+struct Companion::Thread {
+#if defined(_WIN32)
+    explicit Thread(Companion& companion) noexcept
+        : handle(::_beginthreadex(
+              nullptr,
+              static_cast<unsigned>(kCompanionStackBytes),
+              [](void* given) -> unsigned {
+                  static_cast<Companion*>(given)->loop();
+                  return 0;
+              },
+              &companion,
+              STACK_SIZE_PARAM_IS_A_RESERVATION,
+              nullptr)) {
+        RAWFRAME_CHECK(handle != 0, "the system starts no thread");
+    }
+
+    void join() const noexcept {
+        ::WaitForSingleObject(reinterpret_cast<HANDLE>(handle), INFINITE);
+        ::CloseHandle(reinterpret_cast<HANDLE>(handle));
+    }
+
+    std::uintptr_t handle;
+#else
+    explicit Thread(Companion& companion) noexcept {
+        pthread_attr_t wanted;
+        bool started = ::pthread_attr_init(&wanted) == 0;
+        started = started && ::pthread_attr_setstacksize(&wanted, kCompanionStackBytes) == 0;
+        started = started && ::pthread_create(
+                                 &handle,
+                                 &wanted,
+                                 [](void* given) -> void* {
+                                     static_cast<Companion*>(given)->loop();
+                                     return nullptr;
+                                 },
+                                 &companion) == 0;
+        RAWFRAME_CHECK(started, "the system starts no thread");
+        ::pthread_attr_destroy(&wanted);
+    }
+
+    void join() const noexcept {
+        ::pthread_join(handle, nullptr);
+    }
+
+    pthread_t handle{};
+#endif
+};
+
+// The thread last: it runs over all the rest at once.
+Companion::Companion(std::function<void()> work) : work_(std::move(work)) {
+    thread_ = std::make_unique<Thread>(*this);
 }
 
 Companion::~Companion() {
@@ -20,7 +81,7 @@ Companion::~Companion() {
         ending_ = true;
     }
     changed_.notify_all();
-    thread_.join();
+    thread_->join();
 }
 
 void Companion::loop() noexcept {

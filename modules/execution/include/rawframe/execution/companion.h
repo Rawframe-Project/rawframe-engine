@@ -6,7 +6,7 @@
 #include <functional>
 
 #if RAWFRAME_THREADS
-#include <thread>
+#include <memory>
 #endif
 
 namespace rawframe::execution {
@@ -14,7 +14,7 @@ namespace rawframe::execution {
 /// One thread of its own beside the Host's, that does one piece of work each
 /// time it is asked: for work that comes every frame and may not wait behind
 /// what an executor has queued. One of the dedicated loops that
-/// `kMaximumAdmittedDedicatedLoops` caps.
+/// `kMaximumAdmittedDedicatedLoops` caps, with a stack of `kCompanionStackBytes`.
 ///
 /// Without threads (RAWFRAME_THREADS 0) `begin` does the work at once, on the
 /// calling thread.
@@ -37,13 +37,15 @@ public:
 private:
     std::function<void()> work_;
 #if RAWFRAME_THREADS
+    struct Thread;
+
     void loop() noexcept;
 
     base::Mutex mutex_;
     base::Condition changed_;
     bool asked_ = false;
     bool ending_ = false;
-    std::thread thread_;
+    std::unique_ptr<Thread> thread_;
 #endif
 };
 

@@ -28,6 +28,12 @@ inline constexpr std::size_t kDefaultBlockingIoWorkers = 4;
 // that draws beside the Host's and one that hands frames to the device; this
 // caps later ones.
 inline constexpr std::size_t kMaximumAdmittedDedicatedLoops = 4;
+// The stack each has, the same on every platform: a platform's own default is
+// 512 KiB on a Mac and iOS and 1 MiB on Windows and Android, and one of them
+// loads a game, whose scripts' compiler alone may take 512 KiB, and up to 4 MiB
+// in a build with sanitizers. As much as a main thread has on Linux and a Mac;
+// only what is used of it takes memory.
+inline constexpr std::size_t kCompanionStackBytes = std::size_t{8} << 20U;
 
 // Capacities.
 inline constexpr std::size_t kMaximumPendingTasksPerExecutor = 4096;

@@ -2,6 +2,7 @@
 // machines whose every call has a fuel budget and a heap ceiling.
 
 #include "rawframe/base/platform.h"
+#include "rawframe/execution/companion.h"
 #include "rawframe/kest/errors.h"
 #include "rawframe/kest/machine.h"
 #include "rawframe/test/files.h"
@@ -186,6 +187,38 @@ RAWFRAME_TEST(WhatDoesNotCompileIsReported) {
     RAWFRAME_EXPECT(refusedWith(Program::compile(kLong, {}, &report), KestError::DoesNotCompile) &&
                     report.contains("K0306") && report.size() == 64 * 1024);
 }
+
+#if RAWFRAME_THREADS
+namespace {
+
+/// The deepest expression the language takes, compiled above a megabyte of the
+/// caller's frames.
+[[gnu::noinline]] bool compilesAboveAMegabyte(std::span<const SourceFile> files) {
+    std::array<volatile std::byte, std::size_t{1} << 20U> below;
+    for (std::size_t at = 0; at < below.size(); at += 1024) {
+        below[at] = std::byte{1};
+    }
+    const bool kCompiled = Program::compile(files, {}).has_value();
+    return kCompiled && below[0] == std::byte{1};
+}
+
+} // namespace
+
+RAWFRAME_TEST(TheThreadThatLoadsAGameHasTheStackItsScriptsTake) {
+    std::string deep = "module deep\n\nfn sum(a: i32) -> i32 {\n    return a";
+    for (int each = 0; each < 254; ++each) {
+        deep += " + a";
+    }
+    const std::array<SourceFile, 1> kFiles = {SourceFile{.path = "deep.kest", .text = deep + "\n}\n"}};
+    bool compiled = false;
+    execution::Companion beside{[&] {
+        compiled = compilesAboveAMegabyte(kFiles);
+    }};
+    beside.begin();
+    beside.finish();
+    RAWFRAME_EXPECT(compiled);
+}
+#endif
 
 RAWFRAME_TEST(TheStandardLibraryIsHandedLikeAnyFile) {
     const auto kRead = [](const std::string& path) {
