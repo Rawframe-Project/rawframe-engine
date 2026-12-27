@@ -135,6 +135,27 @@ void addLayer(const Pose& layer, double weight, Pose& pose, std::span<const std:
     }
 }
 
+/// The clip steps that the step at `from` plays, each once, in step order.
+std::vector<std::size_t> clipsReached(std::span<const CompiledGraph::Step> steps, std::size_t from) {
+    // A step's inputs are before it.
+    std::vector<bool> reached(from + 1, false);
+    reached[from] = true;
+    std::vector<std::size_t> clips;
+    for (std::size_t at = from + 1; at-- > 0;) {
+        if (!reached[at]) {
+            continue;
+        }
+        if (steps[at].clip.has_value()) {
+            clips.push_back(at);
+        }
+        for (const std::size_t kInput : steps[at].inputs) {
+            reached[kInput] = true;
+        }
+    }
+    std::ranges::reverse(clips);
+    return clips;
+}
+
 bool compared(Comparison comparison, double value, double with) {
     switch (comparison) {
     case Comparison::Equal:
@@ -203,6 +224,11 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
     // The clips that play by a loop not their own, each made once however many
     // nodes play it so: a file may name a large clip in every node.
     std::map<base::Bits128, std::shared_ptr<const Clip>> otherwise;
+    // And what nodes share: each clip bound to the skeleton, each mask's weights,
+    // and the clips each input of a machine reaches.
+    std::map<const Clip*, BoundClip> binds;
+    std::map<base::Bits128, Shared<double>> weights;
+    std::map<std::size_t, Shared<std::size_t>> reaches;
     for (const GraphNode* node : kOrder) {
         Step step;
         if (const auto* kClip = std::get_if<ClipNode>(&node->node)) {
@@ -223,7 +249,12 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                 }
                 clip = other;
             }
-            RAWFRAME_TRY_ASSIGN(BoundClip bound, BoundClip::bind(clip, skeleton, skeletonId));
+            auto known = binds.find(clip.get());
+            if (known == binds.end()) {
+                RAWFRAME_TRY_ASSIGN(BoundClip fresh, BoundClip::bind(clip, skeleton, skeletonId));
+                known = binds.emplace(clip.get(), std::move(fresh)).first;
+            }
+            const BoundClip& bound = known->second;
             for (std::size_t track = 0; track < clip->tracks.size() && skeleton.rootMotion.has_value(); ++track) {
                 if (bound.bone(track).value != 0) {
                     continue;
@@ -234,7 +265,7 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                     step.rootRotation = track;
                 }
             }
-            step.clip = std::move(bound);
+            step.clip = bound;
             step.loop = clip->loop;
             step.delta = clip->additive.has_value();
             step.speed = kLiteral(kClip->speed);
@@ -296,7 +327,12 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
             if (kNamed == masks.end() || kNamed->mask == nullptr) {
                 return unbound("a mask node's mask is among those the graph is compiled with");
             }
-            RAWFRAME_TRY_ASSIGN(step.mask, boneWeights(*kNamed->mask, skeleton, skeletonId));
+            Shared<double>& mask = weights[kMask->mask];
+            if (mask == nullptr) {
+                RAWFRAME_TRY_ASSIGN(std::vector<double> each, boneWeights(*kNamed->mask, skeleton, skeletonId));
+                mask = std::make_shared<const std::vector<double>>(std::move(each));
+            }
+            step.mask = mask;
             step.inputs.push_back(steps.at(kMask->inside.node));
             step.inputs.push_back(steps.at(kMask->outside.node));
         } else {
@@ -308,23 +344,12 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
             Machine machineStep{.entry = kStateOf(machine.entry), .moves = {}, .clips = {}};
             for (const State& state : machine.states) {
                 step.inputs.push_back(steps.at(state.from.node));
-                // The clips the state reaches, each once, in step order.
-                std::vector<std::size_t> reached;
-                std::vector<std::size_t> pending{step.inputs.back()};
-                while (!pending.empty()) {
-                    const std::size_t kAt = pending.back();
-                    pending.pop_back();
-                    if (std::ranges::contains(reached, kAt)) {
-                        continue;
-                    }
-                    reached.push_back(kAt);
-                    std::ranges::copy(made->steps_[kAt].inputs, std::back_inserter(pending));
+                Shared<std::size_t>& reached = reaches[step.inputs.back()];
+                if (reached == nullptr) {
+                    reached = std::make_shared<const std::vector<std::size_t>>(
+                        clipsReached(made->steps_, step.inputs.back()));
                 }
-                std::erase_if(reached, [&made](std::size_t each) {
-                    return !made->steps_[each].clip.has_value();
-                });
-                std::ranges::sort(reached);
-                machineStep.clips.push_back(std::move(reached));
+                machineStep.clips.push_back(reached);
             }
             for (const Transition& transition : machine.transitions) {
                 Move move{.from = std::nullopt,
@@ -396,17 +421,28 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
     if (std::ranges::adjacent_find(made->properties_, {}, &Property::binding) != made->properties_.end()) {
         return invalid("a field is animated as float or as discrete, not both");
     }
+    std::map<const Clip*, Shared<std::pair<std::size_t, std::size_t>>> fields;
     for (Step& step : made->steps_) {
-        for (std::size_t track = 0; step.clip.has_value() && track < step.clip->clip().tracks.size(); ++track) {
-            const std::optional<PropertyBinding>& property = step.clip->clip().tracks[track].property;
-            if (property.has_value()) {
-                step.propertyTracks.emplace_back(
-                    track,
-                    static_cast<std::size_t>(
-                        std::ranges::lower_bound(made->properties_, *property, {}, &Property::binding) -
-                        made->properties_.begin()));
-            }
+        if (!step.clip.has_value()) {
+            continue;
         }
+        const Clip& clip = step.clip->clip();
+        Shared<std::pair<std::size_t, std::size_t>>& known = fields[&clip];
+        if (known == nullptr) {
+            std::vector<std::pair<std::size_t, std::size_t>> tracks;
+            for (std::size_t track = 0; track < clip.tracks.size(); ++track) {
+                const std::optional<PropertyBinding>& property = clip.tracks[track].property;
+                if (property.has_value()) {
+                    tracks.emplace_back(
+                        track,
+                        static_cast<std::size_t>(
+                            std::ranges::lower_bound(made->properties_, *property, {}, &Property::binding) -
+                            made->properties_.begin()));
+                }
+            }
+            known = std::make_shared<const std::vector<std::pair<std::size_t, std::size_t>>>(std::move(tracks));
+        }
+        step.propertyTracks = known;
     }
     const auto kNumber = [&kParameter, &kLiteral](const Scalar& scalar) {
         return Stage::Number{.literal = kLiteral(scalar), .parameter = kParameter(scalar)};
@@ -558,7 +594,7 @@ void GraphInstance::weigh() {
             } else {
                 shares[machine.current] = 1.0;
             }
-        } else if (!step.mask.empty()) {
+        } else if (step.mask != nullptr) {
             // Both play in full: each owns its bones, and fires its events.
             std::ranges::fill(shares, 1.0);
         } else if (step.additive) {
@@ -732,10 +768,11 @@ void GraphInstance::blendRootMotion() {
             motions_[at] = motions_[step.inputs.front()];
             continue;
         }
-        if (!step.mask.empty()) {
-            maskShares = {step.mask.front(), 1.0 - step.mask.front()};
+        const bool kMasked = step.mask != nullptr && !step.mask->empty();
+        if (kMasked) {
+            maskShares = {step.mask->front(), 1.0 - step.mask->front()};
         }
-        motions_[at] = blendedMotion(moves, step.mask.empty() ? std::span<const double>{shares_[at]} : maskShares);
+        motions_[at] = blendedMotion(moves, kMasked ? maskShares : std::span<const double>{shares_[at]});
     }
     rootMotion_ = motions_.back();
 }
@@ -785,7 +822,7 @@ void GraphInstance::runMachine(std::size_t step,
         state.sinceLeft[state.source] = 0.0;
         state.current = move.to;
         if (move.resetPhase) {
-            for (const std::size_t kClip : machine.clips[move.to]) {
+            for (const std::size_t kClip : *machine.clips[move.to]) {
                 playheads_[kClip] = 0.0;
             }
         }
@@ -805,13 +842,13 @@ bool GraphInstance::heardIn(std::uint64_t event,
                             std::span<const std::pair<std::size_t, std::uint64_t>> heard) const {
     return std::ranges::contains(requests_, event) ||
            std::ranges::any_of(heard, [&](const std::pair<std::size_t, std::uint64_t>& each) {
-               return each.second == event && std::ranges::contains(machine.clips[state], each.first);
+               return each.second == event && std::ranges::contains(*machine.clips[state], each.first);
            });
 }
 
 std::size_t GraphInstance::leader(const CompiledGraph::Machine& machine, std::size_t state) const {
     // The clip that counts most in the state, the first of equals.
-    const std::vector<std::size_t>& clips = machine.clips[state];
+    const std::vector<std::size_t>& clips = *machine.clips[state];
     std::size_t made = clips.front();
     for (const std::size_t kClip : clips) {
         if (weights_[kClip] > weights_[made]) {
@@ -831,7 +868,7 @@ bool GraphInstance::holds(const CompiledGraph::Test& test,
     if (const auto* kEvent = std::get_if<EventCondition>(&test.condition)) {
         return heardIn(kEvent->event, machine, state, heard);
     }
-    if (machine.clips[state].empty()) {
+    if (machine.clips[state]->empty()) {
         // A state with no clip has no phase to reach and nothing to finish.
         return false;
     }
@@ -879,8 +916,8 @@ void PoseEvaluator::evaluate(const GraphInstance& instance, Pose& pose, std::spa
             if (!only.empty() && only[bone] == 0) {
                 continue;
             }
-            if (!step.mask.empty()) {
-                shares = {step.mask[bone], 1.0 - step.mask[bone]};
+            if (step.mask != nullptr) {
+                shares = {(*step.mask)[bone], 1.0 - (*step.mask)[bone]};
             }
             Transform sum{.translation = {}, .rotation = {0.0, 0.0, 0.0, 0.0}, .scale = {0.0, 0.0, 0.0}};
             const std::array<double, 4>* first = nullptr;
@@ -941,7 +978,10 @@ void PoseEvaluator::evaluateProperties(const GraphInstance& instance, std::vecto
         if (!(kWeight > 0.0)) {
             continue;
         }
-        for (const auto& [kTrack, kProperty] : kSteps[at].propertyTracks) {
+        if (kSteps[at].propertyTracks == nullptr) {
+            continue;
+        }
+        for (const auto& [kTrack, kProperty] : *kSteps[at].propertyTracks) {
             const Clip& clip = kSteps[at].clip->clip();
             const double kValue = sampleTrack(clip, clip.tracks[kTrack], instance.playheads_[at])[0];
             auto& [sum, total] = sums[kProperty];

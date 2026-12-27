@@ -4,6 +4,7 @@
 
 #include "rawframe/animation/errors.h"
 #include "rawframe/animation/instance.h"
+#include "rawframe/animation/mask.h"
 #include "rawframe/test/test.h"
 
 #include <cmath>
@@ -138,6 +139,41 @@ RAWFRAME_TEST(PropertiesAreWeighedAmongTheClipsThatAnimateThem) {
     RAWFRAME_EXPECT(dark.advance(0.0, events));
     evaluator.evaluateProperties(dark, values);
     RAWFRAME_EXPECT(values[0] == 1.0 && values[1] == 0.0);
+}
+
+RAWFRAME_TEST(NodesShareWhatTheirClipsMasksAndStatesHold) {
+    // Two nodes of one clip, two masks over them, and a machine with two states of
+    // one mask: a table each would make a small document take many megabytes. The
+    // second node is played first, as the upper mask's inside.
+    constexpr base::Bits128 kMaskId{3, 1};
+    const Graph kGraph{
+        .nodes = {GraphNode{.id = 1, .node = ClipNode{.clip = kDimId}},
+                  GraphNode{.id = 2, .node = ClipNode{.clip = kDimId}},
+                  GraphNode{.id = 3, .node = MaskNode{.mask = kMaskId, .inside = {.node = 1}, .outside = {.node = 2}}},
+                  GraphNode{.id = 4, .node = MaskNode{.mask = kMaskId, .inside = {.node = 2}, .outside = {.node = 3}}},
+                  GraphNode{.id = 5,
+                            .node = StateMachineNode{.states = {State{.name = "a", .from = {.node = 4}},
+                                                                State{.name = "b", .from = {.node = 4}}},
+                                                     .entry = "a"}},
+                  GraphNode{.id = 6, .node = OutputNode{.pose = {.node = 5}}}}};
+    const std::vector<NamedClip> kClips{{kDimId, std::make_shared<const Clip>(lamp(1.0, 3.0, 4.0))}};
+    const std::vector<NamedMask> kMasks{
+        {kMaskId,
+         std::make_shared<const Mask>(
+             Mask{.skeleton = kSkeletonId, .chains = {MaskChain{.root = kRoot, .descendants = true, .weight = 1.0}}})}};
+    const auto kMade = CompiledGraph::compile(kGraph, rig(), kSkeletonId, kClips, kMasks);
+    RAWFRAME_EXPECT(kMade.has_value());
+    if (!kMade.has_value()) {
+        return;
+    }
+    const auto kStep = [&kMade](std::uint64_t node) -> const CompiledGraph::Step& {
+        return (*kMade)->steps()[*(*kMade)->step(node)];
+    };
+    RAWFRAME_EXPECT(kStep(1).propertyTracks->size() == 2 && kStep(1).propertyTracks == kStep(2).propertyTracks);
+    RAWFRAME_EXPECT(kStep(3).mask->size() == 1 && kStep(3).mask == kStep(4).mask);
+    const std::vector<CompiledGraph::Shared<std::size_t>>& reached = kStep(5).machine->clips;
+    const std::vector<std::size_t> kBoth{*(*kMade)->step(2), *(*kMade)->step(1)};
+    RAWFRAME_EXPECT(*reached[0] == kBoth && reached[0] == reached[1]);
 }
 
 RAWFRAME_TEST(AFieldIsFloatOrDiscreteNotBoth) {

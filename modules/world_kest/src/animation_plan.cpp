@@ -73,7 +73,7 @@ std::optional<schema::FieldType> played(kest::FieldKind kind, animation::Channel
 }
 
 /// The clips, masks and skeletons a game's animators name, each read and kept
-/// once however many name it.
+/// once however many name it, and the graphs, each compiled once.
 class Documents {
 public:
     explicit Documents(const GameFiles& files) noexcept : files_(files) {
@@ -98,6 +98,17 @@ public:
         return kept;
     }
 
+    /// The compiled graph of an animator's document and its clips' skeleton, by the
+    /// document's path; none until one is kept there.
+    struct Compiled {
+        std::shared_ptr<const animation::CompiledGraph> graph;
+        std::shared_ptr<const animation::Skeleton> skeleton;
+        std::optional<base::Bits128> skeletonId;
+    };
+    [[nodiscard]] Compiled& compiled(const std::string& path) {
+        return compiled_[path];
+    }
+
 private:
     template <typename Document> using Kept = std::map<base::Bits128, std::shared_ptr<const Document>>;
 
@@ -118,28 +129,27 @@ private:
     Kept<animation::Clip> others_;
     Kept<animation::Mask> masks_;
     Kept<animation::Skeleton> skeletons_;
+    std::map<std::string, Compiled> compiled_;
 };
 
-result::Result<world_animation::AnimatorSettings> animatorSettings(const GameFiles& files,
-                                                                   Documents& documents,
-                                                                   std::span<const kest::TypeLayout> layouts,
-                                                                   const GameAnimator& animator) {
-    const GameDescription& game = files.description();
-    RAWFRAME_TRY_ASSIGN(const std::string_view kGraphText, files.animatorGraph(animator.path));
+/// Reads and compiles the graph at `path` with the clips and masks it names.
+result::Result<Documents::Compiled>
+compiledGraph(const GameFiles& files, Documents& documents, const std::string& path) {
+    RAWFRAME_TRY_ASSIGN(const std::string_view kGraphText, files.animatorGraph(path));
     auto graph = animation::readGraph(kGraphText);
     if (!graph.has_value()) {
-        return within(std::move(graph).error(), animator.path);
+        return within(std::move(graph).error(), path);
     }
     std::vector<animation::NamedClip> clips;
     std::optional<base::Bits128> skeletonId;
     for (const base::Bits128 kId : animation::clipsOf(*graph)) {
         auto clip = documents.clip(kId);
         if (!clip.has_value()) {
-            return within(std::move(clip).error(), animator.path);
+            return within(std::move(clip).error(), path);
         }
         if ((*clip)->skeleton.has_value()) {
             if (skeletonId.has_value() && *skeletonId != *(*clip)->skeleton) {
-                return refuse("an animator's clips animate one skeleton", animator.path);
+                return refuse("an animator's clips animate one skeleton", path);
             }
             skeletonId = (*clip)->skeleton;
         }
@@ -151,7 +161,7 @@ result::Result<world_animation::AnimatorSettings> animatorSettings(const GameFil
         if (kOther) {
             auto other = documents.otherLoop(kId);
             if (!other.has_value()) {
-                return within(std::move(other).error(), animator.path);
+                return within(std::move(other).error(), path);
             }
             named.other = *other;
         }
@@ -162,7 +172,7 @@ result::Result<world_animation::AnimatorSettings> animatorSettings(const GameFil
     if (skeletonId.has_value()) {
         auto read = documents.skeleton(*skeletonId);
         if (!read.has_value()) {
-            return within(std::move(read).error(), animator.path);
+            return within(std::move(read).error(), path);
         }
         skeleton = *read;
     }
@@ -170,17 +180,31 @@ result::Result<world_animation::AnimatorSettings> animatorSettings(const GameFil
     for (const base::Bits128 kId : animation::masksOf(*graph)) {
         auto mask = documents.mask(kId);
         if (!mask.has_value()) {
-            return within(std::move(mask).error(), animator.path);
+            return within(std::move(mask).error(), path);
         }
         masks.push_back(animation::NamedMask{.id = kId, .mask = *mask});
     }
     auto compiled =
         animation::CompiledGraph::compile(*graph, *skeleton, skeletonId.value_or(base::Bits128{}), clips, masks);
     if (!compiled.has_value()) {
-        return within(std::move(compiled).error(), animator.path);
+        return within(std::move(compiled).error(), path);
     }
+    return Documents::Compiled{
+        .graph = std::move(*compiled), .skeleton = std::move(skeleton), .skeletonId = skeletonId};
+}
 
-    world_animation::AnimatorSettings settings{.id = animator.id, .graph = std::move(*compiled)};
+result::Result<world_animation::AnimatorSettings> animatorSettings(const GameFiles& files,
+                                                                   Documents& documents,
+                                                                   std::span<const kest::TypeLayout> layouts,
+                                                                   const GameAnimator& animator) {
+    const GameDescription& game = files.description();
+    Documents::Compiled& known = documents.compiled(animator.path);
+    if (known.graph == nullptr) {
+        RAWFRAME_TRY_ASSIGN(known, compiledGraph(files, documents, animator.path));
+    }
+    const std::shared_ptr<const animation::Skeleton>& skeleton = known.skeleton;
+    const std::optional<base::Bits128>& skeletonId = known.skeletonId;
+    world_animation::AnimatorSettings settings{.id = animator.id, .graph = known.graph};
     // Each field the clips animate: a game component's, by its identity,
     // and a field of the kind its track plays, by its name.
     for (const animation::CompiledGraph::Property& property : settings.graph->properties()) {
