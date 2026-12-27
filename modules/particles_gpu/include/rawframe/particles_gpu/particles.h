@@ -71,7 +71,9 @@ static_assert(sizeof(LightBlock) == 4032, "the particles' shaders read the light
 /// The view as the shaders read it (std140): its projection of the
 /// World relative to the eye (column-major); the eye's right and up in the
 /// World's axes; and the near plane, and one where the view is flat, facing
-/// straight down its forward (a canvas's).
+/// straight down its forward (a canvas's), and which side of the panes is drawn,
+/// one for what lies past them, two for what is nearer, nought where there are
+/// none: `Particles` fills that.
 struct ViewBlock {
     std::array<float, 16> viewProjection{};
     std::array<float, 4> right{};
@@ -170,6 +172,14 @@ struct LandMaps {
     std::uint64_t heights = 0;
 };
 
+/// The panes that the host draws after `Particles::declare`: their nearest depth
+/// (reversed-Z, nought where none is). What lies nearer than that is left out, and
+/// drawn by `declareNearer`, where the host says that there may be some.
+struct Panes {
+    std::uint64_t depth = 0;
+    bool nearer = false;
+};
+
 /// What a frame's draws take from the host, each named as
 /// `render::requestKey` names ids: the picture they draw over, kept; the
 /// exposure (a buffer whose second number multiplies the emission), or
@@ -178,7 +188,7 @@ struct LandMaps {
 /// nothing; the sun's shadow map (a depth, its cascades two by two), or
 /// none where `LightBlock` names no cascade; the far land's maps, or none
 /// where it names none; the lamps, or none where
-/// `LightBlock` names none; and the region of the picture they draw in, its left, top, width, and
+/// `LightBlock` names none; the panes, or none; and the region of the picture they draw in, its left, top, width, and
 /// height in pixels (a local player's in split-screen), or none for the whole.
 struct Drawing {
     std::uint64_t picture = 0;
@@ -190,6 +200,7 @@ struct Drawing {
     std::optional<std::uint64_t> sunMap;
     std::optional<LandMaps> land;
     std::optional<Lamps> lamps;
+    std::optional<Panes> panes;
     std::optional<std::array<std::uint32_t, 4>> region;
     /// The most to upload of the emitters and ribbons (`uploadBytesOf`).
     std::uint64_t uploadBytes = std::numeric_limits<std::uint64_t>::max();
@@ -231,8 +242,14 @@ public:
                            const ViewBlock& view,
                            const Drawing& with);
 
-    /// Its passes recorded, in the order they were added.
+    /// Where `with` named panes and something nearer: that joins the frame, over
+    /// what the host has drawn since.
+    result::Status declareNearer();
+
+    /// Its passes recorded, in the order they were added; those of `declareNearer`
+    /// by `recordNearer`.
     result::Status record();
+    result::Status recordNearer();
     /// The open frame was submitted, or dropped (`false`): what it wrote is on the
     /// device only once submitted.
     void ended(bool submitted) noexcept;

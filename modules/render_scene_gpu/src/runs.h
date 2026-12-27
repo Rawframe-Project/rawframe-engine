@@ -102,6 +102,10 @@ result::Status drawRun(mrhiDevice* native,
                        mrhiResourceId shared,
                        std::optional<BufferFrom>& placed);
 
+/// Whether light comes through any of `runs` by its material's own program,
+/// which reads what lies behind it.
+[[nodiscard]] bool transmits(const Runs& runs) noexcept;
+
 /// A shadow square's casters: the solid by mesh, the masked by mesh and
 /// texture, cut.
 struct Casters {

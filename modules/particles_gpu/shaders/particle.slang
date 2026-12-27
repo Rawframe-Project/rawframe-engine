@@ -190,6 +190,9 @@ struct Exposure
 [[vk::binding(21, 0)]] Texture2D<float4> landMap;
 // And how high the land is.
 [[vk::binding(22, 0)]] Texture2D<float4> landHeights;
+// The nearest depth of the panes that are drawn between the two sides of
+// `lens.z`; any depth where that is nought.
+[[vk::binding(23, 0)]] DepthTexture2D panes;
 // For "put" alone, in the places of two others: a body's particles added up, and
 // how thick they are together.
 [[vk::binding(15, 0)]] Texture2D weighedLight;
@@ -866,6 +869,14 @@ float3x3 sunAcross()
     return float3x3(beside, cross(beside, toSun), toSun);
 }
 
+// The most a thickness may be.
+static const float kThickest = 10000.0;
+
+// What the small pictures keep of a thickness. Added up in 16 bits, some 650 of the
+// thickest puffs over one cell were not finite, and between such a cell and an empty
+// one a read is no number. So kept, all the particles of a frame are.
+static const float kKept = 1.0 / 128.0;
+
 // How deep `sunward` lies in its body toward the sun, in free paths of light.
 float sunDeep(float3 sunward, float4 sunken, float channel)
 {
@@ -878,17 +889,12 @@ float sunDeep(float3 sunward, float4 sunken, float channel)
     const float2 within = clamp(seen.xy / sunken.w + 0.5, half, 1.0 - half);
     const float2 at = (float2(float(uint(channel) & 1u), float(uint(channel) >> 1u)) + within) / kSunBodies;
     const float2 ends = sunBounds.SampleLevel(billowsSampler, at, 0.0).xy;
-    // What many thick puffs add up to is not finite there.
-    const float4 steps = min(sunSteps.SampleLevel(billowsSampler, at, 0.0), float4(kThickest));
+    const float4 steps = min(sunSteps.SampleLevel(billowsSampler, at, 0.0) / kKept, float4(kThickest));
     // Four straight pieces, one after the other.
     const float down = clamp((ends.x - seen.z) / max(ends.x + ends.y, 1e-3), 0.0, 1.0) * 4.0;
     const float4 taken = clamp(float4(down, down - 1.0, down - 2.0, down - 3.0), 0.0, 1.0);
     return dot(taken, float4(steps.x, steps.yzw - steps.xyz));
 }
-
-// The most the map may tell, for what thousands of thick ones add up to is not
-// finite there.
-static const float kThickest = 10000.0;
 
 // The lit bodies in a row of `thicknessMap`.
 static const float kThickBodies = 2.0;
@@ -918,7 +924,7 @@ float2 withinView(float3 placed)
 float thickAt(float3 placed, uint channel)
 {
     const float2 at = squareAt(withinView(placed), channel, kThickCells);
-    return min(wholeMap.SampleLevel(billowsSampler, at, 0.0).x, kThickest);
+    return min(wholeMap.SampleLevel(billowsSampler, at, 0.0).x / kKept, kThickest);
 }
 
 // The thickest that is told apart before a place: past it nothing is seen of it,
@@ -950,7 +956,7 @@ float seenBy(float3 placed, uint channel, float ahead)
     float4 seen;
     for (int each = 0; each < 4; ++each)
     {
-        const float4 steps = thicknessMap.Load(int3(from + int2(each & 1, each >> 1), 0));
+        const float4 steps = thicknessMap.Load(int3(from + int2(each & 1, each >> 1), 0)) / kKept;
         seen[each] = exp(-min(dot(min(steps, float4(kThickest)), counts), kUnseen));
     }
     const float2 columns = lerp(seen.xz, seen.yw, between.x);
@@ -964,7 +970,7 @@ float seenBy(float3 placed, uint channel, float ahead)
 float seenAmong(float3 placed, uint channel, float ahead)
 {
     const float2 within = withinView(placed);
-    const float4 steps = thicknessMap.SampleLevel(billowsSampler, squareAt(within, channel, kThickCells), 0.0);
+    const float4 steps = thicknessMap.SampleLevel(billowsSampler, squareAt(within, channel, kThickCells), 0.0) / kKept;
     return exp(-min(dot(min(steps, float4(kThickest)), countsBefore(within, channel, ahead)), kUnseen));
 }
 
@@ -1194,6 +1200,15 @@ float4 shownOf(Corner corner)
     if (corner.position.z < behind)
     {
         discard;
+    }
+    // Past the panes before they are drawn, and nearer than one after.
+    if (view.lens.z > 0.5)
+    {
+        const float pane = panes.Load(int3(texel, 0));
+        if ((pane > 0.0 && corner.position.z > pane) != (view.lens.z > 1.5))
+        {
+            discard;
+        }
     }
     const float fade =
         behind > 0.0 ? clamp((view.lens.x / behind - view.lens.x / corner.position.z) / corner.soft, 0.0, 1.0) : 1.0;
@@ -1469,8 +1484,8 @@ Thicknesses thick(ThickCorner corner)
     const float4 before = float4(clamp((places - ahead) / (2.0 * reach) + 0.5, 0.0, 1.0), 1.0);
     // What of it is behind the eye.
     const float past = clamp(0.5 - ahead / (2.0 * reach), 0.0, 1.0);
-    made.before = thick * max(before - past, 0.0);
-    made.whole *= 1.0 - past;
+    made.before = thick * max(before - past, 0.0) * kKept;
+    made.whole *= (1.0 - past) * kKept;
     return made;
 }
 
@@ -1537,5 +1552,5 @@ float4 sunQuarters(SunCorner corner) : SV_Target0
     // What is seen through by its material holds as much less of the light.
     const float drawn = clamp(material.color.a + material.colorTexture.a, 0.0, 1.0);
     const float thick = corner.ball.z * drawn * (1.0 - smoothstep(0.5, 1.0, length(corner.shape)));
-    return thick * clamp((corner.ball.x + reach - quarters) / max(2.0 * reach, 1e-3), 0.0, 1.0);
+    return kKept * thick * clamp((corner.ball.x + reach - quarters) / max(2.0 * reach, 1e-3), 0.0, 1.0);
 }

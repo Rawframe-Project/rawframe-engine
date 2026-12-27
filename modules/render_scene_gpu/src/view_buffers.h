@@ -8,7 +8,9 @@
 #include "blocks.h"
 #include "meshes.h"
 #include "models.h"
+#include "panes.h"
 #include "rawframe/cover_gpu/plan.h"
+#include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/result/result.h"
 #include "runs.h"
@@ -21,6 +23,8 @@
 
 namespace rawframe::render_scene_gpu {
 
+class ShadowPasses;
+
 struct ViewBuffers {
     Placed placed;
     FrameBlock block;
@@ -32,6 +36,7 @@ struct ViewBuffers {
     std::vector<render_scene::MaterialBlob> materials;
     /// The air the wind's sources move, behind the materials in their buffer.
     std::vector<render_scene::AirRow> moved;
+    PaneSides sides;
     mrhiResourceId instances{};
     mrhiResourceId blockResource{};
     mrhiResourceId skyResource{};
@@ -54,6 +59,9 @@ struct ViewBuffers {
     /// added to `writes`. The blocks may still change until they are written.
     result::Status declare(mrhiDevice* native, std::vector<mrhiAccess>& writes);
     result::Status write(mrhiDevice* native, mrhiPassId upload) const;
+
+    /// The lamps as the particles take them, whose shadows `shadows` draws.
+    [[nodiscard]] particles_gpu::Lamps particleLamps(const ShadowPasses& shadows) const noexcept;
 
     /// What any pass drawing these models reads of them, a shadow's too; and
     /// what the lit passes read besides.

@@ -793,12 +793,11 @@ struct SceneRenderer::State {
                              0};
         // Where a translucent model transmits, a copy of what lies behind
         // it for it to read.
-        const bool kTransmits = std::ranges::any_of(now.placed.translucentRuns, [](const Run& run) {
-            return run.program != nullptr && run.program->transmits;
-        });
+        const bool kTransmits = transmits(now.placed.translucentRuns);
         // Its levels halved by the bloom's halving, once its pipelines are
         // made, so a rough model blurs what it lets through.
         RAWFRAME_TRY_ASSIGN(const bool kHalving, made(open, kTransmission, kTransmits, Effect::Bloom));
+        now.sides = paneSidesOf(*frame, kUsable, now.block.viewProjection, kSamples);
         // With the ambient occlusion, the reflections, what casts nothing to
         // tell, or mirrors asked about, each point's surface beside its depth.
         RAWFRAME_TRY(models->declare(open.width,
@@ -810,7 +809,8 @@ struct SceneRenderer::State {
                                      {.waters = !now.placed.waterRuns.empty(),
                                       .transmits = kTransmits,
                                       .blurred = kHalving,
-                                      .translucent = !now.placed.translucentRuns.empty()}));
+                                      .translucent = !now.placed.translucentRuns.empty(),
+                                      .parted = now.sides.past}));
         // Each material's own program's pipelines, as this frame draws its
         // models; until they are made, the engine's own draw them.
         const bool kDecaled = decalAtlas->drawn() > 0;
@@ -896,6 +896,7 @@ struct SceneRenderer::State {
             models->solidDepth(), models->surfaces(), models->surfaced(), *land, resourceOf(textures->resource(0))));
         RAWFRAME_TRY(shades->addPasses(reads, models->solidDepth(), models->surfaces()));
         RAWFRAME_TRY(models->addWaterPrepass(reads));
+        RAWFRAME_TRY(models->addPanePrepass(reads));
         // Behind every depth that may hide a mirror, or hold it.
         sight->addPass(open, models->depth(), models->surfaces());
         RAWFRAME_TRY(reflecting->addPasses(
@@ -911,30 +912,27 @@ struct SceneRenderer::State {
         }
         sample(litReads, shades->left(), shades->enabled());
         RAWFRAME_TRY(models->addLitPass(litReads));
-        RAWFRAME_TRY(shades->addKeeping(models->motion()));
-        // The trails and beams, then the particles, over the models' light before
-        // anything reads it, through the device half the canvas's share.
+        // The trails, beams and particles, by the device half that the canvas's share.
         particles_gpu::ViewBlock particleView = particleViewOf(*frame, now.block);
         probeAtlas->giveRooms(particleView.light, *frame);
         land->shade(particleView.light, *frame);
-        RAWFRAME_TRY(particles->declare(
-            frame->particles,
-            particleMaterialsOf(now.materials, frame->textures, *textures, *pipelines),
-            particleView,
-            {.picture = keyOf(models->scene()),
-             .size = {open.width, open.height},
-             .exposure = keyOf(metering->exposure()),
-             .depth = keyOf(models->depth()),
-             .sunMap = keyOf(shadows->sunMap()),
-             .land = land->forParticles(),
-             .lamps = particles_gpu::Lamps{.map = keyOf(shadows->lightMap()),
-                                           .squares = {keyOf(shadows->squares()), shadows->squareBytes()},
-                                           .lamps = {keyOf(now.lightsResource), now.lights.size() * sizeof(LightBlock)},
-                                           .ranges = {keyOf(now.rangesResource), now.ranges.size() * 4},
-                                           .indices = {keyOf(now.indicesResource), now.indices.size() * 4}},
-             .uploadBytes = kParticleBytes,
-             .timed = &open}));
+        RAWFRAME_TRY(particles->declare(frame->particles,
+                                        particleMaterialsOf(now.materials, frame->textures, *textures, *pipelines),
+                                        particleView,
+                                        {.picture = keyOf(models->scene()),
+                                         .size = {open.width, open.height},
+                                         .exposure = keyOf(metering->exposure()),
+                                         .depth = keyOf(models->depth()),
+                                         .sunMap = keyOf(shadows->sunMap()),
+                                         .land = land->forParticles(),
+                                         .lamps = now.particleLamps(*shadows),
+                                         .panes = particlePanesOf(now.sides, models->panes()),
+                                         .uploadBytes = kParticleBytes,
+                                         .timed = &open}));
         unfinished = unfinished || particles->waits();
+        RAWFRAME_TRY(models->addPartedGlass(litReads));
+        RAWFRAME_TRY(particles->declareNearer());
+        RAWFRAME_TRY(shades->addKeeping(models->motion()));
         RAWFRAME_TRY(capturing->declare({models->scene(), models->solidDepth()}, open.width, open.height, *frame));
         RAWFRAME_TRY(metering->addPasses(models->scene()));
         RAWFRAME_TRY(temporal->addPass(models->scene(), models->motion(), models->depth()));
@@ -1161,11 +1159,14 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(contact->record(*pipelines));
         RAWFRAME_TRY(shades->record(*pipelines, table, resourceOf(textures->resource(0))));
         RAWFRAME_TRY(models->recordWaterPrepass(kDrawing));
+        RAWFRAME_TRY(models->recordPanePrepass(kDrawing));
         sight->record(*pipelines);
         RAWFRAME_TRY(reflecting->record(*pipelines));
         RAWFRAME_TRY(models->recordLit(kDrawing, decalAtlas->drawn() > 0, skyBinding));
-        RAWFRAME_TRY(shades->recordKeeping(*pipelines, table));
         RAWFRAME_TRY(particles->record());
+        RAWFRAME_TRY(models->recordPartedGlass(kDrawing, decalAtlas->drawn() > 0));
+        RAWFRAME_TRY(particles->recordNearer());
+        RAWFRAME_TRY(shades->recordKeeping(*pipelines, table));
         RAWFRAME_TRY(capturing->record());
         RAWFRAME_TRY(metering->record(*pipelines, models->scene(), now.width, now.height));
         RAWFRAME_TRY(temporal->record(*pipelines, models->scene(), models->motion()));

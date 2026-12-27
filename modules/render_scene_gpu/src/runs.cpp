@@ -202,6 +202,12 @@ Look lookOf(const render_scene::SceneFrame& scene, std::uint32_t material) noexc
     return look;
 }
 
+bool transmits(const Runs& runs) noexcept {
+    return std::ranges::any_of(runs, [](const Run& run) {
+        return run.program != nullptr && run.program->transmits;
+    });
+}
+
 Placed placeDraws(const render_scene::SceneFrame& scene,
                   const std::map<std::uint64_t, const HeldMesh*>& usable,
                   std::uint64_t& modelsLeftOut,

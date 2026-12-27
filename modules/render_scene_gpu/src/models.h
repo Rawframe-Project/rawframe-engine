@@ -57,6 +57,10 @@ public:
         bool transmits = false;
         bool blurred = false;
         bool translucent = false;
+        /// Whether something is drawn between the opaque models and the
+        /// translucent, which then have a depth of their own for it and a pass
+        /// that is added after it (`addPartedGlass`).
+        bool parted = false;
     };
 
     /// The targets declared for a frame of `width` by `height`, taking
@@ -82,6 +86,12 @@ public:
     /// the translucent models, reading that. Its picture holds nothing at first
     /// where it is `open`, no light and no cover.
     result::Status addLitPass(const std::vector<mrhiAccess>& reads, bool open = false);
+    /// Where they are parted, else nothing: the nearest depth of the translucent
+    /// models, before what reads it (`panes`); and, after the lit pass and what is
+    /// drawn over it, the copy and the translucent models, reading `reads` as that
+    /// pass does.
+    result::Status addPanePrepass(const std::vector<mrhiAccess>& reads);
+    result::Status addPartedGlass(const std::vector<mrhiAccess>& reads);
 
     /// The prepass recorded, the masked runs cut, and the depth
     /// resolved unless nothing reads it.
@@ -105,12 +115,17 @@ public:
     /// halved from the one before by the bloom's halving; by the
     /// twins that lay decals when `decaled`.
     result::Status recordLit(const Drawing& with, bool decaled, std::span<const mrhiBinding> sky);
+    /// Those of parted ones.
+    result::Status recordPanePrepass(const Drawing& with);
+    result::Status recordPartedGlass(const Drawing& with, bool decaled);
 
     [[nodiscard]] mrhiResourceId scene() const noexcept;
     [[nodiscard]] mrhiResourceId motion() const noexcept;
     [[nodiscard]] mrhiResourceId depth() const noexcept;
     /// The opaque models' alone; `depth` where none reaches behind.
     [[nodiscard]] mrhiResourceId solidDepth() const noexcept;
+    /// The translucent models' own, nought where none is; none unless parted.
+    [[nodiscard]] mrhiResourceId panes() const noexcept;
     [[nodiscard]] mrhiResourceId surfaces() const noexcept;
     /// Beside the surfaces, the normals their materials bent.
     [[nodiscard]] mrhiResourceId bent() const noexcept;
@@ -149,6 +164,11 @@ private:
     /// The light made so far copied into `behind_`, in `pass`.
     result::Status addBehindCopy(mrhiPassId& pass);
     result::Status recordBehindCopy(mrhiPassId pass);
+    result::Status addGlass(const std::vector<mrhiAccess>& reads);
+    result::Status recordGlass(const Drawing& with, bool decaled);
+    /// The translucent models drawn over `behind_` or, where none of them reads
+    /// it, in `pass`, which has begun.
+    result::Status drawGlass(const Drawing& with, bool decaled, mrhiPassId pass);
 
     const PassTimer* timer_ = nullptr;
     std::string_view depthNamed_;
@@ -161,6 +181,7 @@ private:
     mrhiResourceId motion_{};
     mrhiResourceId depth_{};
     mrhiResourceId solidDepth_{};
+    mrhiResourceId panes_{};
     mrhiResourceId surfaces_{};
     mrhiResourceId bent_{};
     mrhiResourceId sampledScene_{};
@@ -176,6 +197,7 @@ private:
     /// depth and light, and its passes.
     mrhiPassId depthCopying_{};
     mrhiPassId waterPrepass_{};
+    mrhiPassId panePrepass_{};
     mrhiPassId belowCopying_{};
     mrhiPassId water_{};
     /// The copy of what lies behind, the pass copying it for the models that

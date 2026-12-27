@@ -301,6 +301,10 @@ struct Particles::State {
     /// is plain and lies before all bodies, then each body and what is plain and
     /// lies past none farther (`layOut`).
     std::vector<Layer> layers;
+    /// The same over the panes, for what lies nearer than they do, and what the
+    /// passes of both read.
+    std::vector<Layer> nearerLayers;
+    std::vector<mrhiAccess> layerReads;
     std::array<std::vector<particles::Turn>, (2 * particles::kBodyChannels) + 1> turns;
     std::size_t apart = 0;
     /// The body put together, and how thick it is there.
@@ -321,6 +325,8 @@ struct Particles::State {
     mrhiResourceId ribbonsResource{};
     mrhiResourceId materialsResource{};
     mrhiResourceId viewResource{};
+    mrhiResourceId nearerViewResource{};
+    mrhiResourceId panes{};
     mrhiResourceId depth{};
     mrhiResourceId sunMap{};
     mrhiResourceId landMap{};
@@ -686,6 +692,7 @@ struct Particles::State {
         together.clear();
         records.clear();
         leftOut = 0;
+        nearerLayers.clear();
         waits = false;
         blocks.clear();
         points.clear();
@@ -741,6 +748,10 @@ struct Particles::State {
         std::vector<mrhiAccess> writes;
         RAWFRAME_TRY(declareBuffer(materialBlocks.size(), materialsResource, writes));
         RAWFRAME_TRY(declareBuffer(sizeof(ViewBlock), viewResource, writes));
+        view.lens[2] = with.panes.has_value() ? 1.0F : 0.0F;
+        if (with.panes.has_value()) {
+            RAWFRAME_TRY(declareBuffer(sizeof(ViewBlock), nearerViewResource, writes));
+        }
         if (emitting) {
             RAWFRAME_TRY(declareBuffer(blocks.size(), blocksResource, writes));
             RAWFRAME_TRY(declareBuffer(recordBytes(), recordsResource, writes));
@@ -768,6 +779,7 @@ struct Particles::State {
             depth = resourceOf(*with.depth);
         }
         sunMap = with.sunMap.has_value() ? resourceOf(*with.sunMap) : depth;
+        panes = with.panes.has_value() ? resourceOf(with.panes->depth) : depth;
         const LandMaps kLand = landOf(with, materials);
         landMap = resourceOf(kLand.reaches);
         landHeights = resourceOf(kLand.heights);
@@ -809,6 +821,11 @@ struct Particles::State {
             behind.resource = sunMap;
             reads.push_back(behind);
         }
+        if (with.panes.has_value()) {
+            behind.resource = panes;
+            reads.push_back(behind);
+            reads.push_back(wholeOf(nearerViewResource, mrhi_accessUniform));
+        }
         if (with.lamps.has_value()) {
             behind.resource = lampMap;
             reads.push_back(behind);
@@ -842,13 +859,26 @@ struct Particles::State {
             }
         }
         RAWFRAME_TRY(declareLight(reads));
-        return declareLayers(reads);
+        layerReads = std::move(reads);
+        RAWFRAME_TRY(declareBodies());
+        return declareLayers(layers);
     }
 
-    /// The passes that put each lit body together and draw over the host's picture,
-    /// all of which may read `reads`. The bodies share the pictures they are put
-    /// together in, one after another.
-    result::Status declareLayers(std::vector<mrhiAccess>& reads) {
+    /// The same layers once more, over the panes.
+    result::Status declareNearer() {
+        if (layers.empty() || !with.panes.has_value() || !with.panes->nearer) {
+            return {};
+        }
+        nearerLayers = layers;
+        for (Layer& each : nearerLayers) {
+            each.weighing.reset();
+            each.drawing.reset();
+        }
+        return declareLayers(nearerLayers);
+    }
+
+    /// What each lit body in turn is put together in.
+    result::Status declareBodies() {
         if (layers.size() > 1) {
             mrhiTextureDef def = mrhiDefaultTextureDef();
             def.width = with.size[0];
@@ -861,9 +891,16 @@ struct Particles::State {
                 }
             }
         }
+        return {};
+    }
+
+    /// The passes that put each lit body together and draw over the host's picture,
+    /// all of which may read what `layerReads` has.
+    result::Status declareLayers(std::vector<Layer>& these) {
+        std::vector<mrhiAccess> reads = layerReads;
         const std::size_t kReads = reads.size();
-        for (std::size_t at = 0; at < layers.size(); ++at) {
-            Layer& layer = layers[at];
+        for (std::size_t at = 0; at < these.size(); ++at) {
+            Layer& layer = these[at];
             reads.resize(kReads);
             if (layer.weighed > 0) {
                 mrhiPassDef def = mrhiDefaultPassDef();
@@ -1000,7 +1037,7 @@ struct Particles::State {
                             std::optional<std::uint32_t> textured,
                             bool Together::* wanted,
                             std::optional<mrhiResourceId> ends) {
-        std::array<mrhiBinding, 23> table = tableOf();
+        std::array<mrhiBinding, 24> table = tableOf();
         // A ribbon's alone; any uniform block stands there.
         table[1] = bufferAt(1, viewResource, sizeof(ViewBlock));
         table[2] = bufferAt(2, recordsResource, recordBytes());
@@ -1065,6 +1102,8 @@ struct Particles::State {
     result::Status recordUpload() {
         constexpr std::array<float, 4> kExposure = {0, 1, 0, 0};
         const mrhiPassId kPass = *uploadPass;
+        ViewBlock nearerView = view;
+        nearerView.lens[2] = 2;
         if (const mrhiResult kOutcome = mrhiPass_Begin(native, kPass); kOutcome != mrhi_success) {
             return failed("the particles' upload could not begin", kOutcome);
         }
@@ -1072,6 +1111,9 @@ struct Particles::State {
             (outcome = mrhiPass_WriteBuffer(native, kPass, viewResource, 0, &view, sizeof(view))) != mrhi_success ||
             (outcome = mrhiPass_WriteBuffer(
                  native, kPass, materialsResource, 0, materialBlocks.data(), materialBlocks.size())) != mrhi_success ||
+            (with.panes.has_value() &&
+             (outcome = mrhiPass_WriteBuffer(native, kPass, nearerViewResource, 0, &nearerView, sizeof(nearerView))) !=
+                 mrhi_success) ||
             (!with.exposure.has_value() &&
              (outcome = mrhiPass_WriteBuffer(native, kPass, exposure, 0, kExposure.data(), sizeof(kExposure))) !=
                  mrhi_success) ||
@@ -1106,8 +1148,8 @@ struct Particles::State {
     }
 
     /// What every draw binds, its emitter or ribbon and its material aside.
-    [[nodiscard]] std::array<mrhiBinding, 23> tableOf() const noexcept {
-        std::array<mrhiBinding, 23> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
+    [[nodiscard]] std::array<mrhiBinding, 24> tableOf() const noexcept {
+        std::array<mrhiBinding, 24> table = {bufferAt(0, viewResource, sizeof(ViewBlock)),
                                              bufferAt(1, {}, sizeof(EmitterBlock)),
                                              bufferAt(2, {}, 0),
                                              bufferAt(3, exposure, 16),
@@ -1129,7 +1171,8 @@ struct Particles::State {
                                              textureAt(19),
                                              textureAt(20),
                                              textureAt(21),
-                                             textureAt(22)};
+                                             textureAt(22),
+                                             depthAt(23, panes)};
         table[21].resource = landMap;
         table[22].resource = landHeights;
         table[19].resource = wayEnds;
@@ -1141,7 +1184,7 @@ struct Particles::State {
     }
 
     /// A draw's material bound: its block, and its textures.
-    static void bindMaterial(std::array<mrhiBinding, 23>& table, const Material& material, std::uint32_t place) {
+    static void bindMaterial(std::array<mrhiBinding, 24>& table, const Material& material, std::uint32_t place) {
         table[4].offset = place * kBlockStride;
         table[6].resource = resourceOf(material.color.texture);
         table[7].sampler = samplerOf(material.color.sampler);
@@ -1155,7 +1198,7 @@ struct Particles::State {
     /// picture, `these` of `together`, with `pipeline` for all of them or each its
     /// own blend's.
     result::Status drawTogether(mrhiPassId pass,
-                                std::array<mrhiBinding, 23>& table,
+                                std::array<mrhiBinding, 24>& table,
                                 std::span<const Together> these,
                                 std::optional<mrhiGraphicsPipelineId> pipeline) {
         // A ribbon's alone; any uniform block stands there.
@@ -1187,7 +1230,7 @@ struct Particles::State {
     }
 
     /// Each ribbon, two triangles between each point and the next.
-    result::Status drawRibbons(mrhiPassId pass, std::array<mrhiBinding, 23>& table) {
+    result::Status drawRibbons(mrhiPassId pass, std::array<mrhiBinding, 24>& table) {
         table[1].resource = ribbonsResource;
         table[2] = bufferAt(2, pointsResource, points.size() * kPointBytes);
         std::optional<Blend> blending;
@@ -1215,7 +1258,7 @@ struct Particles::State {
 
     /// The body put together, laid over the host's picture where it is seen.
     result::Status
-    putDown(mrhiPassId pass, std::array<mrhiBinding, 23> table, const std::array<std::uint32_t, 4>& seen) {
+    putDown(mrhiPassId pass, std::array<mrhiBinding, 24> table, const std::array<std::uint32_t, 4>& seen) {
         const mrhiScissorRect kScissor{.x = seen[0], .y = seen[1], .width = seen[2], .height = seen[3]};
         table[1] = bufferAt(1, viewResource, sizeof(ViewBlock));
         table[2] = bufferAt(2, recordsResource, recordBytes());
@@ -1233,8 +1276,9 @@ struct Particles::State {
         return {};
     }
 
-    result::Status recordLayer(const Layer& layer, bool first) {
-        std::array<mrhiBinding, 23> table = tableOf();
+    result::Status recordLayer(const Layer& layer, bool first, mrhiResourceId seenBy) {
+        std::array<mrhiBinding, 24> table = tableOf();
+        table[0] = bufferAt(0, seenBy, sizeof(ViewBlock));
         table[15].resource = thickness;
         table[16].resource = sunBodies[0];
         table[17].resource = sunBodies[1];
@@ -1294,7 +1338,14 @@ struct Particles::State {
         RAWFRAME_TRY(recordInto(*sunPasses[0], programs->sun[0], &Together::sunned, std::nullopt));
         RAWFRAME_TRY(recordInto(*sunPasses[1], programs->sun[1], &Together::sunned, sunBodies[0]));
         for (const Layer& kLayer : layers) {
-            RAWFRAME_TRY(recordLayer(kLayer, &kLayer == &layers.front()));
+            RAWFRAME_TRY(recordLayer(kLayer, &kLayer == &layers.front(), viewResource));
+        }
+        return {};
+    }
+
+    result::Status recordNearer() {
+        for (const Layer& kLayer : nearerLayers) {
+            RAWFRAME_TRY(recordLayer(kLayer, &kLayer == &nearerLayers.front(), nearerViewResource));
         }
         return {};
     }
@@ -1331,8 +1382,16 @@ result::Status Particles::declare(const particles::Frame& frame,
     return state_->declare(frame, materials, view, with);
 }
 
+result::Status Particles::declareNearer() {
+    return state_->declareNearer();
+}
+
 result::Status Particles::record() {
     return state_->record();
+}
+
+result::Status Particles::recordNearer() {
+    return state_->recordNearer();
 }
 
 void Particles::ended(bool submitted) noexcept {
@@ -1378,7 +1437,7 @@ std::uint64_t besideBytesOf(const particles::Frame& frame, std::size_t materials
     if (frame.emitters.empty() && frame.ribbons.empty()) {
         return 0;
     }
-    return render::bufferUploadBytes(sizeof(ViewBlock)) + render::bufferUploadBytes(4 * sizeof(float)) +
+    return (2 * render::bufferUploadBytes(sizeof(ViewBlock))) + render::bufferUploadBytes(4 * sizeof(float)) +
            render::bufferUploadBytes(std::uint64_t{std::max<std::size_t>(materials, 1)} * kBlockStride);
 }
 

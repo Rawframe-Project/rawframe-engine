@@ -1,5 +1,7 @@
 #include "view_buffers.h"
 
+#include "casting.h"
+#include "particles.h"
 #include "rawframe/render_scene_gpu/errors.h"
 #include "tables.h"
 
@@ -117,6 +119,14 @@ void ViewBuffers::litBy(std::vector<mrhiAccess>& reads) const {
     for (const mrhiResourceId kLights : {lightsResource, rangesResource, indicesResource}) {
         reads.push_back(wholeOf(kLights, mrhi_accessStorageRead));
     }
+}
+
+particles_gpu::Lamps ViewBuffers::particleLamps(const ShadowPasses& shadows) const noexcept {
+    return {.map = keyOf(shadows.lightMap()),
+            .squares = {keyOf(shadows.squares()), shadows.squareBytes()},
+            .lamps = {keyOf(lightsResource), lights.size() * sizeof(LightBlock)},
+            .ranges = {keyOf(rangesResource), ranges.size() * 4},
+            .indices = {keyOf(indicesResource), indices.size() * 4}};
 }
 
 cover_gpu::Air ViewBuffers::air() const noexcept {
