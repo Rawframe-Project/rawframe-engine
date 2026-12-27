@@ -8,6 +8,7 @@
 #include "rawframe/host/main.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -369,8 +370,7 @@ RAWFRAME_TEST(AHostRunsItsIterationsAndStopsInOrder) {
 
 RAWFRAME_TEST(ASteppedHostGoesOnByOneStepUnlessItsTimeIsHeld) {
     // Three iterations ask for the time to stand, so each after them is at the
-    // time they were at. The bound is of the steps, each rounded up to a whole
-    // nanosecond.
+    // time they were at. The bound is of the steps.
     reset();
     counts.holds = {4, 7};
     std::string log;
@@ -381,17 +381,28 @@ RAWFRAME_TEST(ASteppedHostGoesOnByOneStepUnlessItsTimeIsHeld) {
         RAWFRAME_EXPECT(kFrame == kClock);
         went.push_back(kFrame - counts.times.front().first);
     }
+    constexpr std::int64_t kStep = 16'666'667;
     RAWFRAME_EXPECT((went == std::vector<std::int64_t>{0,
-                                                       16'666'667,
-                                                       33'333'333,
-                                                       50'000'000,
-                                                       50'000'000,
-                                                       50'000'000,
-                                                       50'000'000,
-                                                       66'666'667,
-                                                       83'333'333,
-                                                       100'000'000,
-                                                       116'666'667}));
+                                                       kStep,
+                                                       2 * kStep,
+                                                       3 * kStep,
+                                                       3 * kStep,
+                                                       3 * kStep,
+                                                       3 * kStep,
+                                                       4 * kStep,
+                                                       5 * kStep,
+                                                       6 * kStep,
+                                                       7 * kStep}));
+    // A World of 60 ticks a second runs one a step, from whichever it began at.
+    const auto kTicksIn = [](std::int64_t nanoseconds) {
+        return nanoseconds * 60 / 1'000'000'000;
+    };
+    went.erase(std::ranges::unique(went).begin(), went.end());
+    for (std::size_t from = 0; from < went.size(); ++from) {
+        for (std::size_t at = from; at < went.size(); ++at) {
+            RAWFRAME_EXPECT(kTicksIn(went[at] - went[from]) == static_cast<std::int64_t>(at - from));
+        }
+    }
     // The last step is waited for too.
     reset();
     counts.holds = {4, 7};

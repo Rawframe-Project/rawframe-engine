@@ -614,13 +614,10 @@ struct Host::State {
         if (settings.stepRate == 0 || composition->holdsTime()) {
             return;
         }
-        // Each counted from the first, so that no rounding adds up, and rounded
-        // up: a tick is owed once all its time has gone by, so one cut short
-        // would hold it back a step and then run two.
-        const auto kAt = [this](std::uint64_t count) {
-            return static_cast<std::int64_t>((count * 1'000'000'000 + settings.stepRate - 1) / settings.stepRate);
-        };
-        steps.advance(execution::MonotonicDuration{kAt(stepped + 1) - kAt(stepped)});
+        // Each as long as the others and rounded up: a tick is owed once all its
+        // time has gone by, from whichever step a World counts.
+        steps.advance(execution::MonotonicDuration{
+            static_cast<std::int64_t>((1'000'000'000 + settings.stepRate - 1) / settings.stepRate)});
         ++stepped;
     }
 
