@@ -236,7 +236,8 @@ struct AdapterDescription {
 };
 
 /// An adapter that made no device, and why; also a graphics card of the system
-/// that is below what the device layer needs, where it lists rasterizers alone.
+/// that is below what the device layer needs or cannot show the window's pictures,
+/// where it lists rasterizers alone.
 struct RefusedAdapter {
     std::string name;
     std::string why;

@@ -114,11 +114,13 @@ private:
 };
 
 /// A Vulkan device of the system: its name, the Vulkan it offers ("1.1.128"),
-/// and whether it is a rasterizer running on the CPU.
+/// whether that is enough for Maul RHI, and whether it is a graphics card: no
+/// rasterizer on the CPU, and none that a virtual machine shows its guest.
 struct VulkanSeen {
     std::string name;
     std::string version;
-    bool software = false;
+    bool enough = false;
+    bool card = false;
 };
 
 /// The system's Vulkan devices: what a machine has when Maul RHI lists no
@@ -154,7 +156,9 @@ std::vector<VulkanSeen> vulkanDevicesSeen() {
                             .version = std::to_string(VK_API_VERSION_MAJOR(properties.apiVersion)) + "." +
                                        std::to_string(VK_API_VERSION_MINOR(properties.apiVersion)) + "." +
                                        std::to_string(VK_API_VERSION_PATCH(properties.apiVersion)),
-                            .software = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU});
+                            .enough = properties.apiVersion >= VK_API_VERSION_1_3,
+                            .card = properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU &&
+                                    properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU});
         }
     }
     if (kDestroy != nullptr) {
@@ -490,7 +494,8 @@ struct Device::State {
     }
 
     /// Where rasterizers alone are listed, the system's graphics cards count as
-    /// refused: Maul RHI leaves out one that is below what it needs.
+    /// refused: Maul RHI leaves out one that is below what it needs, or that
+    /// cannot present to the window.
     void refuseUnlisted() {
         if (!refused.empty() || !std::ranges::all_of(serving, &Serving::software)) {
             return;
@@ -503,10 +508,12 @@ struct Device::State {
         }
 #else
         for (VulkanSeen& each : vulkanDevicesSeen()) {
-            if (!each.software) {
+            if (each.card) {
                 refused.push_back({.name = std::move(each.name),
                                    .why = "it offers Vulkan " + each.version +
-                                          ", or lacks a part of 1.3: the card or its driver is too old"});
+                                          (each.enough ? ", but cannot show this window's pictures, or lacks a part "
+                                                         "the engine needs"
+                                                       : " where 1.3 is needed: the card or its driver is too old")});
             }
         }
 #endif

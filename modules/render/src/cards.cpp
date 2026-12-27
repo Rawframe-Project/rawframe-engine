@@ -2,6 +2,8 @@
 
 // WIN32_LEAN_AND_MEAN and NOMINMAX come from the build, for every file.
 #if defined(_WIN32)
+#include <algorithm>
+#include <array>
 #include <dxgi.h>
 #include <string_view>
 #include <utility>
@@ -13,8 +15,9 @@ namespace rawframe::render {
 std::vector<std::string> cardsOfWindows() {
     std::vector<std::string> names;
 #if defined(_WIN32)
-    // Microsoft's own: its rasterizer, which older systems do not mark.
-    constexpr UINT kMicrosoft = 0x1414;
+    // Microsoft's own, its rasterizer, which older systems do not mark; and
+    // what VMware, VirtualBox, Parallels, QEMU and virtio show a guest.
+    constexpr std::array<UINT, 7> kNoCards{0x1414, 0x15AD, 0x80EE, 0x1AB8, 0x1234, 0x1B36, 0x1AF4};
     HMODULE library = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (library == nullptr) {
         return names;
@@ -29,7 +32,7 @@ std::vector<std::string> cardsOfWindows() {
         for (UINT at = 0; SUCCEEDED(factory->EnumAdapters1(at, &adapter)); ++at) {
             DXGI_ADAPTER_DESC1 described{};
             if (SUCCEEDED(adapter->GetDesc1(&described)) && (described.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
-                described.VendorId != kMicrosoft) {
+                std::ranges::find(kNoCards, described.VendorId) == kNoCards.end()) {
                 const std::wstring_view kWide{described.Description};
                 std::string name(kWide.size() * 3, '\0');
                 name.resize(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8,
