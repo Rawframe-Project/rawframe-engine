@@ -209,6 +209,21 @@ RAWFRAME_TEST(TheCacheIsKeyedOnEveryInputAndVerified) {
     }
     const CookReport kCorrupt = kProject.cook();
     RAWFRAME_EXPECT(kCorrupt.cooked == 2 && kCorrupt.reused == 0 && kCorrupt.failures.empty());
+    // All of it deleted once the first source's is there: told, and no receipt
+    // proves the manifest. The next cook puts it back.
+    const auto kRobbed = cookSources({.sources = kProject.sources,
+                                      .output = kProject.output,
+                                      .cache = kProject.cache,
+                                      .importers = importers,
+                                      .step = [&](const CookStep& step) {
+                                          if (step.index == 1) {
+                                              fs::remove_all(kObjects);
+                                          }
+                                          return true;
+                                      }});
+    RAWFRAME_EXPECT(kRobbed.has_value() && failedWith(*kRobbed, CookError::WriteFailed) &&
+                    !fs::exists(kProject.output / "cook.receipt"));
+    RAWFRAME_EXPECT(kProject.cook().failures.empty() && fs::exists(kProject.output / "cook.receipt"));
 }
 
 RAWFRAME_TEST(ACacheIsHeldToItsBoundOldestUseFirst) {

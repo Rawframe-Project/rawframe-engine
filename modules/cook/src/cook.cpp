@@ -423,6 +423,29 @@ void boundOutput(const std::filesystem::path& output,
     }
 }
 
+/// A failure for each artifact that `named` names and `output` has not: another
+/// cook into the same output, or anybody else, deleted it since it was put or
+/// found there. By one listing, which asks nothing of the files themselves.
+std::vector<result::Error> goneFrom(const std::filesystem::path& output,
+                                    std::span<const content::ManifestEntry> named) {
+    std::set<std::string, std::less<>> there;
+    std::error_code ended;
+    for (std::filesystem::directory_iterator each{output / "objects", ended};
+         !ended && each != std::filesystem::directory_iterator{};
+         each.increment(ended)) {
+        there.insert("objects/" + each->path().filename().string());
+    }
+    std::vector<result::Error> gone;
+    for (const content::ManifestEntry& kEntry : named) {
+        if (!there.contains(kEntry.locator)) {
+            gone.push_back(
+                failure(CookError::WriteFailed, "an artifact is gone from the output; cook again", kEntry.locator)
+                    .withContext("resource", hexOf(kEntry.id.value)));
+        }
+    }
+    return gone;
+}
+
 /// Every sidecar under `sources`, relative to it, in path order: never in
 /// the order a directory lists.
 result::Result<std::vector<std::string>> sidecarsUnder(const std::filesystem::path& sources) {
@@ -1009,11 +1032,18 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     receipt.add("failures", Value::integer(0));
     const auto kLast = readFile(kOutput / "content.manifest");
     // The old receipt out, the manifest in, the receipt last: a receipt is
-    // only ever beside the manifest it proves.
+    // only ever beside the manifest it proves, and one whose files were all
+    // there. Looked at after the manifest: until it is there, another cook does
+    // not know that they are needed.
     std::filesystem::remove(kOutput / "cook.receipt", error);
-    if (!writeText(kOutput / "content.manifest", kManifest) ||
-        !writeText(kOutput / "cook.receipt", document::write(receipt))) {
+    const bool kNamed = writeText(kOutput / "content.manifest", kManifest);
+    if (kNamed) {
+        report.failures = goneFrom(kOutput, entries);
+    }
+    if (!kNamed || (report.failures.empty() && !writeText(kOutput / "cook.receipt", document::write(receipt)))) {
         report.failures.push_back(failure(CookError::WriteFailed, "the manifest or receipt cannot be written", ""));
+    }
+    if (!report.failures.empty()) {
         kTellFrom(kKnown);
         return report;
     }
