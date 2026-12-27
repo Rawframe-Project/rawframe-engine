@@ -379,7 +379,13 @@ RAWFRAME_TEST(ThePersonIsToldInTheirLanguageWhatCannotDraw) {
                     kIn("zh-CN").title != kIn("en").title);
     RAWFRAME_EXPECT(!render::messageOf({}, "").text.contains("{}"));
     // What is to be mended is told apart: an old driver with its version and where
-    // a new one is, a card that lacks something, and what nobody can say.
+    // a new one is, a card that lacks something, and what nobody can say. A Mac's
+    // drivers come with its system, so nothing is said of a new one there.
+#if defined(__APPLE__)
+    constexpr bool kDriversAlone = false;
+#else
+    constexpr bool kDriversAlone = true;
+#endif
     const auto kFault = [](render::Fault fault) {
         return render::messageOf(
                    {.card = "GeForce", .driver = "31.0", .fault = fault, .maker = 0x10DE, .why = "below 6.0"}, "de-DE")
@@ -387,14 +393,14 @@ RAWFRAME_TEST(ThePersonIsToldInTheirLanguageWhatCannotDraw) {
     };
     RAWFRAME_EXPECT(kFault(render::Fault::Driver).starts_with("Der Treiber von GeForce ist zu alt") &&
                     kFault(render::Fault::Driver).contains("Version 31.0") &&
-                    kFault(render::Fault::Driver).contains("nvidia.com"));
+                    kFault(render::Fault::Driver).contains("nvidia.com") == kDriversAlone);
     RAWFRAME_EXPECT(kFault(render::Fault::Card).contains("andere Grafikkarte") &&
                     !kFault(render::Fault::Card).contains("Treiber"));
     RAWFRAME_EXPECT(kFault(render::Fault::Unknown).contains("nicht bekannt"));
     // One of the two is: the driver first, and what if it does not help.
     RAWFRAME_EXPECT(kFault(render::Fault::Either).starts_with("GeForce oder der Treiber") &&
-                    kFault(render::Fault::Either).contains("neuesten Treiber") &&
-                    kFault(render::Fault::Either).contains("andere Grafikkarte"));
+                    kFault(render::Fault::Either).contains("neuesten Treiber") == kDriversAlone &&
+                    kFault(render::Fault::Either).contains("andere Grafikkarte") == kDriversAlone);
     // One that drew till a frame needed what its driver does not make.
     RAWFRAME_EXPECT(render::messageOf({.card = "GeForce", .fault = render::Fault::Driver, .stopped = true}, "de")
                         .text.starts_with("Der Treiber von GeForce"));

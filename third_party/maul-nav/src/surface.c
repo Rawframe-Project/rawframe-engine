@@ -1,8 +1,16 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Detour)
 //
 // Moving along the surface: a breadth-first walk toward a
 // wanted point, stopped by walls.
+//
+// Altered from Detour's DetourNavMeshQuery.cpp.
+// Theirs: the breadth-first walk within the circle round the move, and the
+// nearest point on a wall where it is stopped.
+// Ours: C, binary64, the walls a tile side's links leave open, the reasons
+// a move ends, and the context's own node limit.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "fpenv.h"
 #include "navmesh.h"

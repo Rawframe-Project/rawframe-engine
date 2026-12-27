@@ -1,9 +1,17 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Detour)
 //
 // From a search's last node to its corridor and straight path: the funnel
 // algorithm, stretch by stretch between off-mesh links, and within a
 // stretch run by run where the cost per meter changes.
+//
+// Altered from Detour's DetourNavMeshQuery.cpp.
+// Theirs: the pull: the funnel's two sides narrowed, and the scan started
+// again from each corner.
+// Ours: C, binary64, every portal the apex lies on passed over, the
+// portals, off-mesh links, and the weighing of costs.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "funnel.h"
 

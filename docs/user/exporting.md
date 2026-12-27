@@ -48,7 +48,7 @@ The web client and its page files are found under `<tools>/web/` unless named (`
 
 ## Licenses
 
-Every export has a `LICENSES.txt`, and a website and a phone's package hold it too. It says that the game was built with Rawframe, which [the engine's license](../../LICENSE) asks of every game given to players, and has the license text of each library in the programs exported. The `README.txt` of a native folder says the first as well.
+Every export has a `LICENSES.txt`, and a website, a phone's package and the folder of their server hold it too. It says that the game was built with Rawframe, which [the engine's license](../../LICENSE) asks of every game given to players, and has the license text of each library in the programs exported. The `README.txt` of a native folder says the first as well.
 
 **On a phone and on the web your game says it itself,** in its credits or its menu, with the line "Built with Rawframe" and the address: the license asks that players can see it, and they see no file inside a package or on a server.
 

@@ -341,4 +341,7 @@ if(MAUL_NAV_INSTALL)
         set(MAUL_PKG_LIBS_PRIVATE "-lm")
     endif()
     include(cmake/Install.cmake)
+    # The texts whoever passes the library on passes on with it.
+    install(FILES LICENSE LICENSES/Apache-2.0-rvo2.txt LICENSES/Zlib-recastnavigation.txt
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/${PROJECT_NAME})
 endif()

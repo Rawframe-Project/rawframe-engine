@@ -1,7 +1,15 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // A tile's detail mesh.
+//
+// Altered from Recast's RecastMeshDetail.cpp.
+// Theirs: samples along each edge simplified by height, samples inside on
+// a grid, and the worst added first until all are within the error.
+// Ours: C, whole numbers throughout, the exact places on an edge, the
+// limits and counts, and the incremental triangulation (delaunay.c).
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "detail.h"
 

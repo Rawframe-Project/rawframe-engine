@@ -1,9 +1,17 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2008 University of North Carolina at Chapel Hill (RVO2-3D)
 //
 // ORCA's linear programs in space: RVO2-3D's linearProgram1
 // to 4 and its planes (RVO2-3D src/Agent.cc) in binary64. The only
 // function taken from libm is sqrt, which is exactly rounded.
+//
+// Altered from RVO2-3D's Agent.cc.
+// Theirs: the four linear programs and an agent's planes, step by step.
+// Ours: C, binary64, scratch memory from the caller, the share by
+// priority, the normal for two agents that meet head on or share a spot,
+// and the fall back to the disc's center where a rim has no direction.
+// Their license is in LICENSES/Apache-2.0-rvo2.txt.
 
 #include "orca3.h"
 

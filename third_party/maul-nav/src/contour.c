@@ -1,7 +1,15 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // Region contours: tracing and simplifying.
+//
+// Altered from Recast's RecastContour.cpp.
+// Theirs: the corner heights, the border vertices, the walk round a
+// region, and the simplifying of its outline.
+// Ours: C, distances in whole numbers, the second pass and the fall back
+// for thin regions, the checks and the limits.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "contour.h"
 

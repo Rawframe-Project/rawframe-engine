@@ -1,11 +1,19 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2008 University of North Carolina at Chapel Hill (RVO2)
 //
 // Avoidance sets: their memory, and on the ground plane each
 // agent's ORCA lines against its nearest neighbours (RVO2 src/Agent.cc,
 // computeNewVelocity, in binary64), its share of each avoidance set by
 // priority, and neighbours found through the sorted grid of crowd.h, so
 // that the agents' order never matters.
+//
+// Altered from RVO2's Agent.cc.
+// Theirs: the order of an agent's solve: obstacle lines, agent lines, then
+// the programs.
+// Ours: all else: the set and its memory, the checks, priority, layers,
+// the neighbours and the sidestep.
+// Their license is in LICENSES/Apache-2.0-rvo2.txt.
 
 #include "maul-nav/avoidance.h"
 

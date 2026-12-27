@@ -37,7 +37,8 @@ constexpr std::string_view kHsvToRgb = "float3 rawframeHsvToRgb(float3 c)\n"
                                        "}\n";
 
 /// The noise kernels' hash: integers only, so every backend gives
-/// the same bits; a cell's value from nought to one.
+/// the same bits; a cell's value from nought to one. Chris Wellons' hash32 of
+/// two rounds (github.com/skeeto/hash-prospector), in the public domain.
 constexpr std::string_view kHash = "uint rawframeHash(uint x)\n"
                                    "{\n"
                                    "    x ^= x >> 16u;\n"

@@ -1008,6 +1008,8 @@ int main(int argc, char** argv) {
     std::vector<fs::path> places = {"LICENSES.txt"};
     if (target != Target::Native) {
         places.push_back(kSite.lexically_relative(kOutput) / "LICENSES.txt");
+        // The server's folder goes to whoever runs it, alone.
+        places.emplace_back("server/LICENSES.txt");
     }
     for (const fs::path& kPlace : places) {
         if (!writeText(kOutput / kPlace, *kLicenses)) {

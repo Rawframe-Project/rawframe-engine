@@ -1,7 +1,15 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // Removing the tile-border vertices from a tile's polygons.
+//
+// Altered from Recast's RecastMesh.cpp.
+// Theirs: which vertices may go, and the hole a removal leaves chained,
+// triangulated and merged again.
+// Ours: C, the check that the hole's outline is closed and kept, polygons
+// kept in order, and one renumbering at the end.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "border_vertices.h"
 

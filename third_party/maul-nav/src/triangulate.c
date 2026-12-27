@@ -1,7 +1,14 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // Triangulating a simple ring by ear clipping.
+//
+// Altered from Recast's RecastMesh.cpp.
+// Theirs: ear clipping by the shortest diagonal, the loose tests when no
+// strict ear is left, and the ears beside a cut tested again.
+// Ours: C, 64-bit lengths, and the test that an ear holds no other vertex.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "triangulate.h"
 

@@ -1,7 +1,15 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // Merging hole contours into their outlines.
+//
+// Altered from Recast's RecastContour.cpp.
+// Theirs: holes merged from the left, each bridged from its lowest-left
+// vertex to the nearest outline vertex in sight, and the splice.
+// Ours: C, 64-bit distances, the grouping by region, ties broken by stable
+// keys, a hole with no bridge dropped and counted, and the compaction.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "holes.h"
 

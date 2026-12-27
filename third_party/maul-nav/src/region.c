@@ -1,7 +1,15 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // Partitioning a tile's open space into regions by layers.
+//
+// Altered from Recast's RecastRegion.cpp.
+// Theirs: monotone sweeps by row, and their merging into layers that never
+// overlap, small ones dropped.
+// Ours: C, the links and overlaps as sorted pairs, the marks that keep a
+// layer apart, and the numbering.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "region.h"
 

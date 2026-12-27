@@ -1,11 +1,19 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Detour)
 //
 // A tree of a tile's polygon bounds, as Detour's bounding volume tree:
 // split at the median on the longest axis, stored in preorder with the
 // size of each subtree. Detour stores it in the tile; here it is made
 // from the polygons when the tile is staged, since nothing derivable is
 // stored.
+//
+// Altered from Detour's DetourNavMeshBuilder.cpp.
+// Theirs: the tree itself: the split at the median of the longest axis,
+// and the order in which it is stored.
+// Ours: C, polygons sorted by their centers with ties by index, by a radix
+// sort, and exact bounds.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "polygon_tree.h"
 

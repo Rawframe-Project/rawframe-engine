@@ -1,7 +1,14 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // Erosion by the agent's radius.
+//
+// Altered from Recast's RecastArea.cpp.
+// Theirs: the distance to a boundary by two passes of weights 2 and 3, and
+// the threshold.
+// Ours: C, and the open-space field it runs on.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "erode.h"
 
