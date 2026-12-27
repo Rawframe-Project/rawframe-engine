@@ -72,16 +72,19 @@ using Point = std::array<float, 2>;
 constexpr float kApartWidth = 1200;
 constexpr float kApartHeight = 400;
 
-/// Studio on a copy of Runners, its Assets in a window of their own or under the
+/// Studio on a copy of a sample game, its Assets in a window of their own or under the
 /// scene, after `prepare` has changed the copy.
 class Studio {
 public:
-    explicit Studio(bool assetsApart, void (*prepare)(const std::filesystem::path& game) = nullptr) {
+    explicit Studio(bool assetsApart,
+                    std::string sample = "runners",
+                    void (*prepare)(const std::filesystem::path& game) = nullptr)
+        : sample_{std::move(sample)} {
         std::error_code error;
         std::filesystem::remove_all(directory_, error);
         std::filesystem::create_directories(directory_, error);
-        std::filesystem::copy(std::filesystem::path{RAWFRAME_SAMPLE_GAMES} / "runners",
-                              directory_ / "runners",
+        std::filesystem::copy(std::filesystem::path{RAWFRAME_SAMPLE_GAMES} / sample_,
+                              game(),
                               std::filesystem::copy_options::recursive,
                               error);
         if (prepare != nullptr) {
@@ -92,7 +95,7 @@ public:
                     ? R"({"kind":"rawframe.studio.preferences","formatVersion":1,"apartPanels":[{"name":"Assets"}]})"
                     : R"({"kind":"rawframe.studio.preferences","formatVersion":1})");
         auto settings = composition::Configuration::parse(
-            "studio.game = " + (directory_ / "runners" / "runners.game").generic_string() +
+            "studio.game = " + (game() / (sample_ + ".game")).generic_string() +
             "\nstudio.preferences = " + (directory_ / "studio.preferences").generic_string() +
             "\nstudio.play.directory = " + (directory_ / "play").generic_string() + "\n");
         std::vector<composition::Problem> problems;
@@ -242,7 +245,7 @@ public:
     }
     /// The copy's folder, and a file of it as Studio wrote it.
     [[nodiscard]] std::filesystem::path game() const {
-        return directory_ / "runners";
+        return directory_ / sample_;
     }
     [[nodiscard]] std::string written(std::string_view file) const {
         std::ifstream stream{game() / file, std::ios::binary};
@@ -250,6 +253,7 @@ public:
     }
 
 private:
+    std::string sample_;
     std::filesystem::path directory_ = test::scratchDirectory("studio-shell");
     view::UiPointing pointing_;
     view::UiTyping typing_;
@@ -273,17 +277,24 @@ private:
     std::optional<std::uint64_t> apart_;
 };
 
-/// The runner's clip with its keys at `times`.
-void writeClip(const std::filesystem::path& game, std::initializer_list<const char*> times) {
-    std::string keys;
-    for (const char* const kTime : times) {
-        keys +=
-            std::string{keys.empty() ? "" : ","} + R"({"time":)" + kTime + R"(,"value":[5],"interpolation":"step"})";
+/// The runner's clip in the air with its keys at `times`, as Studio writes one.
+void writeClip(const std::filesystem::path& game, std::initializer_list<std::string_view> times) {
+    std::string text;
+    {
+        std::ifstream file{std::filesystem::path{RAWFRAME_SAMPLE_GAMES} / "runners" / "runner" / "air.rfanim",
+                           std::ios::binary};
+        text.assign(std::istreambuf_iterator<char>{file}, {});
     }
-    std::ofstream{game / "runner" / "air.rfanim", std::ios::binary}
-        << R"({"formatVersion":1,"kind":"animation.clip","duration":1,"loop":"loop","tracks":[{"component":)"
-        << R"("1e7c5a934f284b6d8a01c3d9e2f4b7a5","field":"frame","channel":"discrete","keys":[)" << keys
-        << R"(]}],"events":[],"syncMarkers":[]})";
+    std::erase(text, '\r');
+    const std::size_t kFirst = text.find("        {");
+    const std::string kKey = text.substr(kFirst, text.find("        }", kFirst) + 9 - kFirst);
+    std::string keys;
+    for (const std::string_view kTime : times) {
+        std::string key = kKey;
+        key.replace(key.find("0,"), 1, kTime);
+        keys += (keys.empty() ? "" : ",\n") + key;
+    }
+    std::ofstream{game / "runner" / "air.rfanim", std::ios::binary} << text.replace(kFirst, kKey.size(), keys);
 }
 
 } // namespace
@@ -305,12 +316,7 @@ RAWFRAME_TEST(ThePanelsWindowGivesTheViewportItsInputBackHoweverItCloses) {
 }
 
 RAWFRAME_TEST(AGameWithNoSceneKeepsItsViewportThroughAnotherLayout) {
-    Studio studio{false, [](const std::filesystem::path& game) {
-                      for (const char* const kScene : {"level.scene", "hall.scene", "platform.scene"}) {
-                          std::filesystem::remove(game / kScene);
-                          std::filesystem::remove(game / (std::string{kScene} + ".rfmeta"));
-                      }
-                  }};
+    Studio studio{false, "crates"};
     RAWFRAME_EXPECT(studio.viewportTakesInput());
     studio.chord("Ctrl+Alt+R");
     studio.run(4);
@@ -363,7 +369,7 @@ RAWFRAME_TEST(ARowHeldThroughAnUndoIsTheEntityThatWasPressed) {
 }
 
 RAWFRAME_TEST(AKeyHeldWhileItsClipChangesIsNotAnotherOne) {
-    Studio studio{false, [](const std::filesystem::path& game) {
+    Studio studio{false, "runners", [](const std::filesystem::path& game) {
                       writeClip(game, {"0", "0.5"});
                   }};
     const auto kCard = studio.middleOf("air.rfanim");
