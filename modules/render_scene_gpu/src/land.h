@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pipelines.h"
+#include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render/textures.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/result/result.h"
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/resources.h>
+#include <optional>
 #include <vector>
 
 namespace rawframe::render_scene_gpu {
@@ -94,6 +96,11 @@ public:
     /// height over the map's base; and the meters between two texels.
     [[nodiscard]] std::array<float, 4> placeOf(const std::array<double, 3>& eye) const noexcept;
     [[nodiscard]] float cell() const noexcept;
+    /// Says to the particles' `light` where `frame`'s eye is on the map, once the
+    /// open frame has it.
+    void shade(particles_gpu::LightBlock& light, const render_scene::SceneFrame& frame) const noexcept;
+    /// The map and the heights as the particles take them.
+    [[nodiscard]] std::optional<particles_gpu::LandMaps> forParticles() const noexcept;
 
     /// Its passes, when the map is made again.
     result::Status addPasses();

@@ -10,6 +10,8 @@
 #include "rawframe/render/textures.h"
 #include "rawframe/render_scene/scene.h"
 
+#include <cstdint>
+#include <maul-rhi/frame.h>
 #include <span>
 #include <vector>
 
@@ -21,6 +23,9 @@ namespace rawframe::render_scene_gpu {
 /// scatters the finer harmonics away.
 [[nodiscard]] std::array<std::array<float, 4>, 4> aroundOf(const std::array<std::array<float, 4>, 9>& irradiance,
                                                            const std::array<float, 3>& scale) noexcept;
+
+/// A resource of the open frame as the shared device half names it.
+[[nodiscard]] std::uint64_t keyOf(mrhiResourceId resource) noexcept;
 
 /// The view as `frame` sees it through `block`'s projection.
 [[nodiscard]] particles_gpu::ViewBlock particleViewOf(const render_scene::SceneFrame& frame,

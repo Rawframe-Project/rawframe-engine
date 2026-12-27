@@ -1,5 +1,6 @@
 #include "land.h"
 
+#include "particles.h"
 #include "tables.h"
 
 #include <algorithm>
@@ -252,6 +253,18 @@ std::array<float, 4> LandShadow::placeOf(const std::array<double, 3>& eye) const
 
 float LandShadow::cell() const noexcept {
     return held().map.cell;
+}
+
+void LandShadow::shade(particles_gpu::LightBlock& light, const render_scene::SceneFrame& frame) const noexcept {
+    if (enabled_) {
+        light.land = placeOf(frame.eye);
+        light.landSun = {frame.lights.sunWidth, cell(), discOf(frame), 1};
+    }
+}
+
+std::optional<particles_gpu::LandMaps> LandShadow::forParticles() const noexcept {
+    return enabled_ ? std::optional{particles_gpu::LandMaps{.reaches = keyOf(map()), .heights = keyOf(heights())}}
+                    : std::nullopt;
 }
 
 result::Status LandShadow::addPasses() {

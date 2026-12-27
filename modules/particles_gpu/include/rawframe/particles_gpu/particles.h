@@ -48,8 +48,11 @@ static_assert(sizeof(RoomBlock) == 112, "the particles' shaders read a room as 1
 /// rooms with a light of their own in place of that from all around, in the
 /// order a point takes them, as many as the first of `around` has in its
 /// fourth; and the grid the view's lamps are listed by (`Lamps`), how many across,
-/// down and ahead, and how many lamps, nought for none; and where its slices
-/// begin, and what they go by.
+/// down and ahead, and how many lamps, nought for none; where its slices
+/// begin, and what they go by; where the eye is on the far land's map, in
+/// texels, the texels a meter, and its height over the map's base; and the sun's
+/// width, the meters between two of the map's texels, how much of the sun's disc is
+/// over the horizon, and one where there is a map.
 struct LightBlock {
     std::array<float, 4> toSun{0, 1, 0, 0};
     std::array<float, 4> sun{};
@@ -60,8 +63,10 @@ struct LightBlock {
     std::array<RoomBlock, 32> rooms{};
     std::array<float, 4> clusterGrid{};
     std::array<float, 4> clusterDepth{};
+    std::array<float, 4> land{};
+    std::array<float, 4> landSun{};
 };
-static_assert(sizeof(LightBlock) == 4000, "the particles' shaders read the light as 4000 bytes");
+static_assert(sizeof(LightBlock) == 4032, "the particles' shaders read the light as 4032 bytes");
 
 /// The view as the shaders read it (std140): its projection of the
 /// World relative to the eye (column-major); the eye's right and up in the
@@ -80,7 +85,7 @@ struct ViewBlock {
     /// none. `Particles` fills it from what it draws.
     std::array<float, 4> bodyFar{};
 };
-static_assert(sizeof(ViewBlock) == 6768, "the particles' shaders read the view as 6768 bytes");
+static_assert(sizeof(ViewBlock) == 6800, "the particles' shaders read the view as 6800 bytes");
 
 /// A material as the shaders read it (std140): its color, a constant
 /// plus a constant times its texture's color (its alpha in the fourth);
@@ -158,13 +163,21 @@ struct Lamps {
     Buffer indices;
 };
 
+/// The far land's two maps: how high its shadow reaches, and how high it is, both
+/// in meters over the base that `LightBlock::land` goes by.
+struct LandMaps {
+    std::uint64_t reaches = 0;
+    std::uint64_t heights = 0;
+};
+
 /// What a frame's draws take from the host, each named as
 /// `render::requestKey` names ids: the picture they draw over, kept; the
 /// exposure (a buffer whose second number multiplies the emission), or
 /// none for one; and the depth they are hidden by and fade into
 /// (reversed-Z, its depth aspect sampled), or none for nought, hiding
 /// nothing; the sun's shadow map (a depth, its cascades two by two), or
-/// none where `LightBlock` names no cascade; the lamps, or none where
+/// none where `LightBlock` names no cascade; the far land's maps, or none
+/// where it names none; the lamps, or none where
 /// `LightBlock` names none; and the region of the picture they draw in, its left, top, width, and
 /// height in pixels (a local player's in split-screen), or none for the whole.
 struct Drawing {
@@ -175,6 +188,7 @@ struct Drawing {
     std::optional<std::uint64_t> exposure;
     std::optional<std::uint64_t> depth;
     std::optional<std::uint64_t> sunMap;
+    std::optional<LandMaps> land;
     std::optional<Lamps> lamps;
     std::optional<std::array<std::uint32_t, 4>> region;
     /// The most to upload of the emitters and ribbons (`uploadBytesOf`).

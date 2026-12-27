@@ -914,25 +914,24 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(shades->addKeeping(models->motion()));
         // The trails and beams, then the particles, over the models' light before
         // anything reads it, through the device half the canvas's share.
-        const auto kKey = [](mrhiResourceId resource) {
-            return render::requestKey(resource.index1, resource.generation);
-        };
         particles_gpu::ViewBlock particleView = particleViewOf(*frame, now.block);
         probeAtlas->giveRooms(particleView.light, *frame);
+        land->shade(particleView.light, *frame);
         RAWFRAME_TRY(particles->declare(
             frame->particles,
             particleMaterialsOf(now.materials, frame->textures, *textures, *pipelines),
             particleView,
-            {.picture = kKey(models->scene()),
+            {.picture = keyOf(models->scene()),
              .size = {open.width, open.height},
-             .exposure = kKey(metering->exposure()),
-             .depth = kKey(models->depth()),
-             .sunMap = kKey(shadows->sunMap()),
-             .lamps = particles_gpu::Lamps{.map = kKey(shadows->lightMap()),
-                                           .squares = {kKey(shadows->squares()), shadows->squareBytes()},
-                                           .lamps = {kKey(now.lightsResource), now.lights.size() * sizeof(LightBlock)},
-                                           .ranges = {kKey(now.rangesResource), now.ranges.size() * 4},
-                                           .indices = {kKey(now.indicesResource), now.indices.size() * 4}},
+             .exposure = keyOf(metering->exposure()),
+             .depth = keyOf(models->depth()),
+             .sunMap = keyOf(shadows->sunMap()),
+             .land = land->forParticles(),
+             .lamps = particles_gpu::Lamps{.map = keyOf(shadows->lightMap()),
+                                           .squares = {keyOf(shadows->squares()), shadows->squareBytes()},
+                                           .lamps = {keyOf(now.lightsResource), now.lights.size() * sizeof(LightBlock)},
+                                           .ranges = {keyOf(now.rangesResource), now.ranges.size() * 4},
+                                           .indices = {keyOf(now.indicesResource), now.indices.size() * 4}},
              .uploadBytes = kParticleBytes,
              .timed = &open}));
         unfinished = unfinished || particles->waits();

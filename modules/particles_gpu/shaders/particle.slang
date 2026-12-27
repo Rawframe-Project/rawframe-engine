@@ -14,6 +14,7 @@
 
 import air;
 import lamps;
+import land_shadow;
 import light;
 
 // The most rooms a view's particles know.
@@ -37,7 +38,10 @@ struct LitRoom
 // the eye through each; the rooms whose light is their own, as many as the
 // first of what comes from all around has in its fourth; and the grid the view's
 // lamps are listed by, as `cellOf` takes it, how many lamps there are in the
-// fourth.
+// fourth; and where the eye is on the land's map, in texels, the texels a meter,
+// and its height over the map's base; and how wide the sun is, the meters between
+// two texels, how much of the sun's disc is over the horizon, and one where there
+// is a map.
 struct TakenLight
 {
     float4 toSun;
@@ -49,6 +53,8 @@ struct TakenLight
     LitRoom rooms[kMostLitRooms];
     float4 clusterGrid;
     float4 clusterDepth;
+    float4 land;
+    float4 landSun;
 }
 
 // The view: its projection of the World relative to the eye;
@@ -180,6 +186,10 @@ struct Exposure
 // light is reckoned by: the other tells what the air has left of them, as they are
 // drawn.
 [[vk::binding(20, 0)]] Texture2D wholeMap;
+// How high the far land's shadow reaches; any texture where there is no map.
+[[vk::binding(21, 0)]] Texture2D<float4> landMap;
+// And how high the land is.
+[[vk::binding(22, 0)]] Texture2D<float4> landHeights;
 // For "put" alone, in the places of two others: a body's particles added up, and
 // how thick they are together.
 [[vk::binding(15, 0)]] Texture2D weighedLight;
@@ -736,8 +746,15 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         // How much of the picture's height it takes.
         const float tall =
             abs(mul(view.viewProjection, float4(view.up.xyz * size, 0.0)).y) / max(2.0 * corner.position.w, 1e-3);
-        const float reached =
-            sunAbout(placed, reach, clamp(tall * kPointsATall, 1.0, kSunPoints), here.y - 0.5 * size);
+        float reached = sunAbout(placed, reach, clamp(tall * kPointsATall, 1.0, kSunPoints), here.y - 0.5 * size);
+        // The far land's shadow is soft over meters: once a corner is enough. One
+        // under the ground is not seen, and passes on the light that the ground has.
+        if (view.light.landSun.w > 0.5)
+        {
+            const float2 at = view.light.land.xy + placed.xz * view.light.land.z;
+            const float high = max(view.light.land.w + placed.y, landAt(landHeights, at));
+            reached *= view.light.landSun.z * leftByLand(landMap, at, high, view.light.landSun.xy);
+        }
         // A triangle's pixels read its first corner's.
         if (vertex % 3u == 0u)
         {
