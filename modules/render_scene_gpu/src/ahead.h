@@ -57,10 +57,12 @@ private:
         const MeshSource* meshes = nullptr;
         const TextureSource* sampled = nullptr;
     };
-    /// What a view's World names, and is not there.
+    /// What a view's World names, and is not there; or the picture of a room that a
+    /// view to come would show, for which nothing is `named`.
     struct Lacking {
         const View* view = nullptr;
         const render_scene::SceneNamed* named = nullptr;
+        std::uint64_t room = 0;
     };
 
     /// Calls `each` with every texture `named`'s material samples.

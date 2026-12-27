@@ -423,21 +423,10 @@ struct SceneRenderer::State {
         }
         // The light of each reflection probe's picture, if it is one, and the
         // pictures the atlas is to draw and does not hold already.
-        const auto kLearn = [this](const std::vector<render_scene::SceneProbe>& probes) {
-            for (const render_scene::SceneProbe& kProbe : probes) {
-                if (kProbe.environment == 0 || probeAtlas->knows(kProbe.environment)) {
-                    continue;
-                }
-                const std::shared_ptr<const texture::Texture> kPicture = textureGiven(kProbe.environment);
-                if (kPicture != nullptr && texture::isEnvironment(*kPicture)) {
-                    probeAtlas->learn(kProbe.environment, *kPicture);
-                }
-            }
-        };
-        kLearn(scene.probes);
-        if (scene.mirror.has_value()) {
-            kLearn(scene.mirror->frame->probes);
-        }
+        probeAtlas->learnAll(scene, [this](std::uint64_t id) {
+            return textureGiven(id);
+        });
+        probeAtlas->expect(scene, *textures, sampled);
         for (const std::uint64_t kId : probeAtlas->lacks(scene)) {
             static_cast<void>(textures->choose(kId, textureGiven(kId)));
         }
@@ -720,7 +709,10 @@ struct SceneRenderer::State {
         RAWFRAME_TRY(decalAtlas->declare(*frame, kDecaling, *textures, writes));
         now.block.decals = {decalAtlas->drawn() > 0 ? 1.0F : 0.0F, 0, 0, 0};
         now.block.mode = {static_cast<float>(frame->mode), 0, 0, 0};
-        RAWFRAME_TRY_ASSIGN(const bool kProbing, made(!frame->probes.empty(), Effect::Probes));
+        const bool kLackedBefore = unfinished;
+        RAWFRAME_TRY_ASSIGN(const bool kProbing, made(!frame->probes.empty() || probeAtlas->expects(), Effect::Probes));
+        // A frame that shows no room is whole without.
+        unfinished = frame->probes.empty() ? kLackedBefore : unfinished;
         landInto(now.block);
         RAWFRAME_TRY(probeAtlas->declare(*frame, kProbing, *textures, now.block));
         unfinished = unfinished || probeAtlas->waits();

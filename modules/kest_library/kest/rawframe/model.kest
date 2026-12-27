@@ -142,6 +142,7 @@ struct Camera {
 // that is HIDDEN, or has a scale or an alpha of nought, counts as it would be
 // shown. The place is the entity's pose's, the World's origin's or in the
 // entity's axes, by `anchor`, as a camera's is. Nothing is drawn for it.
+// The pictures of the `ReflectionProbe`s it would show go first.
 //
 // Name it early: at most some 4 MB go ahead in a frame, so a view of 100 MB
 // takes some 25 frames, half a second at 60 frames a second, and longer where

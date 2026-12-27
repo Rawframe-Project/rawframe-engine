@@ -249,7 +249,7 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     const std::shared_ptr<const texture::Texture> kBlueCube =
         cubeOf({{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}});
     const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
-        if (id == kPicture || id == kRoom || (id >= kMany && id < kMany + 15)) {
+        if (id == kPicture || id == kRoom || (id >= kMany && id < kMany + 20)) {
             return kCube;
         }
         if (id == kOpen) {
@@ -336,6 +336,38 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     const std::array<int, 3> kFarthest = kFull.has_value() ? at(*kFull, kSide / 2, kSide / 2) : std::array<int, 3>{};
     print("the farthest of sixteen", kFarthest);
     RAWFRAME_EXPECT(mostly(kFarthest, 2));
+    // The pictures of four rooms to come are there in the first frame that shows
+    // them, though two a frame are drawn into cubes: the ball mirrors what is
+    // behind the eye in the last of them, not its light from all around.
+    constexpr std::size_t kNext = 4;
+    frame.probes.clear();
+    for (std::size_t room = 0; room < kNext; ++room) {
+        frame.comingRooms.push_back(kMany + 16 + room);
+    }
+    kNamed();
+    for (int drawnBefore = 0; drawnBefore < 6; ++drawnBefore) {
+        static_cast<void>(kCenter(frame, false));
+    }
+    // No frame waits for one, be it on its way or not to be had.
+    frame.comingRooms.push_back(kMissing);
+    static_cast<void>(kCenter(frame, false));
+    RAWFRAME_EXPECT((*made)->settled() && (*made)->lacking().things == 0);
+    frame.probes.assign(kNext, kGreenRoomProbe);
+    for (std::size_t room = 0; room < kNext; ++room) {
+        frame.probes[room].environment = frame.comingRooms[room];
+    }
+    frame.comingRooms.clear();
+    kNamed();
+    frame.clusters.ranges = {0, 0, 0, 1};
+    frame.clusters.indices = {kNext - 1};
+    const std::array<int, 3> kCome = kCenter(frame, false);
+    print("the last of the rooms that came", kCome);
+    const auto kSettled = drawnWhole(**framer, **made, frame, kMeshes, kTextures);
+    const std::array<int, 3> kStays = kSettled.has_value() ? at(*kSettled, kSide / 2, kSide / 2) : std::array<int, 3>{};
+    print("and once all is there", kStays);
+    RAWFRAME_EXPECT(kStays[1] > kStays[2] + 60 && std::ranges::equal(kCome, kStays, [](int left, int right) {
+                        return std::abs(left - right) <= 2;
+                    }));
     frame.probes = {kGreenRoomProbe};
     kNamed();
     // A dull one, which reflects nothing to speak of, is lit green there.

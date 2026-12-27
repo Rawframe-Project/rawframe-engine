@@ -3,8 +3,10 @@
 #include "tables.h"
 
 #include <array>
+#include <limits>
 #include <maul-rhi/device.h>
 #include <set>
+#include <tuple>
 
 namespace rawframe::render_scene_gpu {
 
@@ -93,6 +95,16 @@ std::vector<Ahead::Lacking> Ahead::lacking() {
     std::set<std::uint64_t> comingTextures;
     Places places;
     for (const View& kView : views_) {
+        for (const std::uint64_t kRoom : kView.frame->comingRooms) {
+            if (!*kView.sampled) {
+                break;
+            }
+            places.textures +=
+                comingTextures.insert(kRoom).second && textures_->couldHold(kRoom, (*kView.sampled)(kRoom));
+            if (!textures_->holds(kRoom) && textures.insert(kRoom).second) {
+                lacking.push_back({.view = &kView, .room = kRoom});
+            }
+        }
         for (const render_scene::SceneNamed& kNamed : kView.frame->named) {
             if (kNamed.why == render_scene::NamedFor::View) {
                 continue;
@@ -124,9 +136,12 @@ std::vector<Ahead::Lacking> Ahead::lacking() {
     }
     comingMeshes_.assign(coming.begin(), coming.end());
     comingTextures_.assign(comingTextures.begin(), comingTextures.end());
-    // What a view to come would draw goes before the rest.
+    // What a view to come would draw goes before the rest, its rooms' pictures
+    // first: there are few, and each lights all that is in its room.
     std::ranges::stable_sort(lacking, std::ranges::greater{}, [](const Lacking& each) {
-        return std::pair{each.named->why, each.named->size};
+        return each.named == nullptr
+                   ? std::tuple{true, render_scene::NamedFor::Coming, std::numeric_limits<float>::max()}
+                   : std::tuple{false, each.named->why, each.named->size};
     });
     if (!lacking.empty()) {
         makeRoom({.meshes = meshes.size(), .textures = textures.size()}, places);
@@ -149,6 +164,25 @@ result::Status Ahead::declare(render::Frame& open) {
     const Left kLeft = leftOf(native_);
     std::uint64_t joins = kLeft.pass ? std::min(kLeft.resources, kLeft.accesses) : 0;
     std::uint64_t writes = writesLeft_;
+    const auto kBring = [&](const View& view, std::uint64_t id, bool coming) {
+        if (textures_->holds(id)) {
+            return;
+        }
+        noRoom_ = noRoom_ || textures_->places() == 0;
+        if (joins == 0 || writes == 0) {
+            return;
+        }
+        if (const std::size_t kWrites = textures_->prepare(id, (*view.sampled)(id)); kWrites > 0) {
+            --joins;
+            writes -= std::min<std::uint64_t>(writes, kWrites);
+            ++statistics_->uploadsAhead;
+            if (coming) {
+                refusedIn_.reset();
+            }
+        } else if (coming && textures_->places() > 0 && textures_->couldHold(id, (*view.sampled)(id))) {
+            refusedIn_ = held_.store().frame();
+        }
+    };
     for (const Lacking& kEach : kLacking) {
         if (joins <= kKept || writes <= kStreams) {
             noRoom_ = true;
@@ -156,6 +190,10 @@ result::Status Ahead::declare(render::Frame& open) {
         }
         if (share_->left() < kLeast) {
             break;
+        }
+        if (kEach.named == nullptr) {
+            kBring(*kEach.view, kEach.room, true);
+            continue;
         }
         const bool kComing = kEach.named->why == render_scene::NamedFor::Coming;
         noRoom_ = noRoom_ || (held_.store().places() == 0 && !held_.holds(kEach.named->mesh));
@@ -173,23 +211,7 @@ result::Status Ahead::declare(render::Frame& open) {
             continue;
         }
         forTextures(*kEach.view, *kEach.named, [&](std::uint64_t id) {
-            if (textures_->holds(id)) {
-                return;
-            }
-            noRoom_ = noRoom_ || textures_->places() == 0;
-            if (joins == 0 || writes == 0) {
-                return;
-            }
-            if (const std::size_t kWrites = textures_->prepare(id, (*kEach.view->sampled)(id)); kWrites > 0) {
-                --joins;
-                writes -= std::min<std::uint64_t>(writes, kWrites);
-                ++statistics_->uploadsAhead;
-                if (kComing) {
-                    refusedIn_.reset();
-                }
-            } else if (kComing && textures_->places() > 0 && textures_->couldHold(id, (*kEach.view->sampled)(id))) {
-                refusedIn_ = held_.store().frame();
-            }
+            kBring(*kEach.view, id, kComing);
         });
     }
     // Where one cannot join, nothing is loaded ahead in this frame, and what

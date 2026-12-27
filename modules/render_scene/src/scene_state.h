@@ -9,6 +9,7 @@
 #include "covers.h"
 #include "lights.h"
 #include "placements.h"
+#include "probes.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/world/column_query.h"
@@ -64,12 +65,6 @@ struct Scene::State {
     std::map<std::uint64_t, std::shared_ptr<const light_volume::Volume>> volumes;
     /// The views to come: their queries, and those extracted, in the order of
     /// their entities.
-    struct ComingView {
-        world::EntityHandle entity;
-        std::array<double, 3> eye{};
-        std::array<Vector, 3> axes{};
-        float half = 0;
-    };
     std::vector<world::ColumnQuery> comingQueries;
     std::vector<ComingView> comings;
     /// The decals' queries, and what the frame extracted.

@@ -37,4 +37,25 @@ void clusterProbes(SceneFrame& frame,
                    const SceneLimits& limits,
                    std::vector<ClusterName>& named);
 
+/// A view to come: its entity, its eye, the axes it looks along and half of its
+/// opening.
+struct ComingView {
+    world::EntityHandle entity;
+    std::array<double, 3> eye{};
+    std::array<Vector, 3> axes{};
+    float half = 0;
+};
+
+/// The rooms' pictures given with a view to come, at most: as many as have a cube
+/// at once.
+inline constexpr std::size_t kMostComingRooms = 16;
+
+/// Tells `frame`, whose own probes are kept, the pictures of `probes` that `views`
+/// would show at its aspect and near plane.
+void nameComingRooms(SceneFrame& frame,
+                     std::span<const ProbeInstance> probes,
+                     std::span<const ComingView> views,
+                     float aspect,
+                     float near);
+
 } // namespace rawframe::render_scene

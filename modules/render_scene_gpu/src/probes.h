@@ -5,6 +5,7 @@
 #include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render/textures.h"
 #include "rawframe/render_scene/scene.h"
+#include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/result/result.h"
 #include "rawframe/texture/texture.h"
 #include "windows.h"
@@ -75,6 +76,18 @@ public:
     /// `texture`, an environment.
     [[nodiscard]] bool knows(std::uint64_t picture) const noexcept;
     void learn(std::uint64_t picture, const texture::Texture& texture);
+    /// Learns the pictures `frame` names that are not known yet and that
+    /// `textures` has: its probes', and those its mirror shows.
+    void learnAll(const render_scene::SceneFrame& frame, const TextureSource& textures);
+    /// Takes the pictures of `frame`'s rooms to come, decoded as `sampled` gives
+    /// them, that `held` has on the device already (ahead.h): they are learned and
+    /// have cubes that are left. Nothing is asked for them or waits for them.
+    void
+    expect(const render_scene::SceneFrame& frame, const render::DeviceTextures& held, const TextureSource& sampled);
+    /// Whether there are any.
+    [[nodiscard]] bool expects() const noexcept {
+        return !coming_.empty();
+    }
     /// The pictures known of `frame`'s probes that are to have a cube and
     /// have none, so `textures` must hold them.
     [[nodiscard]] std::vector<std::uint64_t> lacks(const render_scene::SceneFrame& frame) const;
@@ -181,6 +194,8 @@ private:
     std::vector<std::uint64_t> wanted_;
     /// What each probe of the World showed last, by its entity, the mirror's too.
     std::map<std::uint64_t, ShownPicture> shown_;
+    /// The pictures of the rooms to come that the device holds.
+    std::vector<std::uint64_t> coming_;
     /// Whether the open frame may take cubes from the atlas.
     bool joined_ = false;
     std::uint64_t frame_ = 0;

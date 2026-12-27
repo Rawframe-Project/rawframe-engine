@@ -180,8 +180,8 @@ void ScenePictures::follow(const world_kest::GameFiles& files,
     }
 }
 
-void ScenePictures::ask(std::uint64_t id) noexcept {
-    const std::optional<result::Error> kNone = pictures_.ask(id);
+void ScenePictures::ask(std::uint64_t id, bool awaited) noexcept {
+    const std::optional<result::Error> kNone = pictures_.ask(id, awaited);
     if (!kNone.has_value()) {
         return;
     }
@@ -205,6 +205,10 @@ void ScenePictures::askAll(const SceneFrame& frame) noexcept {
     ask(frame.grading.table);
     for (const SceneProbe& kProbe : frame.probes) {
         ask(kProbe.environment);
+    }
+    // Nothing waits for those of a view to come.
+    for (const std::uint64_t kRoom : frame.comingRooms) {
+        ask(kRoom, false);
     }
     for (const SceneDecal& kDecal : frame.decals) {
         ask(kDecal.texture);
