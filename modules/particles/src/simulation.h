@@ -9,8 +9,9 @@
 //
 // What is in the air stays there until its life ends: a limit holds back
 // births, and never takes a particle that was born. Only an emitter that
-// goes altogether takes its own along: out of view, gone from the World, or
-// past twice the number a view draws.
+// goes altogether takes its own along: gone from the World, or past twice the
+// number a view draws. One out of the view stands, and seen again it is taken
+// through what it missed.
 
 #include "placed.h"
 #include "rawframe/base/steps.h"
@@ -21,6 +22,8 @@
 #include <map>
 #include <maul-vfx/instance.h>
 #include <maul-vfx/output.h>
+#include <optional>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -104,6 +107,11 @@ private:
         std::uint32_t count = 0;
         double until = 0;
     };
+    /// Where an emitter was, and when on the particle clock.
+    struct Point {
+        double when = 0;
+        std::array<double, 3> at{};
+    };
     struct Emitter {
         std::vector<Stage> stages;
         /// What it bore that may still be in the air.
@@ -121,6 +129,13 @@ private:
         double changed = -std::numeric_limits<double>::infinity();
         /// Whether a limit holds its births back.
         bool waits = false;
+        /// When it left the view, on the particle clock; none while it is kept.
+        /// Its particles stand as they were then.
+        std::optional<double> left;
+        /// Where it went since, `kWayStep` between its points and the last
+        /// where it is: from its last jump on, and for as long as its
+        /// particles live.
+        std::vector<Point> way;
     };
     /// An emitter's identity across frames: its entity and which of the
     /// game's components of its kind it is.
@@ -158,6 +173,30 @@ private:
     /// in the room that what is in the air leaves. One past a limit with
     /// something in the air drains, and one with nothing there goes.
     void share(Frame& frame, std::vector<Kept>& kept, const Limits& limits, double elapsed);
+    /// The seconds an emitter has to go through this frame: `elapsed`, or all
+    /// since it left the view.
+    [[nodiscard]] double passed(const Emitter& emitter, double elapsed) const noexcept;
+    /// How long after an emitter left the view all it had in the air is dead.
+    [[nodiscard]] static double lasts(const Emitter& emitter) noexcept;
+    /// Holds an emitter out of the view for this frame, and notes where it is:
+    /// `jumped` there, or gone on its way. The bursts it is told of are missed.
+    void stand(const Key& key, const EmitterInstance& instance, bool jumped, double longest, double elapsed);
+    /// Leaves those that come back and would take more to catch up than a frame
+    /// may for the next one, `kept` nearest first.
+    void bound(std::vector<Kept>& kept, double elapsed);
+    /// Takes an emitter that comes back through what it missed, along the way
+    /// it went, up to the frame's start: all of it while what it left with
+    /// lives, and else as long as its particles live.
+    void catchUp(const Kept& kept, double elapsed);
+    /// The seconds of a step that catches an emitter up: short where it moved.
+    [[nodiscard]] static double strideOf(const Emitter& emitter) noexcept;
+    /// Whether an emitter needs another stage for what it is now, from `when`.
+    [[nodiscard]] bool needsStage(const Kept& kept, double when);
+    /// Holds the emitters that left the view still, up to as many as a view
+    /// plays, those gone the longest let go of first; and lets go of those that
+    /// are no more.
+    void rest(std::span<const Kept> kept, const Limits& limits);
+    void forget(std::map<Key, Emitter>::iterator emitter);
     /// Of the `held` particles an emitter has in the air, the most that are
     /// there still at the frame's end, `elapsed` seconds after its start.
     [[nodiscard]] std::uint32_t staying(Emitter& emitter, std::uint32_t held, double elapsed) const;
@@ -181,7 +220,7 @@ private:
     /// An instance's parameters as `flow` has them from its next step on.
     void set(Stage& stage, const Flow& flow);
     void end(const Stage& stage);
-    void prepare(Frame& frame, std::vector<Kept>& kept, double elapsed);
+    void prepare(Frame& frame, std::vector<Kept>& kept, const Limits& limits, double elapsed);
     /// Where a kept emitter is `through` of the way it went this frame.
     [[nodiscard]] static std::array<double, 3> along(const Kept& kept, double through);
     /// Every kept emitter moved `through` of the way it went this frame, by
@@ -205,6 +244,8 @@ private:
     double now_ = 0;
     Effects effects_;
     std::map<Key, Emitter> emitters_;
+    /// The emitters a frame leaves out as out of its view.
+    std::set<Key> away_;
     std::vector<std::uint32_t> scratch_;
 };
 
