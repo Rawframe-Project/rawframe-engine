@@ -5667,9 +5667,7 @@ static KestType *check_match(Checker *checker, KestExpr *expr,
 
         // Which combinations this arm answers: each `else` position widens it
         // to every case there, so one arm may cover many.
-        // Those of the positions before this one, and after them those with
-        // this one, which take their place.
-        uint32_t covered[2 * MAX_COMBINATIONS];
+        uint32_t covered[MAX_COMBINATIONS];
         uint32_t covered_count = 0;
         if (countable && !blanket) {
             covered[covered_count++] = 0;
@@ -5690,22 +5688,22 @@ static KestType *check_match(Checker *checker, KestExpr *expr,
                 variant = find_case(checker, of, part->name);
             }
             if (countable && !blanket) {
+                // What is there is what the positions before this one answer,
+                // with the first case here. A name moves each to its case, and
+                // `else` adds the other cases behind them.
                 uint32_t was = covered_count;
-                for (uint32_t c = 0; c < cases; c++) {
-                    if (part->name.length > 0 &&
-                        (variant == NULL ||
-                         c != (uint32_t)(variant - of->cases))) {
-                        continue;
+                if (part->name.length > 0) {
+                    for (uint32_t k = 0; variant != NULL && k < was; k++) {
+                        covered[k] += (uint32_t)(variant - of->cases) * stride;
                     }
-                    for (uint32_t k = 0; k < was; k++) {
-                        covered[covered_count++] = covered[k] + c * stride;
+                    covered_count = variant == NULL ? 0 : was;
+                } else {
+                    for (uint32_t c = 1; c < cases; c++) {
+                        for (uint32_t k = 0; k < was; k++) {
+                            covered[covered_count++] = covered[k] + c * stride;
+                        }
                     }
                 }
-                // The first `was` entries were the prefixes, now replaced.
-                for (uint32_t k = 0; k + was < covered_count; k++) {
-                    covered[k] = covered[k + was];
-                }
-                covered_count = covered_count > was ? covered_count - was : 0;
             }
 
             if (variant != NULL &&

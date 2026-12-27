@@ -510,6 +510,46 @@ KestBuild *kest_build_from(const KestFile *files, uint32_t count,
                     &o);
 }
 
+// The whole program's walk, kept for everybody who asks. It is taken as a build
+// is finished: machines start on any thread, and what the first of them worked
+// out in the build was two threads writing it where two were first at once. A
+// build made a stage at a time, as the command line makes one, has it the first
+// time it is asked. What it takes is scratch, seven arrays, 37 bytes a
+// function, which goes back.
+//
+// Where there is no room for it the build says that it ran out and nothing
+// stands on it: a machine without the walk would have the usual sizes, and a
+// program that needs more would stop in the middle of a call for a reason
+// nobody was told.
+static const KestWalk *walk_it(KestBuild *build) {
+    if (build->walked.taken) {
+        return &build->walked;
+    }
+    build->walked.taken = true;
+    build->walked.why.reach = KEST_REACH_NO_ROOM;
+    KestArena *scratch = kest_arena_new_under(build->arena);
+    if (scratch != NULL) {
+        build->walked.measured = kest_module_needs(
+            &build->module, scratch, -1, &build->walked.slots,
+            &build->walked.frames, &build->walked.host_slots,
+            &build->walked.host_frames, NULL, &build->walked.why);
+        // And what a program with no least is bounded by, worked out only when
+        // there is no least to have: the widest body, which one walk answers
+        // along with which functions go round and how wide the ones that do not
+        // are altogether.
+        if (!build->walked.measured &&
+            !kest_module_cycles(&build->module, scratch, -1, false,
+                                &build->walked.turns)) {
+            build->walked.why.reach = KEST_REACH_NO_ROOM;
+        }
+        kest_arena_free(scratch);
+    }
+    if (build->walked.why.reach == KEST_REACH_NO_ROOM) {
+        kest_diags_starve(&build->diags);
+    }
+    return &build->walked;
+}
+
 static KestBuild *finished(KestBuild *build, const KestBuildOptions *o) {
     if (build == NULL) {
         // Nothing was made, so there is nothing to ask what went wrong: a
@@ -532,7 +572,8 @@ static KestBuild *finished(KestBuild *build, const KestBuildOptions *o) {
         say_there(o, "K0705", "there is not enough memory to read a program");
         return NULL;
     }
-    if (!kest_build_emit(build)) {
+    if (!kest_build_emit(build) ||
+        walk_it(build)->why.reach == KEST_REACH_NO_ROOM) {
         if (o->errors != NULL || o->write != NULL) {
             KestOut out;
             kest_diags_sort(&build->diags);
@@ -910,32 +951,6 @@ const char *kest_build_name(KestBuild *build, const char *name) {
     return qualified;
 }
 
-// The whole program's walk, worked out the first time anybody asks for it and
-// answered out of the build after. What it costs is scratch -- seven arrays, 37
-// bytes a function -- and for a program of a hundred functions that is six
-// times the 600 a machine is made of, so a host that makes a machine a frame
-// was paying for the same walk every frame. The module it walks does not change
-// after it is compiled, so neither does the answer.
-static const KestWalk *walk_it(KestBuild *build) {
-    if (!build->walked.taken) {
-        build->walked.taken = true;
-        build->walked.measured = kest_module_needs(
-            &build->module, build->arena, -1, &build->walked.slots,
-            &build->walked.frames, &build->walked.host_slots,
-            &build->walked.host_frames, NULL, &build->walked.why);
-        // And what a program with no least is bounded by, worked out only
-        // when there is no least to have: the widest body, which one walk
-        // answers along with which functions go round and how wide the ones
-        // that do not are altogether.
-        if (!build->walked.measured) {
-            kest_module_cycles(&build->module, build->arena, -1, false,
-                               &build->walked.widest, &build->walked.in_a_turn,
-                               &build->walked.off_the_turns);
-        }
-    }
-    return &build->walked;
-}
-
 bool kest_needs(KestBuild *build, KestLimits *least, KestReason *why) {
     KestReason ignored;
     if (why == NULL) {
@@ -1004,12 +1019,11 @@ bool kest_needs_of(KestBuild *build, const char *name, KestLimits *least,
 
 // What the three bound doors have in common: two readings of a chain of frames,
 // the smaller of them, and never more than the usual number.
-static uint32_t a_chain_of(uint32_t widest, uint32_t in_a_turn,
-                           uint32_t off_the_turns, uint32_t allowed) {
-    uint64_t a_frame_each = (uint64_t)widest * allowed;
+static uint32_t a_chain_of(const KestTurns *turns, uint32_t allowed) {
+    uint64_t a_frame_each = (uint64_t)turns->widest * allowed;
     uint64_t a_turn_each =
-        (uint64_t)off_the_turns + (uint64_t)in_a_turn * allowed;
-    if (in_a_turn > 0 && a_turn_each < a_frame_each) {
+        (uint64_t)turns->off_the_turns + (uint64_t)turns->in_a_turn * allowed;
+    if (turns->in_a_turn > 0 && a_turn_each < a_frame_each) {
         a_frame_each = a_turn_each;
     }
     return a_frame_each < (uint64_t)KEST_STACK_SLOTS ? (uint32_t)a_frame_each
@@ -1036,15 +1050,9 @@ bool kest_bound(KestBuild *build, uint32_t frames, KestLimits *most,
     if (why->reach == KEST_REACH_NO_ROOM) {
         return false;
     }
-    const KestWalk *walked = walk_it(build);
-    if (walked->widest == 0) {
-        why->reach = KEST_REACH_NO_ROOM;
-        return false;
-    }
     most->heap_bytes = 0;
     most->call_depth = frames == 0 ? KEST_CALL_DEPTH : (uint32_t)frames;
-    most->stack_slots = a_chain_of(walked->widest, walked->in_a_turn,
-                                   walked->off_the_turns, most->call_depth);
+    most->stack_slots = a_chain_of(&walk_it(build)->turns, most->call_depth);
     return true;
 }
 
@@ -1084,17 +1092,14 @@ bool kest_bound_of(KestBuild *build, const char *name, uint32_t frames,
     if (why->reach == KEST_REACH_NO_ROOM) {
         return false;
     }
-    uint32_t widest = 0;
-    uint32_t in_a_turn = 0;
-    uint32_t off_the_turns = 0;
-    kest_module_cycles(&build->module, build->arena, about, false, &widest,
-                       &in_a_turn, &off_the_turns);
-    if (widest == 0) {
+    KestTurns turns;
+    if (!kest_module_cycles(&build->module, build->arena, about, false,
+                            &turns)) {
         why->reach = KEST_REACH_NO_ROOM;
         return false;
     }
     uint32_t allowed = frames == 0 ? KEST_CALL_DEPTH : frames;
-    most->stack_slots = a_chain_of(widest, in_a_turn, off_the_turns, allowed);
+    most->stack_slots = a_chain_of(&turns, allowed);
     most->call_depth = allowed;
     return true;
 }
@@ -1174,22 +1179,22 @@ bool kest_bound_from(KestBuild *build, const char *name, uint32_t frames,
     if (why->reach == KEST_REACH_NO_ROOM) {
         return false;
     }
-    uint32_t widest = 0;
-    uint32_t in_a_turn = 0;
-    uint32_t off_the_turns = 0;
-    kest_module_cycles(&build->module, build->arena, from, true, &widest,
-                       &in_a_turn, &off_the_turns);
+    KestTurns turns;
+    if (!kest_module_cycles(&build->module, build->arena, from, true, &turns)) {
+        why->reach = KEST_REACH_NO_ROOM;
+        return false;
+    }
     inside->heap_bytes = 0;
     // Nothing reaches a host function, so there is nowhere to call back in
     // from and nothing to make room for. The same nothing `kest_needs_from`
     // gives, and true for the same reason.
-    if (widest == 0) {
+    if (turns.bodies == 0) {
         inside->stack_slots = 0;
         inside->call_depth = 0;
         return true;
     }
     uint32_t allowed = frames == 0 ? KEST_CALL_DEPTH : frames;
-    inside->stack_slots = a_chain_of(widest, in_a_turn, off_the_turns, allowed);
+    inside->stack_slots = a_chain_of(&turns, allowed);
     inside->call_depth = allowed;
     return true;
 }
@@ -1203,6 +1208,10 @@ static KestRuntime *start(KestBuild *build, const KestHost *host,
     // machine comes of no build, and there is nowhere to say more -- a report
     // belongs to a build, and there is none.
     if (build == NULL || !build->compiled) {
+        return NULL;
+    }
+    const KestWalk *walked = walk_it(build);
+    if (walked->why.reach == KEST_REACH_NO_ROOM) {
         return NULL;
     }
     // A machine says what it said, out of its own memory. It used to come out
@@ -1226,7 +1235,7 @@ static KestRuntime *start(KestBuild *build, const KestHost *host,
     }
     kest_diags_init(said, own);
     KestRuntime *runtime = kest_runtime_new(
-        own, &build->module, host, said, limits, walk_it(build), untrusted,
+        own, &build->module, host, said, limits, walked, untrusted,
         walk_floor == 0 ? KEST_WALK_FLOOR : walk_floor);
     if (runtime == NULL) {
         // A machine that never started has nothing to be asked, so what it

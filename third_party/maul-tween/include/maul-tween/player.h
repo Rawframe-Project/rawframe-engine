@@ -235,7 +235,8 @@ extern "C"
 
     /// Finishes a clip's player: its current time goes to the end of its
     /// playback direction, the clip's end forwards, 0 backwards, crossing
-    /// what lies before it, its records at once.
+    /// what lies before it, its records at once. The next update writes its
+    /// targets.
     ///
     /// @param context  The context.
     /// @param player   A clip's player.
@@ -248,6 +249,7 @@ extern "C"
 
     /// Cancels a clip's player: it becomes idle, without effect, and is
     /// kept, to be played again; a cancel record says so if it had a time.
+    /// The next update takes its values off its targets.
     ///
     /// @param context  The context.
     /// @param player   A clip's player.
@@ -259,7 +261,9 @@ extern "C"
 
     /// Seeks a clip's player to a current time, jumping: what lies between
     /// is not crossed, and a seek record says so (mtwnClipPlayer_Sweep crosses
-    /// it). Seeks by progress and label jump too.
+    /// it). Seeks by progress and label jump too. The player is at the time
+    /// at once, and the next update, at the same host time or a later one,
+    /// writes its targets.
     ///
     /// @param context  The context.
     /// @param player   A clip's player.
@@ -278,7 +282,7 @@ extern "C"
     /// update's time. An idle player, with no time to sweep from, crosses
     /// what lies at the time it reaches, as a first update does and as
     /// mtwnClipPlayer_Finish does. A seek otherwise jumps, leaving a seek
-    /// record.
+    /// record. The next update writes its targets, as after a seek.
     ///
     /// @param context  The context.
     /// @param player   A clip's player.

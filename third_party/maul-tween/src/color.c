@@ -1,5 +1,16 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND LicenseRef-W3C-2023
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2025 World Wide Web Consortium (CSS Color 4)
+//
+// This software includes material copied from or derived from CSS Color
+// Module Level 4, https://www.w3.org/TR/css-color-4/, by its sample code
+// css-color-4/conversions.js (w3c/csswg-drafts at af8661b).
+// Theirs: sRGB's transfer and its inverse, the steps to Oklab and OkLCh and
+// back, the chroma below which a hue is powerless, the matrices, and the
+// hue fix-ups, which are the text's.
+// Ours: the matrices multiplied into one each way, hues in radians, the mix
+// and its premultiplied ends, and the bounds that keep a color finite.
+// Their license is in LICENSES/W3C-2023-css-color-4.txt.
 //
 // Colors as CSS Color 4 converts and interpolates them,
 // in double: sRGB's transfer extended to

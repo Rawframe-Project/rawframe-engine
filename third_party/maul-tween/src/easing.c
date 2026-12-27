@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2001 Robert Penner
+//
+// Altered from Robert Penner's easing equations.
+// Theirs: bounce, step by step, and the formulas of the powers, sine, expo,
+// circ, back and elastic.
+// Ours: the curves on 0 to 1 alone, their ends made exact by normalizing,
+// back and circ written to keep their digits, the modes as reflections,
+// every check, and every other easing.
+// Their license is in LICENSES/MIT-penner-easing.txt.
 //
 // The easings. Each kind has one
 // native curve: Penner's in curve for most, the out curve for elastic
@@ -44,7 +53,7 @@ static const double s_expoStart = 0x1.0p-10;
 static const double s_expoRange = 0x1.ff8p-1;
 
 // The elastic's largest amplitude, and the angular frequency of its
-// shortest period, 2^-10, once an amplitude below 1 has stretched it (2 pi
+// shortest period, 2^-10, once an amplitude below 1 has lengthened it (2 pi
 // / P, as its maker computes it). The curve ends at 1 + a 2^-10 sin(...), which
 // it is normalized by: up to an amplitude of 512 that stays from 1/2 to
 // 3/2. Below the period, an oscillation is finer than MTWN_MAX_FIT_POINTS
@@ -390,14 +399,18 @@ mtwnResult mtwnMakeBackEasing(mtwnEaseMode mode, double overshoot, mtwnEasing* e
 static MTWN_NOINLINE mtwnResult mtwnMakeElasticEasingWork(mtwnEaseMode mode, double amplitude,
                                                           double period, mtwnEasing* easingOut)
 {
-    if (easingOut == NULL || !IsMode(mode))
+    if (easingOut == NULL || !IsMode(mode) || !(period > 0.0))
     {
         return mtwn_errorInvalid;
     }
-    // GSAP's _configElastic: an amplitude below 1 stretches the period.
+    // The curve starts at 0 only where a sine of 1 / a meets it, so an
+    // amplitude below 1 would start with a jump: the sine keeps 1. What is
+    // left to make the swing smaller is the period, which decides how far
+    // 2^(-10 x) has fallen when the curve swings past 1: half a period in,
+    // it is 2^(-5 P) above. a times that is 2^(-5 (P - log2(a) / 5)).
     if (amplitude < 1.0)
     {
-        period /= amplitude;
+        period -= mtwnLog(amplitude) * (MTWN_INV_LN2 / 5.0);
         amplitude = 1.0;
     }
     double angular = 4.0 * MTWN_PIO2_HI / period;
@@ -407,10 +420,10 @@ static MTWN_NOINLINE mtwnResult mtwnMakeElasticEasingWork(mtwnEaseMode mode, dou
     // asin(1 / a) as atan2(1, sqrt(a^2 - 1)), exactly pi / 2 at a = 1.
     easing.parameters[2] = mtwnAtan2(1.0, sqrt((amplitude - 1.0) * (amplitude + 1.0))) / angular;
     // The checks of every easing taken in refuse the rest: an amplitude
-    // or a period not above 0 or NaN leaves no amplitude of at least 1 or
-    // no frequency above 0, and they refuse an amplitude or a period past
-    // their ranges, a period so long, given or stretched, that its
-    // frequency vanishes, and one whose phase overflows.
+    // not above 0 or NaN leaves no amplitude of at least 1 or no frequency
+    // above 0, and they refuse an amplitude or a period past their ranges,
+    // a period so long that its frequency vanishes, and one whose phase
+    // overflows.
     Normalize(&easing);
     if (!ValidElastic(&easing))
     {

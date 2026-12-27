@@ -14,6 +14,7 @@
 #define MAUL_UNICODE_SRC_NORMALIZER_H
 
 #include "decompose.h"
+#include "invariant.h"
 #include "tables.h"
 #include "writer.h"
 
@@ -86,11 +87,13 @@ static inline void muniNormalizerFlush(muniNormalizer* normalizer)
     normalizer->count = 0;
 }
 
-// Adds one code point of a full decomposition; false when the segment
-// would outgrow MUNI_MAX_NORMALIZATION_SEGMENT.
-MUNI_NODISCARD static inline bool muniNormalizerAdd(muniNormalizer* normalizer, uint32_t codePoint)
+// Adds one code point of a full decomposition, whose
+// Canonical_Combining_Class is markClass; false when the segment would
+// outgrow MUNI_MAX_NORMALIZATION_SEGMENT.
+MUNI_NODISCARD static inline bool muniNormalizerAddClassed(muniNormalizer* normalizer,
+                                                           uint32_t codePoint, uint8_t markClass)
 {
-    uint8_t markClass = codePoint < 0x300 ? 0 : muniLookupCombiningClass(codePoint);
+    MUNI_ASSERT(markClass == (codePoint < 0x300 ? 0 : muniLookupCombiningClass(codePoint)));
     if (markClass == 0)
     {
         // Nothing below U+0300 composes with what precedes it.
@@ -128,6 +131,13 @@ MUNI_NODISCARD static inline bool muniNormalizerAdd(muniNormalizer* normalizer, 
     normalizer->classes[at] = markClass;
     normalizer->count += 1;
     return true;
+}
+
+// The same, looking the class up.
+MUNI_NODISCARD static inline bool muniNormalizerAdd(muniNormalizer* normalizer, uint32_t codePoint)
+{
+    uint8_t markClass = codePoint < 0x300 ? 0 : muniLookupCombiningClass(codePoint);
+    return muniNormalizerAddClassed(normalizer, codePoint, markClass);
 }
 
 #endif // MAUL_UNICODE_SRC_NORMALIZER_H

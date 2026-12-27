@@ -22,10 +22,10 @@ extern "C" {
 #define KEST_VERSION_MINOR 25
 // x-release-please-end
 // x-release-please-start-patch
-#define KEST_VERSION_PATCH 0
+#define KEST_VERSION_PATCH 1
 // x-release-please-end
 // x-release-please-start-version
-#define KEST_VERSION_STRING "0.25.0"
+#define KEST_VERSION_STRING "0.25.1"
 // x-release-please-end
 
 // What shape the JSON every command writes is in, which is a different thing
@@ -621,19 +621,34 @@ bool kest_text(KestRuntime *runtime, const char *bytes, uint32_t length,
                KestValue *into);
 
 // Who owns what, which is the whole of what this library promises about
-// threads. A build is read-only once it has been built, with two exceptions
-// written down below: the program, the layouts, the text a diagnostic points
-// at, all of it is written once and read by every machine after. The field of
-// it a machine writes as it starts is the count of how many are standing on
-// it, and that is an atomic, so machines may be started and freed from any
-// thread.
+// threads. The program, the layouts, the text a diagnostic points at: all of a
+// build is written once and read by every machine after, but for the calls in
+// the list below. The one field a machine writes as it starts is the count of
+// how many are standing on the build, and that is an atomic, so machines may be
+// started and freed from any thread.
 //
-// The two exceptions are both a host's to keep to. A start that *fails* writes
-// why into the build's report, so two of those at once are two threads writing
-// one report. And a debugger writes the program itself: a breakpoint
-// is an instruction written over, in the build, so every machine of that build
-// runs into it -- debug a build no other machine is standing on
-// (`kest_code_of` says it again where a host writes the byte).
+// These write a build that is finished, and keeping them apart is the host's.
+//
+// The build's report. One thread at a time:
+// - a start that *fails*, which says why;
+// - `kest_extern_takes`, `kest_extern_layout` and `kest_extern_gives` asked for
+//   a place past the last one, which is told so;
+// - `kest_build_report` and `kest_build_report_to`, which remember what was
+//   read, and a `kest_build_free` that is refused.
+//
+// The build's memory. One thread, while no other uses the build:
+// - what is asked by the name of a function: `kest_needs_of`,
+//   `kest_needs_from` and the bounds beside them, and `kest_bound_from` without
+//   a name too;
+// - `kest_build_capability`, for the name it hands back.
+//
+// The program itself, for every machine of the build at once:
+// - `kest_natives_here`, which a file written by `kest emit --c` has, binds the
+//   compiled bodies. Call it once for a build, on its first machine and before
+//   another one runs; on a second it binds nothing and answers false;
+// - a breakpoint is an instruction written over (`kest_code_of`), and every
+//   machine of the build runs into it. Debug a build no other machine is
+//   standing on.
 //
 // A machine is one thread's while it runs. Everything it changes is its own --
 // its heap, its stack, its stamps, its world, its report -- so two machines of
@@ -1878,7 +1893,8 @@ typedef struct {
     FILE *errors;
     KestForm form;
     // The most this may ask the machine for while it reads, checks and
-    // compiles, in bytes, and nought is as much as there is. It is the same
+    // compiles, and works out how large a machine of the program has to be, in
+    // bytes, and nought is as much as there is. It is the same
     // question `KestLimits.heap_bytes` asks about a machine and it is asked
     // here because compiling is where the answer is unbounded: what a program
     // allocates is a number the program chose, and what compiling one costs is
@@ -1931,7 +1947,9 @@ static inline KestBuildOptions kest_build_options(void) {
 // what a host has instead of the stages there are.
 // Compiles a file and everything it imports. Returns NULL when it did not
 // compile, and for a `path` of NULL, which is `K0701` written to `errors`;
-// `kest_held_new` answers the same.
+// `kest_held_new` answers the same. A build that ran out of memory on the way
+// is NULL too and says so there, so one that is handed over is whole: it knows
+// how large its machines have to be, and starting one works nothing out in it.
 KestBuild *kest_build(const char *path, const KestBuildOptions *options);
 
 // How many units of work compiling this took, whether it was given a ceiling
@@ -2195,12 +2213,9 @@ static inline KestStartOptions kest_start_options(void) {
 // heap and diagnostics, and what they share is the compiled program. What one
 // says is not what another reports.
 //
-// Two things write a build after it is built and both are exceptions a host
-// has to know: a start that fails writes the build's report, and a debugger
-// writes the program itself -- a breakpoint is an instruction written over, and
-// it is written over for every machine of that build at once. So fail-to-start
-// from one thread, and debug a build no other machine is standing on. See
-// `kest_code_of`.
+// It may be called on any thread. One that fails writes the build's report, so
+// two that fail at once are two threads writing one report: "Who owns what"
+// above lists that and whatever else writes a build that is finished.
 KestRuntime *kest_start(KestBuild *build, const KestHost *host,
                         const KestStartOptions *options);
 

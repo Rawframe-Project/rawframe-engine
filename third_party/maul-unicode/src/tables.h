@@ -1,10 +1,17 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Unicode-3.0 AND ICU
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2016 and later: Unicode, Inc. and others (ICU)
+// Copyright (c) 2001-2015 International Business Machines Corporation and
+// others. All Rights Reserved. (ICU)
 //
 // The property tables tools/munigen writes into src/generated/. Each
 // property has a lookup with its layout compiled in, and the hash of
 // its value for every code point as the generator computed it from the
 // UCD: FNV-1a 64 over one byte per code point from U+0000 to U+10FFFF.
+//
+// Theirs (ICU4C, ucasemap_imp.h): the layout of a Greek letter's entry,
+// the muni_greek flags at the end. Ours: the rest. Their licenses
+// are in LICENSES/Unicode-3.0.txt and LICENSES/ICU.txt.
 
 #ifndef MAUL_UNICODE_SRC_TABLES_H
 #define MAUL_UNICODE_SRC_TABLES_H
@@ -85,6 +92,15 @@ enum
     muni_quickCheckNfkdNo = 0x20,
     muni_quickCheckMarked = 0x40,
 };
+// For each muniNormalForm, a bit per block of 64 code points from U+0800
+// to U+FFFF, by the block's index, code point >> 6: set when each code
+// point of it has quick check Yes in the form and combining class 0. The
+// blocks below U+0800 and of surrogates are clear.
+extern const uint8_t muniInertBlocks[4][128];
+// The QuickCheck byte of each code point from U+0080 to U+07FF, the
+// two-byte sequences of UTF-8, at codePoint - 0x80: the values
+// muniLookupQuickCheck gives, without its levels.
+extern const uint8_t muniQuickCheckTwoByte[0x780];
 uint8_t muniLookupQuickCheck(uint32_t codePoint);
 extern const uint64_t muniQuickCheckHash;
 // The Script table stores an index into muniScriptTags.
@@ -97,6 +113,11 @@ extern const uint16_t muniScriptTagCount;
 // indexes muniScriptSetMembers[muniScriptSetStarts[i]] up to
 // muniScriptSetStarts[i + 1].
 uint8_t muniLookupScriptExtensions(uint32_t codePoint);
+// For each block of 64 code points below U+10000, by codePoint >> 6, the
+// script index plus one of all its code points when none has
+// Script_Extensions and the script is neither Common nor Inherited; 0
+// for any other block.
+extern const uint8_t muniScriptBlocks[1024];
 extern const uint64_t muniScriptExtensionsHash;
 extern const uint16_t muniScriptSetStarts[];
 extern const uint8_t muniScriptSetMembers[];
@@ -169,6 +190,15 @@ extern const uint32_t muniCaseSpecials[];
 extern const uint16_t muniCaseSpecialOffsets[];
 extern const uint16_t muniCaseSpecialPool[];
 extern const uint16_t muniCaseSpecialCount;
+// A bit per block of 64 code points from U+0800 to U+FFFF, by the block's
+// index, code point >> 6: set when each code point of it has case record
+// 0, which maps it to itself in every kind with no flags. The blocks below
+// U+0800 and of surrogates are clear.
+extern const uint8_t muniCaselessBlocks[128];
+// The case record index of each code point from U+0080 to U+07FF, the
+// two-byte sequences of UTF-8, at codePoint - 0x80: what muniLookupCase
+// gives, without its levels.
+extern const uint8_t muniCaseTwoByte[0x780];
 // Soft_Dotted, as sorted ranges: the first code point in the low 21
 // bits, the number of code points after it above them.
 extern const uint32_t muniSoftDotted[];
@@ -222,8 +252,12 @@ enum
     muni_caseFlagCased = 1,
     muni_caseFlagIgnorable = 2,
     muni_caseFlagSpecial = 4,
+    // Shifted left by a case kind: the mapping of that kind changes the
+    // code point, by a full mapping or a nonzero distance.
+    muni_caseFlagChanges = 8,
 };
 
+// The layout of a Greek letter's entry, which is ICU's.
 enum
 {
     muni_greekUpper = 0x03FF,

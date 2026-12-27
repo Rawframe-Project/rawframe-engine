@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND SunPro
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved. (fdlibm)
 //
 // The methods of src/elementary.c in binary32: the exponential reduces
 // x to r = x - k ln 2 with |r| <= ln 2 / 2 by a split of ln 2 whose
@@ -15,6 +16,20 @@
 // Taylor series to degrees 9 and 10; the arctangent reduces around atan(k / 8) to |u| <= 1/16 and
 // sums its series to u^7. The leading terms are added exactly as pairs
 // of floats, so the result is rounded once.
+//
+// Altered from fdlibm's e_log.c, k_sin.c and k_cos.c.
+// Theirs: the logarithm's reduction and its form
+// f - f^2/2 + s (f^2/2 + R) with s = f / (2 + f); the correction of the
+// sine and cosine for the argument's low part, with 1 - r^2/2 kept with
+// its rounding error.
+// Ours: the series, which are Taylor's and not fdlibm's fitted ones, the
+// leading terms carried as pairs of floats, pi / 2 in its seven parts,
+// the reduction of far angles in whole numbers, and every other function.
+// Their notice, also in LICENSES/SunPro-fdlibm.txt:
+//
+// Developed at SunSoft, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this software is freely
+// granted, provided that this notice is preserved.
 
 #include "elementary_float.h"
 

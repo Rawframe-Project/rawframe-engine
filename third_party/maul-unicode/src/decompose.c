@@ -220,6 +220,12 @@ static size_t CompatibilityMapping(uint32_t codePoint, uint32_t* out)
 
 size_t muniDecomposeFully(uint32_t codePoint, bool compatibility, uint32_t* out)
 {
+    // A syllable's jamo decompose no further, in either form.
+    size_t hangul = muniDecomposeHangul(codePoint, out);
+    if (hangul != 0)
+    {
+        return hangul;
+    }
     uint32_t work[WORK_DEPTH];
     size_t depth = 0;
     size_t count = 0;
@@ -227,6 +233,16 @@ size_t muniDecomposeFully(uint32_t codePoint, bool compatibility, uint32_t* out)
     while (depth > 0 && count < MUNI_MAX_DECOMPOSITION)
     {
         uint32_t current = work[--depth];
+        // Nothing below U+00A0 decomposes, and a two-byte code point whose
+        // quick check is Yes in the form has no mapping in it: one load
+        // from the flat array instead of the decomposition tables.
+        if (current < 0xA0 || (current < 0x800 && (muniQuickCheckTwoByte[current - 0x80] &
+                                                   (compatibility ? muni_quickCheckNfkdNo
+                                                                  : muni_quickCheckNfdNo)) == 0))
+        {
+            out[count++] = current;
+            continue;
+        }
         uint32_t mapping[MUNI_MAX_DECOMPOSITION];
         size_t length = compatibility ? CompatibilityMapping(current, mapping) : 0;
         uint32_t first;

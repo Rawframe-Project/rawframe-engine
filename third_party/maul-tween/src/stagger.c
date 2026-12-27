@@ -1,5 +1,13 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+//
+// Altered from cpp/rangedrand.h of Daniel Lemire's FastShuffleExperiments,
+// which names no copyright line.
+// Theirs: random_bounded_nearlydivisionless32, step by step, as
+// mtwnUniformBelow.
+// Ours: the generator it draws from, SplitMix64 written after its published
+// form, and everything else.
+// Their license is in LICENSES/Apache-2.0-fastshuffleexperiments.txt.
 //
 // Staggers. The distances' least and range, then every offset, are found
 // first, without writing, so a spread or an offset that is not finite is
@@ -202,8 +210,8 @@ static void Spread(const mtwnStagger* stagger, uint32_t count, double* leastOut,
 
 // The offset of an item at a distance: normalized, eased and scaled. A
 // negative span runs from the farthest items, which take the start, on
-// the easing turned around, as GSAP's distribute does, so no offset falls
-// below the start.
+// the easing turned around, as GSAP's distribute does, so an offset falls
+// below the start only where the easing gives a value below 0.
 static MTWN_NOINLINE double Offset(const mtwnStagger* stagger, double distance, double least,
                                    double range, double span)
 {

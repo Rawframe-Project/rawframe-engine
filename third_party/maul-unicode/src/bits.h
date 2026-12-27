@@ -12,9 +12,20 @@
 
 #include <stdint.h>
 
+// The builtin is one instruction where the target has POPCNT, and
+// otherwise a call into the compiler's runtime, which the rank lookups of
+// normalization pay for each code point they decompose; the parallel sum
+// below takes a dozen instructions inline instead.
 static inline unsigned muniCountOnes(uint64_t bits)
 {
+#if defined(__POPCNT__)
     return (unsigned)__builtin_popcountll(bits);
+#else
+    bits -= (bits >> 1) & 0x5555555555555555u;
+    bits = (bits & 0x3333333333333333u) + ((bits >> 2) & 0x3333333333333333u);
+    bits = (bits + (bits >> 4)) & 0x0F0F0F0F0F0F0F0Fu;
+    return (unsigned)((bits * 0x0101010101010101u) >> 56);
+#endif
 }
 
 // The index of the lowest set bit; bits must not be 0.

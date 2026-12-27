@@ -192,6 +192,10 @@ typedef void (*muniAbsorbRule)(muniSegmenter* segmenter, uint8_t value, uint32_t
 // Called just before a boundary is reported, before the code point after
 // it is absorbed; NULL for a rule set that keeps nothing per segment.
 typedef void (*muniBoundaryRule)(muniSegmenter* segmenter);
+// Called before each code point, to read past code points the rules can
+// only join, as the engine would but without asking about each; it reads
+// nothing while a hold is open. NULL for a rule set without one.
+typedef void (*muniSkipRule)(muniSegmenter* segmenter);
 
 // The class overrides give a code point, or value when they do not name
 // it: a binary search, so a long table costs a logarithm per code point.
@@ -272,10 +276,14 @@ static inline muniResult muniSegmenterEnd(muniSegmenter* segmenter, size_t* offs
 static inline muniResult muniSegmenterNext(muniSegmenter* segmenter, size_t* offsetOut,
                                            muniLookupRule lookup, muniDecideRule decide,
                                            muniDecideRule resolve, muniAbsorbRule absorb,
-                                           muniBoundaryRule boundary)
+                                           muniBoundaryRule boundary, muniSkipRule skip)
 {
     for (;;)
     {
+        if (skip != nullptr)
+        {
+            skip(segmenter);
+        }
         uint32_t codePoint;
         size_t size;
         muniResult status = muniCursorPeek(&segmenter->cursor, &codePoint, &size);
@@ -339,15 +347,18 @@ muniResult muniNextLineSegment(muniSegmenter* segmenter, size_t* offsetOut);
 muniResult muniNextLineTailoredSegment(muniSegmenter* segmenter, size_t* offsetOut);
 muniResult muniNextLineAnywhereSegment(muniSegmenter* segmenter, size_t* offsetOut);
 
-// Grapheme boundaries until capacity offsets are written (muni_success)
-// or the engine stops (muni_done or muni_needMoreText), with countOut
-// the offsets written. Grapheme clusters break almost everywhere, so
-// one call per boundary would cost its entry and exit for nearly every
-// code point, about a fifth of muniFindGraphemeBreaks. The other rule
-// sets break far less often, and a second copy of their engine made
-// them slower, so they have no such entry.
+// Grapheme or word boundaries until capacity offsets are written
+// (muni_success) or the engine stops (muni_done or muni_needMoreText),
+// with countOut the offsets written. Grapheme clusters break almost
+// everywhere, and words at about every third code point of most text, so
+// one call per boundary would cost its entry and exit for many code
+// points, about a fifth of muniFindGraphemeBreaks. Sentences and lines
+// break far less often, and a second copy of their engine made them
+// slower, so they have no such entry.
 muniResult muniFillGraphemeSegments(muniSegmenter* segmenter, size_t* offsets, size_t capacity,
                                     size_t* countOut);
+muniResult muniFillWordSegments(muniSegmenter* segmenter, size_t* offsets, size_t capacity,
+                                size_t* countOut);
 
 // How many of the code points just before a position fix every part of
 // the rule set's state that a later decision reads, whatever text came

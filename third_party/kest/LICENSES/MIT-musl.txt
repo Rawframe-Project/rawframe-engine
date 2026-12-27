@@ -1,4 +1,6 @@
-hypot in Kest's std.fdlibm, after musl:
+musl, https://musl.libc.org
+
+MIT License
 
 Copyright © 2005-2020 Rich Felker, et al.
 

@@ -1001,6 +1001,23 @@ typedef struct {
     uint8_t reach;
 } KestNoLeast;
 
+// What a chain of frames is made of where there is no least: a program that
+// reaches itself has no worst chain to add up and a ceiling on frames all the
+// same, so what it needs is at most `widest` slots a frame. And read off the
+// shape of the calls, it is at most `in_a_turn` a frame and `off_the_turns`
+// once: the widest body of those that lie on a run of calls that comes back
+// round, and the widths of all the others together, because a body off a cycle
+// that stood in the chain twice would be a cycle through it.
+//
+// A body may need no slot, so a nought in any of these is a width like another.
+// Whether there was a body to be wide at all is `bodies`.
+typedef struct {
+    uint32_t bodies;
+    uint32_t widest;
+    uint32_t in_a_turn;
+    uint32_t off_the_turns;
+} KestTurns;
+
 // One walk of the whole program, kept. A module does not change after it is
 // compiled, so the answer does not either: what it needs, where it calls into
 // the host and which function that is. A host asks for it and every machine
@@ -1013,37 +1030,21 @@ typedef struct {
     uint32_t frames;
     uint32_t host_slots;
     uint32_t host_frames;
-    // The widest one body of this program ever is, which is the one number a
-    // program with no least still has: a frame is at most this, whatever the
-    // run of calls above it turned out to be. A program that reaches itself
-    // has no worst chain to add up and a ceiling on frames all the same, so
-    // what it needs is at most this many slots a frame.
-    uint32_t widest;
-    // And the same question asked of the shape of the calls rather than of
-    // every body: the widest body that goes round, and the whole of the ones
-    // that do not. A chain of frames is those two, and the second cannot
-    // repeat. Worked out only for a program with no least.
-    uint32_t in_a_turn;
-    uint32_t off_the_turns;
+    // Worked out only for a program with no least.
+    KestTurns turns;
     KestReason why;
 } KestWalk;
 
-// The two numbers a program with no least is bounded by. `widest_in_a_turn` is
-// the widest body of the ones that lie on a run of calls that comes back round,
-// and `all_the_rest` is the sum of the widths of every body that does not -- a
-// body off a cycle can stand in a chain of frames at most once, because twice
-// would be a cycle through it, so the whole of them together is a bound on
-// what the chain's acyclic frames cost. Nought for both when there is no room
-// to work them out.
-// `only` is one function and what it reaches, or -1 for every function the
-// program defines. `widest` is the widest body among them, whichever they are.
+// What the chains of a program with no least are made of, over `only` and what
+// it reaches, or over every function the program defines where it is -1. False
+// when there is no room to work it out.
 //
 // `to_host` counts only the bodies that reach a host function, which are the
 // only ones that can stand in a chain of frames ending at one: a body that
 // never reaches the host is not below a host call and not above one either.
-void kest_module_cycles(const KestModule *module, KestArena *arena,
-                        int32_t only, bool to_host, uint32_t *widest,
-                        uint32_t *widest_in_a_turn, uint32_t *all_the_rest);
+KEST_MUST_READ bool kest_module_cycles(const KestModule *module,
+                                       KestArena *arena, int32_t only,
+                                       bool to_host, KestTurns *turns);
 
 bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
                        uint32_t *stack_slots, uint32_t *call_depth,

@@ -967,10 +967,11 @@ MTWN_NOINLINE mtwnCrossings mtwnCountCrossings(const mtwnLevel* levels, uint32_t
     return (mtwnCrossings){sum.opposite.hi, sum.same.hi};
 }
 
-double mtwnIterationAt(const mtwnLevel* levels, uint32_t count, double t)
+double mtwnIterationAt(const mtwnLevel* levels, uint32_t count, double t, bool* activeOut)
 {
     double x = t - levels[0].start;
     double iteration = 0.0;
+    bool active = true;
     for (uint32_t i = 0; i < count; ++i)
     {
         mtwnTiming timing = levels[i].timing;
@@ -978,6 +979,7 @@ double mtwnIterationAt(const mtwnLevel* levels, uint32_t count, double t)
         mtwnTimingResult result;
         mtwnComputeTimelineTimingWork(&timing, x, false, &result);
         iteration = result.iteration;
+        active &= result.phase == mtwn_phaseActive;
         double child = 0.0;
         if (isinf(timing.duration))
         {
@@ -989,5 +991,6 @@ double mtwnIterationAt(const mtwnLevel* levels, uint32_t count, double t)
         }
         x = child - NextStart(levels, count, i);
     }
+    *activeOut = active;
     return iteration;
 }

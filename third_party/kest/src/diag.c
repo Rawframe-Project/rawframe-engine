@@ -256,11 +256,13 @@ bool kest_diags_worked_out(KestDiags *diags) {
 // nothing when there was not: a name nobody declared, where the table the name
 // would have been in could not be grown, is the compiler's afternoon written
 // as the program's mistake. Which of the two it was is what the caller saw
-// before it asked for room to keep this.
-static void keep_the_last_words(KestDiags *diags, const char *code,
-                                const char *format, va_list args,
-                                bool after_the_room) {
-    if (diags == NULL || diags->last_code[0] != '\0' || after_the_room) {
+// before it asked for room to keep this. A warning is not what stopped it, and
+// these are said as an error.
+static void keep_the_last_words(KestDiags *diags, KestSeverity severity,
+                                const char *code, const char *format,
+                                va_list args, bool after_the_room) {
+    if (diags == NULL || severity != KEST_SEVERITY_ERROR ||
+        diags->last_code[0] != '\0' || after_the_room) {
         return;
     }
     snprintf(diags->last_code, sizeof diags->last_code, "%s", code);
@@ -273,6 +275,13 @@ void kest_diags_starve(KestDiags *diags) {
     }
     diags->starved = true;
     diags->error_count++;
+}
+
+void kest_diags_take_back(KestDiags *diags, uint32_t count, uint32_t errors) {
+    diags->count = count;
+    diags->last_code[0] = '\0';
+    // Running out is counted as one of them.
+    diags->error_count = errors + (diags->starved ? 1 : 0);
 }
 
 void kest_diags_fault(KestDiags *diags, const char *why) {
@@ -379,7 +388,8 @@ void kest_diags_addv(KestDiags *diags, KestSeverity severity, const char *code,
         return;
     }
     if (!diags_reserve(diags)) {
-        keep_the_last_words(diags, code, format, args, after_the_room);
+        keep_the_last_words(diags, severity, code, format, args,
+                            after_the_room);
         kest_diags_starve(diags);
         return;
     }
@@ -387,7 +397,8 @@ void kest_diags_addv(KestDiags *diags, KestSeverity severity, const char *code,
     va_copy(again, args);
     char *message = format_into(diags->arena, format, args);
     if (message == NULL) {
-        keep_the_last_words(diags, code, format, again, after_the_room);
+        keep_the_last_words(diags, severity, code, format, again,
+                            after_the_room);
         va_end(again);
         kest_diags_starve(diags);
         return;
@@ -409,7 +420,8 @@ void kest_diags_add(KestDiags *diags, KestSeverity severity, const char *code,
     va_list args;
     if (!diags_reserve(diags)) {
         va_start(args, format);
-        keep_the_last_words(diags, code, format, args, after_the_room);
+        keep_the_last_words(diags, severity, code, format, args,
+                            after_the_room);
         va_end(args);
         kest_diags_starve(diags);
         return;
@@ -420,7 +432,8 @@ void kest_diags_add(KestDiags *diags, KestSeverity severity, const char *code,
     va_end(args);
     if (message == NULL) {
         va_start(args, format);
-        keep_the_last_words(diags, code, format, args, after_the_room);
+        keep_the_last_words(diags, severity, code, format, args,
+                            after_the_room);
         va_end(args);
         kest_diags_starve(diags);
         return;

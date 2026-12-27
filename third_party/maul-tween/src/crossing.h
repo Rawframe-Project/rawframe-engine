@@ -215,7 +215,8 @@ static inline double mtwnFindCrossing(const mtwnLevel* levels, uint32_t count, c
 }
 
 // The iteration the last level is in at a time of the outermost level's
-// parent, each level filling both ways.
-double mtwnIterationAt(const mtwnLevel* levels, uint32_t count, double t);
+// parent, each level filling both ways. activeOut receives whether every
+// level is in its active phase there, so that the last plays.
+double mtwnIterationAt(const mtwnLevel* levels, uint32_t count, double t, bool* activeOut);
 
 #endif

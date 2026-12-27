@@ -74,6 +74,7 @@ set(MUNI_SOURCES
     src/generated/identifier.c
     src/generated/line_break.c
     src/generated/script.c
+    src/generated/script_blocks.c
     src/generated/script_extensions.c
     src/generated/script_sets.c
     src/generated/script_tags.c
@@ -101,6 +102,7 @@ set(MUNI_NORMALIZATION_SOURCES
     src/generated/compatibility_data.c
     src/generated/decomposition_blocks.c
     src/generated/decomposition_data.c
+    src/generated/inert_blocks.c
     src/generated/quick_check.c)
 set(MUNI_CASE_SOURCES
     src/case.c
@@ -227,7 +229,7 @@ if(MAUL_UNICODE_FUZZ)
     target_compile_options(maul-unicode PRIVATE -fsanitize=fuzzer-no-link,address,undefined
                            -fno-sanitize-recover=all)
     target_link_options(maul-unicode PUBLIC -fsanitize=address,undefined -fno-sanitize-recover=all)
-    set(MUNI_FUZZ_AREAS encoding segment bidi bidi_long script iterators)
+    set(MUNI_FUZZ_AREAS encoding segment bidi bidi_long long script iterators)
     if(MAUL_UNICODE_NORMALIZATION)
         list(APPEND MUNI_FUZZ_AREAS normalize)
     endif()
@@ -252,6 +254,16 @@ if(MAUL_UNICODE_FUZZ)
         target_link_options(fuzz_${area} PRIVATE -fsanitize=fuzzer,address,undefined
                             -fno-sanitize-recover=all)
     endforeach()
+    # fuzz_long runs the functions of the components the library has.
+    if(MAUL_UNICODE_NORMALIZATION)
+        target_compile_definitions(fuzz_long PRIVATE MUNI_FUZZ_NORMALIZATION)
+    endif()
+    if(MAUL_UNICODE_CASE)
+        target_compile_definitions(fuzz_long PRIVATE MUNI_FUZZ_CASE)
+    endif()
+    if(MAUL_UNICODE_SECURITY)
+        target_compile_definitions(fuzz_long PRIVATE MUNI_FUZZ_SECURITY)
+    endif()
     # fuzz_iterators sets the fields of the iterators' state, which only
     # src/ declares.
     target_include_directories(fuzz_iterators PRIVATE src)

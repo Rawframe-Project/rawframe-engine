@@ -92,7 +92,8 @@ static size_t AsciiPrefix(const uint8_t* bytes, size_t length)
 // Validation runs a shift-based DFA over byte classes: a class's row
 // holds, at the bit offset of each state, the offset of the next state,
 // so each byte costs one shift, with no branch. Only a run that ends in
-// an error goes through the exact decoder, which names the error.
+// an error goes through the exact decoder, which names the error. The
+// method is Per Vognsen's; the classes and the states are ours.
 enum
 {
     Accept = 0,

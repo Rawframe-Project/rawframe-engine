@@ -219,16 +219,17 @@ static void holds_together(const KestGround *ground, const char *after);
 #endif
 
 // Which bit is the lowest one set in a word that has one: the lowest bit on its
-// own, multiplied by a sequence in which every run of six bits is different,
+// own, multiplied by a sequence in which every run of six bits is different (a
+// de Bruijn sequence, drawn for this and searched for nothing but that),
 // leaves which it was in the top six. Stepping a bit at a time was most of
 // what giving back and finding a place cost in a plot with a few places free.
 static uint32_t lowest_set(uint64_t word) {
     static const uint8_t AT[64] = {
-        0,  1,  56, 2,  57, 49, 28, 3,  61, 58, 42, 50, 38, 29, 17, 4,
-        62, 47, 59, 36, 45, 43, 51, 22, 53, 39, 33, 30, 24, 18, 12, 5,
-        63, 55, 48, 27, 60, 41, 37, 16, 46, 35, 44, 21, 52, 32, 23, 11,
-        54, 26, 40, 15, 34, 20, 31, 10, 25, 14, 19, 9,  13, 8,  7,  6};
-    return AT[((word & ((uint64_t)0 - word)) * 0x03f79d71b4ca8b09u) >> 58];
+        0,  1,  2,  17, 53, 3,  18, 27, 61, 54, 48, 4,  57, 19, 34, 28,
+        62, 51, 46, 55, 49, 39, 41, 5,  14, 58, 43, 20, 23, 35, 29, 7,
+        63, 16, 52, 26, 60, 47, 56, 33, 50, 45, 38, 40, 13, 42, 22, 6,
+        15, 25, 59, 32, 44, 37, 12, 21, 24, 31, 36, 11, 30, 10, 9,  8};
+    return AT[((word & ((uint64_t)0 - word)) * 0x02fd86e3cead2899u) >> 58];
 }
 
 static uint32_t place_of(const Plot *plot, const void *at) {

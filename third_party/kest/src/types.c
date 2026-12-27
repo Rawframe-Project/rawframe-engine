@@ -2075,6 +2075,7 @@ uint64_t kest_hash_value(const KestType *type, const KestValue *slots) {
     return 0;
 }
 
+// The last step of MurmurHash3, which Austin Appleby put in the public domain.
 uint64_t kest_mix(uint64_t bits) {
     bits ^= bits >> 33;
     bits *= 0xff51afd7ed558ccdULL;
