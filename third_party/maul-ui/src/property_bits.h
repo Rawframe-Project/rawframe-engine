@@ -22,6 +22,12 @@ enum
     MUI_PROPERTY_LIMIT = 64 * MUI_PROPERTY_GROUPS,
 };
 
+// The index of the lowest bit of a word that is not 0.
+static inline uint32_t muiLowestBit(uint64_t word)
+{
+    return (uint32_t)__builtin_ctzll(word);
+}
+
 typedef struct muiPropertyBits
 {
     uint64_t words[MUI_PROPERTY_GROUPS];
@@ -89,14 +95,9 @@ MUI_NODISCARD static inline MUI_SIZE_OUTLINE bool muiIntersects(muiPropertyBits 
     return muiAnyProperty(muiIntersection(a, b));
 }
 
-// The lowest property of a set that is not empty, taken out of it: the
-// lowest bit of its first word that is not 0, by a de Bruijn sequence.
+// The lowest property of a set that is not empty, taken out of it.
 static inline MUI_SIZE_OUTLINE muiProperty muiTakeProperty(muiPropertyBits* bits)
 {
-    static const uint8_t index[64] = {
-        0,  1,  48, 2,  57, 49, 28, 3,  61, 58, 50, 42, 38, 29, 17, 4,  62, 55, 59, 36, 53, 51,
-        43, 22, 45, 39, 33, 30, 24, 18, 12, 5,  63, 47, 56, 27, 60, 41, 37, 16, 54, 35, 52, 21,
-        44, 32, 23, 11, 46, 26, 40, 15, 34, 20, 31, 10, 25, 14, 19, 9,  13, 8,  7,  6};
     uint32_t group = 0;
     while (bits->words[group] == 0)
     {
@@ -104,7 +105,7 @@ static inline MUI_SIZE_OUTLINE muiProperty muiTakeProperty(muiPropertyBits* bits
     }
     uint64_t word = bits->words[group];
     bits->words[group] = word & (word - 1);
-    return (muiProperty)(group * 64 + index[((word & (~word + 1)) * 0x03F79D71B4CB0A89ull) >> 58]);
+    return (muiProperty)(group * 64 + muiLowestBit(word));
 }
 
 #endif // MAUL_UI_SRC_PROPERTY_BITS_H

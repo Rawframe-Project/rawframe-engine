@@ -408,28 +408,65 @@ void muiFlexResolvePendingMinimums(const muiFlexFrame* frame, uint32_t first, ui
     }
 }
 
+// Whether an item's height is a length its style gives: the measure and
+// the final pass size it the same, at the width the measure gave it, so
+// what lies inside it resolves against the same size in both.
+MUI_NODISCARD static bool IsHeightFixed(const muiLayoutStyle* style)
+{
+    const muiSizing* sizing = &style->sizing;
+    return sizing->height.kind == mui_dimensionValue && sizing->height.scale == 0.0f &&
+           sizing->minHeight.kind == mui_dimensionAuto &&
+           sizing->maxHeight.kind == mui_dimensionAuto && sizing->aspectRatio == 0.0f;
+}
+
+// muiScaledBelow for a row's measure that a final pass may follow: none
+// of its children sizes itself from the row's extents, and none below
+// them from a definite size above, except inside an item of a fixed
+// height (IsHeightFixed).
+MUI_NODISCARD static bool ScaledItems(const muiSolver* solver, uint32_t node)
+{
+    if (!muiScaledBelow(solver->tree, solver->nodes, node))
+    {
+        return false;
+    }
+    for (uint32_t c = muiTreeAt(solver->tree, node)->links.firstChild; c != 0;
+         c = muiTreeAt(solver->tree, c)->links.next)
+    {
+        const muiLayoutStyle* style = &solver->nodes[c - 1].style;
+        const muiSizing* sizing = &style->sizing;
+        if (muiIsScaled(sizing->width) || muiIsScaled(sizing->height) ||
+            muiIsScaled(sizing->minWidth) || muiIsScaled(sizing->maxWidth) ||
+            muiIsScaled(sizing->minHeight) || muiIsScaled(sizing->maxHeight) ||
+            muiIsScaled(style->item.basis) || sizing->aspectRatio != 0.0f ||
+            (!IsHeightFixed(style) && muiScaledBelow(solver->tree, solver->nodes, c)))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Whether a run sizes a single-line row at an exact width and an open
 // height, nothing below it sizing itself from a definite size above it
-// (muiScaledBelow): its items' states then serve a final pass at that
-// width and the inner height it found (muiFlexFramed).
+// (ScaledItems): its items' states then serve a final pass at that width
+// and the inner height it found (muiFlexFramed).
 bool muiFlexFrameable(const muiFlexFrame* frame, const muiSizingInput* fitted)
 {
-    const muiSolver* solver = frame->solver;
     return frame->row && !frame->multiLine && !frame->ratioHeight &&
            fitted->width.mode == mui_measureExact && fitted->height.mode != mui_measureExact &&
            !fitted->contentOnly && !fitted->ratioPercent && !fitted->ratioLines &&
-           frame->style->sizing.aspectRatio == 0.0f &&
-           !muiScaledBelow(solver->tree, solver->nodes, frame->node);
+           frame->style->sizing.aspectRatio == 0.0f && !ScaledItems(frame->solver, frame->node);
 }
 
 // Whether a final pass may place the items as the row's last run, a
-// measure muiFlexFrameable, sized them, which the pass would size the same: at
-// the same width, direction and inner height, every item a leaf whose
-// height has no limits and is not stretched to the line, and every answer
-// its cache holds fits the line. Of the queries the pass asks, only the
-// items' heights differ from the measure's: at most the line's space
-// instead of open, which an answer that fits it answers the same, as
-// the measure function's contract says (muiMeasureFunction).
+// measure muiFlexFrameable, sized them, which the pass would size the
+// same: at the same width, direction and inner height, every item a leaf
+// whose height has no limits or one of a fixed height (IsHeightFixed),
+// not stretched to the line, and every answer its cache holds fits the
+// line. Of the queries the pass asks, only the items' heights differ
+// from the measure's: at most the line's space instead of open, which an
+// answer that fits it answers the same, as the measure function's
+// contract says (muiMeasureFunction).
 bool muiFlexFramed(const muiFlexFrame* frame, const muiSizingInput* input)
 {
     const muiSolver* solver = frame->solver;
@@ -446,8 +483,8 @@ bool muiFlexFramed(const muiFlexFrame* frame, const muiSizingInput* input)
     {
         const muiLayoutNode* child = &solver->nodes[c - 1];
         const muiSizing* sizing = &child->style.sizing;
-        if (muiTreeAt(solver->tree, c)->links.firstChild != 0 || child->cache.replaced ||
-            sizing->minHeight.kind != mui_dimensionAuto ||
+        if ((muiTreeAt(solver->tree, c)->links.firstChild != 0 && !IsHeightFixed(&child->style)) ||
+            child->cache.replaced || sizing->minHeight.kind != mui_dimensionAuto ||
             sizing->maxHeight.kind != mui_dimensionAuto || muiFlexIsStretched(frame, &child->style))
         {
             return false;

@@ -181,10 +181,13 @@ static uint32_t WordFrom(const muiAccessWord* words, uint32_t count, uint32_t of
 }
 
 // The words of the paragraphs edits changed in place of those they had,
-// segmented apart; those after moved by the change in length.
-MUI_NODISCARD static bool SpliceWords(const muiAllocator* allocator, const char* text,
-                                      uint32_t length, muiWordCache* cache)
+// segmented apart, into the service's scratch; those after moved by the
+// change in length.
+MUI_NODISCARD static bool SpliceWords(muiTextService* service, const char* text, uint32_t length,
+                                      muiWordCache* cache)
 {
+    const muiAllocator* allocator = &service->allocator;
+    muiBuffer* region = &service->accessRegion;
     uint32_t from = cache->stale.start;
     uint32_t to = cache->stale.end;
     int64_t delta = (int64_t)length - (int64_t)cache->length;
@@ -200,11 +203,10 @@ MUI_NODISCARD static bool SpliceWords(const muiAllocator* allocator, const char*
     // A word that starts at the old region's end or past it ends past its
     // start.
     MUI_ASSERT(first <= after);
-    muiBuffer region = {0};
     uint32_t added = 0;
     uint32_t tail = cache->count - after;
     size_t size = sizeof(muiAccessWord);
-    bool fits = SegmentWords(allocator, text, from, to, &region, &added) &&
+    bool fits = SegmentWords(allocator, text, from, to, region, &added) &&
                 muiReserveItems(allocator, &cache->words, (uint64_t)first + added + tail,
                                 cache->count, size);
     if (fits)
@@ -218,7 +220,7 @@ MUI_NODISCARD static bool SpliceWords(const muiAllocator* allocator, const char*
         }
         if (added != 0)
         {
-            memcpy(words + first, region.data, added * size);
+            memcpy(words + first, region->data, added * size);
         }
         for (uint32_t i = first + added; i < first + added + tail; i++)
         {
@@ -227,7 +229,6 @@ MUI_NODISCARD static bool SpliceWords(const muiAllocator* allocator, const char*
         }
         cache->count = first + added + tail;
     }
-    muiFreeBuffer(allocator, &region);
     return fits;
 }
 
@@ -251,7 +252,7 @@ MUI_NODISCARD static bool ReadWords(muiTextService* service, muiTextBlock* block
             return false;
         }
     }
-    else if (cache->stale.on && !SpliceWords(&service->allocator, text, block->length, cache))
+    else if (cache->stale.on && !SpliceWords(service, text, block->length, cache))
     {
         return false;
     }

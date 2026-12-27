@@ -55,6 +55,15 @@ struct muiTextService
     // The code points of an item being shaped and its context, and the
     // byte each starts at.
     muiBuffer shapePoints;
+    // Paragraphs shaped again after an edit, before they go in among the
+    // block's: their items and glyphs.
+    muiBuffer regionItems;
+    muiBuffer regionGlyphs;
+    // For analyzing a password's mask, which a frame makes.
+    muiAnalysisScratch maskScratch;
+    // The words of paragraphs segmented again after an edit, for reading
+    // a text's marks (src/text_access.c).
+    muiBuffer accessRegion;
     // A line shaped on its own: its items and glyphs.
     muiBuffer lineItems;
     muiBuffer lineGlyphs;

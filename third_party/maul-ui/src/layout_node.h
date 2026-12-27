@@ -142,7 +142,8 @@ typedef struct muiFlexItemState
     int8_t violation;
     bool frozen : 1;
     // The automatic minimum is not computed yet: it only matters when the
-    // line shrinks, as a content-based base is never below it.
+    // line shrinks, as a base from content or a definite size is never
+    // below it.
     bool minimumPending : 1;
     // Stretching changed its cross size (section 9.4 step 11).
     bool resized : 1;

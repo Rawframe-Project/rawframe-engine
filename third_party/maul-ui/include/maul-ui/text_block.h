@@ -304,9 +304,11 @@ extern "C"
     /// muiTextHost, and hostKey a block's key. The width breaks lines:
     /// exact and at-most sizes wrap them to it, max-content keeps only the
     /// text's own line breaks, min-content breaks at every opportunity. The
-    /// height is the lines' heights. A key that names no block, a font
-    /// key that names no font, or a node whose text does not wrap measure
-    /// as their lines allow; none of them is an error.
+    /// height is the lines' heights; an empty block is 0 by 0, and one
+    /// being edited (muiTextBlock_SetEditing) a line's height, for its
+    /// caret. A key that names no block, a font key that names no font, or
+    /// a node whose text does not wrap measure as their lines allow; none
+    /// of them is an error.
     ///
     /// @param user     A muiTextHost.
     /// @param nodeId   The node, whose text style is read.
@@ -386,10 +388,11 @@ extern "C"
     ///                 use.
     /// @param height   The content box's height, which it does not use.
     /// @return The baseline's distance down from the content box's top;
-    ///         NaN for empty text, which has no lines, where
-    ///         muiMeasureText measures nothing, and while the service is
-    ///         busy, which counts one misuse; +infinity when memory runs
-    ///         out, which layout asks again (muiBaselineFunction).
+    ///         NaN for empty text that is not being edited, which has no
+    ///         lines, where muiMeasureText measures nothing, and while the
+    ///         service is busy, which counts one misuse; +infinity when
+    ///         memory runs out, which layout asks again
+    ///         (muiBaselineFunction).
     /// @par Thread safety
     /// Safe from any thread; the service and context are used by one
     /// thread at a time.

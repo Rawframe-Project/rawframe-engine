@@ -136,6 +136,7 @@ add_library(maul-ui ${MAUL_LIBRARY_KIND}
     src/notify.c
     src/pool.c
     src/property.c
+    src/property_defaults.c
     src/restyle.c
     src/solve.c
     src/style.c

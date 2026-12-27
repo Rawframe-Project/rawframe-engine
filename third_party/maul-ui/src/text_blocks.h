@@ -19,11 +19,11 @@
 // A block by its id; NULL for one that is gone.
 muiTextBlock* muiResolveTextBlock(const muiTextService* service, muiTextBlockId blockId);
 
-// Sets a block's text, valid UTF-8 of the block's limit, as
-// muiTextBlock_SetText does but keeping its spans and composition; false
-// when memory runs out, which keeps the old text.
-MUI_NODISCARD bool muiSetBlockText(muiTextService* service, muiTextBlock* block, const char* text,
-                                   uint32_t length);
+// Makes a block's text again within the buffers it holds, for a mask,
+// which a frame makes: valid UTF-8 of the block's limit, outside those
+// buffers. False when memory runs out, which leaves the block empty.
+MUI_NODISCARD bool muiRemakeBlockText(muiTextService* service, muiTextBlock* block,
+                                      const char* text, uint32_t length);
 
 // Whether replacing the bytes of a block's text from start up to end
 // with length bytes is within the text, mui_errorInvalid if not, and keeps
