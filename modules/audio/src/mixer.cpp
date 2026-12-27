@@ -281,7 +281,7 @@ struct Mixer::State {
             busDecibels.push_back(bus.volume);
             runtime.muted = bus.muted;
             for (const Effect& effect : bus.effects) {
-                runtime.effects.emplace_back(effect, settings.rate, settings.shortestFade);
+                runtime.effects.emplace_back(effect, settings.rate, settings.shortestFade, settings.blockFrames);
             }
             buses.push_back(std::move(runtime));
         }

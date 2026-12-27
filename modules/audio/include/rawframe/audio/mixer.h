@@ -202,10 +202,12 @@ public:
     void setRoleVolume(Role role, float decibels);
     void setBusMuted(std::size_t bus, bool muted);
     /// Writes a parameter of effect `effect` of bus `bus` (of its band
-    /// `band`, for an equalizer), from the next block on; a gain effect's
-    /// level moves across that block. Refuses (`BadParameter`) what the
-    /// effect lacks or `rangeOf` does not admit, a notch's gain, and a
-    /// limiter's or gate's ratio; a full queue as `play` does.
+    /// `band`, for an equalizer), from the next block on: what would click in
+    /// one step is reached across that block, a bypass too. Bypassed, a delay
+    /// or a reverb lets go the sound it holds, and a dynamics effect goes on
+    /// measuring. Refuses (`BadParameter`) what the effect lacks or `rangeOf`
+    /// does not admit, a notch's gain, and a limiter's or gate's ratio; a full
+    /// queue as `play` does.
     [[nodiscard]] result::Status setEffectParameter(
         std::size_t bus, std::size_t effect, EffectParameter parameter, float value, std::size_t band = 0);
     /// Takes what the mix thread handed back: finished playbacks are

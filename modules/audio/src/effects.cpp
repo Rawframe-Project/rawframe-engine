@@ -194,10 +194,8 @@ void Section::run(float* buffer, std::size_t frames) noexcept {
     by = to;
 }
 
-EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float shortestFade)
-    : effect_(effect), rate_(rate), appliedGain_(gainOf(effect.level)),
-      appliedMix_(effect.type == EffectType::Reverb ? effect.reverb.mix : effect.mix),
-      appliedFeedback_(effect.feedback) {
+EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float shortestFade, std::size_t mostFrames)
+    : effect_(effect), rate_(rate), dry_(mostFrames * 2), heard_(!effect.bypass) {
     switch (effect.type) {
     case EffectType::Gain:
         break;
@@ -249,6 +247,7 @@ EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float sho
         break;
     }
     }
+    clear();
 }
 
 void ReverbTailRelease::operator()(ReverbTail* tail) const noexcept {
@@ -257,11 +256,6 @@ void ReverbTailRelease::operator()(ReverbTail* tail) const noexcept {
 
 void EffectRuntime::tune() noexcept {
     const Reverb& reverb = effect_.reverb;
-    for (std::size_t channel = 0; channel < 2; ++channel) {
-        for (std::size_t tap = 0; tap < kTapGains[channel].size(); ++tap) {
-            tapGains_[channel][tap] = kTapGains[channel][tap] * gainOf(reverb.early);
-        }
-    }
     // The tail falls in the decay time below and through the middle; its
     // highs faster as it is damped. Its level is the late level.
     if (tail_ != nullptr) {
@@ -272,6 +266,25 @@ void EffectRuntime::tune() noexcept {
             tail_->params.level[band] = kLevel;
         }
         tail_->params.delay = std::clamp(reverb.preDelay, 0.0F, kLongestPreDelay);
+    }
+}
+
+void EffectRuntime::clear() noexcept {
+    appliedGain_ = gainOf(effect_.type == EffectType::Dynamics ? effect_.dynamics.makeup : effect_.level);
+    appliedMix_ = effect_.type == EffectType::Reverb ? effect_.reverb.mix : effect_.mix;
+    appliedFeedback_ = effect_.feedback;
+    appliedEarly_ = gainOf(effect_.reverb.early);
+    appliedDynamics_ = effect_.dynamics;
+    for (Section& section : sections_) {
+        section = {.by = section.to, .to = section.to};
+    }
+    for (std::vector<float>& line : lines_) {
+        std::ranges::fill(line, 0.0F);
+    }
+    std::ranges::fill(preDelay_, 0.0F);
+    if (tail_ != nullptr) {
+        // Refused for no reverb alone, and there is one.
+        static_cast<void>(maudReverb_Reset(tail_->reverb));
     }
 }
 
@@ -346,10 +359,37 @@ void EffectRuntime::set(EffectParameter parameter, std::size_t band, float value
 }
 
 void EffectRuntime::run(float* buffer, const float* key, std::size_t frames) noexcept {
-    const Effect& effect = effect_;
-    if (effect.bypass) {
+    const bool kHeard = !effect_.bypass;
+    if (kHeard == heard_) {
+        if (kHeard) {
+            apply(buffer, key, frames);
+        } else if (effect_.type == EffectType::Dynamics) {
+            // It listens on: measured only from when it comes back, the level would
+            // leave the makeup heard whole until the attack has caught up, and a gate
+            // shut in a silence would open into a sound that has long begun.
+            for (std::size_t frame = 0; frame < frames; ++frame) {
+                static_cast<void>(measure((key != nullptr ? key : buffer) + (frame * 2), effect_.dynamics.threshold));
+            }
+        }
         return;
     }
+    // Bypassed, or no longer: from one to the other across the block, and from
+    // then on no sound is left in it, so no old tail is heard when it comes back.
+    std::copy_n(buffer, frames * 2, dry_.begin());
+    apply(buffer, key, frames);
+    const float kStep = 1.0F / static_cast<float>(frames);
+    for (std::size_t sample = 0; sample < frames * 2; ++sample) {
+        const float kInto = kStep * static_cast<float>(sample / 2);
+        buffer[sample] = std::lerp(dry_[sample], buffer[sample], kHeard ? kInto : 1.0F - kInto);
+    }
+    heard_ = kHeard;
+    if (!kHeard) {
+        clear();
+    }
+}
+
+void EffectRuntime::apply(float* buffer, const float* key, std::size_t frames) noexcept {
+    const Effect& effect = effect_;
     switch (effect.type) {
     case EffectType::Gain: {
         // A level written while playing moves across the block, never in
@@ -400,20 +440,40 @@ void EffectRuntime::run(float* buffer, const float* key, std::size_t frames) noe
     }
 }
 
+float EffectRuntime::measure(const float* frame, float threshold) noexcept {
+    // Both channels' peak, so the two move together, through a smooth
+    // decoupled peak detector (Giannoulis, Massberg, and Reiss, 2012):
+    // the peak is held and falls at the release, and the level follows
+    // it at the attack, so a steady tone reads at its peak.
+    const float kPeak = std::max(std::abs(frame[0]), std::abs(frame[1]));
+    held_ = std::max(kPeak, (release_ * held_) + ((1 - release_) * kPeak));
+    envelope_ = (attack_ * envelope_) + ((1 - attack_) * held_);
+    const float kLevel = decibelsOf(envelope_);
+    // A gate is open or shut, moving over the mixer's shortest fade so it
+    // never clicks.
+    const float kOpen = kLevel >= threshold ? 1.0F : 0.0F;
+    gate_ += (kOpen - gate_) * gateStep_;
+    return kLevel;
+}
+
 void EffectRuntime::runDynamics(float* buffer, const float* key, std::size_t frames) noexcept {
-    const Dynamics& dynamics = effect_.dynamics;
+    // A curve or makeup written while playing moves across the block.
+    const Dynamics& to = effect_.dynamics;
+    const Dynamics kFrom = appliedDynamics_;
+    Dynamics dynamics = to;
     const float* const kHeard = key != nullptr ? key : buffer;
-    const float kMakeup = gainOf(dynamics.makeup);
+    const float kMakeup = gainOf(to.makeup);
+    const float kShare = 1.0F / static_cast<float>(frames);
+    const bool kMoves = kFrom.threshold != to.threshold || kFrom.ratio != to.ratio || kFrom.knee != to.knee;
     for (std::size_t frame = 0; frame < frames; ++frame) {
-        // Both channels' peak, so the two move together, through a smooth
-        // decoupled peak detector (Giannoulis, Massberg, and Reiss, 2012):
-        // the peak is held and falls at the release, and the level follows
-        // it at the attack, so a steady tone reads at its peak.
-        const float kPeak = std::max(std::abs(kHeard[frame * 2]), std::abs(kHeard[(frame * 2) + 1]));
-        held_ = std::max(kPeak, (release_ * held_) + ((1 - release_) * kPeak));
-        envelope_ = (attack_ * envelope_) + ((1 - attack_) * held_);
-        const float kLevel = decibelsOf(envelope_);
-        float gain = kMakeup;
+        const float kInto = kShare * static_cast<float>(frame);
+        if (kMoves) {
+            dynamics.threshold = std::lerp(kFrom.threshold, to.threshold, kInto);
+            dynamics.ratio = std::lerp(kFrom.ratio, to.ratio, kInto);
+            dynamics.knee = std::lerp(kFrom.knee, to.knee, kInto);
+        }
+        const float kLevel = measure(kHeard + (frame * 2), dynamics.threshold);
+        float gain = std::lerp(appliedGain_, kMakeup, kInto);
         switch (dynamics.processor) {
         case Processor::Compressor:
             gain *= gainOf(above(kLevel, dynamics.threshold, dynamics.knee, 1.0F / dynamics.ratio));
@@ -429,24 +489,23 @@ void EffectRuntime::runDynamics(float* buffer, const float* key, std::size_t fra
             gain *= gainOf(std::min({kBoost, kMostBoost, std::max(0.0F, kLevel - kQuietest)}));
             break;
         }
-        case Processor::Gate: {
-            // Open or shut, moving over the mixer's shortest fade so it
-            // never clicks.
-            const float kOpen = kLevel >= dynamics.threshold ? 1.0F : 0.0F;
-            gate_ += (kOpen - gate_) * gateStep_;
+        case Processor::Gate:
             gain *= gate_;
             break;
-        }
         }
         buffer[frame * 2] *= gain;
         buffer[(frame * 2) + 1] *= gain;
     }
+    appliedGain_ = kMakeup;
+    appliedDynamics_ = to;
 }
 
 void EffectRuntime::runReverb(float* buffer, std::size_t frames) noexcept {
     const Reverb& reverb = effect_.reverb;
     const std::size_t kLength = preDelay_.size();
     const float kMixStep = (reverb.mix - appliedMix_) / static_cast<float>(frames);
+    const float kEarly = gainOf(reverb.early);
+    const float kEarlyStep = (kEarly - appliedEarly_) / static_cast<float>(frames);
     for (std::size_t start = 0; start < frames; start += kTailStep) {
         const std::size_t kStep = std::min(kTailStep, frames - start);
         float* const kBlock = buffer + (start * 2);
@@ -482,19 +541,21 @@ void EffectRuntime::runReverb(float* buffer, std::size_t frames) noexcept {
             const float kW = bedW != nullptr ? bedW[frame] : 0.0F;
             const float kY = bedY != nullptr ? bedY[frame] : 0.0F;
             const float kMix = appliedMix_ + (kMixStep * static_cast<float>(start + frame));
+            const float kEarlyGain = appliedEarly_ + (kEarlyStep * static_cast<float>(start + frame));
             const std::array<float, 2> kLate = {0.5F * (kW + kY), 0.5F * (kW - kY)};
             for (std::size_t channel = 0; channel < 2; ++channel) {
                 float early = 0;
                 for (std::size_t tap = 0; tap < tapFrames_[channel].size(); ++tap) {
-                    early += tapGains_[channel][tap] * kAgo(preDelayFrames_ + tapFrames_[channel][tap]);
+                    early += kTapGains[channel][tap] * kAgo(preDelayFrames_ + tapFrames_[channel][tap]);
                 }
                 float& sample = kBlock[(frame * 2) + channel];
-                sample = (sample * (1 - kMix)) + ((early + kLate[channel]) * kMix);
+                sample = (sample * (1 - kMix)) + (((early * kEarlyGain) + kLate[channel]) * kMix);
             }
             written_ = (written_ + 1) % kLength;
         }
     }
     appliedMix_ = reverb.mix;
+    appliedEarly_ = kEarly;
 }
 
 } // namespace rawframe::audio

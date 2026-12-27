@@ -47,8 +47,9 @@ struct ReverbTailRelease {
 
 class EffectRuntime {
 public:
-    /// Everything the effect will hold, allocated now.
-    EffectRuntime(const Effect& effect, std::uint32_t rate, float shortestFade);
+    /// Everything the effect will hold, allocated now; it is run over at most
+    /// `mostFrames` at a time.
+    EffectRuntime(const Effect& effect, std::uint32_t rate, float shortestFade, std::size_t mostFrames);
 
     /// Runs over `frames` frames of interleaved stereo in `buffer`; `key` is
     /// the keying bus's output for a dynamics effect keyed by one.
@@ -64,19 +65,33 @@ public:
     }
 
 private:
+    /// The effect itself, bypassed or not.
+    void apply(float* buffer, const float* key, std::size_t frames) noexcept;
     void runDynamics(float* buffer, const float* key, std::size_t frames) noexcept;
     void runReverb(float* buffer, std::size_t frames) noexcept;
-    /// A reverb's tap gains and its tail's times and level from its
-    /// parameters.
+    /// A reverb's tail's times and level from its parameters.
     void tune() noexcept;
+    /// Lets go the sound it holds, but not the level it has measured nor how far
+    /// its gate is open, and is at its parameters.
+    void clear() noexcept;
+    /// Takes a frame into the level a dynamics effect follows, in decibels, and
+    /// moves its gate by it.
+    [[nodiscard]] float measure(const float* frame, float threshold) noexcept;
 
     Effect effect_;
     std::uint32_t rate_ = 0;
-    /// As last applied: a gain effect's gain, how much of a delay or reverb is
-    /// heard, and a delay's feedback.
+    /// What came in, kept over the block in which the effect is bypassed or
+    /// comes back, and whether it was heard in the last.
+    std::vector<float> dry_;
+    bool heard_ = true;
+    /// As last applied: a gain effect's gain or a dynamics effect's makeup, how
+    /// much of a delay or reverb is heard, a delay's feedback, a reverb's early
+    /// gain, and a dynamics effect's curve.
     float appliedGain_ = 1;
     float appliedMix_ = 0;
     float appliedFeedback_ = 0;
+    float appliedEarly_ = 0;
+    Dynamics appliedDynamics_;
     /// A filter's sections, one for 12 dB an octave and two for 24; an
     /// equalizer's, one a band.
     std::vector<Section> sections_;
@@ -98,7 +113,6 @@ private:
     std::vector<float> preDelay_;
     std::size_t preDelayFrames_ = 0;
     std::array<std::array<std::size_t, 6>, 2> tapFrames_{};
-    std::array<std::array<float, 6>, 2> tapGains_{};
     std::unique_ptr<ReverbTail, ReverbTailRelease> tail_;
 };
 
