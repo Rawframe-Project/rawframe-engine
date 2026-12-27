@@ -398,7 +398,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Local/rawframe
-          key: windows-quic-${{ hashFiles('tools/build_quic.sh', 'third_party/quic.cmake') }}
+          key: windows-quic-${{ hashFiles('tools/build_quic.sh', 'tools/msquic.patch', 'third_party/quic.cmake') }}
       # What cooks a material that is a program, so that the shore and its water,
       # which mirrors, are drawn on Direct3D 12 too: the releases the engine and
       # Maul RHI pin, each checked against its sum. Of the SDK's 1.5 GB only its
@@ -448,7 +448,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Local/rawframe
-          key: windows-quic-${{ hashFiles('tools/build_quic.sh', 'third_party/quic.cmake') }}
+          key: windows-quic-${{ hashFiles('tools/build_quic.sh', 'tools/msquic.patch', 'third_party/quic.cmake') }}
         continue-on-error: true
       - name: Build
         shell: pwsh

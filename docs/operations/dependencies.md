@@ -27,7 +27,7 @@ Every third-party library is vendored under `third_party/` at an exact revision 
 | HarfBuzz 14.5.1 | release archive, SHA-256 `7e2fa4e8c7c98e8d8140671f5772542afaaa6acccfbd746506886b6d85f7f8d6` | 14.5.1 | MIT | `src/` without build files, scripts and generators, `COPYING` |
 | OpenType Sanitizer 9.3.0 | release archive, SHA-256 `23814f8e90ee77379f54e86a012c09bba2d133940e5257546b29cf087a73beec` | 9.3.0 | BSD-3-Clause | `include/`, `src/` without Graphite's tables, `LICENSE`, `README.md`; the build file and `rawframe/` are the engine's |
 | miniaudio 0.11.25 | `mackron/miniaudio` | `9634bedb5b5a2ca38c1ee7108a9358a4e233f14d` | public domain or MIT-0 | `miniaudio.h`, `miniaudio.c`, `LICENSE`, `extras/stb_vorbis.c` with two [engine changes](#engine-changes-to-vendored-code) |
-| MsQuic 2.6.1 | `microsoft/msquic` | `a01333cf7c2659cce0ff03ef3f21e1ff15bb5b83` | MIT | build files, `src/` without tests, tools or PGO data, notices |
+| MsQuic 2.6.1 | `microsoft/msquic` | `a01333cf7c2659cce0ff03ef3f21e1ff15bb5b83` | MIT | build files, `src/` without tests, tools or PGO data, notices; with `tools/msquic.patch` |
 | XDP for Windows | `microsoft/xdp-for-windows` | `d372b52577a724e04fa4c06acb90bbfa4719fc25`, MsQuic's pin | MIT | `published/external`, `LICENSE` |
 | OpenSSL 3.5 | `openssl/openssl` | `453eaaa9e6bb1304730abacfbb73d51868cb6ab9` | Apache-2.0 | all but tests, demos, sample keys and documentation |
 | Opus 1.5.2 | `xiph/opus` | `ddbe48383984d56acd9e1ab6a090c54ca6b735a6` | BSD-3-Clause | `include/`, `src/`, `celt/`, `silk/`, the source lists, `COPYING` |
@@ -65,12 +65,13 @@ A Maul library that publishes a release is taken from its release archive, which
 
 ## Engine changes to vendored code
 
-Vendored code is upstream's, with these changes only. Each is a patch in `tools/patches/<library>/` that the library's update script applies after it extracts a revision, so a move carries it or stops where it no longer applies; a change upstream has taken is deleted with the move. In the source, each starts with a comment `Rawframe engine change:` that says why.
+Vendored code is upstream's, with these changes only. Each is a patch in `tools/patches/<library>/` that the library's update script applies after it extracts a revision, so a move carries it or stops where it no longer applies; a change upstream has taken is deleted with the move. In the source, each starts with a comment `Rawframe engine change:` that says why. MsQuic's lies in `tools/msquic.patch` and its comments say `Changed by Rawframe`, until MsQuic moves: its content names the built library, so to change it is to build MsQuic and OpenSSL anew on every machine.
 
 | Library | Patch | Why |
 |---|---|---|
 | miniaudio | `stb_vorbis-codeword-mask.patch` | stb_vorbis's linear search of a small codebook masks the bits it holds with `(1 << length) - 1` as `int`. A codeword may be 31 bits long (stb_vorbis refuses 32), and at 31 the mask overflows; it is worked unsigned. |
 | miniaudio | `stb_vorbis-list-count.patch` | stb_vorbis multiplies a list codebook's (lookup type 2) entries by its dimensions as `int`. Within the import budget, the product can pass what an `int` holds, which is undefined; such a codebook is refused before the product is taken. |
+| MsQuic | `tools/msquic.patch` | A listener binds to every network of the machine and compares the address afterwards, also one on 127.x or ::1. So other machines' packets reached the parser of a game played alone, and Windows asked at its first start whether to let it be reached. On a loopback address it now binds to that address alone, and a server on another address of the same port has a socket of its own. Upstream has no setting for it (2.6.5). |
 | Wuffs | `bmp-rle-empty-row.patch` | Wuffs's BMP decoder clears the rest of a row past the image when an RLE8 or RLE4 image ends its last row and then the bitmap, as encoders commonly write it. Past the image the row is an empty slice with a null pointer, and clearing it calls `memset(NULL, 0, 0)`, which is undefined; an empty destination is now left alone. Upstream's main branch had the same code when the patch was written, so a move checks whether it is fixed there before dropping the patch. |
 
 ## Notes per library

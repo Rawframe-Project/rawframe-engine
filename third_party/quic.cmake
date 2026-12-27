@@ -1,6 +1,7 @@
 # MsQuic with OpenSSL, vendored at the revisions recorded in
 # third_party/README.md. This file is ours; third_party/msquic and
-# third_party/openssl are upstream's own, pruned and otherwise unchanged.
+# third_party/openssl are upstream's own, pruned, and unchanged but for
+# tools/msquic.patch, which tools/update_quic.sh applies.
 #
 # OpenSSL takes longer to build than the engine, and the result is the same
 # for every build tree, so tools/build_quic.sh builds both once per machine
@@ -55,8 +56,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(rawframe_quic_android ios-simulator "${CMAKE_OSX_DEPLOYMENT_TARGET}")
 endif()
 file(SHA256 "${PROJECT_SOURCE_DIR}/tools/build_quic.sh" rawframe_quic_script_hash)
+file(SHA256 "${PROJECT_SOURCE_DIR}/tools/msquic.patch" rawframe_quic_patch_hash)
 string(SHA256 rawframe_quic_key
-    "${RAWFRAME_MSQUIC_REVISION} ${RAWFRAME_OPENSSL_REVISION} ${rawframe_quic_script_hash} ${RAWFRAME_QUIC_C_COMPILER} ${rawframe_quic_android}")
+    "${RAWFRAME_MSQUIC_REVISION} ${RAWFRAME_OPENSSL_REVISION} ${rawframe_quic_script_hash} ${rawframe_quic_patch_hash} ${RAWFRAME_QUIC_C_COMPILER} ${rawframe_quic_android}")
 string(SUBSTRING "${rawframe_quic_key}" 0 16 rawframe_quic_key)
 set(RAWFRAME_QUIC_PREFIX "${rawframe_quic_cache}/quic-${rawframe_quic_key}")
 

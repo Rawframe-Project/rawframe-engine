@@ -2368,12 +2368,16 @@ QuicLibraryLookupBinding(
 
         } else {
             //
-            // For server (unconnected/listening) bindings we always use wildcard
+            // For server (unconnected/listening) bindings we use wildcard
             // addresses, so we simply need to match on the local port. We need not consider the
             // binding QTIP settings because we always disallow listeners with different QTIP settings to
-            // share a binding. This is enforced by the caller.
+            // share a binding. This is enforced by the caller. One on a loopback address is that
+            // address's alone. (Changed by Rawframe, tools/msquic.patch.)
             //
-            if (QuicAddrGetPort(&BindingLocalAddr) == QuicAddrGetPort(LocalAddress)) {
+            if (QuicAddrGetPort(&BindingLocalAddr) == QuicAddrGetPort(LocalAddress) &&
+                (QuicAddrIsWildCard(&BindingLocalAddr) ||
+                 (QuicAddrGetFamily(&BindingLocalAddr) == QuicAddrGetFamily(LocalAddress) &&
+                  QuicAddrCompareIp(&BindingLocalAddr, LocalAddress)))) {
                 //
                 // Note: We don't check the remote address, because we want to
                 // return a match even if the caller is looking for a connected
