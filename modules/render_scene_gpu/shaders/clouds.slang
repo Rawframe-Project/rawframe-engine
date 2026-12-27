@@ -41,14 +41,23 @@ public struct Clouds
     public CloudCell cells[kCloudCells];
 }
 
-// Past where a cloud begins, how much thicker the noise is where it is whole
-// (`blocks.cpp` finds where each begins, for a share of the sky, by these).
+// Past where a heap begins, how much thicker the noise is where it is whole
+// (`blocks.cpp` finds where it begins, for a share of the sky, by it).
 static const float kHeapsEdge = 0.16;
-static const float kStreaksEdge = 0.12;
+// A streak has no edge. How much ice lies in one goes by the noise's power, as
+// radar finds it in cirrus (Hogan and Kew 2005): so one fades out over a long
+// way, and few places in it are much thicker than the rest. How thick it is
+// where `Clouds.cover` has it begin, a part of the thickest there is, and how fast
+// it grows from there.
+static const float kStreaksBegin = 0.56;
+static const float kStreaksGrow = 23.0;
 // How deep the thickest streak and heap are to light that goes straight
 // through (Beer and Lambert's optical depth): a veil the sun still dazzles
 // through, and a cloud that hides it.
 static const float kStreaksDepth = 2.5;
+// And how deep it is to what it gives back itself: at the most it hides 70 % of the
+// sky behind it, and more than that of a light that goes straight through.
+static const float kStreaksVeil = 1.2;
 static const float kHeapsDepth = 60.0;
 // The layers bend down to the horizon as if the Earth were smaller than it
 // is, by the least a way may climb: the clouds there keep their shape.
@@ -157,10 +166,10 @@ public float3 throughClouds(Clouds clouds, float3 toward, float3 toSun, float3 b
             heaped(clouds, kBankFirst, along * float2(0.09, 0.25) + torn * float2(0.7, 0.4), wide * 0.25, 4u, 53u);
         const float threads = heaped(clouds, kThreadsFirst, along * float2(0.3, 1.2) + torn * float2(0.7, 1.4),
                                      wide * 1.2, 7u, 37u, 0.72);
-        const float thin =
-            smoothstep(clouds.cover.y, clouds.cover.y + kStreaksEdge, 0.5 + 0.25 * bank + 0.3 * threads);
+        const float past = 0.5 + 0.25 * bank + 0.3 * threads - clouds.cover.y;
+        const float thin = 1.0 - exp(-kStreaksBegin * exp(kStreaksGrow * past));
         const float3 lit = clouds.sun.rgb * (0.85 + 0.15 * ahead(cosine, 0.5)) + clouds.around.rgb * 0.4;
-        seen = lerp(seen, lit, thin * shows * 0.7);
+        seen = lerp(seen, lit, (1.0 - exp(-kStreaksVeil * thin)) * shows);
         straight *= exp(-kStreaksDepth * thin * shows);
     }
     if (clouds.cover.x < 1.0)
