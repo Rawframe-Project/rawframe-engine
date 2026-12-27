@@ -173,6 +173,22 @@ RAWFRAME_TEST(SurfacesAreLitByThePictureAndReflectIt) {
         print("sky", at(*kUniform, 2, 2));
         RAWFRAME_EXPECT(std::abs(at(*kUniform, kSide / 2, kSide / 2)[0] - at(*kUniform, 2, 2)[0]) < 12);
     }
+    // Of a metal as rough as can be, faced squarely, the facets send back one
+    // less the logarithm of two, whether a lamp lights it or all that is around.
+    const float kGiven = 1 - std::numbers::ln2_v<float>;
+    render_scene::MaterialBlob rough = render_scene::noMaterial();
+    rough[3] = 1;
+    rough[7] = 1;
+    SceneFrame metal = frame;
+    metal.materials = {render_scene::noMaterial(), rough};
+    metal.draws = {ball};
+    metal.lights.sky = {4000 / kGiven, 4000 / kGiven, 4000 / kGiven};
+    const auto kRough = drawn(**framer, **made, metal, kMeshes, kTextures);
+    RAWFRAME_EXPECT(kRough.has_value());
+    if (kRough.has_value() && kUniform.has_value()) {
+        print("rough metal", at(*kRough, kSide / 2, kSide / 2));
+        RAWFRAME_EXPECT(std::abs(at(*kRough, kSide / 2, kSide / 2)[0] - at(*kUniform, 2, 2)[0]) < 5);
+    }
     // Under a picture bright above and dim elsewhere, its top outshines
     // its underside.
     cube = cubeOf({{{0.1F, 0.1F, 0.1F},

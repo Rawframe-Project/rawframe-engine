@@ -40,6 +40,7 @@ import material;
 import mesh;
 import outside;
 import painted;
+import split_sum;
 
 // The material the scene is linked with: the blob's for the
 // containers the engine ships, or one compiled for a game.
@@ -670,16 +671,6 @@ float3 givenFrom(float3 normal)
     const float3 looks = frame.environment.w > 0.5 ? frame.sky.rgb * irradianceOf(frame.irradiance, normal)
                                                    : lerp(frame.ground.rgb, frame.sky.rgb, up);
     return looks + lerp(frame.below.rgb, frame.above.rgb, up);
-}
-
-// Of the light a surface reflects from all around, the scale on what it
-// reflects head on and the bias added: Karis's fit of the split sum's
-// second half, over the roughness and the cosine to the eye.
-float2 environmentBrdf(float roughness, float nv)
-{
-    const float4 fit = roughness * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
-    const float a = min(fit.x * fit.x, exp2(-9.28 * nv)) * fit.x + fit.y;
-    return float2(-1.04, 1.04) * a + fit.zw;
 }
 
 // The middle shadow filter, Castaño's optimized PCF: a five
@@ -1779,7 +1770,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
         scatteredAround = surface.beyond * givenAt(range, corner.placed, -normal);
     }
     // Along the reflection, weighed by the split sum.
-    const float2 scaleBias = environmentBrdf(surface.roughness, nv);
+    const float2 scaleBias = splitSum(surface.roughness, nv);
     const float3 split = surface.headOn * scaleBias.x + surface.grazing * scaleBias.y;
     const float open = frame.reflections.w > 0.0 ? 0.0 : 1.0;
     const float left = lerp(remains.x, open, asPane);
@@ -1870,7 +1861,7 @@ Lit shaded(Corner corner, bool decaled, bool front)
     {
         const float coatNv = max(dot(surface.coatNormal, toEye), 0.0);
         const float coatFresnel = kCoatHeadOn + (1.0 - kCoatHeadOn) * fifth(coatNv);
-        const float2 coatBias = environmentBrdf(surface.coatRoughness, coatNv);
+        const float2 coatBias = splitSum(surface.coatRoughness, coatNv);
         const float3 coatMirrored = reflect(-toEye, surface.coatNormal);
         float3 coatSky = lerp(frame.ground.rgb, frame.sky.rgb, 0.5 + 0.5 * coatMirrored.y);
         if (frame.environment.w > 0.5)
