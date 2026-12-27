@@ -3,6 +3,7 @@
 #include "rawframe/base/platform.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
+#include "rawframe/diagnostics/player_told.h"
 #include "rawframe/execution/bounds.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render/headset.h"
@@ -35,7 +36,7 @@ constexpr diagnostics::EventIdentity kAdapterNotFound{"render", "adapter_not_fou
 constexpr diagnostics::EventIdentity kAdapterRefused{"render", "adapter_refused"};
 constexpr diagnostics::EventIdentity kUnavailable{"render", "device_unavailable"};
 constexpr diagnostics::EventIdentity kLost{"render", "device_lost"};
-constexpr diagnostics::EventIdentity kPlayerTold{"render", "player_told"};
+constexpr diagnostics::EventIdentity kPlayerTold{"render", diagnostics::kPlayerToldCode};
 constexpr diagnostics::EventIdentity kPlayerNotTold{"render", "player_not_told"};
 constexpr diagnostics::EventIdentity kSurfaceMade{"render", "surface_made"};
 constexpr diagnostics::EventIdentity kSurfaceFailed{"render", "surface_failed"};
