@@ -52,15 +52,14 @@ public:
     QuicLink(const QuicLink&) = delete;
     QuicLink& operator=(const QuicLink&) = delete;
     ~QuicLink() override {
-        // Said for the endpoint, waited for until it is received, not
-        // answered: a busy program answers only in its next frame. A
-        // program already stopped receives nothing, and its link once
+        // A program already stopped receives nothing, and its link once
         // waited ten seconds for it; one that left the last record
         // unreceived is not waited for again.
-        if (!client_->silent()) {
-            (void)client_->tell(R"({"kind":"tooling.end","id":null})", kEndWithin);
+        if (client_->silent()) {
+            client_->close();
+        } else {
+            client_->end(R"({"kind":"tooling.end","id":null})", kEndWithin);
         }
-        client_->close();
     }
 
     std::optional<std::string> ask(std::string_view record) override {
@@ -226,8 +225,7 @@ HostLink::HostLink() = default;
 
 HostLink::~HostLink() {
     if (client_ != nullptr) {
-        (void)client_->tell(R"({"kind":"authoring.end","id":null})", kEndWithin);
-        client_->close();
+        client_->end(R"({"kind":"authoring.end","id":null})", kEndWithin);
     }
 }
 

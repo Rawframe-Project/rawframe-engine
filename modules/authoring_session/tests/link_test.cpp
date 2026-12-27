@@ -240,6 +240,20 @@ RAWFRAME_TEST(ALineAsLongAsTheProtocolSendsIsTakenAndOnePastItEndsTheLink) {
     RAWFRAME_EXPECT(kLink->overran() && kLink->closed() && !kLink->silent());
 }
 
+RAWFRAME_TEST(ALinkClosesOnceItsLastRecordIsRead) {
+    // A program that is a tenth of a second at something else when the last
+    // record comes: its machine has it long before.
+    std::atomic<bool> read{false};
+    const Endpoint kEndpoint{[&read](std::string_view kind, std::int64_t id) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{100});
+        read.store(read.load() || kind == "tooling.end");
+        return std::vector{replyLine(id, R"({"kind":"tooling.ended"})")};
+    }};
+    auto link = kEndpoint.link();
+    link.reset();
+    RAWFRAME_EXPECT(read.load());
+}
+
 RAWFRAME_TEST(ALinePastTheLimitEndedWithinOneSendingEndsTheLink) {
     // The bytes that take a line past the limit come with the newline that
     // ends it, so a client that measured only what follows an event's last
