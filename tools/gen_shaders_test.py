@@ -263,6 +263,24 @@ class Blocks(unittest.TestCase):
         (28, 8, 2, 4), (30, 9, 8), (29, 13, 9), (30, 14, 13), (32, 15, 12, 14), (59, 15, 20, 12),
     ]
 
+    def test_a_tool_under_way_ends_with_the_cook_that_asked(self):
+        # The cook, what it starts, that one's tool and the tool's own all write
+        # in one pipe, which closes when the last of them has ended.
+        inner = "import time; print(1, flush=True); time.sleep(60)"
+        tool = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {inner!r}])"
+        generator = ("import subprocess, sys\n"
+                     f"sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
+                     "import gen_shaders\n"
+                     "gen_shaders.endWithParent()\n"
+                     f"subprocess.run([sys.executable, '-c', {tool!r}])\n")
+        cook = ("import os, subprocess, sys\n"
+                f"child = subprocess.Popen([sys.executable, '-c', {generator!r}], stdout=subprocess.PIPE,\n"
+                "                         env=os.environ | {'RAWFRAME_PARENT': str(os.getpid())})\n"
+                "print(child.stdout.readline().decode().strip(), flush=True)\n"
+                "os._exit(1)\n")
+        said = subprocess.run([sys.executable, "-c", cook], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+        self.assertEqual(said.stdout.split(), [b"1"])
+
     def test_a_size_that_is_not_the_blocks_is_refused(self):
         sys.path.insert(0, str(ROOT / "tools"))
         self.addCleanup(sys.path.remove, str(ROOT / "tools"))

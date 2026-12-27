@@ -3,6 +3,7 @@
 // canvas material into their folded forms.
 
 #include "fixture.h"
+#include "rawframe/base/file_lock.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/content/manifest.h"
 #include "rawframe/cook/cook.h"
@@ -383,6 +384,16 @@ RAWFRAME_TEST(AnInstanceSwitchingItsBaseCooksItsOwnProgram) {
     }
     ShaderTools keeping = *kTools;
     keeping.programs = kProject.cache / "programs";
+    // What a killed cook left goes with the next one, and what another is
+    // building in stays.
+    const fs::path kLeft = fs::temp_directory_path() / ("rawframe-material-left-" + kProject.base.filename().string());
+    const fs::path kInUse = fs::temp_directory_path() / ("rawframe-material-used-" + kProject.base.filename().string());
+    fs::create_directories(kLeft);
+    fs::create_directories(kInUse);
+    writeText(kLeft / "held", "");
+    writeText(kLeft / "program.slang", "left");
+    std::optional<base::FileLock> held;
+    RAWFRAME_EXPECT(held.emplace(kInUse / "held", true).holder() == base::Holder::This);
     // Each program built once is kept as such, and once more by a cook that
     // asks for two, which keeps what it has compared.
     const auto kKeptAs = [&](bool once) {
@@ -409,6 +420,9 @@ RAWFRAME_TEST(AnInstanceSwitchingItsBaseCooksItsOwnProgram) {
             fs::rename(kProject.base / "other", kept[1]);
         }
     }
+    RAWFRAME_EXPECT(!fs::exists(kLeft) && fs::exists(kInUse / "held"));
+    held.reset();
+    fs::remove_all(kInUse);
     // Another build of the cook tool takes the programs kept, and starts no
     // compiler.
     const std::string kFirst = readText(kProject.output / "content.manifest");

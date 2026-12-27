@@ -3,6 +3,7 @@
 #include "carried.h"
 #include "put.h"
 #include "rawframe/base/bits128.h"
+#include "rawframe/base/file_lock.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/content/sidecar.h"
 #include "rawframe/cook/errors.h"
@@ -26,6 +27,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace rawframe::cook {
 
@@ -71,17 +76,86 @@ std::unexpected<result::Error> toolFailed(std::string why) {
         result::fail(result::ErrorClass::FailedPrecondition, kCookDomain, code(CookError::ToolFailed), why).error()};
 }
 
+/// The directories programs are built in, beside one another in the system's
+/// temporary one, and the file in each that its cook holds while it builds.
+constexpr std::string_view kBuiltIn = "rawframe-material-";
+constexpr std::string_view kHeld = "held";
+
+/// Whether `directory` is one this user's cooks made, itself and not a link,
+/// and `held` in it a file: another user's of that name, on a machine whose
+/// temporary directory they share, is never opened.
+bool ours(const std::filesystem::path& directory) {
+    std::error_code failed;
+#if !defined(_WIN32)
+    struct stat found{};
+    if (::lstat(directory.c_str(), &found) != 0 || found.st_uid != ::geteuid()) {
+        return false;
+    }
+#endif
+    return std::filesystem::is_directory(std::filesystem::symlink_status(directory, failed)) &&
+           std::filesystem::is_regular_file(std::filesystem::symlink_status(directory / kHeld, failed));
+}
+
+/// `directory` and all in it, `held` last: one that cannot be cleared whole, a
+/// tool still ending in it, is cleared by a later cook.
+void clearAll(const std::filesystem::path& directory) {
+    std::error_code failed;
+    std::vector<std::filesystem::path> inside;
+    for (std::filesystem::directory_iterator each{directory, failed}, end; !failed && each != end;
+         each.increment(failed)) {
+        if (each->path().filename() != kHeld) {
+            inside.push_back(each->path());
+        }
+    }
+    for (const std::filesystem::path& each : inside) {
+        if (!failed) {
+            std::filesystem::remove_all(each, failed);
+        }
+    }
+    if (!failed) {
+        std::filesystem::remove(directory / kHeld, failed);
+        std::filesystem::remove(directory, failed);
+    }
+}
+
+/// Takes away what cooks that were killed left there: each directory whose file
+/// nobody holds. One without the file is just being made.
+void clearLeft(const std::filesystem::path& temporary) {
+    std::error_code failed;
+    std::vector<std::filesystem::path> left;
+    for (std::filesystem::directory_iterator each{temporary, failed}, end; !failed && each != end;
+         each.increment(failed)) {
+        if (each->path().filename().string().starts_with(kBuiltIn)) {
+            left.push_back(each->path());
+        }
+    }
+    for (const std::filesystem::path& directory : left) {
+        if (!ours(directory)) {
+            continue;
+        }
+        // Kept until all is gone, so no two cooks clear one directory.
+        base::FileLock lock{directory / kHeld};
+        if (lock.holder() == base::Holder::This) {
+            clearAll(directory);
+        }
+    }
+}
+
 /// A directory of its own under the system's temporary one, made afresh
 /// and open to its owner alone: a random name no one else can guess or
 /// hold first, so nothing another user put there is read or written. What
 /// the toolchain builds does not depend on where (the two cooks of one
-/// source build in two places and are compared).
-result::Result<std::filesystem::path> freshDirectory() {
+/// source build in two places and are compared). `held` keeps other cooks from
+/// clearing it.
+result::Result<std::filesystem::path> freshDirectory(std::optional<base::FileLock>& held) {
     std::error_code failed;
     const std::filesystem::path kTemporary = std::filesystem::temp_directory_path(failed);
+    if (!failed) {
+        clearLeft(kTemporary);
+    }
     for (std::size_t each = 0; !failed && each < 100; ++each) {
         const std::uint64_t kName = base::secureRandomWord();
-        std::string named = "rawframe-material-";
+        std::string named{kBuiltIn};
         for (std::size_t at = 0; at < 16; ++at) {
             named += "0123456789abcdef"[(kName >> (60 - (4 * at))) & 0xFU];
         }
@@ -93,6 +167,10 @@ result::Result<std::filesystem::path> freshDirectory() {
                 std::filesystem::remove(kMade, ignored);
                 break;
             }
+            // Held before it has its name, so another cook that clears never
+            // finds it there and not held.
+            static_cast<void>(held.emplace(kMade / "holding", true).holder());
+            std::filesystem::rename(kMade / "holding", kMade / kHeld, failed);
             return kMade;
         }
     }
@@ -129,14 +207,13 @@ public:
     Building& operator=(const Building&) = delete;
     ~Building() {
         child_.reset();
-        std::error_code ignored;
         if (!work_.empty()) {
-            std::filesystem::remove_all(work_, ignored);
+            clearAll(work_);
         }
     }
 
     result::Status start(const material::GeneratedSlang& generated, const ShaderTools& tools) {
-        RAWFRAME_TRY_ASSIGN(work_, freshDirectory());
+        RAWFRAME_TRY_ASSIGN(work_, freshDirectory(held_));
         {
             std::ofstream written{work_ / "program.slang", std::ios::binary};
             written << generated.source;
@@ -148,7 +225,8 @@ public:
         auto child = process::Child::start(process::ChildSettings{
             .program = tools.python,
             .arguments = {tools.generator.string(), "--material", (work_ / "program.slang").string(), work_.string()},
-            .output = work_ / "toolchain.log"});
+            .output = work_ / "toolchain.log",
+            .stopsWithThis = true});
         if (!child.has_value()) {
             return toolFailed("the shader toolchain did not start: " + std::string{child.error().description()});
         }
@@ -188,6 +266,7 @@ public:
 
 private:
     std::filesystem::path work_;
+    std::optional<base::FileLock> held_;
     std::optional<process::Child> child_;
 };
 

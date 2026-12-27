@@ -77,6 +77,8 @@
 #        tools/gen_shaders.py --fetch-sdk <directory>
 
 import ast
+import contextlib
+import ctypes
 import glob
 import hashlib
 import importlib.util
@@ -85,11 +87,14 @@ import os
 import platform
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import urllib.request
 import uuid
 import zipfile
@@ -446,6 +451,63 @@ def check(root):
     for problem in found:
         print(f"gen_shaders --check: {problem}")
     return 1 if found else 0
+
+
+def endWithParent():
+    """Ends with the cook that started this one, however that ends. Every tool
+    runs in a group of its own, a job on Windows and a session elsewhere, which
+    is ended whole: what a tool has started ends with it. None starts after that,
+    so what runs here leaves by its own way and clears its folders."""
+    parent = int(os.environ.get("RAWFRAME_PARENT") or 0)
+    if parent == 0:
+        return
+    ended = threading.Event()
+    running = []
+    system = job = None
+    if os.name == "nt":
+        system = ctypes.WinDLL("kernel32")
+        system.OpenProcess.restype = system.CreateJobObjectW.restype = ctypes.c_void_p
+        job = ctypes.c_void_p(system.CreateJobObjectW(None, None))
+        # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, with KILL_ON_JOB_CLOSE alone: the
+        # job's members end with this process too, should it be killed itself.
+        limits = ctypes.create_string_buffer(144)
+        struct.pack_into("<I", limits, 16, 0x2000)
+        system.SetInformationJobObject(job, 9, limits, len(limits))
+
+    class Tool(subprocess.Popen):
+        def __init__(self, *given, **named):
+            if ended.is_set():
+                sys.exit("gen_shaders: the cook that asked is no more")
+            if job is None:
+                named["start_new_session"] = True
+            super().__init__(*given, **named)
+            if job is not None:
+                system.AssignProcessToJobObject(job, ctypes.c_void_p(int(self._handle)))
+            running[:] = [each for each in running if each.returncode is None] + [self]
+
+    def watch():
+        if job is not None:
+            # SYNCHRONIZE, and no end to the wait.
+            held = system.OpenProcess(0x00100000, False, parent)
+            if held:
+                system.WaitForSingleObject(ctypes.c_void_p(held), 0xFFFFFFFF)
+        else:
+            while os.getppid() == parent:
+                time.sleep(0.25)
+        ended.set()
+        # Again and again: one may have been starting.
+        while True:
+            if job is not None:
+                system.TerminateJobObject(job, 1)
+            else:
+                for tool in [each for each in running if each.returncode is None]:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(tool.pid, signal.SIGKILL)
+            time.sleep(0.25)
+
+    # Maul RHI's scripts run tools too.
+    subprocess.Popen = Tool
+    threading.Thread(target=watch, daemon=True).start()
 
 
 def run(*command, cwd=None):
@@ -915,7 +977,7 @@ def besideSlang(slangc, material, into):
             shutil.copytree(os.path.join(ROOT, part), os.path.join(work, part))
         ended = subprocess.run([sys.executable, "-B", os.path.join(work, "tools", "gen_shaders.py"), "--material",
                                 material, os.path.abspath(into)], capture_output=True, text=True,
-                               env=os.environ | {"RAWFRAME_SLANGC": slangc})
+                               env=os.environ | {"RAWFRAME_SLANGC": slangc, "RAWFRAME_PARENT": ""})
         # What it says of a file is said of the one that was copied.
         for told, to in ((ended.stdout, sys.stdout), (ended.stderr, sys.stderr)):
             to.write(told.replace(work, ROOT).replace(work.replace(os.sep, "/"), ROOT))
@@ -939,6 +1001,7 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--program-scene":
         writeProgramScene(sys.argv[2])
         return
+    endWithParent()
     flags = strictFlags()
     checkSlang()
     # `--material <source> <directory>`: each linked container built with
@@ -947,6 +1010,11 @@ def main():
     # name, tells the slots of the material's own table, and those of the
     # engine's it reads another way.
     if len(sys.argv) == 4 and sys.argv[1] == "--material":
+        # A cook clears the directory it gave, so whatever is left at work in
+        # there goes with it, however this and its tools ended.
+        if os.environ.get("RAWFRAME_PARENT"):
+            tempfile.tempdir = os.path.abspath(sys.argv[3])
+            os.environ.update(dict.fromkeys(("TMPDIR", "TEMP", "TMP"), tempfile.tempdir))
         slangc = os.path.abspath(shutil.which(SLANGC) or SLANGC)
         if driveOf(ROOT) != driveOf(slangc):
             sys.exit(besideSlang(slangc, os.path.abspath(sys.argv[2]), sys.argv[3]))
