@@ -89,6 +89,7 @@ constexpr std::string_view kProvides[] = {world_replication::kReplicationPlan.na
 constexpr kest::MachineLimits kPresentationLimits{.heapBytes = std::size_t{4} << 20U, .fuelPerCall = 1'000'000};
 
 constexpr diagnostics::EventIdentity kGameLoaded{"world_kest", "game_loaded"};
+constexpr diagnostics::EventIdentity kGameSets{"world_kest", "game_settings"};
 constexpr diagnostics::EventIdentity kGameReloaded{"world_kest", "game_reloaded"};
 constexpr diagnostics::EventIdentity kReloadRefused{"world_kest", "game_reload_refused"};
 #if RAWFRAME_FILE_SYSTEM
@@ -445,6 +446,8 @@ public:
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
         context_ = &context;
+        // A client's too, where the picture's stand.
+        tellSettings(context.configuration());
         if (simulation_ == nullptr || planOnly_) {
             return {};
         }
@@ -515,6 +518,24 @@ public:
                                diagnostics::field("modClaimsSetAside", files_->setAside().size()),
                                diagnostics::field("entities", spawned)});
         return {};
+    }
+
+    /// What the game sets of the engine's own, and which of it the process has
+    /// otherwise: whoever wonders why a machine is slow finds it here.
+    void tellSettings(const composition::Configuration& configuration) {
+        std::string sets;
+        std::string otherwise;
+        for (const GameSetting& kSetting : game_.settings) {
+            const bool kOver = configuration.text(kSetting.key).has_value();
+            std::string& into = kOver ? otherwise : sets;
+            into += (into.empty() ? "" : "; ") + kSetting.key + " " + kSetting.value;
+        }
+        if (!game_.settings.empty()) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kGameSets,
+                         "the game sets some of the engine's settings for itself",
+                         {diagnostics::field("settings", sets), diagnostics::field("overruled", otherwise)});
+        }
     }
 
     /// The aggregate script time per World tick, once, at stop.

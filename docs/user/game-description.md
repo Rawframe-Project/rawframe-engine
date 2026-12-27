@@ -162,7 +162,7 @@ setting scene.shadow_side 2048
 setting kest.fuel_per_system 1000000
 ```
 
-**The order:** the engine's default, then the game's `setting`, then `server.conf` or `client.conf`, then the command line. The host and the player have the last word.
+**The order:** the engine's default, then the game's `setting`, then `server.conf` or `client.conf`, then the command line. The host and the player have the last word. The log says at the start what the game set (`game_settings`), and what of it the host or the player has otherwise.
 
 | A game may set | Values |
 |---|---|
