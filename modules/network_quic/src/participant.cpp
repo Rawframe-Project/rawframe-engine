@@ -310,7 +310,8 @@ result::Result<composition::ParticipantOwner> makeQuic(composition::ParticipantC
                             network::code(network::NetworkError::InvalidProfile),
                             "a QUIC timeout is at most an hour");
     }
-    RAWFRAME_TRY_ASSIGN(const std::uint64_t kProcessors, configuration.unsignedInteger("network.quic.processors", 0));
+    RAWFRAME_TRY_ASSIGN(const std::uint64_t kProcessors,
+                        configuration.unsignedInteger("network.quic.processors", QuicSettings{}.processors));
     RAWFRAME_TRY_ASSIGN(const network::LinkConditions kConditions,
                         network::conditionsOf(configuration, "network.quic"));
     if (kProcessors > 1024) {

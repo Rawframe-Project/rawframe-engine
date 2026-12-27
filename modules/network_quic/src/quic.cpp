@@ -501,9 +501,23 @@ void spreadAcross(const QUIC_API_TABLE& api, std::uint32_t processors) noexcept 
             }
         }
     }
+#elif defined(_WIN32)
+    // Nought for a process in more than one group of 64: it may use them all.
+    DWORD_PTR process = 0;
+    DWORD_PTR system = 0;
+    if (::GetProcessAffinityMask(::GetCurrentProcess(), &process, &system) != FALSE) {
+        for (std::uint16_t cpu = 0; cpu < 64 && allowed.size() < kWanted; ++cpu) {
+            if (((static_cast<std::uint64_t>(process) >> cpu) & 1U) != 0) {
+                allowed.push_back(cpu);
+            }
+        }
+    }
 #endif
-    for (std::uint16_t cpu = 0; allowed.empty() && cpu < kWanted; ++cpu) {
-        allowed.push_back(cpu);
+    // Where the system does not say.
+    if (allowed.empty()) {
+        for (std::uint16_t cpu = 0; cpu < kWanted; ++cpu) {
+            allowed.push_back(cpu);
+        }
     }
     // The configuration ends in a list of processors, one given in place.
     std::vector<std::byte> config(QUIC_GLOBAL_EXECUTION_CONFIG_MIN_SIZE + (allowed.size() * sizeof(std::uint16_t)));
