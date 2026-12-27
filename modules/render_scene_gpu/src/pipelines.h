@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rawframe/material/material.h"
+#include "rawframe/render/builds.h"
 #include "rawframe/render/device.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/result/result.h"
@@ -167,6 +168,12 @@ struct ProgramShading {
     /// What refused it, as the device said, and whether that was told.
     std::string refusal;
     bool told = false;
+    /// When the last frame that named it wants it, and the earliest that any did,
+    /// by which it is compiled: several views may name it.
+    render::Turn turn = render::Turn::Now;
+    std::optional<render::Turn> earliest;
+    /// Whether it casts a shadow in that frame.
+    bool casts = false;
     /// The material that named it first, nought for one without a name.
     std::uint64_t material = 0;
 };
@@ -429,7 +436,9 @@ struct Pipelines {
     /// no frame's failure. Of the programs not seen before one has its shaders
     /// made, and more until `kLongestAsking` has passed (`kLongestAskingCovered`
     /// while a loading covers the picture, `Device::compilesWide`): whether none
-    /// is left for the next frame.
+    /// is left for the next frame. What this frame draws is compiled first, then
+    /// what a view to come will, then the rest (`render::Builds`); the shadows'
+    /// are quick, and never wait for others.
     bool wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled);
     /// Those of the sides `placed`'s models are seen from asked for, of their
     /// programs `wantPrograms` holds and of the engine's own; polled.
@@ -443,8 +452,9 @@ struct Pipelines {
     /// made; none before, and for the fronts, which its first ones draw.
     [[nodiscard]] const Asked* sidedPipeline(Shade shade, Side side, bool decaled, bool sampled) const;
 
-    /// Whether a program's pipelines are asked for and not all made: its
-    /// models are drawn by the engine's own until they are.
+    /// Whether pipelines of a program that the frame `wantPrograms` was last given
+    /// draws with are asked for and not all made, or its shadows' are of one that
+    /// only casts: its models are drawn by the engine's own until they are.
     [[nodiscard]] bool programsWaiting() const;
 
     /// The programs refused into `statistics`: how many, and why the first

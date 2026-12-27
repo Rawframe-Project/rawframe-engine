@@ -37,6 +37,7 @@ constexpr diagnostics::EventIdentity kEffectsSummary{"scene", "scene_effects_sum
 constexpr diagnostics::EventIdentity kFailed{"scene", "scene_drawing_failed"};
 constexpr diagnostics::EventIdentity kTextureRefused{"scene", "scene_texture_refused"};
 constexpr diagnostics::EventIdentity kProgramRefused{"scene", "scene_program_refused"};
+constexpr diagnostics::EventIdentity kProgramLate{"scene", "scene_program_late"};
 constexpr diagnostics::EventIdentity kProgramsOfAnotherScene{"scene", "scene_programs_of_another_scene"};
 constexpr diagnostics::EventIdentity kMeshesPast{"scene", "scene_meshes_past"};
 constexpr diagnostics::EventIdentity kMirrorsUnasked{"scene", "scene_mirrors_unasked"};
@@ -197,6 +198,7 @@ public:
         }
         // What any of the scene's views wanted, the players' of a split too.
         sayRefusedPrograms();
+        sayLatePrograms();
         // The view follows the frame from the next one.
         scene_->resize(kPlanned->first, kPlanned->second);
         if (capturing_.has_value()) {
@@ -574,6 +576,7 @@ public:
                       diagnostics::field("framesMirrored", statistics.framesMirrored),
                       diagnostics::field("framesMotionBlurred", statistics.framesMotionBlurred),
                       diagnostics::field("framesFocused", statistics.framesFocused),
+                      diagnostics::field("framesStoodIn", statistics.framesStoodIn),
                       diagnostics::field("framesContactShadowed", statistics.framesContactShadowed),
                       diagnostics::field("postProcessesRun", statistics.postProcessesRun),
                       diagnostics::field("postProcessesLeftOut", statistics.postProcessesLeftOut)});
@@ -760,6 +763,28 @@ private:
         }
     }
 
+    /// Says once it is over for how many frames in a row a model was drawn as if
+    /// its material had no program of its own, since that was not compiled yet.
+    void sayLatePrograms() {
+        const RendererStatistics& kCounts = renderer_->statistics();
+        if (kCounts.framesStoodIn != stoodIn_) {
+            stoodIn_ = kCounts.framesStoodIn;
+            return;
+        }
+        if (stoodIn_ == stoodInTold_) {
+            return;
+        }
+        char id[17];
+        std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(kCounts.stoodInFor));
+        emitter_.log(diagnostics::Severity::Info,
+                     kProgramLate,
+                     "a model came into view before its material's own program was compiled, and was drawn as if it "
+                     "had none: name the view ahead (model.Coming)",
+                     {diagnostics::field("material", std::string_view{id}),
+                      diagnostics::field("frames", stoodIn_ - stoodInTold_)});
+        stoodInTold_ = stoodIn_;
+    }
+
     void refusedStates(std::string_view why) noexcept {
         emitter_.log(diagnostics::Severity::Warning,
                      kStatesRefused,
@@ -841,6 +866,10 @@ private:
     /// The materials linked with another engine's scene, that scene, and
     /// whether the run's log was told.
     std::uint64_t strangers_ = 0;
+    /// The frames that drew a model without its program as of the last one, and
+    /// those told of.
+    std::uint64_t stoodIn_ = 0;
+    std::uint64_t stoodInTold_ = 0;
     base::Bits128 strangersScene_;
     bool strangersTold_ = false;
     diagnostics::Emitter emitter_;

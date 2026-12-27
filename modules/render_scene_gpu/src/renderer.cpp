@@ -1254,7 +1254,9 @@ struct SceneRenderer::State {
         if (submitted && metering->metered()) {
             ++statistics.framesMetered;
         }
-        metering->ended(submitted, !unfinished && missing() == 0);
+        const bool kWhole = !unfinished && missing() == 0;
+        statistics.framesWhole += submitted && kWhole ? 1 : 0;
+        metering->ended(submitted, kWhole);
         capturing->ended(submitted);
         declared.reset();
     }

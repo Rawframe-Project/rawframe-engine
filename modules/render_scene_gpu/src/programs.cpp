@@ -15,10 +15,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <numeric>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace rawframe::render_scene_gpu {
 
@@ -134,14 +137,61 @@ std::uint32_t leftOf(const material::ProgramMaterial& program, std::uint32_t sha
     return program.moves ? 0 : shades & bitOf(Shade::Depth);
 }
 
-/// Whether a pipeline of it is asked for and not made.
+/// Whether a pipeline that the last frame draws it with is asked for and not made:
+/// of what only casts, its shadows'.
 bool waits(const ProgramShading& shading) {
     for (std::size_t variant = 0; variant < shading.variants.size() && !shading.refused; ++variant) {
-        if (shading.asked.at(variant) && !shading.variants.at(variant).ready) {
+        const bool kDrawn = (bitOf(kShadeOf.at(variant % kVariants)) & kCasts) != 0
+                                ? shading.casts || shading.turn == render::Turn::Now
+                                : shading.turn == render::Turn::Now;
+        if (kDrawn && shading.asked.at(variant) && !shading.variants.at(variant).ready) {
             return true;
         }
     }
     return false;
+}
+
+/// When a program is to be there, and whether a shadow is cast by it.
+struct Wanted {
+    render::Turn turn = render::Turn::Later;
+    bool casts = false;
+};
+
+/// Of each of `frame`'s programs, by its place: those of what it draws, its mirror
+/// too, and of its covers' and stands' `plants`, before those of a view to come.
+std::vector<Wanted> wantedOf(const render_scene::SceneFrame& frame, const std::map<std::uint32_t, bool>& plants) {
+    std::vector<Wanted> wanted(frame.programs.size());
+    const auto kTake = [&wanted](std::uint32_t place, render::Turn turn) {
+        if (place < wanted.size()) {
+            wanted[place].turn = std::min(wanted[place].turn, turn);
+        }
+    };
+    for (const render_scene::SceneNamed& kNamed : frame.named) {
+        if (kNamed.why != render_scene::NamedFor::World) {
+            kTake(kNamed.material, kNamed.why == render_scene::NamedFor::View ? render::Turn::Now : render::Turn::Soon);
+        }
+    }
+    for (const auto& [kPlace, kStand] : plants) {
+        kTake(kPlace, render::Turn::Now);
+    }
+    const render_scene::SceneFrame* const kMirrored = frame.mirror.has_value() ? frame.mirror->frame : nullptr;
+    for (const render_scene::SceneFrame* const kSeen : {&frame, kMirrored}) {
+        if (kSeen == nullptr) {
+            continue;
+        }
+        for (const render_scene::SceneDraw& kDraw : kSeen->draws) {
+            kTake(kDraw.material, render::Turn::Now);
+        }
+        for (const std::vector<render_scene::SceneDraw>* const kCasters :
+             {&kSeen->shadows.casters, &kSeen->lightShadows.casters}) {
+            for (const render_scene::SceneDraw& kCaster : *kCasters) {
+                if (kCaster.material < wanted.size()) {
+                    wanted[kCaster.material].casts = true;
+                }
+            }
+        }
+    }
+    return wanted;
 }
 
 std::string textOf(const base::Bits128& digest) {
@@ -300,7 +350,16 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
                 }
             }
         };
-    for (std::size_t place = 0; place < frame.programs.size(); ++place) {
+    const std::vector<Wanted> kWanted = wantedOf(frame, plants);
+    std::vector<std::size_t> order(frame.programs.size());
+    std::ranges::iota(order, std::size_t{0});
+    std::ranges::stable_sort(order, {}, [&kWanted](std::size_t place) {
+        return kWanted[place].turn;
+    });
+    // Several materials may have one program: the first of its places that comes
+    // is the earliest.
+    std::set<const material::ProgramMaterial*> turned;
+    for (const std::size_t place : order) {
         const std::shared_ptr<const material::ProgramMaterial>& kProgram = frame.programs[place];
         if (kProgram == nullptr) {
             kTellLooks(static_cast<std::uint32_t>(place), nullptr, nullptr);
@@ -335,6 +394,18 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
                 }
             }
         }
+        if (turned.insert(kProgram.get()).second) {
+            shading.turn = kWanted[place].turn;
+            shading.casts = false;
+            if (!shading.earliest.has_value() || shading.turn < *shading.earliest) {
+                shading.earliest = shading.turn;
+                if (device->builds() != nullptr) {
+                    device->builds()->take(render::requestKey(shading.shader.index1, shading.shader.generation),
+                                           shading.turn);
+                }
+            }
+        }
+        shading.casts = shading.casts || kWanted[place].casts;
         // Only those its models are drawn in: a shader takes long to compile,
         // and most of a program's are for models it never has.
         kTellLooks(static_cast<std::uint32_t>(place), &shading, kProgram.get());

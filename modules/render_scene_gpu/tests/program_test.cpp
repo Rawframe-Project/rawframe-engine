@@ -1133,7 +1133,11 @@ RAWFRAME_TEST(ABackIsNeverBlackWhileItsPipelinesAreMade) {
         return kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{};
     };
     const auto kWhole = [&](const SceneFrame& frame) {
-        for (int wait = 0; wait < 60'000 && ((**made).statistics().frames == 0 || !(**made).settled()); ++wait) {
+        // Till the driver has made all, what no frame shows yet too.
+        const auto kDone = [&] {
+            return (**made).statistics().frames > 0 && (**made).settled() && kDevice->pipelinesOpen() == 0;
+        };
+        for (int wait = 0; wait < 60'000 && !kDone(); ++wait) {
             kMiddle(frame);
             std::this_thread::sleep_for(std::chrono::milliseconds{1});
         }
@@ -1247,6 +1251,12 @@ RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     const render_scene_gpu::RendererStatistics& kCounts = (**made).statistics();
     RAWFRAME_EXPECT(kCounts.frames == kBefore + 4 && kCounts.programModelsDrawn == 0 &&
                     kCounts.programModelsWaiting >= 400);
+    // It lacks them, but not once it draws none of them: what is made for later
+    // holds no picture up.
+    RAWFRAME_EXPECT((**made).lacking().things > 0);
+    SceneFrame without = frame;
+    without.draws.resize(1);
+    RAWFRAME_EXPECT(drawn(**framer, **made, without, kMeshes).has_value() && (**made).lacking().things == 0);
     released = true;
     // Materials that go while theirs are still compiled leave nothing behind:
     // what nobody names is answered too, and let go.

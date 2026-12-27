@@ -20,8 +20,16 @@
 
 namespace rawframe::render {
 
-/// Builds run on an executor's workers, so many at a time, in the order they
-/// were added. Of those that share a shader the first runs alone: a driver
+/// When a build begins beside the others that wait: what a frame that is shown
+/// draws with, what a view to come will, and what is made for later.
+enum class Turn : std::uint8_t {
+    Now,
+    Soon,
+    Later
+};
+
+/// Builds run on an executor's workers, so many at a time, by their turn and in
+/// the order they were added. Of those that share a shader the first runs alone: a driver
 /// keeps what it compiled of a shader, and two at once would compile it twice.
 class Builds {
 public:
@@ -33,9 +41,12 @@ public:
     /// What has not begun never does; what runs is waited for.
     ~Builds();
 
-    /// `build` is run on a worker; `shader` tells what it shares, and `name` who
-    /// it is for.
-    void add(std::uint64_t shader, std::string_view name, std::function<void()> build);
+    /// `build` is run on a worker; `entry` tells what it shares, `shader` whose
+    /// turn it takes, and `name` who it is for.
+    void add(std::uint64_t entry, std::uint64_t shader, std::string_view name, std::function<void()> build);
+    /// What is not begun of `shader`, and is added of it from now on, takes `turn`:
+    /// `Now` where this was never said.
+    void take(std::uint64_t shader, Turn turn);
     /// Begins what an executor without room refused before.
     void pump() noexcept;
     /// From now on `atOnce` at a time, no more than the executor admitted for.
@@ -48,7 +59,9 @@ public:
 
 private:
     struct Build {
+        std::uint64_t entry = 0;
         std::uint64_t shader = 0;
+        Turn turn = Turn::Now;
         std::string name;
         std::function<void()> run;
         std::optional<execution::MonotonicInstant> seen = std::nullopt;
@@ -67,8 +80,10 @@ private:
     base::Condition ended_;
     std::list<Build> waiting_;
     std::list<Build> running_;
-    /// The shaders of what began, and whether a first build of each ended.
+    /// The entries of what began, and whether a first build of each ended.
     std::map<std::uint64_t, bool> built_;
+    /// The turns told, but for `Now`.
+    std::map<std::uint64_t, Turn> turns_;
 };
 
 } // namespace rawframe::render
