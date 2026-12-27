@@ -94,7 +94,7 @@ static id<MTLComputePipelineState> MakeKernel(id<MTLDevice> device, const char* 
     NSError* error = nil;
     NSString* source = [NSString stringWithUTF8String:text];
     id<MTLLibrary> library = [device newLibraryWithSource:source
-                                                  options:mrhiMetalCompileOptions()
+                                                  options:mrhiMetalCompileOptions(device, false)
                                                     error:&error];
     id<MTLFunction> function = [library newFunctionWithName:name];
     id<MTLComputePipelineState> state =

@@ -62,6 +62,11 @@
 #     "constants": [{"id": 0, "type": "float32", "default": 1.0},
 #                   {"id": 1, "type": "uint32"}]
 #   }
+# One key more may stand beside those, "math": "exact", which is the
+# default, or "free". It is read by tools/mrhi_msl.py and
+# tools/mrhi_dxil.py too. The code of a free container may be compiled to
+# regroup and fuse its float math, which makes it faster on Metal and
+# changes its results a little (docs/user/shaders.md).
 # A vertex entry's variables are its outputs and a fragment entry's its
 # inputs; interpolation defaults to perspective at the center, and flat
 # from the first vertex for integers. A constant without a default must
@@ -109,7 +114,11 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONTRACT = os.path.join(ROOT, "contract", "mrhi.json")
+# The version of a container of exact math, and of one of free math, which
+# has a section of that type.
 VERSION = 4
+VERSION_MATH = 5
+MATH_SECTION = 16
 SPIRV_MAGIC = 0x07230203
 COLOR_TARGETS = 8
 MAX_ROOT_BLOCK = 256
@@ -137,6 +146,11 @@ METAL_LIMITS = {"buffer": 31, "texture": 128, "sampler": 16}
 METAL_ROOT = 0
 METAL_NONE = 255
 MSL_KEYWORDS = {"vertex": "vertex", "fragment": "fragment", "compute": "kernel"}
+# What tools/mrhi_msl.py opens the MSL of free math with. The writer refuses it
+# in a container of exact math, where Metal would fuse what the MSL lets it.
+FREE_MARK = b"// Maul RHI: free float math\n"
+# The pragma that keeps a multiply and an add apart in MSL.
+CONTRACT_OFF = re.compile(rb"#\s*pragma\s+(clang|METAL)\s+fp\s+contract\s*\(\s*off\s*\)")
 # SPIR-V instructions and decorations that make a specialization
 # constant size something, and those that build constants from others.
 OP_TYPE_ARRAY = 28
@@ -661,6 +675,13 @@ def check_msl(entry, code, root, taken):
     return sizes[0] if sizes else METAL_NONE
 
 
+def free_math(reflection):
+    """Whether a reflection asks for free float math."""
+    word = reflection.get("math", "exact")
+    need(word in ("exact", "free"), f"the math is exact or free, not {word!r}")
+    return word == "free"
+
+
 def metal_sections(reflection, root, msl, metallib):
     """The Metal map, MSL and metallib sections, or none without Metal
     code."""
@@ -679,6 +700,13 @@ def metal_sections(reflection, root, msl, metallib):
         if msl is not None:
             need(entry["name"] in msl, f"no MSL for entry {entry['name']}")
             code = msl[entry["name"]]
+            free = free_math(reflection)
+            need(not free or not CONTRACT_OFF.search(code),
+                 f"entry {entry['name']}: the math is free, and its MSL keeps it exact; make it "
+                 "again from this reflection")
+            need(free or FREE_MARK.strip() not in code,
+                 f"entry {entry['name']}: the math is exact, and its MSL was made for free math; "
+                 "make it again from this reflection")
             sizes = check_msl(entry, code, root, taken)
             offset, length = len(source), len(code)
             source += code
@@ -848,7 +876,9 @@ def pad8(data):
 
 
 def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, device_has=()):
-    keys(reflection, ("root_block_bytes", "entries", "bindings", "constants"), "the reflection")
+    keys(reflection, ("root_block_bytes", "entries", "bindings", "constants", "math"),
+         "the reflection")
+    free = free_math(reflection)
     root = number(reflection.get("root_block_bytes", 0), "the root block's bytes", 0,
                   MAX_ROOT_BLOCK)
     need(root % 4 == 0, "the root block's bytes are a multiple of 4")
@@ -908,6 +938,8 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
     sections = [(kind, data) for kind, data in sections if data and (kind != 1 or root)]
     sections += metal_sections(reflection, root, msl, metallib)
     sections += d3d12_sections(reflection, root, spirv, dxil)
+    if free:
+        sections.append((MATH_SECTION, struct.pack("<II", 1, 0)))
     offset = 64 + 24 * len(sections)
     table = b""
     body = b""
@@ -917,7 +949,8 @@ def build(spirv, wgsl, reflection, enums, msl=None, metallib=None, dxil=None, de
     size = offset + len(body)
     signed = struct.pack("<I12x", len(sections)) + table + body
     digest = hashlib.sha256(signed).digest()
-    return b"MRSC" + struct.pack("<IQ", VERSION, size) + digest + signed
+    version = VERSION_MATH if free else VERSION
+    return b"MRSC" + struct.pack("<IQ", version, size) + digest + signed
 
 
 def read_entries(reflection, folder, suffix):

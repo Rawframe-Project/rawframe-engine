@@ -29,11 +29,15 @@
 # (tools/shader_names.py). spirv-cross must be on the path, the one this
 # release pins (tools/shader_tools.py), or the script refuses to run.
 #
-# Every entry's MSL opens with FP_CONTRACT. Metal's compiler otherwise fuses
+# An entry's MSL opens with FP_CONTRACT, unless the reflection says that the
+# container's math is free ("math": "free"). Metal's compiler otherwise fuses
 # a * b + c into one rounding, under MTLMathModeSafe too, so Metal would
 # compute something other than the other APIs; the pragma keeps each
 # operation's rounding, as -Gis does for DXC (tools/mrhi_dxil.py), and the
-# stamp check (tools/shader_stamp.py) refuses a container whose MSL lacks it.
+# stamp check (tools/shader_stamp.py) refuses a container of exact math whose
+# MSL lacks it. MSL of free math opens with a comment that says so, and the
+# writer refuses either MSL in a container of the other math. METAL_FLAGS are the flags of Metal's compiler that go with
+# either, for a cook that makes a metallib of the MSL.
 #
 # usage: mrhi_msl.py SPIRV REFLECTION DIR
 
@@ -47,8 +51,17 @@ import sys
 import tempfile
 
 MSL_VERSION = "20300"
-# What opens every entry's MSL: no contraction of multiplies and adds.
+# What opens an entry's MSL of exact math: no contraction of multiplies and adds.
 FP_CONTRACT = "#pragma clang fp contract(off)\n"
+# What the driver compiles the MSL with, as flags of Metal's compiler, by
+# whether the math is free. Without the last the compiler ignores that a
+# position is marked invariant.
+METAL_FLAGS = {
+    False: ("-fmetal-math-mode=safe", "-fmetal-math-fp32-functions=precise",
+            "-fpreserve-invariance"),
+    True: ("-fmetal-math-mode=relaxed", "-fmetal-math-fp32-functions=fast",
+           "-fpreserve-invariance"),
+}
 HEAP_MSL_VERSION = "30000"
 # The sets the heaps are crossed from, and SPIRV-Cross's names for their
 # argument buffers and the buffer sizes.
@@ -177,6 +190,7 @@ def main():
             reflection = json.load(f)
         entries = reflection["entries"]
         bindings = reflection.get("bindings", [])
+        head = writer.FREE_MARK.decode() if writer.free_math(reflection) else FP_CONTRACT
         remapped, root = remap(writer, code, bindings)
         remapped, _ = spirv_loads.copy_late_loads(remapped, metal=True)
         heaps = any(e.get("heap_uses") for e in entries)
@@ -213,7 +227,7 @@ def main():
                 return 1
             path = os.path.join(folder, entry["name"] + ".metal")
             with open(path, "w", encoding="utf-8", newline="\n") as f:
-                f.write(FP_CONTRACT + text)
+                f.write(head + text)
     return 0
 
 

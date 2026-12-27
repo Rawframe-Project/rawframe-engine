@@ -26,6 +26,10 @@
 # (stale_reads). spirv-cross and dxc must be on the path, each the one this
 # release pins (tools/shader_tools.py), or the script refuses to run.
 #
+# A container whose math is free ("math": "free" in the reflection) gets the
+# same DXIL as one whose math is exact: without -Gis DXC also says of every
+# operation that it meets no NaN and no infinity, which free math does not.
+#
 # usage: mrhi_dxil.py SPIRV REFLECTION DIR
 
 import importlib.util
@@ -206,6 +210,7 @@ def main():
         with open(reflection_path, encoding="utf-8") as f:
             reflection = json.load(f)
         entries = reflection["entries"]
+        writer.free_math(reflection)
         placed = place_heaps(writer, place_root(writer, code))
         placed, _ = spirv_loads.copy_late_loads(placed, metal=False)
         float16 = writer.CAPABILITY_FLOAT16 in writer.capabilities(code)

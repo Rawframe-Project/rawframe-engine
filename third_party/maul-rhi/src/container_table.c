@@ -15,9 +15,11 @@
 
 #include <stdckdint.h>
 
-#define HEADER_BYTES      64
-#define SECTION_BYTES     24
-#define CONTAINER_VERSION 4
+#define HEADER_BYTES  64
+#define SECTION_BYTES 24
+// The version of a container without a math section, and of one with it.
+#define CONTAINER_VERSION      4
+#define CONTAINER_VERSION_MATH 5
 
 // Checks the header: success with the section count, version or format.
 static mrhiResult CheckHeader(const uint8_t* bytes, size_t size, uint32_t* countOut)
@@ -27,7 +29,8 @@ static mrhiResult CheckHeader(const uint8_t* bytes, size_t size, uint32_t* count
     {
         return mrhi_errorFormat;
     }
-    if (mrhiRead32(bytes + 4) != CONTAINER_VERSION)
+    uint32_t version = mrhiRead32(bytes + 4);
+    if (version != CONTAINER_VERSION && version != CONTAINER_VERSION_MATH)
     {
         return mrhi_errorVersion;
     }
@@ -58,14 +61,16 @@ static uint64_t Padded(uint64_t end)
 }
 
 // Reads and checks the section table: version for a type the library
-// does not know, which only a later version writes; format unless every
-// section holds bytes, appears once and lies inside the container, and
+// does not know, which only a later version writes; format unless the
+// container is of the version its sections ask for, and every section holds
+// bytes, appears once and lies inside the container, and
 // the sections fill the bytes after the table, each 8-byte aligned right
 // after the one before, in any order of the table, with zero bytes
 // between them and to the end.
 static mrhiResult ReadSections(const uint8_t* bytes, size_t size, uint32_t count,
                                mrhiContainerSection* sections)
 {
+    uint32_t version = CONTAINER_VERSION;
     for (uint32_t i = 0; i < count; ++i)
     {
         uint32_t type = mrhiRead32(bytes + HEADER_BYTES + (size_t)i * SECTION_BYTES);
@@ -73,6 +78,11 @@ static mrhiResult ReadSections(const uint8_t* bytes, size_t size, uint32_t count
         {
             return mrhi_errorVersion;
         }
+        version = type == MRHI_CONTAINER_MATH ? CONTAINER_VERSION_MATH : version;
+    }
+    if (mrhiRead32(bytes + 4) != version)
+    {
+        return mrhi_errorFormat;
     }
     // The table's records in the order of their offsets.
     uint32_t order[MRHI_MAX_CONTAINER_SECTIONS];

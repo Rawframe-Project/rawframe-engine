@@ -44,6 +44,7 @@ typedef struct MetalShader
     uint32_t entryCount;
     uint32_t bindingCount;
     uint8_t root;
+    bool freeMath;
     mrhiMetalHeaps heaps;
     NSString* label;
     const uint8_t* msl;
@@ -63,19 +64,27 @@ static void* PointerOf(uint64_t handle)
     return (void*)(uintptr_t)handle;
 }
 
-MTLCompileOptions* mrhiMetalCompileOptions(void)
+MTLCompileOptions* mrhiMetalCompileOptions(id<MTLDevice> device, bool freeMath)
 {
     MTLCompileOptions* options = [[[MTLCompileOptions alloc] init] autorelease];
+    // Without it the compiler ignores the mark on a position, in any mode.
+    options.preserveInvariance = YES;
     if (@available(macOS 15.0, iOS 18.0, *))
     {
-        options.mathMode = MTLMathModeSafe;
+        // Metal has the relaxed mode for Apple's own GPUs, and the fast
+        // functions keep NaN and infinity from this family on.
+        const bool relaxed = freeMath && [device supportsFamily:MTLGPUFamilyApple4];
+        options.mathMode = relaxed ? MTLMathModeRelaxed : MTLMathModeSafe;
         // The safe mode leaves the functions fast: sqrt, for one, is then
         // a unit in the last place off on many normal inputs.
-        options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
+        options.mathFloatingPointFunctions =
+            relaxed ? MTLMathFloatingPointFunctionsFast : MTLMathFloatingPointFunctionsPrecise;
     }
     else
     {
-        // Without fast math, the functions are the precise ones too.
+        // Without fast math, the functions are the precise ones too. Fast
+        // math would let the compiler assume that there is no NaN, so free
+        // math goes without it as well.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
         options.fastMathEnabled = NO;
@@ -122,10 +131,12 @@ static id<MTLLibrary> LibraryOf(id<MTLDevice> device, const MetalShader* shader,
                                                     length:entry->mslLength
                                                   encoding:NSUTF8StringEncoding];
         NSError* error = nil;
-        entry->library = source == nil ? nil
-                                       : [device newLibraryWithSource:source
-                                                              options:mrhiMetalCompileOptions()
-                                                                error:&error];
+        entry->library =
+            source == nil
+                ? nil
+                : [device newLibraryWithSource:source
+                                       options:mrhiMetalCompileOptions(device, shader->freeMath)
+                                         error:&error];
         [source release];
         if (shader->label != nil)
         {
@@ -175,6 +186,7 @@ mrhiResult mrhiMetalCreateShader(const mrhiMetalPipelines* pipelines, const mrhi
         .entryCount = container->entryCount,
         .bindingCount = container->bindingCount,
         .root = mrhiContainerMetalRoot(container),
+        .freeMath = container->freeMath,
         .heaps = mrhiContainerMetalHeaps(container),
         .msl = mslBytes != 0 ? block + mslAt : nullptr,
         .entries = (MetalEntry*)(void*)(block + entriesAt),

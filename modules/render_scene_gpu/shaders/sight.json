@@ -1,5 +1,6 @@
 {
   "root_block_bytes": 0,
+  "math": "free",
   "entries": [
     {"name": "look", "stage": "compute", "workgroup": [8, 8, 1]}
   ],

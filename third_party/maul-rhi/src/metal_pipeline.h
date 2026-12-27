@@ -103,13 +103,17 @@ void mrhiMetalForgetPipeline(mrhiMetalPipelines* pipelines, uint64_t handle);
 // Frees a destroyed pipeline once no frame can name it.
 void mrhiMetalReleasePipeline(const mrhiMetalPipelines* pipelines, uint64_t handle);
 
-// The options every MSL library is compiled with, autoreleased: the safe
-// math mode with the precise math functions, so that Metal keeps the
+// The options an MSL library is compiled with, autoreleased. Exact math is
+// the safe math mode with the precise math functions, so that Metal keeps the
 // source's own float math instead of reassociating and folding it, and
 // computes sqrt and the other functions as precisely as it can, not with
 // their fast approximations. Built-ins such as cross, dot and mix stay
-// fused inside whatever the options (docs/internals/metal.md).
-MTLCompileOptions* mrhiMetalCompileOptions(void);
+// fused inside whatever the options (docs/internals/metal.md). Free math is
+// the relaxed mode, which unlike the fast one keeps NaN and infinity, with the
+// fast functions. Systems without the relaxed mode, and GPUs that are not
+// Apple's, compile it as exact math. Either way the compiler keeps positions
+// marked invariant.
+MTLCompileOptions* mrhiMetalCompileOptions(id<MTLDevice> device, bool freeMath);
 
 // Moves up to capacity answers into events and returns how many.
 size_t mrhiMetalPollPipelines(mrhiMetalPipelines* pipelines, mrhiDriverEvent* events,
