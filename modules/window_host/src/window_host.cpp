@@ -1,8 +1,10 @@
 #include "rawframe/window_host/window_host.h"
 
 #include "icon.h"
+#include "rawframe/base/hex64.h"
 #include "rawframe/base/platform.h"
 #include "rawframe/input_kest/sources.h"
+#include "rawframe/window/errors.h"
 
 #include <algorithm>
 #include <chrono>
@@ -570,6 +572,24 @@ result::Status WindowHost::start(window::Windows& windows) {
         RAWFRAME_TRY_ASSIGN(const bool kEdited, kConfiguration->truth("preview.edited", false));
         if (settings_.preview != nullptr) {
             settings_.preview->showEdited(kEdited);
+        }
+        // What it shows until the first picture, as an export gives it: the
+        // ground of the game's loading.
+        if (const auto kColor = kConfiguration->text("window.background")) {
+            const auto kRead = kColor->size() == 7 && kColor->front() == '#'
+                                   ? base::parseHex64(std::string(10, '0') + std::string{kColor->substr(1)})
+                                   : std::nullopt;
+            if (!kRead.has_value()) {
+                return std::unexpected<result::Error>{
+                    result::fail(result::ErrorClass::InvalidArgument,
+                                 window::kWindowDomain,
+                                 code(window::WindowError::Invalid),
+                                 "a window's background is # and six lowercase hexadecimal digits, #rrggbb")
+                        .error()
+                        .withContext("key", "window.background")
+                        .withContext("value", *kColor)};
+            }
+            made.background = static_cast<std::uint32_t>(*kRead);
         }
         // A game's own name over its window, as an export gives it.
         if (const auto kTitle = kConfiguration->text("window.title")) {

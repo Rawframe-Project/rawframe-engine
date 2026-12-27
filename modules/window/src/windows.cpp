@@ -191,6 +191,8 @@ result::Result<WindowId> Windows::create(const WindowSettings& settings) {
     def.size = {.width = settings.size.width, .height = settings.size.height};
     def.mode = toMaul(settings.mode);
     def.visible = settings.visible;
+    // Its own black stays the platform's, which on the web is the page behind.
+    def.background = settings.background != 0 ? (settings.background << 8U) | 0xFFU : 0U;
     def.style = static_cast<mwinWindowStyle>(mwin_styleDecorated | (settings.resizable ? mwin_styleResizable : 0));
     if (settings.owner.valid()) {
         def.owner = toMaul(settings.owner);

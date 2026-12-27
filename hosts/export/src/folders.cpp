@@ -146,6 +146,12 @@ bool installRecord(const fs::path& output,
     return true;
 }
 
+/// The line that gives the window the color of the game's loading until that is
+/// drawn; none for a game without one.
+std::string backgroundLine(const Exported& exported) {
+    return exported.background.empty() ? std::string{} : "window.background = " + exported.background + "\n";
+}
+
 /// The lines that let a player's game go on without a part of its picture that
 /// fails; none for one that a test exports, which ends there (CMakeLists.txt).
 std::string partsLeftOut() {
@@ -204,7 +210,7 @@ bool writeNative(const Exported& exported, const std::array<fs::path, 4>& progra
         "# later run builds them sooner and asks for them while it loads.\n"
         "ui.kept = settings.json\nrender.pipeline_cache = pipelines.cache\n"
         "scene.pipeline_states = pipelines.states\nwindow.title = " +
-        exported.title + "\n" + kContent +
+        exported.title + "\n" + backgroundLine(exported) + kContent +
         "kest.plan_only = true\nnetwork.quic.pin_file = fingerprint\n"
         "bots.endpoint = 127.0.0.1:" +
         exported.port + "\n" +
@@ -268,6 +274,9 @@ bool writeWeb(const Exported& exported, const WebFiles& from, std::vector<std::s
         files.push(document::Value::string(file));
     }
     document::Value play = document::Value::object();
+    if (!exported.background.empty()) {
+        play.add("background", document::Value::string(exported.background));
+    }
     play.add("composition", document::Value::string(exported.record));
     play.add("configuration",
              document::Value::string("host.iteration_rate = 120\nbots.player = true\naudio.play = sink\n"
@@ -277,8 +286,8 @@ bool writeWeb(const Exported& exported, const WebFiles& from, std::vector<std::s
                                      // A page has little memory.
                                      "scene.texture_budget_mib = 256\n"
                                      "render.read_every = 0\n" +
-                                     partsLeftOut() + "kest.game_resource = " + exported.gameResource +
-                                     "\ncontent.composition = " + exported.record +
+                                     partsLeftOut() + backgroundLine(exported) + "kest.game_resource = " +
+                                     exported.gameResource + "\ncontent.composition = " + exported.record +
                                      "\ncontent.library = library\nkest.plan_only = true\n"));
     play.add("files", std::move(files));
     play.add("port", document::Value::integer(std::stoll(exported.port)));
@@ -330,15 +339,16 @@ bool writeMobile(const Exported& exported,
                                 "network.quic.private_key_file = identity.key\n"
                                 "replication.endpoint = :" +
                                 exported.port + "\n";
-    const std::string kClient = mobile.player +
-                                "host.iteration_rate = 120\nbots.player = true\nrender.device = any\n"
-                                "audio.play = device\nscene.render_scale_least_percent = 50\n"
-                                // A phone has little memory.
-                                "scene.texture_budget_mib = 256\n"
-                                "render.read_every = 0\n" +
-                                partsLeftOut() + kContent + "kest.plan_only = true\nnetwork.quic.pin = " +
-                                network_quic::formatFingerprint(kFingerprint) + "\nbots.endpoint = " + address + ":" +
-                                exported.port + "\n";
+    const std::string kClient =
+        mobile.player +
+        "host.iteration_rate = 120\nbots.player = true\nrender.device = any\n"
+        "audio.play = device\nscene.render_scale_least_percent = 50\n"
+        // A phone has little memory.
+        "scene.texture_budget_mib = 256\n"
+        "render.read_every = 0\n" +
+        partsLeftOut() + backgroundLine(exported) + kContent +
+        "kest.plan_only = true\nnetwork.quic.pin = " + network_quic::formatFingerprint(kFingerprint) +
+        "\nbots.endpoint = " + address + ":" + exported.port + "\n";
     return copyInto(server, exported, "server/rawframe-server" + exported.suffix, written) &&
            writeInto(exported, "server/identity.pem", kIdentity->certificatePem, written) &&
            writeSecretInto(exported, "server/identity.key", kIdentity->privateKeyPem, written) &&
