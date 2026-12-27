@@ -23,13 +23,15 @@ namespace {
 using document::Record;
 using document::Value;
 
-constexpr std::array<std::string_view, 3> kKeptFields = {"kind", "formatVersion", "values"};
+constexpr std::array<std::string_view, 4> kKeptFields = {"kind", "formatVersion", "locale", "values"};
+/// `language-Script-REGION`, each subtag as long as it may be.
+constexpr std::size_t kLongestTag = 12;
 /// A component's name is at most this long (ui::DocumentLimits).
 constexpr std::size_t kLongestName = 128;
 
 } // namespace
 
-result::Result<KeptValues> readKept(std::string_view text) {
+result::Result<Kept> readKept(std::string_view text) {
     RAWFRAME_TRY_ASSIGN(const Value kRoot, document::parse(text, {.maximumBytes = kMostKeptBytes, .maximumDepth = 4}));
     // The version first: a document of another version is not read further.
     const Value* version = kRoot.find("formatVersion");
@@ -45,7 +47,14 @@ result::Result<KeptValues> readKept(std::string_view text) {
     if (values->items().size() > kMostKeptValues) {
         return document::invalid(kRecord.pathOf("values"), "more values than are kept");
     }
-    KeptValues kept;
+    Kept kept;
+    RAWFRAME_TRY_ASSIGN(const std::optional<std::string_view> kLocale, kRecord.optionalText("locale"));
+    if (kLocale.has_value()) {
+        if (kLocale->empty() || kLocale->size() > kLongestTag) {
+            return document::invalid(kRecord.pathOf("locale"), "a kept locale is a tag");
+        }
+        kept.locale = std::string{*kLocale};
+    }
     for (std::size_t index = 0; index < values->items().size(); ++index) {
         const std::string& kName = values->names()[index];
         const std::optional<double> kValue = values->items()[index].real();
@@ -56,19 +65,22 @@ result::Result<KeptValues> readKept(std::string_view text) {
         if (!kValue.has_value() || !std::isfinite(static_cast<float>(*kValue))) {
             return document::invalid(kPath, "a kept value is a finite number");
         }
-        kept.emplace(kName, static_cast<float>(*kValue));
+        kept.values.emplace(kName, static_cast<float>(*kValue));
     }
     return kept;
 }
 
-std::string writeKept(const KeptValues& values) {
+std::string writeKept(const Kept& kept) {
     Value each = Value::object();
-    for (const auto& [kName, kValue] : values) {
+    for (const auto& [kName, kValue] : kept.values) {
         each.add(kName, Value::real(kValue));
     }
     Value root = Value::object();
     root.add("kind", Value::string("ui.kept"));
     root.add("formatVersion", Value::integer(1));
+    if (!kept.locale.empty()) {
+        root.add("locale", Value::string(kept.locale));
+    }
     root.add("values", std::move(each));
     return document::write(root);
 }
@@ -98,10 +110,10 @@ std::optional<std::string> fileText(const std::filesystem::path& path, std::size
     return text;
 }
 
-result::Result<KeptValues> Keeper::read() const {
+result::Result<Kept> Keeper::read() const {
     std::error_code error;
     if (!std::filesystem::exists(path_, error)) {
-        return KeptValues{};
+        return Kept{};
     }
     const std::optional<std::string> kText = fileText(path_, kMostKeptBytes);
     if (!kText.has_value()) {
@@ -110,19 +122,19 @@ result::Result<KeptValues> Keeper::read() const {
     return readKept(*kText);
 }
 
-void Keeper::keep(const KeptValues& values, execution::Executor* io, execution::OwnerId owner) noexcept {
+void Keeper::keep(const Kept& kept, execution::Executor* io, execution::OwnerId owner) noexcept {
     if (writing_.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
     const auto kSubmitted = io != nullptr ? io->submit(owner,
                                                        execution::Priority::Background,
-                                                       [this, text = writeKept(values)]() noexcept {
+                                                       [this, text = writeKept(kept)]() noexcept {
                                                            write(text);
                                                            writing_.store(false, std::memory_order_release);
                                                        })
                                           : result::Status{};
     if (io == nullptr || !kSubmitted.has_value()) {
-        write(writeKept(values));
+        write(writeKept(kept));
         writing_.store(false, std::memory_order_release);
     }
 }

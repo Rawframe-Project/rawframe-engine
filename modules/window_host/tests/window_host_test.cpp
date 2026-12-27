@@ -15,6 +15,7 @@
 #include "rawframe/test/test.h"
 #include "rawframe/view/cursor.h"
 #include "rawframe/view/dialogs.h"
+#include "rawframe/view/locales.h"
 #include "rawframe/view/preview.h"
 #include "rawframe/view/view.h"
 #include "rawframe/window/testing.h"
@@ -364,12 +365,17 @@ private:
     std::unique_ptr<input::Mapper> mapper_;
 };
 
-result::Result<composition::ParticipantOwner> makeCovering(composition::ParticipantContext&) noexcept {
+/// The languages the platform gives, as the game is made.
+std::string preferred;
+
+result::Result<composition::ParticipantOwner> makeCovering(composition::ParticipantContext& context) noexcept {
+    RAWFRAME_TRY_ASSIGN(const view::PreferredLocales* locales, context.capability(view::kPreferredLocales));
+    preferred = locales->tags;
     return composition::ParticipantOwner{new Covering};
 }
 
-constexpr std::array<std::string_view, 3> kCovers = {
-    view::kCovering.name, view::kUiPointing.name, input_kest::kFeed.name};
+constexpr std::array<std::string_view, 4> kCovers = {
+    view::kCovering.name, view::kUiPointing.name, input_kest::kFeed.name, view::kPreferredLocales.name};
 
 void registerCovering(composition::ParticipantRegistrar& registrar) noexcept {
     registrar.submit(composition::ParticipantDeclaration{
@@ -417,6 +423,7 @@ struct Covered final : window::Program {
         // Held since before the game was covered, and let go of meanwhile.
         pad = window::testing::addGamepad(windows).value_or(window::GamepadId{});
         push(windows, window::GamepadAxis::TriggerLeft, 1);
+        RAWFRAME_EXPECT(window::testing::setLocales(windows, "tr-TR,en-US").has_value());
         return host.start(windows);
     }
     window::FrameOutcome frame(window::Windows& windows) override {
@@ -663,6 +670,7 @@ RAWFRAME_TEST(a_press_while_the_game_is_covered_reaches_nobody) {
     // held since then counts, also after the window had lost the focus. A tool is
     // told that its press was refused.
     RAWFRAME_EXPECT((covered.injected == std::vector<bool>{false, true}));
+    RAWFRAME_EXPECT(preferred == "tr-TR,en-US");
     RAWFRAME_EXPECT((pressedAt == std::vector<std::array<float, 2>>{{30, 40}, {80, 90}, {60, 70}}));
     RAWFRAME_EXPECT(covered.lettingGo == kLettingGo.size() && covered.uncovered == held);
     RAWFRAME_EXPECT(std::abs(held[0] - 0.75F) < 0.001F && std::abs(held[1] + 0.25F) < 0.001F && held[2] == 1 &&

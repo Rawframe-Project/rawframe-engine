@@ -7,11 +7,14 @@
 //   {
 //     "kind": "ui.kept",
 //     "formatVersion": 1,
+//     "locale": "tr",
 //     "values": {
 //       "tycoon.top": 1,
 //       "tycoon.zoom": 60
 //     }
 //   }
+//
+// `locale` is the language the first local player chose, left out where none did.
 //
 // Written by the engine alone, under the profile, names in order;
 // read leniently as to its whitespace, since a player may edit it.
@@ -37,17 +40,26 @@ namespace rawframe::world_ui {
 
 using KeptValues = std::map<std::string, float, std::less<>>;
 
+/// What the player's machine keeps of a game's settings.
+struct Kept {
+    KeptValues values;
+    /// The locale the first local player chose, by its tag; empty for none.
+    std::string locale;
+
+    friend bool operator==(const Kept&, const Kept&) = default;
+};
+
 /// A `ui.kept` document's most bytes and values.
 inline constexpr std::size_t kMostKeptBytes = 65536;
 inline constexpr std::size_t kMostKeptValues = 1024;
 
-/// A `ui.kept` document's values: refused (`rawframe.document` errors) for
-/// another kind or version, a name not a component's, a value not finite,
-/// or more than `kMostKeptValues`.
-[[nodiscard]] result::Result<KeptValues> readKept(std::string_view text);
+/// What a `ui.kept` document says: refused (`rawframe.document` errors) for
+/// another kind or version, a name not a component's, a value not finite, more
+/// than `kMostKeptValues`, or a locale longer than a tag is.
+[[nodiscard]] result::Result<Kept> readKept(std::string_view text);
 
-/// `values` as a `ui.kept` document.
-[[nodiscard]] std::string writeKept(const KeptValues& values);
+/// `kept` as a `ui.kept` document.
+[[nodiscard]] std::string writeKept(const Kept& kept);
 
 #if RAWFRAME_FILE_SYSTEM
 
@@ -67,16 +79,16 @@ public:
 
     /// What the file holds, nothing where there is none; refused where it
     /// cannot be read or is no `ui.kept` document.
-    [[nodiscard]] result::Result<KeptValues> read() const;
+    [[nodiscard]] result::Result<Kept> read() const;
 
     /// Whether a write is under way.
     [[nodiscard]] bool writing() const noexcept {
         return writing_.load(std::memory_order_acquire);
     }
 
-    /// `values` written on `io`, here where none takes it; nothing while a
+    /// `kept` written on `io`, here where none takes it; nothing while a
     /// write is under way, which the caller asks again after.
-    void keep(const KeptValues& values, execution::Executor* io, execution::OwnerId owner) noexcept;
+    void keep(const Kept& kept, execution::Executor* io, execution::OwnerId owner) noexcept;
 
     /// The write under way finished, helping `io` run it.
     void finish(execution::Executor* io) noexcept;

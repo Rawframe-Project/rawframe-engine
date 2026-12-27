@@ -14,7 +14,7 @@ Messages are a closed subset of Unicode MessageFormat 2.0, read once and checked
 
 ## Locales
 
-A locale is a BCP 47 subset, `language[-Script][-REGION]` (`tr`, `zh-Hant`, `es-419`); variants, extensions and private use are refused. A tag from a player or the platform is canonicalized through CLDR's aliases and likely subtags, and a key resolves along the fallback chain from the requested locale, the project's default, and the table's source locale, which always has the message; it is formatted in the locale that served it. `localization.locale` picks the client's locale; the game says which a player may choose among.
+A locale is a BCP 47 subset, `language[-Script][-REGION]` (`tr`, `zh-Hant`, `es-419`); variants, extensions and private use are refused. A tag from a player or the platform is canonicalized through CLDR's aliases and likely subtags, and a key resolves along the fallback chain from the requested locale, the project's default, and the table's source locale, which always has the message; it is formatted in the locale that served it. `localization.locale` picks the client's locale. Without it a client starts in what its player chose in an earlier run, which `world_ui` keeps in the `ui.kept` document, else in the first of the system's preferred languages that the game has (`preferredOf`), as the program with the window read them before its Host was made (`view::kPreferredLocales`). The game says which a player may choose among. None of it leaves the client: a server and the simulation never learn a player's language.
 
 ## Numbers and plurals
 

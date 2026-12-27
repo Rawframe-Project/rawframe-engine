@@ -133,15 +133,18 @@ RAWFRAME_TEST(KeptNodesStartAsKeptAndTheirChangesAreNoted) {
 }
 
 RAWFRAME_TEST(TheKeptDocumentReadsBackWhatIsWritten) {
-    const KeptValues kValues{{"tycoon.top", 1.0F}, {"tycoon.zoom", 62.5F}};
-    const std::string kText = writeKept(kValues);
+    Kept kept{.values = {{"tycoon.top", 1.0F}, {"tycoon.zoom", 62.5F}}, .locale = {}};
+    const std::string kText = writeKept(kept);
     RAWFRAME_EXPECT(kText ==
                     "{\n  \"kind\": \"ui.kept\",\n  \"formatVersion\": 1,\n  \"values\": {\n    \"tycoon.top\": "
                     "1,\n    \"tycoon.zoom\": 62.5\n  }\n}\n");
-    RAWFRAME_EXPECT(readKept(kText) == kValues);
-    RAWFRAME_EXPECT(readKept(writeKept({})) == KeptValues{});
+    RAWFRAME_EXPECT(readKept(kText) == kept);
+    RAWFRAME_EXPECT(readKept(writeKept({})) == Kept{});
+    // And the language the player chose.
+    kept.locale = "zh-Hant-TW";
+    RAWFRAME_EXPECT(readKept(writeKept(kept)) == kept);
     // Its whitespace as a player may leave it.
-    const KeptValues kNegative{{"a", -3.0F}};
+    const Kept kNegative{.values = {{"a", -3.0F}}, .locale = {}};
     RAWFRAME_EXPECT(readKept(R"({"kind":"ui.kept","formatVersion":1,"values":{"a":-3}})") == kNegative);
     // Refused: another version or kind, a value not a number or not finite
     // as a float, an unknown member, a value under no name.
@@ -151,6 +154,8 @@ RAWFRAME_TEST(TheKeptDocumentReadsBackWhatIsWritten) {
     RAWFRAME_EXPECT(!readKept(R"({"kind":"ui.kept","formatVersion":1,"values":{"a":1e300}})"));
     RAWFRAME_EXPECT(!readKept(R"({"kind":"ui.kept","formatVersion":1,"values":{},"more":1})"));
     RAWFRAME_EXPECT(!readKept(R"({"kind":"ui.kept","formatVersion":1,"values":{"":1}})"));
+    RAWFRAME_EXPECT(
+        !readKept(R"({"kind":"ui.kept","formatVersion":1,"locale":"a tag of too many letters","values":{}})"));
     RAWFRAME_EXPECT(!readKept("not a document"));
 }
 
@@ -161,13 +166,13 @@ RAWFRAME_TEST(AKeeperWritesTheFileWholeAndReadsItBack) {
     {
         Keeper keeper{kPath};
         // No file yet is nothing kept.
-        RAWFRAME_EXPECT(keeper.read() == KeptValues{});
+        RAWFRAME_EXPECT(keeper.read() == Kept{});
         // Written here, as no executor takes it, its directory made.
-        keeper.keep({{"test.track", 40.0F}}, nullptr, {});
+        keeper.keep({.values = {{"test.track", 40.0F}}, .locale = {}}, nullptr, {});
         RAWFRAME_EXPECT(!keeper.writing() && keeper.written() == 1 && keeper.failed() == 0);
-        RAWFRAME_EXPECT(keeper.read() == (KeptValues{{"test.track", 40.0F}}));
-        keeper.keep({{"test.track", 60.0F}, {"test.box", 1.0F}}, nullptr, {});
-        RAWFRAME_EXPECT(keeper.read() == KeptValues({{"test.box", 1.0F}, {"test.track", 60.0F}}));
+        RAWFRAME_EXPECT(keeper.read() == (Kept{.values = {{"test.track", 40.0F}}, .locale = {}}));
+        keeper.keep({.values = {{"test.track", 60.0F}, {"test.box", 1.0F}}, .locale = {}}, nullptr, {});
+        RAWFRAME_EXPECT(keeper.read() == (Kept{.values = {{"test.box", 1.0F}, {"test.track", 60.0F}}, .locale = {}}));
         RAWFRAME_EXPECT(!std::filesystem::exists(kPath.string() + ".partial"));
     }
     // A file that does not read is refused, and written over.
@@ -177,8 +182,8 @@ RAWFRAME_TEST(AKeeperWritesTheFileWholeAndReadsItBack) {
         std::fclose(file);
         Keeper keeper{kPath};
         RAWFRAME_EXPECT(!keeper.read().has_value());
-        keeper.keep({{"test.box", 0.0F}}, nullptr, {});
-        RAWFRAME_EXPECT(keeper.read() == (KeptValues{{"test.box", 0.0F}}));
+        keeper.keep({.values = {{"test.box", 0.0F}}, .locale = {}}, nullptr, {});
+        RAWFRAME_EXPECT(keeper.read() == (Kept{.values = {{"test.box", 0.0F}}, .locale = {}}));
     }
     std::filesystem::remove_all(kDirectory);
 }

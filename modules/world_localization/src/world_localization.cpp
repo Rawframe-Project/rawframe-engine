@@ -4,6 +4,7 @@
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/localization/errors.h"
 #include "rawframe/localization/table.h"
+#include "rawframe/view/locales.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_localization/registrar.h"
 #include "rawframe/world_localization/text.h"
@@ -22,9 +23,35 @@ GameText::GameText(localization::Catalog catalog,
                    std::vector<std::pair<std::string, base::Bits128>> tables,
                    localization::Locale requested,
                    localization::Locale projectDefault,
-                   std::vector<localization::Locale> offered) noexcept
+                   std::vector<localization::Locale> offered,
+                   Asked by) noexcept
     : catalog_(std::move(catalog)), tables_(std::move(tables)), requested_(std::move(requested)),
-      projectDefault_(std::move(projectDefault)), offered_(std::move(offered)) {
+      projectDefault_(std::move(projectDefault)), offered_(std::move(offered)), by_(by) {
+}
+
+Start startOf(std::optional<std::string_view> configured,
+              std::string_view preferred,
+              std::span<const localization::Locale> offered,
+              const localization::Locale& fallback) {
+    if (configured.has_value()) {
+        auto taken = localization::intake(*configured);
+        return taken.has_value() ? Start{.locale = std::move(*taken), .by = Asked::Configured}
+                                 : Start{.locale = fallback, .by = Asked::Configured, .refused = true};
+    }
+    if (const std::optional<std::size_t> kServes = localization::preferredOf(preferred, offered)) {
+        return {.locale = offered[*kServes], .by = Asked::System};
+    }
+    return {.locale = fallback};
+}
+
+bool GameText::recall(std::string_view tag) {
+    const result::Result<localization::Locale> kChosen = localization::parseLocale(tag);
+    if (by_ == Asked::Configured || !kChosen.has_value() || !std::ranges::contains(offered_, *kChosen)) {
+        return false;
+    }
+    asked_.resize(std::max<std::size_t>(asked_.size(), 1));
+    asked_.front() = *kChosen;
+    return true;
 }
 
 std::size_t GameText::chosen(std::size_t player) const noexcept {
@@ -35,10 +62,10 @@ bool GameText::choose(std::size_t player, std::size_t index) {
     if (index >= offered_.size()) {
         return false;
     }
-    if (offered_[index] != requested(player)) {
-        if (asked_.size() <= player) {
-            asked_.resize(player + 1, requested_);
-        }
+    // Also where it is shown already: chosen, it stays when the system's
+    // languages change.
+    if (choice(player) != offered_[index]) {
+        asked_.resize(std::max(asked_.size(), player + 1));
         asked_[player] = offered_[index];
         ++revision_;
     }
@@ -82,7 +109,12 @@ constexpr EventIdentity kUnavailableEvent{"localization", "text_unavailable"};
 constexpr EventIdentity kLocaleRefusedEvent{"localization", "locale_refused"};
 constexpr EventIdentity kTextSummary{"localization", "text_summary"};
 constexpr std::string_view kProvides[] = {kGameText.name};
-constexpr std::string_view kMaybe[] = {world_kest::kGameFiles.name, game_content::kGameContent.name};
+constexpr std::string_view kMaybe[] = {
+    world_kest::kGameFiles.name, game_content::kGameContent.name, view::kPreferredLocales.name};
+
+constexpr std::string_view nameOf(Asked by) noexcept {
+    return by == Asked::Configured ? "configuration" : by == Asked::System ? "system" : "default";
+}
 
 std::string hexOf(base::Bits128 value) {
     std::array<char, base::kBits128HexDigits> digits{};
@@ -188,15 +220,6 @@ public:
         if (!files->description().locale.empty()) {
             RAWFRAME_TRY_ASSIGN(projectDefault, localization::parseLocale(files->description().locale));
         }
-        localization::Locale requested = projectDefault;
-        if (const auto kAsked = context.configuration().text("localization.locale")) {
-            auto taken = localization::intake(*kAsked);
-            if (taken.has_value()) {
-                requested = std::move(*taken);
-            } else {
-                refusedLocale_ = std::string{*kAsked};
-            }
-        }
 
         std::vector<localization::Translations> pseudo;
 #if !RAWFRAME_SHIPPING
@@ -234,8 +257,24 @@ public:
         offered.erase(std::ranges::unique(offered).begin(), offered.end());
         std::erase(offered, projectDefault);
         offered.insert(offered.begin(), projectDefault);
-        text_ = std::make_unique<GameText>(
-            std::move(catalog), std::move(named), std::move(requested), projectDefault, std::move(offered));
+        // What the client is configured with, else the first of the
+        // languages the person's system prefers that the game has.
+        std::string_view preferred;
+        if (context.has(view::kPreferredLocales.name)) {
+            RAWFRAME_TRY_ASSIGN(const view::PreferredLocales* locales, context.capability(view::kPreferredLocales));
+            preferred = locales->tags;
+        }
+        const auto kAsked = context.configuration().text("localization.locale");
+        Start start = startOf(kAsked, preferred, offered, projectDefault);
+        if (start.refused) {
+            refusedLocale_ = std::string{*kAsked};
+        }
+        text_ = std::make_unique<GameText>(std::move(catalog),
+                                           std::move(named),
+                                           std::move(start.locale),
+                                           projectDefault,
+                                           std::move(offered),
+                                           start.by);
 #if !RAWFRAME_SHIPPING
         if (kShowKeys) {
             text_->showKeys();
@@ -291,7 +330,8 @@ public:
                      diagnostics::field("keys", static_cast<std::uint64_t>(summary_.keys)),
                      diagnostics::field("stale", static_cast<std::uint64_t>(text_->catalog().stale().size())),
                      diagnostics::field("locale", text_->requested(0).text()),
-                     diagnostics::field("default", text_->projectDefault().text())});
+                     diagnostics::field("default", text_->projectDefault().text()),
+                     diagnostics::field("askedBy", text_->choice(0).has_value() ? "player" : nameOf(text_->by()))});
         emitter_ = emitter;
         return {};
     }

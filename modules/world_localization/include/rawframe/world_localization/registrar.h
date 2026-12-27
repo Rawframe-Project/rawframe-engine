@@ -17,8 +17,11 @@ namespace rawframe::world_localization {
 /// Configuration keys:
 ///
 ///   localization.locale   the player's locale, as a player or platform
-///                         gives it (read by intake); the game's `locale`
-///                         line, else its first table's source locale
+///                         gives it (read by intake). Without it, what the
+///                         player chose in an earlier run (`GameText::recall`),
+///                         else the first of the languages their system prefers
+///                         that the game has; else the game's `locale` line,
+///                         else its first table's source locale
 ///   localization.pseudo   development builds only: `true` adds each
 ///                         table's pseudo-localized `en-XA` translation
 void registerParticipants(composition::ParticipantRegistrar& registrar) noexcept;

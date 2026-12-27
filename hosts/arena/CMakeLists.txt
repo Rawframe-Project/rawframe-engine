@@ -205,7 +205,7 @@ if(RAWFRAME_BUILD_TESTS)
     endif()
     set_tests_properties(runners_text PROPERTIES
                          FIXTURES_REQUIRED runners_content
-                         PASS_REGULAR_EXPRESSION "${rawframe_runners_coverage}\"text_catalog\".*\"tables\":1,\"translations\":1,\"keys\":5,\"stale\":0,\"locale\":\"tr-TR\",\"default\":\"en\"")
+                         PASS_REGULAR_EXPRESSION "${rawframe_runners_coverage}\"text_catalog\".*\"tables\":1,\"translations\":1,\"keys\":5,\"stale\":0,\"locale\":\"tr-TR\",\"default\":\"en\",\"askedBy\":\"configuration\"")
     # Eight bots play runners and the first one's World is heard: its shots
     # and the others' within range sound, its own jumps sound as predicted
     # effects, it winces when hit through its client's own emitter,

@@ -16,10 +16,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (!kKept.has_value()) {
         return 0;
     }
-    if (kKept->size() > world_ui::kMostKeptValues) {
+    if (kKept->values.size() > world_ui::kMostKeptValues) {
         std::abort();
     }
-    for (const auto& [kName, kValue] : *kKept) {
+    for (const auto& [kName, kValue] : kKept->values) {
         if (kName.empty() || !std::isfinite(kValue)) {
             std::abort();
         }
