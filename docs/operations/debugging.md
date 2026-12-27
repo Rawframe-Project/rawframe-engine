@@ -32,7 +32,7 @@ The endpoint must be on the loopback address of the same machine for the debugge
 
 ## Prediction divergence
 
-A predicting client checksums its player's confirmed state and the server compares it with its own; a mismatch is logged as `prediction_divergence`. In development builds:
+A predicting client checksums its player's confirmed state and the server compares it with its own; a mismatch is logged as `prediction_divergence`: a connection's first, and then each time it has had twice as many, with the count. A server that captures them logs each. In development builds:
 
 - `replication.divergence_capture` on the server and `bots.divergence_capture` on a client keep the latest checksummed records with what they hashed, so both sides of a divergence can be set side by side.
 - `bots.divergence_drill` flips one bit of every state a client hashes, so the server must find each record diverged: a check that divergence detection still works.

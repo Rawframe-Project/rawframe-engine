@@ -495,8 +495,10 @@ void ReplicationServer::State::onChecksum(Peer& peer, const network::SessionEven
     statistics.checksumsUnverifiable += kVerdict == ChecksumBook::Verdict::Unverifiable ? 1 : 0;
     if (kVerdict == ChecksumBook::Verdict::Diverged) {
         ++statistics.checksumsDiverged;
-        if (divergences.size() < 64) {
+        // Who captures them wants each.
+        if (divergences.size() < 64 && (settings.captureDivergences || peer.checksums.said())) {
             divergences.push_back(Divergence{.connection = peer.connection,
+                                             .count = peer.checksums.divergences,
                                              .tick = kRecord->tick,
                                              .scope = kRecord->scope,
                                              .expected = *kExpected,

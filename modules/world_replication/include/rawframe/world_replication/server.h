@@ -237,6 +237,10 @@ struct ServerReplicationSettings {
 /// predicted scope at a tick the server published was not the server's.
 struct Divergence {
     network::ConnectionId connection;
+    /// How many this connection has had, this one among them. Without
+    /// `captureDivergences` only the first is given, and then each that doubles
+    /// the count.
+    std::uint64_t count = 0;
     std::uint64_t tick = 0;
     std::uint64_t scope = 0;
     std::uint64_t expected = 0;

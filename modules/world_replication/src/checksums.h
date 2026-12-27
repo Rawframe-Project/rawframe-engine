@@ -6,6 +6,7 @@
 // connection sent in the current second. Private to the server.
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -81,6 +82,12 @@ public:
 
     /// Records that did not match: queryable, never an automatic response.
     std::uint64_t divergences = 0;
+
+    /// Whether the last of them is said: the first, and each time there are twice
+    /// as many. A client may send what it likes, and fills no log with it.
+    [[nodiscard]] bool said() const noexcept {
+        return std::has_single_bit(divergences);
+    }
 
 private:
     struct Kept {
