@@ -188,6 +188,10 @@ public:
     /// keep ends the connection (`QueueExhausted`), never drops the record.
     [[nodiscard]] result::Status
     sendEvent(ConnectionId connection, std::uint64_t lane, std::uint64_t messageType, std::span<const std::byte> body);
+    /// The least a client's datagrams must hold to be admitted (server): one that
+    /// asks for less is refused as `malformed` with `why`, instead of never
+    /// being sent what is larger. `why` is within kMaximumRejectText.
+    void requireDatagram(std::size_t least, std::string why);
     /// The tick new admissions start from (server).
     void setTickOrigin(std::uint64_t tick) noexcept;
     /// Ends a connection the owner is done with. No `Ended` follows: the

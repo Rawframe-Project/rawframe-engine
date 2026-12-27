@@ -133,6 +133,8 @@ public:
     bool seeded_ = false;
     std::uint64_t random_ = 0;
     std::uint64_t tickOrigin_ = 0;
+    std::size_t leastDatagram_ = 0;
+    std::string leastDatagramWhy_;
     std::uint64_t dropped_ = 0;
     std::uint64_t struckOut_ = 0;
     std::map<std::uint64_t, Connection> connections_;
@@ -516,6 +518,8 @@ public:
             refusal = Reject{.reason = RejectReason::Malformed, .message = "the hello does not decode"};
         } else if (const auto kReason = compare(*hello, serverSettings_.expected, serverSettings_.features)) {
             refusal = Reject{.reason = *kReason, .message = {}};
+        } else if (hello->maximumDatagram < leastDatagram_) {
+            refusal = Reject{.reason = RejectReason::Malformed, .message = leastDatagramWhy_};
         } else if (serverSettings_.maximumAdmitted != 0 && admitted() >= serverSettings_.maximumAdmitted) {
             refusal = Reject{.reason = RejectReason::Capacity, .message = "the server is full"};
         } else if (serverSettings_.admit != nullptr) {
@@ -887,6 +891,11 @@ bool Sessions::strike(ConnectionId connection) noexcept {
         return false;
     }
     return true;
+}
+
+void Sessions::requireDatagram(std::size_t least, std::string why) {
+    core_->leastDatagram_ = least;
+    core_->leastDatagramWhy_ = std::move(why);
 }
 
 std::uint64_t Sessions::droppedDatagrams() const noexcept {

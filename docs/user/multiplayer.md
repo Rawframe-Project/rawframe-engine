@@ -18,6 +18,8 @@ Only `replicate` components reach clients. A client mirrors them in its own Worl
 
 What a client is told of an entity is what it has: a component the server takes off is taken off there too, and one given back comes with its value. Shown with `interpolate`, it goes at the moment that is shown, with everything else of that tick. The player's own predicted one goes as the server's state arrives, and what was predicted since is played again without it. So a present system may go by a tag (`with shield`). Do not take off and give back a component to say that something happened: a client that missed the ticks between sees no change. Send a message for that.
 
+A component's value goes in one datagram, so it takes at most 1,058 bytes on the wire, and no more than a publish holds: 1,050 at 60 ticks a second and the default `replication.egress_bytes_per_second`, less at a higher rate. A server does not start with a larger one and names it. The engine's clients ask for datagrams of 1,100 bytes. A client of your own may ask for less, down to 42 bytes more than your largest component takes; below that the server refuses it and says which component it would never get.
+
 ## Responding at once: prediction
 
 Without prediction a player sees their own actions a round trip late. To have a client respond at once:
