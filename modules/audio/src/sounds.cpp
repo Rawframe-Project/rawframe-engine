@@ -737,6 +737,21 @@ void Sounds::stop(Instance instance, float fade, std::uint64_t on) {
     }
 }
 
+bool Sounds::roundAfter(Instance instance, double seconds) const noexcept {
+    const Live* live = state_->liveOf(instance);
+    if (live == nullptr) {
+        return false;
+    }
+    const SoundDeclaration& declaration = state_->sounds[live->sound].declaration;
+    if (!declaration.loop || declaration.loopStart || declaration.variants.size() != 1 ||
+        declaration.volumeMinimum != declaration.volumeMaximum) {
+        return false;
+    }
+    const auto [kFrames, kRate] = state_->lengths[live->sound][live->variant];
+    const double kPlayed = seconds * kRate * live->pitch * live->drivenPitch;
+    return std::abs(std::remainder(kPlayed, static_cast<double>(kFrames))) <= 1;
+}
+
 void Sounds::setLevel(Instance instance, float decibels) {
     State& state = *state_;
     Live* live = state.liveOf(instance);

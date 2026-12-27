@@ -167,6 +167,11 @@ public:
     /// Fades it out over `fade` seconds, from mixer frame `on` (nought for
     /// at once); a virtual one ends at once.
     void stop(Instance instance, float fade = 0, std::uint64_t on = 0);
+    /// Whether the sample it comes to once it has played for `seconds` from its
+    /// wave's start is the one a play of its sound begins with: a loop of its
+    /// whole wave that has gone round so many times, to the sample, with no other
+    /// variant or volume to draw.
+    [[nodiscard]] bool roundAfter(Instance instance, double seconds) const noexcept;
     /// Its level in decibels on top of the volume it drew, as music's stems
     /// mix: -80 and below is silence, +24 the most.
     void setLevel(Instance instance, float decibels);

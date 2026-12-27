@@ -103,10 +103,9 @@ struct MusicLimits {
 /// path.
 [[nodiscard]] result::Result<MusicDeclaration> readMusic(std::string_view text, const MusicLimits& limits = {});
 
-/// Whether a stem may be `sound`: heard flat, all there when its clip begins and
-/// in step with it, so neither spatial nor on demand, whose first play is missed,
-/// nor begun anywhere in its wave, nor at a drawn pitch.
-[[nodiscard]] bool playsAsStem(const SoundDeclaration& sound) noexcept;
+/// Why no stem may be `sound`, or nothing where one may: a stem is heard flat, all
+/// there when its clip begins and in step with it.
+[[nodiscard]] std::string_view whyNoStem(const SoundDeclaration& sound) noexcept;
 
 /// Where the music is: the clip sounding, and in it the bar and the beat in
 /// the bar, from nought, and how far into that beat, nought to one.
@@ -140,7 +139,7 @@ public:
     /// Plays `declaration` through `sounds` on `mixer`'s clock, each stem
     /// the sound at its place in `stems`: every clip's stems in order, then
     /// the next clip's. Refuses a stem's sound the Sounds lack or one no stem
-    /// may be (`playsAsStem`), and a count of stems unlike the declaration's.
+    /// may be (`whyNoStem`), and a count of stems unlike the declaration's.
     [[nodiscard]] static result::Result<std::unique_ptr<Music>> create(Sounds& sounds,
                                                                        Mixer& mixer,
                                                                        MusicDeclaration declaration,

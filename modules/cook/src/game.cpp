@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 
@@ -405,16 +406,15 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
         if (!kLayout.has_value()) {
             return unreadable("a mixer document does not read", kDescription.audio->mixer, kLayout.error());
         }
-        std::set<std::uint64_t> stems;
+        // Each sound, with why no stem of the music may be it.
+        std::map<std::uint64_t, std::string_view> stems;
         for (const world_kest::GameSound& sound : kDescription.audio->sounds) {
             RAWFRAME_TRY_ASSIGN(const std::string_view kSound, documents.keep(sound.path));
             const auto kRead = audio::readSound(kSound, *kLayout);
             if (!kRead.has_value()) {
                 return unreadable("a sound document does not read against the mixer", sound.path, kRead.error());
             }
-            if (audio::playsAsStem(*kRead)) {
-                stems.insert(sound.id);
-            }
+            stems.emplace(sound.id, audio::whyNoStem(*kRead));
             const std::string_view kHow = kRead->loading == audio::Loading::Stream     ? kStreamedSound
                                           : kRead->loading == audio::Loading::OnDemand ? kDemandedSound
                                                                                        : kHeldSound;
@@ -436,10 +436,13 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             }
             for (const audio::MusicClip& clip : kRead->clips) {
                 for (const audio::MusicStem& stem : clip.stems) {
-                    if (!stems.contains(stem.sound)) {
-                        return refuse("a music stem names a sound the game does not declare, or a spatial or "
-                                      "on-demand one",
+                    const auto kSound = stems.find(stem.sound);
+                    if (kSound == stems.end()) {
+                        return refuse("a music stem names a sound the game does not declare",
                                       kDescription.audio->music);
+                    }
+                    if (!kSound->second.empty()) {
+                        return refuse(kSound->second, kDescription.audio->music);
                     }
                 }
             }

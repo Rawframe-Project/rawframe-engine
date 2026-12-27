@@ -375,12 +375,15 @@ RAWFRAME_TEST(FromSilenceMusicKeepsTheWorldsBar) {
     // More than a bar before the grid begins: calm begins with it. Asked
     // for near its start, before a frame of it sounds, chase takes its place
     // there; and nothing begins of what silence was asked for meanwhile.
+    // The World's time is read better as it waits, 20 ms ahead of the first
+    // reading, and so is the bar.
     kShown(-2.5);
     RAWFRAME_EXPECT(player.music->play("calm", 0));
+    *player.world += 0.02;
     player.run(268'800);
     RAWFRAME_EXPECT(player.music->play("chase"));
     player.run(278'400);
-    RAWFRAME_EXPECT(player.left[273'599] == 0 && near(player.left[273'600], heard(0.4F * 0.70795F)));
+    RAWFRAME_EXPECT(player.left[272'600] == 0 && near(player.left[272'680], heard(0.4F * 0.70795F)));
     // A shuffled playlist begins on the bars of the clip it plays first: 0.3 s
     // into the World's, the hit's next is at half a second, calm's at two.
     std::string shuffled = with("        \"chase\"\n      ]", "        \"hit\"\n      ],\n      \"shuffle\": true");
@@ -510,6 +513,63 @@ RAWFRAME_TEST(NoStemStepsWhereItsClipGoesRound) {
     player.run(kLast + 48'000);
     RAWFRAME_EXPECT(near(player.left[kLast - 1], heard(0.3F)) &&
                     std::abs(player.left[kLast + 12'000] - heard(0.15F)) < 0.002F && player.left[kLast + 24'100] == 0);
+}
+
+RAWFRAME_TEST(ALoopIsCutOnlyWhereItsWaveGoesOn) {
+    // Loops of calm's two seconds, each a tone that goes round without a step and
+    // stands at a height of its own at the clip's end: a cut there is a step from
+    // that to the wave's start, silence.
+    struct Loop {
+        std::string_view name;
+        /// Its wave's frames, and the tone's rounds a second.
+        std::size_t frames;
+        double tone;
+        std::optional<float> from;
+        std::optional<float> to;
+        /// The first of two variants begins at its height, the second at silence.
+        bool variants = false;
+    };
+    for (const Loop& loop : {Loop{"goes in twice", 48'000, 98, std::nullopt, std::nullopt},
+                             Loop{"goes in two times and two thirds", 36'000, 74 / 0.75, std::nullopt, std::nullopt},
+                             Loop{"loops from within", 96'000, 74 / 0.75, 0.25F, 1.0F},
+                             Loop{"has two variants", 48'000, 98, std::nullopt, std::nullopt, true}}) {
+        static const Loop* made = nullptr;
+        made = &loop;
+        Player player{
+            std::string{kMusic}, [](LoadedSound& sound) {
+                const auto kTone = [](double turned) {
+                    auto clip = std::make_shared<Clip>();
+                    for (std::size_t frame = 0; frame < made->frames; ++frame) {
+                        const double kTurns = (static_cast<double>(frame) / 48'000 * made->tone) + turned;
+                        clip->samples.push_back(0.2F * static_cast<float>(std::sin(2 * std::numbers::pi * kTurns)));
+                    }
+                    return clip;
+                };
+                sound.clips = {kTone(made->variants ? 0.25 : 0)};
+                sound.declaration.loop = true;
+                sound.declaration.loopStart = made->from;
+                sound.declaration.loopEnd = made->to;
+                if (made->variants) {
+                    sound.clips.push_back(kTone(0));
+                    sound.declaration.variants.push_back(Variant{.resource = base::Bits128{.high = 0, .low = 2}});
+                    sound.declaration.selection = Selection::Sequential;
+                }
+            }};
+        if (player.music == nullptr) {
+            return;
+        }
+        RAWFRAME_EXPECT(player.music->play("calm"));
+        player.music->update(0);
+        player.run(110'400);
+        const float kStep = player.steepest(97'000, 100'000);
+        std::printf("a loop that %.*s: the largest step at the clip's end %.4f\n",
+                    static_cast<int>(loop.name.size()),
+                    loop.name.data(),
+                    static_cast<double>(kStep));
+        // The tone itself moves by 0.0037 a sample, twice that where one fades
+        // under the other.
+        RAWFRAME_EXPECT(kStep < 0.009F);
+    }
 }
 
 RAWFRAME_TEST(MusicIsRefusedSoundsItCannotPlay) {
