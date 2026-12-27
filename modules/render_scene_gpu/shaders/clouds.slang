@@ -49,13 +49,14 @@ static const float kHeapsEdge = 0.16;
 // way, and few places in it are much thicker than the rest. How thick it is
 // where `Clouds.cover` has it begin, a part of the thickest there is, and how fast
 // it grows from there.
-static const float kStreaksBegin = 0.23;
+static const float kStreaksBegin = 0.56;
 static const float kStreaksGrow = 23.0;
 // How deep the thickest streak and heap are to light that goes straight
 // through (Beer and Lambert's optical depth): a veil the sun still dazzles
 // through, and a cloud that hides it.
 static const float kStreaksDepth = 2.5;
-// And to the light it gives back itself, which it hides less than that behind it.
+// And how deep it is to what it gives back itself: at the most it hides 70 % of the
+// sky behind it, and more than that of a light that goes straight through.
 static const float kStreaksVeil = 1.2;
 static const float kHeapsDepth = 60.0;
 // The layers bend down to the horizon as if the Earth were smaller than it

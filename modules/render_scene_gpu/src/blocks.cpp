@@ -267,8 +267,10 @@ CloudBlock cloudsOf(const render_scene::SceneFrame& frame, const FrameBlock& blo
     if (!kClouds.enabled) {
         return made;
     }
-    // The spreads of `clouds.slang`'s noises, and the heaps' edge.
-    made.cover = {beginsAt(kClouds.cover, 0.0928F, 0.16F), beginsAt(kClouds.streaks, 0.0651F, 0), kClouds.above, 1};
+    // The spread of the heaps' noise and their edge, by `clouds.slang`. The streaks'
+    // noise is 0.0651 wide; how thick they grow by its power (`kStreaksGrow`) is a
+    // spread of its own, and with both the mean thickness is the share asked.
+    made.cover = {beginsAt(kClouds.cover, 0.0928F, 0.16F), beginsAt(kClouds.streaks, 0.0857F, 0), kClouds.above, 1};
     made.along = {kClouds.along[0], kClouds.along[1], kClouds.streaksAbove, 0};
     // The noises `clouds.slang` names by their first size there: the heaps'
     // and what bends them, then the streaks' three, along and across them.
