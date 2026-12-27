@@ -68,10 +68,11 @@ constexpr std::uint32_t kSide = 8;
 /// Fills the picture with `color` in a pass of its own, or refuses.
 class Filling final : public render::FrameRecorder {
 public:
-    Filling(std::array<float, 4> color, std::vector<std::string>& log, std::string name)
-        : color_(color), log_(log), name_(std::move(name)) {
+    Filling(std::array<float, 4> filled, std::vector<std::string>& log, std::string name)
+        : color(filled), log_(log), name_(std::move(name)) {
     }
 
+    std::array<float, 4> color;
     bool refuse = false;
     /// Records more than a frame's commands hold, and does not mind.
     bool floods = false;
@@ -98,8 +99,7 @@ public:
         // keeping what is there must draw; a clear stands in for drawing.
         def.colorTargets[0].load = mrhi_loadClear;
         def.colorTargets[0].store = mrhi_storeKeep;
-        def.colorTargets[0].clear =
-            mrhiColor{.red = color_[0], .green = color_[1], .blue = color_[2], .alpha = color_[3]};
+        def.colorTargets[0].clear = mrhiColor{.red = color[0], .green = color[1], .blue = color[2], .alpha = color[3]};
         def.colorTargetCount = 1;
         def.neverCull = true;
         // Timed by its name, where the frame times its passes.
@@ -141,7 +141,6 @@ public:
     }
 
 private:
-    std::array<float, 4> color_;
     std::vector<std::string>& log_;
     std::string name_;
     mrhiPassId pass_{};
@@ -640,6 +639,125 @@ RAWFRAME_TEST(AFrameRefusedBesideTakesTheNextWithIt) {
         Flooding::seen.size() == 6 &&
         std::ranges::equal(std::span{Flooding::seen}.first(4), Seen{{1, true}, {1, true}, {1, true}, {2, false}}) &&
         Flooding::seen[4].second && Flooding::seen[5].first == 1);
+}
+#endif
+
+#if RAWFRAME_THREADS && RAWFRAME_FILE_SYSTEM
+namespace {
+
+/// Fills each picture with the last two bits of the step it is of, and lacks something in the first
+/// three iterations of the fourth step it draws in.
+class Filmed final : public composition::Participant {
+public:
+    static inline std::uint64_t step = 0;
+    static inline int steps = 0;
+
+    result::Status load(composition::ParticipantContext& context) {
+        RAWFRAME_TRY_ASSIGN(frames_, context.capability(render::kFrames));
+        return {};
+    }
+    void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& /*frame*/) noexcept override {
+        if (!joined_ && frames_->device() != nullptr) {
+            frames_->join(filling_, 0);
+            joined_ = true;
+        }
+        // Until there is a device nothing is seen.
+        if (!joined_ || !frames_->planned().has_value()) {
+            frames_->lacks({.things = 1, .worlds = true});
+            return;
+        }
+        steps += std::exchange(last_, step) != step ? 1 : 0;
+        const bool kLacks = steps == 4 && waited_++ < 3;
+        frames_->lacks({.things = kLacks ? 1U : 0U, .making = kLacks});
+        filling_.color = {kLacks ? 1.0F : 0.0F, static_cast<float>(steps % 2), static_cast<float>(steps / 2 % 2), 1};
+        frames_->ready(filling_);
+    }
+    void stop() noexcept override {
+        if (joined_) {
+            frames_->leave(filling_);
+        }
+    }
+
+private:
+    render::Frames* frames_ = nullptr;
+    std::vector<std::string> log_;
+    Filling filling_{{0, 0, 0, 1}, log_, "step"};
+    bool joined_ = false;
+    std::uint64_t last_ = 0;
+    int waited_ = 0;
+};
+
+result::Result<composition::ParticipantOwner> makeFilmed(composition::ParticipantContext& context) noexcept {
+    auto made = std::make_unique<Filmed>();
+    RAWFRAME_TRY(made->load(context));
+    return composition::ParticipantOwner{made.release()};
+}
+
+constexpr std::string_view kFilmedNeeds[] = {render::kFrames.name};
+
+void registerFilmed(composition::ParticipantRegistrar& registrar) noexcept {
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "test.filmed",
+        .factory = &makeFilmed,
+        .scope = composition::LifetimeScope::World,
+        .requiredCapabilities = kFilmedNeeds,
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+        .hostPhases = composition::hostPhaseBit(composition::HostPhase::Present),
+    });
+}
+
+} // namespace
+
+RAWFRAME_TEST(AFilmHasOnePictureAStepAndNoneThatLacksAnything) {
+    if (opened() == nullptr) {
+        return;
+    }
+    constexpr std::array<composition::RegistrarEntry, 2> kRegistrars = {
+        composition::RegistrarEntry{"render", &render::registerParticipants, render::kScopes},
+        composition::RegistrarEntry{"test", &registerFilmed, render::kScopes}};
+    std::vector<composition::Problem> problems;
+    const auto kPlan = composition::compose(
+        composition::CompositionRequest{.registrars = kRegistrars,
+                                        .shutdownBudget = execution::MonotonicDuration::fromSeconds(5)},
+        problems);
+    const std::filesystem::path kFolder = test::scratchDirectory("film") / "pictures";
+    const auto kConfiguration = composition::Configuration::parse(
+        "render.device = any\nrender.offscreen = true\nrender.width = 8\nrender.height = 8\nhost.step_rate = 60\n"
+        "render.film_from = 1\nrender.film = " +
+        kFolder.generic_string() + "\n");
+    RAWFRAME_EXPECT(kPlan.has_value() && problems.empty() && kConfiguration.has_value());
+    if (!kPlan.has_value() || !kConfiguration.has_value()) {
+        return;
+    }
+    execution::Executor workers{{.kind = execution::ExecutorKind::BlockingIo, .workers = 1}};
+    execution::ManualClock clock;
+    execution::CancellationScope root{clock};
+    composition::Composition composition{*kPlan,
+                                         composition::HostServices{.clock = &clock,
+                                                                   .scope = &root,
+                                                                   .cpu = &test::cpuExecutor(),
+                                                                   .blockingIo = &workers,
+                                                                   .configuration = &*kConfiguration}};
+    RAWFRAME_EXPECT(composition.start().has_value());
+    for (std::uint64_t iteration = 1; iteration < 5000 && (Filmed::steps < 6 || composition.holdsTime()); ++iteration) {
+        Filmed::step += composition.holdsTime() ? 0 : 1;
+        const composition::HostFrame kFrame{.iteration = iteration, .now = {}};
+        composition.runHostPhase(composition::HostPhase::PlatformPoll, kFrame);
+        composition.runHostPhase(composition::HostPhase::Present, kFrame);
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    composition.stop();
+    // The second step after the loading is the film's first picture, as told. None
+    // has any red, which only those that lacked something had.
+    std::vector<int> filmed;
+    for (int at = 0; at < 8; ++at) {
+        const auto kBytes = base::readWholeFile(kFolder / ("00000" + std::to_string(at) + ".tga"));
+        if (kBytes.has_value() && kBytes->size() == 18 + (kSide * kSide * 4)) {
+            RAWFRAME_EXPECT((*kBytes)[20] == 0);
+            filmed.push_back(((*kBytes)[19] != 0 ? 1 : 0) + ((*kBytes)[18] != 0 ? 2 : 0));
+        }
+    }
+    RAWFRAME_EXPECT((filmed == std::vector<int>{2, 3, 0, 1, 2}));
 }
 #endif
 

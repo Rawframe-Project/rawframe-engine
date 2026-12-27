@@ -300,6 +300,11 @@ result::Result<std::optional<Fingerprint>> pinOf(const composition::Configuratio
 
 result::Result<composition::ParticipantOwner> makeQuic(composition::ParticipantContext& context) noexcept {
     const composition::Configuration& configuration = context.configuration();
+    RAWFRAME_TRY_ASSIGN(const std::uint64_t kSteps, configuration.unsignedInteger("host.step_rate", 0));
+    if (kSteps != 0) {
+        return badFile("host.step_rate steps the time of one process, and what is at the other end of a connection "
+                       "goes on: play the game in one, as the arena does");
+    }
     RAWFRAME_TRY_ASSIGN(const std::uint64_t kIdle,
                         configuration.unsignedInteger("network.quic.idle_timeout_ms", 10'000));
     RAWFRAME_TRY_ASSIGN(const std::uint64_t kKeepAlive,

@@ -20,6 +20,10 @@ struct Lacking {
     /// Whether some of it is being made at this moment, such as a pipeline a
     /// slow machine compiles for longer than `Loading::kLongestForNothing`.
     bool making = false;
+    /// Whether it is the World that is lacked, a view in which nothing has been
+    /// seen yet: more comes only as its time goes on, so a film's does not
+    /// stand for it.
+    bool worlds = false;
 };
 
 /// One loading, from the first iteration to the first whole picture. It is over

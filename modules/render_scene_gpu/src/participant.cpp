@@ -335,7 +335,8 @@ public:
             const render::Device* const kDevice = frames_->device();
             frames_->lacks({.things = 1,
                             .come = kDevice != nullptr ? kDevice->pipelinesCome() : 0,
-                            .making = kDevice != nullptr && kDevice->pipelinesOpen() > 0});
+                            .making = kDevice != nullptr && kDevice->pipelinesOpen() > 0,
+                            .worlds = !scene_->seen()});
             return;
         }
         bool apart = !eyes_.empty();

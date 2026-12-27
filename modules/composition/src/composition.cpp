@@ -68,6 +68,10 @@ const execution::MonotonicSource& ParticipantContext::clock() const noexcept {
     return *composition_->services_.clock;
 }
 
+const execution::MonotonicSource& ParticipantContext::machineClock() const noexcept {
+    return *composition_->services_.machine;
+}
+
 diagnostics::Emitter ParticipantContext::emitter() const noexcept {
     return composition_->services_.emitter;
 }
@@ -107,6 +111,10 @@ void ParticipantContext::reportMemory(std::uint64_t bytes) noexcept {
 
 void ParticipantContext::keepInRow(bool keeps) noexcept {
     composition_->slots_[index_].inRow = keeps;
+}
+
+void ParticipantContext::holdTime(bool holds) noexcept {
+    composition_->slots_[index_].holdsTime = holds;
 }
 
 void ParticipantContext::reportHealth(Health health, std::string_view reason) noexcept {
@@ -164,6 +172,9 @@ result::Result<CapabilityObject> ParticipantContext::resolve(std::string_view ca
 
 Composition::Composition(const Plan& plan, const HostServices& services) noexcept : plan_(&plan), services_(services) {
     RAWFRAME_CHECK(services.clock != nullptr && services.scope != nullptr, "a composition needs a clock and a scope");
+    if (services_.machine == nullptr) {
+        services_.machine = services_.clock;
+    }
 }
 
 Composition::~Composition() {
@@ -282,17 +293,17 @@ void Composition::stop() noexcept {
         return;
     }
     running_ = false;
-    const execution::MonotonicInstant kBegin = services_.clock->now();
+    const execution::MonotonicInstant kBegin = services_.machine->now();
     unwind(started_);
-    overran_ = services_.clock->now() - kBegin > plan_->shutdownBudget();
+    overran_ = services_.machine->now() - kBegin > plan_->shutdownBudget();
 }
 
 void Composition::unwind(std::size_t started) noexcept {
     std::vector<execution::MonotonicDuration> spent(slots_.size());
     const auto kTimed = [&](std::size_t index, auto&& step) {
-        const execution::MonotonicInstant kBegin = services_.clock->now();
+        const execution::MonotonicInstant kBegin = services_.machine->now();
         step();
-        spent[index] = spent[index] + (services_.clock->now() - kBegin);
+        spent[index] = spent[index] + (services_.machine->now() - kBegin);
     };
 
     // Quiesce in reverse start order: cancel the participant's scope, then let
@@ -328,9 +339,9 @@ void Composition::unwind(std::size_t started) noexcept {
         Slot& slot = slots_[index];
         // Its destruction is its shutdown too: one past its stop budget is
         // named, as a stop is, so a slow shutdown says whose it was.
-        const execution::MonotonicInstant kDestroying = services_.clock->now();
+        const execution::MonotonicInstant kDestroying = services_.machine->now();
         slot.object.reset();
-        if (const execution::MonotonicDuration kDestroyed = services_.clock->now() - kDestroying;
+        if (const execution::MonotonicDuration kDestroyed = services_.machine->now() - kDestroying;
             slot.planned != nullptr && kDestroyed > slot.planned->lifecycle.stopBudget) {
             services_.emitter.log(diagnostics::Severity::Warning,
                                   kDestroyOverran,
@@ -355,11 +366,11 @@ void Composition::unwind(std::size_t started) noexcept {
 
 void Composition::runHostPhase(HostPhase phase, const HostFrame& frame) noexcept {
     const std::uint16_t kBit = hostPhaseBit(phase);
-    execution::MonotonicInstant begun = services_.clock->now();
+    execution::MonotonicInstant begun = services_.machine->now();
     for (Slot& slot : std::span{slots_}.first(started_)) {
         if ((slot.planned->hostPhases & kBit) != 0) {
             slot.object->runHostPhase(phase, frame);
-            const execution::MonotonicInstant kEnded = services_.clock->now();
+            const execution::MonotonicInstant kEnded = services_.machine->now();
             (reportsBeside(slot) && phase == HostPhase::Present ? slot.besideTook
                                                                 : slot.took[static_cast<std::size_t>(phase)]) =
                 kEnded - begun;
@@ -403,6 +414,10 @@ bool Composition::reportsBeside(const Slot& slot) const noexcept {
 
 bool Composition::keepsInRow() const noexcept {
     return std::ranges::any_of(run(), &Slot::inRow);
+}
+
+bool Composition::holdsTime() const noexcept {
+    return std::ranges::any_of(run(), &Slot::holdsTime);
 }
 
 void Composition::phaseTimes(std::vector<PhaseTime>& into) const {

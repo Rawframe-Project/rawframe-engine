@@ -96,7 +96,8 @@ public:
         // Whose pictures are kept is drawn the same in every run.
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kReadEvery,
                             context.configuration().unsignedInteger("render.read_every", 60));
-        mirrorsRest_ = kReadEvery != 1 && !context.configuration().path("render.capture").has_value();
+        mirrorsRest_ = kReadEvery != 1 && !context.configuration().path("render.capture").has_value() &&
+                       !context.configuration().path("render.film").has_value();
         quality_ = kConfigured.quality;
         renderScale_ = RenderScale{kConfigured.renderScalePercent, kConfigured.leastRenderScalePercent};
         debugChannels_ = kConfigured.debugChannels;

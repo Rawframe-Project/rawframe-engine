@@ -87,6 +87,14 @@ result::Result<Settings> readSettings(const composition::Configuration& configur
                             code(WorldRuntimeError::SettingOutOfRange),
                             "a world setting is out of range");
     }
+    // A stepped Host's film would lose the ticks that a step is ahead by.
+    RAWFRAME_TRY_ASSIGN(const std::uint64_t kSteps, configuration.unsignedInteger("host.step_rate", 0));
+    if (kSteps != 0 && kSteps <= kMaximum32 && kTicks > kSteps * kSeconds * kCatchUp) {
+        return result::fail(result::ErrorClass::InvalidArgument,
+                            kWorldRuntimeDomain,
+                            code(WorldRuntimeError::SettingOutOfRange),
+                            "a step of host.step_rate holds more ticks than world.maximum_ticks_per_iteration");
+    }
     RAWFRAME_TRY_ASSIGN(const bool kEdited, configuration.truth("world.edited", false));
     RAWFRAME_TRY_ASSIGN(const world::TickRate kRate,
                         world::TickRate::of(static_cast<std::uint32_t>(kTicks), static_cast<std::uint32_t>(kSeconds)));
@@ -223,7 +231,7 @@ public:
         started_ = true;
         context_ = &context;
         emitter_ = context.emitter();
-        clock_ = &context.clock();
+        clock_ = &context.machineClock();
         durations_.reserve(kKeptTickDurations);
         RAWFRAME_TRY_ASSIGN(registry_, registryBuilder_.freeze());
         world_ = std::make_unique<world::World>(registry_, settings_.world);

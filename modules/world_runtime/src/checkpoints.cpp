@@ -140,7 +140,7 @@ public:
 
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
-        clock_ = &context.clock();
+        clock_ = &context.machineClock();
         cpu_ = context.cpuExecutor();
         io_ = context.blockingIoExecutor();
         owner_ = context.owner();

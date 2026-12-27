@@ -29,7 +29,11 @@ class Composition;
 /// The process authorities a Host owns and hands to its composition.
 /// All must outlive the composition.
 struct HostServices {
+    /// The participants' time.
     const execution::MonotonicSource* clock = nullptr;
+    /// The machine's time, by which is told how long something took, where
+    /// `clock` is not that: a stepped Host's. Null where it is.
+    const execution::MonotonicSource* machine = nullptr;
     /// The parent of every participant's cancellation scope.
     execution::CancellationScope* scope = nullptr;
     execution::Executor* cpu = nullptr;
@@ -116,6 +120,9 @@ public:
     [[nodiscard]] execution::Executor* cpuExecutor() const noexcept;
     [[nodiscard]] execution::Executor* blockingIoExecutor() const noexcept;
     [[nodiscard]] const execution::MonotonicSource& clock() const noexcept;
+    /// The machine's time, for how long something took: `clock` stands within an
+    /// iteration of a stepped Host.
+    [[nodiscard]] const execution::MonotonicSource& machineClock() const noexcept;
     [[nodiscard]] diagnostics::Emitter emitter() const noexcept;
     /// The Runtime's configuration snapshot, empty if the host gave none.
     [[nodiscard]] const Configuration& configuration() const noexcept;
@@ -130,6 +137,11 @@ public:
     /// do, or what another phase of its uses too. Said on the Host's thread,
     /// `presentation_extract` at the latest for the same iteration.
     void keepInRow(bool keeps) noexcept;
+    /// Asks a stepped Host (`host.step_rate`) to let the time stand from the next
+    /// iteration on, until this is taken back: for what takes the machine's time
+    /// and not the game's. Any other Host's time goes on. Said on the Host's
+    /// thread.
+    void holdTime(bool holds) noexcept;
     /// Evidence for the Host, reported from the Host thread, or in `present` from
     /// the one that runs it, each replacing
     /// this participant's last: the admitted connections it still serves (a
@@ -218,6 +230,9 @@ public:
     /// Whether a participant asked for its next `present` to run on the Host's
     /// thread (`ParticipantContext::keepInRow`).
     [[nodiscard]] bool keepsInRow() const noexcept;
+    /// Whether a participant asks for the time to stand
+    /// (`ParticipantContext::holdTime`).
+    [[nodiscard]] bool holdsTime() const noexcept;
     /// How long each participant took the last time each of its phases ran,
     /// phase by phase and in plan order within one; the identities outlive the
     /// composition.
@@ -276,6 +291,7 @@ private:
         Health health = Health::Healthy;
         std::string_view healthReason;
         bool inRow = false;
+        bool holdsTime = false;
         /// What it reported while it ran beside the Host.
         std::optional<std::size_t> besideConnections;
         std::optional<std::uint64_t> besideMemory;

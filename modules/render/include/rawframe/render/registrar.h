@@ -60,6 +60,12 @@ namespace rawframe::render {
 ///   render.capture     a TGA file the last picture read back that holds
 ///                      more than one color is written to when the World
 ///                      stops
+///   render.film        an empty folder, or one to make, each picture is
+///                      written to as a TGA file, 000000.tga first: one a
+///                      step of the Host's time (host.step_rate, which it
+///                      needs), from the end of the loading on. The time
+///                      stands while a picture lacks something
+///   render.film_from   how many of the first are left out (0)
 ///   render.stream      a file each picture read back is put in, whole
 ///                      (capture.h's stream file), for an editor showing
 ///                      them; with render.offscreen, drawn
