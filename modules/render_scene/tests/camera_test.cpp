@@ -86,6 +86,16 @@ RAWFRAME_TEST(ACamerasGradeAndTonemapperAreMadeSound) {
                 kMagenta[2]);
     RAWFRAME_EXPECT(kWarm[0] > kWarm[2] && kCool[2] > kCool[0] && kMagenta[1] < kMagenta[0] &&
                     kMagenta[1] < kMagenta[2]);
+    // One below nought takes the daylight of 3,941 kelvins for white, a hundred
+    // mireds warmer than 6,504: that light, its color by CIE 15's curve, comes
+    // out grey.
+    const SceneGrading kTaken = gradingOf(Grading{.temperature = -1});
+    constexpr std::array<float, 3> kLight = {1.4042F, 0.9321F, 0.4817F};
+    for (std::size_t row = 0; row < 3; ++row) {
+        const float kSeen = (kTaken.balance[row * 3] * kLight[0]) + (kTaken.balance[(row * 3) + 1] * kLight[1]) +
+                            (kTaken.balance[(row * 3) + 2] * kLight[2]);
+        RAWFRAME_EXPECT(near(kSeen, 1, 5e-3F));
+    }
     // Not yet set (all nought), or not finite: no grade; a negative
     // saturation is none.
     RAWFRAME_EXPECT(!gradingOf(Grading{.powerR = 0, .powerG = 0, .powerB = 0}).enabled &&

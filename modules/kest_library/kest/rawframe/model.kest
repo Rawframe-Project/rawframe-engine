@@ -189,7 +189,9 @@ const RIDE: u32 = 2
 // A camera's grading, on the same entity as its
 // camera: the scene's light, before it is mapped for display, balanced to
 // a white `temperature` warmer (above nought) or cooler and `tint` more
-// magenta (above nought) or green, about minus one to one; then each
+// magenta (above nought) or green, about minus one to one (one of temperature
+// is a hundred mireds: minus one takes the light of 3,940 kelvins for white,
+// nought that of 6,504); then each
 // channel times its `slope`, plus its `offset`, to the power of its
 // `power` (ASC CDL); then `saturation` (one keeps it, nought is grey) and
 // `contrast` about middle grey (one keeps it); then, with a `table` (a
