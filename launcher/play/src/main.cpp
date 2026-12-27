@@ -23,6 +23,9 @@
 //                        configurations name (false); not where the server keeps
 //                        a save, which two of them would write
 //   play.title           the game's name, for what is told the player
+//   play.says            true: a game started where nobody reads what it writes
+//                        tells the player in a box how it ended, if not well; on
+//                        Windows it does so without being told to (false)
 //   play.wait_ms         how long the server has to listen (60000)
 //   play.grace_ms        how long it has to stop (10000)
 //
@@ -60,10 +63,11 @@
 // or ended first, 2 for a configuration it cannot read, or 3 where the game is
 // running already.
 //
-// On Windows it is a windowed program, so a player starting it sees no
-// console; started so, with no standard error, its own lines go to
-// `play.log` beside it, and what ended a game that did not end well is told the
-// player in a message.
+// A player who starts it by a double click reads no console. Its own lines then
+// go to `play.log` beside it, and what ended a game that did not end well is told
+// in a box of the system's, in the player's language (told.h). On Windows it is a
+// windowed program, which knows that it was started so by having no standard
+// error; elsewhere `play.says` and no terminal say it.
 
 #include "bring_forward.h"
 #include "rawframe/base/file_lock.h"
@@ -72,6 +76,7 @@
 #include "rawframe/diagnostics/player_told.h"
 #include "rawframe/process/child.h"
 #include "rawframe/process/self.h"
+#include "told.h"
 
 #include <array>
 #include <atomic>
@@ -81,6 +86,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -343,10 +349,8 @@ bool followed(const Follow& follow, std::chrono::milliseconds grace) {
     return true;
 }
 
-#if defined(_WIN32)
 /// Whether a player started this with nowhere to read what it writes.
 bool unread = false;
-#endif
 
 /// Why the program whose log this is did not start, in its own words: the
 /// message of its last `start_failed` record; empty where there is none.
@@ -365,44 +369,39 @@ std::string reasonIn(const std::string& log) {
     return text.substr(kStart, text.find('"', kStart) - kStart);
 }
 
-#if defined(_WIN32)
 /// Tells a player who reads no console, in a message under the game's title.
-void show(const composition::Configuration& configuration, const std::string& said, UINT kind) {
-    const auto kWide = [](std::string_view text) {
-        std::wstring wide(text.size(), L'\0');
-        wide.resize(static_cast<std::size_t>(::MultiByteToWideChar(
-            CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), static_cast<int>(wide.size()))));
-        return wide;
-    };
-    ::MessageBoxW(nullptr,
-                  kWide(said).c_str(),
-                  kWide(configuration.text("play.title").value_or("Rawframe")).c_str(),
-                  MB_OK | kind | MB_SETFOREGROUND);
+void show(const composition::Configuration& configuration,
+          play::Told told,
+          std::string_view log = {},
+          std::string_view why = {}) {
+    if (unread) {
+        static_cast<void>(play::tellPlayer(configuration.text("play.title").value_or("Rawframe"), told, log, why));
+    }
 }
-#endif
 
 /// Says that `who` (the server, the client) ended the game and how, and to a
-/// player who reads no console, in a message. Where it never `ran`, its log is
+/// player who reads no console what `told` says. Where it never `ran`, its log is
 /// not looked at: it may be an earlier run's.
-void tell(const composition::Configuration& configuration, const std::string& who, std::string how, bool ran = true) {
+void tell(const composition::Configuration& configuration,
+          play::Told told,
+          const std::string& who,
+          std::string how,
+          bool ran = true) {
     const std::string kLog = ran ? configuration.path("play." + who + "_log").value_or("") : "";
     // A client that knows why, as one without a graphics card does, says so in
     // the player's language and writes that it has: no second message then.
     const std::string kRecord = "\"code\":\"" + std::string{diagnostics::kPlayerToldCode} + "\"";
     std::string text;
     const bool kTold = !kLog.empty() && readFile(kLog, text) && text.contains(kRecord);
-    if (const std::string kReason = reasonIn(kLog); !kReason.empty()) {
+    const std::string kReason = reasonIn(kLog);
+    if (!kReason.empty()) {
         how += " (" + kReason + ")";
     }
     std::fprintf(
         stderr, "rawframe-play: the %s %s%s\n", who.c_str(), how.c_str(), kTold ? ", and told the player why" : "");
-#if defined(_WIN32)
-    if (unread && !kTold) {
-        show(configuration,
-             "The game stopped: its " + who + " " + how + "." + (kLog.empty() ? "" : "\n\nWhat it said is in\n" + kLog),
-             MB_ICONERROR);
+    if (!kTold) {
+        show(configuration, told, kLog, kReason);
     }
-#endif
 }
 
 /// Where the game is played from this folder already: brings its window forward,
@@ -410,7 +409,7 @@ void tell(const composition::Configuration& configuration, const std::string& wh
 /// player of another account. Whether the game ended in that moment instead, its
 /// window closed just before.
 bool endedMeanwhile(base::FileLock& playing,
-                    [[maybe_unused]] const composition::Configuration& configuration,
+                    const composition::Configuration& configuration,
                     const std::string& client) {
     const auto kUntil = std::chrono::steady_clock::now() + std::chrono::seconds{4};
     bool forward = false;
@@ -422,14 +421,9 @@ bool endedMeanwhile(base::FileLock& playing,
         forward = play::bringForward(client);
     }
     std::fputs("rawframe-play: the game is running already, started from this folder\n", stderr);
-#if defined(_WIN32)
-    if (unread && !forward) {
-        show(configuration,
-             "The game is starting or running already.\n\nIf you do not see it, another user of this computer may be "
-             "playing it.",
-             MB_ICONINFORMATION);
+    if (!forward) {
+        show(configuration, play::Told::Running);
     }
-#endif
     return false;
 }
 
@@ -492,13 +486,17 @@ int main(int argc, char** argv) {
     const auto kClient = configuration.path("play.client");
     const auto kClientConfig = configuration.path("play.client_config");
     const auto kFreePort = configuration.truth("play.free_port", false);
+    const auto kSays = configuration.truth("play.says", false);
     const auto kWait = configuration.unsignedInteger("play.wait_ms", 60'000);
     const auto kGrace = configuration.unsignedInteger("play.grace_ms", 10'000);
-    if (!kServer || !kServerConfig || !kClient || !kClientConfig || !kFreePort.has_value() || !kWait.has_value() ||
-        !kGrace.has_value()) {
+    if (!kServer || !kServerConfig || !kClient || !kClientConfig || !kFreePort.has_value() || !kSays.has_value() ||
+        !kWait.has_value() || !kGrace.has_value()) {
         std::fputs("rawframe-play: the configuration names the server, the client and their configurations\n", stderr);
         return 2;
     }
+#if !defined(_WIN32)
+    unread = *kSays && ::isatty(STDERR_FILENO) == 0;
+#endif
     const std::chrono::milliseconds kGraceTime{*kGrace};
     // One start of a game at a time from one folder: its settings, its logs and what
     // the driver compiled for it lie there, and two would write over one another's.
@@ -511,22 +509,19 @@ int main(int argc, char** argv) {
     }
     if (!ended(folder, kGraceTime + std::chrono::seconds{1})) {
         std::fputs("rawframe-play: the game's last server does not end\n", stderr);
-#if defined(_WIN32)
-        if (unread) {
-            show(configuration, "The game is still closing. Start it again in a moment.", MB_ICONINFORMATION);
-        }
-#endif
+        show(configuration, play::Told::Closing);
         return 3;
     }
-#if defined(_WIN32)
     // Not before: a second start leaves the first one's lines alone.
     if (unread) {
         std::error_code beside;
-        const std::filesystem::path kLog =
-            std::filesystem::canonical(process::ownExecutable(), beside).parent_path() / "play.log";
-        static_cast<void>(std::freopen(kLog.string().c_str(), "w", stderr));
+        const std::string kLog =
+            (std::filesystem::canonical(process::ownExecutable(), beside).parent_path() / "play.log").string();
+        // A folder nothing may be written in has none.
+        if (std::ofstream{kLog, std::ios::app}.is_open()) {
+            static_cast<void>(std::freopen(kLog.c_str(), "w", stderr));
+        }
     }
-#endif
     std::optional<Follow> follow;
     if (!followOf(configuration, kBase, follow)) {
         std::fputs("rawframe-play: a follow names the installer, the library, the subject, and the origin\n", stderr);
@@ -576,7 +571,11 @@ int main(int argc, char** argv) {
     if (!server.has_value()) {
         playing.release();
         folder.release();
-        tell(configuration, "server", "cannot be started (" + std::string{server.error().description()} + ")", false);
+        tell(configuration,
+             play::Told::NotStarted,
+             "server",
+             "cannot be started (" + std::string{server.error().description()} + ")",
+             false);
         return 1;
     }
     auto client = process::Child::start({.program = *kClient,
@@ -588,7 +587,11 @@ int main(int argc, char** argv) {
         stopWithin(*server, kGraceTime);
         playing.release();
         folder.release();
-        tell(configuration, "client", "cannot be started (" + std::string{client.error().description()} + ")", false);
+        tell(configuration,
+             play::Told::NotStarted,
+             "client",
+             "cannot be started (" + std::string{client.error().description()} + ")",
+             false);
         return 1;
     }
     // Until the client ends, the server ends or listens too late, or a stop is
@@ -613,12 +616,13 @@ int main(int argc, char** argv) {
     folder.release();
     if (!kStopped && !kClientFirst) {
         tell(configuration,
+             listening ? play::Told::ServerStopped : play::Told::NotStarted,
              "server",
              kServerFirst ? "ended with " + std::to_string(kServerCode) : std::string{"did not listen in time"});
         return 1;
     }
     if (!kStopped && kClientCode != 0) {
-        tell(configuration, "client", "ended with " + std::to_string(kClientCode));
+        tell(configuration, play::Told::Stopped, "client", "ended with " + std::to_string(kClientCode));
     }
     return kClientCode;
 }

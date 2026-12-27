@@ -220,7 +220,8 @@ bool writeNative(const Exported& exported, const std::array<fs::path, 4>& progra
         "play.client = rawframe-client" + kSuffix +
         "\nplay.client_config = client.conf\nplay.client_log = client.log\n"
         "play.title = " +
-        exported.title + "\n" +
+        exported.title +
+        "\n# How the game ended, if not well, told in a box to who started it by a double click.\nplay.says = true\n" +
         (exported.portGiven ? std::string{}
                             : "# On a port nothing holds as it starts; without this line, or with a save\n"
                               "# (save.directory in server.conf), on the one in server.conf and client.conf.\n"
