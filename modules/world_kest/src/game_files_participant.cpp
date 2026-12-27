@@ -29,7 +29,8 @@ public:
     GameFiles files;
 };
 
-result::Result<composition::ParticipantOwner> makeGameFiles(composition::ParticipantContext& context) noexcept {
+result::Result<composition::ParticipantOwner> make(composition::ParticipantContext& context,
+                                                   MeshReading reading) noexcept {
     auto participant = std::make_unique<GameFilesParticipant>();
     const execution::Helpers kHelpers{
         .executor = context.cpuExecutor(), .owner = context.owner(), .scope = &context.scope()};
@@ -67,11 +68,12 @@ result::Result<composition::ParticipantOwner> makeGameFiles(composition::Partici
                                    std::string{reinterpret_cast<const char*>(bytes.data()), bytes.size()});
             }
             const std::string_view kName = kSlash == std::string_view::npos ? kHeld : kHeld.substr(kSlash + 1);
-            RAWFRAME_TRY_ASSIGN(participant->files, GameFiles::fromHeld(kName, std::move(files), content, kHelpers));
+            RAWFRAME_TRY_ASSIGN(participant->files,
+                                GameFiles::fromHeld(kName, std::move(files), content, kHelpers, reading));
         } else {
 #if RAWFRAME_FILE_SYSTEM
             RAWFRAME_TRY_ASSIGN(participant->files,
-                                GameFiles::fromDirectory(std::string{*kPath}, content, MeshReading::Cooked, kHelpers));
+                                GameFiles::fromDirectory(std::string{*kPath}, content, reading, kHelpers));
 #else
             return result::fail(result::ErrorClass::FailedPrecondition,
                                 kWorldKestDomain,
@@ -88,8 +90,9 @@ result::Result<composition::ParticipantOwner> makeGameFiles(composition::Partici
                                 "kest.game_resource is a resource identity of the Runtime's content");
         }
         RAWFRAME_TRY_ASSIGN(game_content::GameContent * content, context.capability(game_content::kGameContent));
-        RAWFRAME_TRY_ASSIGN(participant->files,
-                            GameFiles::fromContent(*content, content::ResourceId{kId.value}, kHelpers, loading));
+        RAWFRAME_TRY_ASSIGN(
+            participant->files,
+            GameFiles::fromContent(*content, content::ResourceId{kId.value}, kHelpers, loading, reading));
     }
     // An editor's preview hides a layer, which its client sees only
     // replicated; its server is told the same, so both agree.
@@ -100,17 +103,43 @@ result::Result<composition::ParticipantOwner> makeGameFiles(composition::Partici
     return composition::ParticipantOwner{participant.release()};
 }
 
+result::Result<composition::ParticipantOwner> makeGameFiles(composition::ParticipantContext& context) noexcept {
+    return make(context, MeshReading::Cooked);
+}
+
+result::Result<composition::ParticipantOwner> makeServerGameFiles(composition::ParticipantContext& context) noexcept {
+    return make(context, MeshReading::Solid);
+}
+
+constexpr std::uint32_t kServer = composition::only(composition::TargetRole::DedicatedServer);
+
 } // namespace
 
 void registerGameFiles(composition::ParticipantRegistrar& registrar) noexcept {
+    // One or the other, by the role the composition is for: a dedicated
+    // server draws nothing, and holds no mesh for it.
     registrar.submit(composition::ParticipantDeclaration{
         .identity = "rawframe.world_kest.game_files",
         .factory = &makeGameFiles,
         .scope = composition::LifetimeScope::Runtime,
         .providedCapabilities = kProvides,
         .optionalCapabilities = kMaybe,
+        .eligibility = {.roles = ~kServer},
         .executor = {.cpu = true, .quota = {.maximumPendingTasks = 64}},
         .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(10)},
+        .observabilityIdentity = "world_kest.game_files",
+        .budgetOwner = "world",
+    });
+    registrar.submit(composition::ParticipantDeclaration{
+        .identity = "rawframe.world_kest.server_game_files",
+        .factory = &makeServerGameFiles,
+        .scope = composition::LifetimeScope::Runtime,
+        .providedCapabilities = kProvides,
+        .optionalCapabilities = kMaybe,
+        .eligibility = {.roles = kServer},
+        .executor = {.cpu = true, .quota = {.maximumPendingTasks = 64}},
+        // A large game's solid shapes are a hundred megabytes.
+        .lifecycle = {.stopBudget = execution::MonotonicDuration::fromMilliseconds(100)},
         .observabilityIdentity = "world_kest.game_files",
         .budgetOwner = "world",
     });

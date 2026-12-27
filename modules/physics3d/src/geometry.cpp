@@ -132,7 +132,7 @@ void addField(StaticGeometry& into, const m3Transform& frame, const PreparedMesh
 } // namespace
 
 void appendStatic(const std::map<world::EntityHandle, Mapped>& mapped,
-                  const std::map<std::uint64_t, PreparedMesh>& meshes,
+                  const PreparedMeshes& meshes,
                   StaticGeometry& into) {
     for (const auto& [kEntity, kMapped] : mapped) {
         const Body3D& kBody = kMapped.made;
@@ -164,10 +164,10 @@ void appendStatic(const std::map<world::EntityHandle, Mapped>& mapped,
             break;
         case Shape::Mesh:
             if (const auto kMesh = meshes.find(kMapped.mesh); kMesh != meshes.end()) {
-                for (const PreparedMesh::Field& kField : kMesh->second.fields) {
+                for (const PreparedMesh::Field& kField : kMesh->second->fields) {
                     addField(into, frame, kField);
                 }
-                for (const PreparedMesh::Piece& kPiece : kMesh->second.pieces) {
+                for (const PreparedMesh::Piece& kPiece : kMesh->second->pieces) {
                     const auto kBase = static_cast<std::int32_t>(into.vertices.size());
                     for (const m3Vec3& kVertex : kPiece.vertices) {
                         addPoint(into, frame, Turned{kVertex.x, kVertex.y, kVertex.z});
@@ -176,7 +176,7 @@ void appendStatic(const std::map<world::EntityHandle, Mapped>& mapped,
                         into.indices.push_back(kBase + kIndex);
                     }
                 }
-                for (const PreparedMesh::Post& kPost : kMesh->second.posts) {
+                for (const PreparedMesh::Post& kPost : kMesh->second->posts) {
                     addPost(into, frame, kPost);
                 }
             }

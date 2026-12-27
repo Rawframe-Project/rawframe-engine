@@ -48,6 +48,9 @@
 
 namespace rawframe::physics3d {
 
+/// A mesh, a ground or a stand as the physics takes it, private to the module.
+struct PreparedMesh;
+
 /// A mesh bodies may be made of: the identity a Mesh3D names it by, and its
 /// triangles, shared with whatever else reads them; and the ground they were
 /// made from where it is a terrain, which a body then collides as, the same
@@ -57,7 +60,15 @@ struct BodyMesh {
     std::uint64_t id = 0;
     std::shared_ptr<const mesh::Mesh> mesh;
     std::shared_ptr<const terrain::Ground> ground;
+    /// What of it is solid (`solidOf`), all that a World needs: with it the
+    /// mesh and the ground may be null, and Worlds share it. Without, each
+    /// World makes its own.
+    std::shared_ptr<const PreparedMesh> solid;
 };
+
+/// What of `mesh` is solid: of its ground where it has one, else of its
+/// triangles; null for a mesh that is not valid.
+[[nodiscard]] std::shared_ptr<const PreparedMesh> solidOf(const BodyMesh& mesh);
 
 /// What of one thing in a stand stops others: a post from its foot at `at`,
 /// meters from the body, up to `height`, with a round top; or a dome where it

@@ -91,7 +91,7 @@ struct Physics3D::State {
     std::optional<schema::ComponentRuntimeId> character;
     std::optional<schema::ComponentRuntimeId> jumps;
     std::optional<schema::ComponentRuntimeId> meshShape;
-    std::map<std::uint64_t, PreparedMesh> meshes;
+    PreparedMeshes meshes;
     /// What the physics world was made with, and what a snapshot of it is
     /// taken under (`setupOf`), worked out when first asked.
     m3WorldDef madeAs{};
@@ -142,7 +142,7 @@ struct Physics3D::State {
         const PreparedMesh* kMesh = nullptr;
         if (body.shape == static_cast<std::uint8_t>(Shape::Mesh)) {
             const auto kFound = meshes.find(into.mesh);
-            kMesh = kFound != meshes.end() && !kFound->second.empty() ? &kFound->second : nullptr;
+            kMesh = kFound != meshes.end() && !kFound->second->empty() ? kFound->second.get() : nullptr;
             into.reach = kMesh != nullptr ? kMesh->reach : 0;
         }
         into.refused = false;
@@ -839,12 +839,12 @@ struct Physics3D::State {
             return 0;
         }
         if (sameShape(shape, kEntry->second.shape)) {
-            return kMesh->second.materialOf(0, element);
+            return kMesh->second->materialOf(0, element);
         }
         const auto kPiece = std::ranges::find_if(kEntry->second.pieces, [&shape](m3ShapeId piece) {
             return sameShape(shape, piece);
         });
-        return kMesh->second.materialOf(static_cast<std::size_t>(kPiece - kEntry->second.pieces.begin()) + 1, element);
+        return kMesh->second->materialOf(static_cast<std::size_t>(kPiece - kEntry->second.pieces.begin()) + 1, element);
     }
 
     /// Every hit `ask` finds, one a shape, the nearest first; good until the next.
@@ -1010,23 +1010,21 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
     state->settings = settings;
     RAWFRAME_TRY_ASSIGN(state->filters, physics::CollisionFilters::make(settings.collision));
     // Each checked and made ready by itself; what is not sound is left none.
-    std::vector<std::optional<PreparedMesh>> prepared(settings.meshes.size());
+    std::vector<std::shared_ptr<const PreparedMesh>> prepared(settings.meshes.size());
     RAWFRAME_TRY(execution::share(helpers, prepared.size(), [&](std::size_t at) -> result::Status {
         const BodyMesh& kEach = settings.meshes[at];
-        if (kEach.mesh != nullptr && mesh::validate(*kEach.mesh).has_value()) {
-            prepared[at] = kEach.ground != nullptr ? prepare(*kEach.ground) : prepare(*kEach.mesh);
-        }
+        prepared[at] = kEach.solid != nullptr ? kEach.solid : solidOf(kEach);
         return {};
     }));
     for (std::size_t at = 0; at < prepared.size(); ++at) {
         const std::uint64_t kId = settings.meshes[at].id;
         // Nought is a Mesh3D's name for none.
-        if (kId == 0 || !prepared[at].has_value() || state->meshes.contains(kId)) {
+        if (kId == 0 || prepared[at] == nullptr || state->meshes.contains(kId)) {
             return refuse(result::ErrorClass::InvalidArgument,
                           Physics3DError::InvalidSettings,
                           "physics settings: every mesh valid, each identity once and not nought");
         }
-        const PreparedMesh& kMade = state->meshes.emplace(kId, *std::move(prepared[at])).first->second;
+        const PreparedMesh& kMade = *state->meshes.emplace(kId, std::move(prepared[at])).first->second;
         if (std::ranges::any_of(kMade.fields, [](const PreparedMesh::Field& field) {
                 return field.at.x > M3_LOCAL_LIMIT || field.at.z > M3_LOCAL_LIMIT;
             })) {
@@ -1056,7 +1054,7 @@ result::Result<std::unique_ptr<Physics3D>> Physics3D::create(const Physics3DSett
                           Physics3DError::InvalidSettings,
                           "physics settings: a solid plant has a size, and stands within 10 km of its stand's entity");
         }
-        state->meshes.emplace(kStand.id, *std::move(made));
+        state->meshes.emplace(kStand.id, std::make_shared<const PreparedMesh>(*std::move(made)));
     }
     m3WorldDef definition = m3DefaultWorldDef();
     definition.gravity = m3Vec3{settings.gravityX, settings.gravityY, settings.gravityZ};

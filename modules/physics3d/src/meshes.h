@@ -8,7 +8,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <maul3d/maul3d.h>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -89,5 +91,8 @@ struct PreparedMesh {
 /// A stand as a post a trunk, in the trunks' order; nothing where one is not
 /// finite, has no size, or is out of reach of its body.
 [[nodiscard]] std::optional<PreparedMesh> prepare(std::span<const Trunk> source);
+
+/// Those bodies may be made of, by the identities a Mesh3D names them by.
+using PreparedMeshes = std::map<std::uint64_t, std::shared_ptr<const PreparedMesh>>;
 
 } // namespace rawframe::physics3d

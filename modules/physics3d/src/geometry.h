@@ -14,7 +14,7 @@ namespace rawframe::physics3d {
 /// Appends each static, made, non-sensor body of `mapped` to `into`, in
 /// entity order; a mesh body's triangles from `meshes`.
 void appendStatic(const std::map<world::EntityHandle, Mapped>& mapped,
-                  const std::map<std::uint64_t, PreparedMesh>& meshes,
+                  const PreparedMeshes& meshes,
                   StaticGeometry& into);
 
 } // namespace rawframe::physics3d
