@@ -319,7 +319,11 @@ try {
         // Stalls' HUD is whole once its purse and its sign's field are read.
         const wanted = stalls ? [/^button "[\d,]+ of 1,000 coins"$/, /^textbox "/] : [/ points"$/];
         const ready = () => wanted.every((pattern) => read.some((line) => pattern.test(line)));
-        unread = await readUnder(tab, host);
+        // Nothing is there to be read before the loading is gone.
+        for (let waited = 0; waited < 15000 && unread.length === 0; waited += 100) {
+            await sleep(100);
+            unread = await readUnder(tab, host);
+        }
         await tab.evaluate((selector) => document.querySelector(`${selector} button`)?.click(), host);
         for (let waited = 0; waited < 5000 && !ready(); waited += 100) {
             await sleep(100);
