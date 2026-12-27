@@ -297,10 +297,6 @@ struct Hearing {
     /// not in a second.
     void weighMix() noexcept {
         const audio::PastFullScale kPast = mixer->pastFullScale();
-        if (const std::uint64_t kClock = mixer->clock(); kClock - weighedFrom >= mixer->rate()) {
-            weighedFrom = kClock;
-            pastBefore = kPast.frames;
-        }
         if (!pastFullSaid && kPast.frames - pastBefore >= mixer->rate() / 100) {
             pastFullSaid = true;
             emitter.log(diagnostics::Severity::Warning,
@@ -308,11 +304,16 @@ struct Hearing {
                         "the mix passed full scale, where a device may cut it: a limiter on the master holds it below",
                         {diagnostics::field("peak", static_cast<double>(kPast.peak))});
         }
+        // After it is weighed, so what came with this frame is not passed over.
+        if (const std::uint64_t kClock = mixer->clock(); kClock - weighedFrom >= mixer->rate()) {
+            weighedFrom = kClock;
+            pastBefore = kPast.frames;
+        }
         if (!brokenSaid && kPast.broken > 0) {
             brokenSaid = true;
             emitter.log(diagnostics::Severity::Error,
                         kBroken,
-                        "the mix holds what is no number, which is heard as silence or worse",
+                        "a sound or an effect gave what is no number: the bus it is on is silent for as long",
                         {});
         }
     }

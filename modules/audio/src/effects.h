@@ -63,6 +63,9 @@ public:
     [[nodiscard]] std::optional<std::size_t> key() const noexcept {
         return effect_.type == EffectType::Dynamics ? effect_.dynamics.key : std::nullopt;
     }
+    /// Lets go all it remembers, after a block that was no numbers: it goes on
+    /// as if made anew.
+    void mend() noexcept;
 
 private:
     /// The effect itself, bypassed or not.
