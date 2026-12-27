@@ -123,6 +123,11 @@ RAWFRAME_TEST(AGraphCompilesOnlyAgainstItsClips) {
     const auto kClamped = compiled(clamped);
     const Clip& first = kClamped->steps()[0].clip->clip();
     RAWFRAME_EXPECT(first.loop == Loop::Clamp && &first == &kClamped->steps()[1].clip->clip());
+    // Graphs share the one they are given.
+    const std::shared_ptr<const Clip> kHeld = walk();
+    const std::array<NamedClip, 1> kShared{NamedClip{.id = kWalkId, .clip = kHeld, .other = *otherLoop(*kHeld)}};
+    const auto kSharing = CompiledGraph::compile(clamped, rig(), kSkeletonId, kShared);
+    RAWFRAME_EXPECT(kSharing.has_value() && &(*kSharing)->steps()[0].clip->clip() == kShared[0].other.get());
     // What a script and replication name resolve; what they do not, does not.
     const auto kGraph = compiled();
     RAWFRAME_EXPECT(kGraph->parameter("move") == ParameterIndex{1});

@@ -11,6 +11,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <set>
 #include <tuple>
 
 namespace rawframe::animation {
@@ -154,6 +155,15 @@ bool compared(Comparison comparison, double value, double with) {
 
 } // namespace
 
+result::Result<std::shared_ptr<const Clip>> otherLoop(const Clip& clip) {
+    auto made = std::make_shared<Clip>(clip);
+    made->loop = clip.loop == Loop::Loop ? Loop::Clamp : Loop::Loop;
+    if (!animation::validate(*made).has_value()) {
+        return unbound("a clip looped by its node has nothing at its duration");
+    }
+    return made;
+}
+
 result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(const Graph& graph,
                                                                             const Skeleton& skeleton,
                                                                             base::Bits128 skeletonId,
@@ -206,12 +216,10 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
                 // one the clip could have had.
                 std::shared_ptr<const Clip>& other = otherwise[kClip->clip];
                 if (other == nullptr) {
-                    auto looped = std::make_shared<Clip>(*clip);
-                    looped->loop = *kClip->loop;
-                    if (!animation::validate(*looped).has_value()) {
-                        return unbound("a clip looped by its node has nothing at its duration");
-                    }
-                    other = std::move(looped);
+                    other = kNamed->other;
+                }
+                if (other == nullptr) {
+                    RAWFRAME_TRY_ASSIGN(other, otherLoop(*clip));
                 }
                 clip = other;
             }
@@ -366,9 +374,10 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
         return invalid("a graph's output is a pose, not differences");
     }
     // The fields the clips animate, each once, and each clip's tracks of
-    // them.
+    // them. A clip is asked once however many nodes play it.
+    std::set<const Clip*> asked;
     for (const Step& step : made->steps_) {
-        if (!step.clip.has_value()) {
+        if (!step.clip.has_value() || !asked.insert(&step.clip->clip()).second) {
             continue;
         }
         for (const Track& track : step.clip->clip().tracks) {

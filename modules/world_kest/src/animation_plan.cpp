@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -71,8 +72,58 @@ std::optional<schema::FieldType> played(kest::FieldKind kind, animation::Channel
     }
 }
 
-result::Result<world_animation::AnimatorSettings>
-animatorSettings(const GameFiles& files, std::span<const kest::TypeLayout> layouts, const GameAnimator& animator) {
+/// The clips, masks and skeletons a game's animators name, each read and kept
+/// once however many name it.
+class Documents {
+public:
+    explicit Documents(const GameFiles& files) noexcept : files_(files) {
+    }
+
+    result::Result<std::shared_ptr<const animation::Clip>> clip(base::Bits128 id) {
+        return once(clips_, id, &animation::readClip);
+    }
+    result::Result<std::shared_ptr<const animation::Mask>> mask(base::Bits128 id) {
+        return once(masks_, id, &animation::readMask);
+    }
+    result::Result<std::shared_ptr<const animation::Skeleton>> skeleton(base::Bits128 id) {
+        return once(skeletons_, id, &animation::readSkeleton);
+    }
+    /// The clip `id` by its other loop.
+    result::Result<std::shared_ptr<const animation::Clip>> otherLoop(base::Bits128 id) {
+        std::shared_ptr<const animation::Clip>& kept = others_[id];
+        if (kept == nullptr) {
+            RAWFRAME_TRY_ASSIGN(const std::shared_ptr<const animation::Clip> kClip, clip(id));
+            RAWFRAME_TRY_ASSIGN(kept, animation::otherLoop(*kClip));
+        }
+        return kept;
+    }
+
+private:
+    template <typename Document> using Kept = std::map<base::Bits128, std::shared_ptr<const Document>>;
+
+    template <typename Document, typename Limits>
+    result::Result<std::shared_ptr<const Document>>
+    once(Kept<Document>& all, base::Bits128 id, result::Result<Document> (*read)(std::string_view, const Limits&)) {
+        std::shared_ptr<const Document>& kept = all[id];
+        if (kept == nullptr) {
+            RAWFRAME_TRY_ASSIGN(const std::string_view kText, files_.animationDocument(id));
+            RAWFRAME_TRY_ASSIGN(Document made, read(kText, Limits{}));
+            kept = std::make_shared<const Document>(std::move(made));
+        }
+        return kept;
+    }
+
+    const GameFiles& files_;
+    Kept<animation::Clip> clips_;
+    Kept<animation::Clip> others_;
+    Kept<animation::Mask> masks_;
+    Kept<animation::Skeleton> skeletons_;
+};
+
+result::Result<world_animation::AnimatorSettings> animatorSettings(const GameFiles& files,
+                                                                   Documents& documents,
+                                                                   std::span<const kest::TypeLayout> layouts,
+                                                                   const GameAnimator& animator) {
     const GameDescription& game = files.description();
     RAWFRAME_TRY_ASSIGN(const std::string_view kGraphText, files.animatorGraph(animator.path));
     auto graph = animation::readGraph(kGraphText);
@@ -81,37 +132,47 @@ animatorSettings(const GameFiles& files, std::span<const kest::TypeLayout> layou
     }
     std::vector<animation::NamedClip> clips;
     std::optional<base::Bits128> skeletonId;
-    for (const base::Bits128 kClip : animation::clipsOf(*graph)) {
-        RAWFRAME_TRY_ASSIGN(const std::string_view kClipText, files.animationDocument(kClip));
-        auto clip = animation::readClip(kClipText);
+    for (const base::Bits128 kId : animation::clipsOf(*graph)) {
+        auto clip = documents.clip(kId);
         if (!clip.has_value()) {
             return within(std::move(clip).error(), animator.path);
         }
-        if (clip->skeleton.has_value()) {
-            if (skeletonId.has_value() && *skeletonId != *clip->skeleton) {
+        if ((*clip)->skeleton.has_value()) {
+            if (skeletonId.has_value() && *skeletonId != *(*clip)->skeleton) {
                 return refuse("an animator's clips animate one skeleton", animator.path);
             }
-            skeletonId = clip->skeleton;
+            skeletonId = (*clip)->skeleton;
         }
-        clips.push_back(animation::NamedClip{.id = kClip, .clip = std::make_shared<const animation::Clip>(*clip)});
+        animation::NamedClip named{.id = kId, .clip = *clip, .other = nullptr};
+        const bool kOther = std::ranges::any_of(graph->nodes, [&](const animation::GraphNode& node) {
+            const auto* kNode = std::get_if<animation::ClipNode>(&node.node);
+            return kNode != nullptr && kNode->clip == kId && kNode->loop.value_or((*clip)->loop) != (*clip)->loop;
+        });
+        if (kOther) {
+            auto other = documents.otherLoop(kId);
+            if (!other.has_value()) {
+                return within(std::move(other).error(), animator.path);
+            }
+            named.other = *other;
+        }
+        clips.push_back(std::move(named));
     }
     // A graph of property clips alone poses no bone.
-    result::Result<animation::Skeleton> skeleton = animation::Skeleton{};
+    auto skeleton = std::make_shared<const animation::Skeleton>();
     if (skeletonId.has_value()) {
-        RAWFRAME_TRY_ASSIGN(const std::string_view kSkeletonText, files.animationDocument(*skeletonId));
-        skeleton = animation::readSkeleton(kSkeletonText);
-        if (!skeleton.has_value()) {
-            return within(std::move(skeleton).error(), animator.path);
+        auto read = documents.skeleton(*skeletonId);
+        if (!read.has_value()) {
+            return within(std::move(read).error(), animator.path);
         }
+        skeleton = *read;
     }
     std::vector<animation::NamedMask> masks;
-    for (const base::Bits128 kMask : animation::masksOf(*graph)) {
-        RAWFRAME_TRY_ASSIGN(const std::string_view kMaskText, files.animationDocument(kMask));
-        auto mask = animation::readMask(kMaskText);
+    for (const base::Bits128 kId : animation::masksOf(*graph)) {
+        auto mask = documents.mask(kId);
         if (!mask.has_value()) {
             return within(std::move(mask).error(), animator.path);
         }
-        masks.push_back(animation::NamedMask{.id = kMask, .mask = std::make_shared<const animation::Mask>(*mask)});
+        masks.push_back(animation::NamedMask{.id = kId, .mask = *mask});
     }
     auto compiled =
         animation::CompiledGraph::compile(*graph, *skeleton, skeletonId.value_or(base::Bits128{}), clips, masks);
@@ -144,12 +205,14 @@ animatorSettings(const GameFiles& files, std::span<const kest::TypeLayout> layou
             world_animation::PropertyField{.component = kComponent->id, .offset = kField->offset, .type = *kType});
     }
     if (animator.subset.has_value()) {
-        RAWFRAME_TRY_ASSIGN(const std::string_view kSubsetText, files.animationDocument(*animator.subset));
-        auto mask = animation::readMask(kSubsetText);
+        if (!skeletonId.has_value()) {
+            return refuse("an animator whose clips animate no bone has no subset of them", animator.path);
+        }
+        auto mask = documents.mask(*animator.subset);
         if (!mask.has_value()) {
             return within(std::move(mask).error(), animator.path);
         }
-        auto subset = animation::boneSubset(*mask, *skeleton, *skeletonId);
+        auto subset = animation::boneSubset(**mask, *skeleton, *skeletonId);
         if (!subset.has_value()) {
             return within(std::move(subset).error(), animator.path);
         }
@@ -192,8 +255,10 @@ animationSettings(const GameFiles& files, std::span<const kest::TypeLayout> layo
         return std::optional<world_animation::AnimationSettings>{};
     }
     world_animation::AnimationSettings settings;
+    Documents documents{files};
     for (const GameAnimator& animator : files.description().animators) {
-        RAWFRAME_TRY_ASSIGN(world_animation::AnimatorSettings made, animatorSettings(files, layouts, animator));
+        RAWFRAME_TRY_ASSIGN(world_animation::AnimatorSettings made,
+                            animatorSettings(files, documents, layouts, animator));
         settings.animators.push_back(std::move(made));
     }
     return std::optional{std::move(settings)};
