@@ -39,9 +39,11 @@ struct QuicSettings {
     bool webTransport = false;
     /// Processors MsQuic's threads, and the buffers each keeps, spread
     /// across; nought for the process's effective parallelism, which counts
-    /// a container's CPU quota as MsQuic does not. Set by the first
-    /// network a process opens; while one is open, others share its choice.
-    std::uint32_t processors = 0;
+    /// a container's CPU quota as MsQuic does not. One by default: it carried
+    /// 600 players, more than the simulation did, and more only cost time.
+    /// Set by the first network a process opens; while one is open,
+    /// others share its choice.
+    std::uint32_t processors = 1;
     /// Bytes handed to MsQuic and not yet released by it, per connection and
     /// across one provider's connections: the egress queued ceilings.
     /// A datagram past either is dropped; a stream send past either

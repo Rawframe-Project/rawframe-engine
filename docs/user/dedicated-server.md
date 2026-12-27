@@ -25,7 +25,8 @@ The configuration is `key = value` lines; `#` starts a comment, and relative pat
 | `network.quic.self_signed`, `network.quic.fingerprint_file`, `network.quic.renew_ms` | A certificate the server makes as it starts, the file it writes its fingerprint to for clients to pin, and how soon it renews. |
 | `network.quic.certificate_file`, `network.quic.private_key_file` | A certificate for the host's name instead. |
 | `network.quic.webtransport` | Listen for browsers too. |
-| `network.quic.idle_timeout_ms`, `network.quic.keep_alive_ms`, `network.quic.processors` | Connection timing, and the processors QUIC may use. |
+| `network.quic.idle_timeout_ms`, `network.quic.keep_alive_ms` | Connection timing. |
+| `network.quic.processors` | How many processors QUIC may use: one by default, nought for all the process has. One carried 600 players of the crowd sample, whose simulation was late long before; more of them took up to a third more processor time and sent nothing sooner. Raise it where a server with many players keeps one processor busy with its network alone while its ticks have time left. |
 | `kest.fuel_per_system`, `kest.heap_bytes` | Each system's steps a tick, and the program's heap. |
 | `kest.reload_every` | Reload the program and scenes when their sources change. |
 | `kest.log_level`, `kest.log_mute` | The least level of the game's own log records written (`debug`, `info`, `warning` or `error`), and the systems whose records are left out, apart by spaces. |
