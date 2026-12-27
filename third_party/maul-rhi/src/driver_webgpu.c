@@ -85,10 +85,14 @@ EM_JS(int, mrhiJsCreateState, (void), {
                        'COPY_DST', 'QUERY_RESOLVE'],
         textureUsages: ['TEXTURE_BINDING', 'STORAGE_BINDING', 'RENDER_ATTACHMENT',
                         'TRANSIENT_ATTACHMENT', 'COPY_SRC', 'COPY_DST'],
+        // A resolve clears the queries the frame has not written, which
+        // takes a copy destination.
         buffer(device, size, usage) {
-            return device.createBuffer({size,
-                                        usage: this.flags(usage, GPUBufferUsage,
-                                                          this.bufferUsages)});
+            let flags = this.flags(usage, GPUBufferUsage, this.bufferUsages);
+            if (flags & GPUBufferUsage.QUERY_RESOLVE) {
+                flags |= GPUBufferUsage.COPY_DST;
+            }
+            return device.createBuffer({size, usage: flags});
         },
         texture(device, volume, format, width, height, depth, mips, samples, usage, views) {
             return device.createTexture({

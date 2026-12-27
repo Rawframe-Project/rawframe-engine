@@ -366,6 +366,8 @@ void mrhiD3d12RecordPass(mrhiD3d12Recorder* recorder, const mrhiDriverPass* pass
             i += 1u + command->payload;
         }
     }
+    // A frame that ran out of something stops inside what the pass opened.
+    mrhiD3d12EndQueries(recorder);
     for (; recorder->labelCount > 0; --recorder->labelCount)
     {
         ID3D12GraphicsCommandList_EndEvent(recorder->list);

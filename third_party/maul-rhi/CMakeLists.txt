@@ -324,8 +324,8 @@ if(MAUL_RHI_BUILD_TESTS)
         # cards below the floor, and the transitions its buffers take, seen
         # through the runtime's tables the suites wrap: under the debug layer
         # and the Agility SDK each exe exports.
-        foreach(test d3d12_barriers d3d12_kernels d3d12_left_out d3d12_native d3d12_queues
-                     d3d12_transients)
+        foreach(test d3d12_barriers d3d12_kernels d3d12_left_out d3d12_native d3d12_open_query
+                     d3d12_queues d3d12_transients)
             maul_add_test(${test})
             target_sources(test_${test} PRIVATE test/d3d12_debug.c)
             target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
@@ -649,7 +649,7 @@ if(MAUL_RHI_BUILD_TESTS)
     foreach(test conformance conformance_worker conformance_external conformance_app
                  vulkan_external vulkan_frame vulkan_zero vulkan_cache vulkan_dispatch
                  vulkan_refusal metal_native metal_queues metal_refusal metal_transients d3d12_kernels d3d12_left_out d3d12_native
-                 d3d12_queues d3d12_queues_held external_build)
+                 d3d12_open_query d3d12_queues d3d12_queues_held external_build)
         if(TEST ${test})
             set_property(TEST ${test} APPEND PROPERTY LABELS integration)
         endif()

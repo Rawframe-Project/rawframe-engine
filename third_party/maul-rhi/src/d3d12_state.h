@@ -187,8 +187,9 @@ typedef struct mrhiD3d12Recorder
     const mrhiD3d12Pipelines* pipelines;
     const mrhiDriverFrame* frame;
     const mrhiDriverPass* pass;
-    // The frame's serial, whose queries' written bits the sets keep.
-    uint64_t serial;
+    // The number of this recording, by which the sets keep the queries it
+    // wrote: a frame that is refused leaves none to the next.
+    uint64_t recording;
     // The frame's objects by slot less one; a null resource for one no
     // pass uses.
     mrhiD3d12Object* table;
@@ -246,8 +247,12 @@ typedef struct mrhiD3d12Recorder
     uint32_t vertexSlots;
     bool verticesChanged;
     uint32_t indexObject;
-    // The query the pass has open.
+    // The queries the pass has open, by set, 0 for none, and index: the list
+    // does not close with one open.
+    uint64_t openOcclusionSet;
+    uint64_t openStatisticsSet;
     uint32_t openQuery;
+    uint32_t openStatistics;
     ID3D12CommandSignature* const* signatures;
     // The zeros a resolve copies for queries the frame did not write,
     // and a clear copies, MRHI_D3D12_ZERO_BYTES of them, and the CPU-only

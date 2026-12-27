@@ -475,16 +475,19 @@ void mrhiD3d12RetireLater(mrhiD3d12Frames* frames, mrhiD3d12Kind kind, uint64_t 
 }
 
 // Waits, without end, until a fence reaches a value or the device is
-// removed.
+// removed, which takes it past every value. The event is the device's one,
+// so a wait that ran out of time earlier may wake this one before its own
+// value: the fence is asked again. A fence that takes no wait is one of a
+// device that is gone.
 static void WaitOn(mrhiD3d12Frames* frames, ID3D12Fence* fence, uint64_t value)
 {
-    if (ID3D12Fence_GetCompletedValue(fence) >= value)
+    while (ID3D12Fence_GetCompletedValue(fence) < value)
     {
-        return;
-    }
-    (void)ResetEvent(frames->event);
-    if (SUCCEEDED(ID3D12Fence_SetEventOnCompletion(fence, value, frames->event)))
-    {
+        (void)ResetEvent(frames->event);
+        if (FAILED(ID3D12Fence_SetEventOnCompletion(fence, value, frames->event)))
+        {
+            return;
+        }
         (void)WaitForSingleObject(frames->event, INFINITE);
     }
 }
@@ -694,7 +697,7 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         .objects = frames->objects,
         .pipelines = frames->pipelines,
         .frame = frame,
-        .serial = frames->submitted + 1,
+        .recording = ++frames->recordings,
         .table = frames->table,
         .staging = slot->staging,
         .readback = frames->readback,

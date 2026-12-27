@@ -206,13 +206,13 @@ static mrhiD3d12QuerySet* SetOf(const mrhiD3d12Recorder* recorder, uint64_t hand
     return &recorder->objects->querySets[handle - 1];
 }
 
-// Marks a query written by the frame, forgetting what earlier frames
+// Marks a query written by the frame, forgetting what earlier recordings
 // wrote.
 static void Mark(const mrhiD3d12Recorder* recorder, mrhiD3d12QuerySet* set, uint32_t query)
 {
-    if (set->serial != recorder->serial)
+    if (set->recording != recorder->recording)
     {
-        set->serial = recorder->serial;
+        set->recording = recorder->recording;
         memset(set->written, 0, sizeof(set->written));
     }
     set->written[query / 64] |= UINT64_C(1) << (query % 64);
@@ -221,7 +221,8 @@ static void Mark(const mrhiD3d12Recorder* recorder, mrhiD3d12QuerySet* set, uint
 MRHI_NODISCARD static bool IsWritten(const mrhiD3d12Recorder* recorder,
                                      const mrhiD3d12QuerySet* set, uint32_t query)
 {
-    return set->serial == recorder->serial && (set->written[query / 64] >> (query % 64) & 1u) != 0;
+    return set->recording == recorder->recording &&
+           (set->written[query / 64] >> (query % 64) & 1u) != 0;
 }
 
 // Zeros the geometry and tessellation counters of a run of resolved
@@ -318,6 +319,34 @@ void mrhiD3d12PassTimestamp(const mrhiD3d12Recorder* recorder, bool end)
                                        query);
 }
 
+static void EndOcclusion(mrhiD3d12Recorder* recorder)
+{
+    ID3D12GraphicsCommandList_EndQuery(recorder->list,
+                                       SetOf(recorder, recorder->openOcclusionSet)->heap,
+                                       D3D12_QUERY_TYPE_BINARY_OCCLUSION, recorder->openQuery);
+    recorder->openOcclusionSet = 0;
+}
+
+static void EndStatistics(mrhiD3d12Recorder* recorder)
+{
+    ID3D12GraphicsCommandList_EndQuery(
+        recorder->list, SetOf(recorder, recorder->openStatisticsSet)->heap,
+        D3D12_QUERY_TYPE_PIPELINE_STATISTICS, recorder->openStatistics);
+    recorder->openStatisticsSet = 0;
+}
+
+void mrhiD3d12EndQueries(mrhiD3d12Recorder* recorder)
+{
+    if (recorder->openOcclusionSet != 0)
+    {
+        EndOcclusion(recorder);
+    }
+    if (recorder->openStatisticsSet != 0)
+    {
+        EndStatistics(recorder);
+    }
+}
+
 void mrhiD3d12Query(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
 {
     switch (command->type)
@@ -326,27 +355,27 @@ void mrhiD3d12Query(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
     {
         mrhiD3d12QuerySet* set = SetOf(recorder, command->b);
         Mark(recorder, set, command->a);
+        recorder->openOcclusionSet = command->b;
         recorder->openQuery = command->a;
         ID3D12GraphicsCommandList_BeginQuery(recorder->list, set->heap,
                                              D3D12_QUERY_TYPE_BINARY_OCCLUSION, command->a);
         break;
     }
     case mrhiCommandEndOcclusionQuery:
-        ID3D12GraphicsCommandList_EndQuery(recorder->list,
-                                           SetOf(recorder, recorder->pass->occlusionSet)->heap,
-                                           D3D12_QUERY_TYPE_BINARY_OCCLUSION, recorder->openQuery);
+        EndOcclusion(recorder);
         break;
     case mrhiCommandBeginStatisticsQuery:
     {
         mrhiD3d12QuerySet* set = SetOf(recorder, command->b);
         Mark(recorder, set, command->a);
+        recorder->openStatisticsSet = command->b;
+        recorder->openStatistics = command->a;
         ID3D12GraphicsCommandList_BeginQuery(recorder->list, set->heap,
                                              D3D12_QUERY_TYPE_PIPELINE_STATISTICS, command->a);
         break;
     }
     case mrhiCommandEndStatisticsQuery:
-        ID3D12GraphicsCommandList_EndQuery(recorder->list, SetOf(recorder, command->b)->heap,
-                                           D3D12_QUERY_TYPE_PIPELINE_STATISTICS, command->a);
+        EndStatistics(recorder);
         break;
     default:
         Resolve(recorder, command);

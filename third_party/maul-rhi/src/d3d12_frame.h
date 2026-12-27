@@ -113,9 +113,11 @@ typedef struct mrhiD3d12Frames
     // The frame being recorded's state, kept here for its size.
     mrhiD3d12Recorder recorder;
     mrhiD3d12Lanes lanes;
-    // Frames submitted, and frames reported finished.
+    // Frames submitted, frames reported finished, and frames recorded, the
+    // refused ones included.
     uint64_t submitted;
     uint64_t finished;
+    uint64_t recordings;
     mrhiD3d12Retiree* retirees;
     uint32_t retireFirst;
     uint32_t retireCount;

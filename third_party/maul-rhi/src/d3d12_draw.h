@@ -33,6 +33,9 @@ void mrhiD3d12DrawRun(mrhiD3d12Recorder* recorder, const mrhiCommand* command, u
 // Records an occlusion query's begin or end, or a resolve of queries.
 void mrhiD3d12Query(mrhiD3d12Recorder* recorder, const mrhiCommand* command);
 
+// Ends the queries a pass whose recording stopped short left open.
+void mrhiD3d12EndQueries(mrhiD3d12Recorder* recorder);
+
 // Writes the pass's timestamp at its start or its end, where it has one.
 void mrhiD3d12PassTimestamp(const mrhiD3d12Recorder* recorder, bool end);
 
