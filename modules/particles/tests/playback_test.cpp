@@ -882,6 +882,16 @@ RAWFRAME_TEST(AnEffectThatCannotPlayIsLeftOut) {
     rig.effects[0].player.vfx = 0;
     static_cast<void>(rig.run(4, 0.125F));
     RAWFRAME_EXPECT(rig.frame.records.size() >= 30 && rig.frame.records.size() <= 34 && rig.frame.emittersLeftOut == 0);
+    // Begun anew where its turn is not whole, it waits for one that is.
+    rig.effects[0].player.vfx = 1;
+    static_cast<void>(rig.run(1, 0.125F));
+    rig.effects[0].player.restarts += 1;
+    rig.effects[0].rotation = {0, 0.6F, 0, 0.6F};
+    static_cast<void>(rig.run(1, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.emittersLeftOut == 1 && rig.frame.firstLeftOut->why == LeftOut::Unsound);
+    rig.effects[0].rotation = {0, 0, 0, 1};
+    static_cast<void>(rig.run(1, 0.125F));
+    RAWFRAME_EXPECT(rig.frame.emittersLeftOut == 0);
 }
 
 RAWFRAME_TEST(ALitEffectKnowsItsBody) {
