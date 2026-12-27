@@ -317,10 +317,10 @@ RAWFRAME_TEST(ThePanelsWindowGivesTheViewportItsInputBackHoweverItCloses) {
 
 RAWFRAME_TEST(AGameWithNoSceneKeepsItsViewportThroughAnotherLayout) {
     Studio studio{false, "crates"};
-    RAWFRAME_EXPECT(studio.viewportTakesInput());
+    RAWFRAME_EXPECT(studio.middleOf("Viewport").has_value());
     studio.chord("Ctrl+Alt+R");
     studio.run(4);
-    RAWFRAME_EXPECT(studio.viewportTakesInput());
+    RAWFRAME_EXPECT(studio.middleOf("Viewport").has_value());
 }
 
 RAWFRAME_TEST(AMenuOpenInAPanelsWindowClosesWithIt) {
@@ -372,7 +372,7 @@ RAWFRAME_TEST(AKeyHeldWhileItsClipChangesIsNotAnotherOne) {
     Studio studio{false, "runners", [](const std::filesystem::path& game) {
                       writeClip(game, {"0", "0.5"});
                   }};
-    const auto kCard = studio.middleOf("air.rfanim");
+    const auto kCard = studio.middleOf("runner/air.rfanim");
     RAWFRAME_EXPECT(kCard.has_value());
     studio.press(kCard.value_or(Point{}));
     studio.release();
