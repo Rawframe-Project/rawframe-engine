@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 1997-2026 Sam Lantinga <slouken@libsdl.org> (SDL)
 //
 // Gamepads on macOS and iOS through GameController (apple_pad.h), for
 // the pad tracker (pad_tracker.h): the controllers with an extended gamepad
@@ -15,7 +16,11 @@
 // macOS 11.3 or iOS 14.5; before it, no pad is found. The motors are
 // CoreHaptics' (apple_rumble.m). Motion is GCMotion's: its handler,
 // called on the main queue, posts each sample, acceleration from g to
-// m/s^2 and both turned into the contract's frame as SDL turns them.
+// m/s^2 and both turned into the contract's frame.
+//
+// Theirs: how the rotation rate and the acceleration are turned, from
+// SDL's src/joystick/apple/SDL_mfijoystick.m. Ours: all the rest.
+// Their license is in LICENSES/Zlib-SDL.txt.
 
 #include "apple_pad.h"
 

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// A HID gamepad's controls from the capabilities of its input report,
-// numbered as DirectInput numbers them so that SDL's Windows mappings
-// apply, and its reports read into them. Everything here takes plain
-// values, which a device hands over and which the reading must hold up
-// against, so it is tested on Linux as well as Windows and fuzzed; win32_hid.c
-// reads the device through Windows' HID parser and hands them on.
+// A HID gamepad's controls from the capabilities of its input report, and
+// its reports read into them. The numbering alone is SDL's, which numbers
+// DirectInput's controls: its Windows mappings count on it. The code is
+// ours. Everything here takes plain values, which a device hands over and
+// which the reading must hold up against, so it is tested on Linux as
+// well as Windows and fuzzed; win32_hid.c reads the device through
+// Windows' HID parser and hands them on.
 
 #ifndef MAUL_WINDOW_SRC_HID_CONTROLS_H
 #define MAUL_WINDOW_SRC_HID_CONTROLS_H

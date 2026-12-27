@@ -112,8 +112,9 @@ public class Activity extends NativeActivity {
         if (shown) {
             field.requestFocus();
             // Android 11 can keep a view it no longer serves and refuse the
-            // keyboard for the focused one; isActive() checks the focus
-            // first, as AndroidX does before Android 12L fixed it.
+            // keyboard for the focused one, until Android 12L; isActive()
+            // makes the manager check the focus first. AndroidX makes the
+            // same call; none of its code is here.
             manager.isActive();
             refused = !manager.showSoftInput(field, 0);
         } else {

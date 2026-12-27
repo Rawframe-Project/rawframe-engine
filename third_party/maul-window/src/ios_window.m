@@ -199,6 +199,14 @@ static void Created(mwinContext* context, uint32_t slot, mwinOutcome outcome)
     }
 }
 
+static void SetBackground(UIWindow* window, uint32_t color)
+{
+    window.backgroundColor = [UIColor colorWithRed:(CGFloat)(color >> 24) / 255.0
+                                             green:(CGFloat)((color >> 16) & 0xFFu) / 255.0
+                                              blue:(CGFloat)((color >> 8) & 0xFFu) / 255.0
+                                             alpha:1.0];
+}
+
 // Makes a window on a scene, which it holds.
 static void Attach(mwinIOSPlatform* platform, uint32_t slot, UIWindowScene* scene)
 {
@@ -212,7 +220,7 @@ static void Attach(mwinIOSPlatform* platform, uint32_t slot, UIWindowScene* scen
         // Opaque from the start: the system's hit test passes over a
         // window that shows nothing, as one does before its view's layer
         // first presents, and its touches would go to what is behind it.
-        made.backgroundColor = UIColor.blackColor;
+        SetBackground(made, core->def.background);
         UIView* view = mwinIOSCreateView(platform, slot, made.bounds);
         window->scene = scene;
         window->window = made;
@@ -444,6 +452,9 @@ static int CarryOut(mwinContext* context, uint32_t slot, const mwinRequest* requ
         return mwin_outcomeDone;
     case mwin_requestVisible:
         Show(platform, slot, request->value.visible);
+        return mwin_outcomeDone;
+    case mwin_requestBackground:
+        SetBackground(window->window, request->value.background);
         return mwin_outcomeDone;
     case mwin_requestFocus:
         [window->window makeKeyWindow];

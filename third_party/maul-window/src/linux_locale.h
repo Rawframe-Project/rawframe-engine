@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Sirac Ozmen
 //
-// The preferred locales on Linux, from the environment as glibc reads
-// it for messages: the LANGUAGE list in order,
-// unless the messages locale is C, then the messages locale, the first
-// of LC_ALL, LC_MESSAGES and LANG that is set.
+// The preferred locales on Linux, from the environment. The variables
+// mean what they mean to the GNU C Library's messages, read by code of
+// our own: the LANGUAGE list in order, unless the messages locale is C,
+// then the messages locale, the first of LC_ALL, LC_MESSAGES and LANG
+// that is set.
 
 #ifndef MAUL_WINDOW_SRC_LINUX_LOCALE_H
 #define MAUL_WINDOW_SRC_LINUX_LOCALE_H

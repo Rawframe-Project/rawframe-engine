@@ -63,8 +63,8 @@ size_t mwinX11OutputPropertyBytes(const xcb_randr_get_output_property_reply_t* r
 // the protocol defines it.
 xcb_input_xi_query_device_reply_t* mwinX11CheckDevices(xcb_input_xi_query_device_reply_t* reply);
 
-// The device infos of a checked reply, and an info's classes, walked
-// as libxcb's iterators are, by the length each gives.
+// The device infos of a checked reply, and an info's classes, walked by
+// the length each gives.
 typedef struct mwinX11Devices
 {
     const xcb_input_xi_device_info_t* data;

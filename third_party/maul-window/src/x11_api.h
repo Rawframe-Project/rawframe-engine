@@ -58,6 +58,8 @@ typedef struct mwinX11Api
     typeof(xcb_change_window_attributes)* changeWindowAttributes;
     typeof(xcb_create_pixmap)* createPixmap;
     typeof(xcb_free_pixmap)* freePixmap;
+    typeof(xcb_alloc_color)* allocColor;
+    typeof(xcb_alloc_color_reply)* allocColorReply;
     typeof(xcb_create_gc)* createGc;
     typeof(xcb_free_gc)* freeGc;
     typeof(xcb_put_image)* putImage;
