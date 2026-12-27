@@ -82,10 +82,10 @@ std::string endpointAt(std::uint16_t port) {
 /// Has `listener` listen on the loopback, and its port. Only the listening
 /// takes a port, so where another program had the free one first, the next is
 /// tried.
-std::uint16_t listening(auto& listener) {
+std::uint16_t listening(auto& listener, const std::string& host = "127.0.0.1:") {
     for (int tries = 0; tries < 16; ++tries) {
         const std::uint16_t kPort = freePort();
-        const result::Status kListens = listener.listen({endpointAt(kPort)});
+        const result::Status kListens = listener.listen({host + std::to_string(kPort)});
         if (kListens.has_value()) {
             return kPort;
         }
@@ -256,7 +256,8 @@ RAWFRAME_TEST(TheContractOverQuic) {
     Pair pair;
     auto server = *pair.server->provider(kProfile);
     auto client = *pair.client->provider(kProfile);
-    const std::uint16_t kPort = listening(*server);
+    // The address the client dials, written as one of version 6.
+    const std::uint16_t kPort = listening(*server, "[::ffff:127.0.0.1]:");
     RAWFRAME_EXPECT(!client->listen({endpointAt(0)}).has_value());
     RAWFRAME_EXPECT(!server->connect({endpointAt(kPort)}).has_value());
 

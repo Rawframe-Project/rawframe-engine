@@ -101,6 +101,24 @@ bool browsersOn(const QuicSettings& settings, const network::ProviderProfile& pr
     return settings.webTransport && profile.application == network::kGameApplication;
 }
 
+/// An address of version 4 written as one of version 6 (`::ffff:127.0.0.1`) is
+/// that of version 4: peers come from it as such, and MsQuic compares the two.
+void versionFourAsSuch(QUIC_ADDR& address) noexcept {
+    constexpr std::array<std::uint8_t, 12> kMapped{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+    if (QuicAddrGetFamily(&address) != QUIC_ADDRESS_FAMILY_INET6 ||
+        std::memcmp(&address.Ipv6.sin6_addr, kMapped.data(), kMapped.size()) != 0) {
+        return;
+    }
+    const std::uint16_t kPort = QuicAddrGetPort(&address);
+    std::array<std::uint8_t, 4> last{};
+    std::memcpy(
+        last.data(), reinterpret_cast<const std::uint8_t*>(&address.Ipv6.sin6_addr) + kMapped.size(), last.size());
+    address = QUIC_ADDR{};
+    QuicAddrSetFamily(&address, QUIC_ADDRESS_FAMILY_INET);
+    QuicAddrSetPort(&address, kPort);
+    std::memcpy(&address.Ipv4.sin_addr, last.data(), last.size());
+}
+
 struct HostPort {
     std::string host;
     std::uint16_t port = 0;
@@ -138,11 +156,70 @@ struct QuicNetwork::State {
     /// each provider adds its own and takes it away as it goes.
     std::mutex coresMutex;
     std::vector<Core*> cores;
+    /// Those of providers that are gone, whose peers have not all heard of it.
+    struct Leaving {
+        std::unique_ptr<Core> core;
+        std::chrono::steady_clock::time_point until;
+    };
+    std::vector<Leaving> leaving;
+
+    /// Keeps the core of a provider that is gone, for a second at most once
+    /// somebody waits for it: so the wait is the network's own, one for all its
+    /// providers, not that of each who gives one back.
+    void leave(std::unique_ptr<Core> core) {
+        const std::lock_guard kLock{coresMutex};
+        std::erase(cores, core.get());
+        leaving.push_back(
+            {.core = std::move(core), .until = std::chrono::steady_clock::now() + std::chrono::seconds{1}});
+        std::erase_if(leaving, [](const Leaving& each) {
+            return letGo(*each.core, std::chrono::steady_clock::time_point::min());
+        });
+    }
+
+    /// Waits until nothing holds what the providers that are gone held.
+    void finishLeaving() {
+        std::vector<Leaving> all;
+        {
+            const std::lock_guard kLock{coresMutex};
+            all.swap(leaving);
+        }
+        for (const Leaving& each : all) {
+            if (!letGo(*each.core, each.until)) {
+                // How long MsQuic would wait for a peer to hear of the end hangs
+                // on what that one says of its way here.
+                {
+                    const std::lock_guard kLock{each.core->mutex};
+                    for (const auto& [id, connection] : each.core->connections) {
+                        if (connection->handle != nullptr) {
+                            api->ConnectionShutdown(
+                                connection->handle, QUIC_CONNECTION_SHUTDOWN_FLAG_SILENT, kGoneCode);
+                        }
+                    }
+                }
+                static_cast<void>(letGo(*each.core, std::chrono::steady_clock::time_point::max()));
+            }
+        }
+    }
+
+    /// Whether MsQuic has let go of all of `core`'s connections by `until`.
+    static bool letGo(Core& core, std::chrono::steady_clock::time_point until) {
+        std::unique_lock lock{core.mutex};
+        while (core.liveHandles != 0) {
+            const auto kNow = std::chrono::steady_clock::now();
+            if (kNow >= until) {
+                return false;
+            }
+            static_cast<void>(core.finished.wait_for(lock, std::min(until - kNow, kLongestWait)));
+        }
+        return true;
+    }
+    static constexpr std::chrono::steady_clock::duration kLongestWait = std::chrono::hours{1};
 
     State() = default;
     State(const State&) = delete;
     State& operator=(const State&) = delete;
     ~State() {
+        finishLeaving();
         if (registration != nullptr) {
             api->RegistrationClose(registration);
         }
@@ -162,10 +239,6 @@ public:
     }
 
     ~QuicProvider() override {
-        {
-            const std::lock_guard kLock{network_->coresMutex};
-            std::erase(network_->cores, core_.get());
-        }
         HQUIC listener = nullptr;
         {
             const std::lock_guard kLock{core_->mutex};
@@ -181,29 +254,7 @@ public:
             // Waits for the listener to stop, so nothing new is accepted.
             core_->api->ListenerClose(listener);
         }
-        {
-            std::unique_lock lock{core_->mutex};
-            const auto kLetGo = [this] {
-                return core_->liveHandles == 0;
-            };
-            // A second for the peers to hear of it. How long MsQuic would wait
-            // for one hangs on what that one says of its way here.
-            if (!core_->finished.wait_for(lock, std::chrono::seconds{1}, kLetGo)) {
-                for (const auto& [id, connection] : core_->connections) {
-                    if (connection->handle != nullptr) {
-                        core_->api->ConnectionShutdown(
-                            connection->handle, QUIC_CONNECTION_SHUTDOWN_FLAG_SILENT, kGoneCode);
-                    }
-                }
-                core_->finished.wait(lock, kLetGo);
-            }
-        }
-        if (core_->serverConfiguration != nullptr) {
-            core_->api->ConfigurationClose(core_->serverConfiguration);
-        }
-        if (core_->clientConfiguration != nullptr) {
-            core_->api->ConfigurationClose(core_->clientConfiguration);
-        }
+        network_->leave(std::move(core_));
     }
 
     result::Status listen(const network::Endpoint& endpoint) override {
@@ -224,6 +275,9 @@ public:
             return fail(
                 result::ErrorClass::InvalidArgument, QuicError::BadEndpoint, "a listen address is an IP literal");
         }
+        versionFourAsSuch(address);
+        // One that is gone may hold the very port until its peers have heard.
+        network_->finishLeaving();
         const std::lock_guard kLock{core_->mutex};
         if (core_->listener != nullptr) {
             return refuse(
@@ -711,9 +765,6 @@ result::Result<std::unique_ptr<network::Provider>> QuicNetwork::provider(const n
         core->clientConfiguration =
             openConfiguration(*state_->api, state_->registration, state_->settings, profile, credential, false);
         if (core->clientConfiguration == nullptr) {
-            if (core->serverConfiguration != nullptr) {
-                state_->api->ConfigurationClose(core->serverConfiguration);
-            }
             return fail(
                 result::ErrorClass::Unavailable, QuicError::Unavailable, "MsQuic refused a client configuration");
         }
