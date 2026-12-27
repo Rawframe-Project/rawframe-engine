@@ -106,6 +106,8 @@ public:
     [[nodiscard]] const std::optional<network::Accept>& accept() const noexcept;
     /// Why the server refused this client, if it did.
     [[nodiscard]] std::optional<network::RejectReason> rejection() const noexcept;
+    /// What the server said beside it, empty for nothing: a stranger's words.
+    [[nodiscard]] std::string_view rejectionSaid() const noexcept;
     /// Whether the server said it is stopping.
     [[nodiscard]] bool serverStopping() const noexcept;
     /// Why the server ended this session, if it did.

@@ -632,6 +632,17 @@ result::Result<std::unique_ptr<ReplicationServer>> ReplicationServer::create(net
         state->predicted.push_back(static_cast<std::size_t>(kCodec - kTable.begin()));
     }
     state->scope = scopeFingerprint(state->settings.predicted);
+    // A client may ask for smaller datagrams than this side's. One that no value
+    // of a component goes into would never get it, and nothing would say so.
+    const auto& kTable = state->settings.table.components;
+    if (const auto kLargest = std::ranges::max_element(kTable, {}, &ComponentCodec::wireSize);
+        kLargest != kTable.end()) {
+        const std::size_t kLeast = kLargest->wireSize() + kRecordHead + kStateHeaderRoom;
+        const auto kId = schema::formatStableIdText(kLargest->component.value);
+        sessions.requireDatagram(kLeast,
+                                 "component " + std::string{kId.data(), kId.size()} + " needs datagrams of " +
+                                     std::to_string(kLeast) + " bytes, and this client asked for smaller ones");
+    }
     return std::make_unique<ReplicationServer>(std::move(state));
 }
 

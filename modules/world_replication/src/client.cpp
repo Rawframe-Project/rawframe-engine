@@ -75,6 +75,7 @@ struct ReplicationClient::State {
 
     std::optional<network::ConnectionId> connection;
     std::optional<network::RejectReason> rejection;
+    std::string rejectionSaid;
     bool serverStopping = false;
     std::optional<network::Termination> termination;
     bool ended = false;
@@ -854,6 +855,7 @@ result::Status ReplicationClient::connect(const network::Endpoint& endpoint, con
     // Asked again, what the server said before is no longer the answer, nor
     // an attempt that ended unanswered.
     state_->rejection.reset();
+    state_->rejectionSaid.clear();
     state_->termination.reset();
     state_->serverStopping = false;
     state_->ended = false;
@@ -923,6 +925,7 @@ void ReplicationClient::pump() {
             break;
         case network::SessionEventKind::Rejected:
             state.rejection = event.reject.reason;
+            state.rejectionSaid = event.reject.message;
             break;
         case network::SessionEventKind::Ended:
             state.end();
@@ -955,6 +958,10 @@ bool ReplicationClient::admitted() const noexcept {
 
 std::optional<network::RejectReason> ReplicationClient::rejection() const noexcept {
     return state_->rejection;
+}
+
+std::string_view ReplicationClient::rejectionSaid() const noexcept {
+    return state_->rejectionSaid;
 }
 
 bool ReplicationClient::serverStopping() const noexcept {

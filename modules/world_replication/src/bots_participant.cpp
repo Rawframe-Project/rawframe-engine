@@ -61,7 +61,7 @@ std::string_view wordsOf(network::RejectReason reason) noexcept {
     case network::RejectReason::Capacity:
         return "the server refused: it is full";
     case network::RejectReason::Malformed:
-        return "the server refused: it could not read this client's hello";
+        return "the server refused: it does not take what this client asks for";
     case network::RejectReason::Unavailable:
         return "the server refused: it lets no one in now";
     }
@@ -424,7 +424,8 @@ public:
                                      kRefusedByServer,
                                      wordsOf(*kRefusal),
                                      {diagnostics::field("bot", static_cast<std::uint64_t>(&bot - bots_.data())),
-                                      diagnostics::field("engine", network::engineVersion())});
+                                      diagnostics::field("engine", network::engineVersion()),
+                                      diagnostics::field("said", bot.client->rejectionSaid())});
                     }
                     bot.refusal = kRefusal;
                 }

@@ -282,6 +282,8 @@ struct Options {
     /// The server's own player's ticket, and what the client offers.
     std::vector<std::byte> ownTicket;
     std::vector<std::byte> offered;
+    /// The largest datagram the client asks for.
+    std::uint64_t datagram = 1100;
     /// The player's input is an Aim, naming an entity, not a Steer.
     bool aiming = false;
     /// Where the client's game messages go; the game's lane is declared,
@@ -420,7 +422,7 @@ struct Scenario {
                             ->connect({"server"},
                                       network::Hello{.compatibility = compatibility(),
                                                      .ticket = options.offered,
-                                                     .maximumDatagram = 1100,
+                                                     .maximumDatagram = options.datagram,
                                                      .maximumFrame = 4096})
                             .has_value());
     }

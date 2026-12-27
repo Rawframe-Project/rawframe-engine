@@ -551,6 +551,20 @@ RAWFRAME_TEST(ABudgetPastItsBoundsIsRefused) {
     };
     const std::size_t kLeast = positionCodec().wireSize() + 42;
     RAWFRAME_EXPECT(kHolding(kLeast).has_value() && !kHolding(kLeast - 1).has_value());
+    // Nor would a client whose datagrams do not hold one: it is told so.
+    const auto kAsking = [](std::uint64_t datagram) {
+        Scenario asking{{}, {.datagram = datagram}};
+        for (int step = 0; step < 30; ++step) {
+            asking.step(Steer{1, 0});
+        }
+        return std::pair{asking.client->rejection(), std::string{asking.client->rejectionSaid()}};
+    };
+    const std::size_t kLargest =
+        std::max({positionCodec().wireSize(), steerCodec().wireSize(), aimCodec().wireSize()}) + 42;
+    RAWFRAME_EXPECT(!kAsking(kLargest).first.has_value());
+    const auto [kRefused, kSaid] = kAsking(kLargest - 1);
+    RAWFRAME_EXPECT(kRefused == network::RejectReason::Malformed &&
+                    kSaid.contains("needs datagrams of " + std::to_string(kLargest) + " bytes"));
 }
 
 RAWFRAME_TEST(APredictingClientRunsAheadAndIsConfirmed) {
