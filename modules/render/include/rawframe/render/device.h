@@ -35,6 +35,7 @@
 // Maul RHI's own; only the rendering cluster (render, render_canvas,
 // render_scene) includes its headers and so can use one.
 struct mrhiDevice;
+struct mrhiTestDriverDef;
 
 namespace rawframe::render {
 
@@ -144,6 +145,9 @@ struct DeviceSettings {
     /// all else that the one worker has to do.
     execution::Executor* builders = nullptr;
     execution::OwnerId builder;
+    /// Adapters without a GPU in place of the system's, for tests; outlive the
+    /// device. Only a build with tests has the driver they run on.
+    const mrhiTestDriverDef* tested = nullptr;
 };
 
 /// The most pipelines compiled at a time while a game plays, which has a use
@@ -215,6 +219,8 @@ reservable(std::uint64_t bytes, std::uint64_t budget, std::uint64_t used) noexce
 /// What the device was opened on.
 struct AdapterDescription {
     std::string name;
+    /// Its driver's version as the system writes it; empty where that does not say.
+    std::string driver;
     /// The names of all that could have served, the fastest kind first.
     std::vector<std::string> found;
     /// A rasterizer running on the CPU.
@@ -236,12 +242,17 @@ struct AdapterDescription {
 };
 
 /// An adapter that made no device, and why; also a graphics card of the system
-/// that is too old for the device layer, where it lists rasterizers alone.
+/// that lacks what the device layer needs, where it lists rasterizers alone.
 struct RefusedAdapter {
     std::string name;
+    /// Its driver's version as the system writes it; empty where that does not say.
+    std::string driver;
     std::string why;
-    /// A rasterizer running on the CPU.
+    /// No graphics card: a rasterizer running on the CPU, or what a virtual machine
+    /// shows its guest.
     bool software = false;
+    /// It lacks what every device has to have, so no device was asked of it.
+    bool lacks = false;
 };
 
 /// A texture another process shares, as its maker described it: plain
@@ -341,6 +352,9 @@ public:
     [[nodiscard]] const std::optional<AdapterDescription>& adapter() const noexcept;
     /// Those that made no device, in the order they were tried.
     [[nodiscard]] std::span<const RefusedAdapter> refusedAdapters() const noexcept;
+    /// The adapters there are that the device layer cannot use, whichever serves:
+    /// their names, their drivers and what they lack.
+    [[nodiscard]] std::span<const RefusedAdapter> leftOutAdapters() const noexcept;
 
     /// The device, once ready; for the rendering cluster only.
     [[nodiscard]] mrhiDevice* native() const noexcept;

@@ -34,6 +34,7 @@ namespace {
 constexpr diagnostics::EventIdentity kReady{"render", "device_ready"};
 constexpr diagnostics::EventIdentity kAdapterNotFound{"render", "adapter_not_found"};
 constexpr diagnostics::EventIdentity kAdapterRefused{"render", "adapter_refused"};
+constexpr diagnostics::EventIdentity kAdapterLeftOut{"render", "adapter_left_out"};
 constexpr diagnostics::EventIdentity kUnavailable{"render", "device_unavailable"};
 constexpr diagnostics::EventIdentity kLost{"render", "device_lost"};
 constexpr diagnostics::EventIdentity kPlayerTold{"render", diagnostics::kPlayerToldCode};
@@ -242,7 +243,11 @@ public:
 
     void stopped(std::string why) noexcept override {
         if (!ended_.has_value() && device_ != nullptr && device_->adapter().has_value()) {
-            ended_ = Unavailable{.card = device_->adapter()->name, .stopped = true, .why = std::move(why), .log = log_};
+            ended_ = Unavailable{.card = device_->adapter()->name,
+                                 .driver = device_->adapter()->driver,
+                                 .stopped = true,
+                                 .why = std::move(why),
+                                 .log = log_};
         }
     }
 
@@ -425,9 +430,12 @@ private:
                 emitter_.log(diagnostics::Severity::Error,
                              kAdapterRefused,
                              "a graphics card made no device: the next one is tried, if there is one",
-                             {diagnostics::field("adapter", refused.name), diagnostics::field("why", refused.why)});
+                             {diagnostics::field("adapter", refused.name),
+                              diagnostics::field("driver", refused.driver),
+                              diagnostics::field("why", refused.why)});
             }
             if (!kOpen.has_value()) {
+                sayLeftOut();
                 unavailable(kOpen.error());
                 device_.reset();
                 return;
@@ -436,6 +444,7 @@ private:
                 return;
             }
             opened_ = true;
+            sayLeftOut();
             std::string found;
             for (const std::string& name : device_->adapter()->found) {
                 found += (found.empty() ? "" : "; ") + name;
@@ -454,6 +463,7 @@ private:
                          kSlow ? "the device is ready, but the processor draws: no graphics card could be used"
                                : "the device is ready",
                          {diagnostics::field("adapter", device_->adapter()->name),
+                          diagnostics::field("driver", device_->adapter()->driver),
                           diagnostics::field("found", found),
                           diagnostics::field("software", device_->adapter()->software),
                           diagnostics::field(
@@ -528,25 +538,38 @@ private:
                      {diagnostics::field("reason", std::string{error.description()})});
     }
 
-    /// Why, and the system's Vulkan devices when the device layer listed
-    /// none, which a device below its floor says.
+    /// The adapters the device layer cannot use, whether another serves or none.
+    void sayLeftOut() noexcept {
+        for (const RefusedAdapter& kEach : device_->leftOutAdapters()) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kAdapterLeftOut,
+                         "an adapter is there that the device layer cannot use",
+                         {diagnostics::field("adapter", kEach.name),
+                          diagnostics::field("driver", kEach.driver),
+                          diagnostics::field("why", kEach.why)});
+        }
+    }
+
+    /// Why, and the adapters left out when the device layer listed none.
     void unavailable(const result::Error& error) noexcept {
         std::string_view seen;
         for (const result::ContextField& each : error.context()) {
-            seen = each.key == "vulkan" ? std::string_view{each.value} : seen;
+            seen = each.key == "left_out" ? std::string_view{each.value} : seen;
         }
         emitter_.log(diagnostics::Severity::Error,
                      kUnavailable,
                      "no device could be had: nothing is drawn",
                      {diagnostics::field("reason", std::string{error.description()}),
-                      diagnostics::field("vulkanDevices", std::string{seen})});
+                      diagnostics::field("leftOut", std::string{seen})});
         failure_ = std::string{error.description()} +
-                   (seen.empty() ? std::string{} : " (the system's Vulkan devices: " + std::string{seen} + ")");
+                   (seen.empty() ? std::string{} : " (left out: " + std::string{seen} + ")");
         // Of several cards the first: the one that should have drawn. Told as
         // the program ends, which one that is nothing without its view does.
         const std::span<const RefusedAdapter> kRefused =
             device_ != nullptr ? device_->refusedAdapters() : std::span<const RefusedAdapter>{};
         ended_ = Unavailable{.card = kRefused.empty() ? std::string{} : kRefused.front().name,
+                             .driver = kRefused.empty() ? std::string{} : kRefused.front().driver,
+                             .lacks = !kRefused.empty() && kRefused.front().lacks,
                              .why = kRefused.empty() ? *failure_ : kRefused.front().why,
                              .log = log_};
         if (says_ && context_ != nullptr) {

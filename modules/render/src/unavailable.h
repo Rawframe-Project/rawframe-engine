@@ -11,6 +11,10 @@ namespace rawframe::render {
 struct Unavailable {
     /// The graphics card that made no device; empty where none was found.
     std::string card;
+    /// Its driver's version, or empty.
+    std::string driver;
+    /// It is there and lacks what the game needs.
+    bool lacks = false;
     /// It drew, and can no more.
     bool stopped = false;
     /// The program draws through Vulkan whatever its platform's own is, as one

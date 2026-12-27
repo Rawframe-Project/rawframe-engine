@@ -1,6 +1,5 @@
 #include "rawframe/render/device.h"
 
-#include "cards.h"
 #include "present.h"
 #include "rawframe/execution/companion.h"
 #include "rawframe/render/builds.h"
@@ -8,7 +7,9 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <maul-rhi/capabilities.h>
 #include <maul-rhi/device.h>
@@ -17,6 +18,7 @@
 #include <maul-rhi/pipeline.h>
 #include <maul-rhi/resources.h>
 #include <maul-rhi/surface.h>
+#include <maul-rhi/test.h>
 #include <maul-rhi/vulkan.h>
 #include <set>
 #include <span>
@@ -113,58 +115,60 @@ private:
     PFN_vkGetInstanceProcAddr entry_ = nullptr;
 };
 
-/// A Vulkan device of the system: its name, the Vulkan it offers ("1.1.128"),
-/// whether that is enough for Maul RHI, and whether it is a graphics card: no
-/// rasterizer on the CPU, and none that a virtual machine shows its guest.
-struct VulkanSeen {
-    std::string name;
-    std::string version;
-    bool enough = false;
-    bool card = false;
-};
+/// Whether `adapter` is a graphics card: no rasterizer on the CPU, and none that
+/// a virtual machine shows its guest.
+bool isCard(const mrhiAdapterInfo& adapter) noexcept {
+    // Microsoft's own, its rasterizer, which older systems do not mark; and
+    // what VMware, VirtualBox, Parallels, QEMU and virtio show a guest.
+    constexpr std::array<std::uint32_t, 7> kNoCards{0x1414, 0x15AD, 0x80EE, 0x1AB8, 0x1234, 0x1B36, 0x1AF4};
+    return adapter.kind != mrhi_adapterSoftware && adapter.kind != mrhi_adapterVirtual &&
+           !std::ranges::contains(kNoCards, adapter.vendorId);
+}
 
-/// The system's Vulkan devices: what a machine has when Maul RHI lists no
-/// adapter, which it does for any below Vulkan 1.3. None where there is no
-/// loader or no device.
-std::vector<VulkanSeen> vulkanDevicesSeen() {
-    VulkanLoader loader;
-    if (!loader.open()) {
+/// What an adapter lacks that Maul RHI leaves out.
+std::string_view lackOf(mrhiLeftOutReason reason) noexcept {
+    switch (reason) {
+    case mrhi_leftOutOpen:
+        return "the system did not open it";
+    case mrhi_leftOutVersion:
+        return "its Direct3D 12 is below feature level 12_0, or its Vulkan below 1.3";
+    case mrhi_leftOutShaderModel:
+        return "its shader model is below 6.0";
+    case mrhi_leftOutFeature:
+        return "it lacks a feature that every device has to have";
+    case mrhi_leftOutFormat:
+        return "it lacks what every device can do with a texture's format";
+    case mrhi_leftOutLimit:
+        return "one of its limits is below what every device has";
+    default:
+        return "it lacks what every device has to have";
+    }
+}
+
+/// The part of a device that was refused as it was made; empty where the driver
+/// does not say.
+std::string_view nameOf(mrhiRefusedPart part) noexcept {
+    switch (part) {
+    case mrhi_refusedOpen:
+        return "the device";
+    case mrhi_refusedQueue:
+        return "a queue";
+    case mrhi_refusedDescriptors:
+        return "descriptors";
+    case mrhi_refusedMemory:
+        return "memory";
+    case mrhi_refusedProgram:
+        return "a program of the device layer";
+    case mrhi_refusedHostMemory:
+        return "the process's memory";
+    default:
         return {};
     }
-    const auto kCreate = reinterpret_cast<PFN_vkCreateInstance>(loader.entry()(VK_NULL_HANDLE, "vkCreateInstance"));
-    const VkApplicationInfo kApplication{.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1};
-    const VkInstanceCreateInfo kCreated{.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
-                                        .pApplicationInfo = &kApplication};
-    VkInstance instance = VK_NULL_HANDLE;
-    if (kCreate == nullptr || kCreate(&kCreated, nullptr, &instance) != VK_SUCCESS) {
-        return {};
-    }
-    const auto kList =
-        reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(loader.entry()(instance, "vkEnumeratePhysicalDevices"));
-    const auto kRead =
-        reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(loader.entry()(instance, "vkGetPhysicalDeviceProperties"));
-    const auto kDestroy = reinterpret_cast<PFN_vkDestroyInstance>(loader.entry()(instance, "vkDestroyInstance"));
-    std::vector<VulkanSeen> seen;
-    std::array<VkPhysicalDevice, 8> devices{};
-    auto count = static_cast<std::uint32_t>(devices.size());
-    // VK_INCOMPLETE, a positive result, still lists the first eight.
-    if (kList != nullptr && kRead != nullptr && kList(instance, &count, devices.data()) >= VK_SUCCESS) {
-        for (std::uint32_t at = 0; at < count; ++at) {
-            VkPhysicalDeviceProperties properties{};
-            kRead(devices.at(at), &properties);
-            seen.push_back({.name = properties.deviceName,
-                            .version = std::to_string(VK_API_VERSION_MAJOR(properties.apiVersion)) + "." +
-                                       std::to_string(VK_API_VERSION_MINOR(properties.apiVersion)) + "." +
-                                       std::to_string(VK_API_VERSION_PATCH(properties.apiVersion)),
-                            .enough = properties.apiVersion >= VK_API_VERSION_1_3,
-                            .card = properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU &&
-                                    properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU});
-        }
-    }
-    if (kDestroy != nullptr) {
-        kDestroy(instance, nullptr);
-    }
-    return seen;
+}
+
+/// The system's own answer, as its documentation writes it.
+std::string answerOf(std::int32_t native) {
+    return std::format("0x{:08X}", static_cast<std::uint32_t>(native));
 }
 
 /// The Vulkan objects a runtime made, which Maul RHI adopts and never ends:
@@ -326,12 +330,14 @@ struct Device::State {
     struct Serving {
         mrhiAdapterId id{};
         std::string name;
+        std::string driver;
         bool software = false;
     };
     std::vector<Serving> serving;
     std::size_t next = 0;
     std::vector<std::string> names;
     std::vector<RefusedAdapter> refused;
+    std::vector<RefusedAdapter> leftOut;
     /// Whether the last search was for every adapter, not the best alone.
     bool searchedAll = false;
     /// The first surface associated before the adapters were asked for.
@@ -471,7 +477,10 @@ struct Device::State {
             if (mrhiAdapter_GetInfo(instance, kEach, &info) == mrhi_success &&
                 (settings.adapters != Adapters::Software || info.kind == mrhi_adapterSoftware)) {
                 names.emplace_back(info.name, info.nameLength);
-                serving.push_back({.id = kEach, .name = names.back(), .software = info.kind == mrhi_adapterSoftware});
+                serving.push_back({.id = kEach,
+                                   .name = names.back(),
+                                   .driver = std::string{info.driverVersion, info.driverVersionLength},
+                                   .software = info.kind == mrhi_adapterSoftware});
             }
         }
         // One refused before, by a search for the best alone, is not tried again.
@@ -480,6 +489,7 @@ struct Device::State {
                 serving.erase(kAt);
             }
         }
+        readLeftOut();
         const auto kNamed = adapterNamed(names, settings.adapter);
         if (!kNamed.has_value() && settings.adapters != Adapters::Software) {
             refuseUnlisted();
@@ -493,32 +503,60 @@ struct Device::State {
         return left();
     }
 
-    /// Where rasterizers alone are listed, the system's graphics cards that are
-    /// too old for Maul RHI, which leaves them out, count as refused.
+    /// The adapters the last search left out.
+    void readLeftOut() {
+        std::array<mrhiLeftOutAdapter, MRHI_MAX_LEFT_OUT_ADAPTERS> found{};
+        std::size_t count = 0;
+        leftOut.clear();
+        if (mrhiInstance_GetLeftOutAdapters(instance, found.data(), found.size(), &count) != mrhi_success) {
+            return;
+        }
+        for (const mrhiLeftOutAdapter& kEach : std::span{found}.first(std::min(count, found.size()))) {
+            std::string why{lackOf(kEach.reason)};
+            if (kEach.nativeResult != 0) {
+                why.append(": ").append(answerOf(kEach.nativeResult));
+            }
+            leftOut.push_back({.name = std::string{kEach.info.name, kEach.info.nameLength},
+                               .driver = std::string{kEach.info.driverVersion, kEach.info.driverVersionLength},
+                               .why = std::move(why),
+                               .software = !isCard(kEach.info),
+                               .lacks = true});
+        }
+    }
+
+    /// Where rasterizers alone are listed, the system's graphics cards that Maul
+    /// RHI leaves out count as refused. One that cannot present to the window, as
+    /// under Xvfb, is not among them: it refused nothing, and a rasterizer may
+    /// draw.
     void refuseUnlisted() {
         if (!refused.empty() || !std::ranges::all_of(serving, &Serving::software)) {
             return;
         }
-#if defined(_WIN32)
-        for (std::string& name : cardsOfWindows()) {
-            refused.push_back({.name = std::move(name),
-                               .why = "no Direct3D 12 device of feature level 12_0 and shader model 6 opens on it: the "
-                                      "card or its driver is too old"});
-        }
-#else
-        for (VulkanSeen& each : vulkanDevicesSeen()) {
-            // One new enough is left out where it cannot present to the window,
-            // as under Xvfb: it refused nothing, and a rasterizer may draw.
-            if (each.card && !each.enough) {
-                refused.push_back({.name = std::move(each.name),
-                                   .why = "it offers Vulkan " + each.version +
-                                          " where 1.3 is needed: the card or its driver is too old"});
-            }
-        }
-#endif
+        std::ranges::copy_if(leftOut, std::back_inserter(refused), [](const RefusedAdapter& each) {
+            return !each.software;
+        });
         if (!refused.empty()) {
             failure = refuse(result::ErrorClass::Unavailable, RenderError::Device, refused.front().why).error();
         }
+    }
+
+    /// Why the device asked for last was refused, with what the driver tells.
+    result::Error refusal(std::string_view why, mrhiResult outcome) const {
+        result::Error made = failed(why, outcome).error();
+        mrhiDeviceRefusal told{};
+        if (mrhiInstance_GetDeviceRefusal(instance, &told) != mrhi_success || told.result == mrhi_success) {
+            return made;
+        }
+        if (const std::string_view kPart = nameOf(told.part); !kPart.empty()) {
+            made = std::move(made).withContext("part", std::string{kPart});
+        }
+        if (told.size != 0) {
+            made = std::move(made).withContext("size", std::to_string(told.size));
+        }
+        if (told.nativeResult != 0) {
+            made = std::move(made).withContext("native", answerOf(told.nativeResult));
+        }
+        return made;
     }
 
     /// Whether one is left that may be tried. After a GPU that made no device no
@@ -581,8 +619,9 @@ struct Device::State {
         for (const result::ContextField& each : why.context()) {
             reason.append(": ").append(each.value);
         }
+        const Serving& kTried = serving[next - 1];
         refused.push_back(
-            {.name = serving[next - 1].name, .why = std::move(reason), .software = serving[next - 1].software});
+            {.name = kTried.name, .driver = kTried.driver, .why = std::move(reason), .software = kTried.software});
         adapter.reset();
         if (left() || !searchedAll) {
             failure = why.clone();
@@ -629,11 +668,11 @@ struct Device::State {
             }
             result::Error none = refuse(result::ErrorClass::NotFound, RenderError::NoAdapter, noneWhy()).error();
             std::string seen;
-            for (const VulkanSeen& kEach : vulkanDevicesSeen()) {
-                seen += (seen.empty() ? "" : ", ") + kEach.name + " " + kEach.version;
+            for (const RefusedAdapter& kEach : leftOut) {
+                seen += (seen.empty() ? "" : ", ") + kEach.name + " (" + kEach.why + ")";
             }
             if (!seen.empty()) {
-                none = std::move(none).withContext("vulkan", seen);
+                none = std::move(none).withContext("left_out", seen);
             }
             return fail(std::move(none));
         }
@@ -657,6 +696,7 @@ struct Device::State {
             return failed("the adapter's features could not be read", kRead);
         }
         adapter = AdapterDescription{.name = std::string{info.name, info.nameLength},
+                                     .driver = std::string{info.driverVersion, info.driverVersionLength},
                                      .found = names,
                                      .software = info.kind == mrhi_adapterSoftware,
                                      .blockCompression = features.textureCompressionBc,
@@ -731,7 +771,7 @@ struct Device::State {
         mrhiRequestId request{};
         if (const mrhiResult kMade = mrhiCreateDevice(instance, &def, &device, &request); kMade != mrhi_success) {
             device = nullptr;
-            return failed("the device could not be made", kMade);
+            return std::unexpected<result::Error>{refusal("the device could not be made", kMade)};
         }
         phase = Phase::Opening;
         return {};
@@ -770,8 +810,11 @@ result::Result<std::unique_ptr<Device>> Device::request(const DeviceSettings& se
         RAWFRAME_TRY(state->adoptInstance());
         return std::unique_ptr<Device>{new Device{std::move(state)}};
     }
-    const mrhiInstanceDef kInstance = mrhiDefaultInstanceDef();
-    if (const mrhiResult kMade = mrhiCreateInstance(&kInstance, &state->instance); kMade != mrhi_success) {
+    mrhiInstanceDef instance = mrhiDefaultInstanceDef();
+    if (settings.tested != nullptr) {
+        instance.next = &settings.tested->chain;
+    }
+    if (const mrhiResult kMade = mrhiCreateInstance(&instance, &state->instance); kMade != mrhi_success) {
         state->instance = nullptr;
         return failed("the device layer could not start", kMade);
     }
@@ -791,8 +834,19 @@ result::Result<bool> Device::open() {
         if (record.kind == mrhi_instanceAdaptersFound && state.phase == Phase::Finding) {
             RAWFRAME_TRY(state.found(record));
         } else if (record.kind == mrhi_instanceDeviceReady && state.phase == Phase::Opening) {
+            std::optional<result::Error> why;
             if (record.outcome != mrhi_success) {
-                const result::Error kWhy = failed("the device did not open", record.outcome).error();
+                why = state.refusal("the device did not open", record.outcome);
+            } else if (const mrhiResult kPrepared = mrhiDevice_PrepareIndirect(state.device, true, true);
+                       kPrepared != mrhi_success) {
+                // Asked here, before any pipeline: a frame that needs them would be
+                // refused, and nothing drawn from then on.
+                why = failed("the card's driver refuses a program that draws and dispatches counted by the card need",
+                             kPrepared)
+                          .error();
+            }
+            if (why.has_value()) {
+                const result::Error& kWhy = *why;
                 if (state.settings.vulkan != nullptr) {
                     RAWFRAME_TRY(state.fail(kWhy.clone()));
                 }
@@ -825,6 +879,10 @@ const std::optional<AdapterDescription>& Device::adapter() const noexcept {
 
 std::span<const RefusedAdapter> Device::refusedAdapters() const noexcept {
     return state_->refused;
+}
+
+std::span<const RefusedAdapter> Device::leftOutAdapters() const noexcept {
+    return state_->leftOut;
 }
 
 mrhiDevice* Device::native() const noexcept {

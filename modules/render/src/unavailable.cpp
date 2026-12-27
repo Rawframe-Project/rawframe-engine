@@ -14,6 +14,7 @@ struct Words {
     std::string_view language;
     std::string_view title;
     std::string_view refused;
+    std::string_view lacks;
     std::string_view stopped;
     std::string_view none;
     std::string_view mend;
@@ -24,6 +25,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "en",
      .title = "The graphics card has a problem",
      .refused = "{} could not be started, so nothing can be drawn.",
+     .lacks = "{} does not have what this game needs. The card or its driver is too old.",
      .stopped = "{} stopped drawing, so the game had to end.",
      .none = "No graphics card was found that can be used. One with {} is needed.",
      .mend = "Install the newest driver from the maker of the card, restart the computer and try again.",
@@ -31,6 +33,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "tr",
      .title = "Ekran kartında bir sorun var",
      .refused = "{} başlatılamadı, bu yüzden hiçbir şey çizilemiyor.",
+     .lacks = "{} bu oyunun gerektirdiği özellikleri taşımıyor. Kart ya da sürücüsü çok eski.",
      .stopped = "{} çizmeyi bıraktı, bu yüzden oyun kapandı.",
      .none = "Kullanılabilecek bir ekran kartı bulunamadı. {} destekleyen bir kart gerekiyor.",
      .mend = "Ekran kartınızın üreticisinden en yeni sürücüyü kurun, bilgisayarı yeniden başlatın ve tekrar deneyin.",
@@ -38,6 +41,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "de",
      .title = "Problem mit der Grafikkarte",
      .refused = "{} konnte nicht gestartet werden, daher kann nichts dargestellt werden.",
+     .lacks = "{} bietet nicht, was dieses Spiel braucht. Die Karte oder ihr Treiber ist zu alt.",
      .stopped = "{} hat aufgehört zu zeichnen, daher musste das Spiel beendet werden.",
      .none = "Es wurde keine verwendbare Grafikkarte gefunden. Benötigt wird eine mit {}.",
      .mend = "Installieren Sie den neuesten Treiber des Kartenherstellers, starten Sie den Computer neu und "
@@ -46,6 +50,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "fr",
      .title = "Problème avec la carte graphique",
      .refused = "{} n'a pas pu démarrer : rien ne peut être affiché.",
+     .lacks = "{} n'offre pas ce dont ce jeu a besoin. La carte ou son pilote est trop ancien.",
      .stopped = "{} a cessé d'afficher l'image : le jeu a dû s'arrêter.",
      .none = "Aucune carte graphique utilisable n'a été trouvée. Il en faut une compatible avec {}.",
      .mend = "Installez le pilote le plus récent du fabricant de la carte, redémarrez l'ordinateur et réessayez.",
@@ -53,6 +58,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "es",
      .title = "Problema con la tarjeta gráfica",
      .refused = "No se pudo iniciar {}, así que no se puede mostrar nada.",
+     .lacks = "{} no tiene lo que este juego necesita. La tarjeta o su controlador son demasiado antiguos.",
      .stopped = "{} dejó de mostrar la imagen, así que el juego tuvo que cerrarse.",
      .none = "No se encontró ninguna tarjeta gráfica utilizable. Se necesita una compatible con {}.",
      .mend = "Instale el controlador más reciente del fabricante de la tarjeta, reinicie el equipo e inténtelo de "
@@ -61,6 +67,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "pt",
      .title = "Problema com a placa de vídeo",
      .refused = "Não foi possível iniciar {}, por isso nada pode ser exibido.",
+     .lacks = "{} não tem o que este jogo precisa. A placa ou o driver é antigo demais.",
      .stopped = "{} parou de exibir a imagem, por isso o jogo teve de ser encerrado.",
      .none = "Nenhuma placa de vídeo utilizável foi encontrada. É necessária uma compatível com {}.",
      .mend = "Instale o driver mais recente do fabricante da placa, reinicie o computador e tente novamente.",
@@ -68,6 +75,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "it",
      .title = "Problema con la scheda grafica",
      .refused = "Impossibile avviare {}: non è possibile mostrare nulla.",
+     .lacks = "{} non ha ciò che serve a questo gioco. La scheda o il suo driver è troppo vecchio.",
      .stopped = "{} ha smesso di mostrare l'immagine: il gioco si è dovuto chiudere.",
      .none = "Non è stata trovata alcuna scheda grafica utilizzabile. Ne serve una compatibile con {}.",
      .mend = "Installa il driver più recente del produttore della scheda, riavvia il computer e riprova.",
@@ -75,6 +83,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "pl",
      .title = "Problem z kartą graficzną",
      .refused = "Nie udało się uruchomić: {}. Nic nie może zostać wyświetlone.",
+     .lacks = "{} nie ma tego, czego wymaga ta gra. Karta lub jej sterownik są zbyt stare.",
      .stopped = "Karta graficzna przestała wyświetlać obraz ({}), więc gra musiała się zakończyć.",
      .none = "Nie znaleziono karty graficznej, której można użyć. Potrzebna jest karta obsługująca {}.",
      .mend = "Zainstaluj najnowszy sterownik producenta karty, uruchom ponownie komputer i spróbuj jeszcze raz.",
@@ -82,6 +91,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "ru",
      .title = "Проблема с видеокартой",
      .refused = "Не удалось запустить {}, поэтому изображение вывести нельзя.",
+     .lacks = "{} не поддерживает то, что нужно этой игре. Видеокарта или её драйвер слишком старые.",
      .stopped = "Видеокарта перестала выводить изображение ({}), поэтому игра была закрыта.",
      .none = "Подходящая видеокарта не найдена. Нужна видеокарта с поддержкой {}.",
      .mend = "Установите новейший драйвер от производителя видеокарты, перезагрузите компьютер и попробуйте снова.",
@@ -89,6 +99,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "ja",
      .title = "グラフィックカードに問題があります",
      .refused = "{} を起動できなかったため、何も表示できません。",
+     .lacks = "{} には、このゲームに必要な機能がありません。カードまたはドライバーが古すぎます。",
      .stopped = "{} が描画できなくなったため、ゲームを終了しました。",
      .none = "使用できるグラフィックカードが見つかりませんでした。{} に対応したものが必要です。",
      .mend =
@@ -97,6 +108,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "ko",
      .title = "그래픽 카드에 문제가 있습니다",
      .refused = "{}을(를) 시작할 수 없어 아무것도 표시할 수 없습니다.",
+     .lacks = "{}에는 이 게임에 필요한 기능이 없습니다. 카드 또는 드라이버가 너무 오래되었습니다.",
      .stopped = "{}이(가) 화면을 그릴 수 없게 되어 게임이 종료되었습니다.",
      .none = "사용할 수 있는 그래픽 카드를 찾지 못했습니다. {}을(를) 지원하는 카드가 필요합니다.",
      .mend = "카드 제조사의 최신 드라이버를 설치하고 컴퓨터를 다시 시작한 후 다시 시도해 주세요.",
@@ -104,6 +116,7 @@ constexpr std::array<Words, 12> kWords = {{
     {.language = "zh",
      .title = "显卡出现问题",
      .refused = "无法启动 {}，因此无法显示任何画面。",
+     .lacks = "{} 不具备此游戏所需的功能。显卡或其驱动程序版本过旧。",
      .stopped = "{} 无法继续显示画面，游戏已结束。",
      .none = "未找到可用的显卡。需要支持 {} 的显卡。",
      .mend = "请安装显卡制造商提供的最新驱动程序，重新启动计算机，然后重试。",
@@ -143,9 +156,11 @@ std::string filled(std::string_view words, std::string_view with) {
 
 window::Message messageOf(const Unavailable& unavailable, std::string_view locales) {
     const Words& kSaid = wordsOf(locales);
-    std::string text = unavailable.card.empty()
-                           ? filled(kSaid.none, unavailable.vulkan ? kVulkan : kInterface)
-                           : filled(unavailable.stopped ? kSaid.stopped : kSaid.refused, unavailable.card);
+    std::string text = unavailable.card.empty() ? filled(kSaid.none, unavailable.vulkan ? kVulkan : kInterface)
+                                                : filled(unavailable.stopped ? kSaid.stopped
+                                                         : unavailable.lacks ? kSaid.lacks
+                                                                             : kSaid.refused,
+                                                         unavailable.card);
     // Apple's drivers come with its system alone.
 #if !defined(__APPLE__)
     text.append("\n\n").append(kSaid.mend);
@@ -154,7 +169,11 @@ window::Message messageOf(const Unavailable& unavailable, std::string_view local
         text.append("\n\n").append(filled(kSaid.log, unavailable.log));
     }
     if (!unavailable.why.empty()) {
-        text.append("\n\n(").append(unavailable.why).append(")");
+        text.append("\n\n(").append(unavailable.why);
+        if (!unavailable.driver.empty()) {
+            text.append("; driver ").append(unavailable.driver);
+        }
+        text.append(")");
     }
     return {.title = std::string{kSaid.title}, .text = std::move(text), .kind = window::Message::Kind::Error};
 }

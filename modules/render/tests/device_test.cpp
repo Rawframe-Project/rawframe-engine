@@ -6,7 +6,6 @@
 // makes the Vulkan objects, as an OpenXR runtime does, has the device opened
 // on its own adapter.
 
-#include "../src/cards.h"
 #include "../src/present.h"
 #include "../src/unavailable.h"
 #include "rawframe/render/device.h"
@@ -25,6 +24,7 @@
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/surface.h>
+#include <maul-rhi/test.h>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -317,17 +317,51 @@ RAWFRAME_TEST(EveryAdapterIsTriedBeforeTheDeviceFails) {
     if (tried.size() > 1) {
         std::erase(tried, rasterizer);
     }
-#if defined(_WIN32)
-    // The system's own list has each graphics card, and no rasterizer.
-    const std::vector<std::string> kCards = render::cardsOfWindows();
-    RAWFRAME_EXPECT(!std::ranges::contains(kCards, rasterizer) &&
-                    std::ranges::all_of(tried, [&](const std::string& name) {
-                        return name == rasterizer || std::ranges::contains(kCards, name);
-                    }));
-#endif
     const auto kRefused = (*device)->refusedAdapters();
     RAWFRAME_EXPECT(std::ranges::equal(kRefused, tried, {}, &render::RefusedAdapter::name) &&
                     !kRefused.back().why.empty());
+}
+
+RAWFRAME_TEST(ACardIsPassedOverThatLacksWhatIsNeededOrRefusesIt) {
+    const auto kAdapter = [](std::string_view name, mrhiAdapterKind kind) {
+        mrhiTestAdapter made{};
+        made.info.kind = kind;
+        made.info.nameLength = name.copy(made.info.name, sizeof made.info.name);
+        made.info.driverVersionLength = std::string_view{"31.0"}.copy(made.info.driverVersion, 4);
+        made.features = {};
+        made.limits = mrhiDefaultLimits();
+        return made;
+    };
+    std::array<mrhiTestAdapter, 3> adapters{kAdapter("old", mrhi_adapterDiscrete),
+                                            kAdapter("refusing", mrhi_adapterDiscrete),
+                                            kAdapter("beside", mrhi_adapterIntegrated)};
+    adapters[0].leftOut = mrhi_leftOutShaderModel;
+    adapters[1].refuseDraws = true;
+    mrhiTestDriverDef driver{
+        .chain = {.next = nullptr, .type = mrhi_structTestDriver}, .adapters = adapters.data(), .adapterCount = 3};
+    const auto kOpened = [&driver](bool& opens) {
+        auto device = render::Device::request({.adapters = render::Adapters::Any, .tested = &driver});
+        opens = device.has_value() && openToTheEnd(**device).value_or(false);
+        return device.has_value() ? std::move(*device) : nullptr;
+    };
+    // The one that refuses a program is passed over before anything is drawn, and
+    // the one beside the processor serves.
+    bool opens = false;
+    const auto kServed = kOpened(opens);
+    RAWFRAME_EXPECT(opens && kServed->adapter()->name == "beside" && kServed->adapter()->driver == "31.0");
+    RAWFRAME_EXPECT(kServed->refusedAdapters().size() == 1 && kServed->refusedAdapters()[0].name == "refusing" &&
+                    !kServed->refusedAdapters()[0].lacks);
+    RAWFRAME_EXPECT(kServed->leftOutAdapters().size() == 1 && kServed->leftOutAdapters()[0].name == "old");
+    // Beside a rasterizer alone, the one left out is why nothing is drawn; none of
+    // a virtual machine is.
+    adapters[1] = kAdapter("rasterizer", mrhi_adapterSoftware);
+    driver.adapterCount = 2;
+    const auto kNone = kOpened(opens);
+    RAWFRAME_EXPECT(!opens && kNone->refusedAdapters().size() == 1 && kNone->refusedAdapters()[0].lacks &&
+                    kNone->refusedAdapters()[0].driver == "31.0");
+    adapters[0].info.vendorId = 0x15AD;
+    static_cast<void>(kOpened(opens));
+    RAWFRAME_EXPECT(opens);
 }
 
 RAWFRAME_TEST(ThePersonIsToldInTheirLanguageWhatCannotDraw) {
@@ -342,6 +376,10 @@ RAWFRAME_TEST(ThePersonIsToldInTheirLanguageWhatCannotDraw) {
     RAWFRAME_EXPECT(kIn("zh-TW,ja-JP").title == kIn("ja").title && kIn("zh-Hant-HK").title == kIn("").title &&
                     kIn("zh-CN").title != kIn("en").title);
     RAWFRAME_EXPECT(!render::messageOf({}, "").text.contains("{}"));
+    // One that is there and too old is told apart from one that failed.
+    const window::Message kOld =
+        render::messageOf({.card = "GeForce", .driver = "31.0", .lacks = true, .why = "below 6.0"}, "de-DE");
+    RAWFRAME_EXPECT(kOld.text.contains("zu alt") && kOld.text.contains("(below 6.0; driver 31.0)"));
     RAWFRAME_EXPECT(render::messageOf({.vulkan = true}, "").text.contains("Vulkan 1.3"));
 }
 
