@@ -243,6 +243,7 @@ function(rawframe_host)
     foreach(dep IN LISTS arg_DEPS)
         target_link_libraries(${target} PRIVATE rawframe::${dep})
     endforeach()
+    set_property(GLOBAL APPEND PROPERTY RAWFRAME_PROGRAMS ${target})
 endfunction()
 
 # Declares a module's test executable and registers it with CTest.

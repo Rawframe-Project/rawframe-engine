@@ -2,7 +2,7 @@
 # through the cook and the build tool run as processes. Packaging tooling;
 # no runtime closure contains it.
 rawframe_host(NAME export_tool OUTPUT rawframe-export
-    SOURCES src/main.cpp src/folders.cpp
+    SOURCES src/main.cpp src/folders.cpp src/licenses.cpp
     DEPS process release content document input network_quic texture_import texture composition result base
 )
 
@@ -33,7 +33,7 @@ if(RAWFRAME_BUILD_TESTS)
     set_tests_properties(runners_exported_android PROPERTIES
                          TIMEOUT 300
                          PASS_REGULAR_EXPRESSION
-                         "android export: \"target\":\"android\", pinned to the server's identity: yes, admitted 1")
+                         "android export: \"target\":\"android\", pinned to the server's identity: yes, admitted 1, licenses: yes")
     # Runners exported for iOS the same way, the application made
     # from a stand-in client bundle carrying the game and named by it.
     add_test(NAME runners_exported_ios
@@ -45,7 +45,7 @@ if(RAWFRAME_BUILD_TESTS)
     set_tests_properties(runners_exported_ios PROPERTIES
                          TIMEOUT 300
                          PASS_REGULAR_EXPRESSION
-                         "ios export: \"target\":\"ios\", pinned to the server's identity: yes, admitted 1, application <string>local.runners</string> carrying the game")
+                         "ios export: \"target\":\"ios\", pinned to the server's identity: yes, admitted 1, application <string>local.runners</string> carrying the game, licenses: yes")
     # Reach exported to be shown on a headset: its client asks for
     # one, its README says so, and its server admits a bot from its folder;
     # the web is refused one.

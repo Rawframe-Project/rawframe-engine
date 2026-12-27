@@ -31,6 +31,7 @@ if [ "$target_name" = ios ]; then
     printf '<plist><dict><key>CFBundleIdentifier</key><string>dev.rawframe.client</string>
 <key>CFBundleName</key><string>Rawframe</string></dict></plist>\n' >"$out.client/rawframe-client.app/Info.plist"
     printf 'stand-in\n' >"$out.client/rawframe-client.app/rawframe-client"
+    printf '=== Stand-in ===\n\nits terms\n' >"$out.client/rawframe-client.app/rawframe-client.licenses.txt"
     client=(--ios-client "$out.client/rawframe-client.app")
 fi
 # A port nothing holds: the check's trees run this test at once, and a
@@ -69,4 +70,19 @@ if [ "$target_name" = ios ]; then
     application=", application $(grep -o '<string>local[.][a-z]*</string>' "$made/Info.plist")"
     cmp -s "$made/game/client.conf" "$out/ios/game/client.conf" && application="$application carrying the game"
 fi
-echo "$target_name export: $target, pinned to the server's identity: $pinned, admitted ${admitted:-0}$application"
+# What the package holds is named in it: the engine, the game's own notices,
+# and the libraries of the programs exported, those alone.
+licenses=yes
+for each in "Built with Rawframe" "SIL OPEN FONT LICENSE" "=== Kest ===" "=== OpenSSL ==="; do
+    grep -q "$each" "$site/LICENSES.txt" || licenses="no $each"
+done
+grep -q "=== cgltf ===" "$site/LICENSES.txt" && licenses="cgltf, which none of them links"
+if [ "$target_name" = ios ] && ! grep -q "its terms" "$made/game/LICENSES.txt"; then
+    licenses="none of the client's"
+fi
+if [ "$target_name" = android ] && ! grep -q "librawframe_client.so.licenses.txt" "$site/LICENSES.txt"; then
+    licenses="not told that the client's are missing"
+fi
+cmp -s "$out/LICENSES.txt" "$site/LICENSES.txt" || licenses="no copy beside the package"
+echo "$target_name export: $target, pinned to the server's identity: $pinned, admitted ${admitted:-0}$application," \
+    "licenses: $licenses"

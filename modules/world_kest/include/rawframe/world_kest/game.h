@@ -866,6 +866,9 @@ struct GameDescription {
     /// engine's own ground and bar.
     std::string loading;
     std::vector<GameSetting> settings;
+    /// The game's own notices, of what it did not make itself, from a
+    /// `notices <file>` line: an export puts them in its LICENSES.txt.
+    std::string notices;
     /// From `label <16 hex digits> <table> <key> [<argument>]` lines, each
     /// table one a `text` line names.
     std::vector<GameLabel> labels;

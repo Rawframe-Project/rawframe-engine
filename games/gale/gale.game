@@ -136,6 +136,7 @@ present gale.foam foam read gale.ship write gale.wake write gale.smoke
 text gale.strings
 locale en
 font 317d67e92a7a8052 Inter-Regular.ttf
+notices Inter-LICENSE.txt
 label 62a7d6a7aface65d gale.strings hud.ship hull hits
 label b63948473a328fd7 gale.strings hud.won round
 label 8928637eea61955c gale.strings hud.lost round

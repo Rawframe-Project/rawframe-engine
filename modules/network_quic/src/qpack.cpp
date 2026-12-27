@@ -245,8 +245,8 @@ std::optional<std::string> decodeHuffman(std::span<const std::byte> coded, std::
         return (std::to_integer<unsigned>(coded[at / 8]) >> (7 - (at % 8))) & 1U;
     };
     while (bit < kBits) {
-        // Canonical decoding, one bit at a time (as zlib's puff does): the
-        // codes of each length follow the last of the length before.
+        // Canonical decoding, one bit at a time, altered from zlib's puff:
+        // the codes of each length follow the last of the length before.
         std::uint32_t code = 0;
         std::uint32_t first = 0;
         std::uint32_t index = 0;

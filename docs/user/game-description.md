@@ -86,6 +86,12 @@ See [multiplayer](multiplayer.md).
 | `area <name> <per meter> [enter <cost>]` | A kind of ground the navmesh is baked with (mud, water, a road): what a meter of it costs a path, a thousandth to a million, and what stepping into it costs, nought to a million. Its number is its place among the area lines from 2; plain ground is 1. A static body takes it with `rawframe.navigation.surface area=<name>`, a volume with `rawframe.navigation.volume area=<name>`. At most 62; needs `navigation`. |
 | `waypoints` | Waypoints and roads the game places (`rawframe.navigation.waypoint`, `rawframe.navigation.road`), a graph its programs ask the way across with `navigation.graphNext`. Needs no physics. |
 
+## Notices
+
+| Line | Meaning |
+|---|---|
+| `notices <file>` | A text of the game's own: the fonts, sounds, models and code it did not make, each with its license. An [export](exporting.md#licenses) puts it in `LICENSES.txt`. |
+
 ## Input
 
 | Line | Meaning |

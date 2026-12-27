@@ -65,35 +65,44 @@ if [ -n "$(ls -A "$into" 2>/dev/null)" ]; then
     find "$into" -mindepth 1 -delete
 fi
 mkdir -p "$into/games"
-cp "$tree/hosts/studio/rawframe-studio$exe" "$tree/hosts/cook/rawframe-cook$exe" \
+# Each program with the license texts of what it holds, which the build lays
+# beside it (cmake/licenses.cmake) and an export reads.
+take() {
+    local to="$1" each
+    shift
+    mkdir -p "$to"
+    for each in "$@"; do
+        cp "$each" "$each.licenses.txt" "$to/"
+    done
+}
+take "$into" "$tree/hosts/studio/rawframe-studio$exe" "$tree/hosts/cook/rawframe-cook$exe" \
     "$tree/hosts/dedicated_server/rawframe-server$exe" "$tree/hosts/client/rawframe-client$exe" \
-    "$tree/hosts/author/rawframe-author$exe" "$into/"
+    "$tree/hosts/author/rawframe-author$exe"
 # And the tool that draws a mesh's thumbnail, where the tree has the
 # scene's renderer.
 thumbnail="$tree/hosts/thumbnail/rawframe-thumbnail$exe"
-[ -e "$thumbnail" ] && cp "$thumbnail" "$into/"
+[ -e "$thumbnail" ] && take "$into" "$thumbnail"
 # The debug adapter and the VS Code extension that starts it, so a game's
 # Kest is debugged from an editor without Studio.
-cp "$tree/hosts/debug/rawframe-debug$exe" "$into/"
+take "$into" "$tree/hosts/debug/rawframe-debug$exe"
 mkdir -p "$into/vscode"
 cp tools/vscode/* "$into/vscode/"
 # What Studio's Export runs: the export tool finds the others beside it.
-cp "$tree/hosts/export/rawframe-export$exe" "$tree/hosts/build/rawframe-build$exe" \
-    "$tree/launcher/play/rawframe-play$exe" "$tree/launcher/install/rawframe-install$exe" "$into/"
+take "$into" "$tree/hosts/export/rawframe-export$exe" "$tree/hosts/build/rawframe-build$exe" \
+    "$tree/launcher/play/rawframe-play$exe" "$tree/launcher/install/rawframe-install$exe"
 if [ -n "${RAWFRAME_PLAYER_TREE:-}" ]; then
-    mkdir -p "$into/player"
-    cp "$RAWFRAME_PLAYER_TREE/hosts/dedicated_server/rawframe-server$exe" \
+    take "$into/player" "$RAWFRAME_PLAYER_TREE/hosts/dedicated_server/rawframe-server$exe" \
         "$RAWFRAME_PLAYER_TREE/hosts/client/rawframe-client$exe" \
         "$RAWFRAME_PLAYER_TREE/launcher/play/rawframe-play$exe" \
-        "$RAWFRAME_PLAYER_TREE/launcher/install/rawframe-install$exe" \
-        "$RAWFRAME_PLAYER_TREE/version.txt" "$into/player/"
+        "$RAWFRAME_PLAYER_TREE/launcher/install/rawframe-install$exe"
+    cp "$RAWFRAME_PLAYER_TREE/version.txt" "$into/player/"
 else
     echo "package_studio.sh: no shipping tree in RAWFRAME_PLAYER_TREE; what is exported runs development programs" >&2
 fi
 # Elsewhere than on Windows a development program carries its debugging
 # information, with every folder it was built in.
 if [ -z "$exe" ]; then
-    find "$into" -maxdepth 2 -type f -name 'rawframe-*' ! -name '*.desktop' -perm -u+x -exec strip -S {} +
+    find "$into" -maxdepth 2 -type f -name 'rawframe-*' ! -name '*.desktop' ! -name '*.txt' -perm -u+x -exec strip -S {} +
 fi
 # The shader toolchain, where this machine has one (RAWFRAME_SLANGC or
 # slangc, dxc, spirv-cross, spirv-val, spirv-dis and spirv-as on the path),
@@ -125,6 +134,12 @@ if [ -n "$slangc" ] && [ -n "$dxc" ] && [ -n "$cross" ] && [ -n "$validator" ] &
     cp modules/render_scene_gpu/shaders/* "$shaders/modules/render_scene_gpu/shaders/"
     cp modules/render/shaders/*.slang "$shaders/modules/render/shaders/"
     cp "$slangc" "$dxc" "$cross" "$validator" "$disassembler" "$assembler" "$shaders/bin/"
+    # Their license texts: Slang's from its own folder.
+    mkdir -p "$shaders/licenses"
+    cp third_party/shader-tools/*-LICENSE.txt "$shaders/licenses/"
+    for each in LICENSE LICENSES third-party-notices; do
+        [ ! -e "$(dirname "$slangc")/../$each" ] || cp -R "$(dirname "$slangc")/../$each" "$shaders/licenses/Slang-$each"
+    done
     # Slang's libraries, and the compiler DXC loads by name; spirv-cross and
     # the SPIR-V tools load none. The Vulkan SDK's folder holds its own Slang
     # and layers beside them, which the package leaves out.
@@ -146,10 +161,21 @@ fi
 # The web player a web export lays out, and its page from the sources.
 if [ "$web" != none ]; then
     mkdir -p "$into/web/page"
-    cp "$web/hosts/web_client/rawframe-web-client.wasm" "$web/third_party/maul-window/maul-window.mjs" \
+    take "$into/web" "$web/hosts/web_client/rawframe-web-client.wasm"
+    cp "$web/third_party/maul-window/maul-window.mjs" \
         "$web/third_party/maul-rhi/maul-rhi.mjs" "$web/third_party/maul-ui/maul-ui.mjs" "$into/web/"
     cp hosts/web_client/page/* "$into/web/page/"
 fi
+# What the package holds, for whoever is given it: each library once.
+{
+    printf 'Rawframe Studio\n\nThis package is Rawframe, under the license below. Its programs hold what is named after it,\n'
+    printf 'each under the terms that follow its name.\n\n'
+    cat LICENSE
+    printf '\n'
+    # shellcheck disable=SC2016
+    find "$into" -name '*.licenses.txt' -print0 | sort -z | xargs -0 cat |
+        awk '/^=== .* ===$/ { taken = !($0 in seen); seen[$0] = 1 } taken'
+} >"$into/LICENSES.txt"
 # The templates a new game is made from.
 cp -R templates "$into/templates"
 for game in "$@"; do

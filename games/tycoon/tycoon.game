@@ -103,6 +103,7 @@ text tycoon.strings
 text tycoon.tr.translations
 locale en
 font 8e12f827f47f7d51 Inter-Regular.ttf
+notices Inter-LICENSE.txt
 # The HUD's classes, and its nodes' layout, look, and words as
 # tycoon.ui starts them; the present systems write what changes.
 styles tycoon.styles

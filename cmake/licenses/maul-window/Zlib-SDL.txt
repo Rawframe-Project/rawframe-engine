@@ -1,0 +1,40 @@
+SDL and SDL_GameControllerDB
+https://github.com/libsdl-org/SDL
+https://github.com/mdqinc/SDL_GameControllerDB
+
+On Linux and Windows, Maul Window holds the mappings of
+SDL_GameControllerDB (tools/gamepaddb/), compiled into tables of its own:
+src/generated/pad_linux.c and src/generated/pad_windows.c.
+
+Two files hold steps of SDL's, the rest of each being Maul Window's own:
+- src/linux_motion_events.c: the order and signs of Nintendo's motion
+  axes;
+- src/apple_pad.m: how GameController's rotation rate and acceleration
+  are turned.
+
+Three hold code of Maul Window's own that keeps to a choice of SDL's:
+- src/linux_pad.c and src/hid_controls.c: how a device's buttons, axes
+  and hats are numbered, which the mappings count on;
+- src/android_pad_map.c: which key is which button of a gamepad.
+
+The license of both follows, SDL's copyright line first, then
+SDL_GameControllerDB's.
+
+Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
+Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.

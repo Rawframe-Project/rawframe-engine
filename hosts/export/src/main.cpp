@@ -99,6 +99,7 @@
 // signed by its publisher, which this does not do yet.
 
 #include "folders.h"
+#include "licenses.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/content/composition_record.h"
@@ -325,7 +326,8 @@ std::string subjectNameOf(std::string_view game) {
 }
 
 /// Each action of the game's `actions` file with its default bindings, as
-/// the folder's README lists them; nothing for a game with none.
+/// the folder's README lists them; nothing for a game with none. An action
+/// with no display name is the game's own affair and is left out.
 std::string controlsOf(const std::filesystem::path& game, const std::string& gameFile) {
     std::string text;
     // The game's sources, whose checkout may end their lines with CRLF.
@@ -344,9 +346,16 @@ std::string controlsOf(const std::filesystem::path& game, const std::string& gam
         if (!kSet.has_value()) {
             break;
         }
-        text += "\nControls:\n";
+        if (std::ranges::any_of(kSet->actions, [](const rawframe::input::Action& action) {
+                return !action.displayName.empty();
+            })) {
+            text += "\nControls:\n";
+        }
         for (const rawframe::input::Action& kAction : kSet->actions) {
-            text += "  " + (kAction.displayName.empty() ? kAction.name : kAction.displayName) + ":";
+            if (kAction.displayName.empty()) {
+                continue;
+            }
+            text += "  " + kAction.displayName + ":";
             const char* separator = " ";
             for (const rawframe::input::Binding& kBinding : kAction.bindings) {
                 text += separator + bindingText(kBinding);
@@ -357,6 +366,26 @@ std::string controlsOf(const std::filesystem::path& game, const std::string& gam
         break;
     }
     return text;
+}
+
+/// The file of notices the game's description names for what it did not make
+/// itself, or none.
+std::optional<std::string> noticesOf(const std::filesystem::path& game, const std::string& gameFile) {
+    std::string source = readText(game / gameFile).value_or(std::string{});
+    rawframe::document::endLinesWithLineFeeds(source);
+    std::istringstream description{source};
+    std::string line;
+    while (std::getline(description, line)) {
+        if (line.starts_with("notices ")) {
+            return line.substr(8);
+        }
+    }
+    return std::nullopt;
+}
+
+/// The README's last lines.
+std::string builtWith() {
+    return "\n" + std::string{kBuiltWith} + "What else the game is made of is in LICENSES.txt.\n";
 }
 
 /// What a player of the exported game reads first: how to start it, and
@@ -376,7 +405,7 @@ howToPlay(const std::filesystem::path& game, const std::string& gameFile, const 
                 "(SteamVR, Meta's, or Monado made active), and played flat in the window\n"
                 "where it has none; xr.headset = false in client.conf always plays it flat.\n";
     }
-    return text + controlsOf(game, gameFile);
+    return text + controlsOf(game, gameFile) + builtWith();
 }
 
 /// What whoever hosts a web export reads first: how to start its
@@ -405,7 +434,7 @@ std::string howToHost(const std::filesystem::path& game,
            port +
            " open. A browser plays it where it offers WebGPU, with hardware\n"
            "acceleration on.\n" +
-           controlsOf(game, gameFile);
+           controlsOf(game, gameFile) + builtWith();
 }
 
 constexpr std::string_view kPlatform =
@@ -744,6 +773,38 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    // The license texts of what goes to a player, which the build lays beside
+    // each of its programs.
+    std::vector<fs::path> programs = {kPlayers("server")};
+    if (target == Target::Native) {
+        programs.push_back(kPlayers("client"));
+        programs.push_back(kPlayers("play"));
+        if (follow.has_value()) {
+            programs.push_back(kPlayers("install"));
+        }
+    } else if (kWeb) {
+        programs.push_back(kWebFile("web-client", "rawframe-web-client.wasm"));
+    } else if (androidClient.has_value()) {
+        programs.push_back(*androidClient);
+    } else if (iosClient.has_value()) {
+        programs.push_back(*iosClient);
+    }
+    std::vector<fs::path> licenses;
+    std::vector<std::pair<std::string, fs::path>> texts;
+    for (const fs::path& kProgram : programs) {
+        licenses.push_back(licensesBeside(kProgram));
+        texts.emplace_back("the license text of " + kProgram.filename().string(), licenses.back());
+    }
+    const std::optional<std::string> kNoticesFile = noticesOf(kGame, gameFile);
+    if (kNoticesFile.has_value()) {
+        texts.emplace_back("the game's file of notices", kGame / *kNoticesFile);
+    }
+    for (const auto& [kWhat, kPath] : texts) {
+        if (!fs::is_regular_file(kPath, error)) {
+            std::fprintf(stderr, "rawframe-export: %s is not at %s\n", kWhat.c_str(), kPath.string().c_str());
+            return 1;
+        }
+    }
     // The game's own icon on its window, checked before anything is
     // made, as what the target needs is.
     if (!icon.has_value() && target == Target::Native && fs::is_regular_file(kGame / "icon.png", error)) {
@@ -922,6 +983,38 @@ int main(int argc, char** argv) {
                              written);
     if (!kWritten) {
         return 1;
+    }
+    // What the game is made of and under which terms, where whoever is given
+    // any of it finds it: in the folder, and in the site or the package.
+    const std::string_view kAwaited = target == Target::Android && !androidClient.has_value() ? "librawframe_client.so"
+                                      : target == Target::Ios && !iosClient.has_value()       ? "rawframe-client"
+                                                                                              : "";
+    if (!kAwaited.empty()) {
+        std::fprintf(stderr,
+                     "rawframe-export: LICENSES.txt lacks what the client holds: put %.*s.licenses.txt into it as the "
+                     "client is packed\n",
+                     static_cast<int>(kAwaited.size()),
+                     kAwaited.data());
+    }
+    const auto kLicenses =
+        licensesFor(title,
+                    kNoticesFile.has_value() ? readText(kGame / *kNoticesFile).value_or(std::string{}) : std::string{},
+                    kAwaited,
+                    licenses);
+    if (!kLicenses.has_value()) {
+        std::fprintf(stderr, "rawframe-export: cannot take the license texts from %s\n", kLicenses.error().c_str());
+        return 1;
+    }
+    std::vector<fs::path> places = {"LICENSES.txt"};
+    if (target != Target::Native) {
+        places.push_back(kSite.lexically_relative(kOutput) / "LICENSES.txt");
+    }
+    for (const fs::path& kPlace : places) {
+        if (!writeText(kOutput / kPlace, *kLicenses)) {
+            std::fprintf(stderr, "rawframe-export: %s cannot be written\n", kPlace.generic_string().c_str());
+            return 1;
+        }
+        written.push_back(kPlace.generic_string());
     }
     // The package itself, carrying `android/game`.
     if (androidClient.has_value()) {

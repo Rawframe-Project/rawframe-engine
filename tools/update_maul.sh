@@ -46,9 +46,16 @@ if [[ $# -eq 2 ]]; then
     top="$(tar -tzf "$archive" | sed -n 1p)"
     top="${top%%/*}"
     revision="$top"
+    # What it holds of others, from the releases on that say so.
+    if tar -tzf "$archive" | grep -c "^$top/LICENSES/" >/dev/null; then
+        paths+=(LICENSES)
+    fi
 else
     checkout="$2"
     revision="$(git -C "$checkout" rev-parse --verify "$3^{commit}")"
+    if git -C "$checkout" cat-file -e "$revision:LICENSES" 2>/dev/null; then
+        paths+=(LICENSES)
+    fi
 fi
 
 keep="$(mktemp)"
@@ -64,6 +71,18 @@ else
 fi
 if [[ -s "$keep" ]]; then
     cp "$keep" "$target/CMakeLists.txt"
+fi
+# Up to 0.10.0 Maul Audio holds a function that nothing calls and whose code may
+# not be passed on. It is cut out by its place, as a patch would hold it too;
+# later releases are without it.
+if [[ "$engine" == maul-audio ]] && grep -q maudExpIntegral "$target/src/voice_dsp.h"; then
+    sed -i "/^\/\/ The series' coefficients/,\$d" "$target/src/voice_dsp.c"
+    sed -i '${/^$/d}' "$target/src/voice_dsp.c"
+    sed -i '/^\/\/ The exponential integral E1/,/^$/d' "$target/src/voice_dsp.h"
+    if grep -rn "maudExpIntegral" "$target"; then
+        echo "update_maul.sh: Maul Audio's exponential integral is still there" >&2
+        exit 1
+    fi
 fi
 rm "$keep"
 echo "$target is now $revision; update the table in docs/operations/dependencies.md"
