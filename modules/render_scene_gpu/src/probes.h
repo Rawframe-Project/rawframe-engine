@@ -60,6 +60,9 @@ public:
     static constexpr std::uint32_t kCubes = 16;
     /// The pictures drawn into cubes in one frame, at most.
     static constexpr std::size_t kMostFills = 2;
+    /// The frames a probe whose picture's light is known goes on showing its last
+    /// one for want of a cube of the new.
+    static constexpr std::uint32_t kMostWaited = 60;
     /// The pictures whose irradiance is kept while no probe in view has them.
     static constexpr std::size_t kMostLearned = 256;
 

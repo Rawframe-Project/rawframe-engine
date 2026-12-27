@@ -81,10 +81,17 @@ ShownPicture ProbeAtlas::shownOf(const render_scene::SceneProbe& probe) const {
     if (probe.environment == 0 || probe.entity == 0 || kLast == shown_.end() || !knows(kLast->second.picture)) {
         return kNew;
     }
-    // One that is to have a cube is waited for as long as the last has one.
-    const bool kWaits = std::ranges::find(wanted_, probe.environment) != wanted_.end() && !hasCube(probe.environment) &&
+    // One that is to have a cube is waited for while the last has one, but not for
+    // ever: its light is there.
+    const bool kWaits = kLast->second.waited < kMostWaited &&
+                        std::ranges::find(wanted_, probe.environment) != wanted_.end() && !hasCube(probe.environment) &&
                         hasCube(kLast->second.picture);
-    return knows(probe.environment) && !kWaits ? kNew : kLast->second;
+    if (knows(probe.environment) && !kWaits) {
+        return kNew;
+    }
+    ShownPicture last = kLast->second;
+    last.waited += knows(probe.environment) ? 1 : 0;
+    return last;
 }
 
 std::vector<std::uint64_t> ProbeAtlas::nearest(const render_scene::SceneFrame& frame) const {

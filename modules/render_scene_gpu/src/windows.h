@@ -56,10 +56,11 @@ constexpr std::size_t kMostTakenIn = 8;
 takenIn(const render_scene::SceneFrame& frame, std::size_t at, std::uint32_t rooms) noexcept;
 
 /// The picture a probe is drawn with, and how bright: its own, or while that is
-/// not there yet what it showed last.
+/// not there yet what it showed last, for so many frames now.
 struct ShownPicture {
     std::uint64_t picture = 0;
     float intensity = 0;
+    std::uint32_t waited = 0;
 };
 
 /// What a room's windows show on the mean over them.
