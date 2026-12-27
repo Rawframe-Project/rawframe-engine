@@ -558,6 +558,7 @@ result::Status AccessSeat::seat(Tree& tree, Node root) {
 
 void AccessSeat::leave() noexcept {
     access_.reset();
+    outcome_.reset();
     tree_ = nullptr;
 }
 
@@ -573,8 +574,18 @@ result::Status AccessSeat::make() {
     }
     AccessSettings settings = *settings_;
     settings.scale *= treeScale_;
-    RAWFRAME_TRY_ASSIGN(access_, Access::create(*tree_, root_, settings));
+    auto made = Access::create(*tree_, root_, settings);
+    if (!made.has_value()) {
+        outcome_ = Outcome{.reason = std::string{made.error().description()}};
+        return std::unexpected<result::Error>{std::move(made).error()};
+    }
+    access_ = std::move(*made);
+    outcome_ = Outcome{.read = true};
     return {};
+}
+
+std::optional<AccessSeat::Outcome> AccessSeat::takeOutcome() noexcept {
+    return std::exchange(outcome_, std::nullopt);
 }
 
 result::Status AccessSeat::update() {

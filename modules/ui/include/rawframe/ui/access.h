@@ -190,6 +190,16 @@ public:
     /// The UI's side: what screen readers asked since last taken.
     [[nodiscard]] std::vector<AccessRequest> takeRequests();
 
+    /// What came of making the tree's access.
+    struct Outcome {
+        bool read = false;
+        /// Why it is not read.
+        std::string reason;
+    };
+    /// The UI's side: what came of it the last time, once each; the program
+    /// may open the seat long after the tree was seated.
+    [[nodiscard]] std::optional<Outcome> takeOutcome() noexcept;
+
 private:
     [[nodiscard]] result::Status make();
 
@@ -199,6 +209,7 @@ private:
     std::optional<AccessSettings> settings_;
     float treeScale_ = 1;
     std::unique_ptr<Access> access_;
+    std::optional<Outcome> outcome_;
 };
 
 inline constexpr composition::Capability<AccessSeat> kAccessSeat{"rawframe.ui.access"};

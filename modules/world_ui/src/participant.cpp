@@ -327,15 +327,8 @@ public:
         // program that runs the window asked for it; a machine whose
         // platform cannot be reached plays on unread.
         if (seat_ != nullptr && ui_ != nullptr) {
-            if (const result::Status kSeated = ui_->seatIn(*seat_); !kSeated.has_value()) {
-                emitter_.log(diagnostics::Severity::Info,
-                             kInaccessible,
-                             "assistive technology cannot read the UI",
-                             {diagnostics::field("reason", std::string{kSeated.error().description()})});
-            } else if (seat_->access() != nullptr) {
-                readSaid_ = true;
-                emitter_.log(diagnostics::Severity::Info, kAccessible, "assistive technology reads the UI", {});
-            }
+            static_cast<void>(ui_->seatIn(*seat_));
+            sayAccess();
         }
         // Presses anywhere in the window, a mouse being every local
         // player's, against the UI as last laid out.
@@ -514,12 +507,9 @@ public:
         // What screen readers asked since the last frame, done as
         // navigation does it; a press waits for the players' input.
         if (seat_ != nullptr) {
-            // An access made once a client asks, as Android's, UI
-            // Automation's, AppKit's, and UIKit's are, said as it comes.
-            if (!readSaid_ && seat_->access() != nullptr) {
-                readSaid_ = true;
-                emitter_.log(diagnostics::Severity::Info, kAccessible, "assistive technology reads the UI", {});
-            }
+            // An access made after the loading, or once a client asks, said
+            // as it comes.
+            sayAccess();
             for (const ui::AccessRequest& kRequest : seat_->takeRequests()) {
                 if (const std::optional<std::int64_t> kPressed = ui_->ask(kRequest); kPressed.has_value()) {
                     spoken_ = kPressed;
@@ -650,6 +640,19 @@ public:
                       diagnostics::field("keptGiven", kStatistics.keptGiven),
                       diagnostics::field("keptWritten", keptWritten()),
                       diagnostics::field("restyled", kStatistics.restyled)});
+    }
+
+    /// Whether assistive technology reads the UI, said as it is known.
+    void sayAccess() {
+        const auto kOutcome = seat_->takeOutcome();
+        if (kOutcome.has_value() && !kOutcome->read) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kInaccessible,
+                         "assistive technology cannot read the UI",
+                         {diagnostics::field("reason", kOutcome->reason)});
+        } else if (kOutcome.has_value() && !std::exchange(readSaid_, true)) {
+            emitter_.log(diagnostics::Severity::Info, kAccessible, "assistive technology reads the UI", {});
+        }
     }
 
     /// The host told where the caret of the field holding the keyboard is

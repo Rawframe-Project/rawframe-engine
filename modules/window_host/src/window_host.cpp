@@ -612,8 +612,8 @@ result::Status WindowHost::start(window::Windows& windows) {
     }
     if (accessible_ && ui::accessBuilt(ui::AccessPlatform::Atspi)) {
         accessPlatform_ = ui::AccessPlatform::Atspi;
-        RAWFRAME_TRY(access_.open({.platform = ui::AccessPlatform::Atspi,
-                                   .application = made.title.empty() ? std::string{"Rawframe"} : made.title}));
+        accessAtStart_ = ui::AccessSettings{.platform = ui::AccessPlatform::Atspi,
+                                            .application = made.title.empty() ? std::string{"Rawframe"} : made.title};
     }
     // A page's elements over the canvas, made now: they wait behind
     // the adapter's hidden button until a screen reader's user presses it.
@@ -623,7 +623,8 @@ result::Status WindowHost::start(window::Windows& windows) {
         const auto* kCanvas = kHandles.has_value() ? std::get_if<window::CanvasHandles>(&kHandles->handles) : nullptr;
         if (kCanvas != nullptr && !kCanvas->accessibility.empty()) {
             accessPlatform_ = ui::AccessPlatform::Aria;
-            RAWFRAME_TRY(access_.open({.platform = ui::AccessPlatform::Aria, .selector = kCanvas->accessibility}));
+            accessAtStart_ =
+                ui::AccessSettings{.platform = ui::AccessPlatform::Aria, .selector = kCanvas->accessibility};
         }
     }
     bridge_.emplace(feed_);
@@ -950,6 +951,15 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
 }
 
 void WindowHost::followAccess(window::Windows& windows) {
+    // Not read before what covers the game is gone: a screen reader would name
+    // what nobody sees yet, and a press on it reaches nobody.
+    if (access_.access() == nullptr && covering_.covers()) {
+        return;
+    }
+    // Its answer is the seat's, which the UI's owner takes and says.
+    if (accessAtStart_.has_value()) {
+        static_cast<void>(access_.open(*std::exchange(accessAtStart_, std::nullopt)));
+    }
     // A platform whose clients ask for the window's tree (Android, Windows,
     // macOS) is read once one first asks, so nothing is built where no
     // screen reader runs, and again for each view the window shows in,

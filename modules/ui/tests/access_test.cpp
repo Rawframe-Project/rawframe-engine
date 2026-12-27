@@ -122,8 +122,17 @@ RAWFRAME_TEST(ASeatReadsItsTreeOnceOpenAndForgetsItOnLeaving) {
     // Seated, not opened: nothing is read.
     AccessSeat seat;
     RAWFRAME_EXPECT(seat.seat(ui, kRoot).has_value() && seat.access() == nullptr && seat.update().has_value());
+    RAWFRAME_EXPECT(!seat.takeOutcome().has_value());
+    // Refused as it is opened, long after the owner seated the tree: the owner
+    // hears why, once.
+    RAWFRAME_EXPECT(!seat.open({.scale = 0}).has_value());
+    const auto kRefused = seat.takeOutcome();
+    RAWFRAME_EXPECT(kRefused.has_value() && !kRefused->read && !kRefused->reason.empty());
+    RAWFRAME_EXPECT(!seat.takeOutcome().has_value());
     // Opened: read from now on.
     RAWFRAME_EXPECT(seat.open({}).has_value() && seat.access() != nullptr);
+    const auto kRead = seat.takeOutcome();
+    RAWFRAME_EXPECT(kRead.has_value() && kRead->read);
     RAWFRAME_EXPECT(seat.update().has_value() && holds(seat.access()->written(), "Play"));
     // Gone with its tree, and read again when a tree is seated.
     seat.leave();
