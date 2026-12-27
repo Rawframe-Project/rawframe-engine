@@ -21,6 +21,7 @@
 #include "rawframe/test/files.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world/jumps.h"
+#include "rawframe/world_audio/attendance.h"
 #include "rawframe/world_audio/errors.h"
 #include "rawframe/world_audio/sound_loader.h"
 #include "rawframe/world_audio/world_audio.h"
@@ -469,6 +470,34 @@ RAWFRAME_TEST(WhatIsPutSomewhereBendsNoPitch) {
     static_cast<Listener*>(rig.world.writeErased(kEar, *rig.schema->find(kListenerId)))->active = false;
     static_cast<Listener*>(rig.world.writeErased(kOther, *rig.schema->find(kListenerId)))->active = true;
     RAWFRAME_EXPECT(kPlain());
+}
+
+RAWFRAME_TEST(TheMusicBeginsAnewOnceTheWorldsTimeIsKnown) {
+    Attendance attendance;
+    const auto kHeed = [&attendance](bool gone, bool known, std::uint64_t asked) {
+        return attendance.heed({.there = true, .gone = gone, .known = known, .asked = asked});
+    };
+    const auto kNothing = [](const Heeded& does) {
+        return !does.leaves && !does.musicAfter;
+    };
+    // Before the client is let in, what is asked for is heard, and stays where it
+    // is refused for good.
+    RAWFRAME_EXPECT(kHeed(false, false, 1).musicAfter == 0U && kNothing(kHeed(true, false, 1)));
+    RAWFRAME_EXPECT(kHeed(false, true, 2).musicAfter == 1U);
+    // Lost, it is left once; other music is heard at once, and the same not again.
+    RAWFRAME_EXPECT(kHeed(true, true, 2).leaves && kNothing(kHeed(true, false, 2)));
+    RAWFRAME_EXPECT(kHeed(true, false, 3).musicAfter == 2U);
+    // Let in, it waits for the first state. Lost again before one, it plays on,
+    // and what was asked for in between is heard.
+    RAWFRAME_EXPECT(kNothing(kHeed(false, false, 4)));
+    const Heeded kAgain = kHeed(true, false, 4);
+    RAWFRAME_EXPECT(!kAgain.leaves && kAgain.musicAfter == 3U);
+    // With a state all of it is heeded anew.
+    RAWFRAME_EXPECT(kNothing(kHeed(false, false, 4)));
+    RAWFRAME_EXPECT(kHeed(false, true, 4).musicAfter == 0U && kNothing(kHeed(false, true, 4)));
+    // A World that goes away altogether is left once too.
+    RAWFRAME_EXPECT(attendance.heed({}).leaves && !attendance.heed({}).leaves);
+    RAWFRAME_EXPECT(kHeed(false, true, 4).musicAfter == 0U);
 }
 
 RAWFRAME_TEST(WhatAWorldMadeHeardFadesAsItGoes) {
