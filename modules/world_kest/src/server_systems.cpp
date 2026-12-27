@@ -1,5 +1,6 @@
 #include "server_systems.h"
 
+#include "admission.h"
 #include "player_doors.h"
 #include "rawframe/world_kest/cursor_doors.h"
 #include "rawframe/world_kest/debug_doors.h"
@@ -150,13 +151,20 @@ result::Status checkProgram(const GameDescription& game, std::shared_ptr<const k
                                             .log = log}));
     ServerSystems systems;
     systems.plan(game, *program, layouts, {});
-    return KestSystems::create(
-               KestSystemsSettings{.program = std::move(program),
-                                   .doors = std::move(doors),
-                                   .components = systems.components(),
-                                   .limits = {.heapBytes = std::size_t{64} << 20U, .fuelPerCall = 500'000},
-                                   .systems = systems.systems()})
-        .transform([](const std::unique_ptr<KestSystems>&) {});
+    RAWFRAME_TRY_ASSIGN(
+        const auto kMade,
+        KestSystems::create(KestSystemsSettings{.program = program,
+                                                .doors = std::move(doors),
+                                                .components = systems.components(),
+                                                .limits = {.heapBytes = std::size_t{64} << 20U, .fuelPerCall = 500'000},
+                                                .systems = systems.systems()}));
+    if (game.admission.empty()) {
+        return {};
+    }
+    return KestAdmission::check(std::move(program),
+                                game.admission,
+                                kMade->doors(),
+                                {.heapBytes = std::size_t{1} << 20U, .fuelPerCall = 100'000});
 }
 
 } // namespace rawframe::world_kest

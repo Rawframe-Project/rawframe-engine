@@ -43,7 +43,7 @@ It runs once for each group of entities that hold the same components. A `read` 
 
 A door is an engine function a program calls through an `extern fn` its library module declares. The cook refuses a program that asks for a door no server has, and names the door.
 
-A component's doors are declared by the game itself, under its type's own name, a library's type too: `extern fn Clock.count() -> i32` and `extern fn Clock.get(entity: world.Entity) -> clock.Clock` for a component of type `rawframe.clock.Clock`. Where two components' types go by one name, neither has doors, and a program that asks for one is refused; a type of the game's own keeps its name before a library's.
+A component's doors are declared by the game itself, under its type's own name, a library's type too: `extern fn Clock.count() -> i32` and `extern fn Clock.get(entity: world.Entity) -> clock.Clock` for a component of type `rawframe.clock.Clock`. Where two components' types go by one name, neither has doors, and a program that asks for one is refused: give one of them a type of the game's own. A type of the game's own keeps its name before a library's.
 
 | What | Doors |
 |---|---|

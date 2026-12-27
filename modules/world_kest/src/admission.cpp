@@ -25,28 +25,56 @@ std::optional<network::RejectReason> reasonFor(std::int64_t answer) noexcept {
     }
 }
 
+/// What a door does for a rule, whose call comes from outside a tick.
+void refuseDoor(kest::DoorCall& call, void*) noexcept {
+    call.fail("an admission rule asks the engine for nothing: it has the session and the ticket alone");
+}
+
 } // namespace
 
 KestAdmission::KestAdmission(std::unique_ptr<kest::Machine> machine, kest::Entry entry) noexcept
     : machine_(std::move(machine)), entry_(entry), frame_(entry.frameSlots) {
 }
 
-result::Result<std::unique_ptr<KestAdmission>> KestAdmission::create(std::shared_ptr<const kest::Program> program,
-                                                                     std::string_view entry,
-                                                                     const kest::MachineLimits& limits) {
-    const kest::DoorTable kNoDoors;
+result::Result<std::unique_ptr<KestAdmission>> KestAdmission::begin(std::shared_ptr<const kest::Program> program,
+                                                                    std::string_view entry,
+                                                                    const kest::DoorTable& doors,
+                                                                    const kest::MachineLimits& limits) {
+    kest::DoorTable closed;
+    for (kest::Door door : doors.doors()) {
+        door.function = &refuseDoor;
+        door.context = nullptr;
+        RAWFRAME_TRY(closed.add(door));
+    }
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<kest::Machine> machine,
-                        kest::Machine::start(std::move(program), kNoDoors, kest::Trust::Trusted, limits));
+                        kest::Machine::start(std::move(program), closed, kest::Trust::Trusted, limits));
     RAWFRAME_TRY_ASSIGN(const kest::Entry kEntry, machine->entry(entry));
     const kest::Argument kTakes[] = {{.slot = kest::Slot::U32, .lent = true}, {.slot = kest::Slot::U32, .lent = true}};
     if (!machine->checkArguments(kEntry, kTakes).has_value() ||
         !machine->checkAnswer(kEntry, kest::Slot::U32).has_value()) {
-        return result::fail(result::ErrorClass::InvalidArgument,
-                            kWorldKestDomain,
-                            code(WorldKestError::EntryMismatch),
-                            "an admission rule takes a session and a ticket, each [u8], and answers a u32");
+        return std::unexpected<result::Error>{
+            result::fail(result::ErrorClass::InvalidArgument,
+                         kWorldKestDomain,
+                         code(WorldKestError::EntryMismatch),
+                         "an admission rule takes a session and a ticket, each [u8], and answers a u32")
+                .error()
+                .withContext("function", entry)};
     }
-    std::unique_ptr<KestAdmission> made{new KestAdmission(std::move(machine), kEntry)};
+    return std::unique_ptr<KestAdmission>{new KestAdmission(std::move(machine), kEntry)};
+}
+
+result::Status KestAdmission::check(std::shared_ptr<const kest::Program> program,
+                                    std::string_view entry,
+                                    const kest::DoorTable& doors,
+                                    const kest::MachineLimits& limits) {
+    return begin(std::move(program), entry, doors, limits).transform([](const std::unique_ptr<KestAdmission>&) {});
+}
+
+result::Result<std::unique_ptr<KestAdmission>> KestAdmission::create(std::shared_ptr<const kest::Program> program,
+                                                                     std::string_view entry,
+                                                                     const kest::DoorTable& doors,
+                                                                     const kest::MachineLimits& limits) {
+    RAWFRAME_TRY_ASSIGN(std::unique_ptr<KestAdmission> made, begin(std::move(program), entry, doors, limits));
     if (const auto kAsked = made->ask({}, {}); !kAsked.has_value()) {
         return result::fail(result::ErrorClass::InvalidArgument,
                             kWorldKestDomain,

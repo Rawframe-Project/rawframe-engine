@@ -79,7 +79,7 @@ Neither may hold an entity: an entity names something in one World only.
 
 ## Admission
 
-An `admission <function>` line asks a Kest function of the program about each client the server would admit; a game without one admits every client the engine does.
+An `admission <function>` line asks a Kest function of the program about each client the server would admit; a game without one admits every client the engine does. The rule has the session and the ticket the client sent, and nothing of the World: it runs outside a tick, so one that asks the engine for something (`world.tick()`, a component's `count`) fails, and the client is refused.
 
 ## Testing with bots
 

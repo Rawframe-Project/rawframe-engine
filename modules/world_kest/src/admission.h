@@ -5,6 +5,7 @@
 // admit. rawframe.admission, the engine's Kest module, says its shape and
 // what it answers.
 
+#include "rawframe/kest/doors.h"
 #include "rawframe/kest/machine.h"
 #include "rawframe/kest/program.h"
 #include "rawframe/network/admission.h"
@@ -22,11 +23,24 @@ namespace rawframe::world_kest {
 class KestAdmission {
 public:
     /// Starts a machine of its own over `program` and finds `entry`. The
+    /// program's systems ask for `doors`, so its machine has them all, but the
+    /// rule runs outside a tick and may call none: a call fails it. The
     /// rule is called once with an empty session and ticket, so a function
     /// of the wrong shape is refused here, with Kest's report, rather than
     /// refusing every client later.
     [[nodiscard]] static result::Result<std::unique_ptr<KestAdmission>>
-    create(std::shared_ptr<const kest::Program> program, std::string_view entry, const kest::MachineLimits& limits);
+    create(std::shared_ptr<const kest::Program> program,
+           std::string_view entry,
+           const kest::DoorTable& doors,
+           const kest::MachineLimits& limits);
+
+    /// Whether `program` has a rule of that name and shape, without calling
+    /// it: what a cook asks. What a rule does with an empty ticket only its
+    /// start shows.
+    [[nodiscard]] static result::Status check(std::shared_ptr<const kest::Program> program,
+                                              std::string_view entry,
+                                              const kest::DoorTable& doors,
+                                              const kest::MachineLimits& limits);
 
     /// On the Host thread: a rejection, or none to admit. A rule that fails
     /// or answers what rawframe.admission does not name refuses the client
@@ -43,6 +57,12 @@ public:
 
 private:
     KestAdmission(std::unique_ptr<kest::Machine> machine, kest::Entry entry) noexcept;
+
+    /// One whose rule has the shape of one and was not called yet.
+    static result::Result<std::unique_ptr<KestAdmission>> begin(std::shared_ptr<const kest::Program> program,
+                                                                std::string_view entry,
+                                                                const kest::DoorTable& doors,
+                                                                const kest::MachineLimits& limits);
 
     /// The rule's answer for these bytes.
     result::Result<std::int64_t> ask(std::span<const std::byte> session, std::span<const std::byte> ticket);
