@@ -1,5 +1,6 @@
 #include "bounded.h"
 
+#include "pieces.h"
 #include "rawframe/terrain/pictures.h"
 
 #include <algorithm>
@@ -12,9 +13,7 @@ namespace rawframe::render_scene {
 
 const DrawnLevel&
 levelSeen(std::span<const DrawnLevel> levels, const Vector& center, float radius, float scale, float most) noexcept {
-    const float kNearest =
-        std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2])) - radius;
-    const float kMost = std::max(kNearest, 0.0F) * most;
+    const float kMost = shownOff(center, radius, most);
     // Each level is at least as far off as the one before it.
     const auto kPast = std::ranges::find_if(levels.begin() + 1, levels.end(), [&](const auto& level) {
         return level.error * scale > kMost;
@@ -38,8 +37,10 @@ template <typename Part> std::vector<Run> joined(std::span<const Part> parts) {
         if (!runs.empty() && runs.back().material == kPart.material) {
             runs.back().indexCount += kPart.indexCount;
         } else {
-            runs.push_back(
-                {.firstIndex = kPart.firstIndex, .indexCount = kPart.indexCount, .material = kPart.material});
+            runs.push_back({.firstIndex = kPart.firstIndex,
+                            .indexCount = kPart.indexCount,
+                            .material = kPart.material,
+                            .pieces = {}});
         }
     }
     return runs;
@@ -92,30 +93,31 @@ float fillsOf(const mesh::Mesh& mesh, const Round& round) {
 
 } // namespace
 
-std::vector<Run> runsOf(std::span<const mesh::Part> parts) {
-    return joined(parts);
+std::vector<Run> runsOf(const mesh::Mesh& mesh) {
+    std::vector<Run> runs = joined(std::span<const mesh::Part>{mesh.parts});
+    std::size_t first = 0;
+    auto part = mesh.parts.begin();
+    for (Run& run : runs) {
+        const std::size_t kFirst = first;
+        for (; part != mesh.parts.end() && part->firstIndex < run.firstIndex + run.indexCount; ++part) {
+            first += part->pieces;
+        }
+        run.pieces = std::span{mesh.pieces}.subspan(kFirst, first - kFirst);
+    }
+    return runs;
 }
 
 Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
     const Round kRound = roundOf(made->positions);
     const float kFills = fillsOf(*made, kRound);
-    std::vector<DrawnLevel> levels = {{.runs = runsOf(made->parts), .casts = {}}};
-    auto first = static_cast<std::uint32_t>(made->indices.size());
-    for (const mesh::Level& kLevel : made->levels) {
-        DrawnLevel& level = levels.emplace_back(DrawnLevel{.runs = runsOf(kLevel.parts), .casts = {}});
-        level.error = kLevel.error;
-        for (Run& run : level.runs) {
-            run.firstIndex += first;
-        }
-        first += static_cast<std::uint32_t>(kLevel.indices.size());
-    }
+    std::vector<Run> runs = runsOf(*made);
     return Bounded{.mesh = std::move(made),
                    .center = kRound.center,
                    .radius = kRound.radius,
                    .low = kRound.low,
                    .high = kRound.high,
                    .fills = kFills,
-                   .levels = std::move(levels)};
+                   .runs = std::move(runs)};
 }
 
 Chunked packed(const terrain::Chunk& chunk, mesh::Shape& pack, std::uint64_t mesh) {

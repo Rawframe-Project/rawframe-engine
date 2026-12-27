@@ -2,7 +2,7 @@
 # Import tooling only; no client or server closure may depend on it, and
 # the parser it holds is trusted only with an author's own files.
 rawframe_module(NAME mesh_import
-    SOURCES src/import.cpp src/levels.cpp src/materials.cpp
+    SOURCES src/import.cpp src/materials.cpp src/pieces.cpp
     DEPS mesh material animation_import result base
 )
 target_link_libraries(rawframe_mesh_import PRIVATE rawframe_cgltf rawframe_meshoptimizer)

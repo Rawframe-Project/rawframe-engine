@@ -125,6 +125,9 @@ struct Scene::State {
     std::vector<SceneDraw> seen;
     /// What a chunk of it casts, where that is not all it draws.
     std::vector<SceneDraw> casting;
+    /// A model's runs whole, and the pieces that stand for each, if any.
+    std::vector<SceneDraw> whole;
+    std::vector<std::span<const mesh::Piece>> piecesOf;
     /// Each game material's place in the frame's materials, and whether
     /// the material at each place is translucent.
     std::map<std::uint64_t, std::uint32_t> materials;

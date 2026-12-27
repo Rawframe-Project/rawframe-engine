@@ -3,14 +3,14 @@
 // lists, materials and their images become subassets the parts name, a
 // skinned mesh keeps its space and names its joints' bones, what is not
 // supported is refused by name, and damaged sources are refused without a
-// crash; and a mesh's coarser levels keep to its surface.
+// crash; and a mesh's pieces keep to its surface and to each other.
 
 #include "rawframe/animation/skeleton.h"
 #include "rawframe/base/sha256.h"
 #include "rawframe/mesh/errors.h"
 #include "rawframe/mesh/shape.h"
 #include "rawframe/mesh_import/import.h"
-#include "rawframe/mesh_import/levels.h"
+#include "rawframe/mesh_import/pieces.h"
 #include "rawframe/test/test.h"
 
 #include <algorithm>
@@ -641,12 +641,54 @@ mesh::Shape hill(std::uint32_t cells = kCells) {
     return made;
 }
 
-/// How high the triangles of `level` are over a place, if one is there.
-std::optional<float> heightAt(const mesh::Mesh& mesh, const mesh::Level& level, float x, float z) {
-    for (std::size_t at = 0; at < level.indices.size(); at += 3) {
-        const mesh::Vector3& a = mesh.positions[level.indices[at]];
-        const mesh::Vector3& b = mesh.positions[level.indices[at + 1]];
-        const mesh::Vector3& c = mesh.positions[level.indices[at + 2]];
+/// The triangles each part of `mesh` is drawn with, by the coarsest of its
+/// pieces that are no further off than `enough` of each.
+std::vector<std::vector<std::uint32_t>> drawn(const mesh::Mesh& mesh, const auto& enough) {
+    std::vector<std::uint32_t> all = mesh.indices;
+    all.insert(all.end(), mesh.coarser.begin(), mesh.coarser.end());
+    std::vector<std::vector<std::uint32_t>> made;
+    std::size_t at = 0;
+    for (const mesh::Part& kPart : mesh.parts) {
+        std::vector<std::uint32_t>& part = made.emplace_back();
+        for (const std::size_t kEnd = at + kPart.pieces; at < kEnd;) {
+            const mesh::Piece& kPiece = mesh.pieces[at];
+            if (kPiece.error > enough(kPiece)) {
+                ++at;
+                continue;
+            }
+            const auto kTaken = std::span{all}.subspan(kPiece.firstIndex, kPiece.indexCount);
+            part.insert(part.end(), kTaken.begin(), kTaken.end());
+            at += kPiece.beneath + 1;
+        }
+    }
+    return made;
+}
+
+/// How many edges of the hill have a triangle on one side alone, further than
+/// `rim` from where the hill ends.
+std::size_t openEdges(const mesh::Mesh& mesh, std::span<const std::uint32_t> indices, float rim) {
+    std::map<std::pair<mesh::Vector3, mesh::Vector3>, int> sides;
+    for (std::size_t at = 0; at < indices.size(); ++at) {
+        const mesh::Vector3& kFrom = mesh.positions[indices[at]];
+        const mesh::Vector3& kTo = mesh.positions[indices[at % 3 == 2 ? at - 2 : at + 1]];
+        if (kFrom != kTo && kFrom[1] < kBirdHigh / 2) {
+            sides[std::minmax(kFrom, kTo)] += kFrom < kTo ? 1 : -1;
+        }
+    }
+    const auto kAtRim = [rim](const mesh::Vector3& place) {
+        return std::min(std::min(place[0], place[2]), kHillSide - std::max(place[0], place[2])) <= rim;
+    };
+    return static_cast<std::size_t>(std::ranges::count_if(sides, [&](const auto& edge) {
+        return edge.second != 0 && !(kAtRim(edge.first.first) && kAtRim(edge.first.second));
+    }));
+}
+
+/// How high the triangles of `indices` are over a place, if one is there.
+std::optional<float> heightAt(const mesh::Mesh& mesh, std::span<const std::uint32_t> indices, float x, float z) {
+    for (std::size_t at = 0; at < indices.size(); at += 3) {
+        const mesh::Vector3& a = mesh.positions[indices[at]];
+        const mesh::Vector3& b = mesh.positions[indices[at + 1]];
+        const mesh::Vector3& c = mesh.positions[indices[at + 2]];
         const float kArea = ((b[0] - a[0]) * (c[2] - a[2])) - ((c[0] - a[0]) * (b[2] - a[2]));
         const float kSecond = (((x - a[0]) * (c[2] - a[2])) - ((c[0] - a[0]) * (z - a[2]))) / kArea;
         const float kThird = (((b[0] - a[0]) * (z - a[2])) - ((x - a[0]) * (b[2] - a[2]))) / kArea;
@@ -659,37 +701,45 @@ std::optional<float> heightAt(const mesh::Mesh& mesh, const mesh::Level& level, 
 
 } // namespace
 
-RAWFRAME_TEST(AMeshGetsLevelsThatKeepToItsSurface) {
+RAWFRAME_TEST(AMeshIsCutIntoPiecesThatKeepToItsSurface) {
     mesh::Mesh made = *mesh::cooked(hill());
-    addLevels(made);
-    RAWFRAME_EXPECT(made.levels.size() > 4 && mesh::validate(made).has_value());
-    for (const mesh::Level& kLevel : made.levels) {
+    const mesh::Mesh kWhole = made;
+    addPieces(made);
+    RAWFRAME_EXPECT(mesh::validate(made).has_value() && made.parts[0].pieces > 6 && made.parts[1].pieces > 6);
+    std::size_t before = made.indices.size();
+    for (const float kEnough : {0.01F, 0.03F, 0.1F, 0.3F, 1.0F}) {
+        const std::vector<std::vector<std::uint32_t>> kParts = drawn(made, [kEnough](const mesh::Piece&) {
+            return kEnough;
+        });
+        std::vector<std::uint32_t> all = kParts[0];
+        all.insert(all.end(), kParts[1].begin(), kParts[1].end());
+        RAWFRAME_EXPECT(all.size() < before);
+        before = all.size();
         // Nowhere far from the hill, and no hole in it; at its rim, which
         // may draw in as far, there is nothing to ask.
         float furthest = 0;
         for (std::size_t vertex = 0; vertex < made.positions.size(); vertex += 37) {
             const mesh::Vector3& kPlace = made.positions[vertex];
             if (kPlace[1] > kBirdHigh / 2 ||
-                std::min(std::min(kPlace[0], kPlace[2]), kHillSide - std::max(kPlace[0], kPlace[2])) < kLevel.error) {
+                std::min(std::min(kPlace[0], kPlace[2]), kHillSide - std::max(kPlace[0], kPlace[2])) < kEnough) {
                 continue;
             }
-            const std::optional<float> kHeight = heightAt(made, kLevel, kPlace[0], kPlace[2]);
+            const std::optional<float> kHeight = heightAt(made, all, kPlace[0], kPlace[2]);
             furthest = std::max(furthest, kHeight.has_value() ? std::abs(*kHeight - kPlace[1]) : kHillSide);
         }
-        RAWFRAME_EXPECT(furthest < 2 * kLevel.error);
-        // The bird is there, its wings no shorter than the level says.
+        RAWFRAME_EXPECT(furthest < 2 * kEnough);
+        // The bird is there, its wings no shorter than was allowed.
         float wings = 0;
-        for (const std::uint32_t kIndex : kLevel.indices) {
+        for (const std::uint32_t kIndex : all) {
             const mesh::Vector3& kPlace = made.positions[kIndex];
             wings = kPlace[1] > kBirdHigh / 2 ? std::max(wings, std::abs(kPlace[0] - 1)) : wings;
         }
-        RAWFRAME_EXPECT(wings > 0 && wings >= kWing - kLevel.error);
+        RAWFRAME_EXPECT(wings > 0 && wings >= kWing - kEnough);
         // Both halves hold every place where they meet.
-        RAWFRAME_EXPECT(kLevel.parts.size() == 2);
-        for (const mesh::Part& kPart : kLevel.parts) {
+        for (const std::vector<std::uint32_t>& kPart : kParts) {
             std::vector<float> met;
-            for (std::uint32_t at = kPart.firstIndex; at < kPart.firstIndex + kPart.indexCount; ++at) {
-                if (const mesh::Vector3& kPlace = made.positions[kLevel.indices[at]]; kPlace[0] == kHillSide / 2) {
+            for (const std::uint32_t kIndex : kPart) {
+                if (const mesh::Vector3& kPlace = made.positions[kIndex]; kPlace[0] == kHillSide / 2) {
                     met.push_back(kPlace[2]);
                 }
             }
@@ -697,12 +747,35 @@ RAWFRAME_TEST(AMeshGetsLevelsThatKeepToItsSurface) {
             const auto kSame = std::ranges::unique(met);
             RAWFRAME_EXPECT(met.size() - kSame.size() == kCells + 1);
         }
+        // And beside the whole triangles of the other end no gap opens.
+        for (const std::size_t kAxis : {0U, 2U}) {
+            const std::vector<std::vector<std::uint32_t>> kMixed = drawn(made, [&](const mesh::Piece& piece) {
+                return piece.center[kAxis] < kHillSide / 2 ? kEnough : 0.0F;
+            });
+            all = kMixed[0];
+            all.insert(all.end(), kMixed[1].begin(), kMixed[1].end());
+            RAWFRAME_EXPECT(openEdges(made, all, kEnough) == 0);
+        }
     }
-    RAWFRAME_EXPECT(made.levels.front().indices.size() * 2 < made.indices.size());
-    // One of few triangles has none to spare.
+    RAWFRAME_EXPECT(before * 8 < made.indices.size());
+    // Its finest are its own triangles, and all it has where none is wanted
+    // simpler.
+    mesh::Mesh exact = kWhole;
+    addPieces(exact, false);
+    RAWFRAME_EXPECT(mesh::validate(exact).has_value() && exact.coarser.empty() && exact.pieces.size() == 5);
+    const auto kTriangles = [](const mesh::Mesh& mesh) {
+        std::vector<std::array<std::uint32_t, 3>> all;
+        for (std::size_t at = 0; at < mesh.indices.size(); at += 3) {
+            all.push_back({mesh.indices[at], mesh.indices[at + 1], mesh.indices[at + 2]});
+        }
+        std::ranges::sort(all);
+        return all;
+    };
+    RAWFRAME_EXPECT(kTriangles(exact) == kTriangles(kWhole) && exact.indices == made.indices);
+    // One of few triangles is not cut.
     mesh::Mesh small = *mesh::cooked(hill(6));
-    addLevels(small);
-    RAWFRAME_EXPECT(small.levels.empty());
+    addPieces(small);
+    RAWFRAME_EXPECT(small.pieces.empty());
     // One colored by a palette, a square of it for each stripe, has no
     // triangle that reaches from one square to another.
     mesh::Shape striped = hill();
@@ -713,14 +786,12 @@ RAWFRAME_TEST(AMeshGetsLevelsThatKeepToItsSurface) {
         striped.uvs[at] = {std::fmod(std::floor(kMiddle) * 0.37F, 1.0F), 0.5F};
     }
     mesh::Mesh palette = *mesh::cooked(striped);
-    addLevels(palette);
-    RAWFRAME_EXPECT(!palette.levels.empty() && palette.levels.back().indices.size() * 8 < palette.indices.size());
-    for (const mesh::Level& kLevel : palette.levels) {
-        for (std::size_t at = 0; at < kLevel.indices.size(); at += 3) {
-            const mesh::Vector2& kSquare = palette.shading[kLevel.indices[at]].uv;
-            RAWFRAME_EXPECT(palette.shading[kLevel.indices[at + 1]].uv == kSquare &&
-                            palette.shading[kLevel.indices[at + 2]].uv == kSquare);
-        }
+    addPieces(palette);
+    RAWFRAME_EXPECT(palette.pieces.front().indexCount * 8 < palette.parts.front().indexCount);
+    for (std::size_t at = 0; at < palette.coarser.size(); at += 3) {
+        const mesh::Vector2& kSquare = palette.shading[palette.coarser[at]].uv;
+        RAWFRAME_EXPECT(palette.shading[palette.coarser[at + 1]].uv == kSquare &&
+                        palette.shading[palette.coarser[at + 2]].uv == kSquare);
     }
     // The same bytes on every machine.
     std::string digest;
@@ -728,5 +799,5 @@ RAWFRAME_TEST(AMeshGetsLevelsThatKeepToItsSurface) {
         digest += "0123456789abcdef"[std::to_integer<std::size_t>(kByte) >> 4U];
         digest += "0123456789abcdef"[std::to_integer<std::size_t>(kByte) & 0xFU];
     }
-    RAWFRAME_EXPECT(digest == "c8fc1fbd41c32bf0349cdaec372e7b6f20a683ecf453d857c449437ac85b7a2d");
+    RAWFRAME_EXPECT(digest == "4d9755452601e6c184076075f94b272818b8e63fed575cfe4e2c96e4c4aefa9d");
 }

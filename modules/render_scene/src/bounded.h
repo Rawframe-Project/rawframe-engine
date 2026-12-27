@@ -24,10 +24,12 @@ struct Run {
     std::uint32_t firstIndex = 0;
     std::uint32_t indexCount = 0;
     std::uint64_t material = 0;
+    /// Those that stand for it, of a mesh that is cut.
+    std::span<const mesh::Piece> pieces{};
 };
 
-/// A mesh or a chunk of a ground as it is drawn from some distance on, and
-/// how far that is from the whole of it in meters.
+/// A chunk of a ground as it is drawn from some distance on, and how far that
+/// is from the whole of it in meters.
 struct DrawnLevel {
     std::vector<Run> runs;
     /// Those of them that cast, where not all do: a ground without its skirt.
@@ -65,9 +67,8 @@ struct Bounded {
     /// How much of that box hides what is behind it, seen from its sides, at the
     /// most: next to nothing of a bundle of wires, all of it of a house.
     float fills = 1;
-    /// Its parts, the next joined to one of the same material, and those of
-    /// its coarser levels, whose indices lie behind its own.
-    std::vector<DrawnLevel> levels;
+    /// Its parts, the next joined to one of the same material.
+    std::vector<Run> runs;
     /// What it is drawn as instead where it is a ground.
     std::vector<Chunked> chunks;
     /// And what a frame lists it as, its entity and place left to that.
@@ -91,8 +92,9 @@ struct GroundCut {
     std::shared_ptr<const texture::Texture> holes;
 };
 
-/// A mesh's parts, the next joined to one of the same material.
-[[nodiscard]] std::vector<Run> runsOf(std::span<const mesh::Part> parts);
+/// A mesh's parts, the next joined to one of the same material, with the
+/// pieces of each.
+[[nodiscard]] std::vector<Run> runsOf(const mesh::Mesh& mesh);
 
 /// `made` bounded, its runs joined.
 [[nodiscard]] Bounded bounded(std::shared_ptr<const mesh::Mesh> made);

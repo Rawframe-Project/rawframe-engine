@@ -1,6 +1,7 @@
 #pragma once
 
 #include "clusters.h"
+#include "pieces.h"
 #include "rawframe/render_scene/scene.h"
 #include "space.h"
 
@@ -23,6 +24,33 @@ struct ShadowCandidate {
     std::array<Vector, 3> half{};
     /// Whether it may change where it stands: posed, or by its material.
     bool moves = false;
+    /// Those that stand for it, of a mesh that is cut, which is `scale` times
+    /// as large here, in a view that shows what is off by more than `shown`
+    /// meters a meter ahead.
+    std::span<const mesh::Piece> pieces{};
+    float scale = 1;
+    float shown = 0;
+
+    /// Calls `take` with each run of indices it casts by into a map that takes
+    /// nothing from what is `outside(center, radius)`, and is no finer there
+    /// than `fine(center, radius)` meters. It is no finer than the view draws
+    /// it either: a surface would lie in the shadow of its own finer self.
+    template <typename Fine, typename Outside, typename Take>
+    void cast(const Fine& fine, const Outside& outside, const Take& take) const {
+        if (pieces.empty()) {
+            take(Range{.firstIndex = draw.firstIndex, .indexCount = draw.indexCount});
+            return;
+        }
+        choosePieces(
+            pieces,
+            draw.model,
+            scale,
+            outside,
+            [&](const Vector& middle, float wide) {
+                return std::max(fine(middle, wide), shownOff(middle, wide, shown));
+            },
+            take);
+    }
 
     /// How far it reaches from its middle along `way`, times as long as that is.
     [[nodiscard]] float along(const Vector& way) const noexcept;

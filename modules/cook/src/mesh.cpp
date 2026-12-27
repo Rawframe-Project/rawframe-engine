@@ -5,7 +5,7 @@
 #include "rawframe/material/material.h"
 #include "rawframe/mesh/mesh.h"
 #include "rawframe/mesh_import/import.h"
-#include "rawframe/mesh_import/levels.h"
+#include "rawframe/mesh_import/pieces.h"
 #include "rawframe/texture/texture.h"
 #include "rawframe/texture_import/import.h"
 #include "uncompressed.h"
@@ -107,9 +107,7 @@ result::Result<Artifact> cookMesh(std::span<const std::byte> source, std::string
         }
     }
     RAWFRAME_TRY_ASSIGN(mesh_import::Imported imported, mesh_import::importGltf(source, kRead, kIdentify, {}, values));
-    if (!settings.contains(kWithoutLevels)) {
-        mesh_import::addLevels(imported.mesh);
-    }
+    mesh_import::addPieces(imported.mesh, !settings.contains(kWithoutLevels));
     RAWFRAME_TRY_ASSIGN(std::vector<std::byte> bytes, mesh::encode(imported.mesh));
     Artifact made{.type = content::ResourceTypeId{mesh::kMeshType},
                   .representation = *content::RepresentationId::parse(mesh::kMeshRepresentation),

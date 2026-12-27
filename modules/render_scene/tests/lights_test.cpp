@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <memory>
 #include <numbers>
+#include <set>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -644,6 +645,76 @@ RAWFRAME_TEST(WhatRidesWithALampStandsStillToIt) {
     const auto kFirst = std::ranges::find(joined, 4);
     RAWFRAME_EXPECT(joined[2] == 0 && kFirst != joined.end() && std::next(kFirst) != joined.end() &&
                     *std::prev(kFirst) == 0 && *std::next(kFirst) == 6 && joined.back() == 6);
+}
+
+RAWFRAME_TEST(AMeshIsDrawnAndCastsByItsPieces) {
+    // Three rocks in a row in one mesh, a piece each, and one triangle for each
+    // from where eight millimeters are not seen.
+    mesh::Shape row;
+    for (std::uint32_t rock = 0; rock < 3; ++rock) {
+        const mesh::Shape kRockShape = rockShape();
+        for (const mesh::Vector3& kPlace : kRockShape.positions) {
+            row.positions.push_back({kPlace[0] - 12 + (12 * static_cast<float>(rock)), kPlace[1], kPlace[2]});
+        }
+        for (const std::uint32_t kIndex : kRockShape.indices) {
+            row.indices.push_back((rock * 4) + kIndex);
+        }
+    }
+    row.parts = {{.firstIndex = 0, .indexCount = 36}};
+    mesh::Mesh made = *mesh::cooked(row);
+    made.parts.front().pieces = 6;
+    for (std::uint32_t rock = 0; rock < 3; ++rock) {
+        mesh::Piece piece{.firstIndex = 36 + (3 * rock),
+                          .indexCount = 3,
+                          .center = {-12 + (12 * static_cast<float>(rock)), 0, 0},
+                          .radius = std::numbers::sqrt3_v<float>,
+                          .error = 0.008F,
+                          .beneath = 1};
+        made.pieces.push_back(piece);
+        made.coarser.insert(made.coarser.end(), {rock * 4, (rock * 4) + 2, (rock * 4) + 1});
+        piece = {.firstIndex = 12 * rock, .indexCount = 12, .center = piece.center, .radius = piece.radius};
+        made.pieces.push_back(piece);
+    }
+    RAWFRAME_EXPECT(mesh::validate(made).has_value());
+    Rig rig;
+    rig.scene = *Scene::create(*rig.schema,
+                               {.models = {kModelId},
+                                .points = {kPointId},
+                                .meshes = {{.id = kRock, .mesh = std::make_shared<const mesh::Mesh>(made)}}});
+    rig.spawn(Model{.mesh = kRock}, physics3d::Pose3D{.z = -10, .qw = 1});
+    // A lamp over the left one, which lies beside the view.
+    const world::EntityHandle kLamp = *rig.world.create();
+    PointLight light{.lumens = 800, .range = 8, .color = 0xFFFFFFFF, .shadows = true};
+    RAWFRAME_EXPECT(rig.world.insertErased(kLamp, *rig.schema->find(kPointId), &light).has_value());
+    RAWFRAME_EXPECT(
+        rig.world.insert(kLamp, *rig.schema->key<physics3d::Pose3D>(), {.x = -12, .y = 3, .z = -10}).has_value());
+    using Taken = std::set<std::pair<std::uint32_t, std::uint32_t>>;
+    const auto kTaken = [](std::span<const SceneDraw> draws) {
+        Taken taken;
+        for (const SceneDraw& kDraw : draws) {
+            taken.emplace(kDraw.firstIndex, kDraw.indexCount);
+        }
+        return taken;
+    };
+    const auto kFrame = [&rig](float lines) -> const SceneFrame& {
+        return rig.frame({.fovY = 1, .near = 0.1F, .aspect = 1.5F, .lines = lines});
+    };
+    // The view has the middle one, the lamp the left one, whole both; the sun,
+    // whose texels are larger, the triangles of the middle one and of the right
+    // one, which stands before it in the sun.
+    const SceneFrame& kNear = kFrame(1080);
+    const std::vector<ShadowSlot> kSquares = kNear.lightShadows.slots;
+    RAWFRAME_EXPECT(kTaken(kNear.draws) == (Taken{{12, 12}}) &&
+                    kTaken(kNear.lightShadows.casters) == (Taken{{0, 12}}) &&
+                    kTaken(kNear.shadows.casters) == (Taken{{39, 6}}));
+    // In a picture of few lines it is a triangle, and casts by no more than
+    // that. It stands to the lamp all the same, in a square drawn anew.
+    const SceneFrame& kSmall = kFrame(100);
+    RAWFRAME_EXPECT(kTaken(kSmall.draws) == (Taken{{39, 3}}) &&
+                    kTaken(kSmall.lightShadows.casters) == (Taken{{36, 3}}));
+    RAWFRAME_EXPECT(kSquares.size() == 6 && kSmall.lightShadows.slots.size() == 6 &&
+                    kSquares[3].still != kSmall.lightShadows.slots[3].still &&
+                    kSmall.lightShadows.slots[3].stillCount == 1);
 }
 
 RAWFRAME_TEST(ProbesInViewAreOrderedAsAPointTakesThemAndClustered) {

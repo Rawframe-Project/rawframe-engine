@@ -29,10 +29,13 @@ std::pair<std::uint32_t, std::uint32_t> mortonOf(std::uint64_t index) noexcept {
     return {x, y};
 }
 
-/// The models within a square's view and the light's reach, in draw order.
-std::vector<const ShadowCandidate*>
-castersOf(const ShadowSlot& slot, float range, std::span<const ShadowCandidate> candidates) {
-    std::vector<const ShadowCandidate*> casters;
+/// The models within a square's view and the light's reach, in draw order, and
+/// into `ranges` what of each is.
+std::vector<SlotCaster> castersOf(const ShadowSlot& slot,
+                                  float range,
+                                  std::span<const ShadowCandidate> candidates,
+                                  std::vector<Range>& ranges) {
+    std::vector<SlotCaster> casters;
     // The four sides of its view, each way out, through the light.
     std::array<Vector, 4> sides{};
     for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -42,6 +45,26 @@ castersOf(const ShadowSlot& slot, float range, std::span<const ShadowCandidate> 
         sides[2][axis] = slot.up[axis] - kBack;
         sides[3][axis] = -slot.up[axis] - kBack;
     }
+    const float kSlanted = std::sqrt(1 + (slot.tangent * slot.tangent));
+    const auto kFromLight = [&slot](const Vector& center) {
+        return Vector{center[0] - slot.position[0], center[1] - slot.position[1], center[2] - slot.position[2]};
+    };
+    const auto kPast = [&](const Vector& center, float radius) {
+        const Vector kFrom = kFromLight(center);
+        return dotOf(kFrom, kFrom) > (range + radius) * (range + radius) ||
+               dotOf(kFrom, slot.forward) + radius < slot.near ||
+               std::ranges::any_of(
+                   sides,
+                   [&](const Vector& side) {
+                       return dotOf(side, kFrom) > radius * kSlanted;
+                   });
+    };
+    // Half a texel where it is nearest.
+    const auto kFine = [&](const Vector& center, float radius) {
+        const Vector kFrom = kFromLight(center);
+        return std::max(std::sqrt(dotOf(kFrom, kFrom)) - radius, slot.near) * slot.tangent /
+               static_cast<float>(std::max(slot.side, 1U));
+    };
     for (const ShadowCandidate& kCandidate : candidates) {
         const Vector kFrom = {kCandidate.center[0] - slot.position[0],
                               kCandidate.center[1] - slot.position[1],
@@ -58,7 +81,14 @@ castersOf(const ShadowSlot& slot, float range, std::span<const ShadowCandidate> 
             !kCandidate.within(slot.position, range)) {
             continue;
         }
-        casters.push_back(&kCandidate);
+        SlotCaster caster{.of = &kCandidate, .firstRange = ranges.size()};
+        kCandidate.cast(kFine, kPast, [&ranges](const Range& run) {
+            ranges.push_back(run);
+        });
+        caster.rangeCount = ranges.size() - caster.firstRange;
+        if (caster.rangeCount != 0) {
+            casters.push_back(caster);
+        }
     }
     return casters;
 }
@@ -304,6 +334,7 @@ void shadowLights(SceneFrame& frame,
         }
         return side;
     };
+    std::vector<Range> ranges;
     std::vector<Sharer> asking;
     for (std::uint32_t at = 0; at < frame.lights3d.size(); ++at) {
         const std::uint32_t kHad = std::exchange(shadowed[at].side, 0);
@@ -372,15 +403,25 @@ void shadowLights(SceneFrame& frame,
             slot.x = kX * atlas.smallest;
             slot.y = kY * atlas.smallest;
             slot.side = sharer.side;
-            std::vector<const ShadowCandidate*> casters = castersOf(slot, light.range, candidates);
+            ranges.clear();
+            std::vector<SlotCaster> casters = castersOf(slot, light.range, candidates, ranges);
             const std::size_t kRoom = limits.maximumModels - out.casters.size();
-            out.overLimit += casters.size() - std::min(casters.size(), kRoom);
-            casters.resize(std::min(casters.size(), kRoom));
-            resting.sort(slot, shadowed[sharer.at].entity, light.spot ? 6 : face, casters, frame);
+            while (!casters.empty() && casters.back().firstRange + casters.back().rangeCount > kRoom) {
+                out.overLimit += casters.back().rangeCount;
+                casters.pop_back();
+            }
+            const std::size_t kStill =
+                resting.sort(slot, shadowed[sharer.at].entity, light.spot ? 6 : face, casters, ranges, frame);
             slot.firstCaster = static_cast<std::uint32_t>(out.casters.size());
-            slot.casterCount = static_cast<std::uint32_t>(casters.size());
-            for (const ShadowCandidate* const kCaster : casters) {
-                out.casters.push_back(kCaster->draw);
+            for (std::size_t each = 0; each < casters.size(); ++each) {
+                for (const Range& kRange :
+                     std::span{ranges}.subspan(casters[each].firstRange, casters[each].rangeCount)) {
+                    SceneDraw& caster = out.casters.emplace_back(casters[each].of->draw);
+                    caster.firstIndex = kRange.firstIndex;
+                    caster.indexCount = kRange.indexCount;
+                }
+                slot.casterCount = static_cast<std::uint32_t>(out.casters.size()) - slot.firstCaster;
+                slot.stillCount = each < kStill ? slot.casterCount : slot.stillCount;
             }
             out.slots.push_back(slot);
         }

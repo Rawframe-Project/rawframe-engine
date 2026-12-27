@@ -55,6 +55,9 @@ struct Part {
     /// area: what says which of a texture's levels it needs. Nought where it
     /// covers none.
     float uvPerMeter = 0;
+    /// How many of the mesh's pieces are its: those of the parts lie one after
+    /// another. None where the mesh is not cut.
+    std::uint32_t pieces = 0;
 
     friend bool operator==(const Part&, const Part&) noexcept = default;
 };
@@ -113,18 +116,29 @@ struct Joint {
     friend bool operator==(const Joint&, const Joint&) noexcept = default;
 };
 
-/// The mesh once more with fewer triangles, over the same vertices, for where
-/// it is small on the picture.
-struct Level {
-    /// How far its surface may lie from the whole mesh's, in meters.
+/// What of a part lies together, so that it can be left out where nobody sees
+/// it, and be drawn by as many triangles as its own distance shows. The pieces
+/// of a part are a tree, each before those it stands for: a finest one is a run
+/// of the mesh's own triangles, one above others is what they cover once more
+/// with fewer. The edge of a piece is the same in every piece that has it, so
+/// whichever stand side by side, no gap opens between them.
+struct Piece {
+    /// Among the mesh's indices, and past them among its coarser ones.
+    std::uint32_t firstIndex = 0;
+    std::uint32_t indexCount = 0;
+    /// A sphere round the mesh's own triangles there.
+    Vector3 center{};
+    float radius = 0;
+    /// How far its surface may lie from theirs, in meters: nought for a finest
+    /// one, more than any beneath it for another.
     float error = 0;
-    std::vector<std::uint32_t> indices;
-    /// As the mesh's own, runs of this level's indices; a part of which
-    /// nothing is left is not among them.
-    std::vector<Part> parts;
+    /// How many of the pieces after it lie beneath it: what is drawn in its
+    /// place where it is seen to be off.
+    std::uint32_t beneath = 0;
 
-    friend bool operator==(const Level&, const Level&) noexcept = default;
+    friend bool operator==(const Piece&, const Piece&) noexcept = default;
 };
+static_assert(sizeof(Piece) == 32);
 
 /// Triangles as indices into the vertices, counter-clockwise from the front.
 /// Every stream but the indices has one entry a vertex, or, of the optional
@@ -144,9 +158,11 @@ struct Mesh {
     /// In order, together covering every index exactly once.
     std::vector<Part> parts;
     /// The indices and the parts above are the whole mesh, which is what it
-    /// collides with. These are drawn in its place from afar, each with fewer
-    /// triangles and a larger error than the one before; often none.
-    std::vector<Level> levels;
+    /// collides with. It is drawn by these: every part has some, or none has,
+    /// and then it is drawn whole.
+    std::vector<Piece> pieces;
+    /// The triangles of the pieces that stand for others.
+    std::vector<std::uint32_t> coarser;
     /// None for a mesh that follows no skeleton.
     std::vector<Joint> joints;
     std::vector<Influence> influences;
@@ -162,11 +178,11 @@ struct Mesh {
 
 /// The explicit limit profile of one mesh.
 struct MeshLimits {
-    /// The indices and the parts are those of the mesh and its levels together.
     std::size_t maximumVertices = std::size_t{1} << 22U;
+    /// The mesh's own and the coarser ones together.
     std::size_t maximumIndices = std::size_t{3} << 22U;
     std::size_t maximumParts = std::size_t{1} << 12U;
-    std::size_t maximumLevels = 8;
+    std::size_t maximumPieces = std::size_t{1} << 16U;
     /// What one draw's bone palette holds.
     std::size_t maximumJoints = 256;
 };
@@ -176,32 +192,34 @@ struct MeshLimits {
 /// are empty, hold partial triangles, or do not tile the indices in order;
 /// bounds turned inside out; influences without joints or joints without
 /// influences, one that names a joint the mesh does not hold, or whose weights
-/// are not one whole; a level that is as the mesh may not be, or that has no
-/// fewer triangles and no larger an error than the one before; and
-/// (`OverLimit`) one past the limits.
+/// are not one whole; pieces that are no tree over their part's triangles in
+/// order, or one that has no fewer triangles and no larger an error than those
+/// right beneath it; and (`OverLimit`) one past the limits.
 [[nodiscard]] result::Status validate(const Mesh& mesh, const MeshLimits& limits = {});
 
 /// The cooked form, all little-endian and in steps of four bytes. First the
 /// signature, the version, a byte of attributes (1 a color,
 /// 2 and 4 the sets of values, 8 a skin) and two noughts; then 32 bits each:
-/// the count of vertices, indices, levels, parts, joints and morph targets.
+/// the count of vertices, indices, coarser indices, parts, pieces, joints and
+/// morph targets.
 ///
-/// Then each level, the whole mesh first: its first part, its count of parts,
-/// and its error in meters. Then each part: its first index and count, its material as 64 bits,
-/// the center and radius of its sphere, its box's low and high corner, and its
-/// texture's scale. Then each joint: its bone, high then low 64 bits, its
-/// inverse bind's sixteen floats, one or nought for whether it moves
-/// anything, and its box, noughts where it moves nothing.
+/// Then each part: its first index and count, its material as 64 bits, the
+/// center and radius of its sphere, its box's low and high corner, its
+/// texture's scale, and its count of pieces. Then each piece: its first index
+/// and count, the center and radius of its sphere, its error, and how many lie
+/// beneath it. Then each joint: its bone, high then low 64 bits, its inverse
+/// bind's sixteen floats, one or nought for whether it moves anything, and its
+/// box, noughts where it moves nothing.
 ///
 /// Then the streams, each whole: the positions, the shading, the colors, the
-/// sets of values, the influences, and the indices as 32 bits each.
+/// sets of values, the influences, and the indices and the coarser ones as 32
+/// bits each.
 ///
-/// The levels' parts, and those parts' indices, lie one after another. There
-/// are no morph targets: they have their place for when something draws them,
-/// and a mesh with some is refused until then, as is a second stream of
+/// There are no morph targets: they have their place for when something draws
+/// them, and a mesh with some is refused until then, as is a second stream of
 /// influences (attribute 16).
 inline constexpr std::array<char, 4> kCookedMeshSignature = {'R', 'F', 'M', 'S'};
-inline constexpr std::uint8_t kCookedMeshVersion = 3;
+inline constexpr std::uint8_t kCookedMeshVersion = 4;
 
 /// Refuses what `validate` refuses.
 [[nodiscard]] result::Result<std::vector<std::byte>> encode(const Mesh& mesh, const MeshLimits& limits = {});

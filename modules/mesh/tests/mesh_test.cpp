@@ -68,23 +68,34 @@ Shape whole() {
                                       {0.4F, 0.3F, 0.2F, 0.1F}}}};
 }
 
-/// The triangle seen from both sides, and from one alone afar.
-Mesh leveled() {
+/// The triangle three times over, in three pieces: one stands for the first
+/// two, and one more for that and the third.
+Mesh pieced() {
     Mesh made = *cooked(triangle());
-    Part both = made.parts[0];
-    both.indexCount = 6;
-    made.levels = {{.error = 0.25F, .indices = made.indices, .parts = made.parts}};
-    made.indices = {0, 1, 2, 0, 2, 1};
-    made.parts = {both};
+    made.indices = {0, 1, 2, 0, 2, 1, 0, 1, 2};
+    made.coarser = {0, 2, 1, 0, 1, 2};
+    made.parts[0].indexCount = 9;
+    made.parts[0].pieces = 5;
+    const Bounds& kRound = made.parts[0].bounds;
+    const auto kAdd = [&](std::uint32_t first, float error, std::uint32_t beneath) {
+        made.pieces.push_back({.firstIndex = first,
+                               .indexCount = 3,
+                               .center = kRound.center,
+                               .radius = kRound.radius,
+                               .error = error,
+                               .beneath = beneath});
+    };
+    kAdd(9, 0.5F, 4);
+    kAdd(12, 0.25F, 2);
+    kAdd(0, 0, 0);
+    kAdd(3, 0, 0);
+    kAdd(6, 0, 0);
     return made;
 }
 
 /// Every mesh the format is tried on.
 std::vector<Mesh> meshes() {
-    // The skinned floor with its second part gone from afar.
-    Mesh thinned = *cooked(whole());
-    thinned.levels = {{.error = 0.5F, .indices = {0, 2, 1}, .parts = {thinned.parts[0]}}};
-    return {*cooked(triangle()), *cooked(whole()), leveled(), thinned};
+    return {*cooked(triangle()), *cooked(whole()), pieced()};
 }
 
 bool near(std::span<const float> made, std::initializer_list<float> expected) {
@@ -139,17 +150,17 @@ RAWFRAME_TEST(ACookedMeshHasFixedBytes) {
     // Changing the format moves these, and needs a new version. Written out
     // from its description by hand, not by the engine.
     RAWFRAME_EXPECT(hex(*encode(*cooked(triangle()))) ==
-                    "52464d53030000000300000003000000010000000100000000000000000000000000000001000000"
-                    "00000000000000000300000000000000000000000000003f0000003f00000000f404353f00000000"
-                    "00000000000000000000803f0000803f00000000000000000000000000000000000000000000803f"
-                    "0000000000000000000000000000803f0000000000000000ff7f0000000000000000000000000000"
-                    "ff7f0000000000000000000000000000ff7f00000000000000000000000000000100000002000000");
+                    "52464d53040000000300000003000000000000000100000000000000000000000000000000000000"
+                    "0300000000000000000000000000003f0000003f00000000f404353f000000000000000000000000"
+                    "0000803f0000803f0000000000000000000000000000000000000000000000000000803f00000000"
+                    "00000000000000000000803f0000000000000000ff7f0000000000000000000000000000ff7f0000"
+                    "000000000000000000000000ff7f00000000000000000000000000000100000002000000");
     RAWFRAME_EXPECT(hex(*encode(*cooked(whole()))) ==
-                    "52464d53030f00000400000006000000010000000200000003000000000000000000000002000000"
-                    "0000000000000000030000000000000000000000000000000000000000000000f404b53f000080bf"
-                    "00000000000080bf0000803f000000000000803f000000400300000003000000034f5ba9e2d7418c"
-                    "000000000000000000000000f404b53f000080bf00000000000080bf0000803f000000000000803f"
-                    "00000040efcdab89674523011032547698badcfe0000803f00000000000000000000000000000000"
+                    "52464d53040f00000400000006000000000000000200000000000000030000000000000000000000"
+                    "030000000000000000000000000000000000000000000000f404b53f000080bf00000000000080bf"
+                    "0000803f000000000000803f00000040000000000300000003000000034f5ba9e2d7418c00000000"
+                    "0000000000000000f404b53f000080bf00000000000080bf0000803f000000000000803f00000040"
+                    "00000000efcdab89674523011032547698badcfe0000803f00000000000000000000000000000000"
                     "0000803f000000000000000000000000000000000000803f00000000000000000000000000000000"
                     "0000803f01000000000080bf00000000000080bf0000803f000000000000803f0100000000000000"
                     "02000000000000000000803f000000000000000000000000000000000000803f0000000000000000"
@@ -165,15 +176,18 @@ RAWFRAME_TEST(ACookedMeshHasFixedBytes) {
                     "0000010002000000ffbf0040000000000100000000000000ffff0000000000000100000000000000"
                     "0080ff7f0000000000000100000000006666cd4c3333991900000000020000000100000000000000"
                     "0300000002000000");
-    RAWFRAME_EXPECT(hex(*encode(leveled())) ==
-                    "52464d53030000000300000009000000020000000200000000000000000000000000000001000000"
-                    "0000000001000000010000000000803e000000000600000000000000000000000000003f0000003f"
-                    "00000000f404353f0000000000000000000000000000803f0000803f000000000000000006000000"
-                    "0300000000000000000000000000003f0000003f00000000f404353f000000000000000000000000"
-                    "0000803f0000803f00000000000000000000000000000000000000000000803f0000000000000000"
-                    "000000000000803f0000000000000000ff7f0000000000000000000000000000ff7f000000000000"
-                    "0000000000000000ff7f000000000000000000000000000001000000020000000000000002000000"
-                    "01000000000000000100000002000000");
+    RAWFRAME_EXPECT(hex(*encode(pieced())) ==
+                    "52464d53040000000300000009000000060000000100000005000000000000000000000000000000"
+                    "0900000000000000000000000000003f0000003f00000000f404353f000000000000000000000000"
+                    "0000803f0000803f00000000000000000500000009000000030000000000003f0000003f00000000"
+                    "f404353f0000003f040000000c000000030000000000003f0000003f00000000f404353f0000803e"
+                    "0200000000000000030000000000003f0000003f00000000f404353f000000000000000003000000"
+                    "030000000000003f0000003f00000000f404353f000000000000000006000000030000000000003f"
+                    "0000003f00000000f404353f00000000000000000000000000000000000000000000803f00000000"
+                    "00000000000000000000803f0000000000000000ff7f0000000000000000000000000000ff7f0000"
+                    "000000000000000000000000ff7f0000000000000000000000000000010000000200000000000000"
+                    "02000000010000000000000001000000020000000000000002000000010000000000000001000000"
+                    "02000000");
 }
 
 RAWFRAME_TEST(ACookedMeshReadsBackWhole) {
@@ -263,37 +277,56 @@ RAWFRAME_TEST(AMeshBreakingTheRulesIsRefused) {
         kBreak(broken);
         RAWFRAME_EXPECT(refusedWith(encode(broken), MeshError::BadMesh));
     }
-    const std::vector<void (*)(Mesh&)> kLevels = {
-        // As many triangles as before, none, and one that no vertex has.
+    const std::vector<void (*)(Mesh&)> kPieces = {
+        // A finest one that is not next to the one before, or is off.
         [](Mesh& mesh) {
-            mesh.levels[0].indices = mesh.indices;
-            mesh.levels[0].parts = mesh.parts;
+            mesh.pieces[3].firstIndex = 0;
         },
         [](Mesh& mesh) {
-            mesh.levels[0].indices.clear();
-            mesh.levels[0].parts.clear();
+            mesh.pieces[4].error = 0.1F;
+        },
+        // One over others that takes only some of what lies beneath another,
+        // reaches past its part, or has the mesh's own triangles.
+        [](Mesh& mesh) {
+            mesh.pieces[0].beneath = 2;
         },
         [](Mesh& mesh) {
-            mesh.levels[0].indices[1] = 3;
-        },
-        // Parts that are not its triangles, and an error no larger.
-        [](Mesh& mesh) {
-            mesh.levels[0].parts[0].indexCount = 6;
+            mesh.pieces[0].beneath = 5;
         },
         [](Mesh& mesh) {
-            mesh.levels[0].error = 0;
+            mesh.pieces[0].firstIndex = 0;
+        },
+        // As many triangles as those beneath, and an error no larger.
+        [](Mesh& mesh) {
+            mesh.pieces[1].indexCount = 6;
         },
         [](Mesh& mesh) {
-            mesh.levels[0].error = std::numeric_limits<float>::infinity();
+            mesh.pieces[0].error = mesh.pieces[1].error;
+        },
+        [](Mesh& mesh) {
+            mesh.pieces[0].error = std::numeric_limits<float>::infinity();
+        },
+        // A vertex there is not, triangles no piece has, and pieces no part has.
+        [](Mesh& mesh) {
+            mesh.coarser[1] = 3;
+        },
+        [](Mesh& mesh) {
+            mesh.coarser.insert(mesh.coarser.end(), {0, 1, 2});
+        },
+        [](Mesh& mesh) {
+            mesh.pieces.push_back(mesh.pieces.back());
+        },
+        [](Mesh& mesh) {
+            mesh.parts[0].pieces = 0;
         },
     };
-    for (const auto kBreak : kLevels) {
-        Mesh broken = leveled();
+    for (const auto kBreak : kPieces) {
+        Mesh broken = pieced();
         kBreak(broken);
         RAWFRAME_EXPECT(refusedWith(encode(broken), MeshError::BadMesh));
     }
-    RAWFRAME_EXPECT(refusedWith(encode(leveled(), {.maximumLevels = 0}), MeshError::OverLimit));
-    RAWFRAME_EXPECT(refusedWith(encode(leveled(), {.maximumIndices = 8}), MeshError::OverLimit));
+    RAWFRAME_EXPECT(refusedWith(encode(pieced(), {.maximumPieces = 4}), MeshError::OverLimit));
+    RAWFRAME_EXPECT(refusedWith(encode(pieced(), {.maximumIndices = 14}), MeshError::OverLimit));
     // A weight's rounding is kept within a thousandth of one.
     Shape rounded = whole();
     rounded.skin.weights[0] = {0.7505F, 0.2499F, 0.0F, 0.0F};
@@ -327,7 +360,7 @@ RAWFRAME_TEST(DamagedCookedMeshesAreRefused) {
             }
         }
         // Each count past the limits is refused before anything is allocated.
-        for (const std::size_t kCount : {8U, 12U, 16U, 20U, 24U}) {
+        for (const std::size_t kCount : {8U, 12U, 16U, 20U, 24U, 28U}) {
             std::vector<std::byte> huge = kBytes;
             huge[kCount + 3] = std::byte{0xFF};
             RAWFRAME_EXPECT(refusedWith(decode(huge), MeshError::OverLimit));
