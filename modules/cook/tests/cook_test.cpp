@@ -46,6 +46,8 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <vector>
 
 using namespace rawframe;
@@ -831,6 +833,36 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     writeText(kGame / "hud.png", kHud);
     writeText(kGame / "runners.game", kDescription);
     fs::remove(kGame / "first.loading");
+    RAWFRAME_EXPECT(kCook().failures.empty());
+
+    // A material that samples a texture no line of the game names, whether the
+    // blob folds it or it needs a program: told by its path and the texture.
+    const std::string kPainted = readText(kGame / "runner.rfmaterial");
+    const std::string kPaintedBy = readText(kGame / "runner.rfmaterial.rfmeta");
+    for (const auto& [kFrom, kSampled, kImporter] : {std::tuple{fs::path{RAWFRAME_MATERIAL_SEEDS} / "glowing.canvas",
+                                                                std::string_view{"9f822820a44af4fc"},
+                                                                std::string_view{"rawframe.canvasmaterial"}},
+                                                     std::tuple{fs::path{RAWFRAME_SURFACE_SEEDS} / "faded.material",
+                                                                std::string_view{"a44ecb4a39ac5cc8"},
+                                                                std::string_view{"rawframe.material"}}}) {
+        std::string text = readText(kFrom);
+        writeText(kGame / "runner.rfmaterial", text);
+        writeText(kGame / "runner.rfmaterial.rfmeta", sidecar("993372abad6940e78d690a660e31615a", "", kImporter));
+        const std::string kTold = "runner.rfmaterial samples " + std::string{kSampled};
+        const auto kSays = [&kTold](const result::Error& each) {
+            return std::ranges::any_of(each.context(), [&kTold](const result::ContextField& field) {
+                return field.value == kTold;
+            });
+        };
+        RAWFRAME_EXPECT(std::ranges::any_of(kCook().failures, kSays));
+        text.replace(text.find(kSampled), kSampled.size(), "c067c4be8ce86d12");
+        writeText(kGame / "runner.rfmaterial", text);
+        RAWFRAME_EXPECT(std::ranges::none_of(kCook().failures, [](const result::Error& each) {
+            return each.description().starts_with("a material samples");
+        }));
+    }
+    writeText(kGame / "runner.rfmaterial", kPainted);
+    writeText(kGame / "runner.rfmaterial.rfmeta", kPaintedBy);
     RAWFRAME_EXPECT(kCook().failures.empty());
 
     // Two sounds of one file, in a description that names its documents out

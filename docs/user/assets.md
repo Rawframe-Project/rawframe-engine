@@ -43,6 +43,8 @@ The resource's identity stays the same when the file is renamed or moved, so not
 
 A material that needs a shader of its own is compiled through the shader toolchain (see [development setup](../operations/development.md#toolchain)); without it, that material is refused and everything else cooks.
 
+A material samples a texture by the 16 digits of the game's `texture`, `rendertexture` or `groundtexture` line. The cook refuses a game with a material whose texture none of its lines names, and says every such material and texture.
+
 ## Meshes
 
 A glTF's default scene cooks into one mesh, a part a primitive. It keeps positions, `NORMAL` and `TEXCOORD_0` where every primitive has them (without normals the faces give them), one skin of four bones a vertex, and `COLOR_0`; a primitive without `COLOR_0` beside one that has it is white.
