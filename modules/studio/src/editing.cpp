@@ -484,7 +484,8 @@ void ShellParticipant::pressOn(ui::Node node, bool moving) {
     } else if (const auto kEntity = std::ranges::find(entityRows_, node); kEntity != entityRows_.end()) {
         // Held, it may be dragged onto another.
         if (pointerPress_) {
-            heldEntity_ = static_cast<std::size_t>(kEntity - entityRows_.begin());
+            const auto kPlace = static_cast<std::size_t>(kEntity - entityRows_.begin());
+            heldEntity_ = HeldEntity{.place = kPlace, .identity = entities_[kPlace]};
         }
         if (moving && chosen(Listed::Ui)) {
             moveNodeInto(entities_[static_cast<std::size_t>(kEntity - entityRows_.begin())]);

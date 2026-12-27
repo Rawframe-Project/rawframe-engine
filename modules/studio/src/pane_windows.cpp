@@ -134,23 +134,13 @@ void ShellParticipant::followAsides(double seconds) {
             break;
         }
         case Kind::Closed: {
-            // What is held from it is let go of first: nothing more is heard
-            // of that press. A drop still to be taken may open another pane.
-            callOffPress(kHappened.key);
-            const auto kClosed = std::ranges::find(docking_.torn, kHappened.key, &TornPane::key);
-            if (kClosed == docking_.torn.end()) {
-                break;
-            }
             // Back to its dock, shown there, and no longer opened apart.
-            const Dock kPane = kClosed->pane;
+            const Dock kPane = kTorn->pane;
             std::erase_if(preferences_.apartPanels, [&](const ApartPanel& kApart) {
                 return kApart.name == tabOf(kPane);
             });
             keepPreferences();
-            static_cast<void>(tree_->detach(paneNode(kPane)));
-            static_cast<void>(tree_->remove(kClosed->root));
-            docking_.windows->close(kClosed->key);
-            docking_.torn.erase(kClosed);
+            closeAside(kHappened.key);
             arrangeTabs();
             showDock(kPane);
             say(std::string{tabOf(kPane)} + " back in its dock");
@@ -195,14 +185,30 @@ void ShellParticipant::followAsides(double seconds) {
     }
 }
 
-void ShellParticipant::closeAsides() {
-    for (const TornPane& kTorn : docking_.torn) {
-        static_cast<void>(tree_->remove(kTorn.root));
-        if (docking_.windows != nullptr) {
-            docking_.windows->close(kTorn.key);
-        }
+void ShellParticipant::closeAside(std::uint64_t key) {
+    // What is held from it is let go of first: nothing more is heard of that
+    // press. A drop still to be taken may open another pane or close this one.
+    callOffPress(key);
+    const auto kTorn = std::ranges::find(docking_.torn, key, &TornPane::key);
+    if (kTorn == docking_.torn.end()) {
+        return;
     }
-    docking_.torn.clear();
+    // A menu or a list of choices opened in it goes with it.
+    if (popup_.has_value() && tree_->placeOf(kTorn->root, *popup_).has_value()) {
+        closePopup();
+    }
+    static_cast<void>(tree_->detach(paneNode(kTorn->pane)));
+    static_cast<void>(tree_->remove(kTorn->root));
+    if (docking_.windows != nullptr) {
+        docking_.windows->close(key);
+    }
+    docking_.torn.erase(kTorn);
+}
+
+void ShellParticipant::closeAsides() {
+    while (!docking_.torn.empty()) {
+        closeAside(docking_.torn.back().key);
+    }
     docking_.asides.clear();
 }
 

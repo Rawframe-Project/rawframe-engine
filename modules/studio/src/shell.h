@@ -391,9 +391,11 @@ private:
     void lightTabs();
     [[nodiscard]] Dock readRightPanes();
     /// A pane shown apart in a window of its own; what those windows did followed, each
-    /// laid out and drawn; all closed, as the tree is made again; those kept opened again.
+    /// laid out and drawn; one closed, with what is held from it and what is open in it;
+    /// all closed, as the tree is made again; those kept opened again.
     void tearOut(Dock pane);
     void followAsides(double seconds);
+    void closeAside(std::uint64_t key);
     void closeAsides();
     void reopenAsides();
     /// The six layouts Studio ships and the author's own, and one put in
@@ -1185,8 +1187,13 @@ private:
     };
     std::optional<Resizing> resizing_;
     std::array<float, 2> pressedAt_{};
-    /// The entity row pressed, until the press is let go.
-    std::optional<std::size_t> heldEntity_;
+    /// The entity row pressed, until the press is let go: its identity too,
+    /// since the document may be read again meanwhile.
+    struct HeldEntity {
+        std::size_t place = 0;
+        std::string identity;
+    };
+    std::optional<HeldEntity> heldEntity_;
     /// The entities chosen, a Shift press's start, edits to many.
     std::vector<std::string> selected_;
     std::optional<std::size_t> anchor_;

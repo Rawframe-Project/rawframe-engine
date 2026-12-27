@@ -642,7 +642,8 @@ void ShellParticipant::rebuild() {
     endEdit();
     // The panes shown apart go back with the tree they were in.
     closeAsides();
-    // The dialogs went with the tree they were in.
+    // The dialogs went with the tree they were in, and a menu open in it.
+    closePopup();
     dialog_.reset();
     held_.exportDialog.reset();
     // The window's access goes with the tree it read.
