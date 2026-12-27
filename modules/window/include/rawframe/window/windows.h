@@ -58,6 +58,10 @@ struct WindowSettings {
     Mode mode = Mode::Windowed;
     bool visible = true;
     bool resizable = true;
+    /// What it shows until its first picture, 0xRRGGBB in sRGB: black unless
+    /// the program knows what that will be. Wayland shows no window before it,
+    /// and on Android the activity's theme decides.
+    std::uint32_t background = 0;
     /// The window it belongs to, or none: an owned window stays above its
     /// owner and is destroyed with it, as an editor's panels apart are.
     WindowId owner{};

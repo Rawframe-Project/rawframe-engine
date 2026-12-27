@@ -38,6 +38,9 @@ struct Exported {
     bool portGiven = false;
     /// The client window's title, or the page's.
     std::string title;
+    /// The ground of the game's loading, `#rrggbb`, which its window or page
+    /// shows until that is drawn; empty for a game without one.
+    std::string background;
     /// The programs' suffix on this system (`.exe` on Windows).
     std::string suffix;
     /// The launcher's name, before the suffix.
