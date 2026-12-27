@@ -409,6 +409,12 @@ float4 join(Bare bare) : SV_Target0
     float count = 0.0;
     const float2 parts = then - low;
     const float3 normal = surfaces.Load(int3(at * 2, 0)).xyz;
+    // How far each lies away where it is on the place's own plane, which on a floor
+    // seen along itself is much farther or nearer than the place.
+    const float3 way = wayAt(at * 2);
+    const float3 leans = float3(dot(way, normal),
+                                dot(wayAt(at * 2 + int2(2, 0)) - way, normal),
+                                dot(wayAt(at * 2 + int2(0, 2)) - way, normal));
     for (int place = 0; place < 9; ++place)
     {
         const int2 aside = int2(place % 3 - 1, place / 3 - 1);
@@ -423,7 +429,8 @@ float4 join(Bare bare) : SV_Target0
             const float4 seen = found.Load(int3(one, 0));
             const float4 stood = kept.Load(int3(past, 0));
             const float near = exp(-float(aside.x * aside.x + aside.y * aside.y) / 1.2);
-            const bool same = max(abs(seen.a - here.a), abs(stood.a - here.a)) < 0.03 * here.a &&
+            const float meant = here.a * leans.x / dot(leans, float3(1.0, float2(one - at)));
+            const bool same = max(abs(seen.a - meant), abs(stood.a - meant)) < 0.03 * here.a &&
                               dot(surfaces.Load(int3(one * 2, 0)).xyz, normal) > 0.9;
             const float counts = same ? near : 0.0;
             differs += counts * (seen.rgb - stood.rgb);
