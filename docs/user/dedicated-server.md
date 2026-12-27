@@ -29,11 +29,19 @@ The configuration is `key = value` lines; `#` starts a comment, and relative pat
 | `kest.fuel_per_system`, `kest.heap_bytes` | Each system's steps a tick, and the program's heap. |
 | `kest.reload_every` | Reload the program and scenes when their sources change. |
 | `kest.log_level`, `kest.log_mute` | The least level of the game's own log records written (`debug`, `info`, `warning` or `error`), and the systems whose records are left out, apart by spaces. |
-| `save.directory`, `save.slot`, `save.every_seconds`, `save.namespace` | Where and how often the game's save is kept. One server at a time plays by a slot of a directory: a second is refused as it starts. Beside each save lies an empty file, `<slot>.lock`, by which they tell; it may stay, and holds nothing once its server has ended. |
+| `save.directory`, `save.slot`, `save.every_seconds`, `save.namespace` | Where and how often the game's save is kept, the World's under `save.slot` (`world` by default). See [Several servers](#several-servers). |
 | `tooling.endpoint`, `tooling.token_file`, `tooling.grants` | A tooling endpoint for inspecting and debugging the running game. |
 | `host.iteration_rate`, `host.maximum_iterations` | How often the Host iterates, and a bound for test runs. |
 | `host.drain_ms`, `host.shutdown_budget_ms` | How long a stop may wait for players, and for the server to stop. |
 | `diagnostics.minimum_severity` | The least severe record logged. |
+
+## Several servers
+
+**Each server that keeps its World needs a slot of its own.** Servers may share one `save.directory`, so that a player finds their own save on each. For a game that saves its World as well, give each server its own `save.slot`: all have `world` otherwise, and one server at a time plays by a slot. A second one is refused as it starts, before it reads the save, and ends with exit code 69.
+
+- **Starting anew,** also from a checkpoint, with the slot of a server that still runs: the new one is refused until the old one has ended, so what starts it tries again until then.
+- **How they tell:** a server holds an empty file, `<slot>.lock`, beside the World's save. It may stay there: the system lets go of it when the server ends, however it ends.
+- **Where the directory cannot tell,** as on a share without locks, the server starts and logs `save_not_held` with the system's reason. Two servers of one slot then write over one another.
 
 ## Logs and stopping
 

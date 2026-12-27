@@ -37,10 +37,13 @@ RAWFRAME_TEST(ADirectoryKeepsSavesBySlot) {
     // One store at a time holds a slot, until it goes; another slot is free.
     {
         DirectorySaveStore first{kDirectory};
-        RAWFRAME_EXPECT(first.hold("world").has_value() && refusedWith(store.hold("world"), SaveError::InUse));
+        RAWFRAME_EXPECT(first.hold("world") == std::error_code{} && refusedWith(store.hold("world"), SaveError::InUse));
         RAWFRAME_EXPECT(store.hold("other").has_value() && first.keep("world", kSecond).has_value());
     }
-    RAWFRAME_EXPECT(store.hold("world").has_value());
+    RAWFRAME_EXPECT(store.hold("world") == std::error_code{});
+    // Where nothing can be held, that is said, and no other store blamed.
+    const auto kNowhere = DirectorySaveStore{kDirectory / "world.rfsave"}.hold("world");
+    RAWFRAME_EXPECT(kNowhere.has_value() && *kNowhere);
     // Slots are plain names, so none reaches outside the directory.
     for (const std::string_view kSlot : {"", "../world", "World", "a/b", "a.b"}) {
         RAWFRAME_EXPECT(refusedWith(store.keep(kSlot, kFirst), SaveError::InvalidSlot));

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <span>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #if RAWFRAME_FILE_SYSTEM
@@ -32,8 +33,9 @@ public:
 
     /// Holds `slot` for this store alone for as long as it lives: `in_use` where
     /// another has it. Who reads a save and writes it again later holds it first,
-    /// or writes over what another kept meanwhile.
-    [[nodiscard]] virtual result::Status hold(std::string_view slot) = 0;
+    /// or writes over what another kept meanwhile. Where the place it keeps saves
+    /// in cannot tell, the slot is not held, and the answer is the system's error.
+    [[nodiscard]] virtual result::Result<std::error_code> hold(std::string_view slot) = 0;
     /// The bytes kept under `slot`: `absent` if none are, `limit_exceeded`
     /// past `maximumBytes`.
     [[nodiscard]] virtual result::Result<std::vector<std::byte>> load(std::string_view slot,
@@ -55,7 +57,7 @@ public:
     explicit DirectorySaveStore(std::filesystem::path directory) noexcept : directory_(std::move(directory)) {
     }
 
-    [[nodiscard]] result::Status hold(std::string_view slot) override;
+    [[nodiscard]] result::Result<std::error_code> hold(std::string_view slot) override;
     [[nodiscard]] result::Result<std::vector<std::byte>> load(std::string_view slot, std::size_t maximumBytes) override;
     [[nodiscard]] result::Status keep(std::string_view slot, std::span<const std::byte> bytes) override;
 

@@ -416,7 +416,7 @@ bool endedMeanwhile(base::FileLock& playing,
     bool forward = false;
     while (!forward && std::chrono::steady_clock::now() < kUntil) {
         std::this_thread::sleep_for(kPoll);
-        if (playing.held()) {
+        if (playing.holder() != base::Holder::Another) {
             return true;
         }
         forward = play::bringForward(client);
@@ -437,7 +437,7 @@ bool endedMeanwhile(base::FileLock& playing,
 /// whether it ended within `ending`.
 bool ended(base::FileLock& folder, std::chrono::milliseconds ending) {
     const auto kUntil = std::chrono::steady_clock::now() + ending;
-    while (!folder.held()) {
+    while (folder.holder() == base::Holder::Another) {
         if (std::chrono::steady_clock::now() > kUntil) {
             return false;
         }
@@ -506,7 +506,7 @@ int main(int argc, char** argv) {
     // start between the two waits a moment and plays.
     base::FileLock playing{*kClientConfig};
     base::FileLock folder{file};
-    if (!playing.held() && !endedMeanwhile(playing, configuration, *kClient)) {
+    if (playing.holder() == base::Holder::Another && !endedMeanwhile(playing, configuration, *kClient)) {
         return 3;
     }
     if (!ended(folder, kGraceTime + std::chrono::seconds{1})) {

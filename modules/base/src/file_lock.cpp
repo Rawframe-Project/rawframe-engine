@@ -29,34 +29,63 @@ FileLock::FileLock(const std::filesystem::path& path, bool make) noexcept {
                                        FILE_ATTRIBUTE_NORMAL,
                                        nullptr);
     file_ = kFile == INVALID_HANDLE_VALUE ? nullptr : kFile;
+    if (file_ == nullptr) {
+        why_ = {static_cast<int>(::GetLastError()), std::system_category()};
+    }
 }
 
-bool FileLock::held() noexcept {
+Holder FileLock::holder() noexcept {
     if (file_ == nullptr || locked_) {
-        return true;
+        return locked_ ? Holder::This : Holder::Unknown;
     }
     // A byte far past the file's end: a locked one could be read by nobody else.
     OVERLAPPED where{};
     where.OffsetHigh = 0x7FFFFFFF;
     locked_ = ::LockFileEx(file_, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &where) != FALSE;
-    return locked_ || ::GetLastError() != ERROR_LOCK_VIOLATION;
+    if (locked_) {
+        return Holder::This;
+    }
+    const DWORD kFailed = ::GetLastError();
+    if (kFailed == ERROR_LOCK_VIOLATION) {
+        return Holder::Another;
+    }
+    why_ = {static_cast<int>(kFailed), std::system_category()};
+    return Holder::Unknown;
 }
 
 void FileLock::release() noexcept {
     if (file_ != nullptr) {
         ::CloseHandle(file_);
         file_ = nullptr;
+        locked_ = false;
     }
 }
 
 #else
 
 FileLock::FileLock(const std::filesystem::path& path, bool make) noexcept
-    : file_(::open(path.c_str(), O_RDONLY | O_CLOEXEC | (make ? O_CREAT : 0), 0644)) {
+    : file_(make ? ::open(path.c_str(), O_RDWR | O_CLOEXEC | O_CREAT, 0644) : -1) {
+    // One that is not to be made, or that another user made.
+    if (file_ < 0) {
+        file_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    }
+    if (file_ < 0) {
+        why_ = {errno, std::generic_category()};
+    }
 }
 
-bool FileLock::held() noexcept {
-    return file_ < 0 || ::flock(file_, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK;
+Holder FileLock::holder() noexcept {
+    if (file_ < 0) {
+        return Holder::Unknown;
+    }
+    if (::flock(file_, LOCK_EX | LOCK_NB) == 0) {
+        return Holder::This;
+    }
+    if (errno == EWOULDBLOCK) {
+        return Holder::Another;
+    }
+    why_ = {errno, std::generic_category()};
+    return Holder::Unknown;
 }
 
 void FileLock::release() noexcept {
