@@ -615,15 +615,15 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     const std::string kSourcesId = "f9f0181057571ecd398d86d2c34a641f";
     writeText(kGame / "runners.game.rfmeta", sidecar("000000000000000000000000000000a5", "", "rawframe.game"));
     static const std::array<Importer, 10> kImporters = {animationImporter(),
-                                                       audioImporter(),
-                                                       canvasImporter(),
-                                                       fontImporter(),
-                                                       gameImporter(),
-                                                       kestImporter(),
-                                                       materialImporter(),
-                                                       sceneImporter(),
-                                                       textImporter(),
-                                                       textureImporter()};
+                                                        audioImporter(),
+                                                        canvasImporter(),
+                                                        fontImporter(),
+                                                        gameImporter(),
+                                                        kestImporter(),
+                                                        materialImporter(),
+                                                        sceneImporter(),
+                                                        textImporter(),
+                                                        textureImporter()};
     const auto kCook = [&kProject] {
         auto report = cookSources(CookRequest{
             .sources = kProject.sources, .output = kProject.output, .cache = kProject.cache, .importers = kImporters});
