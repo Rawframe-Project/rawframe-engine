@@ -2,8 +2,8 @@
 # process of its own, then its client pinned to it, after following its
 # release channel where it does. No runtime closure contains it.
 rawframe_host(NAME play_tool OUTPUT rawframe-play
-    SOURCES src/main.cpp src/bring_forward.cpp
-    DEPS process composition diagnostics result base
+    SOURCES src/main.cpp src/bring_forward.cpp src/told.cpp
+    DEPS process window composition diagnostics result base
 )
 if(WIN32)
     target_link_libraries(rawframe_host_play_tool PRIVATE ws2_32)
@@ -38,6 +38,14 @@ if(RAWFRAME_BUILD_TESTS)
                      $<TARGET_FILE:rawframe_host_bots> games/arena/arena.game
              WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(play_orphaned PROPERTIES PASS_REGULAR_EXPRESSION "both stopped with the launcher")
+    # A game that ends by itself, told in the player's language.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND RAWFRAME_XVFB)
+        add_test(NAME play_told
+                 COMMAND ${RAWFRAME_SHELL} ${PROJECT_SOURCE_DIR}/tools/xvfb_run.sh -s "-screen 0 640x480x24" ${RAWFRAME_SHELL}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/told.sh $<TARGET_FILE:rawframe_host_play_tool>)
+        set_tests_properties(play_told PROPERTIES
+                             PASS_REGULAR_EXPRESSION "Runners.*Oyun bir hata yüzünden kapandı.*client.log.*Runners.*Das Spiel konnte nicht gestartet werden")
+    endif()
     # Runners exported to follow its studio's mirror, 0.2.0 then released on
     # stable: the launcher installs it before the game plays it, finds it
     # current the next time, and with the mirror gone plays it still.

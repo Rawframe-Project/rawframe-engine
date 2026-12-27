@@ -98,7 +98,7 @@ import: audio_import audio result base
 cook_tool: cook host process localization animation material graph mesh_import mesh texture_import texture font_import ui scene world_kest input kest_library kest audio_import audio content document execution result base
 build_tool: build install release signature content document result base
 install_tool: http install release content result base
-play_tool: process composition diagnostics result base
+play_tool: process window composition diagnostics result base
 export_tool: process release content document input network_quic texture_import texture composition result base
 scene_tool: world_kest scene kest result base
 studio_tool: studio window_host render render_canvas_gpu render_scene render_scene_gpu particles_gpu host window composition result base

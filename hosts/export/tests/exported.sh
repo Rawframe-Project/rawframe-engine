@@ -42,6 +42,7 @@ port="$(python3 "$(dirname "$0")/../../../tools/free_port.py")"
     exit 1
 # No box waits for a person here.
 sed -i 's/^render.unavailable_says = true$/render.unavailable_says = false/' "$out/client.conf"
+sed -i 's/^play.says = true$/play.says = false/' "$out/play.conf"
 printf 'host.maximum_iterations = 7200\n' >>"$out/client.conf"
 "$out/Stalls_Market" &
 play=$!
