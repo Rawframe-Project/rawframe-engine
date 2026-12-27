@@ -165,7 +165,7 @@ def repository_files():
 
 def read_modules():
     allowed = {}
-    for line in (ROOT / "tools" / "modules.txt").read_text().splitlines():
+    for line in (ROOT / "tools" / "modules.txt").read_text(encoding="utf-8").splitlines():
         match = re.match(r"^([a-z0-9_]+):(.*)$", line)
         if match:
             allowed[match.group(1)] = set(match.group(2).split())
@@ -180,7 +180,7 @@ def row_of(relative):
     CMakeLists.txt gives it, which may differ (hosts/build is build_tool),
     and so is a launcher program's."""
     if relative.parts[0] in ("hosts", "launcher"):
-        found = HOST_NAME.search((ROOT / relative.parts[0] / relative.parts[1] / "CMakeLists.txt").read_text())
+        found = HOST_NAME.search((ROOT / relative.parts[0] / relative.parts[1] / "CMakeLists.txt").read_text(encoding="utf-8"))
         if found:
             return found.group(1)
     return relative.parts[1]
@@ -234,7 +234,7 @@ def check_runtime_closures(allowed, findings):
 
 def check_web_closure(allowed, findings):
     """Every module the web build holds is known, and so is each dependency."""
-    lines = (ROOT / "tools" / "web_modules.txt").read_text().splitlines()
+    lines = (ROOT / "tools" / "web_modules.txt").read_text(encoding="utf-8").splitlines()
     web = {name for line in lines if line and not line.startswith("#") for name in line.split()}
     for module in sorted(web):
         if module not in allowed:
@@ -397,7 +397,7 @@ def check_owner_rules(files, findings):
         if path.relative_to(ROOT).parts[0] == "third_party":
             continue
         try:
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, IsADirectoryError):
             continue
         for number, line in enumerate(text.splitlines(), 1):
@@ -405,7 +405,8 @@ def check_owner_rules(files, findings):
                 findings.append(f"{path.relative_to(ROOT)}:{number}: em dash")
     # One record a commit, apart at NUL, which no message can hold: its
     # hash, then its message, so no line of a message is taken for a hash.
-    log = subprocess.run(["git", "log", "-z", "--format=%H%n%B"], cwd=ROOT, capture_output=True, text=True)
+    log = subprocess.run(["git", "log", "-z", "--format=%H%n%B"], cwd=ROOT, capture_output=True,
+                         encoding="utf-8", errors="replace")
     for record in filter(None, log.stdout.split("\0")):
         full, _, message = record.lstrip("\n").partition("\n")
         commit = full[:12]
@@ -463,9 +464,9 @@ def check_inline_python(files, findings):
     for path in files:
         relative = path.relative_to(ROOT)
         if path.suffix == ".sh" and relative.parts[0] != "third_party":
-            scripts = [(1, path.read_text())]
+            scripts = [(1, path.read_text(encoding="utf-8"))]
         elif relative.parts[:2] == (".github", "workflows") and path.suffix in {".yml", ".yaml"}:
-            scripts = [(first, EXPRESSION.sub("0", block)) for first, block in run_blocks(path.read_text())]
+            scripts = [(first, EXPRESSION.sub("0", block)) for first, block in run_blocks(path.read_text(encoding="utf-8"))]
         else:
             continue
         for first, script in scripts:
