@@ -34,11 +34,14 @@ struct Model {
 // How an entity's models cast shadows, of the sun and of lamps, in the
 // picture and in mirrors: CASTS as they do without this component,
 // CASTS_NOTHING, or CASTS_UNSEEN, which are drawn nowhere and cast all the
-// same. A lampshade that lets light through casts nothing; a plain shape that
-// casts unseen stands in for a fine mesh beside it that casts nothing. The
-// contact shadows go by what is drawn: what casts nothing casts none of them
-// either, nor does what stands behind it, and what casts unseen is not in
-// them. Another kind draws nothing and casts nothing.
+// same. HIDDEN ones are drawn nowhere and cast nothing, as while a plainer
+// model stands in for them; a view named ahead (Coming) brings what it would
+// show of them all the same. A lampshade that lets light through casts
+// nothing; a plain shape that casts unseen stands in for a fine mesh beside it
+// that casts nothing. The contact shadows go by what is drawn: what casts
+// nothing casts none of them either, nor does what stands behind it, and what
+// casts unseen is not in them. Another kind is a mistake: it draws and casts
+// nothing, and the log says so.
 struct Casting {
     kind: u32
 }
@@ -46,6 +49,7 @@ struct Casting {
 const CASTS: u32 = 0
 const CASTS_NOTHING: u32 = 1
 const CASTS_UNSEEN: u32 = 2
+const HIDDEN: u32 = 3
 
 // Where an entity's models are drawn in place of its pose, while
 // `placed`: at `x`, `y`, and `z` in the World, turned as the pose turns,

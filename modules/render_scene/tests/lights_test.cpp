@@ -518,7 +518,8 @@ RAWFRAME_TEST(AModelCastsAsItsEntitySays) {
                                 Expected{0, true, true},
                                 Expected{1, true, false},
                                 Expected{2, false, true},
-                                Expected{3, false, false}}) {
+                                Expected{3, false, false},
+                                Expected{4, false, false}}) {
         if (kOf.kind.has_value()) {
             Casting casting{.kind = *kOf.kind};
             RAWFRAME_EXPECT(rig.world.insertErased(kEntity, *rig.schema->find(kCastingId), &casting).has_value());
@@ -527,8 +528,9 @@ RAWFRAME_TEST(AModelCastsAsItsEntitySays) {
         RAWFRAME_EXPECT(kFrame.draws.size() == (kOf.drawn ? 1 : 0));
         RAWFRAME_EXPECT(kFrame.shadows.count > 0 && kFrame.shadows.casters.empty() != kOf.casts);
         RAWFRAME_EXPECT(!kFrame.lightShadows.slots.empty() && kFrame.lightShadows.casters.empty() != kOf.casts);
-        RAWFRAME_EXPECT(kFrame.unknownCasting.has_value() == (kOf.kind == 3) &&
-                        kFrame.malformed == (kOf.kind == 3 ? 1 : 0));
+        RAWFRAME_EXPECT(kFrame.unknownCasting.has_value() == (kOf.kind == 4) &&
+                        kFrame.malformed == (kOf.kind == 4 ? 1 : 0) &&
+                        kFrame.hidden == (kOf.kind == 2 || kOf.kind == 3));
     }
     // A wide floor and a wide wall just out of the lamp's reach cast nothing
     // into it, though the spheres round them hold it; nearer, all its faces but
