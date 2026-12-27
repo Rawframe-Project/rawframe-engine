@@ -55,7 +55,8 @@ namespace rawframe::render {
 ///   render.width       the offscreen picture's width in pixels (1280)
 ///   render.height      its height (720)
 ///   render.read_every  one frame in this many is read back (60; 0 for
-///                      none)
+///                      none, refused beside render.capture and
+///                      render.stream, which write what is read back)
 ///   render.capture     a TGA file the last picture read back that holds
 ///                      more than one color is written to when the World
 ///                      stops
