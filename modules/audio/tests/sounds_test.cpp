@@ -268,9 +268,22 @@ RAWFRAME_TEST(AScenesWallsHideASoundAndLetThroughWhatTheirMaterialDoes) {
     const auto kThrough = *sounds->play(kOpen, Position{.z = -10});
     RAWFRAME_EXPECT(sounds->heardAs(kThrough)->occlusion.hidden == 0);
     sounds->stop(kThrough);
-    // Moved out from behind it: clear at the next update.
+    // At the wall's edge, behind it and out again by turns of 10 ms, it is
+    // heard as neither. A play beside it does not move it on.
+    for (int turn = 0; turn < 20; ++turn) {
+        sounds->move(kBehind, Position{.x = turn % 2 == 0 ? 10.0F : 0.0F, .z = -10});
+        sounds->update(0.01F);
+        sounds->stop(*sounds->play(kSound, Position{.x = 10, .z = -10}));
+        RAWFRAME_EXPECT(sounds->heardAs(kBehind)->occlusion.hidden > 0.85F);
+    }
+    // Moved out for good: heard through the wall less and less, and clear
+    // after a tenth of a second.
     sounds->move(kBehind, Position{.x = 10, .z = -10});
-    sounds->update(0.01F);
+    sounds->update(0.05F);
+    const auto kLeaving = sounds->heardAs(kBehind)->occlusion;
+    RAWFRAME_EXPECT(std::abs(kLeaving.hidden - 0.5F) < 1e-3F &&
+                    (kLeaving.transmission == std::array{0.5F, 0.25F, 0.125F}));
+    sounds->update(0.06F);
     RAWFRAME_EXPECT(sounds->heardAs(kBehind)->occlusion.hidden == 0);
     // A volume whose middle is behind the wall's edge is partly hidden.
     const auto kEdge = *sounds->play(kWide, Position{.x = 3.5F, .z = -10});
@@ -278,10 +291,10 @@ RAWFRAME_TEST(AScenesWallsHideASoundAndLetThroughWhatTheirMaterialDoes) {
     RAWFRAME_EXPECT(kPartly > 0 && kPartly < 1);
     // Back behind it, then the scene taken away: every path clear.
     sounds->move(kBehind, Position{.z = -10});
-    sounds->update(0.01F);
+    sounds->update(0.1F);
     RAWFRAME_EXPECT(sounds->heardAs(kBehind)->occlusion.hidden == 1);
     sounds->setScene(nullptr);
-    sounds->update(0.01F);
+    sounds->update(0.1F);
     RAWFRAME_EXPECT(sounds->heardAs(kBehind)->occlusion.hidden == 0 && sounds->heardAs(kEdge)->occlusion.hidden == 0);
 }
 
