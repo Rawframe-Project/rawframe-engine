@@ -176,7 +176,7 @@ private:
             return;
         }
         if (!canvas_->seen() || renderer_ == nullptr) {
-            frames_->lacks({.things = 1});
+            frames_->lacks({.things = 1, .worlds = !canvas_->seen()});
             return;
         }
         const std::span<const render_canvas::CanvasRegion> kRegions = canvas_->regionFrames();

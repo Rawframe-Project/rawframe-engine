@@ -162,6 +162,13 @@ private:
 ///
 ///   host.iteration_rate        iterations per second (120)
 ///   host.maximum_iterations    stop after this many; 0 runs until stopped (0)
+///   host.step_rate             5 to 1000: the participants' time goes on by
+///                              one part in this many of a second an
+///                              iteration, however long that takes, and
+///                              stands while one asks for it (`holdTime`);
+///                              the bound above is then of those steps, and
+///                              nothing presents beside (0, the machine's
+///                              time)
 ///   host.cpu_workers           explicit CPU worker count (derived)
 ///   host.io_workers            blocking-I/O workers (4; in a client or a
 ///                              tool as many as the processor runs threads,

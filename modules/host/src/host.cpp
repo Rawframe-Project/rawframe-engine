@@ -109,6 +109,9 @@ std::optional<Severity> severityNamed(std::string_view name) noexcept {
 struct Settings {
     std::uint64_t iterationRate = 120;
     std::uint64_t maximumIterations = 0;
+    /// Steps a second of a Host whose time goes on by one an iteration, however
+    /// long that takes; nought for the machine's time.
+    std::uint64_t stepRate = 0;
     std::optional<std::size_t> cpuWorkers;
     /// Absent: `ioWorkersFor` the role.
     std::optional<std::size_t> ioWorkers;
@@ -182,6 +185,12 @@ std::optional<std::string_view> readSettings(const composition::Configuration& c
         return "host.maximum_iterations";
     }
     settings.maximumIterations = *kMaximum;
+    const auto kSteps = configuration.unsignedInteger("host.step_rate", 0);
+    // A step past a quarter of a second is one a World gives up catching up on.
+    if (!kSteps.has_value() || *kSteps > 1000 || (*kSteps != 0 && *kSteps < 5)) {
+        return "host.step_rate";
+    }
+    settings.stepRate = *kSteps;
     if (configuration.text("host.cpu_workers")) {
         const auto kWorkers = configuration.unsignedInteger("host.cpu_workers", 0);
         if (!kWorkers.has_value()) {
@@ -220,7 +229,8 @@ std::optional<std::string_view> readSettings(const composition::Configuration& c
     if (!kBeside.has_value()) {
         return "host.drawing_beside";
     }
-    settings.drawingBeside = *kBeside && mayDrawBeside(platform);
+    // A stepped Host asks after each picture whether its time may go on.
+    settings.drawingBeside = *kBeside && settings.stepRate == 0 && mayDrawBeside(platform);
     if (configuration.text("host.supervisor_grace_ms")) {
         const auto kGrace = configuration.unsignedInteger("host.supervisor_grace_ms", 0);
         if (!kGrace.has_value() || *kGrace > 3'600'000) {
@@ -418,16 +428,19 @@ struct Host::State {
         }
         plan.emplace(std::move(*composed));
 
-        composition.emplace(*plan,
-                            composition::HostServices{.clock = &clock,
-                                                      .scope = &*root,
-                                                      .cpu = &*cpu,
-                                                      .blockingIo = &*io,
-                                                      .emitter = emitter,
-                                                      .configuration = &configuration,
-                                                      .lifecycle = &lifecycle,
-                                                      .files = request.files,
-                                                      .lent = lentAll});
+        composition.emplace(
+            *plan,
+            composition::HostServices{
+                .clock = settings.stepRate != 0 ? static_cast<const execution::MonotonicSource*>(&steps) : &clock,
+                .machine = &clock,
+                .scope = &*root,
+                .cpu = &*cpu,
+                .blockingIo = &*io,
+                .emitter = emitter,
+                .configuration = &configuration,
+                .lifecycle = &lifecycle,
+                .files = request.files,
+                .lent = lentAll});
         period = execution::MonotonicDuration{static_cast<std::int64_t>(1'000'000'000 / settings.iterationRate)};
         next = clock.now();
 #if RAWFRAME_THREADS
@@ -575,7 +588,7 @@ struct Host::State {
             return false;
         }
         const composition::HostFrame kFrame{.iteration = loadingIteration++,
-                                            .now = clock.now(),
+                                            .now = participantsNow(),
                                             .suspended = request.suspended != nullptr &&
                                                          request.suspended->load(std::memory_order_acquire),
                                             .loading = true};
@@ -590,8 +603,31 @@ struct Host::State {
         return true;
     }
 
+    /// The time the participants are at.
+    execution::MonotonicInstant participantsNow() const noexcept {
+        return settings.stepRate != 0 ? steps.now() : clock.now();
+    }
+
+    /// Goes on to the next step of a stepped Host's time, unless a participant
+    /// asks for it to stand.
+    void step() noexcept {
+        if (settings.stepRate == 0 || composition->holdsTime()) {
+            return;
+        }
+        // Each counted from the first, so that no rounding adds up.
+        const auto kAt = [this](std::uint64_t count) {
+            return static_cast<std::int64_t>(count * 1'000'000'000 / settings.stepRate);
+        };
+        steps.advance(execution::MonotonicDuration{kAt(stepped + 1) - kAt(stepped)});
+        ++stepped;
+    }
+
     /// Sets when the next iteration is due.
     void pace() noexcept {
+        if (settings.stepRate != 0) {
+            next = clock.now();
+            return;
+        }
         next = next + period;
         const execution::MonotonicInstant kNow = clock.now();
         if (kNow >= next && (kNow - next) > period) {
@@ -607,7 +643,10 @@ struct Host::State {
         if (constructing.has_value()) {
             return iterateLoading();
         }
-        if (settings.maximumIterations != 0 && iteration >= settings.maximumIterations) {
+        // A stepped Host's bound is of its steps: how many iterations its time
+        // stands for hangs on the machine.
+        if (settings.maximumIterations != 0 &&
+            (settings.stepRate != 0 ? stepped : iteration) >= settings.maximumIterations) {
             return false;
         }
         // A stop request, or an unhealthy report, drains: admission closes
@@ -625,8 +664,10 @@ struct Host::State {
             (composition->connections() == 0 || clock.now() - drainStart >= settings.drain)) {
             return false;
         }
+        step();
+        const execution::MonotonicInstant kBegan = clock.now();
         const composition::HostFrame kFrame{.iteration = iteration,
-                                            .now = clock.now(),
+                                            .now = settings.stepRate != 0 ? steps.now() : kBegan,
                                             .suspended = request.suspended != nullptr &&
                                                          request.suspended->load(std::memory_order_acquire)};
         execution::MonotonicDuration waited;
@@ -660,16 +701,14 @@ struct Host::State {
             }
             composition->runHostPhase(kPhase, kFrame);
             if (kPhase == composition::HostPhase::Present) {
-                presentedAfter = clock.now() - kFrame.now;
+                presentedAfter = clock.now() - kBegan;
             } else if (kPhase == composition::HostPhase::Maintenance) {
                 drainLog();
             }
         }
-        phaseTimes.add(*composition,
-                       {.whole = clock.now() - kFrame.now,
-                        .waited = waited,
-                        .extracted = extracts,
-                        .presentedAfter = presentedAfter});
+        phaseTimes.add(
+            *composition,
+            {.whole = clock.now() - kBegan, .waited = waited, .extracted = extracts, .presentedAfter = presentedAfter});
 #if !RAWFRAME_THREADS
         // Without workers the Host runs what was queued, between iterations
         // as a worker would have beside them.
@@ -896,6 +935,9 @@ struct Host::State {
     const composition::Configuration& configuration;
     const diagnostics::WriteBytes write;
     const execution::SteadyClock clock;
+    /// A stepped Host's time, from when it was made, and the steps taken.
+    execution::ManualClock steps{clock.now()};
+    std::uint64_t stepped = 0;
     const std::string process;
     diagnostics::NdjsonSink sink;
     Settings settings;

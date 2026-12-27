@@ -45,7 +45,7 @@ public:
             settings.text("render.device").has_value() &&
             (settings.text("kest.game").has_value() || settings.text("kest.game_resource").has_value());
         if (!kWanted || !kDrawsGame || !context.has(render::kFrames.name) ||
-            settings.path("render.capture").has_value()) {
+            settings.path("render.capture").has_value() || settings.path("render.film").has_value()) {
             return {};
         }
         emitter_ = context.emitter();

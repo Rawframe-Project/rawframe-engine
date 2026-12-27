@@ -159,7 +159,8 @@ public:
         }
         // A run that keeps its pictures compiles each pipeline as it is asked
         // for, so that a picture holds the same whatever a compiler took.
-        captures_ = context.configuration().path("render.capture").has_value();
+        captures_ = context.configuration().path("render.capture").has_value() ||
+                    context.configuration().path("render.film").has_value();
         if (!captures_) {
             settings_->builders = context.blockingIoExecutor();
             settings_->builder = context.owner();

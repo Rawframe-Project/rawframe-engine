@@ -64,6 +64,10 @@ struct Counts {
     int resumeAt = -1;
     std::atomic<bool>* suspended = nullptr;
     std::vector<int> suspendedFrames;
+    /// When each iteration was, by its frame and by the clock given, and the
+    /// iterations that ask for the time to stand.
+    std::vector<std::pair<std::int64_t, std::int64_t>> times;
+    std::pair<int, int> holds{0, 0};
     /// Every status the Host published.
     std::vector<host::HostStatus> statuses;
 };
@@ -89,6 +93,8 @@ public:
     void runHostPhase(HostPhase phase, const composition::HostFrame& frame) noexcept override {
         if (phase == HostPhase::RunWorlds) {
             ++counts.runWorlds;
+            counts.times.emplace_back(frame.now.nanoseconds, context_->clock().now().nanoseconds);
+            context_->holdTime(counts.runWorlds >= counts.holds.first && counts.runWorlds < counts.holds.second);
             if (frame.suspended) {
                 counts.suspendedFrames.push_back(counts.runWorlds);
             }
@@ -289,6 +295,8 @@ void reset() {
     counts.resumeAt = -1;
     counts.suspended = nullptr;
     counts.suspendedFrames.clear();
+    counts.times.clear();
+    counts.holds = {0, 0};
     counts.statuses.clear();
     requireMissing = false;
 }
@@ -357,6 +365,32 @@ RAWFRAME_TEST(AHostRunsItsIterationsAndStopsInOrder) {
     // The bound ends the run where it falls: every state, in order.
     RAWFRAME_EXPECT(movesThrough(log, {"starting", "preparing", "ready", "active", "draining", "stopping", "stopped"}));
     RAWFRAME_EXPECT(mentions(log, "\"reason\":\"iteration_bound\"") && counts.admitting == 5 && counts.closed == 0);
+}
+
+RAWFRAME_TEST(ASteppedHostGoesOnByOneStepUnlessItsTimeIsHeld) {
+    // Three iterations ask for the time to stand, so each after them is at the
+    // time they were at. The bound is of the steps.
+    reset();
+    counts.holds = {4, 7};
+    std::string log;
+    RAWFRAME_EXPECT(run("host.maximum_iterations = 8\nhost.step_rate = 60\nhost.cpu_workers = 1", log) ==
+                    host::HostExit::Stopped);
+    std::vector<std::int64_t> went;
+    for (const auto& [kFrame, kClock] : counts.times) {
+        RAWFRAME_EXPECT(kFrame == kClock);
+        went.push_back(kFrame - counts.times.front().first);
+    }
+    RAWFRAME_EXPECT((went == std::vector<std::int64_t>{0,
+                                                       16'666'667,
+                                                       33'333'334,
+                                                       50'000'000,
+                                                       50'000'000,
+                                                       50'000'000,
+                                                       50'000'000,
+                                                       66'666'667,
+                                                       83'333'334,
+                                                       100'000'000,
+                                                       116'666'667}));
 }
 
 RAWFRAME_TEST(FramesSayWhileThePlatformSuspendsTheProgram) {

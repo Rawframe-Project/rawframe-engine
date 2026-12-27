@@ -1,5 +1,6 @@
 #include "frames.h"
 
+#include "film.h"
 #include "rawframe/base/platform.h"
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
@@ -39,6 +40,7 @@ namespace rawframe::render {
 namespace {
 
 constexpr diagnostics::EventIdentity kFrameSummary{"render", "frame_summary"};
+constexpr diagnostics::EventIdentity kFilmSummary{"render", "film_summary"};
 constexpr diagnostics::EventIdentity kFramesMade{"render", "frames_made"};
 constexpr diagnostics::EventIdentity kPipelineSlow{"render", "pipeline_slow"};
 constexpr diagnostics::EventIdentity kFailed{"render", "frame_failed"};
@@ -73,6 +75,9 @@ constexpr std::uint32_t kServer = composition::only(composition::TargetRole::Ded
 /// How long stopping waits for the last frame: lavapipe draws a view in
 /// milliseconds.
 constexpr std::uint64_t kFinishNanoseconds = 100'000'000;
+/// How long a film waits for one picture, which a software device may take
+/// seconds for.
+constexpr std::uint64_t kLongestFilmed = 60'000'000'000;
 /// Colors counted in a picture at most: a lit scene has many shades, an
 /// empty picture one.
 constexpr std::size_t kMostColors = 4096;
@@ -178,6 +183,18 @@ public:
             framePeriod_ = execution::MonotonicDuration{static_cast<std::int64_t>(1'000'000'000 / kFrameRate)};
         }
         capture_ = configuration.path("render.capture");
+        const std::optional<std::string> kFilm = configuration.path("render.film");
+        if (kFilm.has_value()) {
+            RAWFRAME_TRY_ASSIGN(const std::uint64_t kSteps, configuration.unsignedInteger("host.step_rate", 0));
+            if (kSteps == 0) {
+                return badConfiguration(
+                    "render.film takes a picture each step of the Host's time: give host.step_rate");
+            }
+            // Every picture, one after the other, as fast as they come.
+            readEvery_ = 1;
+            submitsBeside_ = false;
+            framePeriod_.reset();
+        }
         stream_ = configuration.path("render.stream");
         // rawframe-bake reads none back but where it is told to, and an exported
         // game neither: the file would never come, without a word.
@@ -187,19 +204,24 @@ public:
         }
         const std::optional<std::string> kShare = configuration.path("render.share");
 #if RAWFRAME_FILE_SYSTEM
+        if (kFilm.has_value()) {
+            RAWFRAME_TRY_ASSIGN(const std::uint64_t kSkipped, configuration.unsignedInteger("render.film_from", 0));
+            RAWFRAME_TRY_ASSIGN(film_, Film::into(*kFilm, kSkipped));
+        }
         // Shared only offscreen, as an editor shows the picture: a window
         // or a headset shows its own.
         if (kShare.has_value() && kOffscreen == "true") {
             ring_.emplace(*kShare);
         }
 #else
-        if (capture_.has_value() || stream_.has_value() || kShare.has_value()) {
+        if (capture_.has_value() || stream_.has_value() || kShare.has_value() || kFilm.has_value()) {
             // A capture is a file, and there are none here.
             return std::unexpected<result::Error>{
                 result::fail(result::ErrorClass::FailedPrecondition,
                              composition::kCompositionDomain,
                              code(composition::CompositionError::BadConfiguration),
-                             "render.capture, render.stream and render.share name files, and there are none here")
+                             "render.capture, render.film, render.stream and render.share name files, and there are "
+                             "none here")
                     .error()};
         }
 #endif
@@ -251,9 +273,11 @@ public:
         unchanged_.clear();
         // Of the iteration before: who draws says it after this, once it is there.
         if (judges_) {
-            loading_.judge(frame.now);
+            // A film's loading takes the machine's time.
+            loading_.judge(films() ? clock_.now() : frame.now);
         }
         judges_ = !frame.loading;
+        turnFilm();
         now_ = frame.now;
         unplanned_ = frame;
         // While the device is still given the last frame, what needs no plan,
@@ -378,6 +402,14 @@ public:
             (readBackRefused_ || pictureReadbackBytes(target_.width, target_.height) > device->readbackBytes())) {
             target_.readBack = false;
             ++readBacksTooLarge_;
+            if (films()) {
+                fail(result::fail(result::ErrorClass::ResourceExhausted,
+                                  composition::kCompositionDomain,
+                                  code(composition::CompositionError::BadConfiguration),
+                                  "a picture of the film is larger than the device keeps room for")
+                         .error());
+                return;
+            }
         }
         if (!shareFrame(*device)) {
             return;
@@ -400,6 +432,7 @@ public:
             if (framer_->finish(kFinishNanoseconds).has_value()) {
                 takePixels();
             }
+            turnFilm();
             statistics = framer_->statistics();
             // Before the device, which the Runtime holds past the World.
             framer_.reset();
@@ -430,6 +463,15 @@ public:
             captured = static_cast<bool>(file);
 #endif
         }
+#if RAWFRAME_FILE_SYSTEM
+        if (film_.has_value()) {
+            emitter_.log(
+                diagnostics::Severity::Info,
+                kFilmSummary,
+                "the pictures of the film, and those written though something never came",
+                {diagnostics::field("pictures", film_->written()), diagnostics::field("lacking", film_->lacking())});
+        }
+#endif
         const auto [kFullest, kFullestShare] = fullestOf(statistics.mostUsed, statistics.limits);
         emitter_.log(diagnostics::Severity::Info,
                      kFrameSummary,
@@ -571,6 +613,12 @@ public:
 
     void lacks(const Lacking& lacking) noexcept override {
         loading_.lacks(lacking);
+#if RAWFRAME_FILE_SYSTEM
+        if (film_.has_value()) {
+            film_->lacks(lacking);
+            tellTime();
+        }
+#endif
     }
 
     const Loading& loading() const noexcept override {
@@ -661,7 +709,9 @@ public:
             // One submitted beside is told once the device has it.
             if (!framer_->settling()) {
                 refusedInRow_ = 0;
-                pace_.submitted(clock_.now());
+                if (!films()) {
+                    pace_.submitted(clock_.now());
+                }
                 tellFrames();
             }
             lastWidth_ = target_.width;
@@ -670,10 +720,61 @@ public:
             for (const FrameTarget::Aside& kAside : target_.asides) {
                 lastAsides_.push_back({kAside.window, kAside.width, kAside.height});
             }
+            takeFilmed(kLacked || (kDevice != nullptr && kDevice->compiling()));
         }
     }
 
 private:
+    [[nodiscard]] bool films() const noexcept {
+#if RAWFRAME_FILE_SYSTEM
+        return film_.has_value();
+#else
+        return false;
+#endif
+    }
+
+    /// Writes the film's picture of the iteration before, where it is one, and
+    /// begins the next.
+    void turnFilm() noexcept {
+#if RAWFRAME_FILE_SYSTEM
+        if (!film_.has_value() || failed_) {
+            return;
+        }
+        if (const result::Status kWritten = film_->begin(clock_.now(), loading_.over()); !kWritten.has_value()) {
+            fail(kWritten.error());
+        }
+        tellTime();
+#endif
+    }
+
+    /// Waits for the picture just made, for the film; `lacked` where a pipeline
+    /// was still compiled for it.
+    void takeFilmed(bool lacked) noexcept {
+#if RAWFRAME_FILE_SYSTEM
+        if (!film_.has_value()) {
+            return;
+        }
+        if (lacked) {
+            film_->lacks({.things = 1, .making = true});
+        }
+        if (const result::Status kDone = framer_->finish(kLongestFilmed); !kDone.has_value()) {
+            fail(kDone.error());
+            return;
+        }
+        takePixels();
+        tellTime();
+#else
+        static_cast<void>(lacked);
+#endif
+    }
+
+#if RAWFRAME_FILE_SYSTEM
+    /// Whether the game's time stands for the film's next picture.
+    void tellTime() noexcept {
+        context_->holdTime(!failed_ && film_->holds(clock_.now()));
+    }
+#endif
+
     enum class Handed : std::uint8_t {
         /// The device has it, or there was none.
         Taken,
@@ -796,7 +897,8 @@ private:
     /// submission on the clock, not the iteration's start, so what the
     /// iteration did before it is not counted as the device's.
     void watchPace() noexcept {
-        if (framer_ == nullptr || pace_.pace().done == submitted_) {
+        // A film's pictures are whole however slow the device is.
+        if (framer_ == nullptr || films() || pace_.pace().done == submitted_) {
             return;
         }
         // A failure is told where the frame is planned.
@@ -831,7 +933,13 @@ private:
             if (stream_.has_value()) {
                 stream(pixels);
             }
-            if (capture_.has_value() && lastColors_ > 1) {
+            const bool kKept = capture_.has_value() && lastColors_ > 1;
+#if RAWFRAME_FILE_SYSTEM
+            if (film_.has_value()) {
+                film_->take(readWidth_, readHeight_, kKept ? std::vector(pixels) : std::move(pixels));
+            }
+#endif
+            if (kKept) {
                 last_ = std::move(pixels);
                 capturedWidth_ = readWidth_;
                 capturedHeight_ = readHeight_;
@@ -1056,6 +1164,9 @@ private:
     Loading loading_;
     bool judges_ = false;
     std::optional<std::string> capture_;
+#if RAWFRAME_FILE_SYSTEM
+    std::optional<Film> film_;
+#endif
     /// Where each picture read back is streamed, how many were, and how
     /// many could not be.
     std::optional<std::string> stream_;

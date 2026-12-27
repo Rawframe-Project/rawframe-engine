@@ -70,6 +70,26 @@ EOF
 
 A server given `kest.reload_every` watches the game's sources and reloads the program between ticks when they change, keeping the World.
 
+## Film it
+
+The arena films a game picture by picture, every one of them whole, however slow the machine is. Two films of one game differ by next to nothing, so a film can also show what a change did. Give the lines above these as well, and bots who play it:
+
+```text
+host.step_rate = 60
+bots.local_players = 1
+render.device = any
+render.offscreen = true
+render.width = 1920
+render.height = 1080
+render.film = /tmp/myfilm
+render.film_from = 60
+```
+
+- `host.step_rate` lets the game's time go on by one step an iteration, a sixtieth of a second here, and `host.maximum_iterations` then counts those steps. A step holds at the most `world.maximum_ticks_per_iteration` ticks (4), so a World of 60 ticks a second is filmed at 15 pictures a second or more.
+- `render.film` names a folder that is empty or not there yet. One picture a step is written into it, `000000.tga` first, from the end of the loading on; `render.film_from` leaves out so many of the first, in which a World may still be filling. While a picture lacks a mesh, a texture or a pipeline the time stands and it is made again. `film_summary` in the log says how many there are, and how many were taken without something that never came.
+- A picture of 1920 by 1080 takes 8 MB. Any encoder makes a film of them: `ffmpeg -framerate 60 -i /tmp/myfilm/%06d.tga film.mp4`. There is no sound in it.
+- Only a game whose server runs in the same process can be filmed: one at the other end of a connection would not wait.
+
 ## Next
 
 - [Gameplay in Kest](gameplay-in-kest.md): systems, doors, randomness, commands and messages.
