@@ -88,8 +88,21 @@ void ProbeAtlas::learnAll(const render_scene::SceneFrame& frame, const TextureSo
             kLearn(kProbe.environment);
         }
     }
+}
+
+void ProbeAtlas::expect(const render_scene::SceneFrame& frame,
+                        const render::DeviceTextures& held,
+                        const TextureSource& sampled) {
+    coming_.clear();
     for (const std::uint64_t kRoom : frame.comingRooms) {
-        kLearn(kRoom);
+        const std::shared_ptr<const texture::Texture> kPicture =
+            sampled && held.holds(kRoom) ? sampled(kRoom) : nullptr;
+        if (kPicture != nullptr && texture::isEnvironment(*kPicture)) {
+            if (!knows(kRoom)) {
+                learn(kRoom, *kPicture);
+            }
+            coming_.push_back(kRoom);
+        }
     }
 }
 
@@ -137,10 +150,8 @@ std::vector<std::uint64_t> ProbeAtlas::nearest(const render_scene::SceneFrame& f
         }
     }
     // Nor does one of a room to come.
-    for (const std::uint64_t kRoom : frame.comingRooms) {
-        if (knows(kRoom)) {
-            kAdd(kRoom);
-        }
+    for (const std::uint64_t kRoom : coming_) {
+        kAdd(kRoom);
     }
     return pictures;
 }
@@ -166,7 +177,7 @@ result::Status ProbeAtlas::declare(const render_scene::SceneFrame& frame,
     wanted_.clear();
     // The atlas joins only a frame with probes to draw, or to come: a frame without
     // leaves its every face and mip out of the frame's tracking.
-    if (made && asked(frame)) {
+    if (made && (!frame.probes.empty() || !coming_.empty())) {
         if (const mrhiResult kImported = mrhiImportTexture(native_, texture_, &atlas_); kImported != mrhi_success) {
             return failed("the reflection probes' atlas could not join the frame", kImported);
         }
@@ -183,7 +194,7 @@ result::Status ProbeAtlas::declare(const render_scene::SceneFrame& frame,
             }
             if (fills_.size() == kMostFills) {
                 // This frame is whole without a room to come.
-                waits_ = !std::ranges::contains(frame.comingRooms, kPicture);
+                waits_ = !std::ranges::contains(coming_, kPicture);
                 break;
             }
             // A free cube, else the least lately drawn: there are as many as
@@ -222,7 +233,7 @@ result::Status ProbeAtlas::declare(const render_scene::SceneFrame& frame,
         std::erase_if(learned_, [&](const auto& each) {
             return std::ranges::find(frame.probes, each.first, &render_scene::SceneProbe::environment) ==
                        frame.probes.end() &&
-                   !std::ranges::contains(frame.comingRooms, each.first) &&
+                   !std::ranges::contains(coming_, each.first) &&
                    std::ranges::none_of(shown_, [&each](const auto& last) {
                        return last.second.picture == each.first;
                    });

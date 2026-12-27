@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -37,8 +38,9 @@ public:
     /// Asks for texture `id` on its first asking; nought is none. Why that
     /// first asking found none: `NotFound` for one the game does not
     /// declare, else why it could not be asked for. Nothing on a later
-    /// asking.
-    [[nodiscard]] std::optional<result::Error> ask(std::uint64_t id);
+    /// asking. One that is asked for ahead, not `awaited`, is not `pending` until
+    /// it is asked for as awaited too.
+    [[nodiscard]] std::optional<result::Error> ask(std::uint64_t id, bool awaited = true);
     /// Takes finished reads at `tick`: those that failed since, each once,
     /// with why.
     [[nodiscard]] std::vector<std::pair<std::uint64_t, result::Error>> update(std::uint64_t tick);
@@ -51,7 +53,7 @@ public:
         return read_;
     }
     [[nodiscard]] std::uint64_t ready() const noexcept;
-    /// The first asked for that is neither ready nor failed yet.
+    /// The first awaited that is neither ready nor failed yet.
     [[nodiscard]] std::optional<std::uint64_t> pending() const noexcept;
 
 private:
@@ -60,6 +62,7 @@ private:
     std::uint64_t budgetBytes_ = 0;
     /// Every texture asked for; none for one that has none.
     std::map<std::uint64_t, std::unique_ptr<GameTextures>> asked_;
+    std::set<std::uint64_t> awaited_;
     std::uint64_t read_ = 0;
 };
 

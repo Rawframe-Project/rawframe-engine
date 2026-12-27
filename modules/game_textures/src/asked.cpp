@@ -12,7 +12,10 @@ AskedTextures::AskedTextures(std::optional<TextureReading> reading,
     : reading_(reading), declared_(std::move(declared)), budgetBytes_(budgetBytes) {
 }
 
-std::optional<result::Error> AskedTextures::ask(std::uint64_t id) {
+std::optional<result::Error> AskedTextures::ask(std::uint64_t id, bool awaited) {
+    if (awaited) {
+        awaited_.insert(id);
+    }
     if (id == 0 || asked_.contains(id)) {
         return std::nullopt;
     }
@@ -71,7 +74,7 @@ std::uint64_t AskedTextures::ready() const noexcept {
 
 std::optional<std::uint64_t> AskedTextures::pending() const noexcept {
     for (const auto& [kId, kReader] : asked_) {
-        if (kReader != nullptr && kReader->pending().has_value()) {
+        if (kReader != nullptr && awaited_.contains(kId) && kReader->pending().has_value()) {
             return kId;
         }
     }

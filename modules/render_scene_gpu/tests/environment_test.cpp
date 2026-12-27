@@ -341,9 +341,13 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     frame.probes.clear();
     frame.comingRooms = {kNext};
     kNamed();
-    for (int drawnBefore = 0; drawnBefore < 4; ++drawnBefore) {
+    for (int drawnBefore = 0; drawnBefore < 6; ++drawnBefore) {
         static_cast<void>(kCenter(frame, false));
     }
+    // No frame waits for one, be it on its way or not to be had.
+    frame.comingRooms.push_back(kMissing);
+    static_cast<void>(kCenter(frame, false));
+    RAWFRAME_EXPECT((*made)->settled() && (*made)->lacking().things == 0);
     frame.comingRooms.clear();
     frame.probes = {kGreenRoomProbe};
     frame.probes[0].environment = kNext;
