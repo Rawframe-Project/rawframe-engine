@@ -1,8 +1,9 @@
-The World's random numbers (modules/world) and the particles' (modules/particles) are altered from PCG's 32-bit generator and its hash.
+The random numbers of base, render and world, and through them the particles', are altered from PCG's 32-bit generator and its hash.
 
 PCG, https://www.pcg-random.org
-https://github.com/imneme/pcg-c-basic, https://github.com/imneme/pcg-cpp
+https://github.com/imneme/pcg-c, https://github.com/imneme/pcg-c-basic, https://github.com/imneme/pcg-cpp
 
+Copyright 2014-2019 Melissa O'Neill <oneill@pcg-random.org>, and the PCG Project contributors.
 Copyright (c) 2014-2017 Melissa O'Neill and PCG Project contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
