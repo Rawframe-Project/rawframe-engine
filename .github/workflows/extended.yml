@@ -49,8 +49,12 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           libcxx="$(brew --prefix llvm@20)/lib/c++"
           echo "LDFLAGS=-L$libcxx -Wl,-rpath,$libcxx" >> "$GITHUB_ENV"
+      # OpenSSL writes its compiler as it was named into the programs: without
+      # this machine's folder, so that Studio's package tells none.
       - name: Configure
-        run: cmake --preset clang-development
+        run: >-
+          cmake --preset clang-development -DRAWFRAME_QUIC_C_COMPILER:STRING=clang-20
+          -DRAWFRAME_QUIC_CXX_COMPILER:STRING=clang++-20
       - name: Build
         run: cmake --build out/clang-development -- -k 0
       - name: Test
@@ -63,12 +67,6 @@ jobs:
         env:
           RAWFRAME_REQUIRE_GPU: 1
         run: python3 tools/quarantined.py out/clang-development -j 3
-      # Without the shader tools and the web player, which are not here.
-      - name: Package Studio
-        run: |
-          set -euo pipefail
-          RAWFRAME_WEB_TREE=none tools/package_studio.sh out/clang-development "$RUNNER_TEMP/studio" runners
-          test ! -e "$RUNNER_TEMP/studio/rawframe-studio.desktop"
       # Stalls exported and played, its purse read through the AX API as a
       # screen reader reads it, and pressed there.
       - name: Read Stalls through the AX API
@@ -96,6 +94,13 @@ jobs:
           grep -o '"commandsTaken":[0-9]*' "$RUNNER_TEMP/read/server.log" | tail -1
           [ "$read" = 0 ] && grep -q '"commandsSent":1,' "$RUNNER_TEMP/read/client.log" &&
             grep -q '"commandsTaken":1,' "$RUNNER_TEMP/read/server.log"
+      # Without the shader tools and the web player, which are not here.
+      - name: Package Studio
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          RAWFRAME_WEB_TREE=none tools/package_studio.sh out/clang-development "$RUNNER_TEMP/studio" runners
+          test ! -e "$RUNNER_TEMP/studio/rawframe-studio.desktop"
 
   linux-arm64:
     if: github.repository == 'Rawframe-Project/rawframe-engine' && (inputs.only == '' || inputs.only == null || inputs.only == 'linux-arm64')
