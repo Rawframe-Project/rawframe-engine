@@ -919,14 +919,14 @@ result::Result<Playback> Mixer::play(std::shared_ptr<const Clip> clip, const Pla
     const std::size_t kFrames = clip == nullptr ? 0 : clip->frames();
     const std::size_t kLoopEnd = parameters.loopEnd == 0 ? kFrames : parameters.loopEnd;
     if (clip == nullptr || clip->channels == 0 || clip->channels > 2 || clip->rate == 0 || kFrames == 0 ||
-        kFrames > 0xFFFF'FFFFU || parameters.bus >= state.layout.buses.size() || !(parameters.pitch > 0) ||
-        !std::isfinite(parameters.pitch) || parameters.startFrame >= kFrames ||
+        kFrames > 0xFFFF'FFFFU || !isLevel(parameters.volume) || parameters.bus >= state.layout.buses.size() ||
+        !(parameters.pitch > 0) || !std::isfinite(parameters.pitch) || parameters.startFrame >= kFrames ||
         (parameters.loop && (parameters.loopStart >= kLoopEnd || kLoopEnd > kFrames))) {
         return result::fail(result::ErrorClass::InvalidArgument,
                             kAudioDomain,
                             code(AudioError::BadPlay),
-                            "a play needs a clip of one or two channels, a bus of the layout, a pitch above nought, "
-                            "and a loop inside the clip");
+                            "a play needs a clip of one or two channels, a bus of the layout, a volume, a pitch above "
+                            "nought, and a loop inside the clip");
     }
     const auto kFree = std::ranges::find(state.slots, false, &Slot::used);
     if (kFree == state.slots.end()) {
@@ -970,13 +970,14 @@ result::Result<Playback> Mixer::play(std::shared_ptr<const Clip> clip, const Pla
 
 result::Result<Playback> Mixer::play(std::shared_ptr<Stream> stream, const PlayParameters& parameters) {
     State& state = *state_;
-    if (stream == nullptr || parameters.bus >= state.layout.buses.size() || !(parameters.pitch > 0) ||
-        !std::isfinite(parameters.pitch) || parameters.loop || parameters.startFrame != 0) {
-        return result::fail(result::ErrorClass::InvalidArgument,
-                            kAudioDomain,
-                            code(AudioError::BadPlay),
-                            "a stream's play needs a bus of the layout and a pitch above nought, and no loop or "
-                            "start frame of its own");
+    if (stream == nullptr || !isLevel(parameters.volume) || parameters.bus >= state.layout.buses.size() ||
+        !(parameters.pitch > 0) || !std::isfinite(parameters.pitch) || parameters.loop || parameters.startFrame != 0) {
+        return result::fail(
+            result::ErrorClass::InvalidArgument,
+            kAudioDomain,
+            code(AudioError::BadPlay),
+            "a stream's play needs a bus of the layout, a volume and a pitch above nought, and no loop or "
+            "start frame of its own");
     }
     const auto kFree = std::ranges::find(state.slots, false, &Slot::used);
     if (kFree == state.slots.end()) {

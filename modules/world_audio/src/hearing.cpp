@@ -11,6 +11,7 @@
 #include "rawframe/content/store.h"
 #include "rawframe/game_content/game_content.h"
 #include "rawframe/view/headset.h"
+#include "rawframe/world_audio/attendance.h"
 #include "rawframe/world_audio/errors.h"
 #include "rawframe/world_audio/frame_sink.h"
 #include "rawframe/world_audio/registrar.h"
@@ -123,10 +124,7 @@ struct Hearing {
     std::optional<execution::MonotonicInstant> last;
     /// What the World was shown at then.
     std::optional<double> shownTo;
-    /// Whether the client was admitted since what it hears was last left, and
-    /// whether that was left, its World or its server gone, and none came since.
-    bool admitted = false;
-    bool left = false;
+    Attendance attendance;
     /// The game's sounds, read by identity from the Runtime's cooked
     /// content, which outlives them.
     std::unique_ptr<SoundLoader> loader;
@@ -426,13 +424,15 @@ struct Hearing {
         }
         // A client whose server is lost goes on: its present systems may ask for
         // other music, and the player for other volumes.
-        admitted = admitted || (kView.tick && !kView.gone);
-        if (kView.gone && admitted) {
+        const Heeded kHeeded = attendance.heed({.there = true,
+                                                .gone = kView.gone,
+                                                .known = kView.seconds.has_value(),
+                                                .asked = volumes != nullptr ? volumes->revision : 0});
+        if (kHeeded.leaves) {
             leave();
-        } else if (!kView.gone && kView.seconds && std::exchange(left, false) && volumes != nullptr) {
-            // The music begins anew as it was last asked for. Not as the client
-            // is let in: the World's bars are known from its first state on.
-            hearMusic(0, kView);
+        }
+        if (kHeeded.musicAfter) {
+            hearMusic(*kHeeded.musicAfter, kView);
         }
         // The player's volumes as they are now, each role's on its bus, and
         // each snapshot sent since.
@@ -445,9 +445,6 @@ struct Hearing {
             for (const world_kest::PresentedSnapshot* sent : world_kest::snapshotsSentAfter(*volumes, volumesSeen)) {
                 static_cast<void>(sent->active ? snapshots->activate(sent->name, sent->seconds)
                                                : snapshots->release(sent->name, sent->seconds));
-            }
-            if (!left || kView.gone) {
-                hearMusic(volumesSeen, kView);
             }
             volumesSeen = volumes->revision;
             ++volumesSet;
@@ -496,8 +493,6 @@ struct Hearing {
 
     /// Fades out what the World that went away made heard, and the music.
     void leave() noexcept {
-        left = true;
-        admitted = false;
         heard->leave(kLeavingSeconds);
         shownTo.reset();
         if (music != nullptr) {
@@ -509,7 +504,7 @@ struct Hearing {
     /// fade out, and all is moved on, so what ends lets its voice go. The
     /// seconds since the last frame.
     double unheard(const composition::HostFrame& frame) noexcept {
-        if (!left) {
+        if (attendance.heed({}).leaves) {
             leave();
         }
         const double kSeconds = static_cast<double>((frame.now - *last).nanoseconds) / 1e9;
