@@ -153,6 +153,8 @@ struct ReplicationServer::State {
     std::vector<std::uint8_t> naming;
     /// Whether each table component goes to its holder's connection alone.
     std::vector<std::uint8_t> ownOnly;
+    /// Whether a client predicts it for its own player.
+    std::vector<std::uint8_t> foretold;
     /// Which go beside `world::Jumps`, itself among them, and where that is;
     /// none where the game does not count jumps.
     std::vector<std::uint8_t> withJumps;

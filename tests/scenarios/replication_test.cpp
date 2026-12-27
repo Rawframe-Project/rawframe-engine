@@ -424,9 +424,8 @@ RAWFRAME_TEST(APublishLargerThanAnAcknowledgementIsSentOnce) {
     const auto kServer = scenario.server->statistics();
     RAWFRAME_EXPECT(scenario.mirrored() == kProps + 1);
     RAWFRAME_EXPECT(most > 65 * 1100 && most <= world_replication::kClientHolds);
-    // Both values of each and of the player, and none again but the player's own,
-    // once.
-    RAWFRAME_EXPECT(kServer.recordsSent == (2 * (kProps + 1)) + 2 && kServer.recordsResent == 2);
+    // Both values of each and of the player, and none again.
+    RAWFRAME_EXPECT(kServer.recordsSent == 2 * (kProps + 1) && kServer.recordsResent == 0);
 }
 
 RAWFRAME_TEST(WhatIsUnansweredIsNotSentWithoutEnd) {
@@ -726,6 +725,7 @@ RAWFRAME_TEST(ALostChangeOfASeldomValueIsCorrectedOnce) {
     // until the change comes again.
     std::uint64_t changes = 0;
     std::uint64_t corrected = 0;
+    std::uint64_t needless = 0;
     for (std::uint64_t seed = 1; seed <= 8; ++seed) {
         Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(40),
                            .jitter = MonotonicDuration::fromMilliseconds(5),
@@ -746,11 +746,14 @@ RAWFRAME_TEST(ALostChangeOfASeldomValueIsCorrectedOnce) {
             scenario.step(Steer{1, 0});
         }
         corrected += scenario.client->predictionStatistics().rollbacks - kBefore;
+        needless += scenario.server->statistics().recordsResentNeedlessly;
     }
     std::printf("%llu changes, corrected %llu times\n",
                 static_cast<unsigned long long>(changes),
                 static_cast<unsigned long long>(corrected));
     RAWFRAME_EXPECT(corrected >= changes - 8 && corrected <= changes + (changes / 20));
+    // The second sending of each is no sign of a loss guessed wrongly.
+    RAWFRAME_EXPECT(needless < changes / 10);
 }
 
 RAWFRAME_TEST(InterestSendsWhatIsNearThePlayerAndAlwaysThePlayer) {

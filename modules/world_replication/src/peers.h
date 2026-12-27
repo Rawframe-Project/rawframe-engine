@@ -74,6 +74,9 @@ struct Replica {
     bool gone = false;
     std::uint64_t changedAt = 0;
     std::uint64_t sentAt = 0;
+    /// When it was last sent again for want of an answer, and not because a
+    /// change goes twice.
+    std::uint64_t resentAt = 0;
     /// Whether the datagram it was last sent in is known to be lost.
     bool lost = false;
     std::optional<std::uint64_t> acknowledgedAt;

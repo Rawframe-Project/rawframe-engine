@@ -191,7 +191,7 @@ struct ServerReplicationSettings {
     /// The least ticks after which a value sent and unanswered is sent again,
     /// though it has not changed: longer where the connection's answers take
     /// longer, at once where an acknowledgement shows that it was lost. A change
-    /// of a player's own value goes to that player in the next state too.
+    /// of what a player's client predicts goes to it in the next state too.
     std::uint64_t resendAfter = 6;
     /// Told of each player with an identity (a session asked for) as their
     /// entity is made and before it goes; none tells no one.
@@ -257,8 +257,8 @@ struct ServerReplicationStatistics {
     std::uint64_t recordsHeld = 0;
     /// Of those sent, the ones sent before unchanged: lost on the way,
     /// dropped where the client could not hold them, or unanswered for
-    /// longer than its answers take; and each change of a player's own value,
-    /// which goes to that player twice.
+    /// longer than its answers take. A change of what a client predicts goes
+    /// twice, and its second time counts in `recordsSent` alone.
     std::uint64_t recordsResent = 0;
     /// Of those, the ones the first of which had arrived: its answer was
     /// late, or the network turned the order around. A player's own values

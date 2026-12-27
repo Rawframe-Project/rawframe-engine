@@ -386,6 +386,7 @@ struct Scenario {
              .ownStateBytesPerPublish = std::size_t{1} << 20U,
              .mappingBytesPerPublish = options.mappingBytesPerPublish,
              .mappingsPerPublish = options.mappingsPerPublish,
+             .predicted = options.predicting ? playerOf(options) : std::vector<schema::ComponentTypeId>{},
              .commandSizes = options.commandSizes,
              .commandDeliveries = options.commandDeliveries,
              .messageDeliveries = options.messageDeliveries,
