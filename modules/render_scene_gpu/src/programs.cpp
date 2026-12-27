@@ -138,13 +138,13 @@ std::uint32_t leftOf(const material::ProgramMaterial& program, std::uint32_t sha
 }
 
 /// Whether a pipeline that the last frame draws it with is asked for and not made:
-/// of what only casts, its shadows'.
-bool waits(const ProgramShading& shading) {
+/// of what only casts, its shadows', and `any` of whatever is asked for.
+bool waits(const ProgramShading& shading, bool any) {
     for (std::size_t variant = 0; variant < shading.variants.size() && !shading.refused; ++variant) {
         const bool kDrawn = (bitOf(kShadeOf.at(variant % kVariants)) & kCasts) != 0
                                 ? shading.casts || shading.turn == render::Turn::Now
                                 : shading.turn == render::Turn::Now;
-        if (kDrawn && shading.asked.at(variant) && !shading.variants.at(variant).ready) {
+        if ((kDrawn || any) && shading.asked.at(variant) && !shading.variants.at(variant).ready) {
             return true;
         }
     }
@@ -351,6 +351,7 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
             }
         };
     const std::vector<Wanted> kWanted = wantedOf(frame, plants);
+    drawsNothing = frame.draws.empty() && plants.empty();
     std::vector<std::size_t> order(frame.programs.size());
     std::ranges::iota(order, std::size_t{0});
     std::ranges::stable_sort(order, {}, [&kWanted](std::size_t place) {
@@ -367,7 +368,7 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
         }
         if (full && !programs.contains(kProgram.get())) {
             // The next frame asks for it: a picture waits for those it draws.
-            all = all && kWanted[place].turn != render::Turn::Now;
+            all = all && !drawsNothing && kWanted[place].turn != render::Turn::Now;
             continue;
         }
         auto [at, made] = programs.try_emplace(kProgram.get());
@@ -426,8 +427,8 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
 }
 
 bool Pipelines::programsWaiting() const {
-    return waits(sided) || std::ranges::any_of(programs, [](const auto& each) {
-               return waits(each.second);
+    return waits(sided, drawsNothing) || std::ranges::any_of(programs, [this](const auto& each) {
+               return waits(each.second, drawsNothing);
            });
 }
 

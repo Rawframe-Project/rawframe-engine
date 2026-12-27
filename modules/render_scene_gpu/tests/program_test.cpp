@@ -1256,6 +1256,9 @@ RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     RAWFRAME_EXPECT((**made).lacking().things > 0);
     frame.draws.resize(1);
     RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value() && (**made).lacking().things == 0);
+    // Before anything is drawn nobody can tell what the first picture needs.
+    frame.draws.clear();
+    RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value() && (**made).lacking().things > 0);
     released = true;
     // Materials that go while theirs are still compiled leave nothing behind:
     // what nobody names is answered too, and let go.

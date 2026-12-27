@@ -395,6 +395,8 @@ struct Pipelines {
     /// asked for once a frame draws one no program does; every other of the
     /// engine's own culls backs.
     ProgramShading sided;
+    /// The frame `wantPrograms` was last given draws nothing yet.
+    bool drawsNothing = false;
 
     Pipelines() = default;
     Pipelines(const Pipelines&) = delete;
@@ -454,7 +456,9 @@ struct Pipelines {
 
     /// Whether pipelines of a program that the frame `wantPrograms` was last given
     /// draws with are asked for and not all made, or its shadows' are of one that
-    /// only casts: its models are drawn by the engine's own until they are.
+    /// only casts: its models are drawn by the engine's own until they are. A
+    /// frame that draws nothing, as before its World is there, cannot tell which
+    /// the first picture needs, so there any one's are.
     [[nodiscard]] bool programsWaiting() const;
 
     /// The programs refused into `statistics`: how many, and why the first
