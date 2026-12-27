@@ -30,6 +30,42 @@ m2Aabb m2ShapeTightAabb(const m2World* world, int32_t shapeIndex)
                               world->bodies.transforms[body]);
 }
 
+// Half of what two shapes may be apart and still touch, and room for two
+// roundings. The contact tests turn a shape's points about its body's origin
+// in f32, so their error grows with the distance from there. The box's own
+// bounds are rounded in f64, by more the further out in the world they lie:
+// some four times the space between two doubles there.
+#define M2_REACH       (0.5 * (double)M2_SPECULATIVE_DISTANCE)
+#define M2_REACH_ERROR 4e-6
+#define M2_PLACE_ERROR 1e-15
+
+static m2Aabb ReachBox(const m2World* world, int32_t shapeIndex, m2Aabb tight)
+{
+    m2Pos2 origin = world->bodies.transforms[world->shapes.shapeBody[shapeIndex]].p;
+    double far1 = m2Farther(tight.lowerBound.x - origin.x, tight.upperBound.x - origin.x);
+    double far2 = m2Farther(tight.lowerBound.y - origin.y, tight.upperBound.y - origin.y);
+    double place = m2Farther(tight.lowerBound.x, tight.upperBound.x) +
+                   m2Farther(tight.lowerBound.y, tight.upperBound.y);
+    double reach = M2_REACH + M2_REACH_ERROR * (far1 + far2) + M2_PLACE_ERROR * place;
+    return (m2Aabb){{tight.lowerBound.x - reach, tight.lowerBound.y - reach},
+                    {tight.upperBound.x + reach, tight.upperBound.y + reach}};
+}
+
+void m2SetReachBox(m2World* world, int32_t shapeIndex, m2Aabb tight)
+{
+    world->broadphase.reachBoxes[shapeIndex] = ReachBox(world, shapeIndex, tight);
+}
+
+void m2InsertProxy(m2World* world, int32_t shapeIndex)
+{
+    int32_t tree = m2ShapeTreeIndex(world, shapeIndex);
+    m2Aabb tight = m2ShapeTightAabb(world, shapeIndex);
+    m2SetReachBox(world, shapeIndex, tight);
+    world->broadphase.proxyIds[shapeIndex] =
+        m2TreeInsert(&world->broadphase.trees[tree], world->broadphase.treeNodes[tree],
+                     m2Fatten(tight), shapeIndex);
+}
+
 int32_t m2ShapeTreeIndex(const m2World* world, int32_t shapeIndex)
 {
     return world->bodies.types[world->shapes.shapeBody[shapeIndex]];
@@ -46,6 +82,7 @@ M2_NODISCARD static bool Holds(const m2World* world, int32_t shapeIndex, m2Aabb 
 bool m2RefitProxy(m2World* world, int32_t shapeIndex)
 {
     m2Aabb tight = m2ShapeTightAabb(world, shapeIndex);
+    m2SetReachBox(world, shapeIndex, tight);
     if (Holds(world, shapeIndex, tight))
     {
         return false;
@@ -78,18 +115,22 @@ M2_NODISCARD static bool BoxesFollow(const m2World* world, int32_t i)
            (world->bodies.types[i] != (uint8_t)m2_dynamicBody || world->bodies.asleep[i] == 0);
 }
 
-M2_NODISCARD static bool LeftItsBoxes(const m2World* world, int32_t bodyIndex)
+// Whether one of a body's shapes left its fat box; sets the reach box of
+// each.
+M2_NODISCARD static bool LeftItsBoxes(m2World* world, int32_t bodyIndex)
 {
+    bool left = false;
     for (int32_t s = world->bodies.bodyShapeHead[bodyIndex]; s != -1;
          s = world->shapes.shapeNext[s])
     {
-        if (world->broadphase.proxyIds[s] != M2_NULL_NODE &&
-            !Holds(world, s, m2ShapeTightAabb(world, s)))
+        if (world->broadphase.proxyIds[s] != M2_NULL_NODE)
         {
-            return true;
+            m2Aabb tight = m2ShapeTightAabb(world, s);
+            m2SetReachBox(world, s, tight);
+            left = !Holds(world, s, tight) || left;
         }
     }
-    return false;
+    return left;
 }
 
 void m2MarkLeavers(m2World* world, int32_t begin, int32_t end)
@@ -98,6 +139,38 @@ void m2MarkLeavers(m2World* world, int32_t begin, int32_t end)
     {
         world->solver.leftBoxes[i] = BoxesFollow(world, i) && LeftItsBoxes(world, i) ? 1 : 0;
     }
+}
+
+void m2ReachBoxesAtRest(m2World* world)
+{
+    for (int32_t s = 0; s < world->shapes.maxShapeIndex; ++s)
+    {
+        if (world->shapes.shapeAlive[s] != 0 && world->broadphase.proxyIds[s] != M2_NULL_NODE &&
+            !BoxesFollow(world, world->shapes.shapeBody[s]))
+        {
+            m2SetReachBox(world, s, m2ShapeTightAabb(world, s));
+        }
+    }
+}
+
+bool m2BoxesFit(const m2World* world)
+{
+    for (int32_t s = 0; s < world->shapes.maxShapeIndex; ++s)
+    {
+        if (world->shapes.shapeAlive[s] == 0 || world->broadphase.proxyIds[s] == M2_NULL_NODE)
+        {
+            continue;
+        }
+        m2Aabb tight = m2ShapeTightAabb(world, s);
+        m2Aabb reach = ReachBox(world, s, tight);
+        m2Aabb kept = world->broadphase.reachBoxes[s];
+        if (!Holds(world, s, tight) || !m2Aabb_Contains(kept, reach) ||
+            !m2Aabb_Contains(reach, kept))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 void m2RefitLeavers(m2World* world)

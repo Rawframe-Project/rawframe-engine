@@ -89,6 +89,9 @@ typedef struct m2Shapes
     int32_t* shapeBody; // owning body index
     int32_t* shapeNext; // body's shape list linkage (-1 = end)
     uint8_t* shapeAlive;
+    // What the fast-body pass measured of a shape, all zeros until it does
+    // and again when the geometry changes. Not state: the geometry says it.
+    m2SweepSize* sweepSizes;
     uint64_t* shapeCategory; // collision filter (snapshot state)
     uint64_t* shapeMask;
     int32_t* shapeGroup;
@@ -282,8 +285,12 @@ typedef struct m2Broadphase
     // Per tree: two per shape slot, which no tree exhausts (ApplyWorldDef).
     int32_t treeNodeCapacity;
     int32_t* proxyIds; // per shape slot; M2_NULL_NODE when absent
-    uint8_t* inMoved;  // per shape slot dedup flag
-    int32_t* moved;    // shape indices, consumed and cleared by step
+    // Per shape slot with a proxy: its tight box at its body's pose, grown so
+    // that two shapes whose reach boxes are apart have no contact. Not state:
+    // it follows from the pose, and a restore leaves it to the next step.
+    m2Aabb* reachBoxes;
+    uint8_t* inMoved; // per shape slot dedup flag
+    int32_t* moved;   // shape indices, consumed and cleared by step
     int32_t movedCount;
     // Set by a restore, whose snapshot may leave a moving body outside its
     // boxes: the next step looks. Not state, since every step leaves each
@@ -306,7 +313,7 @@ typedef struct m2Contacts
     m2KeptContact* keptContacts; // what a contact goes on by over steps
     int32_t oldPairCount;        // step-transient
     uint64_t* oldPairScratch;    // step-transient
-    uint64_t* pairMergeScratch;  // step-transient: the merged pair list before it lands
+    uint64_t* pairMergeScratch;  // step-transient: room to sort the found pairs
     int32_t pairsDropped;        // candidate pairs dropped by the last update (table full)
     // The last step's manifolds and kept contacts, which m2StashContacts
     // swaps with the arrays above; step-transient.

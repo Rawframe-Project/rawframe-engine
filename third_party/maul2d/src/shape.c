@@ -177,6 +177,7 @@ static void WriteShapeSlot(m2World* world, int32_t index, int32_t bodyIndex, con
     // memset first: deterministic union tail bytes in the snapshot.
     memset(&sh->shapeGeometry[index], 0, sizeof(m2ShapeGeometry));
     sh->shapeGeometry[index] = *geometry;
+    sh->sweepSizes[index] = (m2SweepSize){0.0f, 0.0f};
     sh->shapeDensity[index] = def->density;
     sh->shapeFriction[index] = def->friction;
     sh->shapeRestitution[index] = def->restitution;
@@ -193,6 +194,9 @@ static void WriteShapeSlot(m2World* world, int32_t index, int32_t bodyIndex, con
     sh->shapeNext[index] = world->bodies.bodyShapeHead[bodyIndex];
     world->bodies.bodyShapeHead[bodyIndex] = index;
     sh->shapeAlive[index] = 1;
+    // A disabled body's shape enters no tree, and after a restore the row
+    // may still hold the proxy of a shape that is gone.
+    world->broadphase.proxyIds[index] = M2_NULL_NODE;
 }
 
 // Enters the shape into its body's tree. The insert cannot fail: a tree
@@ -200,11 +204,7 @@ static void WriteShapeSlot(m2World* world, int32_t index, int32_t bodyIndex, con
 // leaf, and the pool holds two nodes per shape slot (treeNodeCapacity).
 static void InsertShapeProxy(m2World* world, int32_t index)
 {
-    int32_t bodyIndex = world->shapes.shapeBody[index];
-    int32_t tree = world->bodies.types[bodyIndex];
-    world->broadphase.proxyIds[index] =
-        m2TreeInsert(&world->broadphase.trees[tree], world->broadphase.treeNodes[tree],
-                     m2Fatten(m2ShapeTightAabb(world, index)), index);
+    m2InsertProxy(world, index);
     M2_ASSERT(world->broadphase.proxyIds[index] != M2_NULL_NODE);
     m2PushMoved(world, index);
 }
@@ -611,6 +611,7 @@ static void SetGeometryInternal(m2World* world, m2ShapeId shapeId, int32_t index
     }
     memset(&world->shapes.shapeGeometry[index], 0, sizeof(m2ShapeGeometry));
     world->shapes.shapeGeometry[index] = *geometry;
+    world->shapes.sweepSizes[index] = (m2SweepSize){0.0f, 0.0f};
     m2RecomputeMass(world, body);
     m2WakeIfDynamic(world, body);
     // The box is refitted now, as a teleport refits it: the step refits
