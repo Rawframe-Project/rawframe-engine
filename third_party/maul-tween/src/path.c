@@ -1,9 +1,23 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND ISC
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2010-2026 three.js authors
+// Copyright 2010-2022 Mike Bostock (d3-shape)
+//
+// Altered from three.js's CatmullRomCurve3.js and d3-shape's monotone.js.
+// Theirs: three.js's end tangents of a Catmull-Rom segment and its Hermite
+// coefficients, which it says are based on
+// http://stackoverflow.com/questions/9489736 and http://ideone.com/NoEbVM,
+// and the ends' reflected neighbors; d3's slope of a monotone segment at an
+// end, (3 s - t) / 2, and the form Steffen's slope is written in.
+// Ours: the knot gaps' floor, jumps, the tracks, constant speed, and
+// everything else.
+// Their licenses are in LICENSES/MIT-threejs.txt and
+// LICENSES/ISC-d3-shape.txt.
 //
 // Paths. A Catmull-Rom segment is the
-// cubic Hermite whose end tangents Yuksel, Schaefer and Keyser give for
-// knots spaced by the chord's length to the power alpha:
+// cubic Hermite, its end tangents as three.js writes them, for knots
+// spaced by the chord's length to the power alpha, which Yuksel, Schaefer
+// and Keyser study:
 //   m1 = d12 ((P1 - P0) / d01 - (P2 - P0) / (d01 + d12) + (P2 - P1) / d12)
 //   m2 = d12 ((P2 - P1) / d12 - (P3 - P1) / (d12 + d23) + (P3 - P2) / d23)
 // with the ends' missing neighbors reflected, and each gap raised to
@@ -645,9 +659,11 @@ MTWN_NODISCARD static bool CheckTrack(const mtwnTrackDef* def, const mtwnKeyfram
     {
         return false;
     }
-    for (uint32_t i = 0; def->kind == mtwn_valueRotation && i < count; ++i)
+    // What a mix refuses of a keyframe, found before one is written.
+    for (uint32_t i = 0; mixed && i < count; ++i)
     {
-        if (IsZero4(keyframes[i].value))
+        mtwnVec4 v = keyframes[i].value;
+        if (def->kind == mtwn_valueColor ? !(v.w >= 0.0f && v.w <= 1.0f) : IsZero4(v))
         {
             return false;
         }
@@ -709,9 +725,9 @@ MTWN_NOINLINE mtwnResult mtwnMakeTrackWork(mtwnKeyframe* keyframes, uint32_t cou
     {
         return mtwn_errorInvalid;
     }
-    // Only the longest way between equal rotations refuses a mix: each is
-    // tried before anything is written, so a refusal leaves the keyframes
-    // and the mixes as they were.
+    // Of keyframes that passed, only the longest way between equal
+    // rotations refuses a mix: each is tried before anything is written, so
+    // a refusal leaves the keyframes and the mixes as they were.
     for (uint32_t i = 0; def->kind == mtwn_valueRotation &&
                          def->rotationPath == mtwn_rotationLongest && i + 1 < count;
          ++i)
@@ -750,10 +766,9 @@ MTWN_NOINLINE mtwnResult mtwnMakeTrackWork(mtwnKeyframe* keyframes, uint32_t cou
                                            (mtwnQuat){b.x, b.y, b.z, b.w}, def->rotationPath,
                                            &mixesOut[i].rotation);
         }
-        if (made != mtwn_success)
-        {
-            return mtwn_errorInvalid;
-        }
+        MTWN_ASSERT(made == mtwn_success);
+        // Read where the assertion compiles out too.
+        (void)made;
     }
     mtwnTrack track = {{0}, mixed ? mixesOut : NULL, def->kind};
     mtwnResult result = MakePathOf(keyframes, count, s_kindChannels[def->kind], def->alpha,

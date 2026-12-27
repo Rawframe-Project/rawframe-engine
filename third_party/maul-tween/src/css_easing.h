@@ -1,5 +1,12 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-2-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 2008 Apple Inc. All rights reserved. (WebKit)
+//
+// Altered from WebKit's UnitBezier.h.
+// Theirs: a cubic's coefficients from its two controls, its value and its
+// slope (mtwnMakeCubic, mtwnEvaluateCubic, mtwnCubicSlope).
+// Ours: everything else; the solver, in src/css_easing.c, is our own too.
+// Their license is in LICENSES/BSD-2-Clause-webkit-unitbezier.txt.
 //
 // CSS Easing Level 2's curves, for
 // src/easing.c and src/timeline_easing.c: cubic-bezier with its end tangents, steps with the

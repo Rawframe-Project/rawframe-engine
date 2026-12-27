@@ -415,6 +415,16 @@ static void RaiseInputs(mtwnLinearPoint* points, uint32_t count)
     }
 }
 
+// The input at a share of the way from start to last. Neighbors of
+// opposite signs near the double range overflow their difference; the
+// weighted sum stays between them, in order as each of its terms is. Out
+// of line, so the compiler keeps one loop over a run.
+static MTWN_NOINLINE double SpreadInput(double start, double last, double share)
+{
+    double span = last - start;
+    return isinf(span) ? (1.0 - share) * start + share * last : start + span * share;
+}
+
 // Each run still without inputs, spread evenly between its neighbors,
 // which have inputs now.
 static void SpreadRuns(mtwnLinearPoint* points, uint32_t count)
@@ -433,11 +443,11 @@ static void SpreadRuns(mtwnLinearPoint* points, uint32_t count)
             ++end;
         }
         double start = points[i - 1].input;
-        double span = points[end].input - start;
+        double last = points[end].input;
         double gaps = (double)(end - i + 1);
         for (uint32_t k = i; k < end; ++k)
         {
-            points[k].input = start + span * ((double)(k - i + 1) / gaps);
+            points[k].input = SpreadInput(start, last, (double)(k - i + 1) / gaps);
         }
         i = end;
     }

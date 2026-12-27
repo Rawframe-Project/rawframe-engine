@@ -78,7 +78,12 @@ MTWN_NOINLINE double mtwnMixAngleWork(double from, double to, mtwnAngleMethod me
     // The end moved by the whole turns the method added, exact when none.
     double turns = floor((turned - difference) / s_turn + 0.5);
     double end = to + turns * s_turn;
-    return mtwnMix(from, end, progress);
+    // Where the difference or the turns pass the doubles, a turn is far
+    // below the angles' rounding and none is added; ends still that far
+    // apart take the weighted sum, which is each end at its progress.
+    end = isfinite(end) ? end : to;
+    return isinf(end - from) ? (1.0 - progress) * from + progress * end
+                             : mtwnMix(from, end, progress);
 }
 
 static MTWN_NOINLINE mtwnResult mtwnMixAngleChecked(double from, double to, mtwnAngleMethod method,

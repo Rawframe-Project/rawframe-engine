@@ -262,8 +262,10 @@ extern "C"
     /// mtwn_staggerAmount and the spacing times (max - min) for
     /// mtwn_staggerEach. A negative span gives start - span * ease(1 - t),
     /// as GSAP's distribute does: the farthest items at the start, the
-    /// nearest at start - span, no offset below the start. The offsets are
-    /// the same bits on every platform.
+    /// nearest at start - span. With either sign an offset falls below the
+    /// start only where the easing gives a value below 0, as a back or
+    /// elastic in does; a transition refuses a delay below 0. The offsets
+    /// are the same bits on every platform.
     ///
     /// @param stagger     The stagger; its easing made by this library.
     /// @param count       The items; 0 writes nothing.

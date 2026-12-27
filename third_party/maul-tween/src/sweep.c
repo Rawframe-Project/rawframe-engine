@@ -7,10 +7,12 @@
 // chain of timelines above it; a subtree whose timelines all stayed in one
 // iteration without their time moving cannot have been crossed and is
 // passed over, unless the sweep ends where that time's hold meets its
-// motion (an active start or end). Records are pushed in the order they are made (clip order,
-// then start, iteration, end); src/event.c sorts them once the update is
-// done. Apart from the queue, so that a host with no clip's player links
-// none of it.
+// motion (an active start or end). Records are pushed in the order they
+// are made: in clip order, a node's iteration records, then its start's
+// and end's, at one time End first for a node active just before and
+// Start first for one that was not (FirstKind). src/event.c sorts them,
+// stably, by time once the update is done. Apart from the queue, so that a host with no clip's
+// player links none of it.
 
 #include "context_internal.h"
 #include "crossing.h"
@@ -95,7 +97,8 @@ typedef struct Kinds
 // A record's iteration at a crossing: the known one, else the levels'.
 static double IterationOf(const mtwnLevel* levels, uint32_t count, double known, double t)
 {
-    return isnan(known) ? mtwnIterationAt(levels, count, t) : known;
+    bool active = false;
+    return isnan(known) ? mtwnIterationAt(levels, count, t, &active) : known;
 }
 
 // The time an iteration record's iteration is looked up at. A first
@@ -160,12 +163,52 @@ MTWN_NODISCARD [[maybe_unused]] static inline bool RoomToReplay(const Sweep* swe
     return sweep->replayNode != node || sweep->replayCount < 6;
 }
 
-// Records a leaf's crossings, chain levels [0, count) above it and the
+// A leaf's records, at most one each way, or a node's start's and end's,
+// found before they are made.
+typedef struct Found
+{
+    mtwnEvent events[4];
+    double along[4];
+    uint32_t count;
+} Found;
+
+// Makes a record: into the work's queue or staging, kept for the next
+// player in step and for a sibling sharing the node's timing. Out of line,
+// as MakeFound is: inlined into each caller, they cost 2.3 kB of code.
+MTWN_NOINLINE static void Make(Sweep* sweep, const mtwnEvent* event, double along)
+{
+    mtwnWorkEvent(sweep->context, sweep->work, event, along);
+    Capture(sweep, event, along);
+    MTWN_ASSERT(RoomToReplay(sweep, event->node));
+    if (sweep->replayNode == event->node && sweep->replayCount < 6)
+    {
+        sweep->replay[sweep->replayCount] = *event;
+        sweep->replayAlong[sweep->replayCount] = along;
+        ++sweep->replayCount;
+    }
+}
+
+// Makes the records found, those of the first kind before the others.
+MTWN_NOINLINE static void MakeFound(Sweep* sweep, const Found* found, mtwnEventKind first)
+{
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        for (uint32_t i = 0; i < found->count; ++i)
+        {
+            if ((found->events[i].kind == first) == (pass == 0))
+            {
+                Make(sweep, &found->events[i], found->along[i]);
+            }
+        }
+    }
+}
+
+// Finds a leaf's crossings, adding them to found, chain levels [0, count) above it and the
 // node whose iteration the records carry at levels[iterationLevels - 1]:
 // that iteration when known, the same at every crossing (an active start
 // or end), NaN for the levels to be walked.
-static void Record(Sweep* sweep, uint32_t count, uint32_t iterationLevels, const mtwnLeaf* leaf,
-                   Kinds kinds, mtwnNode node, uint32_t key, double iteration)
+static void Find(Sweep* sweep, uint32_t count, uint32_t iterationLevels, const mtwnLeaf* leaf,
+                 Kinds kinds, mtwnNode node, uint32_t key, double iteration, Found* found)
 {
     mtwnLevel* levels = sweep->work->levels;
     mtwnPrepareLevels(levels, count, leaf);
@@ -212,17 +255,21 @@ static void Record(Sweep* sweep, uint32_t count, uint32_t iterationLevels, const
         event.kind = way == 0 ? kinds.forwards : kinds.backwards;
         event.backwards = way != 0;
         // Its place along the sweep: how far from the sweep's start.
-        double along = fabs(first - sweep->from);
-        mtwnWorkEvent(sweep->context, sweep->work, &event, along);
-        Capture(sweep, &event, along);
-        MTWN_ASSERT(RoomToReplay(sweep, node));
-        if (sweep->replayNode == node && sweep->replayCount < 6)
-        {
-            sweep->replay[sweep->replayCount] = event;
-            sweep->replayAlong[sweep->replayCount] = along;
-            ++sweep->replayCount;
-        }
+        MTWN_ASSERT(found->count < 4);
+        found->events[found->count] = event;
+        found->along[found->count] = fabs(first - sweep->from);
+        ++found->count;
     }
+}
+
+// Records a leaf's crossings, as Find finds them.
+static void Record(Sweep* sweep, uint32_t count, uint32_t iterationLevels, const mtwnLeaf* leaf,
+                   Kinds kinds, mtwnNode node, uint32_t key, double iteration)
+{
+    Found found;
+    found.count = 0;
+    Find(sweep, count, iterationLevels, leaf, kinds, node, key, iteration, &found);
+    MakeFound(sweep, &found, kinds.forwards);
 }
 
 // Fills the chain of timelines above a node, the root first, and the node
@@ -509,6 +556,47 @@ static double IterationStartIn(const mtwnClipNode* n, const mtwnNodeTime* parent
     return n->start + t->delay + (k - t->iterationStart) * t->duration / rate;
 }
 
+// Adds the crossings of a node's active start or end, which its parent
+// may have reached, to found.
+static void FindEdge(Sweep* sweep, const mtwnClipSlot* clip, uint32_t node,
+                     const mtwnNodeTime* parent, double at, Kinds kinds, double iteration,
+                     Found* found)
+{
+    mtwnLeaf edge = InstantAt(at);
+    GuessAt(sweep, parent, at);
+    uint32_t count = Chain(sweep->work->levels, clip, node);
+    Find(sweep, count, count + 1, &edge, kinds, node, clip->nodes[node - 1].key, iteration, found);
+}
+
+// The kind a node's start and end records begin with where they fall at
+// one time, from the state it was in just before along the sweep (at the
+// sweep's start, the state there). Active, a pass of its parent ended there
+// and the next began, or its parent turned: it was left first. Not, it was
+// passed over at once, or lasts no time: it was entered first. So the
+// later is the state it is in from there. Records at different times sort
+// by time, so then either kind does.
+static mtwnEventKind FirstKind(Sweep* sweep, const mtwnClipSlot* clip, uint32_t node,
+                               const Found* found)
+{
+    for (uint32_t i = 0; i < found->count; ++i)
+    {
+        for (uint32_t j = i + 1; j < found->count; ++j)
+        {
+            if (found->events[i].kind != found->events[j].kind &&
+                found->along[i] == found->along[j])
+            {
+                double at = found->events[i].clipTime;
+                double before = at == sweep->from ? at : nextafter(at, sweep->from);
+                uint32_t count = Chain(sweep->work->levels, clip, node);
+                bool active = false;
+                (void)mtwnIterationAt(sweep->work->levels, count + 1, before, &active);
+                return active ? mtwn_eventEnd : mtwn_eventStart;
+            }
+        }
+    }
+    return mtwn_eventStart;
+}
+
 // A node's records: a mark's crossings, or a track's or timeline's start,
 // iterations and end. Those its parent certainly did not reach are not
 // counted, their counts being 0, nor its iterations when it settled in
@@ -553,13 +641,12 @@ static void NodeEvents(Sweep* sweep, const mtwnClipSlot* clip, uint32_t node,
     // The levels below the chain hold the node itself, for its iteration;
     // preparing a leaf leaves them be, so the chain is filled again for
     // each. A leaf, with its timing, is made only when it is counted.
+    Found edges;
+    edges.count = 0;
     if (!Missed(parent, activeStart, activeStart))
     {
-        mtwnLeaf start = InstantAt(activeStart);
-        GuessAt(sweep, parent, activeStart);
-        uint32_t count = Chain(levels, clip, node);
-        Record(sweep, count, count + 1, &start, (Kinds){mtwn_eventStart, mtwn_eventEnd}, node,
-               n->key, n->startIteration);
+        FindEdge(sweep, clip, node, parent, activeStart, (Kinds){mtwn_eventStart, mtwn_eventEnd},
+                 n->startIteration, &edges);
     }
     MTWN_ASSERT(n->startsAfterFirst == mtwnStartsAfterFirst(&n->timing));
     if (n->startsAfterFirst && !Missed(parent, activeStart, activeEnd) &&
@@ -580,11 +667,12 @@ static void NodeEvents(Sweep* sweep, const mtwnClipSlot* clip, uint32_t node,
     // timeline's children, at infinity, reach it.
     if (isfinite(activeEnd) && !Missed(parent, activeEnd, activeEnd))
     {
-        mtwnLeaf end = InstantAt(activeEnd);
-        GuessAt(sweep, parent, activeEnd);
-        uint32_t count = Chain(levels, clip, node);
-        Record(sweep, count, count + 1, &end, (Kinds){mtwn_eventEnd, mtwn_eventStart}, node, n->key,
-               n->endIteration);
+        FindEdge(sweep, clip, node, parent, activeEnd, (Kinds){mtwn_eventEnd, mtwn_eventStart},
+                 n->endIteration, &edges);
+    }
+    if (edges.count != 0)
+    {
+        MakeFound(sweep, &edges, FirstKind(sweep, clip, node, &edges));
     }
 }
 

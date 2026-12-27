@@ -35,7 +35,7 @@ extern "C"
         mtwn_easingCirc = 4,
         // p^2 ((s + 1) p - s), dipping below 0 by an overshoot s.
         mtwn_easingBack = 5,
-        // A decaying sine, from GSAP's elastic with an amplitude and a
+        // A decaying sine, Penner's elastic with an amplitude and a
         // period.
         mtwn_easingElastic = 6,
         // Penner's four parabolas.
@@ -241,27 +241,35 @@ extern "C"
     MTWN_NODISCARD MTWN_API mtwnResult mtwnMakeBackEasing(mtwnEaseMode mode, double overshoot,
                                                           mtwnEasing* easingOut);
 
-    /// Makes the elastic easing, GSAP's elastic(amplitude, period): out is
-    /// 1 + a 2^(-10 p) sin((p - c) 2 pi / P) with c = P asin(1 / a) /
-    /// (2 pi), normalized to land on 0 and 1, and in its reflection. An
-    /// amplitude below 1 is 1 with the period divided by it, as GSAP does.
-    /// GSAP's defaults are amplitude 1 with period 0.3, or 0.45 in-out;
-    /// Penner's and tween.js's are amplitude 1, period 0.4. GSAP and
-    /// tween.js miss 1 at the end by up to q 2^-10, q the larger of a and
-    /// 1, and set it there, so they differ from this by at most
-    /// q (1 + q) 2^-10 / (1 - q 2^-10).
+    /// Makes the elastic easing, Penner's with an amplitude and a period:
+    /// out is 1 + a 2^(-10 p) sin((p - c) 2 pi / P) with c = P asin(1 / a)
+    /// / (2 pi), normalized to land on 0 and 1, and in its reflection.
+    ///
+    /// No c starts the curve at 0 for an amplitude below 1. Such an
+    /// amplitude is 1 with the period P - log2(a) / 5, which makes the
+    /// curve swing past 1 by a times as much half a period in: the
+    /// smaller the amplitude the smaller the swing, until none is left
+    /// from a period of 4 on.
+    ///
+    /// GSAP's elastic(a, P) is this curve from an amplitude of 1 up, with
+    /// amplitude 1 and period 0.3, or 0.45 in-out, by default; below 1 it
+    /// is another. Penner's and tween.js's defaults are amplitude 1,
+    /// period 0.4. GSAP and tween.js miss 1 at the end by up to a 2^-10
+    /// and set it there, so they differ from this by at most
+    /// a (1 + a) 2^-10 / (1 - a 2^-10).
     ///
     /// The curve ends at 1 + a 2^-10 sin(...) before it is normalized by
     /// it, which an amplitude up to 512 keeps from 1/2 to 3/2. A period,
-    /// once an amplitude below 1 has stretched it, below 2^-10 is
+    /// once an amplitude below 1 has lengthened it, below 2^-10 is
     /// refused: a fit of MTWN_MAX_FIT_POINTS points has 64 points to
     /// each oscillation there, which trace a sine to about 0.1% of its
     /// height, and finer ones it cannot follow.
     ///
     /// @param mode       The mode.
     /// @param amplitude  a, above 0 and at most 512.
-    /// @param period     P, finite, in units of progress; P, or P / a for
-    ///                   an amplitude below 1, at least 2^-10.
+    /// @param period     P, finite and above 0, in units of progress; P, or
+    ///                   P - log2(a) / 5 for an amplitude below 1, at least
+    ///                   2^-10.
     /// @param easingOut  Receives the easing; unchanged on failure.
     /// @return mtwn_success; mtwn_errorInvalid for a null pointer, an
     ///         unknown mode or a parameter outside the above.

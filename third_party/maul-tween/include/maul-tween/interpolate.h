@@ -172,12 +172,15 @@ extern "C"
     /// Interpolates an angle in radians: the end at progress 1 is moved by
     /// whole turns as the method asks, then the two are interpolated
     /// linearly. At 0 the result is from exactly, and at 1 to exactly
-    /// when no turn was added.
+    /// when no turn was added; none is where the angles' difference passes
+    /// the doubles, a turn being far below their rounding. From 0 to 1 the
+    /// result is finite, and never NaN outside.
     ///
     /// @param from      The angle at progress 0, finite.
     /// @param to        The angle at progress 1, finite.
     /// @param method    The method.
-    /// @param progress  The progress, finite; outside 0 to 1 extends.
+    /// @param progress  The progress, finite; outside 0 to 1 extends, to
+    ///                  infinity past the doubles' range.
     /// @param angleOut  Receives the angle; unchanged on failure.
     /// @return mtwn_success; mtwn_errorInvalid for a null angleOut, an
     ///         unknown method, or an angle or progress not finite.

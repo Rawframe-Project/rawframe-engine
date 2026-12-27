@@ -74,6 +74,15 @@ typedef struct Point
     double y;
 } Point;
 
+// The chord from a to b at a share of the way: a weighted sum where their
+// difference passes the doubles, so it is finite as they are and a probe
+// misses it by a number or an infinity, never NaN.
+static double Chord(Point a, Point b, double share)
+{
+    double span = b.y - a.y;
+    return isinf(span) ? (1.0 - share) * a.y + share * b.y : a.y + span * share;
+}
+
 // The probe of a segment where its chord misses the curve most, or -1
 // when it misses by no more than the tolerance anywhere.
 static int WorstProbe(const mtwnEasing* easing, Point a, Point b, double tolerance)
@@ -85,8 +94,7 @@ static int WorstProbe(const mtwnEasing* easing, Point a, Point b, double toleran
     {
         double share = (double)k / (double)(s_probes + 1);
         double x = a.x + width * share;
-        double chord = a.y + (b.y - a.y) * share;
-        double miss = fabs(mtwnSampleEasingWork(easing, x, false) - chord);
+        double miss = fabs(mtwnSampleEasingWork(easing, x, false) - Chord(a, b, share));
         if (miss > worst)
         {
             worst = miss;
