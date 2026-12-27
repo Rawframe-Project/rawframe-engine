@@ -115,6 +115,9 @@ RAWFRAME_TEST(TheFirstPreferredLanguageThatIsOfferedServes) {
     RAWFRAME_EXPECT(preferredOf("tr-TR,en-US", kOffered) == 2 && preferredOf("en-GB,tr", kOffered) == 0);
     // One the game lacks is passed over, as is what is no tag at all.
     RAWFRAME_EXPECT(preferredOf("de-DE,x-klingon,zh_TW,tr", kOffered) == 3);
-    // Another writing or another country's words do not serve.
-    RAWFRAME_EXPECT(!preferredOf("zh-CN,pt-PT", kOffered).has_value() && !preferredOf("", kOffered).has_value());
+    // Another country's words go before the next language, another writing's
+    // never serve, and what a tag says besides its language does not matter.
+    RAWFRAME_EXPECT(preferredOf("pt-PT,tr", kOffered) == 1 && preferredOf("tr-TR-u-mu-celsius,en", kOffered) == 2);
+    RAWFRAME_EXPECT(preferredOf("ca-ES-valencia,en", std::vector<Locale>{tag("en"), tag("ca")}) == 1);
+    RAWFRAME_EXPECT(!preferredOf("zh-CN", kOffered).has_value() && !preferredOf("", kOffered).has_value());
 }

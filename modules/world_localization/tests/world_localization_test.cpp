@@ -98,8 +98,12 @@ RAWFRAME_TEST(AClientStartsAsConfiguredThenAsChosenBeforeThenAsItsSystem) {
     world_localization::GameText text = kStarted(kSystem);
     RAWFRAME_EXPECT(!text.recall("fr") && !text.recall("") && text.chosen(0) == 2 && !text.choice(0).has_value());
     RAWFRAME_EXPECT(text.recall("de") && text.chosen(0) == 1 && text.chosen(1) == 2 && text.revision() == 0);
+    // Choosing what the system gave already is a choice too, to be kept.
+    RAWFRAME_EXPECT(text.choose(1, 2) && text.choice(1) == kOffered[2] && text.revision() == 1);
     world_localization::GameText configured = kStarted(kConfigured);
     RAWFRAME_EXPECT(!configured.recall("tr") && configured.requested(0).text() == "de-DE");
+    world_localization::GameText refused = kStarted(kRefused);
+    RAWFRAME_EXPECT(!refused.recall("tr") && refused.chosen(0) == 0);
 }
 
 RAWFRAME_TEST(DisplayKeysModeShowsEveryKeyAsItsToken) {

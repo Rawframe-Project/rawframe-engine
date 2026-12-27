@@ -36,7 +36,7 @@ Start startOf(std::optional<std::string_view> configured,
     if (configured.has_value()) {
         auto taken = localization::intake(*configured);
         return taken.has_value() ? Start{.locale = std::move(*taken), .by = Asked::Configured}
-                                 : Start{.locale = fallback, .refused = true};
+                                 : Start{.locale = fallback, .by = Asked::Configured, .refused = true};
     }
     if (const std::optional<std::size_t> kServes = localization::preferredOf(preferred, offered)) {
         return {.locale = offered[*kServes], .by = Asked::System};
@@ -62,10 +62,10 @@ bool GameText::choose(std::size_t player, std::size_t index) {
     if (index >= offered_.size()) {
         return false;
     }
-    if (offered_[index] != requested(player)) {
-        if (asked_.size() <= player) {
-            asked_.resize(player + 1);
-        }
+    // Also where it is shown already: chosen, it stays when the system's
+    // languages change.
+    if (choice(player) != offered_[index]) {
+        asked_.resize(std::max(asked_.size(), player + 1));
         asked_[player] = offered_[index];
         ++revision_;
     }

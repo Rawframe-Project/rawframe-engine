@@ -242,10 +242,29 @@ fallbackChain(const Locale& requested, const Locale& projectDefault, const Local
     return chain;
 }
 
+namespace {
+
+/// The most of `tag`, from its start, that `intake` takes; none where not even
+/// its language is one.
+std::optional<Locale> leading(std::string_view tag) {
+    while (true) {
+        if (result::Result<Locale> taken = intake(tag); taken.has_value()) {
+            return std::move(*taken);
+        }
+        const std::size_t kLast = tag.find_last_of("-_");
+        if (kLast == std::string_view::npos) {
+            return std::nullopt;
+        }
+        tag = tag.substr(0, kLast);
+    }
+}
+
+} // namespace
+
 std::optional<std::size_t> preferredOf(std::string_view tags, std::span<const Locale> offered) {
     while (!tags.empty()) {
         const std::size_t kEnd = std::min(tags.find(','), tags.size());
-        const result::Result<Locale> kPreferred = intake(tags.substr(0, kEnd));
+        const std::optional<Locale> kPreferred = leading(tags.substr(0, kEnd));
         tags.remove_prefix(std::min(kEnd + 1, tags.size()));
         if (!kPreferred.has_value()) {
             continue;
@@ -255,6 +274,14 @@ std::optional<std::size_t> preferredOf(std::string_view tags, std::span<const Lo
             if (const auto kFound = std::ranges::find(offered, each); kFound != offered.end()) {
                 return static_cast<std::size_t>(kFound - offered.begin());
             }
+        }
+        const Locale kWhole = maximize(*kPreferred);
+        const auto kBeside = std::ranges::find_if(offered, [&kWhole](const Locale& each) {
+            const Locale kEach = maximize(each);
+            return kEach.language == kWhole.language && kEach.script == kWhole.script;
+        });
+        if (kBeside != offered.end()) {
+            return static_cast<std::size_t>(kBeside - offered.begin());
         }
     }
     return std::nullopt;

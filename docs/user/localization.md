@@ -45,7 +45,7 @@ A `locale` line sets the game's default. The words a player sees are in the firs
 
 1. `localization.locale` in the client's configuration, which `--set localization.locale=tr` gives for one run. Leave it out of an exported game's `client.conf`: it is the same for every player and goes before what they choose.
 2. The language the player chose in the game with `chooseLocale` (`rawframe.input`), kept with their other settings (`ui.kept`) for the next run.
-3. The first of the languages the player's system prefers that the game has a translation in: a system in `tr-TR` shows `tr`.
+3. The first of the languages the player's system prefers that the game has a translation in: a system in `tr-TR` shows `tr`, and one in `pt-PT` shows `pt-BR` where the game has no nearer Portuguese. A language that is translated in part is taken too, its missing words in the default: list it once it is good enough to be shown to who did not ask for it.
 4. The game's default.
 
 The log says which it was (`text_catalog`, `askedBy`: `configuration`, `player`, `system` or `default`). A key falls back from it to the game's default and then to the table's source locale, which always has the message. Locale tags are `language[-Script][-REGION]`: `tr`, `pt-BR`, `zh-Hant`, `es-419`. Numbers are written in the locale's own digits and grouping.

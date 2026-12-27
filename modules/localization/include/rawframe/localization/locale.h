@@ -77,9 +77,12 @@ struct ChainLimits {
                                                                 const ChainLimits& limits = {});
 
 /// Which of `offered` serves someone who prefers `tags`, in their order and
-/// `,` between them, as a platform gives them: the first one that the first of
-/// them to have any falls back to, by its own chain alone. A tag that `intake`
-/// refuses is passed over. None where none has any.
+/// `,` between them, as a platform gives them. Of the first of them that is
+/// served at all: what it falls back to by its own chain, else the first
+/// offered of its language in its writing, another country's (`pt-BR` for
+/// `pt-PT`, never `zh-Hans` for `zh-TW`), since that is nearer to it than the
+/// next language. A tag's variants and extensions (`tr-TR-u-mu-celsius`) are
+/// left out, and one that names no language is passed over.
 [[nodiscard]] std::optional<std::size_t> preferredOf(std::string_view tags, std::span<const Locale> offered);
 
 } // namespace rawframe::localization
