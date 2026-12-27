@@ -49,7 +49,14 @@ struct ParameterIndex {
 struct NamedClip {
     base::Bits128 id;
     std::shared_ptr<const Clip> clip;
+    /// The clip by its other loop, as `otherLoop` makes it, where it is shared
+    /// among graphs; one a graph needs and is not given it makes for itself.
+    std::shared_ptr<const Clip> other;
 };
+
+/// `clip` by its other loop. Refuses (`BindingInvalid`) one that could not have
+/// had it: something of it is at its duration, or drifts.
+[[nodiscard]] result::Result<std::shared_ptr<const Clip>> otherLoop(const Clip& clip);
 
 /// A mask a graph may use, by its resource identity.
 struct NamedMask {
