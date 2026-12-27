@@ -140,10 +140,11 @@ INVARIANT = ("scene",)
 # the scene declares its material extern and is linked with
 # the module that exports it, the blob's for the containers the engine
 # ships, beside the module of what a material is, and the scene's also with
-# its lighting model, the air it is seen through, the ways a
-# place of a light volume is asked, and what stands outside a room.
+# its lighting model, what it gives back of the light from all around, the air
+# it is seen through, the ways a place of a light volume is asked, and what
+# stands outside a room.
 LINKED = {"scene": ("blob_material", "material", "light", "lighting", "lamps", "air", "ways", "outside", "mesh",
-                    "painted", "wind", "pcg"),
+                    "painted", "split_sum", "wind", "pcg"),
           "shadow": ("blob_material", "material", "mesh", "painted", "wind", "pcg")}
 # Where each of a mesh's two sets of values is handed to a linked container's
 # fragment entries, for a material that reads it there.
