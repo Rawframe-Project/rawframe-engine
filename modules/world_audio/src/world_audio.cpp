@@ -5,6 +5,7 @@
 #include "rawframe/physics2d/components.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/world/column_query.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world_audio/errors.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/layouts.h"
@@ -46,8 +47,17 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, WorldAudioE
     return std::unexpected<result::Error>{result::fail(errorClass, kWorldAudioDomain, code(error), why).error()};
 }
 
+/// Where something heard or hearing was at the last update, and how often it
+/// had been put somewhere by then.
+struct Stood {
+    world::EntityHandle entity;
+    audio::Position at;
+    std::uint32_t jumps = 0;
+};
+
 /// An emitter as the owner follows it between updates.
 struct Tracked {
+    std::optional<Stood> stood;
     std::optional<audio::Instance> continuous;
     /// What its cues began and has not ended.
     std::vector<audio::Instance> cued;
@@ -70,6 +80,9 @@ struct WorldAudio::State {
     std::optional<world::ColumnQuery> listeners;
     std::optional<schema::ComponentRuntimeId> pose2d;
     std::optional<schema::ComponentRuntimeId> pose3d;
+    std::optional<schema::ComponentRuntimeId> jumps;
+    /// Where the listener was.
+    std::optional<Stood> listened;
     std::vector<schema::ComponentRuntimeId> parameters;
     /// By entity and emitter component, its place in `emitters`.
     std::map<std::pair<world::EntityHandle, std::size_t>, Tracked> followed;
@@ -186,6 +199,31 @@ struct WorldAudio::State {
         const std::array<float, 3> kBy =
             riders != nullptr ? world_kest::shiftOf(*riders, world, entity) : std::array<float, 3>{};
         return audio::Position{.x = kBy[0], .y = kBy[1], .z = kBy[2]};
+    }
+
+    /// Has `place`, where `entity` is now, say that it did not go there from
+    /// `stood` where it was put: by `world.jumped`, or as another took its
+    /// turn. The whole way is a shift then, so no pitch bends by it.
+    void settle(const world::World& world,
+                world::EntityHandle entity,
+                std::optional<audio::Listener>& place,
+                std::optional<Stood>& stood) const {
+        if (!place) {
+            stood.reset();
+            return;
+        }
+        std::uint32_t count = 0;
+        if (jumps) {
+            if (const auto* kJumps = static_cast<const world::Jumps*>(world.getErased(entity, *jumps))) {
+                count = kJumps->count;
+            }
+        }
+        if (stood && (stood->entity != entity || stood->jumps != count)) {
+            place->shifted = {.x = place->position.x - stood->at.x,
+                              .y = place->position.y - stood->at.y,
+                              .z = place->position.z - stood->at.z};
+        }
+        stood = Stood{.entity = entity, .at = place->position, .jumps = count};
     }
 
     /// Where an entity is, which way is its right, and which way it faces
@@ -341,6 +379,7 @@ struct WorldAudio::State {
     void update(world::World& world, float seconds, double shown, const std::optional<HeadPose>& head) {
         // The bound listener, or the one active listener, or none.
         std::optional<audio::Listener> heard;
+        world::EntityHandle hears = bound.value_or(world::EntityHandle{});
         std::size_t active = 0;
         if (bound) {
             heard = world.alive(*bound) ? placeOf(world, *bound, head) : std::nullopt;
@@ -350,7 +389,8 @@ struct WorldAudio::State {
                 for (std::size_t row = 0; row < chunk.entities.size(); ++row) {
                     if (values[row].active) {
                         ++active;
-                        heard = placeOf(world, chunk.entities[row], head).value_or(audio::Listener{});
+                        hears = chunk.entities[row];
+                        heard = placeOf(world, hears, head).value_or(audio::Listener{});
                     }
                 }
             });
@@ -359,6 +399,7 @@ struct WorldAudio::State {
             ++statistics.listenerConflicts;
             heard.reset();
         }
+        settle(world, hears, heard, listened);
         sounds->setListener(heard);
         hearZones(world, heard);
 
@@ -389,7 +430,9 @@ struct WorldAudio::State {
             const std::uint32_t kCues = follow.cues.to(kEmitter.cue, shown);
             follow.cues.take(kEmitter.cue, shown);
             // An emitter without a pose sounds where the listener is.
-            const auto kPlace = placeOf(world, kEntity);
+            std::optional<audio::Listener> place = placeOf(world, kEntity);
+            settle(world, kEntity, place, follow.stood);
+            const std::optional<audio::Listener>& kPlace = place;
             const std::optional<audio::Position> kAt =
                 kPlace ? std::optional{kPlace->position} : (heard ? std::optional{heard->position} : std::nullopt);
             const std::optional<audio::Position> kFacing = kPlace ? std::optional{kPlace->forward} : std::nullopt;
@@ -568,6 +611,9 @@ WorldAudio::create(const schema::SchemaRegistry& registry, audio::Sounds& sounds
     }
     if (const auto kPose = registry.find(physics3d::Pose3D::kComponentTypeId)) {
         state->pose3d = *kPose;
+    }
+    if (const auto kJumps = registry.find(world::Jumps::kComponentTypeId)) {
+        state->jumps = *kJumps;
     }
     return std::unique_ptr<WorldAudio>{new WorldAudio{std::move(state)}};
 }
