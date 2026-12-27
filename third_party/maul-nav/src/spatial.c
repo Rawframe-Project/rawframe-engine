@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Detour)
 //
 // Spatial queries: heights, the nearest wall within a
 // radius, and random points from a seed. The walls search is Detour's
@@ -10,6 +11,13 @@
 // inscribed 32-gon, so that, unlike findRandomPointAroundCircle, the point
 // lies in the circle.
 // Random numbers come from SplitMix64 (Vigna).
+//
+// Altered from Detour's DetourNavMeshQuery.cpp.
+// Theirs: the walls search, and the parts of a tile side that count as
+// walls.
+// Ours: C, binary64, the changes named above, the heights and the random
+// points.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "clip.h"
 #include "fpenv.h"

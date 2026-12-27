@@ -84,5 +84,6 @@ if [ "$target_name" = android ] && ! grep -q "librawframe_client.so.licenses.txt
     licenses="not told that the client's are missing"
 fi
 cmp -s "$out/LICENSES.txt" "$site/LICENSES.txt" || licenses="no copy beside the package"
+cmp -s "$out/LICENSES.txt" "$out/server/LICENSES.txt" || licenses="no copy beside the server"
 echo "$target_name export: $target, pinned to the server's identity: $pinned, admitted ${admitted:-0}$application," \
     "licenses: $licenses"

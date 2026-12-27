@@ -1,7 +1,15 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // The walkable filters.
+//
+// Altered from Recast's RecastFilter.cpp.
+// Theirs: the rules of the three filters: low obstacles, ledges, and low
+// heights.
+// Ours: C, the filters run in one pass over the columns, and the short way
+// for a column of one span.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "filter.h"
 

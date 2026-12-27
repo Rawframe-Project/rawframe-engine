@@ -1,7 +1,15 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // Rasterizing triangles into the fragments of one tile.
+//
+// Altered from Recast's RecastRasterization.cpp.
+// Theirs: a triangle cut into rows, then each row into cells, and a cell's
+// lowest and highest height taken.
+// Ours: C, the cutting and its rounding, and fragments listed for a later
+// merge instead of spans merged at once.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "raster.h"
 

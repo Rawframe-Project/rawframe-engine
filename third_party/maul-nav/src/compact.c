@@ -1,7 +1,14 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // The open-space field.
+//
+// Altered from Recast's Recast.cpp.
+// Theirs: the open space above each span, and the rule by which
+// neighboring spans link.
+// Ours: C, 16-bit links, the checks, and the form a tile cache keeps.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "compact.h"
 

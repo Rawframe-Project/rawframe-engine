@@ -1,8 +1,15 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Detour)
 //
 // Path corridors: a caller's buffer of polygons from an agent
 // to its target, checked and pulled tight.
+//
+// Altered from Detour's DetourPathCorridor.cpp.
+// Theirs: how a walk merges into a corridor's start and end.
+// Ours: C, a merge that does not fit refused instead of cut, and all else
+// here.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "fpenv.h"
 #include "funnel.h"

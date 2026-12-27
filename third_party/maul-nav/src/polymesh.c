@@ -1,7 +1,16 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // A tile's polygon mesh.
+//
+// Altered from Recast's RecastMesh.cpp.
+// Theirs: the welding of vertices by a hash, the greedy merging by the
+// longest shared edge, and the adjacency, which Recast bases on code by
+// Eric Lengyel.
+// Ours: C, the table that finds the best merge, growing memory, the
+// limits, the tile's sides, and the checks.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "polymesh.h"
 

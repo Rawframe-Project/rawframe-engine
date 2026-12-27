@@ -1,7 +1,14 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // Exact tests on contour vertices on the ground plane.
+//
+// Altered from Recast's RecastContour.cpp and RecastMesh.cpp.
+// Theirs: the integer side, crossing and cone tests, which follow
+// O'Rourke's Computational Geometry in C.
+// Ours: C, and products in 64 bits.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "planar.h"
 

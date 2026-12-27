@@ -1,8 +1,16 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Detour)
 //
 // Steering along a corridor's corners: a desired velocity on
 // the ground from the corners alone, after Detour's crowd.
+//
+// Altered from Detour's DetourCrowd.cpp.
+// Theirs: the direction that anticipates a turn, and slowing by the
+// distance left.
+// Ours: C, binary64, corners at any distance, arrival and links, and the
+// checks.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "fpenv.h"
 

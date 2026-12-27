@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2008 University of North Carolina at Chapel Hill (RVO2)
 //
 // Avoidance obstacles. Edges give RVO2's obstacle lines (RVO2
 // src/Agent.cc, computeNewVelocity, lines 274 to 506; the edge choice of
@@ -7,6 +8,14 @@
 // obstacle is a static one in its own frame: its lines are built from the
 // agent's velocity relative to it, then moved by its velocity. A circle
 // gives the line of a disc that does not give way.
+//
+// Altered from RVO2's Agent.cc and KdTree.cc.
+// Theirs: the lines of an obstacle's edge, step by step, and which edges
+// an agent sees.
+// Ours: C, binary64, directions for edges and offsets of no length,
+// circles, moving obstacles, the grid that finds them, and the checks of
+// the input.
+// Their license is in LICENSES/Apache-2.0-rvo2.txt.
 
 #include "obstacle.h"
 

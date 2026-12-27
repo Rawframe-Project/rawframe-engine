@@ -1,10 +1,17 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2008 University of North Carolina at Chapel Hill (RVO2-3D)
 //
 // Avoidance in space: each flier's ORCA planes against the
 // spheres near it and its nearest neighbours (RVO2-3D src/Agent.cc,
 // computeNewVelocity, in binary64), with the ground call's share by
 // priority, sorted grid and sidestep.
+//
+// Altered from RVO2-3D's Agent.cc.
+// Theirs: the order of a flier's solve: its planes, then the programs.
+// Ours: all else: the checks, sphere obstacles, priority, layers, the
+// neighbours and the sidestep.
+// Their license is in LICENSES/Apache-2.0-rvo2.txt.
 
 #include "avoidance.h"
 #include "crowd.h"

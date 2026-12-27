@@ -1,7 +1,15 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Zlib
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2009-2010 Mikko Mononen (Recast)
 //
 // The floor heights under one polygon.
+//
+// Altered from Recast's RecastMeshDetail.cpp.
+// Theirs: a region's own heights first, the rest flooded from its edge,
+// and a missing height looked for in rings.
+// Ours: C, the seeds at the polygon's vertices where the region has no
+// span there, and the fixed order of a ring.
+// Their license is in LICENSES/Zlib-recastnavigation.txt.
 
 #include "height_patch.h"
 
