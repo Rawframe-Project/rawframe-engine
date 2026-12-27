@@ -116,6 +116,7 @@ struct ReplicationServer::State {
     std::vector<std::size_t> predicted;
     std::uint64_t scope = 0;
     std::vector<Divergence> divergences;
+    std::vector<FallenBehind> fallenBehind;
     std::vector<std::span<const std::byte>> scopeValues;
     /// Players' commands checked and not yet taken by the game, and
     /// each one's connection: one gone by then is no one's to act on.
@@ -376,6 +377,9 @@ struct ReplicationServer::State {
     void keepChecksum(Peer& peer, world::TickIndex tick);
 
     void publishTo(Peer& peer, world::TickIndex tick);
+    /// What a publish that held `allowed` bytes left waiting, if it did, and
+    /// whether the connection is behind.
+    void noteWaiting(Peer& peer, world::TickIndex tick, std::size_t allowed, bool deferred);
     /// Where the count of jumps waits among one entity's values, puts beside
     /// it what a client shows between two states, to go in one datagram or not
     /// at all: a count without its pose tells of the jump too early, and a pose

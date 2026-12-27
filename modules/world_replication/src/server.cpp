@@ -1092,6 +1092,10 @@ std::vector<Divergence> ReplicationServer::takeDivergences() {
     return std::exchange(state_->divergences, {});
 }
 
+std::vector<FallenBehind> ReplicationServer::takeFallenBehind() {
+    return std::exchange(state_->fallenBehind, {});
+}
+
 std::vector<ConnectionTraffic> ReplicationServer::connectionTraffic() const {
     std::vector<ConnectionTraffic> made;
     made.reserve(state_->peers.size());
@@ -1106,6 +1110,7 @@ std::vector<ConnectionTraffic> ReplicationServer::connectionTraffic() const {
             .recordsResent = kPeer.recordsResent,
             .recordsResentNeedlessly = kPeer.recordsResentNeedlessly,
             .recordsDeferred = kPeer.recordsDeferred,
+            .waitsTicks = kPeer.waitsTicks,
             .inputWindows = kPeer.inputWindows,
             .inputBytes = kPeer.inputBytes,
             .unacknowledged = static_cast<std::size_t>(std::ranges::count(kPeer.sent, false, &SentState::acknowledged)),

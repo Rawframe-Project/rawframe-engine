@@ -35,6 +35,7 @@ constexpr EventIdentity kListening{"replication", "listening"};
 constexpr EventIdentity kServerSummary{"replication", "server_summary"};
 constexpr EventIdentity kDivergence{"replication", "prediction_divergence"};
 constexpr EventIdentity kDivergenceCapture{"replication", "divergence_capture"};
+constexpr EventIdentity kFallenBehind{"replication", "connection_behind"};
 
 /// What the server's own player is sent per publish: more than any World
 /// changes in a tick.
@@ -263,6 +264,28 @@ public:
                               diagnostics::field("component", index),
                               diagnostics::field("value", std::string_view{kValue})});
             }
+        }
+        for (const FallenBehind& behind : server_->takeFallenBehind()) {
+            std::string most;
+            for (const FallenBehind::Part& part : behind.most) {
+                const auto kNamed = simulation_->world()->registry().find(part.component);
+                most += (most.empty() ? "" : ", ") +
+                        std::string{kNamed.has_value() ? simulation_->world()->registry().descriptor(*kNamed).name
+                                                       : std::string_view{"unknown"}} +
+                        " " + std::to_string(part.bytes * 100 / std::max<std::size_t>(behind.waitingBytes, 1)) + " %";
+            }
+            emitter_.log(diagnostics::Severity::Warning,
+                         kFallenBehind,
+                         behind.unanswered
+                             ? "a connection answers for less than changes, so its player sees things late: the way "
+                               "to them is slow or loses much, and only sending less helps"
+                             : "a connection is sent less than changes, so its player sees things late: send less, "
+                               "or raise replication.egress_bytes_per_second",
+                         {diagnostics::field("connection", behind.connection.value),
+                          diagnostics::field("waitedTicks", behind.waited),
+                          diagnostics::field("waitingBytes", behind.waitingBytes),
+                          diagnostics::field("publishBytes", behind.publishBytes),
+                          diagnostics::field("most", std::string_view{most})});
         }
         admitting_.clear();
         // Host phases run once the Host is active, so admission closed here

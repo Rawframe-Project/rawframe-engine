@@ -67,6 +67,7 @@ std::optional<std::string> answerTraffic(std::string_view kind,
         one.add("recordsResent", kCount(kConnection.recordsResent));
         one.add("recordsResentNeedlessly", kCount(kConnection.recordsResentNeedlessly));
         one.add("recordsDeferred", kCount(kConnection.recordsDeferred));
+        one.add("waitsTicks", kCount(kConnection.waitsTicks));
         one.add("inputWindows", kCount(kConnection.inputWindows));
         one.add("inputBytes", kCount(kConnection.inputBytes));
         one.add("unacknowledged", kCount(kConnection.unacknowledged));

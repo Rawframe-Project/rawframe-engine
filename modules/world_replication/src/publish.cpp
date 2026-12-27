@@ -1280,6 +1280,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         ++peer.recordsSent;
     }
     kFlush();
+    noteWaiting(peer, tick, kAllowed, kDeferred > 0);
     // Nothing changed, yet the client still needs to hear which of its
     // input the server consumed: without it an idle player's predictions
     // are never confirmed, fill their window, and the first move after
@@ -1288,6 +1289,58 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     if (flushed == 0 && settings.input && peer.heardInput && playerMapped && playerPending == 0) {
         kFlush(true);
     }
+}
+
+void ReplicationServer::State::noteWaiting(Peer& peer, world::TickIndex tick, std::size_t allowed, bool deferred) {
+    // What was never sent is not late: the client shows none of it as it was.
+    const auto kLate = [&](const Candidate& each) {
+        const KeptValues::Value& value = kept[each.present];
+        const Replica& replica = each.mapping->replicas[value.component];
+        return replica.sent && value.entity != peer.player ? replica.priority : 0;
+    };
+    std::uint64_t longest = 0;
+    bool unsent = false;
+    // Where all of it went nothing waits.
+    if (deferred) {
+        for (const Candidate& each : candidates) {
+            longest = std::max<std::uint64_t>(longest, kLate(each));
+            unsent = unsent || !each.mapping->replicas[kept[each.present].component].sent;
+        }
+    }
+    peer.waitsTicks = longest * settings.statePeriod;
+    const std::uint64_t kSecond =
+        std::max<std::uint64_t>(peer.accept.tickRateTicks / std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1), 1);
+    Behind& behind = peer.behind;
+    behind.began = behind.began.value_or(tick.value);
+    behind.whole = behind.whole || (!unsent && peer.mapped.size() > 0 && peer.unacknowledged.empty()) ||
+                   tick.value - *behind.began >= Behind::kOverSeconds * kSecond;
+    // Where a budget holds what changes, a value waits for a publish or two and
+    // seldom for four. A quarter of a second is longer than a client shows
+    // others behind.
+    const bool kIsLate = behind.whole && longest > 4 && peer.waitsTicks * 4 >= kSecond;
+    if (fallenBehind.size() >= 64 || !behind.notes(kIsLate, allowed < peer.stateBytesPerPublish, tick.value, kSecond)) {
+        return;
+    }
+    FallenBehind fallen{.connection = peer.connection,
+                        .waited = peer.waitsTicks,
+                        .publishBytes = allowed,
+                        .unanswered = behind.narrowed * 2 > behind.publishes};
+    std::vector<std::size_t> bytes(settings.table.components.size());
+    for (const Candidate& each : candidates) {
+        if (kLate(each) > 0) {
+            bytes[kept[each.present].component] += each.bytes;
+            fallen.waitingBytes += each.bytes;
+        }
+    }
+    for (std::size_t component = 0; component < bytes.size(); ++component) {
+        if (bytes[component] > 0) {
+            fallen.most.push_back(
+                {.component = settings.table.components[component].component, .bytes = bytes[component]});
+        }
+    }
+    std::ranges::stable_sort(fallen.most, std::ranges::greater{}, &FallenBehind::Part::bytes);
+    fallen.most.resize(std::min<std::size_t>(fallen.most.size(), 3));
+    fallenBehind.push_back(std::move(fallen));
 }
 
 } // namespace rawframe::world_replication
