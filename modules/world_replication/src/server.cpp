@@ -125,6 +125,11 @@ void ReplicationServer::State::lose(Peer& peer, SentState& sent) {
     }
     sent.lost = true;
     peer.unanswered -= sent.bytes;
+    // Once for all that was under way together.
+    if (sent.tick >= peer.narrowedAt) {
+        peer.joinWindow = std::max(peer.joinWindow / 2, kJoinWindow);
+        peer.narrowedAt = peer.sent.back().tick + 1;
+    }
     for (const auto& [id, component] : sent.records) {
         // One sent again since is under way in a newer datagram.
         if (Replica* const kReplica = replicaOf(peer, id, component);
@@ -145,12 +150,16 @@ std::optional<std::span<const std::byte>> behindOwn(std::span<const std::byte> t
     return ticket.subspan(own.size());
 }
 
+std::size_t ReplicationServer::State::mostUnderWay() const noexcept {
+    return kClientHolds - std::max(kHeldForMappings, settings.mappingBytesPerPublish);
+}
+
 std::size_t ReplicationServer::State::allowed(const Peer& peer) const noexcept {
     const std::size_t kDatagram = peer.accept.maximumDatagram;
     const std::uint64_t kSeconds = std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1);
     const std::uint64_t kPublishes =
         std::max<std::uint64_t>(kWindowSeconds * peer.accept.tickRateTicks / kSeconds / settings.statePeriod, 1);
-    const std::size_t kMost = kClientHolds - std::max(kHeldForMappings, settings.mappingBytesPerPublish);
+    const std::size_t kMost = mostUnderWay();
     // Before the product, which a budget without bound would overflow.
     const std::size_t kWindow =
         peer.stateBytesPerPublish > kMost / kPublishes ? kMost : peer.stateBytesPerPublish * kPublishes;
@@ -197,6 +206,7 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
             }
         }
         peer.unanswered -= sent->lost ? 0 : sent->bytes;
+        peer.joinWindow = std::min(peer.joinWindow + sent->bytes, mostUnderWay());
         if (kBehind == 0) {
             peer.answered(sent->tick, pumpTick);
         }
@@ -586,6 +596,14 @@ result::Result<std::unique_ptr<ReplicationServer>> ReplicationServer::create(net
                       ReplicationError::Malformed,
                       "the input codec is invalid, or a replication bound is zero or past its most");
     }
+    if (settings.place && (settings.place->axes.empty() || settings.place->axes.size() > 3 ||
+                           !std::ranges::all_of(settings.place->axes, [](const WireField& field) {
+                               return field.kind == WireKind::F32 || field.kind == WireKind::F64;
+                           }))) {
+        return refuse(result::ErrorClass::InvalidArgument,
+                      ReplicationError::Malformed,
+                      "a place is one to three floating-point axes");
+    }
     if (settings.interest) {
         const InterestSettings& interest = *settings.interest;
         const bool kAxes = !interest.axes.empty() && interest.axes.size() <= 3 &&
@@ -657,7 +675,11 @@ result::Status ReplicationServer::declareSystems(const schema::SchemaRegistry& r
     state.input.reset();
     state.perception.reset();
     state.positions.reset();
+    state.placeAt.reset();
     for (const ComponentCodec& codec : state.settings.table.components) {
+        if (state.settings.place && state.settings.place->position == codec.component) {
+            state.placeAt = state.table.size();
+        }
         RAWFRAME_TRY_ASSIGN(const schema::ComponentRuntimeId kId, registry.find(codec.component));
         const schema::ComponentDescriptor& descriptor = registry.descriptor(kId);
         if (!descriptor.plainData || descriptor.size != codec.size) {
@@ -785,7 +807,8 @@ void ReplicationServer::pump(world::World& world, world::TickIndex tick) {
                          kOwn ? state.settings.ownStateBytesPerPublish : state.settings.stateBytesPerPublish,
                      .viewer = ++state.lastViewer,
                      .nextInputTick = event.accept.tickOrigin + 1,
-                     .consumedInputTick = event.accept.tickOrigin};
+                     .consumedInputTick = event.accept.tickOrigin,
+                     .own = kOwn};
             if (kIdentity.has_value() && state.settings.presence != nullptr) {
                 state.settings.presence->joined(world, *player, *kIdentity);
             }

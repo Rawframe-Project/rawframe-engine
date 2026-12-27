@@ -244,8 +244,23 @@ struct ReplicationServer::State {
         std::size_t count = 0;
         /// What their records take.
         std::size_t bytes = 0;
+        /// Of one that has not arrived, `Mapping::apart`.
+        double apart = 0;
     };
     std::vector<EntityWaiting> entitiesWaiting;
+    /// Those that have not arrived, where they go beside its budget.
+    std::vector<EntityWaiting> unsentWaiting;
+    /// What `joinBytesPerTick` has left: less than nought after a datagram
+    /// larger than that, which the next ticks make up for.
+    std::int64_t joinLeft = 0;
+    /// How often any connection took of it.
+    std::uint64_t joinTurns = 0;
+    /// The connections in the order they are published to.
+    std::vector<Peer*> turns;
+    /// Where the entity's place is among the replicated components, and a value
+    /// of it.
+    std::optional<std::size_t> placeAt;
+    std::vector<std::byte> placed;
     /// The values a publish sends, in order, and which begin a datagram.
     struct Laid {
         const Candidate* candidate = nullptr;
@@ -280,6 +295,8 @@ struct ReplicationServer::State {
     /// client that answers nothing for a while still has its player's state
     /// the moment it is back.
     [[nodiscard]] std::size_t allowed(const Peer& peer) const noexcept;
+    /// The most that may be under way to any connection.
+    [[nodiscard]] std::size_t mostUnderWay() const noexcept;
     /// The ticks after which a value sent and unanswered goes again: as long
     /// as this connection's answers take, by the usual smoothing.
     [[nodiscard]] std::uint64_t waitOf(const Peer& peer) const noexcept;
@@ -377,6 +394,13 @@ struct ReplicationServer::State {
     void keepChecksum(Peer& peer, world::TickIndex tick);
 
     void publishTo(Peer& peer, world::TickIndex tick);
+    /// How far the entity stands from the player, squared: less than nought for
+    /// one that stands nowhere, and beyond all for one whose place is no number.
+    [[nodiscard]] double apartOf(world::EntityHandle entity, world::EntityHandle player);
+    [[nodiscard]] std::optional<std::array<double, 3>> standsAt(world::EntityHandle entity);
+    /// What of entities that have not arrived a publish may take to the
+    /// connection.
+    [[nodiscard]] std::size_t joinRoom(const Peer& peer, std::uint64_t waited) const noexcept;
     /// What a publish that held `allowed` bytes left waiting, if it did, and
     /// whether the connection is behind.
     void noteWaiting(Peer& peer, world::TickIndex tick, std::size_t allowed, bool deferred);

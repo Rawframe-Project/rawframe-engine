@@ -36,10 +36,15 @@ constexpr EventIdentity kServerSummary{"replication", "server_summary"};
 constexpr EventIdentity kDivergence{"replication", "prediction_divergence"};
 constexpr EventIdentity kDivergenceCapture{"replication", "divergence_capture"};
 constexpr EventIdentity kFallenBehind{"replication", "connection_behind"};
+constexpr EventIdentity kSlowJoin{"replication", "connection_joins_slowly"};
 
 /// What the server's own player is sent per publish: more than any World
 /// changes in a tick.
 constexpr std::size_t kOwnStateBytesPerPublish = std::size_t{1} << 20U;
+
+/// What all who join at once are sent of the World together: half of what a
+/// home's line of 64 Mbit a second sends.
+constexpr std::uint64_t kJoinBytesPerSecond = 4'000'000;
 
 constexpr std::string_view kServerNeeds[] = {world_runtime::kSimulation.name};
 constexpr std::string_view kMaybe[] = {network::kTransport.name,
@@ -158,6 +163,12 @@ public:
         if (kMappings == 0 || kMappings > kMostMappingsPerPublish) {
             return missing("replication.mappings_per_publish is 1 to 16384");
         }
+        RAWFRAME_TRY_ASSIGN(
+            const std::uint64_t kJoins,
+            context.configuration().unsignedInteger("replication.join_bytes_per_second", kJoinBytesPerSecond));
+        if (kJoins > (std::uint64_t{1} << 30U)) {
+            return missing("replication.join_bytes_per_second is at most 1 GiB/s");
+        }
         RAWFRAME_TRY_ASSIGN(const bool kCapture,
                             captureAsked(context.configuration(), "replication.divergence_capture"));
         // Every entity to every viewer, whatever the game's interest, where
@@ -185,6 +196,9 @@ public:
                     .maximumMapped = plan->maximumMapped(),
                     .statePeriod = static_cast<std::uint32_t>(kPeriod),
                     .stateBytesPerPublish = static_cast<std::size_t>(kPerPublish),
+                    .joinBytesPerTick =
+                        static_cast<std::size_t>((kJoins * kRate.seconds + kRate.ticks - 1) / kRate.ticks),
+                    .place = plan->place(),
                     .ownTicket = own_,
                     .ownStateBytesPerPublish = kOwnPerPublish,
                     .mappingBytesPerPublish = static_cast<std::size_t>(kMappingBytes),
@@ -266,6 +280,16 @@ public:
             }
         }
         for (const FallenBehind& behind : server_->takeFallenBehind()) {
+            if (behind.joining) {
+                emitter_.log(diagnostics::Severity::Warning,
+                             kSlowJoin,
+                             "not all of the World has arrived at a player who joined: it is large for their way here, "
+                             "or for replication.join_bytes_per_second",
+                             {diagnostics::field("connection", behind.connection.value),
+                              diagnostics::field("ticks", behind.waited),
+                              diagnostics::field("waitingBytes", behind.waitingBytes)});
+                continue;
+            }
             std::string most;
             for (const FallenBehind::Part& part : behind.most) {
                 const auto kNamed = simulation_->world()->registry().find(part.component);

@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <span>
@@ -473,6 +474,108 @@ RAWFRAME_TEST(WhatIsUnansweredIsNotSentWithoutEnd) {
     const auto kSilent = silent.server->takeFallenBehind();
     RAWFRAME_EXPECT(kSilent.size() == 1 && kSilent.front().unanswered && kSilent.front().publishBytes < 1500);
     RAWFRAME_EXPECT(silent.server->statistics().stateBytes < world_replication::kClientHolds + (2 * kPublishes * 1100));
+}
+
+RAWFRAME_TEST(WhoJoinsIsSentTheNearestFirstAndAsFastAsTheyAnswer) {
+    // The last made stand nearest. A budget of 1,092 bytes a publish alone
+    // would take some hundred and fifty ticks for them.
+    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(30)}, {.joinBytesPerTick = 66'000}};
+    const auto kPosition = *scenario.schema->key<Position>();
+    for (int index = 0; index < kProps; ++index) {
+        const world::EntityHandle kProp = *scenario.serverWorld.create();
+        RAWFRAME_EXPECT(
+            scenario.serverWorld.insert(kProp, kPosition, Position{static_cast<float>(kProps - index), 0}).has_value());
+        RAWFRAME_EXPECT(scenario.serverWorld.insert(kProp, *scenario.schema->key<Steer>(), Steer{0, 0}).has_value());
+    }
+    const auto kSent = [&scenario] {
+        return scenario.server->statistics().stateBytes;
+    };
+    while (kSent() == 0 && scenario.tick.value < 120) {
+        scenario.step(Steer{0, 0});
+    }
+    // Before the first answer, what may be under way and no more.
+    RAWFRAME_EXPECT(kSent() > 12'000 && kSent() < 18'000);
+    int partly = 0;
+    int steps = 0;
+    for (; steps < 60 && scenario.mirrored() < kProps + 1; ++steps) {
+        scenario.step(Steer{0, 0});
+        // Those that came are the nearest.
+        float farthest = 0;
+        auto query = world::Query<world::Read<Position>>::resolve(*scenario.schema);
+        query->forEach(scenario.clientWorld, [&farthest](world::EntityHandle, const Position& position) {
+            farthest = std::max(farthest, position.x);
+        });
+        const std::size_t kCame = scenario.mirrored();
+        partly += kCame > 1 && kCame < kProps + 1 ? 1 : 0;
+        RAWFRAME_EXPECT(farthest <= static_cast<float>(kCame));
+    }
+    RAWFRAME_EXPECT(partly > 0 && steps < 40);
+
+    // What is lost on the way goes again as fast, and not out of a budget that
+    // would take some thousand ticks for it.
+    Scenario lossy{{.latency = MonotonicDuration::fromMilliseconds(30), .datagramLossPerMillion = 200'000, .seed = 7},
+                   {.stateBytesPerPublish = 128, .joinBytesPerTick = 66'000}};
+    fill(lossy);
+    while (lossy.mirrored() < kProps + 1 && lossy.tick.value < 120) {
+        lossy.step(Steer{0, 0});
+    }
+    RAWFRAME_EXPECT(lossy.mirrored() == kProps + 1);
+
+    // Beside things that move and take all of the budget, a rate of less than a
+    // value a tick sends a new one all the same.
+    Scenario few{{}, {.stateBytesPerPublish = 64, .joinBytesPerTick = 4}};
+    std::vector<world::EntityHandle> moving;
+    const auto kPlace = [&few, &kPosition](float x) {
+        const world::EntityHandle kProp = *few.serverWorld.create();
+        RAWFRAME_EXPECT(few.serverWorld.insert(kProp, kPosition, Position{x, 0}).has_value());
+        return kProp;
+    };
+    const auto kPlay = [&](std::size_t wanted, std::uint64_t ticks) {
+        for (const std::uint64_t kUntil = few.tick.value + ticks; few.mirrored() < wanted && few.tick.value < kUntil;) {
+            for (const world::EntityHandle kEach : moving) {
+                few.serverWorld.get(kEach, kPosition)->x += 1;
+            }
+            few.step(Steer{0, 0});
+        }
+        return few.mirrored();
+    };
+    for (int index = 0; index < 8; ++index) {
+        moving.push_back(kPlace(0));
+    }
+    RAWFRAME_EXPECT(kPlay(9, 120) == 9);
+    kPlace(1);
+    RAWFRAME_EXPECT(kPlay(10, 20) == 10);
+
+    // Two who join together share the rate, and the first does not take it all.
+    Scenario both{{}, {.stateBytesPerPublish = 128, .joinBytesPerTick = 1'500}};
+    fill(both);
+    world::World secondWorld{both.schema};
+    const auto kTheirs = *both.network.provider(kTransport);
+    const auto kTheirSessions =
+        *network::Sessions::client(*kTheirs, both.clock, {.profile = kSessions, .lanes = lanesFor({}), .seed = 3});
+    const auto kSecond = *world_replication::ReplicationClient::create(
+        *kTheirSessions, secondWorld, {.table = tableFor({}), .input = steerCodec()});
+    RAWFRAME_EXPECT(
+        kSecond
+            ->connect({"server"},
+                      network::Hello{.compatibility = compatibility(), .maximumDatagram = 1100, .maximumFrame = 4096})
+            .has_value());
+    while (both.server->statistics().stateBytes < 60'000 && both.tick.value < 120) {
+        both.step(Steer{0, 0});
+        kSecond->pump();
+    }
+    const auto kShares = both.server->connectionTraffic();
+    RAWFRAME_EXPECT(kShares.size() == 2 && kShares[0].stateBytes > 25'000 && kShares[1].stateBytes > 25'000);
+
+    // One who is not sent it all within ten seconds is told of, once.
+    Scenario slow{{}, {.stateBytesPerPublish = 128}};
+    fill(slow);
+    std::vector<world_replication::FallenBehind> told;
+    while (slow.tick.value < 700) {
+        slow.step(Steer{0, 0});
+        std::ranges::copy(slow.server->takeFallenBehind(), std::back_inserter(told));
+    }
+    RAWFRAME_EXPECT(told.size() == 1 && told.front().joining && told.front().waitingBytes > 10'000);
 }
 
 RAWFRAME_TEST(ANarrowBudgetSendsThePlayerFirstAndTheRestInTurn) {
