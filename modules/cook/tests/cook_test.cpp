@@ -1202,6 +1202,23 @@ RAWFRAME_TEST(AGltfsMaterialsAndImagesCookIntoItsSubassets) {
                     kTold->uncompressed.begin()->first == "props/tile.gltf (texture/Pattern)" &&
                     kTold->uncompressed.begin()->second.width == 770 &&
                     kTold->uncompressed.begin()->second.height == 514);
+    // In the form of what it is cooked for, as a picture with a sidecar is.
+    fs::copy_file(
+        fs::path{RAWFRAME_TEXTURE_DATA} / "pattern.png", kProps / "pattern.png", fs::copy_options::overwrite_existing);
+    for (const auto& [kTarget, kForm] : {std::pair{"any", texture::Format::Bc7Srgb},
+                                         std::pair{"android", texture::Format::Astc4x4Srgb},
+                                         std::pair{"android-etc2", texture::Format::Etc2Rgba8Srgb}}) {
+        CookRequest request = kRequest;
+        request.target = kTarget;
+        const auto kCooked = cookSources(request);
+        RAWFRAME_EXPECT(kCooked.has_value() && kCooked->failures.empty());
+        const auto kNamed = content::readManifest(readText(kProject.output / "content.manifest"));
+        const auto kPicture = std::ranges::find(
+            *kNamed, content::ResourceId{base::parseBits128Hex(kTextureId).value}, &content::ManifestEntry::id);
+        const std::string kText = readText(kProject.output / kPicture->locator);
+        const auto kRead = texture::decode(std::as_bytes(std::span{kText}));
+        RAWFRAME_EXPECT(kRead.has_value() && kRead->format == kForm);
+    }
     // Only the glTF's own attributes, as it names them.
     kSidecar("NORMAL");
     const auto kOther = cookSources(kRequest);

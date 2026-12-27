@@ -1,5 +1,6 @@
 #include "rawframe/cook/texture.h"
 
+#include "compression.h"
 #include "rawframe/cook/errors.h"
 #include "rawframe/document/record.h"
 #include "rawframe/texture/texture.h"
@@ -103,18 +104,6 @@ result::Result<std::string> normalize(const Value* settings) {
     }
     return std::string{"color="} + (chosen.srgb ? "srgb" : "linear") + ";exact=" + (chosen.exact ? "1" : "0") +
            ";levels=" + (chosen.levels ? "1" : "0");
-}
-
-/// The block form a picture takes for `target`: ASTC 4x4 on a phone,
-/// ETC2 with EAC alpha on a phone without ASTC, BC7 elsewhere.
-texture_import::Compression compressionFor(std::string_view target) noexcept {
-    if (target == "android" || target == "ios") {
-        return texture_import::Compression::Astc4x4;
-    }
-    if (target == "android-etc2") {
-        return texture_import::Compression::Etc2Rgba8;
-    }
-    return texture_import::Compression::Bc7;
 }
 
 result::Result<Artifact> cookTexture(std::span<const std::byte> source, std::string_view settings, Reads& reads) {
