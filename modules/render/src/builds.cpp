@@ -74,7 +74,10 @@ void Builds::beginLocked() noexcept {
                 next = at;
             }
         }
-        if (next == waiting_.end()) {
+        // The last place is kept for what comes into view meanwhile: a build is
+        // never broken off.
+        if (next == waiting_.end() ||
+            (next->turn == Turn::Later && running_.size() + 1 == atOnce_ && !running_.empty())) {
             return;
         }
         running_.splice(running_.end(), waiting_, next);

@@ -147,8 +147,8 @@ struct DeviceSettings {
 };
 
 /// The most pipelines compiled at a time while a game plays, which has a use
-/// for the processor too.
-inline constexpr std::size_t kMostBuildsAtOnce = 2;
+/// for the processor too: two of what is for later, and one that is seen.
+inline constexpr std::size_t kMostBuildsAtOnce = 3;
 /// The workers that go on reading files while all others compile
 /// (`Device::compileWide`).
 inline constexpr std::size_t kWorkersNotCompiling = 2;

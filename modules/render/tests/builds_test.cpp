@@ -95,6 +95,28 @@ RAWFRAME_TEST(WhatIsShownIsCompiledBeforeWhatIsForLater) {
     release = true;
     waitFor(last);
     RAWFRAME_EXPECT(order == "lnsu");
+
+    // Of two places what is for later takes one, so what comes into view need
+    // not wait for it.
+    std::atomic<bool> hold = true;
+    std::atomic<bool> beside = false;
+    std::atomic<bool> shown = false;
+    render::Builds two{workers.executor, kOwner, 2};
+    for (const std::uint64_t kLater : {6U, 7U}) {
+        two.take(kLater, render::Turn::Later);
+        two.add(kLater, kLater, "later", [&hold, &beside, kLater] {
+            beside = beside || kLater == 7;
+            while (hold) {
+                std::this_thread::yield();
+            }
+        });
+    }
+    two.add(8, 8, "comes into view", [&shown] {
+        shown = true;
+    });
+    waitFor(shown);
+    RAWFRAME_EXPECT(!beside);
+    hold = false;
 }
 
 RAWFRAME_TEST(TheEndOfTheBuildsWaitsForWhatRunsAlone) {
