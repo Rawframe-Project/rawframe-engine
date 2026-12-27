@@ -331,7 +331,7 @@ public:
                      diagnostics::field("stale", static_cast<std::uint64_t>(text_->catalog().stale().size())),
                      diagnostics::field("locale", text_->requested(0).text()),
                      diagnostics::field("default", text_->projectDefault().text()),
-                     diagnostics::field("askedBy", nameOf(text_->by()))});
+                     diagnostics::field("askedBy", text_->choice(0).has_value() ? "player" : nameOf(text_->by()))});
         emitter_ = emitter;
         return {};
     }
