@@ -34,7 +34,10 @@ static inline unsigned Byte(const muniSegmentIterator* iterator, size_t offset)
 }
 
 // Whether the rules of a segmenter copied out of iterator hold what their
-// rule set writes, each flag's byte a 0 or 1 included.
+// rule set writes, each flag's byte a 0 or 1 included. The grapheme rules
+// and the anywhere level never hold, so their engine asks Decide, which
+// takes no muni_segmentEnd, about the end of a hold: an iterator of
+// theirs with a hold open is refused.
 MUNI_NODISCARD static MUNI_ALWAYS_INLINE bool RulesValid(const muniSegmenter* segmenter,
                                                          const muniSegmentIterator* iterator)
 {
@@ -43,7 +46,7 @@ MUNI_NODISCARD static MUNI_ALWAYS_INLINE bool RulesValid(const muniSegmenter* se
     case muni_segmentGrapheme:
     {
         const muniGraphemeRules* rules = &segmenter->rules.grapheme;
-        return segmenter->lineSettings == 0 && segmenter->holdKind == 0 &&
+        return segmenter->lineSettings == 0 && !segmenter->holding && segmenter->holdKind == 0 &&
                rules->previous <= muni_gcbLvt && rules->emoji <= muni_graphemeEmojiLast &&
                (Byte(iterator, offsetof(muniSegmenter, rules.grapheme.linker)) |
                 Byte(iterator, offsetof(muniSegmenter, rules.grapheme.oddRegional))) <= 1;
@@ -80,7 +83,8 @@ MUNI_NODISCARD static MUNI_ALWAYS_INLINE bool RulesValid(const muniSegmenter* se
         }
         if (muniLineStrictness(segmenter) == muni_lineBreakAnywhere)
         {
-            return segmenter->holdKind == 0 && rules->grapheme.previous <= muni_gcbLvt &&
+            return !segmenter->holding && segmenter->holdKind == 0 &&
+                   rules->grapheme.previous <= muni_gcbLvt &&
                    rules->grapheme.emoji <= muni_graphemeEmojiLast &&
                    (Byte(iterator, offsetof(muniSegmenter, rules.line.grapheme.linker)) |
                     Byte(iterator, offsetof(muniSegmenter, rules.line.grapheme.oddRegional))) <= 1;
@@ -691,20 +695,20 @@ static muniResult Find(uint8_t kind, const char* text, size_t length, size_t* of
     segmenter.kind = kind;
     muniCursorInit(&segmenter.cursor, text, length, false);
     size_t count = 0;
-    if (kind == muni_segmentGrapheme)
+    if (kind == muni_segmentGrapheme || kind == muni_segmentWord)
     {
         // The engine fills the caller's array while it has room, then a
         // scratch array that only counts the rest.
+        muniResult (*fill)(muniSegmenter*, size_t*, size_t, size_t*) =
+            kind == muni_segmentGrapheme ? muniFillGraphemeSegments : muniFillWordSegments;
         size_t scratch[64];
         muniResult status;
         do
         {
             size_t found;
             status = count < capacity
-                         ? muniFillGraphemeSegments(&segmenter, offsets + count, capacity - count,
-                                                    &found)
-                         : muniFillGraphemeSegments(&segmenter, scratch,
-                                                    sizeof(scratch) / sizeof(scratch[0]), &found);
+                         ? fill(&segmenter, offsets + count, capacity - count, &found)
+                         : fill(&segmenter, scratch, sizeof(scratch) / sizeof(scratch[0]), &found);
             count += found;
         } while (status == muni_success);
         *countOut = count;

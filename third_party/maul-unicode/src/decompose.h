@@ -27,4 +27,20 @@ uint32_t muniComposeCanonical(uint32_t first, uint32_t second);
 // and returns its length, at least 1.
 size_t muniDecomposeFully(uint32_t codePoint, bool compatibility, uint32_t* out);
 
+// The jamo of a Hangul syllable into out, two or three, all of
+// Canonical_Combining_Class 0; 0 for any other code point. Inline, since
+// every code point that is not copied as it is asks first.
+static inline size_t muniDecomposeHangul(uint32_t codePoint, uint32_t* out)
+{
+    uint32_t index = codePoint - 0xAC00u; // U+AC00, the first syllable
+    if (index >= 11172u)                  // 19 L, 21 V and 28 T
+    {
+        return 0;
+    }
+    out[0] = 0x1100u + index / 588u;
+    out[1] = 0x1161u + index % 588u / 28u;
+    out[2] = 0x11A7u + index % 28u;
+    return out[2] != 0x11A7u ? 3 : 2;
+}
+
 #endif // MAUL_UNICODE_SRC_DECOMPOSE_H

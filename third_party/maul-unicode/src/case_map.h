@@ -25,9 +25,15 @@ enum
 #define MUNI_MAX_CASE_MAPPING 3
 
 // The case record of codePoint: four indexes into muniCaseDeltas, one
-// per kind, then the muni_caseFlag bits.
+// per kind, then the muni_caseFlag bits. A two-byte code point, as
+// accented Latin, Greek, Cyrillic and Armenian letters are, takes it with
+// one load from muniCaseTwoByte instead of the table's levels.
 static inline const uint8_t* muniCaseRecord(uint32_t codePoint)
 {
+    if (codePoint - 0x80u < 0x780u)
+    {
+        return muniCaseRecords[muniCaseTwoByte[codePoint - 0x80u]];
+    }
     return muniCaseRecords[muniLookupCase(codePoint)];
 }
 

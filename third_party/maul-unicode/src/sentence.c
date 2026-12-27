@@ -66,10 +66,9 @@ static muniDecision DecideEnding(const muniSentenceRules* state, uint8_t value)
     return muni_decideBreak; // SB11
 }
 
-static muniDecision Decide(const muniSegmenter* segmenter, uint8_t value, uint32_t codePoint)
+// SB3 to SB998 in order.
+static muniDecision DecideRules(const muniSentenceRules* state, uint8_t value)
 {
-    (void)codePoint;
-    const muniSentenceRules* state = &segmenter->rules.sentence;
     if (state->actual == muni_sbCr && value == muni_sbLf)
     {
         return muni_decideJoin; // SB3
@@ -95,6 +94,12 @@ static muniDecision Decide(const muniSegmenter* segmenter, uint8_t value, uint32
         return DecideEnding(state, value);
     }
     return muni_decideJoin; // SB998
+}
+
+static muniDecision Decide(const muniSegmenter* segmenter, uint8_t value, uint32_t codePoint)
+{
+    (void)codePoint;
+    return DecideRules(&segmenter->rules.sentence, value);
 }
 
 // While SB8 holds: a Lower keeps the sentence going, a stop ends it at
@@ -160,9 +165,68 @@ static uint8_t Lookup(const muniSegmenter* segmenter, uint32_t codePoint)
                : muniOverrideClass(segmenter->overrides, count, codePoint, value, muni_sbClose);
 }
 
+// Reads past the code points no rule can break before, most of a
+// sentence, with the state in locals. While no sentence ending is open
+// and the previous code point is neither an ATerm nor a paragraph
+// separator, the rules join every code point but a terminator or a
+// paragraph separator: SB4 and SB6 to SB11 need one before the position.
+// Absorbing such a code point opens no ending and moves only the classes
+// before. Reads nothing while a hold is open, and stops at a terminator
+// or a paragraph separator, which the engine decides, and in the last
+// four bytes of the piece.
+static void Skip(muniSegmenter* segmenter)
+{
+    muniSentenceRules* state = &segmenter->rules.sentence;
+    muniCursor* cursor = &segmenter->cursor;
+    if (!segmenter->started || segmenter->holding || cursor->pendingCount != 0 ||
+        state->ending != EndingNone || state->previous == muni_sbATerm ||
+        In(state->actual, ParaSep))
+    {
+        return;
+    }
+    const uint8_t* text = cursor->text;
+    size_t start = cursor->position;
+    size_t position = start;
+    size_t length = cursor->length;
+    uint8_t actual = state->actual;
+    uint8_t previous = state->previous;
+    uint8_t before = state->before;
+    while (length - position >= 4)
+    {
+        uint32_t codePoint;
+        size_t size;
+        (void)muniStepUtf8(text + position, length - position, &codePoint, &size);
+        uint8_t value = Lookup(segmenter, codePoint);
+        if (In(value, ParaSep | SATerm))
+        {
+            break;
+        }
+#ifndef NDEBUG
+        muniSentenceRules now = *state;
+        now.actual = actual;
+        now.previous = previous;
+        now.before = before;
+        MUNI_ASSERT(DecideRules(&now, value) == muni_decideJoin &&
+                    NextEnding(&now, value) == EndingNone);
+#endif
+        if (!In(value, Ignored))
+        {
+            before = previous;
+            previous = value;
+        }
+        actual = value;
+        position += size;
+    }
+    cursor->offset += position - start;
+    cursor->position = position;
+    state->actual = actual;
+    state->previous = previous;
+    state->before = before;
+}
+
 muniResult muniNextSentenceSegment(muniSegmenter* segmenter, size_t* offsetOut)
 {
-    return muniSegmenterNext(segmenter, offsetOut, Lookup, Decide, Resolve, Absorb, nullptr);
+    return muniSegmenterNext(segmenter, offsetOut, Lookup, Decide, Resolve, Absorb, nullptr, Skip);
 }
 
 // After a paragraph separator, which SB4 breaks after and which ends any

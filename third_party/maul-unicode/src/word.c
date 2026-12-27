@@ -155,43 +155,78 @@ static muniDecision DecideAll(const muniWordRules* state, uint8_t value, uint32_
 
 // What the rules decide between two adjacent code points when no code
 // point that WB4 skips lies between them, so that the actual previous
-// code point is the previous one: for each class of the previous code
+// code point is the previous one, or when PairsDecide says the skipped
+// one changes nothing: for each class of the previous code
 // point, the classes after it that join, that start a hold, and that the
 // rules decide only with more than the two (WB3c reads Extended_
 // Pictographic, WB7, WB7c and WB11 the code point before, and WB15 and
 // WB16 the count of regional indicators). The rest break. Rows not
 // named join only Extend, Format and ZWJ (WB4).
-typedef struct WordPair
-{
-    uint32_t join;
-    uint32_t hold;
-    uint32_t more;
-} WordPair;
+// A row as two bits per class after the previous one: 0 to break, 1 to
+// join, 2 to start a hold and 3 to need the rules in order, so that twice
+// a cell below 3 is its muniDecision.
+#define PAIR_CELL(join, hold, more, c)                                                             \
+    ((uint64_t)(((more) >> (c) & 1u)   ? 3u                                                        \
+                : ((join) >> (c) & 1u) ? 1u                                                        \
+                : ((hold) >> (c) & 1u) ? 2u                                                        \
+                                       : 0u)                                                       \
+     << (2 * (c)))
+#define PAIR(join, hold, more)                                                                     \
+    (PAIR_CELL(join, hold, more, 0) | PAIR_CELL(join, hold, more, 1) |                             \
+     PAIR_CELL(join, hold, more, 2) | PAIR_CELL(join, hold, more, 3) |                             \
+     PAIR_CELL(join, hold, more, 4) | PAIR_CELL(join, hold, more, 5) |                             \
+     PAIR_CELL(join, hold, more, 6) | PAIR_CELL(join, hold, more, 7) |                             \
+     PAIR_CELL(join, hold, more, 8) | PAIR_CELL(join, hold, more, 9) |                             \
+     PAIR_CELL(join, hold, more, 10) | PAIR_CELL(join, hold, more, 11) |                           \
+     PAIR_CELL(join, hold, more, 12) | PAIR_CELL(join, hold, more, 13) |                           \
+     PAIR_CELL(join, hold, more, 14) | PAIR_CELL(join, hold, more, 15) |                           \
+     PAIR_CELL(join, hold, more, 16) | PAIR_CELL(join, hold, more, 17) |                           \
+     PAIR_CELL(join, hold, more, 18))
+static_assert(muni_wbWSegSpace == 18, "PAIR packs every Word_Break class");
+static_assert(muni_decideBreak == 0 && muni_decideJoin == 2 && muni_decideHold == 4,
+              "twice a cell is its decision");
 
-static const WordPair s_pairs[muni_wbWSegSpace + 1] = {
-    [muni_wbOther] = {Ignored, 0, 0},
-    [muni_wbCr] = {BIT(muni_wbLf), 0, 0},
-    [muni_wbLf] = {0, 0, 0},
-    [muni_wbNewline] = {0, 0, 0},
-    [muni_wbExtend] = {Ignored, 0, 0},
-    [muni_wbZwj] = {0, 0, ~0u},
-    [muni_wbRegionalIndicator] = {Ignored, 0, BIT(muni_wbRegionalIndicator)},
-    [muni_wbFormat] = {Ignored, 0, 0},
-    [muni_wbKatakana] = {Ignored | Katakana | ExtendNumLet, 0, 0},
-    [muni_wbHebrewLetter] = {Ignored | AHLetter | Numeric | ExtendNumLet | BIT(muni_wbSingleQuote),
-                             (MidLetterQ & ~BIT(muni_wbSingleQuote)) | BIT(muni_wbDoubleQuote), 0},
-    [muni_wbALetter] = {Ignored | AHLetter | Numeric | ExtendNumLet, MidLetterQ, 0},
-    [muni_wbSingleQuote] = {Ignored, 0, AHLetter | Numeric},
-    [muni_wbDoubleQuote] = {Ignored, 0, Hebrew},
-    [muni_wbMidNumLet] = {Ignored, 0, AHLetter | Numeric},
-    [muni_wbMidLetter] = {Ignored, 0, AHLetter},
-    [muni_wbMidNum] = {Ignored, 0, Numeric},
-    [muni_wbNumeric] = {Ignored | AHLetter | Numeric | ExtendNumLet, MidNumQ, 0},
-    [muni_wbExtendNumLet] = {Ignored | AHLetter | Numeric | Katakana | ExtendNumLet, 0, 0},
-    [muni_wbWSegSpace] = {Ignored | BIT(muni_wbWSegSpace), 0, 0},
+// Each row is PAIR(join, hold, more).
+static const uint64_t s_pairs[muni_wbWSegSpace + 1] = {
+    [muni_wbOther] = PAIR(Ignored, 0, 0),
+    [muni_wbCr] = PAIR(BIT(muni_wbLf), 0, 0),
+    [muni_wbLf] = PAIR(0, 0, 0),
+    [muni_wbNewline] = PAIR(0, 0, 0),
+    [muni_wbExtend] = PAIR(Ignored, 0, 0),
+    [muni_wbZwj] = PAIR(0, 0, ~0u),
+    [muni_wbRegionalIndicator] = PAIR(Ignored, 0, BIT(muni_wbRegionalIndicator)),
+    [muni_wbFormat] = PAIR(Ignored, 0, 0),
+    [muni_wbKatakana] = PAIR(Ignored | Katakana | ExtendNumLet, 0, 0),
+    [muni_wbHebrewLetter] =
+        PAIR(Ignored | AHLetter | Numeric | ExtendNumLet | BIT(muni_wbSingleQuote),
+             (MidLetterQ & ~BIT(muni_wbSingleQuote)) | BIT(muni_wbDoubleQuote), 0),
+    [muni_wbALetter] = PAIR(Ignored | AHLetter | Numeric | ExtendNumLet, MidLetterQ, 0),
+    [muni_wbSingleQuote] = PAIR(Ignored, 0, AHLetter | Numeric),
+    [muni_wbDoubleQuote] = PAIR(Ignored, 0, Hebrew),
+    [muni_wbMidNumLet] = PAIR(Ignored, 0, AHLetter | Numeric),
+    [muni_wbMidLetter] = PAIR(Ignored, 0, AHLetter),
+    [muni_wbMidNum] = PAIR(Ignored, 0, Numeric),
+    [muni_wbNumeric] = PAIR(Ignored | AHLetter | Numeric | ExtendNumLet, MidNumQ, 0),
+    [muni_wbExtendNumLet] = PAIR(Ignored | AHLetter | Numeric | Katakana | ExtendNumLet, 0, 0),
+    [muni_wbWSegSpace] = PAIR(Ignored | BIT(muni_wbWSegSpace), 0, 0),
 };
 
-static muniDecision Decide(const muniSegmenter* segmenter, uint8_t value, uint32_t codePoint)
+#undef PAIR
+#undef PAIR_CELL
+
+// Whether the pair table decides the boundary after previous, where the
+// actual previous code point is actual: when they are the same, and when
+// actual is an Extend or Format that WB4 skipped after a code point other
+// than a newline or a WSegSpace, since then WB3 to WB3d, which read the
+// actual previous code point, decide nothing the table's row does not.
+MUNI_NODISCARD static bool PairsDecide(uint8_t actual, uint8_t previous)
+{
+    return actual == previous || (In(actual, BIT(muni_wbExtend) | BIT(muni_wbFormat)) &&
+                                  !In(previous, Newlines | BIT(muni_wbWSegSpace)));
+}
+
+static MUNI_ALWAYS_INLINE muniDecision Decide(const muniSegmenter* segmenter, uint8_t value,
+                                              uint32_t codePoint)
 {
     const muniWordRules* state = &segmenter->rules.word;
     muniComplexAnswer complex = muniComplexBreakAt(segmenter);
@@ -202,15 +237,14 @@ static muniDecision Decide(const muniSegmenter* segmenter, uint8_t value, uint32
         return complex == muni_complexBreak && !In(value, Ignored) ? muni_decideBreak
                                                                    : muni_decideJoin;
     }
-    if (state->actual == state->previous)
+    if (PairsDecide(state->actual, state->previous))
     {
-        // Load keeps previous within the classes.
-        const WordPair* pair = &s_pairs[state->previous];
-        if (!In(value, pair->more))
+        // Load keeps previous within the classes, and the lookup and the
+        // overrides give value within them.
+        unsigned cell = (unsigned)(s_pairs[state->previous] >> (2u * value)) & 3u;
+        if (cell != 3u)
         {
-            muniDecision decision = In(value, pair->join)   ? muni_decideJoin
-                                    : In(value, pair->hold) ? muni_decideHold
-                                                            : muni_decideBreak;
+            muniDecision decision = (muniDecision)(cell << 1);
             MUNI_ASSERT(decision == DecideAll(state, value, codePoint));
             return decision;
         }
@@ -254,7 +288,9 @@ static const uint8_t s_kinds[muni_wbWSegSpace + 1] = {
 
 static uint8_t KindOf(uint8_t value, uint32_t codePoint)
 {
-    uint8_t kind = value <= muni_wbWSegSpace ? s_kinds[value] : muni_wordNone;
+    // The lookup and the overrides give value within the classes.
+    MUNI_ASSERT(value <= muni_wbWSegSpace);
+    uint8_t kind = s_kinds[value];
     if (kind != OTHER_KIND)
     {
         return kind;
@@ -278,11 +314,13 @@ static void Absorb(muniSegmenter* segmenter, uint8_t value, uint32_t codePoint)
     muniWordRules* state = &segmenter->rules.word;
     muniComplexTrack(segmenter, codePoint);
     uint8_t kind = KindOf(value, codePoint);
-    state->kind = kind > state->kind ? kind : state->kind;
+    if (kind > state->kind)
+    {
+        state->kind = kind;
+    }
     // WB4 skips Extend, Format and ZWJ, except at the start and after a
     // newline, where they count as themselves.
-    bool skipped = In(value, Ignored) && segmenter->started && !In(state->actual, Newlines);
-    if (!skipped)
+    if (!In(value, Ignored) || !segmenter->started || In(state->actual, Newlines))
     {
         state->oddRegional = value == muni_wbRegionalIndicator && !state->oddRegional;
         state->before = state->previous;
@@ -300,9 +338,130 @@ static uint8_t Lookup(const muniSegmenter* segmenter, uint32_t codePoint)
                : muniOverrideClass(segmenter->overrides, count, codePoint, value, muni_wbWSegSpace);
 }
 
+// Whether ReadPairs may start: the segmenter has read a code point, holds
+// no boundary, has no complex text to track and no bytes pending from an
+// earlier piece.
+MUNI_NODISCARD static bool CanReadPairs(const muniSegmenter* segmenter)
+{
+    return segmenter->started && !segmenter->holding && segmenter->complex.breaker == nullptr &&
+           segmenter->complex.text == nullptr && segmenter->cursor.pendingCount == 0;
+}
+
+// Reads on as the engine would while the pair table decides, most text,
+// with the state in locals, over the whole code points the piece holds
+// with four bytes to spare. Writes the boundaries it finds to offsets
+// until capacity are written, and returns how many; it stops early where
+// the engine takes over: at a hold, a decision that needs more than the
+// table, after a ZWJ or a newline that WB4 does not skip, and near the
+// end of the piece.
+MUNI_NODISCARD static size_t ReadPairs(muniSegmenter* segmenter, size_t* offsets, size_t capacity)
+{
+    MUNI_ASSERT(CanReadPairs(segmenter) && capacity > 0);
+    muniWordRules* state = &segmenter->rules.word;
+    muniCursor* cursor = &segmenter->cursor;
+    const uint8_t* text = cursor->text;
+    size_t start = cursor->position;
+    size_t base = cursor->offset - start; // the offset of the piece's first byte
+    size_t position = start;
+    size_t length = cursor->length;
+    uint8_t actual = state->actual;
+    uint8_t previous = state->previous;
+    uint8_t before = state->before;
+    bool oddRegional = state->oddRegional;
+    uint8_t kind = state->kind;
+    size_t count = 0;
+    while (length - position >= 4 && PairsDecide(actual, previous))
+    {
+        uint32_t codePoint;
+        size_t size;
+        (void)muniStepUtf8(text + position, length - position, &codePoint, &size);
+        uint8_t value = Lookup(segmenter, codePoint);
+        // Load keeps previous within the classes, and the lookup and the
+        // overrides give value within them.
+        unsigned cell = (unsigned)(s_pairs[previous] >> (2u * value)) & 3u;
+        if (cell >= 2u)
+        {
+            break;
+        }
+#ifndef NDEBUG
+        muniWordRules now = {actual, previous, before, oddRegional, kind, 0, 0};
+        MUNI_ASSERT((muniDecision)(cell << 1) == DecideAll(&now, value, codePoint));
+#endif
+        if (cell == 0)
+        {
+            offsets[count] = base + position;
+            count += 1;
+            state->reportedKind = kind;
+            kind = muni_wordNone;
+        }
+        uint8_t made = KindOf(value, codePoint);
+        kind = made > kind ? made : kind;
+        if (!In(value, Ignored) || In(actual, Newlines))
+        {
+            oddRegional = value == muni_wbRegionalIndicator && !oddRegional;
+            before = previous;
+            previous = value;
+        }
+        actual = value;
+        position += size;
+        if (count == capacity)
+        {
+            break;
+        }
+    }
+    cursor->offset = base + position;
+    cursor->position = position;
+    state->actual = actual;
+    state->previous = previous;
+    state->before = before;
+    state->oddRegional = oddRegional;
+    state->kind = kind;
+    if (count > 0)
+    {
+        segmenter->mandatory = false;
+    }
+    return count;
+}
+
+// The engine with the word rules, inlined into both entries so that each
+// keeps the rules inlined.
+static MUNI_ALWAYS_INLINE muniResult Step(muniSegmenter* segmenter, size_t* offsetOut)
+{
+    return muniSegmenterNext(segmenter, offsetOut, Lookup, Decide, Resolve, Absorb, Boundary,
+                             nullptr);
+}
+
+// One call per boundary leaves ReadPairs too little to read to pay for
+// its entry, so the iterator's calls take the engine alone.
 muniResult muniNextWordSegment(muniSegmenter* segmenter, size_t* offsetOut)
 {
-    return muniSegmenterNext(segmenter, offsetOut, Lookup, Decide, Resolve, Absorb, Boundary);
+    return Step(segmenter, offsetOut);
+}
+
+muniResult muniFillWordSegments(muniSegmenter* segmenter, size_t* offsets, size_t capacity,
+                                size_t* countOut)
+{
+    size_t count = 0;
+    muniResult status = muni_success;
+    while (count < capacity)
+    {
+        if (CanReadPairs(segmenter))
+        {
+            count += ReadPairs(segmenter, offsets + count, capacity - count);
+            if (count == capacity)
+            {
+                break;
+            }
+        }
+        status = Step(segmenter, &offsets[count]);
+        if (status != muni_success)
+        {
+            break;
+        }
+        count += 1;
+    }
+    *countOut = count;
+    return status;
 }
 
 // When neither code point is skipped by WB4, they are the actual,
