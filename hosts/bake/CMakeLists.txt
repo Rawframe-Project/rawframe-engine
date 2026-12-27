@@ -14,14 +14,16 @@ if(RAWFRAME_BUILD_TESTS)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     # The plaza's probe baked from its cooked content: its picture drawn six
     # ways and written into the build tree, the one probe baked and none
-    # left. The arena's drawn.py skips a machine without an adapter unless
-    # the check requires one.
+    # left; the run ends once it is written, however long the device takes.
+    # The arena's drawn.py skips a machine without an adapter unless the check
+    # requires one.
     set(PLAZA_CONTENT ${PROJECT_BINARY_DIR}/hosts/arena/plaza_content)
     set(BAKED ${CMAKE_CURRENT_BINARY_DIR}/plaza_baked)
     configure_file(tests/plaza_baked.conf.in ${CMAKE_CURRENT_BINARY_DIR}/plaza_baked.conf @ONLY)
     add_test(NAME plaza_baked
              COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/hosts/arena/tests/drawn.py
                      $<TARGET_FILE:rawframe_host_bake> ${CMAKE_CURRENT_BINARY_DIR}/plaza_baked.conf
+                     "\"code\":\"probe_baked\""
              WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(plaza_baked PROPERTIES
                          FIXTURES_REQUIRED plaza_content
