@@ -54,10 +54,10 @@ template <typename Between> std::vector<float> renderIn(Mixer& mixer, std::size_
 }
 
 /// The same sound decoded whole and played as a clip.
-std::vector<float> wholeReference(std::size_t frames) {
+std::vector<float> wholeReference(std::size_t frames, float pitch = 1) {
     auto clip = std::make_shared<Clip>(*decodeCookedOpus(*fixture()));
     auto mixer = *Mixer::create(master(), {});
-    static_cast<void>(mixer->play(clip, {.bus = 0}));
+    static_cast<void>(mixer->play(clip, {.bus = 0, .pitch = pitch}));
     return renderIn(*mixer, frames, [] {});
 }
 
@@ -80,6 +80,14 @@ RAWFRAME_TEST(AStreamSoundsAsTheWholeSound) {
     mixer->collect();
     RAWFRAME_EXPECT(kPlayback.has_value() && mixer->state(*kPlayback) == PlaybackState::Finished);
     RAWFRAME_EXPECT(stream->finished());
+
+    // At another pitch as well, whose read takes in frames the ring has passed.
+    const auto kBent = *Stream::open(fixture(), {.bufferFrames = 12'000});
+    auto second = *Mixer::create(master(), {});
+    RAWFRAME_EXPECT(second->play(kBent, {.bus = 0, .pitch = 0.9375F}).has_value());
+    RAWFRAME_EXPECT(renderIn(*second, 80'000, [&] {
+                        kBent->decodeAhead();
+                    }) == wholeReference(80'000, 0.9375F));
 }
 
 RAWFRAME_TEST(ADryRingIsSilenceAndLosesNothing) {

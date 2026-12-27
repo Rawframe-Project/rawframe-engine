@@ -473,6 +473,26 @@ RAWFRAME_TEST(PitchResamplesAndPlaybacksFinish) {
     RAWFRAME_EXPECT(mixer->state(kLoop) == PlaybackState::Playing);
 }
 
+RAWFRAME_TEST(ABentToneStaysNearTheTrueOne) {
+    // 3 kHz a sixteenth lower, round a loop of whole waves: what the voice gives
+    // beside the tone itself.
+    constexpr float kPitch = 0.9375F;
+    auto mixer = *Mixer::create(layout(), {});
+    RAWFRAME_EXPECT(
+        mixer->play(sine(3'000, 1'600), {.bus = kMusic, .pitch = kPitch, .pan = -1, .loop = true}).has_value());
+    const auto kOut = render(*mixer, 4'000);
+    float furthest = 0;
+    // The first frame has nothing before it to bend by.
+    for (std::size_t frame = 2; frame < 4'000; ++frame) {
+        const double kAt = std::fmod(static_cast<double>(frame) * double{kPitch}, 16.0);
+        furthest =
+            std::max(furthest, std::abs(kOut[frame * 2] - static_cast<float>(std::sin(std::numbers::pi / 8.0 * kAt))));
+    }
+    // A straight line between samples is off by 0.019.
+    std::printf("off the tone by %.4f at most\n", furthest);
+    RAWFRAME_EXPECT(furthest < 0.005F);
+}
+
 RAWFRAME_TEST(ALoopRepeatsItsRegion) {
     auto mixer = *Mixer::create(layout(), {});
     auto counting = std::make_shared<Clip>();
