@@ -13,6 +13,11 @@ namespace {
 constexpr std::array<kest::Parameter, 2> kTakes = {kest::Parameter{kest::Slot::U32}, kest::Parameter{kest::Slot::F32}};
 constexpr std::array<kest::Parameter, 2> kSnapshotTakes = {kest::Parameter{kest::Slot::Text},
                                                            kest::Parameter{kest::Slot::F32}};
+constexpr std::array<kest::Parameter, 2> kMusicTakes = {kest::Parameter{kest::Slot::Text},
+                                                        kest::Parameter{kest::Slot::U64}};
+constexpr std::array<kest::Parameter, 1> kSilenceTakes = {kest::Parameter{kest::Slot::F32}};
+constexpr std::array<kest::Parameter, 3> kStemTakes = {
+    kest::Parameter{kest::Slot::Text}, kest::Parameter{kest::Slot::F32}, kest::Parameter{kest::Slot::F32}};
 
 void volumeDoor(kest::DoorCall& call, void* context) noexcept {
     const auto* const kContext = static_cast<const SoundDoorContext*>(context);
@@ -68,6 +73,63 @@ void releaseDoor(kest::DoorCall& call, void* context) noexcept {
     send(call, context, false);
 }
 
+PresentedVolumes* volumesOf(void* context) noexcept {
+    const auto* const kContext = static_cast<const SoundDoorContext*>(context);
+    return kContext != nullptr ? kContext->volumes : nullptr;
+}
+
+/// `Sound.music(name, from)`.
+void musicDoor(kest::DoorCall& call, void* context) noexcept {
+    PresentedVolumes* const kVolumes = volumesOf(context);
+    const std::string_view kName = call.text(0);
+    if (kVolumes == nullptr || kName.empty() || kName.size() > kLongestMusicName) {
+        return;
+    }
+    const auto kFrom = static_cast<std::uint64_t>(call.integer(1));
+    PresentedMusic& music = kVolumes->music;
+    // Asked each frame the same, it changes nothing.
+    if (music.revision != 0 && music.name == kName && music.from == kFrom) {
+        return;
+    }
+    music = PresentedMusic{.name = std::string{kName}, .from = kFrom, .seconds = 0, .revision = ++kVolumes->revision};
+}
+
+/// `Sound.silence(seconds)`.
+void silenceDoor(kest::DoorCall& call, void* context) noexcept {
+    PresentedVolumes* const kVolumes = volumesOf(context);
+    const auto kSeconds = static_cast<float>(call.real(0));
+    if (kVolumes == nullptr || !std::isfinite(kSeconds) || kSeconds < 0 ||
+        (kVolumes->music.revision != 0 && kVolumes->music.name.empty())) {
+        return;
+    }
+    kVolumes->music = PresentedMusic{.seconds = kSeconds, .revision = ++kVolumes->revision};
+}
+
+/// `Sound.stem(name, decibels, seconds)`.
+void stemDoor(kest::DoorCall& call, void* context) noexcept {
+    PresentedVolumes* const kVolumes = volumesOf(context);
+    const std::string_view kName = call.text(0);
+    const auto kDecibels = static_cast<float>(call.real(1));
+    const auto kSeconds = static_cast<float>(call.real(2));
+    if (kVolumes == nullptr || kName.empty() || kName.size() > kLongestMusicName || !std::isfinite(kDecibels) ||
+        !std::isfinite(kSeconds) || kSeconds < 0) {
+        return;
+    }
+    auto found = std::ranges::find(kVolumes->stems, kName, &PresentedStem::name);
+    if (found == kVolumes->stems.end()) {
+        if (kVolumes->stems.size() >= kMostPresentedStems) {
+            return;
+        }
+        kVolumes->stems.push_back(PresentedStem{.name = std::string{kName}});
+        found = kVolumes->stems.end() - 1;
+    } else if (found->decibels == kDecibels && found->seconds == kSeconds) {
+        return;
+    }
+    found->decibels = kDecibels;
+    found->seconds = kSeconds;
+    found->revision = ++kVolumes->revision;
+}
+
 } // namespace
 
 result::Status addSoundDoors(kest::DoorTable& doors, const SoundDoorContext* context) {
@@ -81,10 +143,25 @@ result::Status addSoundDoors(kest::DoorTable& doors, const SoundDoorContext* con
                                       .context = const_cast<SoundDoorContext*>(context),
                                       .takes = kSnapshotTakes,
                                       .safeForUntrusted = true}));
-    return doors.add(kest::Door{.name = "Sound.release",
-                                .function = &releaseDoor,
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Sound.release",
+                                      .function = &releaseDoor,
+                                      .context = const_cast<SoundDoorContext*>(context),
+                                      .takes = kSnapshotTakes,
+                                      .safeForUntrusted = true}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Sound.music",
+                                      .function = &musicDoor,
+                                      .context = const_cast<SoundDoorContext*>(context),
+                                      .takes = kMusicTakes,
+                                      .safeForUntrusted = true}));
+    RAWFRAME_TRY(doors.add(kest::Door{.name = "Sound.silence",
+                                      .function = &silenceDoor,
+                                      .context = const_cast<SoundDoorContext*>(context),
+                                      .takes = kSilenceTakes,
+                                      .safeForUntrusted = true}));
+    return doors.add(kest::Door{.name = "Sound.stem",
+                                .function = &stemDoor,
                                 .context = const_cast<SoundDoorContext*>(context),
-                                .takes = kSnapshotTakes,
+                                .takes = kStemTakes,
                                 .safeForUntrusted = true});
 }
 

@@ -1,5 +1,6 @@
 #include "rawframe/audio/decode.h"
 #include "rawframe/audio/mixer.h"
+#include "rawframe/audio/music.h"
 #include "rawframe/audio/output.h"
 #include "rawframe/audio/snapshots.h"
 #include "rawframe/audio/sounds.h"
@@ -51,6 +52,10 @@ constexpr EventIdentity kUnread{"audio", "sounds_unavailable"};
 constexpr EventIdentity kUnreadSound{"audio", "sound_unavailable"};
 constexpr EventIdentity kSoundsRead{"audio", "sounds_read"};
 constexpr EventIdentity kSoundReloaded{"audio", "sound_reloaded"};
+constexpr EventIdentity kMusicUnheard{"audio", "music_unavailable"};
+constexpr EventIdentity kMusicUnknown{"audio", "music_unknown"};
+constexpr EventIdentity kStemUnheard{"audio", "music_stem_unheard"};
+constexpr std::size_t kMostUnknownSaid = 64;
 constexpr EventIdentity kSoundNotReloaded{"audio", "sound_reload_failed"};
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        game_content::kGameContent.name,
@@ -131,6 +136,13 @@ struct Hearing {
     const world_kest::ClientStatics* statics = nullptr;
     /// The layout's snapshots over the mixer.
     std::unique_ptr<audio::Snapshots> snapshots;
+    /// The game's music, made once its sounds are read.
+    std::optional<audio::MusicDeclaration> musicDeclared;
+    std::unique_ptr<audio::Music> music;
+    /// The names its document lacks that the log told, and whether it told of a
+    /// stem that found no voice.
+    std::vector<std::string> unknownSaid;
+    bool stemUnheardSaid = false;
     std::uint64_t volumesSet = 0;
 
     /// Loads the game's audio for a mixer at `rate` and starts reading its
@@ -197,6 +209,7 @@ struct Hearing {
                 settings.snapshotNames.emplace_back(snapshot.id, snapshot.name);
             }
         }
+        musicDeclared = std::move(game.music);
         for (const world_kest::GameEffect& effect : files->description().effects) {
             effectSounds.push_back(effect.sound);
         }
@@ -233,6 +246,7 @@ struct Hearing {
             }
             settings.sounds = std::move(*added);
             loaded = true;
+            makeMusic();
             emitter.log(diagnostics::Severity::Info,
                         kSoundsRead,
                         "the game's sounds were read: the World is heard",
@@ -268,6 +282,69 @@ struct Hearing {
         }
     }
 
+    /// The game's music over its read sounds: each stem the sound of its
+    /// identity. A music the Sounds refuse stays unheard, and the log says so.
+    void makeMusic() {
+        if (!musicDeclared) {
+            return;
+        }
+        std::vector<std::size_t> stems;
+        for (const audio::MusicClip& clip : musicDeclared->clips) {
+            for (const audio::MusicStem& stem : clip.stems) {
+                const auto kFound =
+                    std::ranges::find(settings.sounds, stem.sound, &std::pair<std::uint64_t, std::size_t>::first);
+                stems.push_back(kFound != settings.sounds.end() ? kFound->second : settings.sounds.size());
+            }
+        }
+        auto made = audio::Music::create(*sounds, *mixer, std::move(*musicDeclared), stems);
+        musicDeclared.reset();
+        if (made.has_value()) {
+            music = std::move(*made);
+            return;
+        }
+        emitter.log(diagnostics::Severity::Warning,
+                    kMusicUnheard,
+                    "the game's music goes unheard",
+                    {diagnostics::field("error", made.error().description())});
+    }
+
+    /// The music and its stems' levels as the present systems asked for them
+    /// since revision `seen`. From silence the music keeps the bars of the grid
+    /// begun at the asked tick, as far as `view` shows the World now.
+    void hearMusic(std::uint64_t seen, const world_replication::ClientView& view) {
+        if (music == nullptr) {
+            return;
+        }
+        const world_kest::PresentedMusic& kAsked = volumes->music;
+        if (kAsked.revision > seen) {
+            if (kAsked.name.empty()) {
+                music->stop(kAsked.seconds);
+            } else {
+                std::optional<double> from;
+                if (view.seconds && view.moment && *view.moment > 0) {
+                    from = static_cast<double>(kAsked.from) * (*view.seconds / *view.moment);
+                }
+                if (!music->play(kAsked.name, from)) {
+                    sayUnknown("the game's music has no clip or playlist of this name", kAsked.name);
+                }
+            }
+        }
+        for (const world_kest::PresentedStem& stem : volumes->stems) {
+            if (stem.revision > seen && !music->setLevel(stem.name, stem.decibels, stem.seconds)) {
+                sayUnknown("the game's music has no stem of this name", stem.name);
+            }
+        }
+    }
+
+    /// Once a name, and of so many: a script may ask for another each frame.
+    void sayUnknown(std::string_view what, std::string_view name) {
+        if (unknownSaid.size() >= kMostUnknownSaid || std::ranges::contains(unknownSaid, name)) {
+            return;
+        }
+        unknownSaid.emplace_back(name);
+        emitter.log(diagnostics::Severity::Warning, kMusicUnknown, what, {diagnostics::field("name", name)});
+    }
+
     bool fail(const result::Error& error) noexcept {
         failed = true;
         emitter.log(diagnostics::Severity::Warning,
@@ -300,6 +377,9 @@ struct Hearing {
         }
         const double kSeconds = static_cast<double>((frame.now - *last).nanoseconds) / 1e9;
         last = frame.now;
+        if (music != nullptr && kView.seconds) {
+            music->worldAt(*kView.seconds);
+        }
         // The player's volumes as they are now, each role's on its bus, and
         // each snapshot sent since.
         if (volumes != nullptr && volumes->revision != volumesSeen) {
@@ -312,6 +392,7 @@ struct Hearing {
                 static_cast<void>(sent->active ? snapshots->activate(sent->name, sent->seconds)
                                                : snapshots->release(sent->name, sent->seconds));
             }
+            hearMusic(volumesSeen, kView);
             volumesSeen = volumes->revision;
             ++volumesSet;
         }
@@ -342,6 +423,17 @@ struct Hearing {
         // After the World is heard, so a zone entered moves its snapshot
         // in this frame.
         snapshots->update(static_cast<float>(kSeconds), *mixer);
+        // After the Sounds' update, which the World's hearing ends with.
+        if (music != nullptr) {
+            music->update(static_cast<float>(kSeconds));
+            if (music->statistics().refused > 0 && !stemUnheardSaid) {
+                stemUnheardSaid = true;
+                emitter.log(diagnostics::Severity::Warning,
+                            kStemUnheard,
+                            "a stem of the game's music found no voice, or its concurrency set was full",
+                            {});
+            }
+        }
         return kSeconds;
     }
 

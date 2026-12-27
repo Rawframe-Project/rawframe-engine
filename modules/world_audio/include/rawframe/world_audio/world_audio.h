@@ -7,6 +7,7 @@
 
 #include "rawframe/audio/acoustics.h"
 #include "rawframe/audio/layout.h"
+#include "rawframe/audio/music.h"
 #include "rawframe/audio/snapshots.h"
 #include "rawframe/audio/sounds.h"
 #include "rawframe/kest/program.h"
@@ -203,6 +204,9 @@ struct GameAudio {
     std::optional<schema::ComponentTypeId> zone;
     /// Its `rawframe.sound.Parameters` components, in the order it declares them.
     std::vector<schema::ComponentTypeId> parameters;
+    /// Its `music` document, if it names one, every stem a sound it
+    /// declares.
+    std::optional<audio::MusicDeclaration> music;
 };
 
 /// Reads the mixer layout and sound declarations the game's `mixer` and

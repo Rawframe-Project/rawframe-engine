@@ -97,6 +97,10 @@ struct Live {
     /// the scene hid of it at the last step.
     maudSourceId source{};
     Occlusion occlusion;
+    /// The mixer frame it begins on, nought for at once, and its level on
+    /// top of its gain.
+    std::uint64_t on = 0;
+    float level = 1;
 };
 
 [[nodiscard]] Position movedBy(const Position& from, const Position& by) noexcept {
@@ -366,14 +370,17 @@ struct Sounds::State {
     bool voice(Live& live, float audible, float pan) {
         const LoadedSound& sound = sounds[live.sound];
         const SoundDeclaration& declaration = sound.declaration;
-        PlayParameters parameters{.bus = declaration.bus,
-                                  .volume = 20.0F * std::log10(std::max(live.gain * live.drivenGain * audible, 1e-6F)),
-                                  .pitch = live.pitch * live.drivenPitch * live.doppler,
-                                  .pan = pan,
-                                  .rises = std::exchange(live.within, false),
-                                  .airDistance = airOf(live),
-                                  .occlusion = live.occlusion,
-                                  .place = placeOf(live)};
+        PlayParameters parameters{
+            .bus = declaration.bus,
+            .volume = 20.0F * std::log10(std::max(live.gain * live.level * live.drivenGain * audible, 1e-6F)),
+            .pitch = live.pitch * live.drivenPitch * live.doppler,
+            .pan = pan,
+            .rises = std::exchange(live.within, false),
+            .airDistance = airOf(live),
+            .occlusion = live.occlusion,
+            .place = placeOf(live),
+            // One that comes back after its frame begins at once.
+            .at = live.frame == 0 || live.on > mixer->clock() ? live.on : 0};
         if (declaration.loading == Loading::Stream) {
             // A stream of its own for each play, begun where the instance is
             // and primed with 40 ms so it sounds at once; the streamer keeps
@@ -453,9 +460,19 @@ struct Sounds::State {
     /// Advances an instance's own count of frames; false when a sound that
     /// does not loop has run out.
     bool advance(Live& live, float seconds) noexcept {
+        // Nothing of it has played before its frame.
+        if (live.on > mixer->clock()) {
+            return true;
+        }
+        return enter(live, seconds);
+    }
+
+    /// Moves an instance's own count of frames `seconds` on, a loop's round; false
+    /// where a sound that does not loop has run out.
+    bool enter(Live& live, double seconds) noexcept {
         const LoadedSound& sound = sounds[live.sound];
         const auto [kFrames, kRate] = lengths[live.sound][live.variant];
-        live.frame += static_cast<double>(seconds) * kRate * live.pitch * live.drivenPitch;
+        live.frame += seconds * kRate * live.pitch * live.drivenPitch;
         const auto kLength = static_cast<double>(kFrames);
         if (!sound.declaration.loop) {
             return live.frame < kLength;
@@ -638,7 +655,8 @@ std::vector<std::size_t> Sounds::takeIdle() {
 result::Result<Instance> Sounds::play(std::size_t sound,
                                       std::optional<Position> at,
                                       std::optional<Position> facing,
-                                      const GivenParameters& given) {
+                                      const GivenParameters& given,
+                                      const Begin& begin) {
     State& state = *state_;
     if (sound >= state.sounds.size()) {
         return refuse(result::ErrorClass::NotFound, AudioError::BadPlay, "no such sound");
@@ -675,8 +693,14 @@ result::Result<Instance> Sounds::play(std::size_t sound,
                 .lastAt = at,
                 .gain = gainOf(state.draw(declaration.volumeMinimum, declaration.volumeMaximum)),
                 .pitch = state.draw(declaration.pitchMinimum, declaration.pitchMaximum),
-                .started = ++state.serial};
+                .started = ++state.serial,
+                .on = begin.on};
     state.begin(live);
+    live.within = live.within || begin.into > 0;
+    if (begin.into > 0 && !state.enter(live, begin.into)) {
+        state.release(live);
+        return refuse(result::ErrorClass::OutOfRange, AudioError::BadPlay, "the play begins past its sound's end");
+    }
     state.give(live, given);
     state.idle[sound] = 0;
     state.addSource(live);
@@ -699,17 +723,47 @@ result::Result<Instance> Sounds::play(std::size_t sound,
     return Instance{.slot = static_cast<std::uint32_t>(kFree - state.instances.begin()), .generation = live.generation};
 }
 
-void Sounds::stop(Instance instance, float fade) {
+void Sounds::stop(Instance instance, float fade, std::uint64_t on) {
     State& state = *state_;
     Live* live = state.liveOf(instance);
     if (live == nullptr) {
         return;
     }
     if (live->playback) {
-        state.mixer->stop(*live->playback, fade);
+        state.mixer->stop(*live->playback, fade, on);
         live->state = InstanceState::Stopping;
     } else {
         state.release(*live);
+    }
+}
+
+bool Sounds::roundAfter(Instance instance, double seconds) const noexcept {
+    const Live* live = state_->liveOf(instance);
+    if (live == nullptr) {
+        return false;
+    }
+    const SoundDeclaration& declaration = state_->sounds[live->sound].declaration;
+    if (!declaration.loop || declaration.loopStart || declaration.variants.size() != 1 ||
+        declaration.volumeMinimum != declaration.volumeMaximum) {
+        return false;
+    }
+    const auto [kFrames, kRate] = state_->lengths[live->sound][live->variant];
+    const double kPlayed = seconds * kRate * live->pitch * live->drivenPitch;
+    return std::abs(std::remainder(kPlayed, static_cast<double>(kFrames))) <= 1;
+}
+
+void Sounds::setLevel(Instance instance, float decibels) {
+    State& state = *state_;
+    Live* live = state.liveOf(instance);
+    if (live == nullptr || std::isnan(decibels)) {
+        return;
+    }
+    live->level = decibels <= -80 ? 0.0F : gainOf(std::min(decibels, 24.0F));
+    // One that stops too: it sounds on until its stop's frame, and as it fades.
+    if (live->playback) {
+        state.mixer->setVolume(
+            *live->playback,
+            20.0F * std::log10(std::max(live->gain * live->level * live->drivenGain * live->audible, 1e-6F)));
     }
 }
 
@@ -818,8 +872,9 @@ void Sounds::update(float seconds) {
                 state.virtualize(live);
             }
         } else if (live.state == InstanceState::Playing && live.playback) {
-            state.mixer->setVolume(*live.playback,
-                                   20.0F * std::log10(std::max(live.gain * live.drivenGain * kAudible, 1e-6F)));
+            state.mixer->setVolume(
+                *live.playback,
+                20.0F * std::log10(std::max(live.gain * live.level * live.drivenGain * kAudible, 1e-6F)));
             state.mixer->setPan(*live.playback, kPan);
             if ((declaration.attenuation && declaration.attenuation->doppler > 0) || !declaration.drives.empty()) {
                 state.mixer->setPitch(*live.playback, live.pitch * live.drivenPitch * live.doppler);

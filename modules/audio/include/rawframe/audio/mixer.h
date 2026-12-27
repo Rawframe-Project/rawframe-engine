@@ -78,7 +78,7 @@ struct PlayParameters {
     /// Where in the clip to begin, in frames: a sound brought back from
     /// virtual goes on where it would be.
     std::uint32_t startFrame = 0;
-    /// Whether its gain rises from nought over the first block: begun within
+    /// Whether its gain rises from nought over the shortest fade: begun within
     /// its wave, it would click.
     bool rises = false;
     /// Meters of air between it and the listener: its highs fade over them
@@ -114,6 +114,10 @@ struct BusMeter {
     float rmsLeft = 0;
     float rmsRight = 0;
 };
+
+/// A stop's fade for silence from its frame on: for a wave that another takes up
+/// there, which would be heard twice through a fade.
+inline constexpr float kCut = -1;
 
 /// The mixer's profile values (never constants in code).
 struct MixerSettings {
@@ -158,12 +162,13 @@ public:
     /// stream's own, so a play of one asks for no loop or start frame.
     /// Refuses as a clip's play does.
     [[nodiscard]] result::Result<Playback> play(std::shared_ptr<Stream> stream, const PlayParameters& parameters);
-    /// Fades out over `fade` seconds (at least the shortest fade), then
-    /// finishes; from mixer frame `at`, by `clock`, to the frame, or at
+    /// Fades out over `fade` seconds (at least the shortest fade; `kCut` for
+    /// none), then finishes; from mixer frame `at`, by `clock`, to the frame, or at
     /// once for nought or a frame already rendered. A playback stopped
     /// before the frame it was to begin on never sounds. Of two stops, the
     /// one that comes sooner stands: a stop at once, or on an earlier frame,
-    /// replaces one still to come, and a later one changes nothing.
+    /// replaces one still to come, as the last asked for does on the same
+    /// frame, and a later one changes nothing.
     void stop(Playback playback, float fade = 0, std::uint64_t at = 0);
     void setVolume(Playback playback, float decibels);
     void setPitch(Playback playback, float pitch);

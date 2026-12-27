@@ -171,6 +171,10 @@ struct Voice {
     std::uint64_t startAt = 0;
     std::uint64_t stopAt = 0;
     float stopStep = 0;
+    /// How far it has risen from nought, for one begun within its wave, and how
+    /// much it rises a frame.
+    float risen = 1;
+    float riseStep = 0;
 };
 
 /// The filter of one voice's air and occlusion: Maul Audio's direct effect
@@ -374,7 +378,7 @@ struct Mixer::State {
                           .position = static_cast<double>(command.startFrame),
                           .pitch = command.pitch,
                           .gain = command.value,
-                          .currentGain = command.rises ? 0.0F : command.value,
+                          .currentGain = command.value,
                           .left = kLeft,
                           .right = kRight,
                           .loop = command.loop,
@@ -387,7 +391,9 @@ struct Mixer::State {
                           .filtered = needsFilter(command.air, command.occlusion),
                           .place = command.place,
                           .placed = command.placed,
-                          .startAt = command.at > rendered ? command.at : 0};
+                          .startAt = command.at > rendered ? command.at : 0,
+                          .risen = command.rises ? 0.0F : 1.0F,
+                          .riseStep = 1.0F / std::max(settings.shortestFade * static_cast<float>(settings.rate), 1.0F)};
             if (!filters.empty()) {
                 for (maudDirectEffect* effect : filters[command.voice].channels) {
                     static_cast<void>(maudDirectEffect_Reset(effect));
@@ -406,8 +412,9 @@ struct Mixer::State {
                     voice.stopping = true;
                     voice.fadeStep = kStep;
                     voice.stopAt = 0;
-                } else if (voice.stopAt == 0 || command.at < voice.stopAt) {
-                    // Of two stops to come, the earlier stands.
+                } else if (voice.stopAt == 0 || command.at <= voice.stopAt) {
+                    // Of two stops to come the earlier stands, and of two on
+                    // one frame the later asked for.
                     voice.stopAt = command.at;
                     voice.stopStep = kStep;
                 }
@@ -600,7 +607,8 @@ struct Mixer::State {
             }
             const auto kWhole = static_cast<std::size_t>(voice.position);
             const auto kPart = static_cast<float>(voice.position - static_cast<double>(kWhole));
-            const float kGain = (kFrom + (kRamp * static_cast<float>(frame))) * voice.fade;
+            const float kGain = (kFrom + (kRamp * static_cast<float>(frame))) * voice.fade * voice.risen;
+            voice.risen = std::min(1.0F, voice.risen + voice.riseStep);
             for (std::size_t channel = 0; channel < 2; ++channel) {
                 const float kA = kSample(kWhole, channel);
                 const float kB = kSample(kWhole + 1, channel);
@@ -644,7 +652,8 @@ struct Mixer::State {
                 }
             }
             const auto kPart = static_cast<float>(voice.position - static_cast<double>(kWhole));
-            const float kGain = (kFrom + (kRamp * static_cast<float>(frame))) * voice.fade;
+            const float kGain = (kFrom + (kRamp * static_cast<float>(frame))) * voice.fade * voice.risen;
+            voice.risen = std::min(1.0F, voice.risen + voice.riseStep);
             const bool kLast = kAvailable < kWhole + 2;
             for (std::uint32_t channel = 0; channel < 2; ++channel) {
                 const float kA = stream.sample(kWhole, channel);
@@ -878,12 +887,13 @@ void Mixer::stop(Playback playback, float fade, std::uint64_t at) {
     if (slot == nullptr || slot->state == PlaybackState::Finished) {
         return;
     }
-    // Stopping already: only a stop sooner than one still to come counts.
-    const bool kSooner = at == 0 || at < slot->stopAt;
+    // Stopping already: only a stop no later than one still to come counts.
+    const bool kSooner = at == 0 || at <= slot->stopAt;
     if (slot->state == PlaybackState::Stopping && (slot->stopAt == 0 || !kSooner)) {
         return;
     }
-    const float kFrames = std::max(fade, state.settings.shortestFade) * static_cast<float>(state.settings.rate);
+    const float kFrames =
+        fade < 0 ? 1 : std::max(fade, state.settings.shortestFade) * static_cast<float>(state.settings.rate);
     if (state.send(Command{.kind = Command::Kind::Stop,
                            .voice = playback.voice,
                            .generation = playback.generation,

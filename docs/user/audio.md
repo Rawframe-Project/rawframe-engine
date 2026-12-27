@@ -69,6 +69,59 @@ Clips are WAVE, Ogg Vorbis or MP3 files the cook turns into short clips or Opus,
 
 What does not stream is held decoded, four bytes a sample at the clip's own rate, and all of it shares 64 MiB: about three minutes in two channels at 48 kHz. The sounds take their room in the order the game declares them. One that finds none, or cannot be read, goes unheard; the log names it (`audio.sound_unavailable`) and the others play. The cook tells of a game whose sounds are too large, with the longest clips. So give long loops, ambiences and music `"loading": "stream"` with `"tier": "opus"` in the clip's sidecar, without which the cook refuses it: a minute of it takes under 2 MiB while it plays, not 22. A clip may also come from another Package than the game's: the cook names it as none of its sources', and a client starts only with that Package.
 
+## Music
+
+A game's `music <file>` line names an `audio.music` document: the clips its music is made of, the playlists that play clips in turn, and the transitions between them.
+
+- A **clip** has a `name`, a `tempo` (20 to 400 beats a minute), `beatsPerBar` (1 to 32, four by default) and a length in `bars` (1 to 1,024). Its one to eight `stems` play together, each a `name` used once in the clip, a `sound` the game declares by its identity, and a `volume` in decibels (-80 to +24, nought by default). A stem's sound has no `attenuation`, is not loaded `on_demand`, has one `pitch` and does not begin `anywhere` in its loop: music is heard at the listener, not placed in the World, and its stems keep in step. A stem whose sound loops keeps playing to the clip's end; one that does not plays once.
+- A **playlist** has a `name` and one to 64 clips by name, played in turn and round again; `shuffle` plays each round in a new order.
+- A **transition** goes `to` a clip or a playlist, `from` a clip, or from any clip when `from` is left out. It lands `on` the next `beat`, `bar` or the clip's `end`, or `now` (the default); the clip it leaves fades out over `fadeOut` seconds and the new one fades in over `fadeIn` (each nought to 60), through as many clips as that takes; `through` plays a clip on the way, a sting, before the new one begins.
+
+Names are a lowercase letter, then letters, digits or underscores, each used once among the clips and the playlists. At most 64 clips, 32 playlists and 256 transitions.
+
+```json
+{
+  "kind": "audio.music",
+  "formatVersion": 1,
+  "clips": [
+    {
+      "name": "calm",
+      "tempo": 120,
+      "bars": 8,
+      "stems": [
+        { "name": "pads", "sound": "00000000000000a1" },
+        { "name": "drums", "sound": "00000000000000a2", "volume": -6 }
+      ]
+    },
+    {
+      "name": "chase",
+      "tempo": 120,
+      "bars": 4,
+      "stems": [ { "name": "drums", "sound": "00000000000000b1" } ]
+    }
+  ],
+  "transitions": [
+    { "from": "calm", "to": "chase", "on": "bar", "fadeOut": 0.5 },
+    { "to": "calm", "on": "end", "fadeIn": 1 }
+  ]
+}
+```
+
+A client's present systems pick the music. `sound.music(name, from)` goes to a clip or a playlist by the first transition from the clip playing to it, or the first from any clip; with no transition, at once. Its grid of bars begins at World tick `from`: music that starts from silence begins on the next bar of that grid as the client shows the World, so what is heard keeps the beat gameplay counts from the same tick ([more on that below](#keeping-the-beat)). Asked again the same, it changes nothing, so a present system may ask each tick. `sound.silence(seconds)` fades the music out. `sound.stem(name, decibels, seconds)` moves every stem of that name, playing now and in clips to come, to a level over seconds, in a straight line of gain as the fades go: layers brought in and out as play heats up.
+
+The mixer starts and ends each clip on its frame, whatever the size of the blocks it renders. The cook refuses a music document that does not read or names a sound the game does not declare. A clip, playlist or stem a present system names and the document lacks changes nothing, and the client's log says so (`audio.music_unknown`). Long stems are best streamed, as other music is (`"loading": "stream"`, `"tier": "opus"`).
+
+### Keeping the beat
+
+`sound.beatAt(tick, from, ticksPerSecond, tempo, beatsPerBar)` gives the `Beat` (its `bar` and `beat` from nought, and the `fraction` of that beat) a grid begun at tick `from` is at on `tick`. It is made of ticks alone, so a system gives the same beat on the server and on every client: gameplay on the beat. `ticksPerSecond` is the game's `world.tick_rate`. A predicted system runs on a tick ahead of the one shown, by about the client's latency, so the beat it counts there comes before the one the player hears.
+
+The music plays by the clock of the player's sound device, the World by the server's. While the two agree to 30 ms, each clip begins on the bar the World is at, moved by those few milliseconds, so they do not part however long the game runs. What parts them by more is:
+
+- a World that is paused or falls behind, or a sound device that is changed as the music plays;
+- a transition `on` `now` or `beat`, `through` a clip that is no whole number of bars, or to a clip of another tempo or meter, whose bars lie elsewhere from the same `from`.
+
+The music then keeps its own bars, which is right for a game that does not count them: nothing jumps. A game played to the beat writes `"resync": true` at the end of the document. A clip then begins as far into its first bar as the World is, and once the World has gone on evenly for a second, a clip that has parted from it is taken up on the next beat, at the place where it would be: after a pause of five seconds, five seconds back. To give a new clip bars of its own, ask for it with the tick it is to begin on as `from`.
+
 ## Walls
 
 A client's acoustic scene is its level's static 3D bodies, as its prediction steps the player among them: a game whose client predicts with 3D physics hears its sounds through them, and a game without client 3D physics has no occlusion. The scene is made again when a static body or a surface changes.

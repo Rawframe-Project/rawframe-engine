@@ -6,6 +6,7 @@
 #include "rawframe/animation/resources.h"
 #include "rawframe/audio/acoustics.h"
 #include "rawframe/audio/layout.h"
+#include "rawframe/audio/music.h"
 #include "rawframe/audio/sound.h"
 #include "rawframe/cook/errors.h"
 #include "rawframe/input/actions.h"
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 
@@ -404,12 +406,15 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
         if (!kLayout.has_value()) {
             return unreadable("a mixer document does not read", kDescription.audio->mixer, kLayout.error());
         }
+        // Each sound, with why no stem of the music may be it.
+        std::map<std::uint64_t, std::string_view> stems;
         for (const world_kest::GameSound& sound : kDescription.audio->sounds) {
             RAWFRAME_TRY_ASSIGN(const std::string_view kSound, documents.keep(sound.path));
             const auto kRead = audio::readSound(kSound, *kLayout);
             if (!kRead.has_value()) {
                 return unreadable("a sound document does not read against the mixer", sound.path, kRead.error());
             }
+            stems.emplace(sound.id, audio::whyNoStem(*kRead));
             const std::string_view kHow = kRead->loading == audio::Loading::Stream     ? kStreamedSound
                                           : kRead->loading == audio::Loading::OnDemand ? kDemandedSound
                                                                                        : kHeldSound;
@@ -421,6 +426,25 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             RAWFRAME_TRY_ASSIGN(const std::string_view kAcoustics, documents.keep(kDescription.audio->acoustics));
             if (const auto kRead = audio::readAcoustics(kAcoustics); !kRead.has_value()) {
                 return unreadable("an acoustics document does not read", kDescription.audio->acoustics, kRead.error());
+            }
+        }
+        if (!kDescription.audio->music.empty()) {
+            RAWFRAME_TRY_ASSIGN(const std::string_view kMusic, documents.keep(kDescription.audio->music));
+            const auto kRead = audio::readMusic(kMusic);
+            if (!kRead.has_value()) {
+                return unreadable("a music document does not read", kDescription.audio->music, kRead.error());
+            }
+            for (const audio::MusicClip& clip : kRead->clips) {
+                for (const audio::MusicStem& stem : clip.stems) {
+                    const auto kSound = stems.find(stem.sound);
+                    if (kSound == stems.end()) {
+                        return refuse("a music stem names a sound the game does not declare",
+                                      kDescription.audio->music);
+                    }
+                    if (!kSound->second.empty()) {
+                        return refuse(kSound->second, kDescription.audio->music);
+                    }
+                }
             }
         }
     }
