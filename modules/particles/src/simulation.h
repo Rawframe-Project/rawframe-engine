@@ -133,8 +133,8 @@ private:
         /// Its particles stand as they were then.
         std::optional<double> left;
         /// Where it went since, `kWayStep` between its points and the last
-        /// where it is: from its last jump on, and for as long as its
-        /// particles live.
+        /// where it is: from its last jump on, and for as long as any
+        /// particle may live.
         std::vector<Point> way;
     };
     /// An emitter's identity across frames: its entity and which of the
@@ -180,16 +180,18 @@ private:
     [[nodiscard]] static double lasts(const Emitter& emitter) noexcept;
     /// Holds an emitter out of the view for this frame, and notes where it is:
     /// `jumped` there, or gone on its way. The bursts it is told of are missed.
-    void stand(const Key& key, const EmitterInstance& instance, bool jumped, double longest, double elapsed);
+    void stand(const Key& key, const EmitterInstance& instance, bool jumped, const Limits& limits, double elapsed);
     /// Leaves those that come back and would take more to catch up than a frame
     /// may for the next one, `kept` nearest first.
-    void bound(std::vector<Kept>& kept, double elapsed);
+    void bound(std::vector<Kept>& kept, const Limits& limits, double elapsed);
     /// Takes an emitter that comes back through what it missed, along the way
     /// it went, up to the frame's start: all of it while what it left with
     /// lives, and else as long as its particles live.
     void catchUp(const Kept& kept, double elapsed);
-    /// The seconds of a step that catches an emitter up: short where it moved.
-    [[nodiscard]] static double strideOf(const Emitter& emitter) noexcept;
+    /// The seconds of a step that catches an emitter up through `seconds` with
+    /// `particles` at the most: short where it moved, but for as many as take
+    /// too long so.
+    [[nodiscard]] static double strideOf(const Emitter& emitter, double particles, double seconds) noexcept;
     /// Whether an emitter needs another stage for what it is now, from `when`.
     [[nodiscard]] bool needsStage(const Kept& kept, double when);
     /// Holds the emitters that left the view still, up to as many as a view
