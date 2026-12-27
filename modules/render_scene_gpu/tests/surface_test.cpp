@@ -152,14 +152,14 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
         return;
     }
     const std::shared_ptr<const mesh::Mesh> kBall = render_scene::engineMesh(render_scene::kSphere);
-    // The ball once more, as the level of one with a triangle twice.
-    constexpr std::uint64_t kLeveled = 0x1e7;
-    auto leveled = std::make_shared<mesh::Mesh>(*kBall);
-    leveled->levels = {{.error = 0.1F, .indices = kBall->indices, .parts = kBall->parts}};
-    leveled->indices.insert(leveled->indices.end(), {0, 1, 2});
-    leveled->parts.back().indexCount += 3;
+    // The ball once more, as the coarser piece of one with a triangle twice.
+    constexpr std::uint64_t kPieced = 0x1e7;
+    auto pieced = std::make_shared<mesh::Mesh>(*kBall);
+    pieced->coarser = kBall->indices;
+    pieced->indices.insert(pieced->indices.end(), {0, 1, 2});
+    pieced->parts.back().indexCount += 3;
     const render_scene_gpu::MeshSource kMeshes = [&](std::uint64_t id) -> std::shared_ptr<const mesh::Mesh> {
-        return id == kLeveled ? leveled : kBall;
+        return id == kPieced ? pieced : kBall;
     };
     // A textured ball before the sky's picture, graded by a table: a mesh,
     // a texture of blocks and its levels, a cube and its levels, and a
@@ -215,11 +215,11 @@ RAWFRAME_TEST(WhatIsLargerThanAFramesUploadsIsDrawnOnceWhole) {
     std::printf("whole in %d frame, in parts in %d\n", kOne, kMany);
     RAWFRAME_EXPECT(!kAtOnce.empty() && kOne == 1 && kMany > 10);
     RAWFRAME_EXPECT(kInParts == kAtOnce);
-    // The same ball as the level of a mesh: its indices come behind the
+    // The same ball as a mesh's coarser piece: its indices come behind the
     // mesh's own, in parts too.
-    frame.draws[0].mesh = kLeveled;
-    frame.draws[0].firstIndex = static_cast<std::uint32_t>(leveled->indices.size());
-    frame.draws[0].indexCount = static_cast<std::uint32_t>(leveled->levels[0].indices.size());
+    frame.draws[0].mesh = kPieced;
+    frame.draws[0].firstIndex = static_cast<std::uint32_t>(pieced->indices.size());
+    frame.draws[0].indexCount = static_cast<std::uint32_t>(pieced->coarser.size());
     RAWFRAME_EXPECT(kDrawn((frame.clusters.ranges.size() * sizeof(std::uint32_t)) + 24256).first == kAtOnce);
 }
 

@@ -8,6 +8,7 @@
 #include "lights.h"
 #include "lines.h"
 #include "mirror.h"
+#include "pieces.h"
 #include "probes.h"
 #include "rawframe/base/steps.h"
 #include "rawframe/material/material.h"
@@ -456,16 +457,21 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
         }
         seen.clear();
         const std::uint32_t kOwn = kPlaceOf(kModel.material);
-        // A draw of each of `runs` at the end of `into`, the next joined to
-        // one of the same material.
+        // A draw of each of `runs` into `into`, the next joined to one of the
+        // same material, and the pieces that stand for it into `piecesOf`.
         const auto kJoin = [&](std::span<const Run> runs, std::vector<SceneDraw>& into) {
-            const std::size_t kFirst = into.size();
+            into.clear();
+            piecesOf.clear();
             for (const Run& kRun : runs) {
                 const std::uint32_t kAt = kModel.material != 0 ? kOwn : kPlaceOf(kRun.material);
-                if (into.size() > kFirst && into.back().material == kAt) {
+                if (!into.empty() && into.back().material == kAt) {
                     into.back().indexCount += kRun.indexCount;
+                    if (!kRun.pieces.empty()) {
+                        piecesOf.back() = {piecesOf.back().data(), piecesOf.back().size() + kRun.pieces.size()};
+                    }
                     continue;
                 }
+                piecesOf.push_back(kRun.pieces);
                 draw.firstIndex = kRun.firstIndex;
                 draw.indexCount = kRun.indexCount;
                 draw.material = kAt;
@@ -479,25 +485,41 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             return kProgram != nullptr && kProgram->moves;
         };
         bool hidden = instance->casts == Casts::Unseen;
+        // Whether a sphere lies wholly before the near plane, beside the view,
+        // or behind the glass of a mirror.
+        const auto kOutside = [&](const Vector& center, float radius) {
+            const Vector kSeen = {(kRight[0] * center[0]) + (kRight[1] * center[1]) + (kRight[2] * center[2]),
+                                  (kUp[0] * center[0]) + (kUp[1] * center[1]) + (kUp[2] * center[2]),
+                                  -((kForward[0] * center[0]) + (kForward[1] * center[1]) + (kForward[2] * center[2]))};
+            return kSeen[2] - radius > -kNear ||
+                   (behind.has_value() && (behind->normal[0] * center[0]) + (behind->normal[1] * center[1]) +
+                                                  (behind->normal[2] * center[2]) + behind->offset <
+                                              -radius) ||
+                   std::ranges::any_of(kPlanes, [&](const Vector& plane) {
+                       return (plane[0] * kSeen[0]) + (plane[1] * kSeen[1]) + (plane[2] * kSeen[2]) > radius;
+                   });
+        };
         // Draws `runs` of what lies within a sphere: into the shadows
         // whether seen or not, or `casts` in their place where given, and
-        // among what is seen where it is in view.
+        // among what is seen where it is in view. By their pieces where it is
+        // `cut`.
         const auto kDraw = [&](std::span<const Run> runs,
                                std::span<const Run> casts,
                                const Vector& center,
                                float radius,
-                               const std::array<Vector, 3>& half) {
-            const std::size_t kFirst = seen.size();
-            kJoin(runs, seen);
-            std::span<const SceneDraw> casters = std::span{seen}.subspan(kFirst);
+                               const std::array<Vector, 3>& half,
+                               bool cut) {
             if (!casts.empty()) {
-                // A material no one knows was counted among the runs.
+                // A material no one knows is counted among the runs.
                 const std::size_t kUnknown = frame.unknownMaterials;
-                casting.clear();
                 kJoin(casts, casting);
                 frame.unknownMaterials = kUnknown;
-                casters = casting;
             }
+            kJoin(runs, whole);
+            std::span<const SceneDraw> casters = casts.empty() ? whole : casting;
+            const auto kPiecesOf = [&](std::size_t at) {
+                return cut && casts.empty() ? piecesOf[at] : std::span<const mesh::Piece>{};
+            };
             // A model near enough casts into the shadows, seen or not: a
             // caster behind the eye still shades what is before it.
             const float kAway = std::sqrt((center[0] * center[0]) + (center[1] * center[1]) + (center[2] * center[2]));
@@ -507,7 +529,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             if (!hidden && !kBounds.ground.has_value()) {
                 skyline.stand(center, radius, half, kBounds.fills);
             }
-            for (const SceneDraw& kRun : casters) {
+            for (std::size_t at = 0; at < casters.size(); ++at) {
+                const SceneDraw& kRun = casters[at];
                 if (kLightShadows) {
                     const auto* const kProgram =
                         kRun.material < frame.programs.size() ? frame.programs[kRun.material].get() : nullptr;
@@ -515,19 +538,22 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                                           .center = center,
                                           .radius = radius,
                                           .half = half,
-                                          .moves = instance->joints != 0 || castsWithTime(kProgram)});
+                                          .moves = instance->joints != 0 || castsWithTime(kProgram),
+                                          .pieces = kPiecesOf(at),
+                                          .scale = kLargest,
+                                          .shown = kHalfLine});
                 }
                 if (frame.shadows.count > 0 && kAway - radius <= frame.shadows.distance) {
-                    sunCandidates.push_back({.draw = kRun, .center = center, .radius = radius, .half = half});
+                    sunCandidates.push_back({.draw = kRun,
+                                             .center = center,
+                                             .radius = radius,
+                                             .half = half,
+                                             .pieces = kPiecesOf(at),
+                                             .scale = kLargest,
+                                             .shown = kHalfLine});
                 }
             }
-            const Vector kSeen = {(kRight[0] * center[0]) + (kRight[1] * center[1]) + (kRight[2] * center[2]),
-                                  (kUp[0] * center[0]) + (kUp[1] * center[1]) + (kUp[2] * center[2]),
-                                  -((kForward[0] * center[0]) + (kForward[1] * center[1]) + (kForward[2] * center[2]))};
-            bool outside = !kSees || hidden || kSeen[2] - radius > -kNear ||
-                           (behind.has_value() && (behind->normal[0] * center[0]) + (behind->normal[1] * center[1]) +
-                                                          (behind->normal[2] * center[2]) + behind->offset <
-                                                      -radius);
+            bool outside = !kSees || hidden || kOutside(center, radius);
             if (behind.has_value()) {
                 // From the eye, or for a pane from the pane.
                 const float kFrom = behind->pane ? (behind->normal[0] * center[0]) + (behind->normal[1] * center[1]) +
@@ -536,17 +562,13 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                 outside = outside || (behind->reach > 0 && kFrom - radius > behind->reach) ||
                           radius < behind->smallest * kTall * kAway;
             }
-            for (const Vector& kPlane : kPlanes) {
-                outside = outside || (kPlane[0] * kSeen[0]) + (kPlane[1] * kSeen[1]) + (kPlane[2] * kSeen[2]) > radius;
-            }
             const std::pair<NamedFor, float> kWanted =
                 outside ? wantedAt(center, radius, camera.eye, kAspect, kNear, kCastsFrom)
                         : std::pair{NamedFor::View, sizeAt(kAway, radius, kNear)};
-            for (const SceneDraw& kRun : std::span{seen}.subspan(kFirst)) {
+            for (const SceneDraw& kRun : whole) {
                 name(kRun.mesh, kRun.material, kWanted.second, kWanted.first);
             }
-            if (!outside && frame.shadows.count > 0 &&
-                std::ranges::any_of(std::span{seen}.subspan(kFirst), [this](const SceneDraw& run) {
+            if (!outside && frame.shadows.count > 0 && std::ranges::any_of(whole, [this](const SceneDraw& run) {
                     return run.material < translucent.size() && translucent[run.material];
                 })) {
                 ShadowAsking& box = glass.emplace_back(ShadowAsking{.least = center, .most = center});
@@ -556,8 +578,24 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                     box.most[axis] += kReach;
                 }
             }
-            if (outside) {
-                seen.resize(kFirst);
+            for (std::size_t at = 0; at < whole.size() && !outside; ++at) {
+                if (!cut || piecesOf[at].empty()) {
+                    seen.push_back(whole[at]);
+                    continue;
+                }
+                choosePieces(
+                    piecesOf[at],
+                    draw.model,
+                    kLargest,
+                    kOutside,
+                    [&](const Vector& middle, float wide) {
+                        return shownOff(middle, wide, kHalfLine);
+                    },
+                    [&](const Range& range) {
+                        SceneDraw& piece = seen.emplace_back(whole[at]);
+                        piece.firstIndex = range.firstIndex;
+                        piece.indexCount = range.indexCount;
+                    });
             }
             return !outside;
         };
@@ -598,10 +636,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             const Vector kCenter = kPlaced(kBounds.center);
             const float kRadius = kBounds.radius * (instance->joints != 0 ? 2.0F : 1.0F) * kLargest;
             // What a material moves is drawn whole: a flat flag needs all its
-            // vertices to wave, and no level's error tells of that.
-            const bool kMoves = std::ranges::any_of(kBounds.levels.front().runs, kIsMoved);
-            const DrawnLevel& kLevel =
-                kMoves ? kBounds.levels.front() : levelSeen(kBounds.levels, kCenter, kRadius, kLargest, kHalfLine);
+            // vertices to wave, and no piece's error tells of that.
+            const bool kMoves = std::ranges::any_of(kBounds.runs, kIsMoved);
             // A pose, and a material that moves its vertices, may take them past the
             // box they rest in.
             std::array<Vector, 3> half = kAbout(kRadius);
@@ -609,14 +645,14 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                 const float kSide = kScale[axis] * (kBounds.high[axis] - kBounds.low[axis]) / 2;
                 half[axis] = {kTurn[axis][0] * kSide, kTurn[axis][1] * kSide, kTurn[axis][2] * kSide};
             }
-            static_cast<void>(kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius, half));
+            static_cast<void>(kDraw(kBounds.runs, {}, kCenter, kRadius, half, !kMoves));
         }
         for (const Chunked& kChunk : kBounds.chunks) {
             const Vector kCenter = kPlaced(kChunk.center);
             const float kRadius = kChunk.radius * kLargest;
             draw.mesh = kChunk.mesh;
             const DrawnLevel& kLevel = levelSeen(kChunk.levels, kCenter, kRadius, kLargest, kHalfLine);
-            const bool kIn = kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius, kAbout(kRadius));
+            const bool kIn = kDraw(kLevel.runs, kLevel.casts, kCenter, kRadius, kAbout(kRadius), false);
             chunks += kIn ? 1 : 0;
             frame.chunksCulled += kIn ? 0 : 1;
         }
@@ -902,7 +938,7 @@ void Scene::State::nameHidden(const Bounded& bounds,
         }
     };
     if (bounds.chunks.empty()) {
-        kName(model.mesh, bounds.levels.front().runs, bounds.center, bounds.radius);
+        kName(model.mesh, bounds.runs, bounds.center, bounds.radius);
     }
     for (const Chunked& kChunk : bounds.chunks) {
         kName(kChunk.mesh, kChunk.levels.front().runs, kChunk.center, kChunk.radius);
@@ -991,26 +1027,9 @@ void Scene::State::castIntoCascades(const SceneCamera& camera) {
             }
         }
         from = cascade.far;
-        const Matrix& kSeen = cascade.viewProjection;
         cascade.firstCaster = static_cast<std::uint32_t>(shadows.casters.size());
-        for (const ShadowCandidate& candidate : sunCandidates) {
-            bool inside = true;
-            for (std::size_t row = 0; row < 3; ++row) {
-                const float kAt = (kSeen[row] * candidate.center[0]) + (kSeen[4 + row] * candidate.center[1]) +
-                                  (kSeen[8 + row] * candidate.center[2]) + kSeen[12 + row];
-                const float kMargin = candidate.along({kSeen[row], kSeen[4 + row], kSeen[8 + row]});
-                inside = inside && kAt >= (row == 2 ? 0.0F : -1.0F) - kMargin && kAt <= 1 + kMargin;
-            }
-            if (!inside || std::ranges::none_of(parts, [&](const ShadowedSlice& part) {
-                    return part.shadowedBy(candidate);
-                })) {
-                continue;
-            }
-            if (shadows.casters.size() < settings.limits.maximumModels) {
-                shadows.casters.push_back(candidate.draw);
-            } else {
-                ++shadows.overLimit;
-            }
+        for (const ShadowCandidate& kCandidate : sunCandidates) {
+            castInto(cascade, parts, kCandidate, settings.limits.maximumModels, shadows);
         }
         cascade.casterCount = static_cast<std::uint32_t>(shadows.casters.size()) - cascade.firstCaster;
     }

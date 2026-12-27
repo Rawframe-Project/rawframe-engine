@@ -9,6 +9,8 @@
 #include "space.h"
 
 #include <array>
+#include <cstddef>
+#include <span>
 
 namespace rawframe::render_scene {
 
@@ -46,6 +48,8 @@ public:
     /// Whether the shadow of `caster` may fall into it: no way across the
     /// sunlight parts the two.
     [[nodiscard]] bool shadowedBy(const ShadowCandidate& caster) const noexcept;
+    /// The same of what lies within a sphere.
+    [[nodiscard]] bool shadowedBy(const Vector& center, float radius) const noexcept;
 
 private:
     /// Its ways across the sunlight, once its corners are known, one for each of
@@ -63,5 +67,14 @@ private:
     float last_ = 0;
     float margin_ = 0;
 };
+
+/// Adds to `shadows` what `candidate` casts into the square of `cascade`, one
+/// of its own, where a shadow may fall into one of `parts`: no more casters
+/// than `room`, those past it counted.
+void castInto(const ShadowCascade& cascade,
+              std::span<const ShadowedSlice> parts,
+              const ShadowCandidate& candidate,
+              std::size_t room,
+              SceneShadows& shadows);
 
 } // namespace rawframe::render_scene

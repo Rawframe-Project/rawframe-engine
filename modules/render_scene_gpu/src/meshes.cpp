@@ -26,30 +26,22 @@ mrhiAccess wholeOf(mrhiResourceId resource, mrhiAccessKind kind) noexcept {
 /// The bytes that say a mesh has no color and no values.
 constexpr std::array<std::uint32_t, 4> kBare{};
 
-/// Each stream's bytes, in their order; its paint's and a mesh with levels'
-/// indices once they are packed.
+/// Each stream's bytes, in their order; its paint's and a mesh with coarser
+/// pieces' indices once they are packed.
 std::array<std::span<const std::byte>, kStreams> bytesOf(const HeldMesh& mesh) noexcept {
     return {std::as_bytes(std::span{mesh.source->positions}),
             std::as_bytes(std::span{mesh.source->shading}),
             std::as_bytes(std::span{mesh.source->influences}),
-            std::as_bytes(std::span{mesh.source->levels.empty() ? mesh.source->indices : mesh.indices}),
+            std::as_bytes(std::span{mesh.source->coarser.empty() ? mesh.source->indices : mesh.indices}),
             std::as_bytes(std::span{mesh.paint})};
 }
 
-/// A mesh's indices and then each of its levels', as draws count them.
+/// A mesh's indices and then its coarser ones, as draws count them.
 std::vector<std::uint32_t> indicesOf(const mesh::Mesh& mesh) {
-    std::vector<std::uint32_t> made = mesh.indices;
-    for (const mesh::Level& kLevel : mesh.levels) {
-        made.insert(made.end(), kLevel.indices.begin(), kLevel.indices.end());
-    }
-    return made;
-}
-
-std::uint64_t indexCountOf(const mesh::Mesh& mesh) noexcept {
-    std::uint64_t made = mesh.indices.size();
-    for (const mesh::Level& kLevel : mesh.levels) {
-        made += kLevel.indices.size();
-    }
+    std::vector<std::uint32_t> made;
+    made.reserve(mesh.indices.size() + mesh.coarser.size());
+    made.insert(made.end(), mesh.indices.begin(), mesh.indices.end());
+    made.insert(made.end(), mesh.coarser.begin(), mesh.coarser.end());
     return made;
 }
 
@@ -58,7 +50,7 @@ std::array<std::uint64_t, kStreams> sizesOf(const mesh::Mesh& mesh) noexcept {
     return {std::uint64_t{mesh.positions.size()} * kPositionBytes,
             std::uint64_t{mesh.shading.size()} * kShadingBytes,
             std::uint64_t{mesh.influences.size()} * sizeof(mesh::Influence),
-            indexCountOf(mesh) * sizeof(std::uint32_t),
+            std::uint64_t{mesh.indices.size() + mesh.coarser.size()} * sizeof(std::uint32_t),
             paintBytesOf(mesh)};
 }
 
@@ -359,7 +351,7 @@ void DeviceMeshes::upload(HeldMesh& mesh) {
     if (mesh.has(Stream::Paint) && mesh.paint.empty()) {
         mesh.paint = paintOf(*mesh.source);
     }
-    if (!mesh.source->levels.empty() && mesh.indices.empty()) {
+    if (!mesh.source->coarser.empty() && mesh.indices.empty()) {
         mesh.indices = indicesOf(*mesh.source);
     }
     uploads_.push_back(MeshUpload{.mesh = &mesh, .from = mesh.written, .to = mesh.until});

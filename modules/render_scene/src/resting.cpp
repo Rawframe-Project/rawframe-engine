@@ -29,16 +29,20 @@ float movedBy(const std::array<Vector, 4>& from, const std::array<Vector, 4>& to
     return moved;
 }
 
+/// `made` with `value` mixed into it: the finalizer of SplitMix64.
+std::uint64_t mixed(std::uint64_t made, std::uint64_t value) noexcept {
+    made = (made ^ value) + 0x9E3779B97F4A7C15U;
+    made = (made ^ (made >> 30U)) * 0xBF58476D1CE4E5B9U;
+    made = (made ^ (made >> 27U)) * 0x94D049BB133111EBU;
+    return made ^ (made >> 31U);
+}
+
 } // namespace
 
 std::uint64_t RestingCasters::knownBy(const Square& square) noexcept {
     std::uint64_t made = 1;
     const auto kTake = [&made](std::uint64_t value) {
-        // The finalizer of SplitMix64.
-        made = (made ^ value) + 0x9E3779B97F4A7C15U;
-        made = (made ^ (made >> 30U)) * 0xBF58476D1CE4E5B9U;
-        made = (made ^ (made >> 27U)) * 0x94D049BB133111EBU;
-        made ^= made >> 31U;
+        made = mixed(made, value);
     };
     kTake(std::bit_cast<std::uint32_t>(square.tangent));
     kTake(std::bit_cast<std::uint32_t>(square.near));
@@ -48,7 +52,7 @@ std::uint64_t RestingCasters::knownBy(const Square& square) noexcept {
         }
         kTake(kCaster.mesh);
         kTake(kCaster.material);
-        kTake((std::uint64_t{kCaster.firstIndex} << 32U) | kCaster.indexCount);
+        kTake(kCaster.ranges);
         kTake(std::bit_cast<std::uint32_t>(kCaster.alpha));
         for (const Vector& kPlaced : kCaster.placed) {
             for (const float kEach : kPlaced) {
@@ -74,11 +78,12 @@ void RestingCasters::begin() {
     joined_ = 0;
 }
 
-void RestingCasters::sort(ShadowSlot& slot,
-                          world::EntityHandle entity,
-                          std::uint32_t face,
-                          std::vector<const ShadowCandidate*>& casters,
-                          const SceneFrame& frame) {
+std::size_t RestingCasters::sort(ShadowSlot& slot,
+                                 world::EntityHandle entity,
+                                 std::uint32_t face,
+                                 std::vector<SlotCaster>& casters,
+                                 std::span<const Range> ranges,
+                                 const SceneFrame& frame) {
     Square square{
         .entity = entity, .face = face, .side = slot.side, .tangent = slot.tangent, .near = slot.near, .casters = {}};
     const auto kHad = std::ranges::find_if(before_, [&square](const Square& had) {
@@ -93,7 +98,12 @@ void RestingCasters::sort(ShadowSlot& slot,
     bool joins = false;
     std::size_t still = 0;
     bool same = !kNew;
-    for (const ShadowCandidate* const kCaster : casters) {
+    for (const SlotCaster& kTaken : casters) {
+        const ShadowCandidate* const kCaster = kTaken.of;
+        std::uint64_t by = 0;
+        for (const Range& kRange : ranges.subspan(kTaken.firstRange, kTaken.rangeCount)) {
+            by = mixed(by, (std::uint64_t{kRange.firstIndex} << 32U) | kRange.indexCount);
+        }
         const auto kAlong = [&slot](const Vector& way) {
             const auto kDot = [&way](const std::array<float, 3>& axis) {
                 return (axis[0] * way[0]) + (axis[1] * way[1]) + (axis[2] * way[2]);
@@ -109,6 +119,7 @@ void RestingCasters::sort(ShadowSlot& slot,
                    .material = kDraw.material < frame.materialIds.size() ? frame.materialIds[kDraw.material] : 0,
                    .firstIndex = kDraw.firstIndex,
                    .indexCount = kDraw.indexCount,
+                   .ranges = by,
                    .alpha = kCut ? kDraw.color[3] : 1.0F,
                    .placed = {kAlong({kCaster->center[0] - slot.position[0],
                                       kCaster->center[1] - slot.position[1],
@@ -144,7 +155,8 @@ void RestingCasters::sort(ShadowSlot& slot,
             now.rested = kRested;
         }
         const bool kStands = now.rested >= kRested;
-        same = same && (had != nullptr ? kStands == (had->rested >= kRested) : !kStands);
+        same = same && (had != nullptr ? kStands == (had->rested >= kRested) : !kStands) &&
+               (!kStands || had->ranges == by);
         still += kStands ? 1 : 0;
         stands.push_back(kStands);
         square.casters.push_back(now);
@@ -159,7 +171,7 @@ void RestingCasters::sort(ShadowSlot& slot,
         square.casters[at].placed = places[at];
     }
     square.still = same ? kHad->still : knownBy(square);
-    std::vector<const ShadowCandidate*> sorted;
+    std::vector<SlotCaster> sorted;
     sorted.reserve(casters.size());
     for (const bool kStanding : {true, false}) {
         for (std::size_t at = 0; at < casters.size(); ++at) {
@@ -169,9 +181,9 @@ void RestingCasters::sort(ShadowSlot& slot,
         }
     }
     casters = std::move(sorted);
-    slot.stillCount = static_cast<std::uint32_t>(still);
     slot.still = square.still;
     now_.push_back(std::move(square));
+    return still;
 }
 
 } // namespace rawframe::render_scene

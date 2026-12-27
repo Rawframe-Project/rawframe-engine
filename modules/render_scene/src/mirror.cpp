@@ -248,7 +248,7 @@ bool Scene::State::seenThrough(const ModelInstance& instance, const Bounded& mes
     if (instance.model.material != 0) {
         return kClear(instance.model.material);
     }
-    const std::vector<Run>& runs = mesh.levels.front().runs;
+    const std::vector<Run>& runs = mesh.runs;
     return !runs.empty() && std::ranges::all_of(runs, [&kClear](const Run& run) {
         return kClear(run.material);
     });

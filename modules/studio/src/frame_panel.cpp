@@ -117,7 +117,7 @@ void ShellParticipant::readFrame(double seconds, std::string_view capture) {
         kLine("lights " + kOf("lights") + " (culled " + kOf("lights_culled") + ", over the limit " +
                   kOf("lights_over_limit") + "); shadow cascades " + kOf("shadow_cascades") + " with " +
                   kOf("cascade_casters") + " casters, light shadow maps " + kOf("light_shadow_slots") + " with " +
-                  kOf("light_shadow_casters"),
+                  kOf("light_shadow_casters") + ", casters over the limit " + kOf("casters_over_limit"),
               kText);
         kLine("probes " + kOf("probes") + ", decals " + kOf("decals") + ", emitters " + kOf("emitters") + ", ribbons " +
                   kOf("ribbons") + ", post processes " + kOf("post_processes"),

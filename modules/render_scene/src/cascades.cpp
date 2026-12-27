@@ -169,4 +169,71 @@ bool ShadowedSlice::shadowedBy(const ShadowCandidate& caster) const noexcept {
     });
 }
 
+bool ShadowedSlice::shadowedBy(const Vector& center, float radius) const noexcept {
+    const float kReach = radius + margin_;
+    if (dotOf(light_, center) - kReach > last_) {
+        return false;
+    }
+    for (std::size_t at = 0; at < ways_.size(); ++at) {
+        const float kAt = dotOf(ways_[at], center);
+        const float kWide = kReach * std::sqrt(dotOf(ways_[at], ways_[at]));
+        if (kAt - kWide > reach_[at][1] || kAt + kWide < reach_[at][0]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void castInto(const ShadowCascade& cascade,
+              std::span<const ShadowedSlice> parts,
+              const ShadowCandidate& candidate,
+              std::size_t room,
+              SceneShadows& shadows) {
+    const Matrix& kSeen = cascade.viewProjection;
+    // Whether what lies about `center`, `margin` along each axis of the square,
+    // is past its sides or behind it.
+    const auto kBeside = [&kSeen](const Vector& center, const auto& margin) {
+        for (std::size_t row = 0; row < 3; ++row) {
+            const Vector kWay = {kSeen[row], kSeen[4 + row], kSeen[8 + row]};
+            const float kAt = dotOf(kWay, center) + kSeen[12 + row];
+            const float kMargin = margin(kWay);
+            if (kAt < (row == 2 ? 0.0F : -1.0F) - kMargin || kAt > 1 + kMargin) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (kBeside(candidate.center,
+                [&candidate](const Vector& way) {
+                    return candidate.along(way);
+                }) ||
+        std::ranges::none_of(parts, [&candidate](const ShadowedSlice& part) {
+            return part.shadowedBy(candidate);
+        })) {
+        return;
+    }
+    candidate.cast(
+        [&cascade](const Vector& /*center*/, float /*radius*/) {
+            return cascade.texel / 2;
+        },
+        [&](const Vector& center, float radius) {
+            return kBeside(center,
+                           [radius](const Vector& way) {
+                               return radius * std::sqrt(dotOf(way, way));
+                           }) ||
+                   std::ranges::none_of(parts, [&](const ShadowedSlice& part) {
+                       return part.shadowedBy(center, radius);
+                   });
+        },
+        [&](const Range& range) {
+            if (shadows.casters.size() >= room) {
+                ++shadows.overLimit;
+                return;
+            }
+            SceneDraw& caster = shadows.casters.emplace_back(candidate.draw);
+            caster.firstIndex = range.firstIndex;
+            caster.indexCount = range.indexCount;
+        });
+}
+
 } // namespace rawframe::render_scene

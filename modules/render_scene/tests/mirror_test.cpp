@@ -24,7 +24,7 @@ namespace {
 constexpr std::uint64_t kSheet = 0x5E;
 constexpr std::uint64_t kFilm = 0xF1;
 constexpr std::uint64_t kRoom = 0xA0;
-constexpr std::uint64_t kLevelled = 0x1E;
+constexpr std::uint64_t kPieced = 0x1E;
 
 /// A square a meter a side, flat, about its middle.
 std::shared_ptr<const mesh::Mesh> sheet() {
@@ -34,13 +34,19 @@ std::shared_ptr<const mesh::Mesh> sheet() {
     return std::make_shared<const mesh::Mesh>(std::move(made));
 }
 
-/// The rock with a level of one triangle, nine centimeters off.
-std::shared_ptr<const mesh::Mesh> levelled() {
+/// The rock with one triangle for all of it, nine centimeters off.
+std::shared_ptr<const mesh::Mesh> pieced() {
     mesh::Mesh made = *rock();
-    mesh::Level level{
-        .error = 0.09F, .indices = {made.indices.begin(), made.indices.begin() + 3}, .parts = {made.parts.front()}};
-    level.parts.front().indexCount = 3;
-    made.levels.push_back(std::move(level));
+    made.parts = {made.parts.front()};
+    made.parts.front().indexCount = static_cast<std::uint32_t>(made.indices.size());
+    made.parts.front().pieces = 2;
+    made.coarser = {made.indices.begin(), made.indices.begin() + 3};
+    const mesh::Piece kFinest{.indexCount = made.parts.front().indexCount, .radius = 1};
+    made.pieces = {kFinest, kFinest};
+    made.pieces.front().firstIndex = kFinest.indexCount;
+    made.pieces.front().indexCount = 3;
+    made.pieces.front().error = 0.09F;
+    made.pieces.front().beneath = 1;
     return std::make_shared<const mesh::Mesh>(std::move(made));
 }
 
@@ -65,7 +71,7 @@ struct Water : Rig {
                                 .volumeDocuments = {{.id = kRoom, .volume = room()}},
                                 .meshes = {{.id = kSheet, .mesh = sheet()},
                                            {.id = kRock, .mesh = rock()},
-                                           {.id = kLevelled, .mesh = levelled()}},
+                                           {.id = kPieced, .mesh = pieced()}},
                                 .materials = {{.id = kFilm, .blob = blending(noMaterial())}}});
     }
 
@@ -170,8 +176,8 @@ RAWFRAME_TEST(AMirrorShowsWhatTheEyeSeesInItWhereItSeesIt) {
 RAWFRAME_TEST(AMirrorsModelsAreAsFineAsItsPictureShows) {
     Water rig;
     static_cast<void>(rig.lay({}, 200));
-    const world::EntityHandle kFar = rig.spawn({.mesh = kLevelled}, physics3d::Pose3D{.y = 5, .z = -60});
-    // Whether the view, and its mirror of half its lines, draw the level.
+    const world::EntityHandle kFar = rig.spawn({.mesh = kPieced}, physics3d::Pose3D{.y = 5, .z = -60});
+    // Whether the view, and its mirror of half its lines, draw the one.
     const auto kCoarse = [&](float lines) {
         SceneCamera camera = across();
         camera.lines = lines;
