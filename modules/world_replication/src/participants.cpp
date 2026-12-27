@@ -238,6 +238,7 @@ public:
                          kDivergence,
                          "a client's predicted state at a confirmed tick is not the server's",
                          {diagnostics::field("connection", divergence.connection.value),
+                          diagnostics::field("divergences", divergence.count),
                           diagnostics::field("tick", divergence.tick),
                           diagnostics::field("scope", divergence.scope),
                           diagnostics::field("expected", divergence.expected),

@@ -17,7 +17,14 @@ RAWFRAME_TEST(ABookKeepsTheLatestTicksAndJudgesAgainstThem) {
     RAWFRAME_EXPECT(book.check(36, 252) == ChecksumBook::Verdict::Unverifiable);
     RAWFRAME_EXPECT(book.check(101, 707) == ChecksumBook::Verdict::Unverifiable);
     RAWFRAME_EXPECT(book.divergences == 0);
-    RAWFRAME_EXPECT(book.check(100, 701) == ChecksumBook::Verdict::Diverged && book.divergences == 1);
+    // A thousand that do not match are said ten times: the first, and each time
+    // there are twice as many.
+    int said = 0;
+    for (int record = 0; record < 1000; ++record) {
+        RAWFRAME_EXPECT(book.check(100, 701) == ChecksumBook::Verdict::Diverged);
+        said += book.said() ? 1 : 0;
+    }
+    RAWFRAME_EXPECT(book.divergences == 1000 && said == 10);
 }
 
 RAWFRAME_TEST(AFloodIsHeldToTheRateLimit) {
