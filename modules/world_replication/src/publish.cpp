@@ -1008,7 +1008,12 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             settled = false;
             jumpOwed = jumpOwed || (jumps == value.component && !value.gone);
             // The player's own do not wait for a far client's answer: until
-            // they arrive, nothing confirms what it predicts.
+            // they arrive, nothing confirms what it predicts. And a change of
+            // them goes in the next state as well: where it is lost, each state
+            // after it is one that the client cannot arrive at, and corrects.
+            const std::uint64_t kRests = !kPlayer                              ? kWait
+                                         : replica.sentAt == replica.changedAt ? 1
+                                                                               : settings.resendAfter;
             const Candidate kCandidate{
                 .priority = replica.priority + (kPlayer ? kOwnedPriority : 1),
                 .present = kIndex,
@@ -1016,8 +1021,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
                 .bytes = recordBytes(
                     held.id, value.component + (value.gone ? settings.table.components.size() : 0), value.length),
                 .mapping = &held};
-            if (replica.sent && !replica.lost &&
-                tick.value - replica.sentAt < (kPlayer ? settings.resendAfter : kWait) &&
+            if (replica.sent && !replica.lost && tick.value - replica.sentAt < kRests &&
                 replica.same(kValue, value.gone)) {
                 if (withJumps[value.component] != 0) {
                     resting.push_back(kCandidate);

@@ -424,8 +424,9 @@ RAWFRAME_TEST(APublishLargerThanAnAcknowledgementIsSentOnce) {
     const auto kServer = scenario.server->statistics();
     RAWFRAME_EXPECT(scenario.mirrored() == kProps + 1);
     RAWFRAME_EXPECT(most > 65 * 1100 && most <= world_replication::kClientHolds);
-    // Both values of each and of the player, and none again.
-    RAWFRAME_EXPECT(kServer.recordsSent == 2 * (kProps + 1) && kServer.recordsResent == 0);
+    // Both values of each and of the player, and none again but the player's own,
+    // once.
+    RAWFRAME_EXPECT(kServer.recordsSent == (2 * (kProps + 1)) + 2 && kServer.recordsResent == 2);
 }
 
 RAWFRAME_TEST(WhatIsUnansweredIsNotSentWithoutEnd) {
@@ -716,6 +717,40 @@ RAWFRAME_TEST(PredictionRecoversFromLostInput) {
     const Position* server = scenario.firstPlayerPosition();
     RAWFRAME_EXPECT(shown != nullptr && server != nullptr && shown->x == server->x && shown->y == server->y);
     RAWFRAME_EXPECT(scenario.client->predictionStatistics().confirmed > 0);
+}
+
+RAWFRAME_TEST(ALostChangeOfASeldomValueIsCorrectedOnce) {
+    // Every second the server makes the player faster, or as fast as before, over
+    // links that lose a twentieth of all datagrams. The client cannot know: one
+    // correction each. Where the change is lost, each state after it is one more
+    // until the change comes again.
+    std::uint64_t changes = 0;
+    std::uint64_t corrected = 0;
+    for (std::uint64_t seed = 1; seed <= 8; ++seed) {
+        Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(40),
+                           .jitter = MonotonicDuration::fromMilliseconds(5),
+                           .datagramLossPerMillion = 50'000,
+                           .seed = seed},
+                          {.predicting = true, .hasty = true}};
+        for (int step = 0; step < 120; ++step) {
+            scenario.step(Steer{1, 0});
+        }
+        const std::uint64_t kBefore = scenario.client->predictionStatistics().rollbacks;
+        const auto kHaste = *scenario.schema->key<Haste>();
+        for (int step = 0; step < 1800; ++step) {
+            if (step % 60 == 0) {
+                Haste* const kIts = scenario.serverWorld.get(scenario.server->player(network::ConnectionId{1}), kHaste);
+                kIts->more = kIts->more > 0 ? 0.0F : 1.0F;
+                ++changes;
+            }
+            scenario.step(Steer{1, 0});
+        }
+        corrected += scenario.client->predictionStatistics().rollbacks - kBefore;
+    }
+    std::printf("%llu changes, corrected %llu times\n",
+                static_cast<unsigned long long>(changes),
+                static_cast<unsigned long long>(corrected));
+    RAWFRAME_EXPECT(corrected >= changes - 8 && corrected <= changes + (changes / 20));
 }
 
 RAWFRAME_TEST(InterestSendsWhatIsNearThePlayerAndAlwaysThePlayer) {

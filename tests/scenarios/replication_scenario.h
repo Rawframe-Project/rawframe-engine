@@ -47,6 +47,15 @@ struct Steer {
     float dy = 0;
 };
 
+/// How much faster than it steers something moves: the server alone changes it,
+/// and seldom.
+struct Haste {
+    static constexpr schema::ComponentTypeId kComponentTypeId =
+        schema::ComponentTypeId::fromText("51c8e0a7-2b94-4d63-8f1e-7a09d4c6b532");
+    static constexpr std::string_view kComponentName = "scenario.haste";
+    float more = 0;
+};
+
 /// Which entity something aims at: a reference that crosses as the
 /// receiver's name for the entity.
 struct Aim {
@@ -69,6 +78,12 @@ inline ComponentCodec steerCodec() {
             .fields = {{offsetof(Steer, dx), WireKind::F32}, {offsetof(Steer, dy), WireKind::F32}}};
 }
 
+inline ComponentCodec hasteCodec() {
+    return {.component = Haste::kComponentTypeId,
+            .size = sizeof(Haste),
+            .fields = {{offsetof(Haste, more), WireKind::F32}}};
+}
+
 inline ComponentCodec aimCodec() {
     return {.component = Aim::kComponentTypeId,
             .size = sizeof(Aim),
@@ -83,7 +98,7 @@ inline ComponentCodec jumpsCodec() {
 
 inline std::shared_ptr<const schema::SchemaRegistry> registry() {
     schema::RegistryBuilder builder;
-    builder.add<Position>().add<Steer>().add<Aim>().add<world::Jumps>();
+    builder.add<Position>().add<Steer>().add<Haste>().add<Aim>().add<world::Jumps>();
     return *builder.freeze();
 }
 
@@ -91,11 +106,13 @@ inline std::shared_ptr<const schema::SchemaRegistry> registry() {
 class Move final : public world::System {
 public:
     explicit Move(const schema::SchemaRegistry& registry)
-        : query_(*world::Query<world::Write<Position>, world::Read<Steer>>::resolve(registry)) {
+        : query_(*world::Query<world::Write<Position>, world::Read<Steer>>::resolve(registry)),
+          haste_(*registry.key<Haste>()) {
     }
     result::Status run(world::SystemContext& context) noexcept override {
-        query_.forEach(context.world, [](world::EntityHandle, Position& position, const Steer& steer) {
-            position.x += steer.dx;
+        query_.forEach(context.world, [&](world::EntityHandle entity, Position& position, const Steer& steer) {
+            const Haste* const kHaste = context.world.get(entity, haste_);
+            position.x += steer.dx * (1 + (kHaste != nullptr ? kHaste->more : 0));
             position.y += steer.dy;
         });
         return {};
@@ -105,6 +122,7 @@ public:
 
 private:
     world::Query<world::Write<Position>, world::Read<Steer>> query_;
+    schema::ComponentKey<Haste> haste_;
 };
 
 /// The player's side of Move, for the client to predict with: the same
@@ -117,6 +135,9 @@ public:
         }
         if (component == Steer::kComponentTypeId) {
             return std::as_bytes(std::span{&steer_, 1});
+        }
+        if (component == Haste::kComponentTypeId) {
+            return std::as_bytes(std::span{&haste_, 1});
         }
         return std::nullopt;
     }
@@ -132,13 +153,15 @@ public:
             std::memcpy(&position_.emplace(), value->data(), sizeof(Position));
         } else if (component == Steer::kComponentTypeId && value.has_value() && value->size() == sizeof steer_) {
             std::memcpy(&steer_, value->data(), sizeof steer_);
+        } else if (component == Haste::kComponentTypeId && value.has_value() && value->size() == sizeof haste_) {
+            std::memcpy(&haste_, value->data(), sizeof haste_);
         }
         return {};
     }
     result::Status step(std::span<const std::byte> input, world::TickIndex /*tick*/) override {
         std::memcpy(&steer_, input.data(), sizeof steer_);
         if (position_.has_value()) {
-            position_->x += steer_.dx;
+            position_->x += steer_.dx * (1 + haste_.more);
             position_->y += steer_.dy;
         }
         return {};
@@ -147,6 +170,7 @@ public:
 private:
     std::optional<Position> position_ = Position{};
     Steer steer_;
+    Haste haste_;
 };
 
 constexpr network::ProviderProfile kTransport{.maximumConnections = 8,
@@ -232,6 +256,8 @@ struct Options {
     /// Where everything the server sends is digested; it outlives the scenario.
     std::uint64_t* digest = nullptr;
     bool predicting = false;
+    /// The player has a Haste too, which a predicting client predicts by.
+    bool hasty = false;
     std::optional<world_replication::InterestSettings> interest;
     /// Districts streamed as units, outliving the scenario.
     const world_replication::StreamedUnits* units = nullptr;
@@ -286,10 +312,22 @@ inline std::vector<network::EventLaneDeclaration> lanesFor(const Options& option
 
 inline world_replication::ReplicationTable tableFor(const Options& options) {
     world_replication::ReplicationTable table{.components = {positionCodec(), steerCodec(), aimCodec()}};
+    if (options.hasty) {
+        table.components.push_back(hasteCodec());
+    }
     if (options.jumping) {
         table.components.push_back(jumpsCodec());
     }
     return table;
+}
+
+/// What a player that steers is made of, all of it predicted.
+inline std::vector<schema::ComponentTypeId> playerOf(const Options& options) {
+    std::vector<schema::ComponentTypeId> made = {Position::kComponentTypeId, Steer::kComponentTypeId};
+    if (options.hasty) {
+        made.push_back(Haste::kComponentTypeId);
+    }
+    return made;
 }
 
 /// Everything on both sides of one connection.
@@ -336,7 +374,7 @@ struct Scenario {
              .playerComponents =
                  options.aiming
                      ? std::vector{Position::kComponentTypeId, Steer::kComponentTypeId, Aim::kComponentTypeId}
-                     : std::vector{Position::kComponentTypeId, Steer::kComponentTypeId},
+                     : playerOf(options),
              .input = options.aiming ? aimCodec() : steerCodec(),
              .interest = std::move(options.interest),
              .units = options.units,
@@ -366,8 +404,7 @@ struct Scenario {
             {.table = tableFor(options),
              .input = options.aiming ? aimCodec() : steerCodec(),
              .prediction = options.predicting ? std::optional{world_replication::PredictionSettings{
-                                                    .predictor = &predictor,
-                                                    .predicted = {Position::kComponentTypeId, Steer::kComponentTypeId}}}
+                                                    .predictor = &predictor, .predicted = playerOf(options)}}
                                               : std::nullopt,
              .interpolation = options.interpolating ? std::optional{world_replication::InterpolationSettings{
                                                           .interpolated = options.shownBetween, .clock = &clock}}
