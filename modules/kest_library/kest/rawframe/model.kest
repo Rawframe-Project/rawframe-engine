@@ -16,11 +16,12 @@ module rawframe.model
 // color; an alpha of nought, a scale of nought, or mesh nought draws
 // nothing. A client puts the meshes and textures of the models it holds on
 // its graphics card before they are in view, in what each frame has left:
-// the nearest and largest first, and last those with an alpha or a scale of
-// nought. So a model that will show later names its mesh early and keeps a
-// scale of nought until then. `lift` raises the mesh that many meters along the pose's own
-// up, or lowers it below nought: where a mesh's origin is not the body's
-// middle, as a figure's feet below a body's middle.
+// the nearest and largest first, and last those that are hidden: by a
+// `Casting` of HIDDEN, or by an alpha or a scale of nought. So a model that
+// will show later names its mesh early and is HIDDEN until then, which keeps
+// its scale. `lift` raises the mesh that many meters along the pose's own up,
+// or lowers it below nought: where a mesh's origin is not the body's middle,
+// as a figure's feet below a body's middle.
 struct Model {
     mesh: u64
     scaleX: f32
@@ -138,9 +139,9 @@ struct Camera {
 // component, or one that replicates. What a `Camera` of these fields would
 // draw, and what casts shadows into it, is put on the graphics card before
 // anything else that is out of view, so a cut to it finds it there. A model
-// with a scale or an alpha of nought counts as it would be shown. The place
-// is the entity's pose's, the World's origin's or in the entity's axes, by
-// `anchor`, as a camera's is. Nothing is drawn for it.
+// that is HIDDEN, or has a scale or an alpha of nought, counts as it would be
+// shown. The place is the entity's pose's, the World's origin's or in the
+// entity's axes, by `anchor`, as a camera's is. Nothing is drawn for it.
 //
 // Name it early: at most some 4 MB go ahead in a frame, so a view of 100 MB
 // takes some 25 frames, half a second at 60 frames a second, and longer where

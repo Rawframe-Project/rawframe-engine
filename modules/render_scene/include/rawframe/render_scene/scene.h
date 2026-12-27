@@ -860,8 +860,9 @@ enum class NamedFor : std::uint8_t {
 
 /// A mesh and a material that a model or a plant of the World would draw, seen
 /// in this frame or not, each pair once or a few times: what a device should hold
-/// before a view turns to it. A model with a scale or an alpha of nought is
-/// named too, with a size of nought.
+/// before a view turns to it. One that is `Casts::Hidden`, or has a scale or an
+/// alpha of nought, is named too, with a size of nought unless a view to come
+/// would show it.
 struct SceneNamed {
     std::uint64_t mesh = 0;
     /// Its place among the frame's materials.
@@ -1022,8 +1023,8 @@ struct SceneFrame {
     std::vector<MirrorAsked> mirrorsAsked;
     std::shared_ptr<std::optional<std::uint32_t>> mirrorsSeen;
     std::size_t mirrorsBent = 0;
-    /// Drawing nothing: mesh nought, alpha nought, or a scale of nought, or
-    /// only casting shadows.
+    /// Drawing nothing: mesh nought, alpha nought, or a scale of nought,
+    /// `Casts::Hidden`, or only casting shadows.
     std::size_t hidden = 0;
     /// A value not finite, or a kind of casting there is not; and the first
     /// entity of the latter, with its mesh.
