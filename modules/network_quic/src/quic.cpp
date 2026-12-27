@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <limits>
@@ -182,9 +183,20 @@ public:
         }
         {
             std::unique_lock lock{core_->mutex};
-            core_->finished.wait(lock, [this] {
+            const auto kLetGo = [this] {
                 return core_->liveHandles == 0;
-            });
+            };
+            // A second for the peers to hear of it. How long MsQuic would wait
+            // for one hangs on what that one says of its way here.
+            if (!core_->finished.wait_for(lock, std::chrono::seconds{1}, kLetGo)) {
+                for (const auto& [id, connection] : core_->connections) {
+                    if (connection->handle != nullptr) {
+                        core_->api->ConnectionShutdown(
+                            connection->handle, QUIC_CONNECTION_SHUTDOWN_FLAG_SILENT, kGoneCode);
+                    }
+                }
+                core_->finished.wait(lock, kLetGo);
+            }
         }
         if (core_->serverConfiguration != nullptr) {
             core_->api->ConfigurationClose(core_->serverConfiguration);
