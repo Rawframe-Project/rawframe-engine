@@ -83,6 +83,12 @@ struct ProviderProfile {
     /// peers are trusted with them. A browser's connection and one on loopback
     /// end either way.
     bool receivingWaits = false;
+    /// Whether the owner says whom it has admitted (`Provider::admitted`). Where
+    /// every place is taken, the newest then takes the place of the oldest that
+    /// is not admitted, from the address that holds most of those; it ends as
+    /// `Refused`. So nobody keeps others out with connections that say nothing.
+    /// Off, one more is refused, and none makes room.
+    bool newestFirst = false;
 };
 
 /// Why a connection ended, as its peer and its owner are told.
@@ -124,6 +130,10 @@ struct Event {
     StreamId stream;
     std::vector<std::byte> bytes;
     CloseReason reason = CloseReason::Closed;
+    /// Accepted: whose network it came from, a home's or that of a rented
+    /// server, as a number that says no more than whether two are the same.
+    /// Nought where the transport does not know.
+    std::uint64_t from = 0;
 };
 
 /// What a provider counted. Monotonic totals.
@@ -159,6 +169,10 @@ public:
     [[nodiscard]] virtual std::size_t pendingBytes(ConnectionId connection, StreamId stream) const noexcept = 0;
     /// Queues one datagram, which may be lost, duplicated, or reordered.
     [[nodiscard]] virtual result::Status sendDatagram(ConnectionId connection, std::span<const std::byte> bytes) = 0;
+    /// The owner has let a connection in, so it no longer makes room for others
+    /// (`ProviderProfile::newestFirst`).
+    virtual void admitted(ConnectionId) noexcept {
+    }
     /// Ends a connection. Both sides see `Closed`; bytes already queued may
     /// still arrive before it.
     virtual void close(ConnectionId connection) noexcept = 0;

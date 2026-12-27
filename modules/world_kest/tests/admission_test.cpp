@@ -56,8 +56,9 @@ network::Hello hello(std::string_view session, std::string_view ticket) {
     return network::Hello{.requestedSession = bytes(session), .ticket = bytes(ticket)};
 }
 
-std::optional<network::RejectReason> verdict(std::string_view session, std::string_view ticket) {
-    const auto kRefusal = plan->admit(hello(session, ticket));
+std::optional<network::RejectReason>
+verdict(std::string_view session, std::string_view ticket, std::uint64_t from = 0) {
+    const auto kRefusal = plan->admit(hello(session, ticket), from);
     return kRefusal.has_value() ? std::optional{kRefusal->reason} : std::nullopt;
 }
 
@@ -137,6 +138,24 @@ RAWFRAME_TEST(AGamesRuleDecidesWhoJoins) {
     RAWFRAME_EXPECT(reasons.said.size() == 3 && reasons.said[0].contains("gate.kest") &&
                     reasons.said[1].contains("does not name") &&
                     reasons.said[2].contains("the session and the ticket alone"));
+    // Whoever asks again and again for a rule that spends all of its steps has
+    // it asked for a twentieth of the time, and who comes a moment later is let in.
+    std::size_t asked = 0;
+    for (int knock = 0; knock < 1000; ++knock) {
+        const std::size_t kSaid = reasons.said.size();
+        RAWFRAME_EXPECT(verdict("loop", "pass") == network::RejectReason::Unavailable);
+        asked += reasons.said.size() - kSaid;
+    }
+    RAWFRAME_EXPECT(asked > 0 && asked <= 14 && verdict("solo", "pass") == network::RejectReason::Unavailable);
+    run.clock.advance(execution::MonotonicDuration::fromMilliseconds(100));
+    RAWFRAME_EXPECT(verdict("solo", "pass") == std::nullopt);
+    // One network has no more than its share of that, so others are let in.
+    run.clock.advance(execution::MonotonicDuration::fromSeconds(1));
+    for (int knock = 0; knock < 1000; ++knock) {
+        RAWFRAME_EXPECT(verdict("loop", "pass", 7) == network::RejectReason::Unavailable);
+    }
+    RAWFRAME_EXPECT(verdict("solo", "pass", 7) == network::RejectReason::Unavailable &&
+                    verdict("solo", "pass", 8) == std::nullopt);
     run.composition->stop();
     plan = nullptr;
 }

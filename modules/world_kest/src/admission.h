@@ -5,6 +5,7 @@
 // admit. rawframe.admission, the engine's Kest module, says its shape and
 // what it answers.
 
+#include "rawframe/execution/time.h"
 #include "rawframe/kest/doors.h"
 #include "rawframe/kest/machine.h"
 #include "rawframe/kest/program.h"
@@ -12,6 +13,7 @@
 #include "rawframe/result/result.h"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -44,8 +46,12 @@ public:
 
     /// On the Host thread: a rejection, or none to admit. A rule that fails
     /// or answers what rawframe.admission does not name refuses the client
-    /// as unavailable, and is counted.
-    [[nodiscard]] std::optional<network::Reject> admit(const network::Hello& hello) noexcept;
+    /// as unavailable, and is counted. Whoever knocks has it asked, so the
+    /// steps all of its calls take are held to a twentieth of the thread's
+    /// time, and those for one `from` (network::Event) to a quarter of that:
+    /// past it a client is refused as unavailable and it is not asked.
+    [[nodiscard]] std::optional<network::Reject>
+    admit(const network::Hello& hello, std::uint64_t from, execution::MonotonicInstant now) noexcept;
 
     /// Rule calls that failed or answered out of turn, and why the last did.
     [[nodiscard]] std::uint64_t failures() const noexcept {
@@ -73,6 +79,11 @@ private:
     /// Copies the program may write through; a lend is never of the hello.
     std::vector<std::uint8_t> session_;
     std::vector<std::uint8_t> ticket_;
+    std::uint64_t fuelPerCall_ = 0;
+    /// When the steps taken so far are paid for, at so many a second.
+    execution::MonotonicInstant paid_;
+    /// The same for each network that asked lately, at a quarter as many.
+    std::map<std::uint64_t, execution::MonotonicInstant> paidFrom_;
     std::uint64_t failures_ = 0;
     std::string report_;
 };

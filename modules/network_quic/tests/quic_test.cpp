@@ -8,6 +8,7 @@
 #include "rawframe/network_quic/quic.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -146,14 +147,15 @@ using AddressLength = socklen_t;
 /// can stop carrying anything either way, as a path gone quiet.
 class Relay {
 public:
-    explicit Relay(std::uint16_t server) {
+    /// `at` is the address it speaks to the server from, one of the loopback's.
+    explicit Relay(std::uint16_t server, std::uint32_t at = INADDR_LOOPBACK) {
         server_.sin_family = AF_INET;
         server_.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         server_.sin_port = htons(server);
         socket_ = ::socket(AF_INET, SOCK_DGRAM, 0);
         sockaddr_in address{};
         address.sin_family = AF_INET;
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_addr.s_addr = htonl(at);
         AddressLength length = sizeof(address);
         ::bind(socket_, reinterpret_cast<sockaddr*>(&address), sizeof(address));
         ::getsockname(socket_, reinterpret_cast<sockaddr*>(&address), &length);
@@ -487,6 +489,61 @@ RAWFRAME_TEST(AFullListenerRefuses) {
     }));
     const Event* gone = find(firstEvents, EventKind::Closed);
     RAWFRAME_EXPECT(gone != nullptr && gone->reason == CloseReason::PeerGone);
+}
+
+RAWFRAME_TEST(OneAddressKeepsNobodyOut) {
+    Pair pair;
+    network::ProviderProfile places = kProfile;
+    places.maximumConnections = 3;
+    places.newestFirst = true;
+    auto server = *pair.server->provider(places);
+    auto loud = *pair.client->provider(kProfile);
+    auto quiet = *pair.client->provider(kProfile);
+    const std::uint16_t kPort = listening(*server);
+    std::vector<Event> serverEvents;
+    std::vector<Event> loudEvents;
+    std::vector<Event> quietEvents;
+    const auto kCount = [](const std::vector<Event>& events, EventKind kind) {
+        return std::ranges::count(events, kind, &Event::kind);
+    };
+    // Accepted, and `closed` in all have made room by then.
+    const auto kJoins = [&](network::Provider& who, const std::string& at, std::ptrdiff_t closed) {
+        const auto kBefore = kCount(serverEvents, EventKind::Accepted);
+        RAWFRAME_EXPECT(who.connect({at}).has_value());
+        RAWFRAME_EXPECT(
+            pumpUntil({{server.get(), &serverEvents}, {loud.get(), &loudEvents}, {quiet.get(), &quietEvents}}, [&] {
+                return kCount(serverEvents, EventKind::Accepted) == kBefore + 1 &&
+                       kCount(serverEvents, EventKind::Closed) == closed &&
+                       kCount(loudEvents, EventKind::Closed) == closed;
+            }));
+        return serverEvents[static_cast<std::size_t>(
+                                std::ranges::find(serverEvents, EventKind::Accepted, &Event::kind) -
+                                serverEvents.begin())]
+            .connection;
+    };
+    // The first is let in; of those after it, the oldest makes room for the next.
+    server->admitted(kJoins(*loud, endpointAt(kPort), 0));
+    kJoins(*loud, endpointAt(kPort), 0);
+    kJoins(*loud, endpointAt(kPort), 0);
+    kJoins(*loud, endpointAt(kPort), 1);
+    // Another address finds a place, and keeps it however many more come from
+    // the first. A Mac's loopback has the one address.
+#if !defined(__APPLE__)
+    const Relay kRelay{kPort, INADDR_LOOPBACK + 1};
+    kJoins(*quiet, "127.0.0.2:" + std::to_string(kRelay.port()), 2);
+    kJoins(*loud, endpointAt(kPort), 3);
+    kJoins(*loud, endpointAt(kPort), 4);
+    RAWFRAME_EXPECT(find(quietEvents, EventKind::Closed) == nullptr);
+#endif
+    std::vector<std::uint64_t> out;
+    for (const Event& kEvent : serverEvents) {
+        if (kEvent.kind == EventKind::Closed) {
+            RAWFRAME_EXPECT(kEvent.reason == CloseReason::Refused);
+            out.push_back(kEvent.connection.value);
+        }
+    }
+    RAWFRAME_EXPECT(!out.empty() && std::ranges::is_sorted(out) &&
+                    out.front() != find(serverEvents, EventKind::Accepted)->connection.value);
 }
 
 // A listener speaks one application protocol, its ALPN: a game's

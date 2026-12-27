@@ -55,7 +55,7 @@ network::Hello hello() {
                           .maximumFrame = 65536};
 }
 
-std::optional<network::Reject> ticketCheck(const network::Hello& offered, void*) noexcept {
+std::optional<network::Reject> ticketCheck(const network::Hello& offered, std::uint64_t, void*) noexcept {
     if (offered.ticket.size() == 2 && offered.ticket[0] == std::byte{'o'}) {
         return std::nullopt;
     }

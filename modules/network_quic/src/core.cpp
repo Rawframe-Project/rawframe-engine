@@ -2,6 +2,8 @@
 
 #include "rawframe/base/assert.h"
 
+#include <array>
+#include <cstring>
 #include <mutex>
 #include <string_view>
 #include <utility>
@@ -15,6 +17,26 @@ using network::EventKind;
 using network::StreamId;
 
 namespace {
+
+/// What `sourceOf` holds of a network's own division, in bits.
+constexpr unsigned kInside = 16;
+
+/// Where a connection comes from: an IPv6 address's first 64 bits, a home, of
+/// which the first 48 are the most that one customer is given; and an IPv4
+/// address whole, which is both.
+std::uint64_t sourceOf(const QUIC_ADDR& address) noexcept {
+    std::array<std::uint8_t, 8> bytes{};
+    if (QuicAddrGetFamily(&address) == QUIC_ADDRESS_FAMILY_INET) {
+        std::memcpy(bytes.data(), &address.Ipv4.sin_addr, 4);
+    } else {
+        std::memcpy(bytes.data(), &address.Ipv6.sin6_addr, bytes.size());
+    }
+    std::uint64_t source = 0;
+    for (const std::uint8_t kByte : bytes) {
+        source = (source << 8U) | kByte;
+    }
+    return source;
+}
 
 /// Closes a stream MsQuic has finished with. On a MsQuic thread, inside one of
 /// its callbacks, so the close does not wait.
@@ -50,7 +72,7 @@ void arrivedOnWeb(Core& core, Connection& connection, Stream& stream, std::span<
     }
     if (arrived.opened) {
         connection.announced = true;
-        core.deliver(connection, Event{.kind = EventKind::Accepted});
+        core.deliver(connection, Event{.kind = EventKind::Accepted, .from = connection.source >> kInside});
     }
     if (!arrived.bytes.empty() && connection.announced) {
         deliverStreamBytes(core, connection, stream, std::move(arrived.bytes));
@@ -101,30 +123,81 @@ CloseReason peerReason(QUIC_UINT62 code) noexcept {
         return CloseReason::QueueExhausted;
     case kGoneCode:
         return CloseReason::PeerGone;
+    case kRefusedCode:
+        return CloseReason::Refused;
     default:
         return CloseReason::Closed;
     }
 }
 
 /// MsQuic has finished with a connection: every stream is closed, and nothing
-/// more arrives on it. The owner hears `Closed` if it ever knew of it.
+/// more arrives on it.
 void finishConnection(Core& core, Connection& connection) noexcept {
     while (!connection.streams.empty()) {
         closeStream(core, connection.streams.begin()->second);
     }
     core.api->ConnectionClose(connection.handle);
     connection.handle = nullptr;
-    connection.open = false;
+    core.end(connection, std::nullopt);
+    std::erase(core.leaving, connection.id);
     --core.liveHandles;
-    if (connection.announced || connection.connector) {
-        core.deliver(connection, Event{.kind = EventKind::Closed, .reason = connection.reason});
-    } else {
+    // The owner has yet to read that it ended, if it knew of it.
+    if (connection.queuedEvents == 0) {
         core.connections.erase(connection.id);
     }
     core.finished.notify_all();
 }
 
 } // namespace
+
+bool Core::makeRoom(std::uint64_t source) noexcept {
+    if (holdsMost()) {
+        return false;
+    }
+    if (open < profile.maximumConnections) {
+        return true;
+    }
+    // None waits where the newest does not go first.
+    if (waiting.empty()) {
+        return false;
+    }
+    // Who holds the most, the one that asks counted with what it asks for; of
+    // two that hold as many, who has the oldest. First by customer, then by home.
+    struct Holder {
+        std::uint64_t key = 0;
+        std::size_t held = 0;
+        std::uint64_t oldest = 0;
+    };
+    const auto kMost = [this, source](unsigned inside, std::optional<std::uint64_t> within) {
+        std::optional<Holder> most;
+        std::optional<Holder> at;
+        const auto kWeigh = [&] {
+            if (at.has_value() &&
+                (!most.has_value() || at->held > most->held || (at->held == most->held && at->oldest < most->oldest))) {
+                most = at;
+            }
+        };
+        for (const auto& [kFrom, ids] : waiting) {
+            if (within.has_value() && kFrom >> kInside != *within) {
+                continue;
+            }
+            const std::uint64_t kKey = kFrom >> inside;
+            if (!at.has_value() || at->key != kKey) {
+                kWeigh();
+                at = Holder{.key = kKey, .held = source >> inside == kKey ? 1U : 0U, .oldest = *ids.begin()};
+            }
+            at->held += ids.size();
+            at->oldest = std::min(at->oldest, *ids.begin());
+        }
+        kWeigh();
+        return *most;
+    };
+    const Holder kHome = kMost(0, kMost(kInside, std::nullopt).key);
+    Connection* out = find(kHome.oldest);
+    RAWFRAME_ASSERT(out != nullptr, "a waiting connection is one of the open ones");
+    shutDown(*out, CloseReason::Refused, kRefusedCode);
+    return true;
+}
 
 void releaseSending(Core& core, Sending* sending) noexcept {
     if (Connection* connection = core.find(sending->connection)) {
@@ -246,7 +319,8 @@ QUIC_STATUS connectionCallback(HQUIC, void* context, QUIC_CONNECTION_EVENT* even
         } else if (connection->open) {
             connection->announced = true;
             core.deliver(*connection,
-                         Event{.kind = connection->connector ? EventKind::Connected : EventKind::Accepted});
+                         Event{.kind = connection->connector ? EventKind::Connected : EventKind::Accepted,
+                               .from = connection->source >> kInside});
         }
         break;
     }
@@ -264,11 +338,11 @@ QUIC_STATUS connectionCallback(HQUIC, void* context, QUIC_CONNECTION_EVENT* even
     }
     case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT:
         connection->noteReason(transportReason(*event));
-        connection->open = false;
+        core.end(*connection, std::nullopt);
         break;
     case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_PEER:
         connection->noteReason(peerReason(event->SHUTDOWN_INITIATED_BY_PEER.ErrorCode));
-        connection->open = false;
+        core.end(*connection, std::nullopt);
         break;
     case QUIC_CONNECTION_EVENT_SHUTDOWN_COMPLETE:
         finishConnection(core, *connection);
@@ -329,7 +403,8 @@ QUIC_STATUS listenerCallback(HQUIC, void* context, QUIC_LISTENER_EVENT* event) n
     const std::lock_guard kLock{core.mutex};
     // Refusing here sends CONNECTION_REFUSED, which the connector hears as
     // `Refused` before it was ever connected.
-    if (core.stopping || core.openConnections() >= core.profile.maximumConnections) {
+    const std::uint64_t kSource = sourceOf(*event->NEW_CONNECTION.Info->RemoteAddress);
+    if (core.stopping || !core.makeRoom(kSource)) {
         return QUIC_STATUS_CONNECTION_REFUSED;
     }
     const HQUIC kHandle = event->NEW_CONNECTION.Connection;
@@ -343,8 +418,13 @@ QUIC_STATUS listenerCallback(HQUIC, void* context, QUIC_LISTENER_EVENT* event) n
     connection->core = &core;
     connection->id = core.nextConnection++;
     connection->handle = kHandle;
+    connection->source = kSource;
+    if (core.profile.newestFirst) {
+        core.waiting[kSource].insert(connection->id);
+    }
     core.api->SetCallbackHandler(kHandle, reinterpret_cast<void*>(&connectionCallback), connection.get());
     ++core.liveHandles;
+    ++core.open;
     core.connections.emplace(connection->id, std::move(connection));
     return QUIC_STATUS_SUCCESS;
 }
@@ -378,6 +458,11 @@ HQUIC openConfiguration(const QUIC_API_TABLE& api,
     quic.PeerUnidiStreamCount =
         static_cast<std::uint16_t>(browsers ? std::min(kStreams + kH3PeerStreams, 65'535) : kStreams);
     quic.IsSet.PeerUnidiStreamCount = 1;
+    if ((static_cast<unsigned>(credential.Flags) & static_cast<unsigned>(QUIC_CREDENTIAL_FLAG_CLIENT)) != 0) {
+        // A client waits as long as MsQuic would have it; a server does not (askForProof).
+        quic.HandshakeIdleTimeoutMs = 10'000;
+        quic.IsSet.HandshakeIdleTimeoutMs = 1;
+    }
     quic.DatagramReceiveEnabled = 1;
     quic.IsSet.DatagramReceiveEnabled = 1;
     if (profile.receivingWaits) {

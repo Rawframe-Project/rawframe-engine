@@ -59,6 +59,8 @@ struct Connection {
     std::vector<LaneStream> incoming;
     std::vector<LaneStream> outgoing;
     execution::MonotonicInstant deadline;
+    /// `Event::from` of one a server accepted.
+    std::uint64_t from = 0;
     std::optional<StreamId> control;
     /// The control stream's preface: sent, on the client; read, on the server.
     bool prefaced = false;
@@ -265,8 +267,8 @@ public:
                 provider_->close(event.connection);
                 return;
             }
-            connections_[event.connection.value] =
-                Connection{.phase = Phase::AwaitingHello, .deadline = kNow + profile_.admissionTimeout};
+            connections_[event.connection.value] = Connection{
+                .phase = Phase::AwaitingHello, .deadline = kNow + profile_.admissionTimeout, .from = event.from};
             return;
         case EventKind::Connected: {
             const auto kFound = connections_.find(event.connection.value);
@@ -523,7 +525,7 @@ public:
         } else if (serverSettings_.maximumAdmitted != 0 && admitted() >= serverSettings_.maximumAdmitted) {
             refusal = Reject{.reason = RejectReason::Capacity, .message = "the server is full"};
         } else if (serverSettings_.admit != nullptr) {
-            refusal = serverSettings_.admit(*hello, serverSettings_.admitContext);
+            refusal = serverSettings_.admit(*hello, state.from, serverSettings_.admitContext);
         }
         std::vector<std::byte> answer(512);
         Writer writer{answer};
@@ -562,6 +564,7 @@ public:
         }
         state.phase = Phase::Active;
         state.epoch = accept.connectionEpoch;
+        provider_->admitted(connection);
         into.push_back(SessionEvent{.kind = SessionEventKind::Admitted,
                                     .connection = connection,
                                     .accept = accept,

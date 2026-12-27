@@ -121,7 +121,8 @@ public:
     virtual void attach(const InterestHistory* history) noexcept = 0;
     /// The game's own admission rule, asked on the Host thread
     /// after the engine's checks: a rejection, or none to admit.
-    [[nodiscard]] virtual std::optional<network::Reject> admit(const network::Hello& hello) noexcept = 0;
+    [[nodiscard]] virtual std::optional<network::Reject> admit(const network::Hello& hello,
+                                                               std::uint64_t from) noexcept = 0;
 };
 
 inline constexpr composition::Capability<ReplicationPlan> kReplicationPlan{"rawframe.replication.plan"};

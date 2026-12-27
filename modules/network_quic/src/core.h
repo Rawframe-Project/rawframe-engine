@@ -4,6 +4,7 @@
 // threads reach through callback contexts, and the callbacks themselves.
 // Split from the provider's own calls (quic.cpp) along that seam.
 
+#include "rawframe/base/assert.h"
 #include "rawframe/base/threads.h"
 #include "rawframe/network/provider.h"
 #include "rawframe/network_quic/quic.h"
@@ -17,11 +18,13 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 // The global execution configuration is a preview feature of the
 // MsQuic this engine pins; the library takes it whatever the header shows.
 #define QUIC_API_ENABLE_PREVIEW_FEATURES 1
 #include <msquic.h>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace rawframe::network_quic {
@@ -30,6 +33,7 @@ namespace rawframe::network_quic {
 constexpr QUIC_UINT62 kClosedCode = 0;
 constexpr QUIC_UINT62 kQueueExhaustedCode = 1;
 constexpr QUIC_UINT62 kGoneCode = 2;
+constexpr QUIC_UINT62 kRefusedCode = 3;
 
 // The transport error a server sends when its listener refuses (RFC 9000).
 constexpr QUIC_UINT62 kConnectionRefusedError = 0x2;
@@ -77,6 +81,8 @@ struct Connection {
     bool announced = false;
     /// The owner may still use it: no close asked for, no shutdown begun.
     bool open = true;
+    /// Where a listener took it from (sourceOf).
+    std::uint64_t source = 0;
     network::CloseReason reason = network::CloseReason::Closed;
     bool reasonKnown = false;
     std::uint64_t bidirectionalOpened = 0;
@@ -118,8 +124,16 @@ struct Core {
     bool stopping = false;
     std::uint64_t nextConnection = 1;
     std::map<std::uint64_t, std::unique_ptr<Connection>> connections;
-    /// Connections MsQuic still holds a handle for.
+    /// With `newestFirst`, the open connections that are not admitted, oldest
+    /// first, by where they came from.
+    std::map<std::uint64_t, std::set<std::uint64_t>> waiting;
+    /// Connections MsQuic still holds a handle for, and those of them that are
+    /// open.
     std::size_t liveHandles = 0;
+    std::size_t open = 0;
+    /// Those that have ended and that MsQuic holds until their peer has heard of
+    /// it, oldest first.
+    std::deque<std::uint64_t> leaving;
     std::deque<network::Event> inbound;
     network::ProviderStatistics statistics;
     /// Across every connection: bytes of events waiting, and bytes handed to
@@ -127,10 +141,10 @@ struct Core {
     std::size_t queuedBytesInAll = 0;
     std::size_t sendingBytesInAll = 0;
 
-    [[nodiscard]] std::size_t openConnections() const noexcept {
-        return static_cast<std::size_t>(std::count_if(connections.begin(), connections.end(), [](const auto& entry) {
-            return entry.second->handle != nullptr;
-        }));
+    /// Whether MsQuic holds so many that one more has to wait: those that are
+    /// open, those that leave (`end`), and a few that are being let go.
+    [[nodiscard]] bool holdsMost() const noexcept {
+        return liveHandles >= 2 * profile.maximumConnections + 16;
     }
 
     [[nodiscard]] bool fits(const Connection& connection, std::size_t bytes) const noexcept {
@@ -163,19 +177,66 @@ struct Core {
         inbound.push_back(std::move(event));
     }
 
-    /// Starts ending a connection: the peer hears `code`, the owner hears
-    /// `why` once MsQuic has finished with it.
+    /// Ends a connection: the peer hears `code`, the owner `why`.
     void shutDown(Connection& connection, network::CloseReason why, QUIC_UINT62 code) noexcept {
         // A browser hears HTTP/3's codes; Rawframe's own mean nothing to it.
         if (connection.web != nullptr && code < kH3NoError) {
             code = kH3NoError;
         }
         connection.noteReason(why);
+        end(connection, code);
+    }
+
+    /// The end of a connection, by whichever side: its place is free and the owner
+    /// is told, both at once, so the two count the same. MsQuic goes on holding it
+    /// until its peer has heard of the end (`code`, where this side ends it), for
+    /// as long as what that peer says of its way here has it wait. So that nobody
+    /// fills the server with those, the oldest go without a word where there are
+    /// more than places, and one never admitted where there are half as many.
+    void end(Connection& connection, std::optional<QUIC_UINT62> code) {
+        if (!connection.open) {
+            return;
+        }
         connection.open = false;
-        if (connection.handle != nullptr) {
-            api->ConnectionShutdown(connection.handle, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, code);
+        --open;
+        const bool kNeverIn = settle(connection);
+        if (connection.announced || connection.connector) {
+            deliver(connection, network::Event{.kind = network::EventKind::Closed, .reason = connection.reason});
+        }
+        if (connection.handle == nullptr) {
+            return;
+        }
+        if (kNeverIn && leaving.size() >= profile.maximumConnections / 2) {
+            api->ConnectionShutdown(connection.handle, QUIC_CONNECTION_SHUTDOWN_FLAG_SILENT, code.value_or(0));
+            return;
+        }
+        if (code.has_value()) {
+            api->ConnectionShutdown(connection.handle, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, *code);
+        }
+        leaving.push_back(connection.id);
+        if (leaving.size() > profile.maximumConnections) {
+            const Connection* oldest = find(leaving.front());
+            leaving.pop_front();
+            RAWFRAME_ASSERT(oldest != nullptr && oldest->handle != nullptr, "MsQuic holds each that is leaving");
+            api->ConnectionShutdown(oldest->handle, QUIC_CONNECTION_SHUTDOWN_FLAG_SILENT, 0);
         }
     }
+
+    /// Takes a connection out of those that make room for others, if it is one.
+    bool settle(const Connection& connection) noexcept {
+        const auto kFound = waiting.find(connection.source);
+        if (kFound == waiting.end() || kFound->second.erase(connection.id) == 0) {
+            return false;
+        }
+        if (kFound->second.empty()) {
+            waiting.erase(kFound);
+        }
+        return true;
+    }
+
+    /// Whether one more connection from `source` finds a place, as
+    /// `ProviderProfile::newestFirst` says.
+    bool makeRoom(std::uint64_t source) noexcept;
 
     Connection* find(std::uint64_t id) noexcept {
         const auto kFound = connections.find(id);

@@ -714,12 +714,12 @@ public:
     std::size_t maximumMapped() const noexcept override {
         return game_.mapped;
     }
-    std::optional<network::Reject> admit(const network::Hello& hello) noexcept override {
+    std::optional<network::Reject> admit(const network::Hello& hello, std::uint64_t from) noexcept override {
         if (admission_ == nullptr) {
             return std::nullopt;
         }
         const std::uint64_t kFailures = admission_->failures();
-        auto refusal = admission_->admit(hello);
+        auto refusal = admission_->admit(hello, from, context_->clock().now());
         if (admission_->failures() != kFailures) {
             emitter_.log(diagnostics::Severity::Warning,
                          kAdmissionFailed,
