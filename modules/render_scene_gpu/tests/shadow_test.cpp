@@ -264,6 +264,17 @@ RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
         for (int each = 0; each < 1000 && (*made)->statistics().framesSoftlyLit < kUntil; ++each) {
             soft = drawn(**framer, **made, frame, kMeshes, {}, kLines);
         }
+        // The box on its way there: its shade goes with it, neither behind nor torn.
+        SceneFrame going = frame;
+        going.temporal.history = true;
+        std::optional<std::vector<std::byte>> passing;
+        for (int left = 20; left >= 0; --left) {
+            SceneDraw& box = going.draws.back();
+            box.previous = box.model;
+            box.model = frame.draws.back().model;
+            box.model[12] -= 0.1F * static_cast<float>(left);
+            passing = drawn(**framer, **made, going, kMeshes, {}, kLines);
+        }
         // The box gone, and the shadows with it.
         SceneFrame gone = frame;
         gone.draws.pop_back();
@@ -273,8 +284,8 @@ RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
         const auto kGone = drawn(**framer, **made, gone, kMeshes, {}, kLines);
         frame.lights3d[0].shadowSlots = 0;
         const auto kOpen = drawn(**framer, **made, frame, kMeshes, {}, kLines);
-        RAWFRAME_EXPECT(soft.has_value() && kGone.has_value() && kOpen.has_value());
-        if (!soft.has_value() || !kGone.has_value() || !kOpen.has_value()) {
+        RAWFRAME_EXPECT(soft.has_value() && passing.has_value() && kGone.has_value() && kOpen.has_value());
+        if (!soft.has_value() || !passing.has_value() || !kGone.has_value() || !kOpen.has_value()) {
             return;
         }
         const auto kLightAt = [](const std::vector<std::byte>& pixels, std::uint32_t x, std::uint32_t y) {
@@ -283,6 +294,8 @@ RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
         };
         float off = 0;
         float farthest = 0;
+        float behind = 0;
+        float brightest = 0;
         int places = 0;
         int half = 0;
         // Along the floor through the box's middle, but for the box itself.
@@ -298,6 +311,9 @@ RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
             const float kGot = kLightAt(*soft, x, kRow) / kLightAt(*kOpen, x, kRow);
             off += std::abs(kGot - kWanted);
             farthest = std::max(farthest, std::abs(kGot - kWanted));
+            const float kPassing = kLightAt(*passing, x, kRow) / kLightAt(*kOpen, x, kRow);
+            behind = std::max(behind, std::abs(kPassing - kGot));
+            brightest = std::max(brightest, kPassing);
             half += kWanted > 0.2F && kWanted < 0.8F ? 1 : 0;
             ++places;
         }
@@ -307,7 +323,13 @@ RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
                     static_cast<double>(off),
                     static_cast<double>(farthest),
                     half);
-        RAWFRAME_EXPECT(half > 2 && off < 0.02F && farthest < 0.15F);
+        std::printf("%s: %.3f at the most between the shade that goes and the one that stands, %.3f of the light\n",
+                    kSpot ? "spot" : "lamp",
+                    static_cast<double>(behind),
+                    static_cast<double>(brightest));
+        RAWFRAME_EXPECT(half > 2 && off < 0.02F && farthest < 0.15F && behind < 0.1F);
+        // Where it left there is no more light than without it.
+        RAWFRAME_EXPECT(brightest < 1.02F);
         // Where it was dark, all is light in the first picture without the box.
         const float kAfter = kLightAt(*kGone, 224, kRow) / kLightAt(*kOpen, 224, kRow);
         std::printf("%s: %.2f of the light in the first picture without the box\n",
