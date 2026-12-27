@@ -122,6 +122,18 @@ std::array<float, 2> panGains(std::uint32_t channels, float pan) noexcept {
     return {std::min(1.0F, 1.0F - pan), std::min(1.0F, 1.0F + pan)};
 }
 
+/// What a wave is `part` of the way from `at` to `next`, the samples before and
+/// after them given: a cubic through both whose slope at each is that between
+/// its neighbors. At nought it is `at` to the bit.
+float between(float before, float at, float next, float after, float part) noexcept {
+    const float kLeaves = (next - before) * 0.5F;
+    const float kArrives = (after - at) * 0.5F;
+    const float kRise = next - at;
+    const float kSquared = (3.0F * kRise) - (2.0F * kLeaves) - kArrives;
+    const float kCubed = kLeaves + kArrives - (2.0F * kRise);
+    return at + (part * (kLeaves + (part * (kSquared + (part * kCubed)))));
+}
+
 /// The owner's view of one voice.
 struct Slot {
     std::shared_ptr<const Clip> clip;
@@ -143,6 +155,10 @@ struct Voice {
     std::uint32_t channels = 1;
     std::uint32_t bus = 0;
     double position = 0;
+    /// Whether its loop has gone round, and of a stream the last frame it
+    /// passed: what lies before the frame it reads from.
+    bool round = false;
+    std::array<float, 2> passed{};
     float pitch = 1;
     float gain = 1;
     float currentGain = 0;
@@ -608,7 +624,13 @@ struct Mixer::State {
             } else if (frame >= kLength) {
                 return 0.0F;
             }
-            return clip.samples[(frame * clip.channels) + std::min<std::size_t>(channel, clip.channels - 1)];
+            return clip.samples[(frame * clip.channels) + channel];
+        };
+        const auto kBefore = [&kSample, &voice](std::size_t frame, std::size_t channel) {
+            if (voice.round && frame == voice.loopStart) {
+                return kSample(voice.loopEnd - 1, channel);
+            }
+            return frame == 0 ? 0.0F : kSample(frame - 1, channel);
         };
         for (std::size_t frame = 0; frame < frames; ++frame) {
             if (voice.loop && voice.position >= static_cast<double>(voice.loopEnd)) {
@@ -616,6 +638,7 @@ struct Mixer::State {
                 voice.position =
                     static_cast<double>(voice.loopStart) +
                     (kOver - (static_cast<double>(kSpan) * std::floor(kOver / static_cast<double>(kSpan))));
+                voice.round = true;
             } else if (voice.position >= static_cast<double>(kLength)) {
                 finish(voice);
                 return;
@@ -632,12 +655,18 @@ struct Mixer::State {
             const auto kPart = static_cast<float>(voice.position - static_cast<double>(kWhole));
             const float kGain = (kFrom + (kRamp * static_cast<float>(frame))) * voice.fade * voice.risen;
             voice.risen = std::min(1.0F, voice.risen + voice.riseStep);
-            for (std::size_t channel = 0; channel < 2; ++channel) {
-                const float kA = kSample(kWhole, channel);
-                const float kB = kSample(kWhole + 1, channel);
-                const float kSide = kSides[channel] + (kTurn[channel] * static_cast<float>(frame));
-                const float kValue = (kA + ((kB - kA) * kPart)) * kGain * kSide;
-                out[(frame * 2) + channel] += kValue;
+            std::array<float, 2> heard{};
+            for (std::size_t channel = 0; channel < clip.channels; ++channel) {
+                heard[channel] = kPart == 0 ? kSample(kWhole, channel)
+                                            : between(kBefore(kWhole, channel),
+                                                      kSample(kWhole, channel),
+                                                      kSample(kWhole + 1, channel),
+                                                      kSample(kWhole + 2, channel),
+                                                      kPart);
+            }
+            for (std::size_t side = 0; side < 2; ++side) {
+                const float kSide = kSides[side] + (kTurn[side] * static_cast<float>(frame));
+                out[(frame * 2) + side] += heard[std::min<std::size_t>(side, clip.channels - 1)] * kGain * kSide;
             }
             voice.position += kStep;
         }
@@ -661,7 +690,7 @@ struct Mixer::State {
             const auto kWhole = static_cast<std::size_t>(voice.position);
             const bool kEnded = stream.ended();
             const std::size_t kAvailable = stream.available();
-            if (kAvailable < kWhole + 2) {
+            if (kAvailable < kWhole + 3) {
                 if (kEnded && kAvailable <= kWhole) {
                     finish(voice);
                     return;
@@ -682,15 +711,24 @@ struct Mixer::State {
             const auto kPart = static_cast<float>(voice.position - static_cast<double>(kWhole));
             const float kGain = (kFrom + (kRamp * static_cast<float>(frame))) * voice.fade * voice.risen;
             voice.risen = std::min(1.0F, voice.risen + voice.riseStep);
-            const bool kLast = kAvailable < kWhole + 2;
+            // Past the last frame of one that has ended there is silence.
+            const auto kSample = [&stream, kAvailable](std::size_t at, std::uint32_t channel) {
+                return at < kAvailable ? stream.sample(at, channel) : 0.0F;
+            };
             for (std::uint32_t channel = 0; channel < 2; ++channel) {
-                const float kA = stream.sample(kWhole, channel);
-                const float kB = kLast ? 0.0F : stream.sample(kWhole + 1, channel);
+                const float kValue = between(kWhole == 0 ? voice.passed[channel] : stream.sample(kWhole - 1, channel),
+                                             stream.sample(kWhole, channel),
+                                             kSample(kWhole + 1, channel),
+                                             kSample(kWhole + 2, channel),
+                                             kPart);
                 const float kSide = sides[channel] + (turn[channel] * static_cast<float>(frame));
-                out[(frame * 2) + channel] += (kA + ((kB - kA) * kPart)) * kGain * kSide;
+                out[(frame * 2) + channel] += kValue * kGain * kSide;
             }
             voice.position += kStep;
             const auto kPassed = std::min(static_cast<std::size_t>(voice.position), kAvailable);
+            if (kPassed != 0) {
+                voice.passed = {stream.sample(kPassed - 1, 0), stream.sample(kPassed - 1, 1)};
+            }
             stream.consume(kPassed);
             voice.position -= static_cast<double>(kPassed);
         }
