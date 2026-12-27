@@ -836,15 +836,15 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     fs::remove(kGame / "first.loading");
     RAWFRAME_EXPECT(kCook().failures.empty());
 
-    // A material that samples a texture no line of the game names, whether the
-    // blob folds it or it needs a program: told by its path and the texture.
+    // A material that samples a texture no line of the game names, a canvas's
+    // or a surface's: told by its path and the texture.
     const std::string kPainted = readText(kGame / "runner.rfmaterial");
     const std::string kPaintedBy = readText(kGame / "runner.rfmaterial.rfmeta");
     for (const auto& [kFrom, kSampled, kImporter] : {std::tuple{fs::path{RAWFRAME_MATERIAL_SEEDS} / "glowing.canvas",
                                                                 std::string_view{"9f822820a44af4fc"},
                                                                 std::string_view{"rawframe.canvasmaterial"}},
-                                                     std::tuple{fs::path{RAWFRAME_SURFACE_SEEDS} / "faded.material",
-                                                                std::string_view{"a44ecb4a39ac5cc8"},
+                                                     std::tuple{fs::path{RAWFRAME_SURFACE_SEEDS} / "tiled.material",
+                                                                std::string_view{"9f822820a44af4fc"},
                                                                 std::string_view{"rawframe.material"}}}) {
         std::string text = readText(kFrom);
         writeText(kGame / "runner.rfmaterial", text);
