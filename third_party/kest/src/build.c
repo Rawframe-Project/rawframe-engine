@@ -412,6 +412,8 @@ _Static_assert(sizeof(KestTelemetry) == KEST_TELEMETRY_SIZE_1_0,
                "KestTelemetry ends where its last field does, as at 1.0");
 _Static_assert(sizeof(KestPause) == KEST_PAUSE_SIZE_1_0,
                "KestPause ends where its last field does, as at 1.0");
+_Static_assert(sizeof(KestReached) == KEST_REACHED_SIZE_1_0,
+               "KestReached ends where its last field does, as at 1.0");
 
 static KestBuild *finished(KestBuild *build, const KestBuildOptions *o);
 
@@ -1197,6 +1199,106 @@ bool kest_bound_from(KestBuild *build, const char *name, uint32_t frames,
     inside->stack_slots = a_chain_of(&turns, allowed);
     inside->call_depth = allowed;
     return true;
+}
+
+// What one function reaches of the host, or every function where `about` is
+// -1.
+typedef struct KestReachedBy {
+    int32_t about;
+    uint32_t count;
+    KestReached *reached;
+    KestReason why;
+    struct KestReachedBy *next;
+} KestReachedBy;
+
+// The answer about one function, worked out the first time anybody asks: a
+// host walks the list by position, and a walk of the calls for each of them
+// would be the same walk every time. NULL where there was no room for it.
+static const KestReachedBy *answer_about(KestBuild *build, int32_t about) {
+    for (const KestReachedBy *had = build->answered; had != NULL;
+         had = had->next) {
+        if (had->about == about) {
+            return had;
+        }
+    }
+    const KestModule *module = &build->module;
+    KestMark before = kest_arena_mark(build->arena);
+    KestReachedBy *answer = KEST_ARENA_ARRAY(build->arena, KestReachedBy, 1);
+    KestHostCall *calls = NULL;
+    bool held = answer != NULL;
+    if (held) {
+        memset(answer, 0, sizeof *answer);
+        answer->about = about;
+        held = kest_module_reaches(module, build->arena, about, &calls,
+                                   &answer->count, &answer->why);
+    }
+    if (held && answer->count > 0) {
+        answer->reached =
+            KEST_ARENA_ARRAY(build->arena, KestReached, answer->count);
+        held = answer->reached != NULL;
+    }
+    for (uint32_t i = 0; held && i < answer->count; i++) {
+        const KestHostCall *call = &calls[i];
+        const char **through =
+            KEST_ARENA_ARRAY(build->arena, const char *, call->through_count);
+        held = through != NULL;
+        for (uint32_t t = 0; held && t < call->through_count; t++) {
+            through[t] = module->functions[call->through[t]]->wrote;
+        }
+        KestReached *one = &answer->reached[i];
+        *one = (KestReached){
+            .size = sizeof(KestReached),
+            .name = module->externs[call->host].name,
+            .through = through,
+            .file = call->source == NULL ? NULL : call->source->path,
+            .at = call->host,
+            .through_count = call->through_count,
+        };
+        if (call->source != NULL) {
+            kest_source_locate(call->source, call->call.offset, &one->line,
+                               &one->column);
+        }
+    }
+    if (!held) {
+        kest_arena_rewind(build->arena, before);
+        return NULL;
+    }
+    answer->next = build->answered;
+    build->answered = answer;
+    return answer;
+}
+
+bool kest_reaches(KestBuild *build, const char *name, uint32_t which,
+                  KestReached *reached, KestReason *why) {
+    KestReason ignored;
+    if (why == NULL) {
+        why = &ignored;
+    }
+    why->reach = KEST_REACH_UNASKED;
+    why->where = NULL;
+    if (build == NULL || reached == NULL ||
+        reached->size < KEST_REACHED_SIZE_1_0 || !build->compiled) {
+        return false;
+    }
+    int32_t about = -1;
+    if (name != NULL) {
+        about = kest_module_entry(&build->module, name);
+        if (about < 0) {
+            why->reach = KEST_REACH_NO_NAME;
+            return false;
+        }
+    }
+    const KestReachedBy *answer = answer_about(build, about);
+    if (answer == NULL) {
+        why->reach = KEST_REACH_NO_ROOM;
+        return false;
+    }
+    *why = answer->why;
+    if (which >= answer->count) {
+        return false;
+    }
+    return kest_sized_give(reached, KEST_REACHED_SIZE_1_0,
+                           &answer->reached[which], sizeof(KestReached));
 }
 
 static KestRuntime *start(KestBuild *build, const KestHost *host,

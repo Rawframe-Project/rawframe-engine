@@ -73,6 +73,9 @@ struct KestBuild {
     // The one walk of the whole program, taken as the build is finished and
     // handed to everybody who asks, machines included.
     KestWalk walked;
+    // What each function somebody asked about reaches of the host, kept for
+    // whoever asks for the next of them, and whose names a host may hold.
+    struct KestReachedBy *answered;
     // Whether the bodies are written as C as well as as bytecode, and what
     // came out. Said between opening a build and compiling it: the two
     // backends read one body each time one is made, and a body is let go

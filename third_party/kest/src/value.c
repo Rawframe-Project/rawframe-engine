@@ -2558,6 +2558,248 @@ static void cycle_walk(const KestModule *module, uint32_t from, uint8_t *state,
     }
 }
 
+// Where a walk of the calls from one function has been. `from` is one more than
+// the function that led to each, or nought where the walk began, and `queue`
+// the functions it got to, in the order it did.
+typedef struct {
+    const KestModule *module;
+    uint8_t *seen;
+    uint32_t *from;
+    uint32_t *queue;
+    uint32_t queued;
+    // For each layout, a bit for each set of promises a call through a value
+    // of that type has been followed under: the second such call enters what
+    // the first did.
+    uint8_t *followed;
+} Reaching;
+
+static void reach_one(Reaching *r, uint32_t which, uint32_t from) {
+    if (which >= r->module->count || r->module->functions[which] == NULL ||
+        r->seen[which]) {
+        return;
+    }
+    r->seen[which] = 1;
+    r->from[which] = from;
+    r->queue[r->queued++] = which;
+}
+
+// Every function a call through a value of this type may enter, which is what
+// the machine asks before it enters one: of the type, and keeping what the
+// type and the calling body promise.
+static void reach_values(Reaching *r, uint32_t caller, uint32_t type) {
+    const KestModule *module = r->module;
+    uint32_t kept = module->functions[caller]->called & KEST_KEEPS_ALL;
+    if (type >= module->layout_count || (r->followed[type] >> kept & 1) != 0) {
+        return;
+    }
+    r->followed[type] = (uint8_t)(r->followed[type] | 1u << kept);
+    uint32_t owed = module->called_as[type] | kept;
+    for (uint32_t i = 0; i < module->count; i++) {
+        if (!ever_a_value(module, i)) {
+            continue;
+        }
+        uint32_t has = module->functions[i]->called;
+        if ((((has ^ owed) & ~KEST_KEEPS_ALL) | (owed & ~has)) == 0) {
+            reach_one(r, i, caller + 1);
+        }
+    }
+}
+
+// Types still to be looked into, and those that were, each once: a type may
+// hold itself through an array, a store or a `ref`.
+typedef struct {
+    KestArena *arena;
+    const KestType **at;
+    uint32_t count;
+    uint32_t room;
+    bool starved;
+} Types;
+
+static void look_into(Types *types, const KestType *type) {
+    if (type == NULL || types->starved) {
+        return;
+    }
+    // A type that is a number or text holds nothing, and is what most are.
+    if (type->tag != KEST_T_FN && type->tag != KEST_T_STRUCT &&
+        type->tag != KEST_T_ENUM && type->element == NULL) {
+        return;
+    }
+    uint32_t mask = types->room - 1;
+    if (types->count * 2 >= types->room) {
+        uint32_t room = types->room == 0 ? 32 : types->room * 2;
+        const KestType **grown =
+            KEST_ARENA_ARRAY(types->arena, const KestType *, (size_t)room * 2);
+        if (grown == NULL) {
+            types->starved = true;
+            return;
+        }
+        memset(grown, 0, sizeof *grown * room * 2);
+        mask = room - 1;
+        // The list first and the table that finds one in it behind it.
+        for (uint32_t i = 0; i < types->count; i++) {
+            grown[i] = types->at[i];
+            uint32_t slot = (uint32_t)((uintptr_t)types->at[i] >> 4) & mask;
+            while (grown[room + slot] != NULL) {
+                slot = (slot + 1) & mask;
+            }
+            grown[room + slot] = types->at[i];
+        }
+        types->at = grown;
+        types->room = room;
+    }
+    uint32_t slot = (uint32_t)((uintptr_t)type >> 4) & mask;
+    while (types->at[types->room + slot] != NULL) {
+        if (types->at[types->room + slot] == type) {
+            return;
+        }
+        slot = (slot + 1) & mask;
+    }
+    types->at[types->room + slot] = type;
+    types->at[types->count++] = type;
+}
+
+// Whether a door is handed a function, by itself or inside of what it takes. A
+// host calls one with `kest_call`, so what runs under the door is what it
+// chooses.
+static bool takes_a_function(const Reaching *r, KestArena *scratch,
+                             const KestExtern *door, bool *starved) {
+    Types types = {.arena = scratch};
+    for (uint16_t p = 0; p < door->takes_count; p++) {
+        look_into(&types, r->module->layouts[door->takes[p]].type);
+    }
+    for (uint32_t i = 0; i < types.count && !types.starved; i++) {
+        const KestType *type = types.at[i];
+        if (type->tag == KEST_T_FN) {
+            return true;
+        }
+        look_into(&types, type->element);
+        for (uint32_t m = 0;
+             type->tag == KEST_T_STRUCT && m < type->member_count; m++) {
+            look_into(&types, type->members[m].type);
+        }
+        for (uint32_t c = 0; type->tag == KEST_T_ENUM && c < type->case_count;
+             c++) {
+            for (uint32_t p = 0; p < type->cases[c].payload_count; p++) {
+                look_into(&types, type->cases[c].payload[p]);
+            }
+        }
+    }
+    *starved = *starved || types.starved;
+    return false;
+}
+
+// The way from where the walk began to `which`, outermost first.
+static bool way_to(const Reaching *r, KestArena *arena, uint32_t which,
+                   KestHostCall *call) {
+    call->through_count = 1;
+    for (uint32_t at = which; r->from[at] != 0; at = r->from[at] - 1) {
+        call->through_count++;
+    }
+    call->through = KEST_ARENA_ARRAY(arena, uint32_t, call->through_count);
+    if (call->through == NULL) {
+        return false;
+    }
+    uint32_t at = which;
+    for (uint32_t left = call->through_count; left > 0; left--) {
+        call->through[left - 1] = at;
+        at = left > 1 ? r->from[at] - 1 : at;
+    }
+    return true;
+}
+
+bool kest_module_reaches(const KestModule *module, KestArena *arena,
+                         int32_t only, KestHostCall **calls, uint32_t *count,
+                         KestReason *why) {
+    *calls = NULL;
+    *count = 0;
+    why->reach = KEST_REACH_KNOWN;
+    why->where = NULL;
+    if (module->count == 0 || module->extern_count == 0) {
+        return true;
+    }
+    why->reach = KEST_REACH_NO_ROOM;
+    // The answer first and the walk's own lists in an arena under it, which
+    // goes back whole.
+    KestHostCall *found =
+        KEST_ARENA_ARRAY(arena, KestHostCall, module->extern_count);
+    KestArena *scratch = kest_arena_new_under(arena);
+    if (found == NULL || scratch == NULL) {
+        kest_arena_free(scratch);
+        return false;
+    }
+    Reaching r = {
+        .module = module,
+        .seen = KEST_ARENA_ARRAY(scratch, uint8_t, module->count),
+        .from = KEST_ARENA_ARRAY(scratch, uint32_t, module->count),
+        .queue = KEST_ARENA_ARRAY(scratch, uint32_t, module->count),
+        .followed =
+            KEST_ARENA_ARRAY(scratch, uint8_t, module->layout_count + 1),
+    };
+    if (r.seen == NULL || r.from == NULL || r.queue == NULL ||
+        r.followed == NULL) {
+        kest_arena_free(scratch);
+        return false;
+    }
+    memset(found, 0, sizeof *found * module->extern_count);
+    memset(r.seen, 0, module->count);
+    memset(r.followed, 0, module->layout_count);
+    if (only >= 0) {
+        reach_one(&r, (uint32_t)only, 0);
+    }
+    for (uint32_t i = 0; only < 0 && i < module->count; i++) {
+        reach_one(&r, i, 0);
+    }
+    uint32_t valued = 0;
+    bool whole = true;
+    // Nearest first, so the first way found to anything is the shortest. A body
+    // that calls is never written into another, so every call is in the code
+    // of the function it was written in.
+    for (uint32_t next = 0; whole && next < r.queued; next++) {
+        uint32_t which = r.queue[next];
+        const KestChunk *chunk = module->functions[which];
+        for (uint32_t at = 0; whole && at < chunk->code_count;
+             at += kest_op_wide(chunk->code[at])) {
+            uint8_t op = chunk->code[at];
+            if (op == KEST_OP_CALL) {
+                reach_one(&r, read_u16(chunk, at + 1), which + 1);
+            } else if (op == KEST_OP_CALL_VALUE) {
+                valued = valued == 0 ? which + 1 : valued;
+                reach_values(&r, which, read_u16(chunk, at + 5));
+            } else if (op == KEST_OP_CALL_HOST) {
+                uint32_t host = read_u16(chunk, at + 1);
+                KestHostCall *call =
+                    host < module->extern_count ? &found[host] : NULL;
+                if (call != NULL && call->through == NULL) {
+                    call->host = host;
+                    call->call = (KestSpan){kest_chunk_origin(chunk, at), 1};
+                    call->source = chunk->source;
+                    whole = way_to(&r, arena, which, call);
+                    bool starved = false;
+                    if (valued == 0 &&
+                        takes_a_function(&r, scratch, &module->externs[host],
+                                         &starved)) {
+                        valued = which + 1;
+                    }
+                    whole = whole && !starved;
+                }
+            }
+        }
+    }
+    kest_arena_free(scratch);
+    if (!whole) {
+        return false;
+    }
+    for (uint32_t i = 0; i < module->extern_count; i++) {
+        if (found[i].through != NULL) {
+            found[(*count)++] = found[i];
+        }
+    }
+    *calls = found;
+    why->reach = valued == 0 ? KEST_REACH_KNOWN : KEST_REACH_VALUE;
+    why->where = valued == 0 ? NULL : module->functions[valued - 1]->name;
+    return true;
+}
+
 // Whether this body reaches a host function without going through a call:
 // the first step of the closure below.
 static bool calls_a_host(const KestChunk *chunk) {

@@ -910,6 +910,7 @@ _Static_assert(offsetof(KestLaid, seen) == 0 &&
 #define KEST_TELEMETRY_SIZE_1_0                                                \
     (offsetof(KestTelemetry, copied) + sizeof(uint64_t))
 #define KEST_PAUSE_SIZE_1_0 (offsetof(KestPause, free_bytes) + sizeof(uint64_t))
+#define KEST_REACHED_SIZE_1_0 (offsetof(KestReached, column) + sizeof(uint32_t))
 
 typedef struct {
     KestArena *arena;
@@ -1045,6 +1046,26 @@ typedef struct {
 KEST_MUST_READ bool kest_module_cycles(const KestModule *module,
                                        KestArena *arena, int32_t only,
                                        bool to_host, KestTurns *turns);
+
+// A host function that a walk of the calls got to: which, where the call is
+// written, and the functions it went through, by index, outermost first.
+typedef struct {
+    uint32_t host;
+    KestSpan call;
+    const KestSource *source;
+    uint32_t *through;
+    uint32_t through_count;
+} KestHostCall;
+
+// Every host function that `only` can reach, or any function where it is -1, in
+// the order the module has them, each by the shortest way. `calls` is the
+// arena's. `why` is `KEST_REACH_VALUE` with the first function met that calls
+// through a value, which may enter one the host hands in, or that hands one to
+// the host, and `KEST_REACH_KNOWN` where none does. False where there was no
+// room.
+bool kest_module_reaches(const KestModule *module, KestArena *arena,
+                         int32_t only, KestHostCall **calls, uint32_t *count,
+                         KestReason *why);
 
 bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
                        uint32_t *stack_slots, uint32_t *call_depth,

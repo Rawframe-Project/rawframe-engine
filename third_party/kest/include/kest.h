@@ -19,13 +19,13 @@ extern "C" {
 #define KEST_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define KEST_VERSION_MINOR 25
+#define KEST_VERSION_MINOR 26
 // x-release-please-end
 // x-release-please-start-patch
-#define KEST_VERSION_PATCH 1
+#define KEST_VERSION_PATCH 0
 // x-release-please-end
 // x-release-please-start-version
-#define KEST_VERSION_STRING "0.25.1"
+#define KEST_VERSION_STRING "0.26.0"
 // x-release-please-end
 
 // What shape the JSON every command writes is in, which is a different thing
@@ -576,6 +576,55 @@ bool kest_needs_from(KestBuild *build, const char *name, KestLimits *inside,
 bool kest_bound_from(KestBuild *build, const char *name, uint32_t frames,
                      KestLimits *inside, KestReason *why);
 
+// A host function that one of the program's can reach, and how. `size` is the
+// host's to set, as `KestLimits.size` is.
+//
+// `through` is the shortest way there, `through_count` names long: the function
+// asked about first and the one that calls the host last, which is one name
+// where they are the same, each as a report of a fault names it. `file`, `line`
+// and `column` are where that call is written, as a diagnostic says them. All
+// of it is the build's and stands as long as the build does.
+typedef struct {
+    size_t size;
+    // Its name, and its place among those `kest_build_extern` gives.
+    const char *name;
+    const char *const *through;
+    const char *file;
+    uint32_t at;
+    uint32_t through_count;
+    uint32_t line;
+    uint32_t column;
+} KestReached;
+
+// Which host functions `name` can reach, itself and through what it calls, by
+// position: a host walks from zero until false. They come in the order
+// `kest_build_extern` has them, each once. Before there is a machine, a host
+// that gives each entry its own set of host functions learns here which of
+// them the entry can ask for, and a reader what it can touch.
+//
+// It says what may be reached and not what will be: a call on one branch
+// counts. A call through a function value may enter every function of its type
+// that the program makes a value of, and each of those is counted too.
+//
+// `why` says how far that answer goes, past the last one as well:
+// `KEST_REACH_KNOWN` for every call the program makes, and `KEST_REACH_VALUE`
+// where a function it reaches, which `why->where` names, calls through a value
+// or hands a function to the host, itself or inside of what it hands over. A
+// host that gives the program a function to call, or calls the one it was
+// handed, has to ask about that one too. `KEST_REACH_NO_NAME` and
+// `KEST_REACH_NO_ROOM` are as for `kest_needs_of`, and answer false.
+//
+// What a host function does is the host's to know and not the program's: one
+// that calls back in with `kest_call` reaches what the entry it calls does, and
+// nothing here says so. The answer is read out of the build's code and kept
+// with the build, so it is asked with every byte that was written over
+// (`kest_code_of`) put back, and from one thread, before others use the build.
+//
+// `name` may be NULL for every function the program defines, and then `through`
+// is the one function that calls it.
+bool kest_reaches(KestBuild *build, const char *name, uint32_t which,
+                  KestReached *reached, KestReason *why);
+
 // The machine, while it is running. A host function is handed one so that it
 // can give the program a view of memory the host owns.
 typedef struct KestRuntime KestRuntime;
@@ -638,8 +687,8 @@ bool kest_text(KestRuntime *runtime, const char *bytes, uint32_t length,
 //
 // The build's memory. One thread, while no other uses the build:
 // - what is asked by the name of a function: `kest_needs_of`,
-//   `kest_needs_from` and the bounds beside them, and `kest_bound_from` without
-//   a name too;
+//   `kest_needs_from`, the bounds beside them and `kest_reaches`, and
+//   `kest_bound_from` without a name too;
 // - `kest_build_capability`, for the name it hands back.
 //
 // The program itself, for every machine of the build at once:
