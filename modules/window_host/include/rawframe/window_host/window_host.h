@@ -152,6 +152,8 @@ private:
     /// was made for, and the root last handed to the window.
     bool accessible_ = true;
     bool accessAsked_ = false;
+    /// What a platform that is read unasked is given, until it is.
+    std::optional<ui::AccessSettings> accessAtStart_;
     ui::AccessPlatform accessPlatform_ = ui::AccessPlatform::Copy;
     void* accessView_ = nullptr;
     void* accessRoot_ = nullptr;
