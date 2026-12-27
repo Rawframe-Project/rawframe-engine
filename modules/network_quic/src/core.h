@@ -118,6 +118,18 @@ struct Core {
     HQUIC serverConfiguration = nullptr;
     HQUIC clientConfiguration = nullptr;
 
+    Core() = default;
+    Core(const Core&) = delete;
+    Core& operator=(const Core&) = delete;
+    /// Once MsQuic holds none of its connections any more.
+    ~Core() {
+        for (HQUIC each : {serverConfiguration, clientConfiguration}) {
+            if (each != nullptr) {
+                api->ConfigurationClose(each);
+            }
+        }
+    }
+
     base::Mutex mutex;
     base::Condition finished;
     HQUIC listener = nullptr;
