@@ -4,7 +4,9 @@
 #if defined(_WIN32)
 #include <algorithm>
 #include <array>
+#include <cwchar>
 #include <dxgi.h>
+#include <iterator>
 #include <string_view>
 #include <utility>
 #include <windows.h>
@@ -33,7 +35,8 @@ std::vector<std::string> cardsOfWindows() {
             DXGI_ADAPTER_DESC1 described{};
             if (SUCCEEDED(adapter->GetDesc1(&described)) && (described.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
                 std::ranges::find(kNoCards, described.VendorId) == kNoCards.end()) {
-                const std::wstring_view kWide{described.Description};
+                const std::wstring_view kWide{described.Description,
+                                              wcsnlen(described.Description, std::size(described.Description))};
                 std::string name(kWide.size() * 3, '\0');
                 name.resize(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8,
                                                                          0,

@@ -442,9 +442,12 @@ private:
                              "no graphics card has the name render.adapter asks for: the usual one is used",
                              {diagnostics::field("wanted", settings_->adapter), diagnostics::field("found", found)});
             }
-            emitter_.log(diagnostics::Severity::Info,
+            // A picture or two a second, where nobody asked for it.
+            const bool kSlow = device_->adapter()->software && settings_->adapters != Adapters::Software;
+            emitter_.log(kSlow ? diagnostics::Severity::Warning : diagnostics::Severity::Info,
                          kReady,
-                         "the device is ready",
+                         kSlow ? "the device is ready, but the processor draws: no graphics card could be used"
+                               : "the device is ready",
                          {diagnostics::field("adapter", device_->adapter()->name),
                           diagnostics::field("found", found),
                           diagnostics::field("software", device_->adapter()->software),

@@ -493,9 +493,8 @@ struct Device::State {
         return left();
     }
 
-    /// Where rasterizers alone are listed, the system's graphics cards count as
-    /// refused: Maul RHI leaves out one that is below what it needs, or that
-    /// cannot present to the window.
+    /// Where rasterizers alone are listed, the system's graphics cards that are
+    /// too old for Maul RHI, which leaves them out, count as refused.
     void refuseUnlisted() {
         if (!refused.empty() || !std::ranges::all_of(serving, &Serving::software)) {
             return;
@@ -508,12 +507,12 @@ struct Device::State {
         }
 #else
         for (VulkanSeen& each : vulkanDevicesSeen()) {
-            if (each.card) {
+            // One new enough is left out where it cannot present to the window,
+            // as under Xvfb: it refused nothing, and a rasterizer may draw.
+            if (each.card && !each.enough) {
                 refused.push_back({.name = std::move(each.name),
                                    .why = "it offers Vulkan " + each.version +
-                                          (each.enough ? ", but cannot show this window's pictures, or lacks a part "
-                                                         "the engine needs"
-                                                       : " where 1.3 is needed: the card or its driver is too old")});
+                                          " where 1.3 is needed: the card or its driver is too old"});
             }
         }
 #endif
