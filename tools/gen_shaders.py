@@ -77,6 +77,7 @@
 #        tools/gen_shaders.py --fetch-sdk <directory>
 
 import ast
+import ctypes
 import glob
 import hashlib
 import importlib.util
@@ -90,6 +91,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import urllib.request
 import uuid
 import zipfile
@@ -446,6 +449,46 @@ def check(root):
     for problem in found:
         print(f"gen_shaders --check: {problem}")
     return 1 if found else 0
+
+
+def endWithParent():
+    """Ends with the cook that started this one, however that ends: the tool
+    under way is ended and none starts after it, so what runs here leaves by its
+    own way and clears its folders."""
+    parent = int(os.environ.get("RAWFRAME_PARENT") or 0)
+    if parent == 0:
+        return
+    ended = threading.Event()
+    running = []
+
+    class Tool(subprocess.Popen):
+        def __init__(self, *given, **named):
+            if ended.is_set():
+                sys.exit("gen_shaders: the cook that asked is no more")
+            super().__init__(*given, **named)
+            running[:] = [each for each in running if each.returncode is None] + [self]
+
+    def watch():
+        if os.name == "nt":
+            system = ctypes.WinDLL("kernel32")
+            system.OpenProcess.restype = ctypes.c_void_p
+            # SYNCHRONIZE, and no end to the wait.
+            held = system.OpenProcess(0x00100000, False, parent)
+            if held:
+                system.WaitForSingleObject(ctypes.c_void_p(held), 0xFFFFFFFF)
+        else:
+            while os.getppid() == parent:
+                time.sleep(0.25)
+        ended.set()
+        # Again and again: one may have been starting.
+        while True:
+            for tool in list(running):
+                tool.kill()
+            time.sleep(0.25)
+
+    # Maul RHI's scripts run tools too.
+    subprocess.Popen = Tool
+    threading.Thread(target=watch, daemon=True).start()
 
 
 def run(*command, cwd=None):
@@ -915,7 +958,7 @@ def besideSlang(slangc, material, into):
             shutil.copytree(os.path.join(ROOT, part), os.path.join(work, part))
         ended = subprocess.run([sys.executable, "-B", os.path.join(work, "tools", "gen_shaders.py"), "--material",
                                 material, os.path.abspath(into)], capture_output=True, text=True,
-                               env=os.environ | {"RAWFRAME_SLANGC": slangc})
+                               env=os.environ | {"RAWFRAME_SLANGC": slangc, "RAWFRAME_PARENT": str(os.getpid())})
         # What it says of a file is said of the one that was copied.
         for told, to in ((ended.stdout, sys.stdout), (ended.stderr, sys.stderr)):
             to.write(told.replace(work, ROOT).replace(work.replace(os.sep, "/"), ROOT))
@@ -939,6 +982,7 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--program-scene":
         writeProgramScene(sys.argv[2])
         return
+    endWithParent()
     flags = strictFlags()
     checkSlang()
     # `--material <source> <directory>`: each linked container built with
