@@ -47,11 +47,12 @@ static const int kSteps = 6;
 // How many texels of its square a lamp's light is followed on the picture.
 static const float kNear = 4.0;
 static const int kReach = 2;
-// How far apart, in texels, the five by five places lie by which a shade is seen
-// to have gone on; and by how much this frame's and those before must differ over
-// them all for it to have begun to, and to have. Over fewer places the noise of a
-// shade that stands passes for that, and it flickers.
-static const int kApart = 3;
+// How far apart, in texels, the three by three places lie by which a shade is
+// seen to have gone on, as far as what is found is smoothed about each; and by
+// how much this frame's and those before must differ over them all for it to have
+// begun to, and to have. Over fewer places the noise of a shade that stands
+// passes for that, and it flickers.
+static const int kApart = 5;
 static const float2 kGone = float2(0.02, 0.05);
 
 [shader("vertex")]
@@ -394,24 +395,30 @@ float4 join(Bare bare) : SV_Target0
     // from what stood there before all to one side, the shade has gone on, and
     // the frames before are moved by as much. They are not given up for what the
     // several find: that would keep a small shade blurred once it stands again.
+    const float3 stoodHere = sum / weight;
+    // In the light, or wholly in the shade, there is nothing to go on.
+    if (all(most - least < float3(0.01)) && all(abs(stoodHere - here.rgb) < float3(0.01)))
+    {
+        return here;
+    }
     float3 differs = float3(0.0);
     float count = 0.0;
     const float2 parts = then - low;
     const float3 normal = surfaces.Load(int3(at * 2, 0)).xyz;
-    for (int place = 0; place < 25; ++place)
+    for (int place = 0; place < 9; ++place)
     {
-        const int2 aside = int2(place % 5 - 2, place / 5 - 2);
+        const int2 aside = int2(place % 3 - 1, place / 3 - 1);
         const int2 one = at + kApart * aside;
         // Read at whole texels, on this side or that of the place as often as it
         // lies between them, so that over them all none of its way is lost.
-        const float2 turns = (float2(float(place), float((place * 7) % 25)) + 0.5) / 25.0;
+        const float2 turns = (float2(float(place), float((place * 4) % 9)) + 0.5) / 9.0;
         const float2 beyond = float2(parts.x < turns.x ? 0.0 : 1.0, parts.y < turns.y ? 0.0 : 1.0);
         const int2 past = int2(low + beyond) + kApart * aside;
         if (all(one >= int2(0)) && all(one < int2(size)) && all(past >= int2(0)) && all(past < int2(size)))
         {
             const float4 seen = found.Load(int3(one, 0));
             const float4 stood = kept.Load(int3(past, 0));
-            const float near = exp(-float(aside.x * aside.x + aside.y * aside.y) / 4.8);
+            const float near = exp(-float(aside.x * aside.x + aside.y * aside.y) / 1.2);
             const bool same = max(abs(seen.a - here.a), abs(stood.a - here.a)) < 0.03 * here.a &&
                               dot(surfaces.Load(int3(one * 2, 0)).xyz, normal) > 0.9;
             const float counts = same ? near : 0.0;
@@ -421,7 +428,7 @@ float4 join(Bare bare) : SV_Target0
     }
     const float3 off = differs / max(count, 1e-3);
     const float gone = smoothstep(kGone.x, kGone.y, max(abs(off.r), max(abs(off.g), abs(off.b))));
-    const float3 before = clamp(sum / weight + gone * off, least - shades.state.z, most + shades.state.z);
+    const float3 before = clamp(stoodHere + gone * off, least - shades.state.z, most + shades.state.z);
     return float4(lerp(before, here.rgb, shades.state.y), here.a);
 }
 
