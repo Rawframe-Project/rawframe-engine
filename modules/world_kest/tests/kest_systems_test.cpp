@@ -9,11 +9,13 @@
 #include "rawframe/world_kest/errors.h"
 #include "rawframe/world_kest/kest_systems.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace rawframe;
@@ -287,13 +289,24 @@ RAWFRAME_TEST(ShapesAreCheckedBeforeAnythingRuns) {
     const auto kRefusedAtCreate = [](std::span<const KestSystemDeclaration> declarations) {
         return !KestSystems::create({.program = program(), .limits = kLimits, .systems = declarations}).has_value();
     };
+    // Whose function is meant, for one who reads the refusal in a game of two hundred systems.
+    const auto kRefusedByName = [](std::span<const KestSystemDeclaration> declarations) {
+        const auto kMade = KestSystems::create({.program = program(), .limits = kLimits, .systems = declarations});
+        const auto kSays = [&kMade](std::string_view key, std::string_view value) {
+            return std::ranges::any_of(kMade.error().context(), [&](const result::ContextField& field) {
+                return field.key == key && field.value == value;
+            });
+        };
+        return !kMade.has_value() && kSays("system", declarations[0].identity) &&
+               kSays("function", declarations[0].entry);
+    };
     // An entry taking fewer arrays than the columns lend.
     const std::array<KestSystemDeclaration, 1> kShort = {
         KestSystemDeclaration{.identity = "game.fragile", .entry = "fragile", .columns = kMotion}};
-    RAWFRAME_EXPECT(kRefusedAtCreate(kShort));
+    RAWFRAME_EXPECT(kRefusedByName(kShort));
     const std::array<KestSystemDeclaration, 1> kNoEntry = {
         KestSystemDeclaration{.identity = "game.none", .entry = "absent", .columns = kFragile}};
-    RAWFRAME_EXPECT(kRefusedAtCreate(kNoEntry));
+    RAWFRAME_EXPECT(kRefusedByName(kNoEntry));
     constexpr std::array<KestColumn, 1> kUnknownType = {
         KestColumn{.component = Position::kComponentTypeId, .element = "Absent", .access = world::Access::Write}};
     const std::array<KestSystemDeclaration, 1> kNoType = {

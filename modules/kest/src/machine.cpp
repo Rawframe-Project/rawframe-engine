@@ -568,9 +568,11 @@ result::Result<Entry> Machine::entry(std::string_view name) {
     std::int32_t index = -1;
     if (!kest_entry(state_->runtime, kName.c_str(), &index)) {
         letReportGo(state_->runtime);
-        return refuse(result::ErrorClass::NotFound,
-                      KestError::UnknownEntry,
-                      "the program defines no one function of this name to call");
+        return std::unexpected<result::Error>{refuse(result::ErrorClass::NotFound,
+                                                     KestError::UnknownEntry,
+                                                     "the program defines no one function of this name to call")
+                                                  .error()
+                                                  .withContext("function", name)};
     }
     return Entry{.index = index, .frameSlots = kest_frame_slots(state_->runtime, index)};
 }

@@ -50,7 +50,7 @@ Scripts never mutate the World directly. Structural changes (`World.create`, `Wo
 
 A client that draws runs two more kinds of Kest code over its mirror of the server's World:
 
-- **Present systems** (`present` lines) write presentation components a client attaches to the entities it mirrors (`presentation` lines): looks, cameras, emitters. They are never replicated, predicted, or on a server.
+- **Present systems** (`present` lines) write presentation components: looks, cameras, emitters. A `presentation` line names them: with `on`, a client attaches them to the mirrored entities that have a component, or to its own player; without it, the systems insert them themselves. They are never replicated, predicted, or on a server.
 - **The sample function** (`sample` line) reads committed input actions and fills the player's input component, and sends commands. A server never opens it.
 
 A system marked `predicted` runs on predicting clients too, over the player alone ([prediction.md](prediction.md)).

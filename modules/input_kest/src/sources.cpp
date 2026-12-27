@@ -448,9 +448,11 @@ public:
         RAWFRAME_TRY_ASSIGN(machine_, kest::Machine::start(shared.program, table, kest::Trust::Trusted, shared.limits));
         auto entry = machine_->entry(shared.entry);
         if (!entry.has_value()) {
-            return refuse(result::ErrorClass::InvalidArgument,
-                          InputKestError::BadSample,
-                          "the sample program has no function of the entry's name");
+            return std::unexpected<result::Error>{refuse(result::ErrorClass::InvalidArgument,
+                                                         InputKestError::BadSample,
+                                                         "the sample program has no function of the entry's name")
+                                                      .error()
+                                                      .withContext("function", shared.entry)};
         }
         entry_ = *entry;
         frame_.assign(std::max<std::size_t>(entry_.frameSlots, 1), kest::Value{});
