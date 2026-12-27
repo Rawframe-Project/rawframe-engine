@@ -382,7 +382,8 @@ mrhiResult mrhiDevice_SubmitFrame(mrhiDevice* device, mrhiRequestId* tokenOut)
     // another named no budget.
     if (status == mrhi_errorCapacity &&
         (budget == mrhi_diagnosticSubmitMemory || budget == mrhi_diagnosticSubmitDescriptors ||
-         budget == mrhi_diagnosticSubmitScratch || budget == mrhi_diagnosticSubmitCommandLists))
+         budget == mrhi_diagnosticSubmitScratch || budget == mrhi_diagnosticSubmitCommandLists ||
+         budget == mrhi_diagnosticSubmitKernel))
     {
         mrhiRecordDiagnostic(&device->diagnostics, budget);
     }

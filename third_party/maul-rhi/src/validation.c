@@ -496,7 +496,8 @@ MRHI_NODISCARD static bool IsHandle(const void* handles, uint64_t handle)
 MRHI_NODISCARD static bool IsSubmitBudget(mrhiDiagnosticCode code)
 {
     return code == mrhi_diagnosticSubmitMemory || code == mrhi_diagnosticSubmitDescriptors ||
-           code == mrhi_diagnosticSubmitScratch || code == mrhi_diagnosticSubmitCommandLists;
+           code == mrhi_diagnosticSubmitScratch || code == mrhi_diagnosticSubmitCommandLists ||
+           code == mrhi_diagnosticSubmitKernel;
 }
 
 static mrhiResult SubmitFrame(void* self, const mrhiDriverFrame* frame, uint64_t tag,

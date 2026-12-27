@@ -23,11 +23,13 @@ cbuffer Shape : register(b0)
 ByteAddressBuffer arguments : register(t0);
 RWByteAddressBuffer guarded : register(u0);
 
-// Whether a times b stays within 32 bits, and the product when it does.
-bool Times(uint a, uint b, out uint product)
+// Whether a times b stays within 32 bits, for a b of 16 bits. By products of
+// halves and not by a division, which the compiler of a graphics card's
+// driver may not take.
+bool Fits(uint a, uint b)
 {
-    product = a * b;
-    return a == 0 || b <= 0xFFFFFFFFu / a;
+    uint high = (a >> 16) * b + ((a & 0xFFFFu) * b >> 16);
+    return high >> 16 == 0;
 }
 
 [RootSignature(GUARD_ROOT)]
@@ -35,12 +37,12 @@ bool Times(uint a, uint b, out uint product)
 void main()
 {
     uint3 counts = arguments.Load3(first);
-    bool fits = counts.x <= most && counts.y <= most && counts.z <= most;
-    uint workgroups = 0;
-    uint total = 0;
-    bool grouped = Times(counts.x, counts.y, workgroups) && Times(workgroups, counts.z, total);
-    uint threads = 0;
-    bool spread = grouped && Times(total, invocations, threads);
-    fits = fits && ((indices & 1u) == 0 || grouped) && ((indices & 2u) == 0 || spread);
+    // `most` has 16 bits and `invocations` fewer. So counts within it have
+    // too, and the product of two fits; past it nothing else matters.
+    bool within = counts.x <= most && counts.y <= most && counts.z <= most;
+    uint plane = counts.x * counts.y;
+    bool grouped = Fits(plane, counts.z);
+    bool spread = grouped && Fits(plane * counts.z, invocations);
+    bool fits = within && ((indices & 1u) == 0 || grouped) && ((indices & 2u) == 0 || spread);
     guarded.Store3(0, fits ? counts : uint3(0, 0, 0));
 }

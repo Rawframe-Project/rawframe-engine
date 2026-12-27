@@ -327,40 +327,22 @@ static ID3D12CommandSignature* SignatureOf(ID3D12Device* device, mrhiD3d12Indire
                : nullptr;
 }
 
-// Makes one of the library's kernels from its DXIL, with the root
-// signature embedded in it.
-MRHI_NODISCARD static bool MakeKernel(ID3D12Device* device, const uint8_t* dxil, size_t bytes,
-                                      ID3D12RootSignature** rootOut, ID3D12PipelineState** stateOut)
-{
-    if (FAILED(ID3D12Device_CreateRootSignature(device, 0, dxil, bytes, &IID_ID3D12RootSignature,
-                                                (void**)rootOut)))
-    {
-        return false;
-    }
-    const D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {
-        .pRootSignature = *rootOut,
-        .CS = {dxil, bytes},
-    };
-    return SUCCEEDED(ID3D12Device_CreateComputePipelineState(
-        device, &desc, &IID_ID3D12PipelineState, (void**)stateOut));
-}
-
-// Makes the command signatures, the kernel guarding indirect dispatches,
-// the kernel expanding counted multi-draws' records and the zeros
-// resolves and clears copy, which D3D12 zeroes as it commits them, with
-// set bytes beside them on a device that fills transients.
+// Makes the command signatures and the zeros resolves and clears copy,
+// which D3D12 zeroes as it commits them, with set bytes beside them on a
+// device that fills transients. The library's kernels are made with
+// the first pipeline that may need each (d3d12_device.c).
 MRHI_NODISCARD static bool OpenShared(mrhiD3d12Frames* frames)
 {
+    frames->guard =
+        (mrhiD3d12Kernel){.dxil = mrhiD3d12GuardDxil, .bytes = sizeof(mrhiD3d12GuardDxil)};
+    frames->expand =
+        (mrhiD3d12Kernel){.dxil = mrhiD3d12ExpandDxil, .bytes = sizeof(mrhiD3d12ExpandDxil)};
     bool made = true;
     for (int i = 0; i < mrhiD3d12IndirectCount; ++i)
     {
         frames->signatures[i] = SignatureOf(frames->device, (mrhiD3d12Indirect)i);
         made = made && frames->signatures[i] != nullptr;
     }
-    made = made && MakeKernel(frames->device, mrhiD3d12GuardDxil, sizeof(mrhiD3d12GuardDxil),
-                              &frames->guardRoot, &frames->guard);
-    made = made && MakeKernel(frames->device, mrhiD3d12ExpandDxil, sizeof(mrhiD3d12ExpandDxil),
-                              &frames->expandRoot, &frames->expand);
     if (made)
     {
         const mrhiBufferDef def = {.size = MRHI_D3D12_ZERO_BYTES};
@@ -570,10 +552,10 @@ void mrhiD3d12CloseFrames(mrhiD3d12Frames* frames)
     {
         Drop(frames->signatures[i]);
     }
-    Drop(frames->expand);
-    Drop(frames->expandRoot);
-    Drop(frames->guard);
-    Drop(frames->guardRoot);
+    Drop(frames->expand.state);
+    Drop(frames->expand.root);
+    Drop(frames->guard.state);
+    Drop(frames->guard.root);
     Drop(frames->zeros);
     Drop(frames->ones);
     Drop(frames->readback);
@@ -716,10 +698,8 @@ static mrhiResult Record(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot, const mrh
         .ones = frames->ones,
         .scratch = &slot->scratch,
         .scratchBytes = frames->scratchBytes,
-        .expandRoot = frames->expandRoot,
-        .expand = frames->expand,
-        .guardRoot = frames->guardRoot,
-        .guard = frames->guard,
+        .expand = &frames->expand,
+        .guard = &frames->guard,
         .workgroupsPerDimension = frames->workgroupsPerDimension,
         .scratchState = D3D12_RESOURCE_STATE_COMMON,
         .places = (uint32_t*)(slot->stagingBytes + frames->placesAt),

@@ -319,10 +319,10 @@ if(MAUL_RHI_BUILD_TESTS)
     endif()
     if(MAUL_RHI_D3D12_DRIVER)
         # A native pass on D3D12, the queues a frame's passes run on, the
-        # transients a frame finds kept, and the transitions its buffers
-        # take, seen through the runtime's tables the suites wrap: under the debug layer and the Agility
+        # transients a frame finds kept, the library's programs refused, and
+        # the transitions its buffers take, seen through the runtime's tables the suites wrap: under the debug layer and the Agility
         # SDK each exe exports.
-        foreach(test d3d12_barriers d3d12_native d3d12_queues d3d12_transients)
+        foreach(test d3d12_barriers d3d12_kernels d3d12_native d3d12_queues d3d12_transients)
             maul_add_test(${test})
             target_sources(test_${test} PRIVATE test/d3d12_debug.c)
             target_include_directories(test_${test} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/directx)
@@ -331,6 +331,7 @@ if(MAUL_RHI_BUILD_TESTS)
         # The triangle sample's container, for a pipeline that reads the
         # vertex's number.
         target_include_directories(test_d3d12_barriers PRIVATE ${PROJECT_SOURCE_DIR}/samples)
+        target_include_directories(test_d3d12_kernels PRIVATE ${PROJECT_SOURCE_DIR}/samples)
         # Acquired images and present times, from a fake DXGI swapchain, and
         # the views and the sampler tables kept for tables, and where
         # resources lie.
@@ -644,8 +645,8 @@ if(MAUL_RHI_BUILD_TESTS)
     # check leaves them out, every other check runs them.
     foreach(test conformance conformance_worker conformance_external conformance_app
                  vulkan_external vulkan_frame vulkan_zero vulkan_cache vulkan_dispatch
-                 metal_native metal_queues metal_transients d3d12_native d3d12_queues d3d12_queues_held
-                 external_build)
+                 metal_native metal_queues metal_transients d3d12_kernels d3d12_native d3d12_queues
+                 d3d12_queues_held external_build)
         if(TEST ${test})
             set_property(TEST ${test} APPEND PROPERTY LABELS integration)
         endif()
