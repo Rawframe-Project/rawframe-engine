@@ -274,7 +274,8 @@ struct CookReport {
     };
     std::map<std::string, HeldSounds, std::less<>> heldSounds;
     /// The games whose sounds play what no source here cooks to, by source: the
-    /// resources, which another Package has to bring, or no client starts.
+    /// resources, which another Package has to bring. Without it no client starts,
+    /// or a sound on demand goes unheard.
     std::map<std::string, std::vector<std::string>, std::less<>> soundsElsewhere;
     /// Every failure, in source order; any at all publishes nothing.
     std::vector<result::Error> failures;

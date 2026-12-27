@@ -300,6 +300,38 @@ RAWFRAME_TEST(ParametersWrittenWhilePlayingTakeEffect) {
     RAWFRAME_EXPECT(largestStep < 0.01F && near(kRamp.back(), 0.5F * 0.1F * std::numbers::sqrt2_v<float> / 2, 1e-3F));
 }
 
+RAWFRAME_TEST(NoWrittenParameterIsHeardAsAStep) {
+    struct Written {
+        Effect effect;
+        EffectParameter parameter = EffectParameter::Mix;
+        float to = 0;
+    };
+    const std::vector<Written> kWritten = {
+        {eq({{.shape = BandShape::HighShelf, .frequency = 420, .q = 0.5F}}), EffectParameter::BandGain, -24},
+        {{.type = EffectType::Filter, .cutoff = 18000}, EffectParameter::Cutoff, 600},
+        {{.type = EffectType::Delay, .time = 0.01F, .feedback = 0, .mix = 0.5F}, EffectParameter::Feedback, 0.9F},
+        {reverb({.decay = 2, .mix = 0}), EffectParameter::Mix, 1},
+    };
+    auto level = std::make_shared<Clip>();
+    level->samples.assign(48'000, 0.5F);
+    for (const Written& kThis : kWritten) {
+        auto mixer = *Mixer::create(master({kThis.effect}), {});
+        static_cast<void>(mixer->play(level, {.bus = 0}));
+        // Long enough for the delay's line and the reverb's to have the level.
+        std::vector<float> out = render(*mixer, 0.3F);
+        RAWFRAME_EXPECT(mixer->setEffectParameter(0, 0, kThis.parameter, kThis.to).has_value());
+        const std::vector<float> kAfter = render(*mixer, 0.02F);
+        const std::size_t kFrom = out.size() - 2;
+        out.insert(out.end(), kAfter.begin(), kAfter.end());
+        float largestStep = 0;
+        for (std::size_t index = kFrom + 2; index < out.size(); index += 2) {
+            largestStep = std::max(largestStep, std::abs(out[index] - out[index - 2]));
+        }
+        std::printf("parameter %d: at most %.4f a frame\n", static_cast<int>(kThis.parameter), largestStep);
+        RAWFRAME_EXPECT(largestStep < 0.02F);
+    }
+}
+
 RAWFRAME_TEST(ParameterWritesAreRefusedOutsideWhatAnEffectHas) {
     Layout layout = master({Effect{.type = EffectType::Filter, .cutoff = 200},
                             eq({{.shape = BandShape::Notch, .frequency = 50}}),

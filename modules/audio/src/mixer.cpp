@@ -14,7 +14,6 @@
 #include <maul-audio/binaural.h>
 #include <maul-audio/direct.h>
 #include <numbers>
-#include <tuple>
 #include <utility>
 
 namespace rawframe::audio {
@@ -115,7 +114,7 @@ struct Finished {
 
 /// A pan's gains, left and right: constant power for one channel, balance
 /// for two.
-std::pair<float, float> panGains(std::uint32_t channels, float pan) noexcept {
+std::array<float, 2> panGains(std::uint32_t channels, float pan) noexcept {
     if (channels == 1) {
         const float kAngle = (pan + 1.0F) * std::numbers::pi_v<float> / 4.0F;
         return {std::cos(kAngle), std::sin(kAngle)};
@@ -147,8 +146,9 @@ struct Voice {
     float pitch = 1;
     float gain = 1;
     float currentGain = 0;
-    float left = 1;
-    float right = 1;
+    /// Its pan's gains, and those it was last heard by.
+    std::array<float, 2> sides{1, 1};
+    std::array<float, 2> currentSides{1, 1};
     bool loop = false;
     /// The loop's region, in frames.
     std::uint32_t loopStart = 0;
@@ -368,7 +368,7 @@ struct Mixer::State {
             Voice& voice = voices[command.voice];
             const std::uint32_t kChannels =
                 command.stream != nullptr ? command.stream->channels() : command.clip->channels;
-            const auto [kLeft, kRight] = panGains(kChannels, command.pan);
+            const std::array<float, 2> kSides = panGains(kChannels, command.pan);
             voice = Voice{.active = true,
                           .generation = command.generation,
                           .clip = command.clip,
@@ -379,8 +379,8 @@ struct Mixer::State {
                           .pitch = command.pitch,
                           .gain = command.value,
                           .currentGain = command.value,
-                          .left = kLeft,
-                          .right = kRight,
+                          .sides = kSides,
+                          .currentSides = kSides,
                           .loop = command.loop,
                           .loopStart = command.loopStart,
                           .loopEnd = command.loopEnd != 0 || command.clip == nullptr
@@ -436,7 +436,10 @@ struct Mixer::State {
         case Command::Kind::Pan: {
             Voice& voice = voices[command.voice];
             if (voice.active && voice.generation == command.generation) {
-                std::tie(voice.left, voice.right) = panGains(voice.channels, command.pan);
+                voice.sides = panGains(voice.channels, command.pan);
+                if (voice.startAt != 0) {
+                    voice.currentSides = voice.sides;
+                }
             }
             break;
         }
@@ -567,10 +570,14 @@ struct Mixer::State {
     /// One voice's frames added into `out`, the first of them mixer frame
     /// `first`, panned unless `flat`.
     void mixSource(Voice& voice, std::size_t frames, float* out, std::uint64_t first, bool flat) noexcept {
-        const float kLeft = flat ? 1.0F : voice.left;
-        const float kRight = flat ? 1.0F : voice.right;
+        // A pan moves across the block as the gain does, never in one step.
+        const std::array<float, 2> kSides = flat ? std::array{1.0F, 1.0F} : voice.currentSides;
+        const std::array<float, 2> kTurn = flat ? std::array{0.0F, 0.0F}
+                                                : std::array{(voice.sides[0] - kSides[0]) / static_cast<float>(frames),
+                                                             (voice.sides[1] - kSides[1]) / static_cast<float>(frames)};
+        voice.currentSides = voice.sides;
         if (voice.stream != nullptr) {
-            mixStream(voice, frames, out, first, kLeft, kRight);
+            mixStream(voice, frames, out, first, kSides, kTurn);
             return;
         }
         const Clip& clip = *voice.clip;
@@ -612,7 +619,8 @@ struct Mixer::State {
             for (std::size_t channel = 0; channel < 2; ++channel) {
                 const float kA = kSample(kWhole, channel);
                 const float kB = kSample(kWhole + 1, channel);
-                const float kValue = (kA + ((kB - kA) * kPart)) * kGain * (channel == 0 ? kLeft : kRight);
+                const float kSide = kSides[channel] + (kTurn[channel] * static_cast<float>(frame));
+                const float kValue = (kA + ((kB - kA) * kPart)) * kGain * kSide;
                 out[(frame * 2) + channel] += kValue;
             }
             voice.position += kStep;
@@ -623,8 +631,12 @@ struct Mixer::State {
     /// One streaming voice into its bus: its position counts from the
     /// stream's next frame, and what it passes is consumed. A ring run dry
     /// holds the voice where it is, silent, and counts each frame.
-    void
-    mixStream(Voice& voice, std::size_t frames, float* out, std::uint64_t first, float left, float right) noexcept {
+    void mixStream(Voice& voice,
+                   std::size_t frames,
+                   float* out,
+                   std::uint64_t first,
+                   const std::array<float, 2>& sides,
+                   const std::array<float, 2>& turn) noexcept {
         Stream& stream = *voice.stream;
         const double kStep = voice.pitch * static_cast<double>(stream.rate()) / static_cast<double>(settings.rate);
         const float kFrom = voice.currentGain;
@@ -658,7 +670,8 @@ struct Mixer::State {
             for (std::uint32_t channel = 0; channel < 2; ++channel) {
                 const float kA = stream.sample(kWhole, channel);
                 const float kB = kLast ? 0.0F : stream.sample(kWhole + 1, channel);
-                out[(frame * 2) + channel] += (kA + ((kB - kA) * kPart)) * kGain * (channel == 0 ? left : right);
+                const float kSide = sides[channel] + (turn[channel] * static_cast<float>(frame));
+                out[(frame * 2) + channel] += (kA + ((kB - kA) * kPart)) * kGain * kSide;
             }
             voice.position += kStep;
             const auto kPassed = std::min(static_cast<std::size_t>(voice.position), kAvailable);

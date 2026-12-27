@@ -88,8 +88,6 @@ struct Live {
     /// Where in its clip it is, in frames, kept by the owner so a virtual
     /// instance comes back where it would be.
     double frame = 0;
-    /// Whether it is yet to be heard for the first time, from within its wave.
-    bool within = false;
     /// Its gain after distance, last update: what `stop_quietest` weighs,
     /// with what its parameters make of it.
     float audible = 1;
@@ -366,6 +364,31 @@ struct Sounds::State {
         return listener && live.at ? distanceBetween(listener->position, *live.at) : 0.0F;
     }
 
+    /// How far a wave's first frame is from nought, on its louder channel.
+    [[nodiscard]] static float loudestOf(const Clip& clip) noexcept {
+        float loudest = 0;
+        for (std::size_t channel = 0; channel < clip.channels; ++channel) {
+            loudest = std::max(loudest, std::abs(clip.samples[channel]));
+        }
+        return loudest;
+    }
+    [[nodiscard]] static float loudestOf(const Stream& stream) noexcept {
+        float loudest = 0;
+        for (std::uint32_t channel = 0; channel < stream.channels(); ++channel) {
+            loudest = std::max(loudest, std::abs(stream.sample(0, channel)));
+        }
+        return loudest;
+    }
+
+    /// Whether a voice begun at an instance's frame would click: within its wave,
+    /// or at the start of a loop cut out of a longer sound, `first` from nought. A
+    /// sound that is no loop has the attack its author gave it, and one with a
+    /// frame to begin on, as music's stems have, joins what ends there.
+    [[nodiscard]] bool wouldClick(const Live& live, float first) const noexcept {
+        constexpr float kHeard = 0.001F;
+        return live.frame > 0 || (live.on == 0 && sounds[live.sound].declaration.loop && first > kHeard);
+    }
+
     /// Starts a voice for a live instance at its frame; false if none is free.
     bool voice(Live& live, float audible, float pan) {
         const LoadedSound& sound = sounds[live.sound];
@@ -375,7 +398,6 @@ struct Sounds::State {
             .volume = 20.0F * std::log10(std::max(live.gain * live.level * live.drivenGain * audible, 1e-6F)),
             .pitch = live.pitch * live.drivenPitch * live.doppler,
             .pan = pan,
-            .rises = std::exchange(live.within, false),
             .airDistance = airOf(live),
             .occlusion = live.occlusion,
             .place = placeOf(live),
@@ -395,6 +417,8 @@ struct Sounds::State {
             while ((*stream)->available() < kPrimedFrames && !(*stream)->ended()) {
                 (*stream)->decodeAhead(1);
             }
+            const Stream& kPrimed = **stream;
+            parameters.rises = wouldClick(live, kPrimed.available() == 0 ? 0.0F : loudestOf(kPrimed));
             settings.streamer->add(*stream);
             auto playback = mixer->play(std::move(*stream), parameters);
             if (!playback.has_value()) {
@@ -411,6 +435,7 @@ struct Sounds::State {
             parameters.loopEnd = static_cast<std::uint32_t>(*declaration.loopEnd * static_cast<float>(clip.rate));
         }
         parameters.startFrame = static_cast<std::uint32_t>(live.frame);
+        parameters.rises = wouldClick(live, clip.samples.empty() ? 0.0F : loudestOf(clip));
         auto playback = mixer->play(sound.clips[live.variant], parameters);
         if (!playback.has_value()) {
             return false;
@@ -442,7 +467,6 @@ struct Sounds::State {
                 declaration.loopEnd ? *declaration.loopEnd * static_cast<float>(kRate) : static_cast<float>(kFrames);
             live.frame = std::min(std::floor(draw(kFrom, kTo)), static_cast<float>(kFrames - 1));
         }
-        live.within = live.frame > 0;
     }
 
     void virtualize(Live& live) {
@@ -696,7 +720,6 @@ result::Result<Instance> Sounds::play(std::size_t sound,
                 .started = ++state.serial,
                 .on = begin.on};
     state.begin(live);
-    live.within = live.within || begin.into > 0;
     if (begin.into > 0 && !state.enter(live, begin.into)) {
         state.release(live);
         return refuse(result::ErrorClass::OutOfRange, AudioError::BadPlay, "the play begins past its sound's end");

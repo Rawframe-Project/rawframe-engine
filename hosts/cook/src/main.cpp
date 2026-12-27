@@ -550,7 +550,7 @@ int main(int argc, char** argv) {
     for (const auto& [kGame, kClips] : kReport->soundsElsewhere) {
         for (const std::string& clip : kClips) {
             std::printf("%s: a sound plays %s, which is no sound clip among these sources: another Package has to "
-                        "bring it, or no client starts\n",
+                        "bring it. Without it no client starts, or, if the sound is on demand, it goes unheard\n",
                         kGame.c_str(),
                         clip.c_str());
         }

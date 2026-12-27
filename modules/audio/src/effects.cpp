@@ -170,14 +170,42 @@ struct ReverbTail {
     }
 };
 
+void Section::run(float* buffer, std::size_t frames) noexcept {
+    const auto kShare = 1.0F / static_cast<float>(frames);
+    const bool kMoves = by != to;
+    const Biquad kFrom = by;
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        if (kMoves) {
+            const float kInto = kShare * static_cast<float>(frame);
+            by = {.b0 = std::lerp(kFrom.b0, to.b0, kInto),
+                  .b1 = std::lerp(kFrom.b1, to.b1, kInto),
+                  .b2 = std::lerp(kFrom.b2, to.b2, kInto),
+                  .a1 = std::lerp(kFrom.a1, to.a1, kInto),
+                  .a2 = std::lerp(kFrom.a2, to.a2, kInto)};
+        }
+        for (std::size_t channel = 0; channel < 2; ++channel) {
+            float& sample = buffer[(frame * 2) + channel];
+            const float kY = (by.b0 * sample) + z1[channel];
+            z1[channel] = (by.b1 * sample) - (by.a1 * kY) + z2[channel];
+            z2[channel] = (by.b2 * sample) - (by.a2 * kY);
+            sample = kY;
+        }
+    }
+    by = to;
+}
+
 EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float shortestFade)
-    : effect_(effect), rate_(rate), appliedGain_(gainOf(effect.level)) {
+    : effect_(effect), rate_(rate), appliedGain_(gainOf(effect.level)),
+      appliedMix_(effect.type == EffectType::Reverb ? effect.reverb.mix : effect.mix),
+      appliedFeedback_(effect.feedback) {
     switch (effect.type) {
     case EffectType::Gain:
         break;
-    case EffectType::Filter:
-        sections_.assign(effect.slope == 24 ? 2 : 1, designFilter(effect, rate));
+    case EffectType::Filter: {
+        const Biquad kDesigned = designFilter(effect, rate);
+        sections_.assign(effect.slope == 24 ? 2 : 1, Section{.by = kDesigned, .to = kDesigned});
         break;
+    }
     case EffectType::Delay:
         delayFrames_ = {framesOf(effect.time, rate), framesOf(effect.time + effect.offset, rate)};
         for (std::vector<float>& line : lines_) {
@@ -186,7 +214,8 @@ EffectRuntime::EffectRuntime(const Effect& effect, std::uint32_t rate, float sho
         break;
     case EffectType::ParametricEq:
         for (const EqBand& band : effect.bands) {
-            sections_.push_back(designBand(band, rate));
+            const Biquad kDesigned = designBand(band, rate);
+            sections_.push_back(Section{.by = kDesigned, .to = kDesigned});
         }
         break;
     case EffectType::Dynamics:
@@ -261,12 +290,8 @@ void EffectRuntime::set(EffectParameter parameter, std::size_t band, float value
         (parameter == Cutoff ? effect.cutoff : effect.resonance) = value;
         // New coefficients; each section keeps what it holds.
         const Biquad kDesigned = designFilter(effect, rate_);
-        for (Biquad& section : sections_) {
-            section.b0 = kDesigned.b0;
-            section.b1 = kDesigned.b1;
-            section.b2 = kDesigned.b2;
-            section.a1 = kDesigned.a1;
-            section.a2 = kDesigned.a2;
+        for (Section& section : sections_) {
+            section.to = kDesigned;
         }
         return;
     }
@@ -281,13 +306,7 @@ void EffectRuntime::set(EffectParameter parameter, std::size_t band, float value
     case BandQ: {
         EqBand& written = effect.bands[band];
         (parameter == BandFrequency ? written.frequency : parameter == BandGain ? written.gain : written.q) = value;
-        const Biquad kDesigned = designBand(written, rate_);
-        Biquad& section = sections_[band];
-        section.b0 = kDesigned.b0;
-        section.b1 = kDesigned.b1;
-        section.b2 = kDesigned.b2;
-        section.a1 = kDesigned.a1;
-        section.a2 = kDesigned.a2;
+        sections_[band].to = designBand(written, rate_);
         return;
     }
     case Threshold:
@@ -347,29 +366,29 @@ void EffectRuntime::run(float* buffer, const float* key, std::size_t frames) noe
     }
     case EffectType::Filter:
     case EffectType::ParametricEq:
-        for (std::size_t frame = 0; frame < frames; ++frame) {
-            for (std::size_t channel = 0; channel < 2; ++channel) {
-                float value = buffer[(frame * 2) + channel];
-                for (Biquad& section : sections_) {
-                    value = section.step(value, channel);
-                }
-                buffer[(frame * 2) + channel] = value;
-            }
+        for (Section& section : sections_) {
+            section.run(buffer, frames);
         }
         break;
     case EffectType::Delay: {
         const std::size_t kLength = lines_[0].size();
+        const float kMixStep = (effect.mix - appliedMix_) / static_cast<float>(frames);
+        const float kFeedbackStep = (effect.feedback - appliedFeedback_) / static_cast<float>(frames);
         for (std::size_t frame = 0; frame < frames; ++frame) {
+            const float kMix = appliedMix_ + (kMixStep * static_cast<float>(frame));
+            const float kFeedback = appliedFeedback_ + (kFeedbackStep * static_cast<float>(frame));
             for (std::size_t channel = 0; channel < 2; ++channel) {
                 std::vector<float>& line = lines_[channel];
                 const std::size_t kRead = (written_ + kLength - delayFrames_[channel]) % kLength;
                 const float kDelayed = line[kRead];
                 const float kDry = buffer[(frame * 2) + channel];
-                line[written_] = kDry + (kDelayed * effect.feedback);
-                buffer[(frame * 2) + channel] = (kDry * (1 - effect.mix)) + (kDelayed * effect.mix);
+                line[written_] = kDry + (kDelayed * kFeedback);
+                buffer[(frame * 2) + channel] = (kDry * (1 - kMix)) + (kDelayed * kMix);
             }
             written_ = (written_ + 1) % kLength;
         }
+        appliedMix_ = effect.mix;
+        appliedFeedback_ = effect.feedback;
         break;
     }
     case EffectType::Dynamics:
@@ -427,6 +446,7 @@ void EffectRuntime::runDynamics(float* buffer, const float* key, std::size_t fra
 void EffectRuntime::runReverb(float* buffer, std::size_t frames) noexcept {
     const Reverb& reverb = effect_.reverb;
     const std::size_t kLength = preDelay_.size();
+    const float kMixStep = (reverb.mix - appliedMix_) / static_cast<float>(frames);
     for (std::size_t start = 0; start < frames; start += kTailStep) {
         const std::size_t kStep = std::min(kTailStep, frames - start);
         float* const kBlock = buffer + (start * 2);
@@ -461,6 +481,7 @@ void EffectRuntime::runReverb(float* buffer, std::size_t frames) noexcept {
             // right.
             const float kW = bedW != nullptr ? bedW[frame] : 0.0F;
             const float kY = bedY != nullptr ? bedY[frame] : 0.0F;
+            const float kMix = appliedMix_ + (kMixStep * static_cast<float>(start + frame));
             const std::array<float, 2> kLate = {0.5F * (kW + kY), 0.5F * (kW - kY)};
             for (std::size_t channel = 0; channel < 2; ++channel) {
                 float early = 0;
@@ -468,11 +489,12 @@ void EffectRuntime::runReverb(float* buffer, std::size_t frames) noexcept {
                     early += tapGains_[channel][tap] * kAgo(preDelayFrames_ + tapFrames_[channel][tap]);
                 }
                 float& sample = kBlock[(frame * 2) + channel];
-                sample = (sample * (1 - reverb.mix)) + ((early + kLate[channel]) * reverb.mix);
+                sample = (sample * (1 - kMix)) + ((early + kLate[channel]) * kMix);
             }
             written_ = (written_ + 1) % kLength;
         }
     }
+    appliedMix_ = reverb.mix;
 }
 
 } // namespace rawframe::audio

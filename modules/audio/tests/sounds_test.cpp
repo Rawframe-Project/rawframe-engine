@@ -253,7 +253,7 @@ RAWFRAME_TEST(AScenesWallsHideASoundAndLetThroughWhatTheirMaterialDoes) {
     sounds->setScene(std::move(*scene));
 
     // Behind the wall: hidden whole and heard through it from its first
-    // block. A constant is all low, so it comes through at about the lows'
+    // block, over which it rises. A constant is all low, so it comes through at about the lows'
     // half: Maul Audio's band equalizer meets the three bands' targets by a
     // fit, and the mids' quarter lifts the lowest frequencies a little, to
     // 0.534 (measured).
@@ -261,6 +261,7 @@ RAWFRAME_TEST(AScenesWallsHideASoundAndLetThroughWhatTheirMaterialDoes) {
     const auto kHidden = sounds->heardAs(kBehind)->occlusion;
     RAWFRAME_EXPECT(kHidden.hidden == 1 && (kHidden.transmission == std::array{0.5F, 0.25F, 0.125F}));
     const float kThroughWall = 0.534F * 0.5F * (1.0F - (9.0F / 100.0F)) / std::numbers::sqrt2_v<float>;
+    RAWFRAME_EXPECT(heard(*mixer).first < kThroughWall + 0.01F);
     const auto [kLeft, kRight] = heard(*mixer);
     RAWFRAME_EXPECT(std::abs(kLeft - kThroughWall) < 1e-3F && std::abs(kRight - kThroughWall) < 1e-3F);
     // A sound without occlusion is heard clear through it.
@@ -539,6 +540,19 @@ std::vector<float> playedAs(Loading loading, SoundDeclaration declaration, std::
 }
 
 } // namespace
+
+RAWFRAME_TEST(ALoopThatBeginsAwayFromNoughtRisesAndAnAttackIsKept) {
+    for (const bool kLoop : {true, false}) {
+        auto mixer = *Mixer::create(layout(), {});
+        auto sounds = *Sounds::create(*mixer, layout(), {});
+        const std::size_t kSound = *sounds->add(declared({0.5F}, {.loop = kLoop, .bus = kSfx}));
+        RAWFRAME_EXPECT(sounds->play(kSound).has_value());
+        std::vector<float> out(512);
+        mixer->render(out);
+        RAWFRAME_EXPECT(kLoop ? out[0] == 0 : out[0] > 0.3F);
+        RAWFRAME_EXPECT(out[510] > 0.3F);
+    }
+}
 
 RAWFRAME_TEST(PlaysOfALoopMayEachBeginAnywhereInIt) {
     // A wave that tells where in it one is, looped over its second half.
