@@ -112,6 +112,8 @@
 #include "rawframe/release/release.h"
 #include "rawframe/texture/texture.h"
 #include "rawframe/texture_import/import.h"
+#include "rawframe/world_kest/game.h"
+#include "rawframe/world_kest/loading_picture.h"
 
 #include <algorithm>
 #include <array>
@@ -500,6 +502,27 @@ bool packageLike(std::string_view name) {
     return !partStart;
 }
 
+/// The ground of the game's loading as `#rrggbb`; empty for a game without one.
+/// What does not read is the cook's to refuse, which says where.
+std::string backgroundOf(const fs::path& game, const std::string& file) {
+    const auto kSource = [&game](const std::string& name) {
+        std::string text = readText(game / name).value_or(std::string{});
+        rawframe::document::endLinesWithLineFeeds(text);
+        return text;
+    };
+    const auto kDescription = rawframe::world_kest::parseGame(kSource(file));
+    if (!kDescription.has_value() || kDescription->loading.empty()) {
+        return {};
+    }
+    const auto kLoading = rawframe::world_kest::readLoading(kSource(kDescription->loading));
+    if (!kLoading.has_value()) {
+        return {};
+    }
+    std::array<char, 8> digits{};
+    std::snprintf(digits.data(), digits.size(), "#%06x", static_cast<unsigned>(kLoading->ground >> 8U));
+    return digits.data();
+}
+
 /// The icon at `path` as the client reads it: its texture, every
 /// level down to one texel, exact; or why not.
 std::expected<std::vector<std::byte>, std::string> iconOf(const fs::path& path) {
@@ -885,6 +908,7 @@ int main(int argc, char** argv) {
                              .port = *port,
                              .portGiven = kPortGiven,
                              .title = title,
+                             .background = backgroundOf(kGame, gameFile),
                              .suffix = kSuffix,
                              .launcher = launcherOf(kName),
                              .runtime = runtimeFor(kSelf),
