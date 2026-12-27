@@ -51,13 +51,10 @@ static const int kReach = 2;
 // seen to have gone on, as far as what is found is smoothed about each; and by
 // how much this frame's and those before must differ over them all for it to have
 // begun to, and to have. Over fewer places the noise of a shade that stands
-// passes for that, and it flickers: `kWhole` is what all nine count, and on a
-// thing so small or bent that hardly more than its middle counts, below `kFew`,
-// nothing says that a shade has gone on.
+// passes for that, and it flickers: so it does on a thing so small or bent that
+// few of the nine lie on it.
 static const int kApart = 5;
 static const float2 kGone = float2(0.02, 0.05);
-static const float kWhole = 3.5;
-static const float2 kFew = float2(1.2, 2.0);
 
 [shader("vertex")]
 Bare vs(uint vertex : SV_VulkanVertexID)
@@ -409,12 +406,6 @@ float4 join(Bare bare) : SV_Target0
     float count = 0.0;
     const float2 parts = then - low;
     const float3 normal = surfaces.Load(int3(at * 2, 0)).xyz;
-    // How far each lies away where it is on the place's own plane, which on a floor
-    // seen along itself is much farther or nearer than the place.
-    const float3 way = wayAt(at * 2);
-    const float3 leans = float3(dot(way, normal),
-                                dot(wayAt(at * 2 + int2(2, 0)) - way, normal),
-                                dot(wayAt(at * 2 + int2(0, 2)) - way, normal));
     for (int place = 0; place < 9; ++place)
     {
         const int2 aside = int2(place % 3 - 1, place / 3 - 1);
@@ -429,8 +420,7 @@ float4 join(Bare bare) : SV_Target0
             const float4 seen = found.Load(int3(one, 0));
             const float4 stood = kept.Load(int3(past, 0));
             const float near = exp(-float(aside.x * aside.x + aside.y * aside.y) / 1.2);
-            const float meant = here.a * leans.x / dot(leans, float3(1.0, float2(one - at)));
-            const bool same = max(abs(seen.a - meant), abs(stood.a - meant)) < 0.03 * here.a &&
+            const bool same = max(abs(seen.a - here.a), abs(stood.a - here.a)) < 0.03 * here.a &&
                               dot(surfaces.Load(int3(one * 2, 0)).xyz, normal) > 0.9;
             const float counts = same ? near : 0.0;
             differs += counts * (seen.rgb - stood.rgb);
@@ -438,10 +428,7 @@ float4 join(Bare bare) : SV_Target0
         }
     }
     const float3 off = differs / max(count, 1e-3);
-    // The fewer count, the more noise is left in what they find.
-    const float2 begins = kGone * (kWhole / max(count, 1.0));
-    const float gone = smoothstep(begins.x, begins.y, max(abs(off.r), max(abs(off.g), abs(off.b)))) *
-                       saturate((count - kFew.x) / (kFew.y - kFew.x));
+    const float gone = smoothstep(kGone.x, kGone.y, max(abs(off.r), max(abs(off.g), abs(off.b))));
     // Moved past what is found about here it could be less than no light, or more
     // than all.
     const float3 before = clamp(stoodHere + gone * off,
