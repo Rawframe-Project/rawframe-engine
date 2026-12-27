@@ -190,6 +190,9 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
     };
     const std::vector<const GraphNode*> kOrder = evaluationOrder(graph);
     std::map<std::uint64_t, std::size_t> steps;
+    // The clips that play by a loop not their own, each made once however many
+    // nodes play it so: a file may name a large clip in every node.
+    std::map<base::Bits128, std::shared_ptr<const Clip>> otherwise;
     for (const GraphNode* node : kOrder) {
         Step step;
         if (const auto* kClip = std::get_if<ClipNode>(&node->node)) {
@@ -201,12 +204,16 @@ result::Result<std::shared_ptr<const CompiledGraph>> CompiledGraph::compile(cons
             if (kClip->loop.has_value() && *kClip->loop != clip->loop) {
                 // A node's loop is the clip's as it plays there, and must be
                 // one the clip could have had.
-                auto looped = std::make_shared<Clip>(*clip);
-                looped->loop = *kClip->loop;
-                if (!animation::validate(*looped).has_value()) {
-                    return unbound("a clip looped by its node has nothing at its duration");
+                std::shared_ptr<const Clip>& other = otherwise[kClip->clip];
+                if (other == nullptr) {
+                    auto looped = std::make_shared<Clip>(*clip);
+                    looped->loop = *kClip->loop;
+                    if (!animation::validate(*looped).has_value()) {
+                        return unbound("a clip looped by its node has nothing at its duration");
+                    }
+                    other = std::move(looped);
                 }
-                clip = std::move(looped);
+                clip = other;
             }
             RAWFRAME_TRY_ASSIGN(BoundClip bound, BoundClip::bind(clip, skeleton, skeletonId));
             for (std::size_t track = 0; track < clip->tracks.size() && skeleton.rootMotion.has_value(); ++track) {

@@ -115,6 +115,14 @@ RAWFRAME_TEST(AGraphCompilesOnlyAgainstItsClips) {
     std::get<ClipNode>(looped.nodes[0].node).loop = Loop::Loop;
     RAWFRAME_EXPECT(
         refusedWith(CompiledGraph::compile(looped, rig(), kSkeletonId, kEnding), AnimationError::BindingInvalid));
+    // Nodes that play one clip by the same other loop share one copy of it.
+    Graph clamped = locomotion();
+    for (const std::size_t kNode : {0U, 1U}) {
+        clamped.nodes[kNode].node = ClipNode{.clip = kWalkId, .loop = Loop::Clamp};
+    }
+    const auto kClamped = compiled(clamped);
+    const Clip& first = kClamped->steps()[0].clip->clip();
+    RAWFRAME_EXPECT(first.loop == Loop::Clamp && &first == &kClamped->steps()[1].clip->clip());
     // What a script and replication name resolve; what they do not, does not.
     const auto kGraph = compiled();
     RAWFRAME_EXPECT(kGraph->parameter("move") == ParameterIndex{1});
