@@ -24,11 +24,20 @@ constexpr diagnostics::EventIdentity kSystemRunsAgain{"world_runtime", "system_r
 constexpr diagnostics::EventIdentity kTickFailed{"world_runtime", "tick_failed"};
 constexpr diagnostics::EventIdentity kTickDebt{"world_runtime", "tick_debt"};
 constexpr diagnostics::EventIdentity kOverloadedEvent{"world_runtime", "overloaded"};
+constexpr diagnostics::EventIdentity kPlaysSlower{"world_runtime", "plays_slower"};
 constexpr diagnostics::EventIdentity kTickSummary{"world_runtime", "tick_summary"};
 
 /// How often a World behind says how far: its debt gauge at most this
 /// often, so a machine that cannot keep up logs one a second, not one a tick.
 constexpr execution::MonotonicDuration kDebtSaidEvery = execution::MonotonicDuration::fromSeconds(1);
+
+/// The most a World somebody plays here may be behind: as much as a frame
+/// counts of a halt (`frame.seconds`).
+constexpr execution::MonotonicDuration kMostBehindPlayed = execution::MonotonicDuration::fromMilliseconds(250);
+/// It says that it plays slower once this much time is gone, a single halt
+/// being none, and then once a minute at the most.
+constexpr execution::MonotonicDuration kSlowerSaidFrom = execution::MonotonicDuration::fromSeconds(1);
+constexpr execution::MonotonicDuration kSlowerSaidEvery = execution::MonotonicDuration::fromSeconds(60);
 
 /// Tick durations kept for the summary: the most recent this many.
 constexpr std::size_t kKeptTickDurations = std::size_t{1} << 16U;
@@ -206,6 +215,10 @@ public:
         return steps_;
     }
 
+    void playedHere() noexcept override {
+        playedHere_ = true;
+    }
+
     result::Status start(composition::ParticipantContext& context) noexcept override {
         started_ = true;
         context_ = &context;
@@ -245,7 +258,15 @@ public:
         if (paused_ && lastFrame_.has_value()) {
             pacer_->excuse(frame.now - *lastFrame_);
         }
+        // Played here, its time counts from the first iteration: what the
+        // others took to start is loading, and the game is not behind for it.
+        if (playedHere_ && !lastFrame_.has_value()) {
+            pacer_.emplace(settings_.rate, settings_.maximumTicksPerIteration, frame.now);
+        }
         lastFrame_ = frame.now;
+        if (playedHere_ && !paused_) {
+            letTimeGo(frame.now);
+        }
         const world::TickPacer::Due kDue =
             paused_ ? world::TickPacer::Due{.run = std::min(steps_, settings_.maximumTicksPerIteration)}
                     : pacer_->due(frame.now);
@@ -301,8 +322,9 @@ public:
         if (!behindSince_.has_value()) {
             behindSince_ = frame.now;
         }
-        if ((settings_.overloadAfter.nanoseconds != 0 && frame.now - *behindSince_ >= settings_.overloadAfter) ||
-            (settings_.debtLimitMs != 0 && kDebtMs >= settings_.debtLimitMs)) {
+        if (!playedHere_ &&
+            ((settings_.overloadAfter.nanoseconds != 0 && frame.now - *behindSince_ >= settings_.overloadAfter) ||
+             (settings_.debtLimitMs != 0 && kDebtMs >= settings_.debtLimitMs))) {
             overloaded_ = true;
             emitter_.log(diagnostics::Severity::Critical,
                          kOverloadedEvent,
@@ -323,6 +345,24 @@ public:
     }
 
 private:
+    /// What a World somebody plays here cannot make up is not owed.
+    void letTimeGo(execution::MonotonicInstant now) {
+        const std::uint64_t kMost = std::max<std::uint64_t>(1, settings_.rate.ticksIn(kMostBehindPlayed));
+        const execution::MonotonicDuration kGone = pacer_->letGo(now, kMost);
+        letGo_ = letGo_ + kGone;
+        letGoUnsaid_ = letGoUnsaid_ + kGone;
+        if (letGoUnsaid_ < kSlowerSaidFrom || (slowerSaid_.has_value() && now - *slowerSaid_ < kSlowerSaidEvery)) {
+            return;
+        }
+        emitter_.log(diagnostics::Severity::Warning,
+                     kPlaysSlower,
+                     "this machine cannot keep the World's rate, so the game plays slower",
+                     {diagnostics::field("lostMs", letGoUnsaid_.nanoseconds / 1'000'000),
+                      diagnostics::field("lostInAllMs", letGo_.nanoseconds / 1'000'000)});
+        letGoUnsaid_ = {};
+        slowerSaid_ = now;
+    }
+
     void record(execution::MonotonicDuration duration) {
         if (durations_.size() < kKeptTickDurations) {
             durations_.push_back(duration.nanoseconds);
@@ -417,6 +457,12 @@ private:
     SystemFailures failures_{
         kSystemFailed, kSystemRunsAgain, "a system returned an error; its commands were discarded"};
     bool overloaded_ = false;
+    /// Whether a person plays here, the time let go for it, what of it was
+    /// not yet said, and when it last was.
+    bool playedHere_ = false;
+    execution::MonotonicDuration letGo_;
+    execution::MonotonicDuration letGoUnsaid_;
+    std::optional<execution::MonotonicInstant> slowerSaid_;
 };
 
 result::Result<composition::ParticipantOwner> makeWorldRuntime(composition::ParticipantContext& context) noexcept {

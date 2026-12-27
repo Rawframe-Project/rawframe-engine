@@ -47,8 +47,11 @@ constexpr std::string_view kMaybe[] = {network::kTransport.name,
                                        world_runtime::kPlayerPresence.name};
 constexpr std::string_view kBotsProvide[] = {kClientWorlds.name};
 constexpr std::string_view kServerProvide[] = {kReplicationTraffic.name};
-constexpr std::string_view kBotsMaybe[] = {
-    network::kTransport.name, kReplicationPlan.name, kInputSourcePlan.name, game_content::kGameContent.name};
+constexpr std::string_view kBotsMaybe[] = {network::kTransport.name,
+                                           kReplicationPlan.name,
+                                           kInputSourcePlan.name,
+                                           game_content::kGameContent.name,
+                                           world_runtime::kSimulation.name};
 
 class ServerParticipant final : public composition::Participant, public ReplicationTraffic {
 public:
@@ -122,6 +125,9 @@ public:
         const std::uint64_t kPerPublish =
             kEgress > (std::uint64_t{1} << 30U) ? 0 : kEgress * kRate.seconds * kPeriod / kRate.ticks;
         own_ = ownPlayerGiven();
+        if (!own_.empty()) {
+            simulation_->playedHere();
+        }
         // Over a link slowed on purpose its own player plays as from elsewhere.
         const std::size_t kOwnPerPublish = std::max(static_cast<std::size_t>(kPerPublish),
                                                     transport->slowed() ? std::size_t{0} : kOwnStateBytesPerPublish);
