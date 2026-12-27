@@ -753,6 +753,32 @@ RAWFRAME_TEST(AnEmitterSeenAgainIsWhatItCameToBe) {
     RAWFRAME_EXPECT(kNear(static_cast<double>(rig.of(1).size()), 8));
 }
 
+RAWFRAME_TEST(AnEmittersWayOutlastsTheLifeItHad) {
+    // Steam that lives a second behind an engine at eight meters a second, and
+    // comes to live ten while it is unseen for five: it lies along all of them.
+    Rig rig;
+    ParticleEmitter steam = fountain();
+    steam.speed = 0;
+    const std::size_t kEngine = rig.place(steam, -30);
+    const auto kSees = rig.viewer.sees;
+    const auto kFrames = [&](int frames, bool turned) {
+        rig.viewer.sees = turned ? [](const Vector&, float) { return false; } : kSees;
+        for (int frame = 0; frame < frames; ++frame) {
+            rig.emitters[kEngine].position[2] -= 1;
+            static_cast<void>(rig.update(kEighth));
+        }
+    };
+    kFrames(10, false);
+    kFrames(39, true);
+    rig.emitters[kEngine].emitter.lifetime = 10;
+    kFrames(1, true);
+    kFrames(1, false);
+    const auto kEnd = static_cast<float>(rig.emitters[kEngine].position[2]);
+    RAWFRAME_EXPECT(rig.of(0).size() >= 300 && std::ranges::all_of(rig.of(0), [kEnd](const ParticleRecord& record) {
+                        return near(record.place[2], kEnd + (80 * record.through), 0.05F);
+                    }));
+}
+
 RAWFRAME_TEST(EmittersSeenAgainShareTheRoomThereIs) {
     // Each would fill the view alone. The eye turns from the one to the other.
     Rig rig({.maximumParticles = 80});

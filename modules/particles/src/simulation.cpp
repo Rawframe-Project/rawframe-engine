@@ -283,7 +283,7 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
             // last particle.
             if (kKnown != emitters_.end() &&
                 (!kOff || passed(kKnown->second, elapsed) <= std::max(lasts(kKnown->second), elapsed))) {
-                stand(kKnown->first, kInstance, jumped || kStill, kLongest, elapsed);
+                stand(kKnown->first, kInstance, jumped || kStill, limits, elapsed);
             }
             continue;
         }
@@ -312,7 +312,7 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
     }
     // The nearest up to the limit, drawn farthest first.
     std::ranges::stable_sort(kept, {}, &Kept::distance);
-    bound(kept, elapsed);
+    bound(kept, limits, elapsed);
     share(frame, kept, limits, elapsed);
     std::ranges::reverse(kept);
     frame.emittersHeld = static_cast<std::size_t>(std::ranges::count(kept, true, &Kept::held));
@@ -335,15 +335,16 @@ double Particles::Simulation::lasts(const Emitter& emitter) noexcept {
     return last;
 }
 
-double Particles::Simulation::strideOf(const Emitter& emitter) noexcept {
+double Particles::Simulation::strideOf(const Emitter& emitter, double particles, double seconds) noexcept {
     const bool kMoved = std::ranges::any_of(emitter.way, [&](const Point& point) {
         return point.at != emitter.way.front().at;
     });
-    return kMoved ? kWayStep : MVFX_MAX_STEP_SECONDS;
+    return kMoved ? std::clamp(particles * seconds / kMostCaughtUp, kWayStep, MVFX_MAX_STEP_SECONDS)
+                  : MVFX_MAX_STEP_SECONDS;
 }
 
 void Particles::Simulation::stand(
-    const Key& key, const EmitterInstance& instance, bool jumped, double longest, double elapsed) {
+    const Key& key, const EmitterInstance& instance, bool jumped, const Limits& limits, double elapsed) {
     Emitter& emitter = emitters_.at(key);
     away_.insert(key);
     if (!emitter.left.has_value()) {
@@ -361,14 +362,17 @@ void Particles::Simulation::stand(
         way.pop_back();
     }
     way.push_back({.when = now_, .at = instance.position});
-    while (way.size() > 2 && way[1].when <= now_ - longest) {
+    // The longest a particle lives, its variation counted, whatever its life is
+    // now: it may be another by the time it is seen.
+    const double kLongest = 2.0 * limits.maximumParticleLifetime;
+    while (way.size() > 2 && way[1].when <= now_ - kLongest) {
         way.erase(way.begin());
     }
     emitter.position = instance.position;
     emitter.bursts.take(instance.emitter.bursts, elapsed);
 }
 
-void Particles::Simulation::bound(std::vector<Kept>& kept, double elapsed) {
+void Particles::Simulation::bound(std::vector<Kept>& kept, const Limits& limits, double elapsed) {
     double caught = 0;
     std::erase_if(kept, [&](const Kept& each) {
         const Key kKey{each.instance->entity, each.instance->component};
@@ -381,10 +385,11 @@ void Particles::Simulation::bound(std::vector<Kept>& kept, double elapsed) {
         const double kNew = std::min(kGone, kLongest);
         const bool kLives = kGone < lasts(kKnown->second);
         const double kParticles = (each.flow.rate * kNew) + (kLives ? alive(kKnown->second) : 0);
-        const double kTakes = kParticles * (kLives ? kGone : kNew) / strideOf(kKnown->second);
+        const double kSeconds = kLives ? kGone : kNew;
+        const double kTakes = kParticles * kSeconds / strideOf(kKnown->second, kParticles, kSeconds);
         const bool kWaits = caught > 0 && caught + kTakes > kMostCaughtUp;
         if (kWaits) {
-            stand(kKey, *each.instance, each.jumped, kLongest, elapsed);
+            stand(kKey, *each.instance, each.jumped, limits, elapsed);
         } else {
             caught += kTakes;
         }
@@ -791,7 +796,9 @@ void Particles::Simulation::catchUp(const Kept& kept, double elapsed) {
         set(last, flow);
         pour(emitter, flow.rate, kLongest, from);
         const std::array<float, 4> kTurn = turnTo(kept.instance->way);
-        const double kStride = strideOf(emitter);
+        const double kSeconds = kBegins - from;
+        const double kParticles = (flow.rate * std::min(kSeconds, kLongest)) + alive(emitter);
+        const double kStride = strideOf(emitter, kParticles, kSeconds);
         static_cast<void>(mvfxInstance_SetTransform(context_, last.instance, kWas(from).data(), kTurn.data(), 1, true));
         while (from < kBegins) {
             const double kStep = std::min(kBegins - from, kStride);
