@@ -111,6 +111,14 @@ public:
     /// breakpoint holding it: owed no ticks, so carrying on runs the
     /// game from where it stood, not ahead to catch up; nor is it behind.
     virtual void excuse(execution::MonotonicDuration stood) noexcept = 0;
+    /// A person plays the World here: this is their own client, or the server
+    /// started along with it. Where the machine cannot keep the rate, such a
+    /// World goes slower: time it is behind by more than a quarter of a second
+    /// is let go, and it is never overloaded, which would end the game before
+    /// their eyes. A server for others stays with its clock and its limits: do
+    /// not say this of one that others may join, whose time is not one
+    /// player's to lose.
+    virtual void playedHere() noexcept = 0;
     /// The last ticks' profile, at most a window's.
     [[nodiscard]] virtual TickProfile profile() const = 0;
 };

@@ -60,6 +60,11 @@ public:
         }
     }
 
+    /// Lets go of what is owed at `now` past `most` ticks, as though the World
+    /// had begun that much later, and says how much time that was. Only time
+    /// goes: every tick still runs, whole and in its order.
+    execution::MonotonicDuration letGo(execution::MonotonicInstant now, std::uint64_t most) noexcept;
+
     [[nodiscard]] std::uint64_t executed() const noexcept {
         return executed_;
     }

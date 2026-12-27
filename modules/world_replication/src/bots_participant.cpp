@@ -773,6 +773,11 @@ result::Result<composition::ParticipantOwner> makeBots(composition::ParticipantC
         return missing("bots.local_players is 1 to 4, and no more than the clients");
     }
     participant->showLocally(static_cast<std::size_t>(kLocal));
+    // The process's own World, whatever runs in it, is this person's.
+    if (kPlaying && context.has(world_runtime::kSimulation.name)) {
+        RAWFRAME_TRY_ASSIGN(world_runtime::Simulation * simulation, context.capability(world_runtime::kSimulation));
+        simulation->playedHere();
+    }
     if (kClients != 0) {
         RAWFRAME_TRY(participant->load(context, kClients, kPlaying));
     }

@@ -30,7 +30,10 @@ namespace rawframe::world_replication {
 /// Who starts a server and its own player's client gives both one secret, of
 /// `network::kOwnPlayerBytes`, in the environment variable
 /// `RAWFRAME_OWN_PLAYER` (`process::kOwnPlayerVariable`). That player's state
-/// crosses no network, and is not held to `egress_bytes_per_second`.
+/// crosses no network, and is not held to `egress_bytes_per_second`; and the
+/// server is theirs, as a client with `bots.player` is: where the machine is
+/// too slow it plays slower and never ends for it
+/// (`world_runtime::Simulation::playedHere`).
 ///
 /// `rawframe.replication.bots` plays headless clients against a server,
 /// each with its own mirror World, steering its player at random:

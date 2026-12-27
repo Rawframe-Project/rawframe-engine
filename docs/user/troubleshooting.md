@@ -25,6 +25,8 @@ The client mispredicted: its predicted systems gave a result other than the serv
 
 The server's `tick_summary` gives its tick durations. A World that falls behind catches up a few ticks an iteration, then closes admission (degraded) and finally reports itself overloaded. Systems that run out of fuel are named in the log; Studio's Profiler shows each system's time.
 
+A server started along with a player's own game, as an exported game's launcher and Studio's Play do, does not end for it, nor does a player's client: the game plays slower instead, and `plays_slower` in the log says how much time was lost.
+
 ## Something in the game never happens
 
 A system that is refused changes nothing in that tick and is run again in the next, so a game goes on without it and nothing stops. The log names it, in the server's as `system_failed`, in the client's as `present_failed`, `frame_system_failed` or `predicted_failed`: once at the first failure, then once a minute with the number since. `error` has the reason and the line of the script. When it runs again the log says `system_runs_again`, `present_runs_again`, `frame_system_runs_again` or `predicted_runs_again`.

@@ -68,6 +68,18 @@ TickPacer::Due TickPacer::due(execution::MonotonicInstant now) const noexcept {
     return Due{.run = static_cast<std::uint32_t>(kRun), .debt = kOwed - kRun};
 }
 
+execution::MonotonicDuration TickPacer::letGo(execution::MonotonicInstant now, std::uint64_t most) noexcept {
+    const std::uint64_t kOwedTotal = rate_.ticksIn(now - start_);
+    if (kOwedTotal <= executed_ || kOwedTotal - executed_ <= most) {
+        return {};
+    }
+    // Rounded down, so never less than `most` stays owed.
+    const execution::MonotonicDuration kGone{static_cast<std::int64_t>(
+        multiplyDivide(kOwedTotal - executed_ - most, kNanosecondsPerSecond * rate_.seconds, rate_.ticks))};
+    excuse(kGone);
+    return kGone;
+}
+
 double TickPacer::overstep(execution::MonotonicInstant now) const noexcept {
     const execution::MonotonicDuration kElapsed = now - start_;
     const std::uint64_t kOwed = rate_.ticksIn(kElapsed);

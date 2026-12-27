@@ -228,6 +228,52 @@ RAWFRAME_TEST(AWorldBehindTooLongIsOverloaded) {
     movement = nullptr;
 }
 
+RAWFRAME_TEST(AWorldPlayedHereGoesSlowerAndIsNeverOverloaded) {
+    // One tick an iteration, and each iteration half a second long: a machine
+    // on which 10 ticks a second cannot be had. The World somebody plays runs
+    // one each, owes no more than a quarter of a second, and goes on past every
+    // limit that ends a server for others. The minute the others took to start
+    // is owed by neither.
+    const auto kPlan = plan();
+    RAWFRAME_EXPECT(kPlan.has_value());
+    const auto kConfiguration = composition::Configuration::parse(
+        "world.tick_rate = 10\nworld.maximum_ticks_per_iteration = 1\nworld.overload_ms = 3000\n"
+        "world.debt_limit_ms = 5000\n");
+    for (const bool kPlayed : {false, true}) {
+        execution::ManualClock clock;
+        execution::CancellationScope root{clock};
+        composition::Composition composition{*kPlan,
+                                             composition::HostServices{.clock = &clock,
+                                                                       .scope = &root,
+                                                                       .cpu = &test::cpuExecutor(),
+                                                                       .blockingIo = &test::blockingIoExecutor(),
+                                                                       .configuration = &*kConfiguration}};
+        RAWFRAME_EXPECT(composition.start().has_value());
+        world_runtime::Simulation& simulation = movement->simulation();
+        if (kPlayed) {
+            simulation.playedHere();
+        }
+        clock.advance(MonotonicDuration::fromSeconds(60));
+        std::uint64_t iteration = 0;
+        iterate(composition, iteration++, clock.now());
+        RAWFRAME_EXPECT(composition.health().health == composition::Health::Healthy && simulation.tick().value == 0);
+        for (int round = 0; round < 100; ++round) {
+            clock.advance(MonotonicDuration::fromMilliseconds(500));
+            iterate(composition, iteration++, clock.now());
+        }
+        RAWFRAME_EXPECT(simulation.tick().value == 100);
+        RAWFRAME_EXPECT(composition.health().health ==
+                        (kPlayed ? composition::Health::Healthy : composition::Health::Unhealthy));
+        // The clock stands: what is still owed is run, and it is little.
+        for (int round = 0; round < 50; ++round) {
+            iterate(composition, iteration++, clock.now());
+        }
+        RAWFRAME_EXPECT(simulation.tick().value == (kPlayed ? 101 : 150));
+        composition.stop();
+        movement = nullptr;
+    }
+}
+
 namespace {
 
 /// The values of every tick debt gauge the World said.

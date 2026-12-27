@@ -319,6 +319,15 @@ RAWFRAME_TEST(PacingBoundsCatchUpAndKeepsTheDebt) {
     RAWFRAME_EXPECT(pacer.due(kOneSecond + MonotonicDuration::fromSeconds(1)).run == 0);
     RAWFRAME_EXPECT(pacer.due(kOneSecond + MonotonicDuration::fromSeconds(1) + MonotonicDuration{16'666'667}).run == 1);
 
+    // Behind by two seconds and told to owe eight ticks at the most, it lets
+    // the time of the others go and runs the eight; nothing goes where no
+    // more is owed.
+    const MonotonicInstant kSlow = kOneSecond + MonotonicDuration::fromSeconds(3);
+    RAWFRAME_EXPECT(pacer.letGo(kSlow, 8) == MonotonicDuration{1'866'666'666});
+    due = pacer.due(kSlow);
+    RAWFRAME_EXPECT(due.run == 8 && due.debt == 0);
+    RAWFRAME_EXPECT(pacer.letGo(kSlow, 8) == MonotonicDuration{} && pacer.executed() == 60);
+
     // NTSC-style rates stay exact.
     const TickRate kNtsc = *TickRate::of(30000, 1001);
     RAWFRAME_EXPECT(kNtsc.ticksIn(MonotonicDuration::fromMilliseconds(1001)) == 30);
