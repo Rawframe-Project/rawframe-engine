@@ -7,23 +7,72 @@ namespace rawframe::render_scene {
 
 namespace {
 
-using Row = std::array<float, 3>;
+using Row = std::array<double, 3>;
 using Matrix3 = std::array<Row, 3>;
 
-/// Linear Rec. 709 to LMS and back, the white balance's space (the pair
-/// Unity's post-processing uses, a CAT02 cone space).
-constexpr Matrix3 kToLms = {
-    {{0.390405F, 0.549941F, 0.00892632F}, {0.0708416F, 0.963172F, 0.00135775F}, {0.0231082F, 0.128021F, 0.936245F}}};
-constexpr Matrix3 kFromLms = {
-    {{2.85847F, -1.62879F, -0.024891F}, {-0.210182F, 1.1582F, 0.000324281F}, {-0.041812F, -0.118169F, 1.06867F}}};
+/// A place on CIE's 1931 diagram.
+struct Chromaticity {
+    double x = 0;
+    double y = 0;
+};
 
-/// A white of chromaticity (x, y) in LMS.
-Row lmsOf(float x, float y) noexcept {
-    const float kX = x / y;
-    const float kZ = (1 - x - y) / y;
-    return {(0.7328F * kX) + 0.4296F - (0.1624F * kZ),
-            (-0.7036F * kX) + 1.6975F + (0.0061F * kZ),
-            (0.0030F * kX) + 0.0136F + (0.9834F * kZ)};
+/// Linear Rec. 709 to CIE's XYZ (ITU-R BT.709's primaries and white).
+constexpr Matrix3 kToXyz = {
+    {{0.4123908, 0.3575843, 0.1804808}, {0.2126390, 0.7151687, 0.0721923}, {0.0193308, 0.1191948, 0.9505322}}};
+/// XYZ to the eye's three cones, as CIECAM02 adapts them to a white
+/// (CIE 159:2004).
+constexpr Matrix3 kToCones = {{{0.7328, 0.4296, -0.1624}, {-0.7036, 1.6975, 0.0061}, {0.0030, 0.0136, 0.9834}}};
+
+/// The daylight a grade starts from, and how far one of its temperature moves
+/// it: in mireds, a million over the kelvins, of which as many look like as much
+/// at any warmth.
+constexpr double kDaylight = 1e6 / 6504;
+constexpr double kMireds = 100;
+/// How far one of its tint moves it, on CIE's 1960 diagram.
+constexpr double kAside = 0.02;
+
+/// The daylight of so many mireds, by CIE 15's curve of it. Under 4,000 kelvins,
+/// where CIE's ends, it goes on by the same numbers and stays by a black body's.
+Chromaticity daylightOf(double mireds) noexcept {
+    const double kWarmth = mireds / 1000;
+    const double kX = mireds > 1e6 / 7000
+                          ? 0.244063 + (kWarmth * (0.09911 + (kWarmth * (2.9678 - (kWarmth * 4.6070)))))
+                          : 0.237040 + (kWarmth * (0.24748 + (kWarmth * (1.9018 - (kWarmth * 2.0064)))));
+    return {.x = kX, .y = (kX * (2.870 - (3 * kX))) - 0.275};
+}
+
+/// Places on the 1960 diagram, where the way across the daylights' curve is the
+/// way from green to magenta, and back.
+std::array<double, 2> evenOf(const Chromaticity& white) noexcept {
+    const double kUnder = (-2 * white.x) + (12 * white.y) + 3;
+    return {4 * white.x / kUnder, 6 * white.y / kUnder};
+}
+
+Chromaticity chromaticityOf(const std::array<double, 2>& even) noexcept {
+    const double kUnder = (2 * even[0]) - (8 * even[1]) + 4;
+    return {.x = 3 * even[0] / kUnder, .y = 2 * even[1] / kUnder};
+}
+
+/// The white that a temperature and a tint take for white: a light warmer than
+/// daylight leaves the picture cooler, and a greener one more magenta.
+Chromaticity whiteOf(double temperature, double tint) noexcept {
+    const double kAt = kDaylight - (kMireds * temperature);
+    const std::array<double, 2> kHere = evenOf(daylightOf(kAt));
+    const std::array<double, 2> kBefore = evenOf(daylightOf(kAt - 1));
+    const std::array<double, 2> kAfter = evenOf(daylightOf(kAt + 1));
+    const double kAlongU = kAfter[0] - kBefore[0];
+    const double kAlongV = kAfter[1] - kBefore[1];
+    const double kStep = kAside * tint / std::hypot(kAlongU, kAlongV);
+    // Warmer is along rising u, so the greener side is across to rising v.
+    return chromaticityOf({kHere[0] - (kAlongV * kStep), kHere[1] + (kAlongU * kStep)});
+}
+
+Row taken(const Matrix3& matrix, const Row& row) noexcept {
+    Row out{};
+    for (std::size_t at = 0; at < 3; ++at) {
+        out[at] = (matrix[at][0] * row[0]) + (matrix[at][1] * row[1]) + (matrix[at][2] * row[2]);
+    }
+    return out;
 }
 
 Matrix3 times(const Matrix3& left, const Matrix3& right) noexcept {
@@ -36,6 +85,29 @@ Matrix3 times(const Matrix3& left, const Matrix3& right) noexcept {
         }
     }
     return out;
+}
+
+Matrix3 inverse(const Matrix3& of) noexcept {
+    const auto kMinor = [&of](std::size_t row, std::size_t column) {
+        const std::size_t kDown = (row + 1) % 3;
+        const std::size_t kFar = (row + 2) % 3;
+        const std::size_t kNext = (column + 1) % 3;
+        const std::size_t kLast = (column + 2) % 3;
+        return (of[kDown][kNext] * of[kFar][kLast]) - (of[kDown][kLast] * of[kFar][kNext]);
+    };
+    const double kWhole = (of[0][0] * kMinor(0, 0)) + (of[0][1] * kMinor(0, 1)) + (of[0][2] * kMinor(0, 2));
+    Matrix3 out{};
+    for (std::size_t row = 0; row < 3; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            out[row][column] = kMinor(column, row) / kWhole;
+        }
+    }
+    return out;
+}
+
+/// What a white of luminance one does to the cones.
+Row conesOf(const Chromaticity& white) noexcept {
+    return taken(kToCones, {white.x / white.y, 1, (1 - white.x - white.y) / white.y});
 }
 
 } // namespace
@@ -72,23 +144,21 @@ SceneGrading gradingOf(const std::optional<Grading>& asked) noexcept {
                       .saturation = std::max(kGrade.saturation, 0.0F),
                       .contrast = std::max(kGrade.contrast, 0.0F),
                       .table = kGrade.table};
-    // The white the temperature and tint name, moved from CIE's standard
-    // daylight white along the daylight locus (warmer lowers its x less than
-    // cooler raises it), and the light scaled in LMS by that white over it.
-    const float kTemperature = std::clamp(kGrade.temperature, -1.5F, 1.5F);
-    const float kTint = std::clamp(kGrade.tint, -1.5F, 1.5F);
-    const float kX = 0.31271F - (kTemperature * (kTemperature < 0 ? 0.1F : 0.05F));
-    const float kY = (2.87F * kX) - (3 * kX * kX) - 0.27509507F + (kTint * 0.05F);
-    const Row kFrom = lmsOf(0.31271F, 0.32902F);
-    const Row kTo = lmsOf(kX, kY);
-    Matrix3 scale{};
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-        scale[axis][axis] = kFrom[axis] / kTo[axis];
+    // The light's effect on each cone, scaled by what daylight does to it over
+    // what the white named does (von Kries).
+    const Row kFrom = conesOf(whiteOf(0, 0));
+    const Row kTo = conesOf(whiteOf(std::clamp(kGrade.temperature, -2.5F, 1.5F), std::clamp(kGrade.tint, -1.5F, 1.5F)));
+    const Matrix3 kInto = times(kToCones, kToXyz);
+    Matrix3 scaled = kInto;
+    for (std::size_t cone = 0; cone < 3; ++cone) {
+        for (double& value : scaled[cone]) {
+            value *= kFrom[cone] / kTo[cone];
+        }
     }
-    const Matrix3 kBalance = times(kFromLms, times(scale, kToLms));
+    const Matrix3 kBalance = times(inverse(kInto), scaled);
     for (std::size_t row = 0; row < 3; ++row) {
         for (std::size_t column = 0; column < 3; ++column) {
-            made.balance[(row * 3) + column] = kBalance[row][column];
+            made.balance[(row * 3) + column] = static_cast<float>(kBalance[row][column]);
         }
     }
     return made;

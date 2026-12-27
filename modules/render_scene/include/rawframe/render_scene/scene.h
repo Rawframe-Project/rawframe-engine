@@ -615,7 +615,7 @@ struct SceneMetering {
 /// The grading form, as the display stage applies it to the
 /// scene's linear light before the tonemapper: whether it grades; the white
 /// balance as one matrix of linear Rec. 709 (rows of three, the camera's
-/// temperature and tint taken through LMS); the ASC CDL slope, offset, and
+/// temperature and tint taken through the eye's cones); the ASC CDL slope, offset, and
 /// power; saturation; contrast about middle grey; and the grading table
 /// looked up last, nought for none. A grade with a value not finite
 /// or a power not above nought grades nothing.

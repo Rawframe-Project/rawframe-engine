@@ -86,7 +86,7 @@ Its fields are those of a `Camera` with the same names: `offsetX`, `offsetY`, `o
 
 `Grading` works on the scene's light, before it is mapped for display, in this order:
 
-1. `temperature` and `tint` balance the white: above nought warmer and more magenta, below cooler and greener, from about -1 to 1. At a low sun everything white is orange; a `temperature` below nought takes that back in part, as an eye or a camera does.
+1. `temperature` and `tint` balance the white: above nought warmer and more magenta, below cooler and greener, from about -1 to 1. One of `temperature` is a hundred mireds of daylight, so -1 takes the light of 3,940 K for white and 1 that of 18,600 K, where nought takes 6,504 K. For a light of so many kelvins it is `1.5375 - 10000 / kelvins`: -2.03 for a lamp of 2,800 K. It is held between -2.5 and 1.5, and `tint` between -1.5 and 1.5. At a low sun everything white is orange; a `temperature` below nought takes that back in part, as an eye or a camera does.
 2. Each channel times its `slope`, plus its `offset`, to the power of its `power`.
 3. `saturation`, where one keeps the color and nought is grey, and `contrast` about middle grey.
 4. `table`, a game texture cooked from a `.cube` file, looked up last. Nought is none.
