@@ -147,11 +147,6 @@ static inline float maudLogLsaGain(float xi, float v)
     return small ? 0.5f * (logarithm + polynomial) : logarithm + 0.5f * tail;
 }
 
-// The exponential integral E1(x) for x > 0, as the log-spectral
-// amplitude gain takes it: its series below 3 at a fixed degree, its
-// continued fraction above; within 2e-13 of its value.
-double maudExpIntegral(double x);
-
 // The level below which a frame counts as silence.
 #define MAUD_FLOOR_DBFS (-100.0f)
 

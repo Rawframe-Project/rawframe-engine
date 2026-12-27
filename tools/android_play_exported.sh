@@ -45,7 +45,8 @@ tar -cf "$work/game.tar" "$game"
 "${adb[@]}" shell "rm -rf $device && mkdir -p $device/programs"
 "${adb[@]}" push -q "$work/game.tar" "$device/game.tar"
 "${adb[@]}" push -q "$tree/hosts/export/rawframe-export" "$tree/hosts/cook/rawframe-cook" \
-    "$tree/hosts/build/rawframe-build" "$tree/hosts/dedicated_server/rawframe-server" "$device/programs/"
+    "$tree/hosts/build/rawframe-build" "$tree/hosts/dedicated_server/rawframe-server" \
+    "$tree/hosts/dedicated_server/rawframe-server.licenses.txt" "$device/programs/"
 "${adb[@]}" shell "cd $device && tar -xf game.tar && chmod 755 programs/* && programs/rawframe-export $game exported \
     --target android --address 127.0.0.1 --port $port --cook programs/rawframe-cook --build programs/rawframe-build \
     --server programs/rawframe-server >export.log 2>&1" ||

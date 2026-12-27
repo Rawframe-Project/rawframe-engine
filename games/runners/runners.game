@@ -116,6 +116,7 @@ locale en
 # from its release archive, SIL Open Font License 1.1 in
 # Inter-LICENSE.txt).
 font c3b22aa9db1c2239 Inter-Regular.ttf
+notices Inter-LICENSE.txt
 label ac39139dad885119 hud.strings hud.score points
 label 0ddc1c32e7926c4c hud.strings hud.loudness
 label 5b0e2d7c9a41f863 hud.strings hud.music

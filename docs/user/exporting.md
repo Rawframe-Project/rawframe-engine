@@ -46,6 +46,22 @@ The web client and its page files are found under `<tools>/web/` unless named (`
 - `--target android --address <host>` packs the game for Android: `android/game/` is what the client's package carries, pinned to a server identity made once, and `server/` the server a phone reaches at `--address`. With `--android-client <librawframe_client.so> --packager tools/android_apk.sh` the export makes the package itself; with `--android-keystore` and `--android-key-alias` it signs a release package, reading the keystore's password from `RAWFRAME_ANDROID_KEYSTORE_PASSWORD`.
 - `--target ios --address <host>` does the same for iOS; with `--ios-client <rawframe-client.app>` it makes the application, for the simulator.
 
+## Licenses
+
+Every export has a `LICENSES.txt`, and a website and a phone's package hold it too. It says that the game was built with Rawframe, which [the engine's license](../../LICENSE) asks of every game given to players, and has the license text of each library in the programs exported. The `README.txt` of a native folder says the first as well.
+
+**On a phone and on the web your game says it itself,** in its credits or its menu, with the line "Built with Rawframe" and the address: the license asks that players can see it, and they see no file inside a package or on a server.
+
+A phone's folder made without the client (`--android-client`, `--ios-client`) lacks the texts of what the client holds. The export says so, and its `LICENSES.txt` names the file to add as you pack the client.
+
+What the game brings itself is yours to list. Write each font, sound, model and piece of code you did not make into a text file, with the license it asks you to pass on, and name it in the game's description:
+
+```
+notices notices.txt
+```
+
+The export puts that text first, before the libraries.
+
 ## The picture
 
 A native client reads its settings from `client.conf` beside it, and a phone's from `game/client.conf`. They stand over what the game [sets for itself](game-description.md#settings-of-the-games-own). These lines set how the 3D scene is drawn; a value out of range stops the client with a record naming it.

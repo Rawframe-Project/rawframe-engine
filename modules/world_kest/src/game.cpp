@@ -259,6 +259,11 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                     number, WorldKestError::BadGameLine, "a game names one document for its loading, `loading <file>`");
             }
             game.loading = kWords[1];
+        } else if (kKeyword == "notices") {
+            if (!game.notices.empty() || kWords.size() != 2) {
+                return badLine(number, WorldKestError::BadGameLine, "a game names one file, `notices <file>`");
+            }
+            game.notices = kWords[1];
         } else if (kKeyword == "actions") {
             if (actionsLine != 0 || kWords.size() != 2) {
                 return badLine(number, WorldKestError::BadGameLine, "a game names one action set, `actions <file>`");

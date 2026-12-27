@@ -17,7 +17,12 @@ keep="$(mktemp)"
 cp "$target/CMakeLists.txt" "$keep"
 rm -rf "$target"
 mkdir -p "$target"
-git -C "$checkout" archive "$revision" include src lib LICENSE | tar -x -m -C "$target"
+paths=(include src lib LICENSE)
+# What it holds of others, from the releases on that say so.
+if git -C "$checkout" cat-file -e "$revision:LICENSES" 2>/dev/null; then
+    paths+=(LICENSES)
+fi
+git -C "$checkout" archive "$revision" "${paths[@]}" | tar -x -m -C "$target"
 rm "$target/src/main.c"
 cp "$keep" "$target/CMakeLists.txt"
 rm "$keep"

@@ -329,6 +329,7 @@ jobs:
           name: web-player
           path: |
             out/wasm-shipping/hosts/web_client/rawframe-web-client.wasm
+            out/wasm-shipping/hosts/web_client/rawframe-web-client.wasm.licenses.txt
             out/wasm-shipping/third_party/maul-window/maul-window.mjs
             out/wasm-shipping/third_party/maul-rhi/maul-rhi.mjs
             out/wasm-shipping/third_party/maul-ui/maul-ui.mjs

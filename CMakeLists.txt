@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 include(cmake/rawframe.cmake)
+include(cmake/licenses.cmake)
 
 # What this tree's programs are the version of, for who packs them beside others
 # (tools/package_studio.sh).
@@ -79,6 +80,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
             add_subdirectory(modules/${module})
         endif()
     endforeach()
+    rawframe_write_licenses()
     return()
 endif()
 
@@ -217,6 +219,7 @@ add_subdirectory(hosts/animation_tool)
 add_subdirectory(launcher/http)
 add_subdirectory(launcher/install)
 add_subdirectory(launcher/play)
+rawframe_write_licenses()
 
 # Scenarios: several modules and hosts together, the way a game uses them.
 if(RAWFRAME_BUILD_TESTS)

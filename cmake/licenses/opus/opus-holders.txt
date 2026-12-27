@@ -1,0 +1,8 @@
+Parts of Opus are, under the same terms, also:
+
+Copyright (c) 2013 Jean-Marc Valin and John Ridges
+Copyright (c) 2013 Koen Vos
+Copyright (c) 2013 Parrot
+Copyright (c) 2014-2015 Vidyo
+Copyright (c) 2014-2020 Cisco Systems, INC, MingXiang, WeiZhou, MinPeng, YanWang
+Copyright (c) 2017-2021 Google Inc.
