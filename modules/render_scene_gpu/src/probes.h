@@ -151,12 +151,13 @@ private:
     /// as the lit shader reads them, never none: each with the cube its
     /// picture has this frame.
     [[nodiscard]] std::vector<ProbeBlock> blocksOf(const render_scene::SceneFrame& frame, const FrameBlock& sky) const;
+    [[nodiscard]] bool hasCube(std::uint64_t picture) const noexcept;
     /// What `probe` is drawn with: its own picture, or the last it showed, as
-    /// bright as it was, until its own is known, and has a cube where the last
-    /// has one.
+    /// bright as it was, until its own is known, and has a cube where it is to
+    /// have one and the last has one.
     [[nodiscard]] ShownPicture shownOf(const render_scene::SceneProbe& probe) const;
     /// The pictures of the probes nearest the eye, as many as there are cubes,
-    /// and of one that changes its picture both.
+    /// then the last ones that are still shown, where cubes are left for them.
     [[nodiscard]] std::vector<std::uint64_t> nearest(const render_scene::SceneFrame& frame) const;
 
     mrhiDevice* native_ = nullptr;
@@ -176,7 +177,9 @@ private:
     mrhiResourceId blocksResource_{};
     std::uint64_t behind_ = 0;
     std::size_t drawn_ = 0;
-    /// What each probe of the World showed last, by its entity.
+    /// What was to have a cube in the frame declared last.
+    std::vector<std::uint64_t> wanted_;
+    /// What each probe of the World showed last, by its entity, the mirror's too.
     std::map<std::uint64_t, ShownPicture> shown_;
     /// Whether the open frame may take cubes from the atlas.
     bool joined_ = false;
