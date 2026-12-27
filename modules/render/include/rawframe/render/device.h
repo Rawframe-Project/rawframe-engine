@@ -241,6 +241,14 @@ struct AdapterDescription {
     bool timestamps = false;
 };
 
+/// What is to be mended where an adapter cannot be used: nobody can say, the card
+/// lacks something, or its driver does.
+enum class Fault : std::uint8_t {
+    Unknown,
+    Card,
+    Driver
+};
+
 /// An adapter that made no device, and why; also a graphics card of the system
 /// that lacks what the device layer needs, where it lists rasterizers alone.
 struct RefusedAdapter {
@@ -251,8 +259,9 @@ struct RefusedAdapter {
     /// No graphics card: a rasterizer running on the CPU, or what a virtual machine
     /// shows its guest.
     bool software = false;
-    /// It lacks what every device has to have, so no device was asked of it.
-    bool lacks = false;
+    Fault fault = Fault::Unknown;
+    /// The PCI id of the card's maker; nought where the system hides it.
+    std::uint32_t maker = 0;
 };
 
 /// A texture another process shares, as its maker described it: plain

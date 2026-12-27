@@ -1,7 +1,9 @@
 #pragma once
 
+#include "rawframe/render/device.h"
 #include "rawframe/window/windows.h"
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -13,8 +15,9 @@ struct Unavailable {
     std::string card;
     /// Its driver's version, or empty.
     std::string driver;
-    /// It is there and lacks what the game needs.
-    bool lacks = false;
+    /// What of it is to be mended, and the PCI id of its maker, or nought.
+    Fault fault = Fault::Unknown;
+    std::uint32_t maker = 0;
     /// It drew, and can no more.
     bool stopped = false;
     /// The program draws through Vulkan whatever its platform's own is, as one

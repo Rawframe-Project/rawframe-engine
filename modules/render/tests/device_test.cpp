@@ -350,14 +350,15 @@ RAWFRAME_TEST(ACardIsPassedOverThatLacksWhatIsNeededOrRefusesIt) {
     const auto kServed = kOpened(opens);
     RAWFRAME_EXPECT(opens && kServed->adapter()->name == "beside" && kServed->adapter()->driver == "31.0");
     RAWFRAME_EXPECT(kServed->refusedAdapters().size() == 1 && kServed->refusedAdapters()[0].name == "refusing" &&
-                    !kServed->refusedAdapters()[0].lacks);
+                    kServed->refusedAdapters()[0].fault == render::Fault::Driver);
     RAWFRAME_EXPECT(kServed->leftOutAdapters().size() == 1 && kServed->leftOutAdapters()[0].name == "old");
     // Beside a rasterizer alone, the one left out is why nothing is drawn; none of
     // a virtual machine is.
     adapters[1] = kAdapter("rasterizer", mrhi_adapterSoftware);
     driver.adapterCount = 2;
     const auto kNone = kOpened(opens);
-    RAWFRAME_EXPECT(!opens && kNone->refusedAdapters().size() == 1 && kNone->refusedAdapters()[0].lacks &&
+    RAWFRAME_EXPECT(!opens && kNone->refusedAdapters().size() == 1 &&
+                    kNone->refusedAdapters()[0].fault == render::Fault::Driver &&
                     kNone->refusedAdapters()[0].driver == "31.0");
     adapters[0].info.vendorId = 0x15AD;
     static_cast<void>(kOpened(opens));
@@ -376,11 +377,19 @@ RAWFRAME_TEST(ThePersonIsToldInTheirLanguageWhatCannotDraw) {
     RAWFRAME_EXPECT(kIn("zh-TW,ja-JP").title == kIn("ja").title && kIn("zh-Hant-HK").title == kIn("").title &&
                     kIn("zh-CN").title != kIn("en").title);
     RAWFRAME_EXPECT(!render::messageOf({}, "").text.contains("{}"));
-    // One that is there and too old is told apart from one that failed.
-    const window::Message kOld =
-        render::messageOf({.card = "GeForce", .driver = "31.0", .lacks = true, .why = "below 6.0"}, "de-DE");
-    RAWFRAME_EXPECT(kOld.text.contains("zu alt") && kOld.text.contains("(below 6.0; driver 31.0)"));
-    RAWFRAME_EXPECT(render::messageOf({.vulkan = true}, "").text.contains("Vulkan 1.3"));
+    // What is to be mended is told apart: an old driver with its version and where
+    // a new one is, a card that lacks something, and what nobody can say.
+    const auto kFault = [](render::Fault fault) {
+        return render::messageOf(
+                   {.card = "GeForce", .driver = "31.0", .fault = fault, .maker = 0x10DE, .why = "below 6.0"}, "de-DE")
+            .text;
+    };
+    RAWFRAME_EXPECT(kFault(render::Fault::Driver).starts_with("Der Treiber von GeForce ist zu alt") &&
+                    kFault(render::Fault::Driver).contains("Version 31.0") &&
+                    kFault(render::Fault::Driver).contains("nvidia.com"));
+    RAWFRAME_EXPECT(kFault(render::Fault::Card).contains("andere Grafikkarte") &&
+                    !kFault(render::Fault::Card).contains("Treiber"));
+    RAWFRAME_EXPECT(kFault(render::Fault::Unknown).contains("nicht bekannt"));
 }
 
 RAWFRAME_TEST(MemoryIsTakenAheadOnlyPastWhatThePicturesNeed) {

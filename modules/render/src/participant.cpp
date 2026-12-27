@@ -569,7 +569,8 @@ private:
             device_ != nullptr ? device_->refusedAdapters() : std::span<const RefusedAdapter>{};
         ended_ = Unavailable{.card = kRefused.empty() ? std::string{} : kRefused.front().name,
                              .driver = kRefused.empty() ? std::string{} : kRefused.front().driver,
-                             .lacks = !kRefused.empty() && kRefused.front().lacks,
+                             .fault = kRefused.empty() ? Fault::Unknown : kRefused.front().fault,
+                             .maker = kRefused.empty() ? 0 : kRefused.front().maker,
                              .why = kRefused.empty() ? *failure_ : kRefused.front().why,
                              .log = log_};
         if (says_ && context_ != nullptr) {
