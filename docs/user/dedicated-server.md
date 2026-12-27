@@ -44,6 +44,15 @@ The configuration is `key = value` lines; `#` starts a comment, and relative pat
 - **How they tell:** a server holds an empty file, `<slot>.lock`, beside the World's save. It may stay there: the system lets go of it when the server ends, however it ends.
 - **Where the directory cannot tell,** as on a share without locks, the server starts and logs `save_not_held` with the system's reason. Two servers of one slot then write over one another.
 
+## Who may keep others out
+
+**A server is not filled by connections that say nothing.** Who connects proves their address first, which costs the server next to nothing. While there is room, everybody gets a place. When there is none, the newest takes the place of the oldest connection whose player is not in the game yet, from the address that has most of those. So a school, an internet café or a relay needs no setting: all of its players come in, and nobody who is in the game loses their place. An IPv6 customer counts as one, however many addresses they have.
+
+Two things this does not stop, and the game or its host has to:
+
+- **Whoever joins as a player.** A changed client, or a bot, that says what a player's says is admitted as often as there are places. A game that is worth filling up needs an [admission rule](multiplayer.md#admission) that knows its players, by a ticket for one.
+- **Very many addresses at once,** about as many as the server has places. That takes a relay or a filter in front of it.
+
 ## Logs and stopping
 
 The server logs newline-delimited JSON on standard output: one record a line with a code and fields. At its stop it logs summaries, among them `tick_summary` with its tick count and tick durations (p50, p95, p99 and maximum).

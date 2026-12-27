@@ -246,7 +246,7 @@ public:
             return fail(result::ErrorClass::InvalidArgument, QuicError::BadEndpoint, "an endpoint is host:port");
         }
         std::unique_lock lock{core_->mutex};
-        if (core_->openConnections() >= core_->profile.maximumConnections) {
+        if (core_->open >= core_->profile.maximumConnections || core_->holdsMost()) {
             return refuse(
                 result::ErrorClass::ResourceExhausted, NetworkError::Exhausted, "this provider has no room to connect");
         }
@@ -271,6 +271,7 @@ public:
         }
         const ConnectionId kId{connection->id};
         ++core_->liveHandles;
+        ++core_->open;
         core_->connections.emplace(kId.value, std::move(connection));
         return kId;
     }
@@ -395,6 +396,13 @@ public:
         }
     }
 
+    void admitted(ConnectionId connection) noexcept override {
+        const std::lock_guard kLock{core_->mutex};
+        if (const Connection* link = core_->find(connection.value)) {
+            static_cast<void>(core_->settle(*link));
+        }
+    }
+
     std::size_t poll(std::vector<Event>& into, std::size_t maximum) override {
         const std::lock_guard kLock{core_->mutex};
         std::size_t moved = 0;
@@ -405,7 +413,8 @@ public:
             if (Connection* link = core_->find(event.connection.value)) {
                 link->queuedEvents -= 1;
                 link->queuedBytes -= event.bytes.size();
-                if (event.kind == EventKind::Closed) {
+                // MsQuic may hold one a while longer than its owner.
+                if (event.kind == EventKind::Closed && link->handle == nullptr) {
                     core_->connections.erase(event.connection.value);
                 }
             }
@@ -530,6 +539,22 @@ void spreadAcross(const QUIC_API_TABLE& api, std::uint32_t processors) noexcept 
         nullptr, QUIC_PARAM_GLOBAL_EXECUTION_CONFIG, static_cast<std::uint32_t>(config.size()), config.data()));
 }
 
+/// What MsQuic keeps for the whole library: a client proves its address before
+/// it costs anything, by sending back what a first answer gave it (Retry), and
+/// says the whole of its first message in five seconds.
+void askForProof(const QUIC_API_TABLE& api) noexcept {
+    std::uint16_t always = 0;
+    static_cast<void>(api.SetParam(nullptr, QUIC_PARAM_GLOBAL_RETRY_MEMORY_PERCENT, sizeof(always), &always));
+    QUIC_SETTINGS settings{};
+    settings.HandshakeIdleTimeoutMs = 5'000;
+    settings.IsSet.HandshakeIdleTimeoutMs = 1;
+    // It keeps each such answer for a tenth of a second, and drops first packets
+    // past so many: 160,000 a second, not the 1,000 of its default.
+    settings.MaxBindingStatelessOperations = 16'000;
+    settings.IsSet.MaxBindingStatelessOperations = 1;
+    static_cast<void>(api.SetParam(nullptr, QUIC_PARAM_GLOBAL_SETTINGS, sizeof(settings), &settings));
+}
+
 } // namespace
 
 QuicNetwork::QuicNetwork(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
@@ -559,6 +584,7 @@ result::Result<std::unique_ptr<QuicNetwork>> QuicNetwork::create(QuicSettings se
         return fail(result::ErrorClass::Unavailable, QuicError::Unavailable, "MsQuic could not be opened");
     }
     spreadAcross(*state->api, state->settings.processors);
+    askForProof(*state->api);
     const QUIC_REGISTRATION_CONFIG kRegistration{"rawframe", QUIC_EXECUTION_PROFILE_LOW_LATENCY};
     if (QUIC_FAILED(state->api->RegistrationOpen(&kRegistration, &state->registration))) {
         state->registration = nullptr;

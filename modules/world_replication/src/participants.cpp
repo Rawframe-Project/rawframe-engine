@@ -94,7 +94,9 @@ public:
             return missing("replication.maximum_connections is 1 to 4096");
         }
         const auto kPlayers = static_cast<std::size_t>(kConnections);
-        RAWFRAME_TRY_ASSIGN(provider_, transport->provider(providerProfile(kPlayers + admissionRoom(kPlayers))));
+        network::ProviderProfile profile = providerProfile(kPlayers + admissionRoom(kPlayers));
+        profile.newestFirst = true;
+        RAWFRAME_TRY_ASSIGN(provider_, transport->provider(profile));
         RAWFRAME_TRY_ASSIGN(const network::Compatibility kExpected, compatibilityOf(context, *plan));
         RAWFRAME_TRY_ASSIGN(sessions_,
                             network::Sessions::server(
@@ -326,7 +328,8 @@ private:
     /// Gameplay admission is open only while the Host is active: before,
     /// and once it drains, a hello is refused as unavailable.
     /// While it is open, the game's own rule has the last word.
-    static std::optional<network::Reject> admitWhileActive(const network::Hello& hello, void* context) noexcept {
+    static std::optional<network::Reject>
+    admitWhileActive(const network::Hello& hello, std::uint64_t from, void* context) noexcept {
         auto* self = static_cast<ServerParticipant*>(context);
         if (!self->context_->admitting()) {
             ++self->refused_;
@@ -352,7 +355,7 @@ private:
             return network::Reject{.reason = network::RejectReason::TicketInvalid,
                                    .message = "the ticket is over its bound"};
         }
-        auto refusal = self->plan_->admit(asked);
+        auto refusal = self->plan_->admit(asked, from);
         self->refused_ += refusal.has_value() ? 1 : 0;
         if (!refusal.has_value() && kIdentity.has_value()) {
             // Admitted in this pump, and not yet playing until it ends.

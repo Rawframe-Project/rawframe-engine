@@ -12,6 +12,14 @@ namespace {
 // rawframe.admission's answers.
 constexpr std::int64_t kAdmitted = 0;
 
+/// Some 50 ms of a second, as a spinning loop takes them here.
+constexpr std::uint64_t kStepsASecond = 7'000'000;
+/// What the shortest rule counts for, with what is done around it: 700 a second.
+constexpr std::uint64_t kLeastSteps = 10'000;
+/// So much may be asked at once, as where a server's players all come back: some
+/// 10 ms, 140 of the shortest.
+constexpr auto kAtOnce = execution::MonotonicDuration::fromMilliseconds(200);
+
 std::optional<network::RejectReason> reasonFor(std::int64_t answer) noexcept {
     switch (answer) {
     case static_cast<std::int64_t>(network::RejectReason::TicketInvalid):
@@ -60,7 +68,9 @@ result::Result<std::unique_ptr<KestAdmission>> KestAdmission::begin(std::shared_
                 .error()
                 .withContext("function", entry)};
     }
-    return std::unique_ptr<KestAdmission>{new KestAdmission(std::move(machine), kEntry)};
+    std::unique_ptr<KestAdmission> made{new KestAdmission(std::move(machine), kEntry)};
+    made->fuelPerCall_ = limits.fuelPerCall;
+    return made;
 }
 
 result::Status KestAdmission::check(std::shared_ptr<const kest::Program> program,
@@ -123,8 +133,26 @@ result::Result<std::int64_t> KestAdmission::ask(std::span<const std::byte> sessi
     return frame_[0].integer;
 }
 
-std::optional<network::Reject> KestAdmission::admit(const network::Hello& hello) noexcept {
+std::optional<network::Reject>
+KestAdmission::admit(const network::Hello& hello, std::uint64_t from, execution::MonotonicInstant now) noexcept {
+    std::erase_if(paidFrom_, [now](const auto& paid) {
+        return paid.second <= now;
+    });
+    paid_ = std::max(paid_, now);
+    // Where they come from is not always known.
+    const auto kFrom = from == 0 ? paidFrom_.end() : paidFrom_.try_emplace(from, now).first;
+    if (paid_ - now >= kAtOnce || (kFrom != paidFrom_.end() && kFrom->second - now >= kAtOnce)) {
+        return network::Reject{.reason = network::RejectReason::Unavailable,
+                               .message = "too many ask to join at once; ask again in a moment"};
+    }
     const auto kAnswer = ask(hello.requestedSession, hello.ticket);
+    const std::uint64_t kSteps = std::max(kLeastSteps, fuelPerCall_ - std::min(fuelPerCall_, machine_->fuelLeft()));
+    const auto kNanoseconds =
+        static_cast<std::int64_t>(static_cast<double>(kSteps) * 1e9 / static_cast<double>(kStepsASecond));
+    paid_ = paid_ + execution::MonotonicDuration{kNanoseconds};
+    if (kFrom != paidFrom_.end()) {
+        kFrom->second = kFrom->second + execution::MonotonicDuration{4 * kNanoseconds};
+    }
     if (kAnswer.has_value() && *kAnswer == kAdmitted) {
         return std::nullopt;
     }

@@ -119,7 +119,8 @@ struct SessionEvent {
 
 /// A server's own admission rule after exact compatibility: tickets,
 /// session identity, policy. Answers a rejection, or nothing to admit.
-using AdmitFunction = std::optional<Reject> (*)(const Hello& hello, void* context) noexcept;
+/// `from` is `Event::from`: whose network the hello came from.
+using AdmitFunction = std::optional<Reject> (*)(const Hello& hello, std::uint64_t from, void* context) noexcept;
 
 struct ServerSettings {
     SessionProfile profile;
