@@ -68,13 +68,14 @@ constexpr std::array<std::string_view, 5> kLent = {view::kUiPointing.name,
 using Kind = view::WindowAsides::Happened::Kind;
 using Point = std::array<float, 2>;
 
-constexpr float kApartWidth = 460;
+constexpr float kApartWidth = 1200;
 constexpr float kApartHeight = 400;
 
-/// Studio on a copy of Runners, its Assets in a window of their own.
+/// Studio on a copy of Runners, its Assets in a window of their own or under the
+/// scene.
 class Studio {
 public:
-    Studio() {
+    explicit Studio(bool assetsApart) {
         std::error_code error;
         std::filesystem::remove_all(directory_, error);
         std::filesystem::create_directories(directory_, error);
@@ -83,24 +84,27 @@ public:
                               std::filesystem::copy_options::recursive,
                               error);
         std::ofstream{directory_ / "studio.preferences", std::ios::binary}
-            << R"({"kind":"rawframe.studio.preferences","formatVersion":1,"apartPanels":[{"name":"Assets"}]})";
-        const auto kSettings = composition::Configuration::parse(
+            << (assetsApart
+                    ? R"({"kind":"rawframe.studio.preferences","formatVersion":1,"apartPanels":[{"name":"Assets"}]})"
+                    : R"({"kind":"rawframe.studio.preferences","formatVersion":1})");
+        auto settings = composition::Configuration::parse(
             "studio.game = " + (directory_ / "runners" / "runners.game").generic_string() +
             "\nstudio.preferences = " + (directory_ / "studio.preferences").generic_string() +
             "\nstudio.play.directory = " + (directory_ / "play").generic_string() + "\n");
         std::vector<composition::Problem> problems;
-        plan_ = composition::compose({.registrars = kRegistrars,
-                                      .shutdownBudget = execution::MonotonicDuration::fromMilliseconds(9000),
-                                      .lent = kLent},
-                                     problems);
+        auto plan = composition::compose({.registrars = kRegistrars,
+                                          .lent = kLent,
+                                          .shutdownBudget = execution::MonotonicDuration::fromMilliseconds(9000)},
+                                         problems);
         for (const composition::Problem& kProblem : problems) {
             std::fprintf(stderr, "problem: %s: %s\n", kProblem.subject.c_str(), kProblem.detail.c_str());
         }
-        RAWFRAME_EXPECT(plan_.has_value() && kSettings.has_value() && seat_.open({}).has_value());
-        if (!plan_.has_value() || !kSettings.has_value()) {
+        RAWFRAME_EXPECT(plan.has_value() && settings.has_value() && seat_.open({}).has_value());
+        if (!plan.has_value() || !settings.has_value()) {
             return;
         }
-        settings_.emplace(*kSettings);
+        plan_.emplace(std::move(*plan));
+        settings_.emplace(std::move(*settings));
         composition_.emplace(*plan_,
                              composition::HostServices{.clock = &clock_,
                                                        .scope = &root_,
@@ -171,18 +175,17 @@ public:
                           .mainY = at[1],
                           .secondary = secondary});
     }
-    /// Presses down the panel until one is held, as an asset's card is.
+    /// Presses along the panel's first row of cards from its right end, where no
+    /// scene lies, until one is held.
     bool holdAnAsset() {
-        for (float y = 20; y < kApartHeight; y += 20) {
-            for (float x = 20; x < kApartWidth; x += 40) {
-                tell(Kind::Pressed, {x, y});
-                run(2);
-                if (!viewportTakesInput()) {
-                    return true;
-                }
-                tell(Kind::Released, {x, y});
-                run(2);
+        for (float x = kApartWidth - 20; x > 0; x -= 40) {
+            tell(Kind::Pressed, {x, 150});
+            run(2);
+            if (!viewportTakesInput()) {
+                return true;
             }
+            tell(Kind::Released, {x, 150});
+            run(2);
         }
         return false;
     }
@@ -266,14 +269,15 @@ private:
 } // namespace
 
 RAWFRAME_TEST(ThePanelsWindowGivesTheViewportItsInputBackHoweverItCloses) {
-    Studio studio;
+    Studio studio{true};
     RAWFRAME_EXPECT(studio.apart().has_value() && studio.viewportTakesInput());
-    // Its own close button, an asset held in it.
+    // By the tree made anew, which closes every panel's window and opens it
+    // again.
     RAWFRAME_EXPECT(studio.holdAnAsset());
-    // The tree made again, which closes every panel's window and opens them anew.
     studio.chord("Ctrl+Alt+R");
     studio.run(4);
     RAWFRAME_EXPECT(studio.apart().has_value() && studio.viewportTakesInput());
+    // And by its own close button.
     RAWFRAME_EXPECT(studio.holdAnAsset());
     studio.tell(Kind::Closed);
     studio.run(4);
@@ -281,8 +285,8 @@ RAWFRAME_TEST(ThePanelsWindowGivesTheViewportItsInputBackHoweverItCloses) {
 }
 
 RAWFRAME_TEST(AMenuOpenInAPanelsWindowClosesWithIt) {
-    Studio studio;
-    studio.tell(Kind::Pressed, {kApartWidth / 2, kApartHeight - 40}, true);
+    Studio studio{true};
+    studio.tell(Kind::Pressed, {20, 20}, true);
     studio.run(2);
     RAWFRAME_EXPECT(studio.apart().has_value() && !studio.viewportTakesInput());
     studio.tell(Kind::Closed);
@@ -291,7 +295,11 @@ RAWFRAME_TEST(AMenuOpenInAPanelsWindowClosesWithIt) {
 }
 
 RAWFRAME_TEST(ARowHeldThroughAnUndoIsTheEntityThatWasPressed) {
-    Studio studio;
+    Studio studio{false};
+    const auto kCard = studio.middleOf("level.scene");
+    RAWFRAME_EXPECT(kCard.has_value());
+    studio.press(kCard.value_or(Point{}));
+    studio.release();
     const auto kWall = studio.middleOf("west wall");
     RAWFRAME_EXPECT(kWall.has_value());
     if (!kWall.has_value()) {

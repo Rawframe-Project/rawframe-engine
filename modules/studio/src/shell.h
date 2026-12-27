@@ -746,6 +746,9 @@ private:
     /// The tree built again, as the game or Studio's state now is, and
     /// given to assistive technology afresh.
     void rebuild();
+    /// The same with the game open as it was: the scene chosen shown again in the
+    /// panels made anew, its viewport among them.
+    void layOutAnew();
 
     /// The preferences written where `studio.preferences` keeps them, if
     /// it names a file.

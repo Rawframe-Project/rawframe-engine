@@ -76,7 +76,7 @@ void ShellParticipant::chooseLayout(const Layout& layout) {
     preferences_ = held(preferences_);
     keepPreferences();
     // The same docks, at the layout's sizes, its tab shown.
-    rebuild();
+    layOutAnew();
     if (const std::optional<Dock> kPane = dockOf(layout.dock); kPane.has_value()) {
         showDock(*kPane);
     }
@@ -104,7 +104,7 @@ void ShellParticipant::saveLayout() {
     preferences_.layouts.push_back(made);
     keepPreferences();
     // Its command in the Window menu from now on.
-    rebuild();
+    layOutAnew();
     emitter_.log(diagnostics::Severity::Info,
                  kLayoutChosen,
                  "the docks' layout saved as the author's own",

@@ -530,7 +530,7 @@ bool ShellParticipant::runCommand(std::string_view name) {
     }
     if (kCommand->name == kReloadExtensions) {
         extensions_ = extensionsOf(ask(extensionsRecord(next())));
-        rebuild();
+        layOutAnew();
         say(std::to_string(extensions_.size()) + (extensions_.size() == 1 ? " extension" : " extensions") +
             " read again");
         return true;

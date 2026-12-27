@@ -678,6 +678,16 @@ void ShellParticipant::rebuild() {
     }
 }
 
+void ShellParticipant::layOutAnew() {
+    rebuild();
+    if (!scene_.empty() && sceneAt_ < scenes_.size()) {
+        showScene(sceneAt_);
+        if (!documentChosen()) {
+            showView();
+        }
+    }
+}
+
 std::optional<std::filesystem::path> ShellParticipant::gamePicturePath(const std::filesystem::path& description) const {
     if (preferencesFile_.empty()) {
         return std::nullopt;
