@@ -238,7 +238,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rawframe
-          key: tools-${{ startsWith(matrix.part, 'w') && 'web' || 'native' }}-${{ hashFiles('tools/setup_ci.sh', 'tools/gen_shaders.py', 'tools/build_quic.sh', 'tools/build_openssl_wasm.sh', 'third_party/quic.cmake', 'third_party/openssl_wasm.cmake', 'third_party/maul-rhi/tools/shader_tools.py') }}
+          key: tools-${{ startsWith(matrix.part, 'w') && 'web' || 'native' }}-${{ hashFiles('tools/setup_ci.sh', 'tools/gen_shaders.py', 'tools/build_quic.sh', 'tools/msquic.patch', 'tools/build_openssl_wasm.sh', 'third_party/quic.cmake', 'third_party/openssl_wasm.cmake', 'third_party/maul-rhi/tools/shader_tools.py') }}
       - name: Restore the browser
         id: browser
         if: startsWith(matrix.part, 'w')

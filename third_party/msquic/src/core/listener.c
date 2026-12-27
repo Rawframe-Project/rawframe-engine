@@ -213,6 +213,22 @@ MsQuicListenerClose(
         "[ api] Exit");
 }
 
+static
+BOOLEAN
+QuicListenerAddrIsLoopback(
+    _In_ const QUIC_ADDR* Addr
+    )
+{
+    if (QuicAddrGetFamily(Addr) == QUIC_ADDRESS_FAMILY_INET) {
+        return ((const uint8_t*)&Addr->Ipv4.sin_addr)[0] == 127;
+    }
+    if (QuicAddrGetFamily(Addr) == QUIC_ADDRESS_FAMILY_INET6) {
+        static const uint8_t Loopback[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+        return memcmp(&Addr->Ipv6.sin6_addr, Loopback, sizeof(Loopback)) == 0;
+    }
+    return FALSE;
+}
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 QUIC_STATUS
 QUIC_API
@@ -311,11 +327,17 @@ MsQuicListenerStart(
     //
     // Listeners always grab the dual-mode wildcard binding for the specified
     // (if available) UDP port and then manually filter on the specific address
-    // (if available) at the QUIC layer.
+    // (if available) at the QUIC layer. But one that listens on a loopback
+    // address binds to it alone, so that no other machine reaches the socket.
+    // (Changed by Rawframe, tools/msquic.patch.)
     //
-    QuicAddrSetFamily(&BindingLocalAddress, QUIC_ADDRESS_FAMILY_INET6);
-    QuicAddrSetPort(&BindingLocalAddress,
-        PortUnspecified ? 0 : QuicAddrGetPort(LocalAddress));
+    if (LocalAddress != NULL && QuicListenerAddrIsLoopback(LocalAddress)) {
+        CxPlatCopyMemory(&BindingLocalAddress, LocalAddress, sizeof(QUIC_ADDR));
+    } else {
+        QuicAddrSetFamily(&BindingLocalAddress, QUIC_ADDRESS_FAMILY_INET6);
+        QuicAddrSetPort(&BindingLocalAddress,
+            PortUnspecified ? 0 : QuicAddrGetPort(LocalAddress));
+    }
 
     if (!QuicLibraryOnListenerRegistered(Listener)) {
         Status = QUIC_STATUS_OUT_OF_MEMORY;

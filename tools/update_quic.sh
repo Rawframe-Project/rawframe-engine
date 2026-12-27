@@ -30,6 +30,10 @@ cp -r "$msquic_source"/{cmake,CMakeLists.txt,version.json,LICENSE,THIRD-PARTY-NO
 cp -r "$msquic_source"/src/{bin,core,generated,inc,manifest,platform} third_party/msquic/src/
 # Windows profile-guided optimisation data: binary, and read by nothing here.
 rm -rf third_party/msquic/src/bin/win*/pgo_*
+# What is ours in it: a listener on a loopback address binds to that address
+# alone, not to every network of the machine. Upstream filters by the address
+# and has no setting for it (2.6.5). Refused where upstream's lines have moved.
+patch -p1 --fuzz=0 --no-backup-if-mismatch -d third_party/msquic <tools/msquic.patch
 
 # OpenSSL: Configure reads every build.info, so documentation and fuzzing
 # keep theirs; the rest of those directories, the tests, and the demos go.

@@ -391,9 +391,34 @@ RAWFRAME_TEST(APortAnotherServerHoldsIsRefused) {
     Pair second;
     auto held = *first.server->provider(kProfile);
     auto other = *second.server->provider(kProfile);
-    const auto kTaken = other->listen({endpointAt(listening(*held))});
+    const std::uint16_t kPort = listening(*held);
+    const auto kTaken = other->listen({endpointAt(kPort)});
     RAWFRAME_EXPECT(!kTaken.has_value() && kTaken.error().errorClass() == result::ErrorClass::AlreadyExists);
+#if defined(__APPLE__) || defined(_WIN32)
+    // A Mac's loopback has one address, and MsQuic holds a port of Windows for
+    // all of them.
     static_cast<void>(listening(*other));
+#else
+    // The port of an address of this machine is that address's alone: the same
+    // port of another one is free, and each server is the one it leads to.
+    const std::string kBeside = "127.0.0.2:" + std::to_string(kPort);
+    RAWFRAME_EXPECT(other->listen({kBeside}).has_value());
+    auto toHeld = *first.client->provider(kProfile);
+    auto toOther = *second.client->provider(kProfile);
+    RAWFRAME_EXPECT(toHeld->connect({endpointAt(kPort)}).has_value() && toOther->connect({kBeside}).has_value());
+    std::vector<Event> heldEvents;
+    std::vector<Event> otherEvents;
+    std::vector<Event> toHeldEvents;
+    std::vector<Event> toOtherEvents;
+    RAWFRAME_EXPECT(pumpUntil({{held.get(), &heldEvents},
+                               {other.get(), &otherEvents},
+                               {toHeld.get(), &toHeldEvents},
+                               {toOther.get(), &toOtherEvents}},
+                              [&] {
+                                  return find(toHeldEvents, EventKind::Connected) != nullptr &&
+                                         find(toOtherEvents, EventKind::Connected) != nullptr;
+                              }));
+#endif
 }
 
 RAWFRAME_TEST(AnotherCertificateIsNotTrusted) {
