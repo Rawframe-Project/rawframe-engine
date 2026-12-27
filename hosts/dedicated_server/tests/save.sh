@@ -4,7 +4,8 @@
 # plays on. The save is read here by a reader of its own, which checks the
 # digest, that the hall carries the identity its scene names it by, and that
 # its age grew across both runs. A third, whose port is another program's, reads
-# the save and writes nothing. Run from the repository root.
+# the save and writes nothing. A fourth, beside one that plays by the same save,
+# is refused before it reads it. Run from the repository root.
 #
 #   save.sh <rawframe-server>
 set -euo pipefail
@@ -90,4 +91,16 @@ assert ended.returncode != 0, "a server ran on a port that is held"
 PY
 grep -q '"code":"save_loaded"' "$work/refused.log"
 if grep -q '"code":"save_kept"' "$work/refused.log"; then echo "a refused server wrote the save"; exit 1; fi
+sed 's/^host.maximum_iterations = .*/host.maximum_iterations = 1200/' "$work/server.conf" >"$work/plays.conf"
+"$server" --config "$work/plays.conf" >"$work/plays.log" &
+plays=$!
+for _ in $(seq 200); do
+    grep -q '"code":"save_loaded"' "$work/plays.log" && break
+    sleep 0.05
+done
+if "$server" --config "$work/server.conf" >"$work/beside.log"; then echo "two servers play by one save"; exit 1; fi
+kill "$plays" 2>/dev/null || true
+wait "$plays" || true
+grep -q 'another server has this save' "$work/beside.log"
+if grep -qE '"code":"save_(loaded|kept)"' "$work/beside.log"; then echo "a server read a save another has"; exit 1; fi
 echo "hall kept across runs"

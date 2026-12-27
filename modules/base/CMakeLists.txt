@@ -3,7 +3,7 @@
 # SHA-256 for fingerprints, the operating system's secure random source,
 # files replaced whole, how authored text spells a number, and the
 # exponential, logarithm and trigonometry the simulation computes with.
-rawframe_module(NAME base SOURCES src/fatal.cpp src/usage.cpp src/secure_random.cpp src/sha256.cpp src/files.cpp src/mapped.cpp
+rawframe_module(NAME base SOURCES src/fatal.cpp src/usage.cpp src/secure_random.cpp src/sha256.cpp src/files.cpp src/file_lock.cpp src/mapped.cpp
     src/number_text.cpp src/elementary.cpp)
 # Windows' secure random numbers.
 if(WIN32)

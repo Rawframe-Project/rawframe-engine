@@ -15,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #if RAWFRAME_THREADS
@@ -32,6 +33,7 @@ using diagnostics::EventIdentity;
 
 constexpr EventIdentity kLoaded{"world_runtime", "save_loaded"};
 constexpr EventIdentity kAbsent{"world_runtime", "save_absent"};
+constexpr EventIdentity kNotHeld{"world_runtime", "save_not_held"};
 constexpr EventIdentity kKept{"world_runtime", "save_kept"};
 constexpr EventIdentity kKeepFailed{"world_runtime", "save_keep_failed"};
 constexpr EventIdentity kPlayerLoaded{"world_runtime", "player_save_loaded"};
@@ -113,6 +115,19 @@ public:
         io_ = context.blockingIoExecutor();
         owner_ = context.owner();
         lastKept_ = context.clock().now();
+        if (declaration_ != nullptr) {
+            // Before it is read, whatever ports the two would take.
+            RAWFRAME_TRY_ASSIGN(const std::error_code kUnheld, store_->hold(slot_));
+            if (kUnheld) {
+                emitter_.log(
+                    diagnostics::Severity::Warning,
+                    kNotHeld,
+                    "the save's directory cannot say whether another server has this save: two that play by it "
+                    "write over one another",
+                    {diagnostics::field("slot", std::string_view{slot_}),
+                     diagnostics::field("error", std::string_view{kUnheld.message()})});
+            }
+        }
         if (declaration_ != nullptr && restoring_) {
             // The checkpoint is the whole World, and the operator chose it.
             emitter_.log(diagnostics::Severity::Warning,
