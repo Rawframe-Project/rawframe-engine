@@ -248,6 +248,7 @@ private:
 struct Options {
     std::uint32_t statePeriod = 1;
     std::size_t stateBytesPerPublish = 1092;
+    std::size_t joinBytesPerTick = 0;
     /// How long either side waits for the other to be let in.
     MonotonicDuration admissionTimeout = kSessions.admissionTimeout;
     std::size_t mappingBytesPerPublish = world_replication::kMappingBytesPerPublish;
@@ -384,6 +385,11 @@ struct Scenario {
              .maximumMapped = options.maximumMapped,
              .statePeriod = options.statePeriod,
              .stateBytesPerPublish = options.stateBytesPerPublish,
+             .joinBytesPerTick = options.joinBytesPerTick,
+             .place =
+                 world_replication::PlaceSettings{.position = Position::kComponentTypeId,
+                                                  .axes = {{.offset = 0, .kind = world_replication::WireKind::F32},
+                                                           {.offset = 4, .kind = world_replication::WireKind::F32}}},
              .ownTicket = options.ownTicket,
              .ownStateBytesPerPublish = std::size_t{1} << 20U,
              .mappingBytesPerPublish = options.mappingBytesPerPublish,

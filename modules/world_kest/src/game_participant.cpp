@@ -705,6 +705,22 @@ public:
     const std::optional<world_replication::InterestSettings>& interest() const noexcept override {
         return interest_;
     }
+    std::optional<world_replication::PlaceSettings> place() const override {
+        if (interest_.has_value()) {
+            return world_replication::PlaceSettings{.position = interest_->position, .axes = interest_->axes};
+        }
+        // The first fields of either pose are its coordinates.
+        for (const auto& [pose, axes] : {std::pair{physics3d::Pose3D::kComponentTypeId, std::size_t{3}},
+                                         std::pair{physics2d::Pose2D::kComponentTypeId, std::size_t{2}}}) {
+            const auto kCodec =
+                std::ranges::find(table().components, pose, &world_replication::ComponentCodec::component);
+            if (kCodec != table().components.end() && kCodec->fields.size() >= axes) {
+                return world_replication::PlaceSettings{
+                    .position = pose, .axes = {kCodec->fields.begin(), kCodec->fields.begin() + axes}};
+            }
+        }
+        return std::nullopt;
+    }
     const world_replication::StreamedUnits* streamedUnits() const noexcept override {
         return &districts_;
     }

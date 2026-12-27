@@ -103,6 +103,12 @@ struct Mapping {
     std::optional<std::uint64_t> retiringSince;
     /// The tick its first state record went out, for the victim gate.
     std::optional<std::uint64_t> firstSent;
+    /// How far from the player it stood as it first waited to be sent, squared;
+    /// less than nought for one that stands nowhere.
+    std::optional<double> apart;
+    /// Whether the client answered for a value of every component the entity
+    /// had: until then it is a join's, and goes beside the budget.
+    bool arrived = false;
     /// By replication table index.
     std::vector<Replica> replicas;
 };
@@ -302,12 +308,14 @@ struct Behind {
     std::uint64_t since = 0;
     std::uint64_t publishes = 0;
     std::uint64_t narrowed = 0;
-    /// The tick the connection was first published to, and whether it has been
-    /// sent all there was: until then what changes waits beside a whole World.
+    /// The tick the connection was first published to, and whether all there was
+    /// has arrived: until then what changes waits beside a whole World.
     std::optional<std::uint64_t> began;
     bool whole = false;
+    bool toldJoining = false;
 
     static constexpr std::uint64_t kOverSeconds = 30;
+    static constexpr std::uint64_t kLongJoinSeconds = 10;
 
     /// Whether it has just fallen behind.
     [[nodiscard]] bool notes(bool isLate, bool isNarrowed, std::uint64_t tick, std::uint64_t second) noexcept {
@@ -326,6 +334,10 @@ struct Behind {
         return told;
     }
 };
+
+/// What of a World it was never sent may be under way to a connection before it
+/// answers: some fifteen datagrams, as QUIC and TCP begin.
+inline constexpr std::size_t kJoinWindow = std::size_t{16} << 10U;
 
 struct Peer {
     network::ConnectionId connection;
@@ -386,6 +398,15 @@ struct Peer {
     /// lost.
     std::deque<SentState> sent;
     std::size_t unanswered = 0;
+    /// Of whoever runs this server: it crosses no network.
+    bool own = false;
+    /// While entities have not arrived there: how many bytes may be under way,
+    /// the tick up to which a loss narrowed that, and which of all turns was its
+    /// last to be sent any of them beside its budget.
+    bool joining = true;
+    std::uint64_t joinedAt = 0;
+    std::size_t joinWindow = kJoinWindow;
+    std::uint64_t narrowedAt = 0;
     /// The ticks its answers take, smoothed, and how much they vary, as TCP
     /// times a round trip (RFC 6298); none before the first. That is the one
     /// to its first declaration, which comes before any state is sent.

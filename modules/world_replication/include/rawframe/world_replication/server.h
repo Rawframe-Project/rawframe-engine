@@ -49,6 +49,14 @@ struct InterestSettings {
     double leaveRadius = 0;
 };
 
+/// Where an entity stands, for the order in which one who joins is sent the
+/// World: a replicated component and one to three coordinates of it, each an F32
+/// or F64 field.
+struct PlaceSettings {
+    schema::ComponentTypeId position;
+    std::vector<WireField> axes;
+};
+
 /// A district of a large world streamed as one: under
 /// spatial interest its entities enter a connection's interest together,
 /// while the connection's player is within the entering radius of any of
@@ -170,6 +178,17 @@ struct ServerReplicationSettings {
     /// said it received fills its window: two seconds of this budget, and no
     /// more than its transport holds unread beside the mappings.
     std::size_t stateBytesPerPublish = 1092;
+    /// State bytes a tick for entities that have not arrived at a connection,
+    /// each until it answered for them, beside what it is sent per publish, and
+    /// for all connections together: who went longest without goes first. Of
+    /// them the nearest to the connection's player go first, by `place` or the
+    /// interest's position; before them those that stand nowhere; at one
+    /// distance by entity. Each connection has a datagram of them a second at
+    /// the least, and is sent them as fast as it answers: never more is under way
+    /// than `kJoinWindow` and what it has answered for since it began. Nought
+    /// sends them out of the budget above, in the order of the longest wait.
+    std::size_t joinBytesPerTick = 0;
+    std::optional<PlaceSettings> place;
     /// What a player of whoever runs this server puts before their ticket, and
     /// the bytes such a connection is sent per publish in place of the above:
     /// what it takes crosses no network. Only who made the server can know it,
@@ -264,6 +283,9 @@ struct FallenBehind {
     /// Whether most publishes since could hold less than the budget, as the
     /// client had not answered for so much: a larger budget does not help it.
     bool unanswered = false;
+    /// It is not late but joins still: not all of the World arrived there within
+    /// ten seconds, and what waits is of that.
+    bool joining = false;
     /// The components with the most of it, the most first, and their bytes.
     struct Part {
         schema::ComponentTypeId component;

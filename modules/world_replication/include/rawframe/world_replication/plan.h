@@ -100,6 +100,11 @@ public:
     /// Who is sent what: none for a game whose every entity every
     /// connection sees.
     [[nodiscard]] virtual const std::optional<InterestSettings>& interest() const noexcept = 0;
+    /// Where the game's entities stand, with an interest or without; none where
+    /// none of what it replicates says so.
+    [[nodiscard]] virtual std::optional<PlaceSettings> place() const {
+        return std::nullopt;
+    }
     /// The game's districts streamed as units, alive while the plan
     /// is; none for a game without them.
     [[nodiscard]] virtual const StreamedUnits* streamedUnits() const noexcept {
