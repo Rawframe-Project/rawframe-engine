@@ -204,6 +204,19 @@ RAWFRAME_TEST(LoadsPastTheExecutorsQuotasWaitForRoom) {
         fixture.entries.push_back(entry);
     }
     fixture.publish(2);
+#if RAWFRAME_THREADS
+    // The one that reads is busy until all are asked for and the last is
+    // revised: else it may have read any of them by then.
+    std::atomic<bool> reads{false};
+    RAWFRAME_EXPECT(fixture.io.admitOwner(execution::OwnerId{3}, {.maximumPendingTasks = 1}).has_value());
+    RAWFRAME_EXPECT(fixture.io
+                        .submit(execution::OwnerId{3},
+                                execution::Priority::Normal,
+                                [&reads] {
+                                    reads.wait(false);
+                                })
+                        .has_value());
+#endif
     std::vector<RequesterId> asked;
     for (std::uint64_t id = 10; id < 50; ++id) {
         const auto kAsked = fixture.set->request(refOf(id));
@@ -215,14 +228,21 @@ RAWFRAME_TEST(LoadsPastTheExecutorsQuotasWaitForRoom) {
     // One given up while it waits is never read; one revised while it
     // waits reads the new revision.
     RAWFRAME_EXPECT(asked.size() == 40);
+    if (asked.size() == 40) {
+        fixture.set->release(asked[38]);
+        fixture.entries.back().locator = "n2";
+        fixture.entries.back().byteLength = 4;
+        fixture.entries.back().digest = content::ContentDigest::of(bytesOf("wxyz"));
+        fixture.publish(3);
+        fixture.set->update(1);
+    }
+#if RAWFRAME_THREADS
+    reads = true;
+    reads.notify_all();
+#endif
     if (asked.size() != 40) {
         return;
     }
-    fixture.set->release(asked[38]);
-    fixture.entries.back().locator = "n2";
-    fixture.entries.back().byteLength = 4;
-    fixture.entries.back().digest = content::ContentDigest::of(bytesOf("wxyz"));
-    fixture.publish(3);
     for (std::size_t each = 0; each < asked.size(); ++each) {
         if (each != 38) {
             RAWFRAME_EXPECT(fixture.settle(asked[each], 1) == Readiness::Ready);
