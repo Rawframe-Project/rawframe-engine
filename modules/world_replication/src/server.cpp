@@ -208,7 +208,7 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
             // The answer came after all, to a value given up on and sent
             // again since.
             if (kReplica->acknowledgedAt.value_or(0) < kReplica->changedAt && kReplica->changedAt <= sent->tick &&
-                kReplica->sentAt > sent->tick) {
+                kReplica->resentAt > sent->tick) {
                 ++statistics.recordsResentNeedlessly;
                 ++peer.recordsResentNeedlessly;
             }
@@ -604,6 +604,7 @@ result::Result<std::unique_ptr<ReplicationServer>> ReplicationServer::create(net
     state->settings = std::move(settings);
     for (const ComponentCodec& codec : state->settings.table.components) {
         state->naming.push_back(codec.namesEntities() ? 1 : 0);
+        state->foretold.push_back(std::ranges::contains(state->settings.predicted, codec.component) ? 1 : 0);
         state->ownOnly.push_back(std::ranges::contains(state->settings.own, codec.component) ? 1 : 0);
         const bool kShownBetween = std::ranges::contains(state->settings.interpolated, codec.component);
         if (kShownBetween && codec.component == world::Jumps::kComponentTypeId) {
