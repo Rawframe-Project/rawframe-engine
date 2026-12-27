@@ -213,6 +213,7 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     constexpr std::uint64_t kOpen = 0x41d8f0637eb52c9aULL;
     constexpr std::uint64_t kBlue = 0x5be20c91f4a76d38ULL;
     constexpr std::uint64_t kBothOpen = 0x1c84a7e05d3bf962ULL;
+    constexpr std::uint64_t kMany = 0x6f1b38c2e94d7a00ULL;
     const std::shared_ptr<const texture::Texture> kCube =
         cubeOf({{{0, 1, 0}, {0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {1, 1, 0}, {1, 0, 0}}});
     const std::shared_ptr<const texture::Texture> kGreenCube =
@@ -232,7 +233,7 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     const std::shared_ptr<const texture::Texture> kBlueCube =
         cubeOf({{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}}});
     const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) -> std::shared_ptr<const texture::Texture> {
-        if (id == kPicture || id == kRoom) {
+        if (id == kPicture || id == kRoom || (id >= kMany && id < kMany + 15)) {
             return kCube;
         }
         if (id == kOpen) {
@@ -282,6 +283,45 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     const std::array<int, 3> kGreenRoom = kCenter(frame);
     print("green room", kGreenRoom);
     RAWFRAME_EXPECT(mostly(kGreenRoom, 1));
+    // Its picture changed for one that is not there yet, it shows the last,
+    // and as bright as that was.
+    frame.probes[0].entity = 1;
+    static_cast<void>(kCenter(frame));
+    frame.probes[0].environment = kMissing;
+    frame.probes[0].intensity = 200;
+    const std::array<int, 3> kChanging = kCenter(frame);
+    print("changing", kChanging);
+    frame.probes[0].environment = kBlue;
+    frame.probes[0].intensity = kGreenRoomProbe.intensity;
+    const auto kWhole = drawnWhole(**framer, **made, frame, kMeshes, kTextures);
+    const std::array<int, 3> kChanged = kWhole.has_value() ? at(*kWhole, kSide / 2, kSide / 2) : std::array<int, 3>{};
+    print("changed", kChanged);
+    RAWFRAME_EXPECT(std::ranges::equal(kChanging,
+                                       kGreenRoom,
+                                       [](int left, int right) {
+                                           return std::abs(left - right) <= 2;
+                                       }) &&
+                    mostly(kChanged, 2));
+    // The farthest of as many rooms as have a picture at once is not kept from its
+    // new one by its last.
+    frame.probes.assign(16, {.half = {0.5F, 0.5F, 0.5F}, .intensity = 20000});
+    for (std::size_t room = 0; room < 15; ++room) {
+        frame.probes[room].environment = kMany + room;
+        frame.probes[room].entity = 2 + room;
+    }
+    frame.probes[15] = kGreenRoomProbe;
+    frame.probes[15].entity = 1;
+    kNamed();
+    frame.clusters.ranges = {0, 0, 0, 1};
+    frame.clusters.indices = {15};
+    static_cast<void>(drawnWhole(**framer, **made, frame, kMeshes, kTextures));
+    frame.probes[15].environment = kBlue;
+    const auto kFull = drawnWhole(**framer, **made, frame, kMeshes, kTextures);
+    const std::array<int, 3> kFarthest = kFull.has_value() ? at(*kFull, kSide / 2, kSide / 2) : std::array<int, 3>{};
+    print("the farthest of sixteen", kFarthest);
+    RAWFRAME_EXPECT(mostly(kFarthest, 2));
+    frame.probes = {kGreenRoomProbe};
+    kNamed();
     // A dull one, which reflects nothing to speak of, is lit green there.
     SceneFrame dull = frame;
     dull.lights.sun = {0, 0, 0};

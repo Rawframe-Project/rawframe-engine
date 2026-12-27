@@ -106,7 +106,8 @@ void clusterProbes(SceneFrame& frame,
                                  .environment = kProbe.environment,
                                  .intensity = kProbe.intensity,
                                  .priority = kProbe.priority,
-                                 .places = std::move(places)};
+                                 .places = std::move(places),
+                                 .entity = (std::uint64_t{each.entity.slot} << 32U) | each.entity.generation};
         kept.push_back({.probe = kPlaced, .entity = each.entity, .away = awayFrom(kPlaced), .radius = kRadius});
     }
     // The one the eye is in first, however far its middle is.
