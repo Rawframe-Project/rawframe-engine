@@ -785,6 +785,7 @@ RAWFRAME_TEST(AGamesSettingsStandUnderTheProcesssOwn) {
                                      "scene.shadow_side 2048x",
                                      "scene.texture_budget_mib 65536",
                                      "scene.shadow_filter sharp",
+                                     "scene.shadow_side 02048",
                                      "scene.msaa_samples 2\nsetting scene.msaa_samples 4"}) {
         const std::string kText = std::string{"setting "} + kWrong + "\n";
         RAWFRAME_EXPECT(refusedAt(

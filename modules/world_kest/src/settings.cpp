@@ -79,10 +79,12 @@ constexpr std::array kAllowed = {
         "scene.texture_budget_mib", 16, kMostTextureMib, "a game's scene.texture_budget_mib is 16 to 4096 megabytes"},
 };
 
+/// Written the one way: with noughts before it a number could be of any length.
 std::optional<std::uint64_t> numberOf(std::string_view text) noexcept {
     std::uint64_t value = 0;
     const auto [kEnd, kError] = std::from_chars(text.data(), text.data() + text.size(), value);
-    return kError == std::errc{} && kEnd == text.data() + text.size() ? std::optional{value} : std::nullopt;
+    const bool kOneWay = text.size() == 1 || !text.starts_with('0');
+    return kError == std::errc{} && kEnd == text.data() + text.size() && kOneWay ? std::optional{value} : std::nullopt;
 }
 
 } // namespace
