@@ -121,8 +121,9 @@ struct BusMeter {
 struct PastFullScale {
     std::uint64_t frames = 0;
     float peak = 0;
-    /// The frames that hold what is no number, or without end: a fault in what
-    /// was mixed, and never a matter of loudness.
+    /// The frames of a bus or a filtered voice that held what is no number, or
+    /// without end: a fault in what was mixed, and never a matter of loudness.
+    /// The block that holds one is silent.
     std::uint64_t broken = 0;
 };
 

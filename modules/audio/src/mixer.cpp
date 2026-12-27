@@ -551,6 +551,8 @@ struct Mixer::State {
         }
         std::fill_n(unfiltered.begin(), frames * 2, 0.0F);
         mixSource(voice, frames, unfiltered.data(), rendered + offset, kBinaural);
+        // Its filters remember what they heard, as a bus's effects do.
+        static_cast<void>(silenceBroken({unfiltered.data(), frames * 2}));
         maudDirectParams params = maudDefaultDirectParams();
         if (!std::exchange(voice.clearFirst, false)) {
             params.distance = voice.air;
@@ -572,7 +574,7 @@ struct Mixer::State {
             const maudBinauralParams kHeard{
                 .position = maudVector3{.x = voice.place.x, .y = voice.place.y, .z = voice.place.z}, .gain = 1.0F};
             float* const kEars[2] = {ears[0].data(), ears[1].data()};
-            // Refused only for a sample not finite, which it silences.
+            // Refused only for parameters not finite, which no voice has.
             static_cast<void>(maudBinaural_Process(binaurals[kIndex], &kHeard, oneSide.data(), kEars, kFrames));
             for (std::size_t frame = 0; frame < frames; ++frame) {
                 bus[frame * 2] += ears[0][frame];
@@ -585,7 +587,7 @@ struct Mixer::State {
             for (std::size_t frame = 0; frame < frames; ++frame) {
                 oneSide[frame] = unfiltered[(frame * 2) + side];
             }
-            // Refused only for a sample not finite, which it silences.
+            // Refused only for parameters not finite, which no voice has.
             static_cast<void>(
                 maudDirectEffect_Process(filter.channels[side], &params, oneSide.data(), oneSide.data(), kFrames));
             for (std::size_t frame = 0; frame < frames; ++frame) {
@@ -753,31 +755,43 @@ struct Mixer::State {
         }
     }
 
-    /// Counts the frames of a block of the mix that pass full scale, and those
-    /// that are no numbers. Only the mix thread writes what it counts into.
+    /// Counts the frames of a block of the mix that pass full scale. Only the
+    /// mix thread writes what it counts into.
     void countPast(std::span<const float> mix) noexcept {
-        // A peak passes over what is no number; the sum of squares does not.
-        const float kPeak =
-            std::max(meters[0].load(std::memory_order_relaxed), meters[1].load(std::memory_order_relaxed));
-        const float kSum = meters[2].load(std::memory_order_relaxed) + meters[3].load(std::memory_order_relaxed);
-        if (!(kPeak > 1) && std::isfinite(kSum)) {
+        if (!(std::max(meters[0].load(std::memory_order_relaxed), meters[1].load(std::memory_order_relaxed)) > 1)) {
             return;
         }
         std::uint64_t past = 0;
-        std::uint64_t wrong = 0;
         float most = highest.load(std::memory_order_relaxed);
         for (std::size_t at = 0; at < mix.size(); at += 2) {
-            if (!std::isfinite(mix[at]) || !std::isfinite(mix[at + 1])) {
-                ++wrong;
-                continue;
-            }
             const float kLevel = std::max(std::abs(mix[at]), std::abs(mix[at + 1]));
             past += kLevel > 1 ? 1U : 0U;
             most = std::max(most, kLevel);
         }
         highest.store(most, std::memory_order_relaxed);
-        broken.fetch_add(wrong, std::memory_order_relaxed);
         pastFull.fetch_add(past, std::memory_order_release);
+    }
+
+    /// Silences a block that holds what is no number, or without end, and counts
+    /// the frames that do: whatever remembers it would give nothing else from
+    /// then on. Whether it did.
+    bool silenceBroken(std::span<float> block) noexcept {
+        // By the bits, without a branch: every block passes here.
+        std::uint32_t found = 0;
+        for (const float kSample : block) {
+            constexpr std::uint32_t kEndless = 0x7F80'0000;
+            found |= (std::bit_cast<std::uint32_t>(kSample) & kEndless) == kEndless ? 1U : 0U;
+        }
+        if (found == 0) {
+            return false;
+        }
+        std::uint64_t wrong = 0;
+        for (std::size_t at = 0; at < block.size(); at += 2) {
+            wrong += std::isfinite(block[at]) && std::isfinite(block[at + 1]) ? 0U : 1U;
+        }
+        broken.fetch_add(wrong, std::memory_order_relaxed);
+        std::ranges::fill(block, 0.0F);
+        return true;
     }
 
     void renderBlock(float* output, std::size_t frames) noexcept {
@@ -800,6 +814,11 @@ struct Mixer::State {
                 // A key is mixed before the bus it keys (Layout::mixOrder).
                 const std::optional<std::size_t> kKey = effect.key();
                 effect.run(buffer, kKey ? buses[*kKey].buffer.data() : nullptr, frames);
+            }
+            if (silenceBroken({buffer, frames * 2})) {
+                for (EffectRuntime& effect : bus.effects) {
+                    effect.mend();
+                }
             }
             for (std::size_t send = 0; send < bus.sends.size(); ++send) {
                 if (bus.sends[send].position == SendPosition::PreFader) {

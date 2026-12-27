@@ -139,6 +139,43 @@ RAWFRAME_TEST(EqualizerBandsActAtTheirFrequencies) {
     RAWFRAME_EXPECT(near(change({bypassed}, 1000), 0, 0.01F));
 }
 
+RAWFRAME_TEST(WhatIsNoNumberLeavesNoEffectSpoiled) {
+    const auto kBroken = [](float seconds) {
+        auto clip = std::make_shared<Clip>(*sine(500, 0.5F, seconds));
+        clip->samples[200] = std::numeric_limits<float>::quiet_NaN();
+        return std::shared_ptr<const Clip>{std::move(clip)};
+    };
+    // A tone after one such sample is what it is in a mixer that heard none.
+    const std::vector<Effect> kEffects = {
+        Effect{.type = EffectType::Filter, .cutoff = 2000},
+        eq({{.shape = BandShape::Peak, .frequency = 1000, .gain = 12, .q = 1}}),
+        Effect{.type = EffectType::Delay, .time = 0.01F, .feedback = 0.5F},
+        dynamics({.processor = Processor::Limiter, .threshold = -12}),
+        dynamics({.processor = Processor::Gate, .threshold = -40}),
+        reverb({}),
+    };
+    for (const Effect& effect : kEffects) {
+        const auto kAfter = [&effect](const std::shared_ptr<const Clip>& first) {
+            auto mixer = *Mixer::create(master({effect}), {});
+            if (first != nullptr) {
+                RAWFRAME_EXPECT(mixer->play(first, {.bus = 0}).has_value());
+            }
+            const std::vector<float> kBefore = render(*mixer, 0.0053F);
+            RAWFRAME_EXPECT(std::ranges::all_of(kBefore, [](float each) {
+                return std::isfinite(each);
+            }));
+            RAWFRAME_EXPECT(first == nullptr || mixer->pastFullScale().broken > 0);
+            RAWFRAME_EXPECT(mixer->play(sine(1000, 0.5F, 0.5F), {.bus = 0}).has_value());
+            return render(*mixer, 0.2F);
+        };
+        RAWFRAME_EXPECT(kAfter(kBroken(0.005F)) == kAfter(nullptr));
+    }
+    // A voice's own filter goes on too, and the bus is silent for a block alone.
+    auto mixer = *Mixer::create(master({}), {});
+    RAWFRAME_EXPECT(mixer->play(kBroken(0.5F), {.bus = 0, .airDistance = 30}).has_value());
+    RAWFRAME_EXPECT(peakAtEnd(render(*mixer, 0.2F), 0.1F) > -10);
+}
+
 RAWFRAME_TEST(DynamicsFollowTheirCurves) {
     // A 0 dB sine through a 4:1 compressor at -20 dB comes out at -15 dB.
     RAWFRAME_EXPECT(near(

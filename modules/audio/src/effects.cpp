@@ -288,6 +288,13 @@ void EffectRuntime::clear() noexcept {
     }
 }
 
+void EffectRuntime::mend() noexcept {
+    clear();
+    held_ = 0;
+    envelope_ = 0;
+    gate_ = 0;
+}
+
 void EffectRuntime::set(EffectParameter parameter, std::size_t band, float value) noexcept {
     using enum EffectParameter;
     Effect& effect = effect_;
