@@ -4,6 +4,9 @@
 // The base of the Maul2D API: the library version, the export and
 // attribute macros, the result codes every fallible function returns,
 // the allocator, and hashing.
+//
+// Compare the structs this library hands back by their fields and not by
+// their bytes: it does not clear the gaps between the fields.
 
 #ifndef MAUL2D_BASE_H
 #define MAUL2D_BASE_H
@@ -71,7 +74,7 @@ extern "C"
 #define M2_VERSION_MINOR 13
 // x-release-please-end
 // x-release-please-start-patch
-#define M2_VERSION_PATCH 0
+#define M2_VERSION_PATCH 2
 // x-release-please-end
 
 // The binary interface a program is built for: the whole version before
