@@ -18,6 +18,9 @@ namespace {
 /// How long a reply may take before the client gives up on the endpoint.
 constexpr auto kReplyWithin = std::chrono::seconds(10);
 
+/// How long an endpoint that has received the last record may take to answer it.
+constexpr auto kEndReadWithin = std::chrono::milliseconds(500);
+
 /// A pin or token file's bytes at most, as the endpoint's token file.
 constexpr std::size_t kMaximumLineFile = 4096;
 
@@ -170,6 +173,17 @@ bool LineClient::tell(std::string_view record, std::chrono::milliseconds within)
     }
     silent_ = true;
     return false;
+}
+
+void LineClient::end(std::string_view record, std::chrono::milliseconds within) {
+    if (tell(record, within)) {
+        const auto kUntil = std::chrono::steady_clock::now() + kEndReadWithin;
+        while (!take(asked_).has_value() && !closed_ && std::chrono::steady_clock::now() < kUntil) {
+            sleeper_.sleep(execution::MonotonicDuration::fromMilliseconds(1));
+            pump();
+        }
+    }
+    close();
 }
 
 bool LineClient::send(std::string_view record) {
