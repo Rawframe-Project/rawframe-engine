@@ -28,12 +28,10 @@ struct PaneSides {
 };
 
 /// Of `frame`'s particles and its draws whose mesh is `usable`, by the view's
-/// projection. None where a pixel has more than one of `samples`: those are the
-/// models' alone, and the panes are drawn among them.
+/// projection.
 [[nodiscard]] PaneSides paneSidesOf(const render_scene::SceneFrame& frame,
                                     const std::map<std::uint64_t, const HeldMesh*>& usable,
-                                    const std::array<float, 16>& viewProjection,
-                                    std::uint32_t samples);
+                                    const std::array<float, 16>& viewProjection);
 
 /// The panes as the particles take them, `depth` their own; none unless
 /// something lies past one.

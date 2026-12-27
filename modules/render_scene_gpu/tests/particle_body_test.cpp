@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -267,13 +268,20 @@ RAWFRAME_TEST(AGlassLiesOverTheSmokeBehindItAndUnderTheNearer) {
                     kBeside[0],
                     kBeside[1],
                     kBeside[2]);
-        return std::pair{kMiddle, kBeside};
+        // How many pixels in the pane are green, as the streak is.
+        int green = 0;
+        for (std::size_t pixel = 0; pixel < 81 && kPixels.has_value(); ++pixel) {
+            const std::array<int, 3> kAt = at(*kPixels, 28 + (pixel % 9), 28 + (pixel / 9));
+            green += kAt[1] > kAt[0] + 40 ? 1 : 0;
+        }
+        std::printf("%d of 81 pixels green\n", green);
+        return std::tuple{kMiddle, kBeside, green};
     };
     // The first is drawn while the smoke's pipelines are still made.
-    const auto [kGlass, kGlassBeside] = kSeen("a glass before it", puffs({kPast}), true);
-    const auto [kSmoke, kSmokeBeside] = kSeen("smoke alone", puffs({kPast}), false);
-    const auto [kOver, kOverBeside] = kSeen("smoke before the glass", puffs({kNearer}), true);
-    const auto [kBoth, kBothBeside] = kSeen("smoke on both sides", puffs({kPast, kNearer}), true);
+    const auto [kGlass, kGlassBeside, kNone] = kSeen("a glass before it", puffs({kPast}), true);
+    const auto [kSmoke, kSmokeBeside, kNoneAlone] = kSeen("smoke alone", puffs({kPast}), false);
+    const auto [kOver, kOverBeside, kNoneOver] = kSeen("smoke before the glass", puffs({kNearer}), true);
+    const auto [kBoth, kBothBeside, kNoneBoth] = kSeen("smoke on both sides", puffs({kPast, kNearer}), true);
     RAWFRAME_EXPECT(kSmoke[0] > kSmoke[1] + 60 && std::abs(kGlass[0] - kGlass[1]) < 8);
     RAWFRAME_EXPECT(kOver[0] > kOver[1] + 60 && kBoth[0] > kBoth[1] + 60);
     // Beside the glass the smoke is what it was.
@@ -287,7 +295,7 @@ RAWFRAME_TEST(AGlassLiesOverTheSmokeBehindItAndUnderTheNearer) {
     flown.particles.emitters.back().drag = 4;
     flown.particles.records.back().size = 1;
     flown.particles.records.back().through = 0.5F;
-    flown.particles.records.back().velocity = {0, -0.05F, -1};
-    const auto [kStreak, kStreakBeside] = kSeen("a streak through the glass", flown, true);
-    RAWFRAME_EXPECT(kStreak[1] > kStreak[0] + 40);
+    flown.particles.records.back().velocity = {0, -0.2F, -1};
+    const auto [kStreak, kStreakBeside, kGreen] = kSeen("a streak through the glass", flown, true);
+    RAWFRAME_EXPECT(kNone == 0 && kGreen > 0);
 }

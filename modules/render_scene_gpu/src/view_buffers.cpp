@@ -121,14 +121,21 @@ void ViewBuffers::litBy(std::vector<mrhiAccess>& reads) const {
     }
 }
 
-void ViewBuffers::part(const render_scene::SceneFrame& frame,
+bool ViewBuffers::part(const render_scene::SceneFrame& frame,
                        const std::map<std::uint64_t, const HeldMesh*>& usable,
                        const Pipelines& pipelines,
                        std::uint32_t samples,
                        bool decaled) {
-    sides = pipelines.depthsMade(placed.translucentRuns, decaled)
-                ? paneSidesOf(frame, usable, block.viewProjection, samples)
-                : PaneSides{};
+    sides = {};
+    if (samples > 1 || (frame.particles.emitters.empty() && frame.particles.ribbons.empty())) {
+        return true;
+    }
+    if (!pipelines.depthsMade(placed.translucentRuns, decaled)) {
+        // One that the device refuses never comes, and nothing waits for it.
+        return pipelines.sided.refused;
+    }
+    sides = paneSidesOf(frame, usable, block.viewProjection);
+    return true;
 }
 
 particles_gpu::Lamps ViewBuffers::particleLamps(const ShadowPasses& shadows) const noexcept {

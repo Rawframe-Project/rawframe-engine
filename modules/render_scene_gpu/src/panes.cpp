@@ -180,12 +180,8 @@ void widen(Taken& taken, const std::array<std::array<float, 3>, 8>& corners, flo
 
 PaneSides paneSidesOf(const render_scene::SceneFrame& frame,
                       const std::map<std::uint64_t, const HeldMesh*>& usable,
-                      const std::array<float, 16>& viewProjection,
-                      std::uint32_t samples) {
+                      const std::array<float, 16>& viewProjection) {
     PaneSides sides;
-    if (samples > 1 || (frame.particles.emitters.empty() && frame.particles.ribbons.empty())) {
-        return sides;
-    }
     const std::vector<Taken> kPanes = panesOf(frame, usable, viewProjection);
     if (kPanes.empty()) {
         return sides;
