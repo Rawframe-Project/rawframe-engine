@@ -1,5 +1,6 @@
 #include "rawframe/cook/mesh.h"
 
+#include "compression.h"
 #include "rawframe/cook/errors.h"
 #include "rawframe/document/record.h"
 #include "rawframe/material/material.h"
@@ -121,10 +122,12 @@ result::Result<Artifact> cookMesh(std::span<const std::byte> source, std::string
     }
     for (const mesh_import::ImportedTexture& kTexture : imported.textures) {
         RAWFRAME_TRY_ASSIGN(const texture_import::Image kImage, texture_import::decodeImage(kTexture.image));
-        RAWFRAME_TRY_ASSIGN(
-            const texture::Texture kCooked,
-            texture_import::cookTexture(
-                kImage, {.srgb = kTexture.color, .exact = settings.contains("exact=1"), .levels = true}));
+        RAWFRAME_TRY_ASSIGN(const texture::Texture kCooked,
+                            texture_import::cookTexture(kImage,
+                                                        {.srgb = kTexture.color,
+                                                         .exact = settings.contains("exact=1"),
+                                                         .levels = true,
+                                                         .compression = compressionFor(reads.target())}));
         RAWFRAME_TRY_ASSIGN(std::vector<std::byte> texels, texture::encode(kCooked));
         tellUncompressed(kCooked, kTexture.key, made);
         made.subassets.push_back(
