@@ -1256,6 +1256,17 @@ RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     RAWFRAME_EXPECT((**made).lacking().things > 0);
     frame.draws.resize(1);
     RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value() && (**made).lacking().things == 0);
+    // More than one frame has time to ask for, and only the last of them casts
+    // a shadow into the picture, from out of view.
+    for (int each = 0; each < 100; ++each) {
+        frame.programs.push_back(checker());
+        frame.materials.push_back(render_scene::noMaterial());
+    }
+    frame.shadows.casters = {frame.draws.front()};
+    frame.shadows.casters.back().material = static_cast<std::uint32_t>(frame.programs.size() - 1);
+    RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value() && (**made).lacking().things > 0);
+    frame.shadows.casters.clear();
+    RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value() && (**made).lacking().things == 0);
     // Before anything is drawn nobody can tell what the first picture needs.
     frame.draws.clear();
     RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value() && (**made).lacking().things > 0);

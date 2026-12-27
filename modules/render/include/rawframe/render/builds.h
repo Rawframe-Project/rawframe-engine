@@ -29,7 +29,7 @@ enum class Turn : std::uint8_t {
 };
 
 /// Builds run on an executor's workers, so many at a time, by their turn and in
-/// the order they were added; what is for later leaves one place of several free.
+/// the order they were added; what is not seen yet leaves one place of several free.
 /// Of those that share a shader the first runs alone: a driver
 /// keeps what it compiled of a shader, and two at once would compile it twice.
 class Builds {

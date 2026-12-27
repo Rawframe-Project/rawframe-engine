@@ -367,8 +367,9 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
             continue;
         }
         if (full && !programs.contains(kProgram.get())) {
-            // The next frame asks for it: a picture waits for those it draws.
-            all = all && !drawsNothing && kWanted[place].turn != render::Turn::Now;
+            // The next frame asks for it: a picture waits for those it draws, and
+            // for those whose shadow falls into it.
+            all = all && !drawsNothing && kWanted[place].turn != render::Turn::Now && !kWanted[place].casts;
             continue;
         }
         auto [at, made] = programs.try_emplace(kProgram.get());
