@@ -140,11 +140,12 @@ BoundClip::bind(std::shared_ptr<const Clip> clip, const Skeleton& skeleton, base
         targets.emplace_back(skeleton.bones[at].target, static_cast<std::uint32_t>(at));
     }
     std::ranges::sort(targets);
-    BoundClip made;
+    std::vector<BoneIndex> bones;
+    bones.reserve(clip->tracks.size());
     for (const Track& track : clip->tracks) {
         if (track.property.has_value()) {
             // Not a bone's: no bone of any skeleton.
-            made.bones_.push_back(BoneIndex{UINT32_MAX});
+            bones.push_back(BoneIndex{UINT32_MAX});
             continue;
         }
         const auto kFound = std::ranges::lower_bound(targets, track.bone, {}, [](const auto& target) {
@@ -156,8 +157,10 @@ BoundClip::bind(std::shared_ptr<const Clip> clip, const Skeleton& skeleton, base
         if (track.drift.has_value() && std::get<1>(*kFound) != 0) {
             return unbound("only the skeleton's root drifts");
         }
-        made.bones_.push_back(BoneIndex{std::get<1>(*kFound)});
+        bones.push_back(BoneIndex{std::get<1>(*kFound)});
     }
+    BoundClip made;
+    made.bones_ = std::make_shared<const std::vector<BoneIndex>>(std::move(bones));
     made.clip_ = std::move(clip);
     made.boneCount_ = skeleton.bones.size();
     return made;
@@ -166,13 +169,14 @@ BoundClip::bind(std::shared_ptr<const Clip> clip, const Skeleton& skeleton, base
 void BoundClip::sample(double time, Pose& pose, std::span<const std::uint8_t> only) const {
     RAWFRAME_CHECK(pose.bones.size() == boneCount_, "a pose of the clip's skeleton");
     RAWFRAME_CHECK(only.empty() || only.size() == boneCount_, "a subset of the clip's skeleton");
-    for (std::size_t at = 0; at < bones_.size(); ++at) {
-        if (clip_->tracks[at].property.has_value() || (!only.empty() && only[bones_[at].value] == 0)) {
+    const std::vector<BoneIndex>& kBones = *bones_;
+    for (std::size_t at = 0; at < kBones.size(); ++at) {
+        if (clip_->tracks[at].property.has_value() || (!only.empty() && only[kBones[at].value] == 0)) {
             continue;
         }
         const Track& track = clip_->tracks[at];
         const std::array<double, 4> kValue = sampleTrack(*clip_, track, time);
-        Transform& bone = pose.bones[bones_[at].value];
+        Transform& bone = pose.bones[kBones[at].value];
         switch (track.channel) {
         case Channel::Translation:
             bone.translation = {kValue[0], kValue[1], kValue[2]};

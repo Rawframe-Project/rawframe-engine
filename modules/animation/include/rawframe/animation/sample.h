@@ -55,7 +55,7 @@ public:
     }
     /// The bone the clip's track at `track` animates.
     [[nodiscard]] BoneIndex bone(std::size_t track) const noexcept {
-        return bones_[track];
+        return (*bones_)[track];
     }
 
     /// Writes the channels the clip animates at `time` (wrapped when the
@@ -66,7 +66,8 @@ public:
 
 private:
     std::shared_ptr<const Clip> clip_;
-    std::vector<BoneIndex> bones_;
+    /// Shared by its copies: every node of a graph that plays the clip.
+    std::shared_ptr<const std::vector<BoneIndex>> bones_;
     std::size_t boneCount_ = 0;
 };
 

@@ -147,13 +147,18 @@ public:
         std::vector<Test> tests;
     };
 
+    /// What the steps of a graph share where it is the same for many: a node takes
+    /// a few bytes of a document, and a clip's tracks or a skeleton's bones some
+    /// thousands of numbers.
+    template <typename Each> using Shared = std::shared_ptr<const std::vector<Each>>;
+
     /// A state machine as it plays: its states are the step's inputs.
     struct Machine {
         std::size_t entry = 0;
         std::vector<Move> moves;
         /// Each state's clip steps, in step order: what its phase, finish,
         /// and events are read from.
-        std::vector<std::vector<std::size_t>> clips;
+        std::vector<Shared<std::size_t>> clips;
     };
 
     /// One node as it plays: a clip, a blend of earlier nodes, or a state
@@ -176,8 +181,8 @@ public:
         /// A state machine's own; none for a clip or a blend.
         std::optional<Machine> machine;
         /// A mask's weight for each bone, its inputs inside then outside;
-        /// empty for any other step.
-        std::vector<double> mask;
+        /// none for any other step.
+        Shared<double> mask;
         /// A blend space's place for each input (a line's uses the first
         /// number), empty for any other step; a plane's triangles, by
         /// their points' places; and its position, `positionParameter`'s
@@ -198,8 +203,8 @@ public:
         /// A clip following a phase: the step whose sync it follows.
         std::optional<std::size_t> syncedBy;
         /// A clip's property tracks: each track's place in the clip, and
-        /// its field's among the graph's properties.
-        std::vector<std::pair<std::size_t, std::size_t>> propertyTracks;
+        /// its field's among the graph's properties; none for any other step.
+        Shared<std::pair<std::size_t, std::size_t>> propertyTracks;
         /// A clip's root translation and rotation tracks, by their place
         /// in it, when the skeleton declares root motion.
         std::optional<std::size_t> rootTranslation;
