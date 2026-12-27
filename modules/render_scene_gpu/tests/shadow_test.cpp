@@ -295,6 +295,7 @@ RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
         float off = 0;
         float farthest = 0;
         float behind = 0;
+        float brightest = 0;
         int places = 0;
         int half = 0;
         // Along the floor through the box's middle, but for the box itself.
@@ -310,7 +311,9 @@ RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
             const float kGot = kLightAt(*soft, x, kRow) / kLightAt(*kOpen, x, kRow);
             off += std::abs(kGot - kWanted);
             farthest = std::max(farthest, std::abs(kGot - kWanted));
-            behind = std::max(behind, std::abs((kLightAt(*passing, x, kRow) / kLightAt(*kOpen, x, kRow)) - kGot));
+            const float kPassing = kLightAt(*passing, x, kRow) / kLightAt(*kOpen, x, kRow);
+            behind = std::max(behind, std::abs(kPassing - kGot));
+            brightest = std::max(brightest, kPassing);
             half += kWanted > 0.2F && kWanted < 0.8F ? 1 : 0;
             ++places;
         }
@@ -320,10 +323,13 @@ RAWFRAME_TEST(PunctualLightsCastShadowsThroughTheirAtlas) {
                     static_cast<double>(off),
                     static_cast<double>(farthest),
                     half);
-        std::printf("%s: %.3f at the most between the shade that goes and the one that stands\n",
+        std::printf("%s: %.3f at the most between the shade that goes and the one that stands, %.3f of the light\n",
                     kSpot ? "spot" : "lamp",
-                    static_cast<double>(behind));
+                    static_cast<double>(behind),
+                    static_cast<double>(brightest));
         RAWFRAME_EXPECT(half > 2 && off < 0.02F && farthest < 0.15F && behind < 0.1F);
+        // Where it left there is no more light than without it.
+        RAWFRAME_EXPECT(brightest < 1.02F);
         // Where it was dark, all is light in the first picture without the box.
         const float kAfter = kLightAt(*kGone, 224, kRow) / kLightAt(*kOpen, 224, kRow);
         std::printf("%s: %.2f of the light in the first picture without the box\n",

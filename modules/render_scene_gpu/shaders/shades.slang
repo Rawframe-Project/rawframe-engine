@@ -51,9 +51,13 @@ static const int kReach = 2;
 // seen to have gone on, as far as what is found is smoothed about each; and by
 // how much this frame's and those before must differ over them all for it to have
 // begun to, and to have. Over fewer places the noise of a shade that stands
-// passes for that, and it flickers.
+// passes for that, and it flickers: `kWhole` is what all nine count, and on a
+// thing so small or bent that hardly more than its middle counts, below `kFew`,
+// nothing says that a shade has gone on.
 static const int kApart = 5;
 static const float2 kGone = float2(0.02, 0.05);
+static const float kWhole = 3.5;
+static const float2 kFew = float2(1.2, 2.0);
 
 [shader("vertex")]
 Bare vs(uint vertex : SV_VulkanVertexID)
@@ -427,8 +431,15 @@ float4 join(Bare bare) : SV_Target0
         }
     }
     const float3 off = differs / max(count, 1e-3);
-    const float gone = smoothstep(kGone.x, kGone.y, max(abs(off.r), max(abs(off.g), abs(off.b))));
-    const float3 before = clamp(stoodHere + gone * off, least - shades.state.z, most + shades.state.z);
+    // The fewer count, the more noise is left in what they find.
+    const float2 begins = kGone * (kWhole / max(count, 1.0));
+    const float gone = smoothstep(begins.x, begins.y, max(abs(off.r), max(abs(off.g), abs(off.b)))) *
+                       saturate((count - kFew.x) / (kFew.y - kFew.x));
+    // Moved past what is found about here it could be less than no light, or more
+    // than all.
+    const float3 before = clamp(stoodHere + gone * off,
+                                max(least - shades.state.z, float3(0.0)),
+                                max(min(most + shades.state.z, float3(1.0)), most));
     return float4(lerp(before, here.rgb, shades.state.y), here.a);
 }
 
