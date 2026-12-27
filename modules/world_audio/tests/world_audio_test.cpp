@@ -396,6 +396,22 @@ RAWFRAME_TEST(CuesPlayOneShotsFromWhenFirstSeen) {
     RAWFRAME_EXPECT(rig.heard->statistics().loopingCues == 1);
 }
 
+RAWFRAME_TEST(ACuedSoundGoesWithItsEmitter) {
+    Rig rig;
+    rig.spawn(std::nullopt, Listener{.active = true}, 0);
+    const auto kClicker = rig.spawn(Emitter{.sound = kClick}, std::nullopt, 11);
+    static_cast<void>(rig.frame());
+    rig.emitterOf(kClicker).cue = 1;
+    auto [left, right] = rig.frame();
+    RAWFRAME_EXPECT(near(right, 0.05F) && near(left, 0));
+    // From ten meters right to one left, and the emitter has no sound by now.
+    rig.world.get(kClicker, *rig.schema->key<physics2d::Pose2D>())->x = -1;
+    rig.emitterOf(kClicker).sound = 0;
+    static_cast<void>(rig.frame());
+    std::tie(left, right) = rig.frame();
+    RAWFRAME_EXPECT(near(left, 0.1F) && near(right, 0));
+}
+
 RAWFRAME_TEST(TwoEmittersOnOneEntityAreHeardApart) {
     // A replicated emitter and a client's own on one player, each
     // with its own cue count and continuous sound.
