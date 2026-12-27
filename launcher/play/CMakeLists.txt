@@ -3,7 +3,7 @@
 # release channel where it does. No runtime closure contains it.
 rawframe_host(NAME play_tool OUTPUT rawframe-play
     SOURCES src/main.cpp src/one_start.cpp
-    DEPS process composition result base
+    DEPS process composition diagnostics result base
 )
 if(WIN32)
     target_link_libraries(rawframe_host_play_tool PRIVATE ws2_32)

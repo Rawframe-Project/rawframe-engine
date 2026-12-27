@@ -68,6 +68,7 @@
 #include "one_start.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/composition/configuration.h"
+#include "rawframe/diagnostics/player_told.h"
 #include "rawframe/process/child.h"
 #include "rawframe/process/self.h"
 
@@ -380,13 +381,15 @@ void show(const composition::Configuration& configuration, const std::string& sa
 #endif
 
 /// Says that `who` (the server, the client) ended the game and how, and to a
-/// player who reads no console, in a message.
-void tell(const composition::Configuration& configuration, const std::string& who, std::string how) {
-    const std::string kLog = configuration.path("play." + who + "_log").value_or("");
+/// player who reads no console, in a message. Where it never `ran`, its log is
+/// not looked at: it may be an earlier run's.
+void tell(const composition::Configuration& configuration, const std::string& who, std::string how, bool ran = true) {
+    const std::string kLog = ran ? configuration.path("play." + who + "_log").value_or("") : "";
     // A client that knows why, as one without a graphics card does, says so in
     // the player's language and writes that it has: no second message then.
+    const std::string kRecord = "\"code\":\"" + std::string{diagnostics::kPlayerToldCode} + "\"";
     std::string text;
-    const bool kTold = !kLog.empty() && readFile(kLog, text) && text.contains("\"code\":\"player_told\"");
+    const bool kTold = !kLog.empty() && readFile(kLog, text) && text.contains(kRecord);
     if (const std::string kReason = reasonIn(kLog); !kReason.empty()) {
         how += " (" + kReason + ")";
     }
@@ -570,7 +573,7 @@ int main(int argc, char** argv) {
     if (!server.has_value()) {
         playing.release();
         folder.release();
-        tell(configuration, "server", "cannot be started (" + std::string{server.error().description()} + ")");
+        tell(configuration, "server", "cannot be started (" + std::string{server.error().description()} + ")", false);
         return 1;
     }
     auto client = process::Child::start({.program = *kClient,
@@ -582,7 +585,7 @@ int main(int argc, char** argv) {
         stopWithin(*server, kGraceTime);
         playing.release();
         folder.release();
-        tell(configuration, "client", "cannot be started (" + std::string{client.error().description()} + ")");
+        tell(configuration, "client", "cannot be started (" + std::string{client.error().description()} + ")", false);
         return 1;
     }
     // Until the client ends, the server ends or listens too late, or a stop is
