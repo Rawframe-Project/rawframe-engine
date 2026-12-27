@@ -124,7 +124,7 @@ jobs:
         run: |
           cd "out/$PRESET"
           mkdir ../programs
-          find . \( -name '*.exe' -o -name 'rawframe-*.pdb' -o -name '*.dll' -o -path '*/shader-tools/*' \) -type f \
+          find . \( -name '*.exe' -o -name 'rawframe-*.pdb' -o -name '*.licenses.txt' -o -name '*.dll' -o -path '*/shader-tools/*' \) -type f \
             -not -path './CMakeFiles/*' -not -path './_deps/*' -print0 | xargs -0 cp --parents -t ../programs
           { echo "commit $GITHUB_SHA"; echo "preset $PRESET"; echo "driver $DRIVER"; clang-cl --version | head -1; } >../programs/built.txt
           du -sh ../programs
