@@ -48,6 +48,7 @@ constexpr diagnostics::EventIdentity kEyesSummary{"scene", "scene_eyes_summary"}
 constexpr diagnostics::EventIdentity kCastingUnknown{"scene", "scene_casting_unknown"};
 constexpr diagnostics::EventIdentity kCoverUnknown{"scene", "scene_cover_unknown"};
 constexpr diagnostics::EventIdentity kStandUnknown{"scene", "scene_stand_unknown"};
+constexpr diagnostics::EventIdentity kCastersOverLimit{"scene", "scene_casters_over_limit"};
 constexpr diagnostics::EventIdentity kVolumeUnknown{"scene", "scene_light_volume_unknown"};
 constexpr diagnostics::EventIdentity kVolumeUncooked{"scene", "scene_light_volume_uncooked"};
 constexpr diagnostics::EventIdentity kPlacedSummary{"scene", "scene_placed_summary"};
@@ -380,6 +381,16 @@ public:
                              "an entity shows a cover the game has no `cover` line for",
                              {diagnostics::field("entities", static_cast<std::uint64_t>(kFrame.unknownCovers))});
             }
+            const std::size_t kUncast = kFrame.shadows.overLimit + kFrame.lightShadows.overLimit;
+            if (kUncast != 0 && !castersOverLimit_) {
+                castersOverLimit_ = true;
+                emitter_.log(diagnostics::Severity::Warning,
+                             kCastersOverLimit,
+                             "more casts shadows than a frame draws; the rest casts none",
+                             {diagnostics::field("leftOut", static_cast<std::uint64_t>(kUncast)),
+                              diagnostics::field("limit", static_cast<std::uint64_t>(settings_.limits.maximumModels))});
+            }
+            mostCasters_ = std::max({mostCasters_, kFrame.shadows.casters.size(), kFrame.lightShadows.casters.size()});
             overLimit_ += kFrame.overLimit;
             mostDraws_ = std::max(mostDraws_, kFrame.draws.size());
             lightsLit_ += kFrame.lights3d.size();
@@ -412,6 +423,7 @@ public:
             diagnostics::field("unknownMeshes", unknownMeshes_),
             diagnostics::field("overLimit", overLimit_),
             diagnostics::field("mostDraws", static_cast<std::uint64_t>(mostDraws_)),
+            diagnostics::field("mostCasters", static_cast<std::uint64_t>(mostCasters_)),
             diagnostics::field("gameMeshes", static_cast<std::uint64_t>(gameMeshes_)),
             diagnostics::field("gameMaterials", static_cast<std::uint64_t>(gameMaterials_)),
             diagnostics::field("unknownMaterials", unknownMaterials_),
@@ -1292,6 +1304,7 @@ private:
     /// enough.
     bool coverUnknown_ = false;
     bool standUnknown_ = false;
+    bool castersOverLimit_ = false;
     bool castingUnknown_ = false;
     bool volumeUnknown_ = false;
     bool volumeUncooked_ = false;
@@ -1315,6 +1328,7 @@ private:
     std::uint64_t tick_ = 0;
     std::uint64_t overLimit_ = 0;
     std::size_t mostDraws_ = 0;
+    std::size_t mostCasters_ = 0;
     /// The point and spot lights each frame lit with, culled, and left out
     /// at the limit; a cluster's lights past its limit.
     AntiAliasing antiAliasing_ = AntiAliasing::Taa;

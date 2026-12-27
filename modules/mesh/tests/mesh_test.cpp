@@ -268,6 +268,26 @@ RAWFRAME_TEST(AMeshBreakingTheRulesIsRefused) {
         [](Mesh& mesh) {
             mesh.influences.clear();
         },
+        // Parts whose counts come round to it in 32 bits.
+        [](Mesh& mesh) {
+            Part part = mesh.parts[0];
+            mesh.parts = {part};
+            for (const std::uint32_t kFirst : {3U, 2U, 1U}) {
+                part.firstIndex = kFirst;
+                part.indexCount = 0xFFFFFFFF;
+                mesh.parts.push_back(part);
+            }
+            part.firstIndex = 0;
+            part.indexCount = 6;
+            mesh.parts.push_back(part);
+        },
+        // Pieces of what is bent.
+        [](Mesh& mesh) {
+            for (Part& part : mesh.parts) {
+                part.pieces = 1;
+                mesh.pieces.push_back({.firstIndex = part.firstIndex, .indexCount = part.indexCount});
+            }
+        },
         [](Mesh& mesh) {
             std::swap(mesh.joints[1].moved->low, mesh.joints[1].moved->high);
         },
@@ -295,6 +315,19 @@ RAWFRAME_TEST(AMeshBreakingTheRulesIsRefused) {
         },
         [](Mesh& mesh) {
             mesh.pieces[0].firstIndex = 0;
+        },
+        // Counts that come round in 32 bits: of what lies beneath, and of the
+        // finest ones' triangles.
+        [](Mesh& mesh) {
+            mesh.pieces[1].beneath = 0xFFFFFFFF;
+        },
+        [](Mesh& mesh) {
+            mesh.coarser.clear();
+            mesh.pieces.clear();
+            for (const auto& [first, count] :
+                 {std::pair{0U, 3U}, {3U, 0xFFFFFFFFU}, {2U, 0xFFFFFFFFU}, {1U, 0xFFFFFFFFU}, {0U, 9U}}) {
+                mesh.pieces.push_back({.firstIndex = first, .indexCount = count});
+            }
         },
         // As many triangles as those beneath, and an error no larger.
         [](Mesh& mesh) {

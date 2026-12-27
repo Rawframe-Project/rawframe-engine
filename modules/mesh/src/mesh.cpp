@@ -276,7 +276,9 @@ validateTriangles(std::span<const std::uint32_t> indices, std::span<const Part> 
         })) {
         return bad("an index of a mesh names a vertex it does not hold");
     }
-    std::size_t next = 0;
+    // A file's counts are summed in 64 bits, where the most of them that may
+    // be there cannot wrap: a std::size_t has 32 on the web.
+    std::uint64_t next = 0;
     for (const Part& kPart : parts) {
         if (kPart.firstIndex != next || kPart.indexCount == 0 || kPart.indexCount % 3 != 0) {
             return bad("a mesh's parts are whole triangles, in order, with no gap");
@@ -305,15 +307,18 @@ result::Status validatePieces(const Mesh& mesh) {
         })) {
         return bad("an index of a mesh names a vertex it does not hold");
     }
+    if (!mesh.pieces.empty() && !mesh.joints.empty()) {
+        return bad("a skinned mesh has no pieces: their spheres are where it rests");
+    }
     std::size_t first = 0;
-    std::size_t above = 0;
+    std::uint64_t above = 0;
     for (const Part& kPart : mesh.parts) {
         if (kPart.pieces > mesh.pieces.size() - first || (kPart.pieces == 0) != mesh.pieces.empty()) {
             return bad("a mesh's parts share its pieces, or it has none");
         }
         const std::span<const Piece> kPieces = std::span{mesh.pieces}.subspan(first, kPart.pieces);
         first += kPart.pieces;
-        std::size_t next = kPart.firstIndex;
+        std::uint64_t next = kPart.firstIndex;
         for (std::size_t at = 0; at < kPieces.size(); ++at) {
             const Piece& kPiece = kPieces[at];
             if (kPiece.indexCount == 0 || kPiece.indexCount % 3 != 0 || !finite(kPiece.center) ||
@@ -334,14 +339,15 @@ result::Status validatePieces(const Mesh& mesh) {
             }
             above += kPiece.indexCount;
             // Those right beneath it, each with all of its own.
-            std::size_t under = at + 1;
-            std::size_t indices = 0;
+            std::uint64_t under = at + 1;
+            std::uint64_t indices = 0;
             float error = 0;
-            const std::size_t kEnd = under + kPiece.beneath;
+            const std::uint64_t kEnd = under + kPiece.beneath;
             while (under < kEnd) {
-                indices += kPieces[under].indexCount;
-                error = std::max(error, kPieces[under].error);
-                under += std::size_t{kPieces[under].beneath} + 1;
+                const Piece& kUnder = kPieces[static_cast<std::size_t>(under)];
+                indices += kUnder.indexCount;
+                error = std::max(error, kUnder.error);
+                under += std::uint64_t{kUnder.beneath} + 1;
             }
             if (under != kEnd) {
                 return bad("what lies beneath a piece lies there whole");
@@ -350,7 +356,7 @@ result::Status validatePieces(const Mesh& mesh) {
                 return bad("a piece over others has fewer triangles than they, and a larger error");
             }
         }
-        if (!kPieces.empty() && next != std::size_t{kPart.firstIndex} + kPart.indexCount) {
+        if (!kPieces.empty() && next != std::uint64_t{kPart.firstIndex} + kPart.indexCount) {
             return bad("a part's finest pieces cover all of its triangles");
         }
     }

@@ -192,9 +192,10 @@ struct MeshLimits {
 /// are empty, hold partial triangles, or do not tile the indices in order;
 /// bounds turned inside out; influences without joints or joints without
 /// influences, one that names a joint the mesh does not hold, or whose weights
-/// are not one whole; pieces that are no tree over their part's triangles in
-/// order, or one that has no fewer triangles and no larger an error than those
-/// right beneath it; and (`OverLimit`) one past the limits.
+/// are not one whole; pieces of a mesh with joints, or that are no tree over
+/// their part's triangles in order, or one that has no fewer triangles and no
+/// larger an error than those right beneath it; and (`OverLimit`) one past the
+/// limits.
 [[nodiscard]] result::Status validate(const Mesh& mesh, const MeshLimits& limits = {});
 
 /// The cooked form, all little-endian and in steps of four bytes. First the
