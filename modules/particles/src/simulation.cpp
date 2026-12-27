@@ -59,6 +59,14 @@ constexpr std::int64_t kRoomsHeld = 16;
 /// The most seconds toward its next birth a new instance is taken through.
 constexpr double kMostWaited = 1000;
 
+/// What emitters that come back into view are caught up on in one frame, their
+/// particles times the steps they go through: one that takes more does so alone.
+constexpr double kMostCaughtUp = 65536;
+
+/// The seconds between the places noted of an emitter out of the view, and of a
+/// step along them as it is caught up.
+constexpr double kWayStep = 0.25;
+
 /// The most cells of a flipbook, as of a document's: the device reads a
 /// particle's in half a word.
 constexpr std::uint32_t kMostCells = 0x10000;
@@ -196,7 +204,7 @@ std::uint32_t Particles::Simulation::alive(const Emitter& emitter) {
 std::uint32_t Particles::Simulation::flying() {
     std::uint32_t all = 0;
     for (const auto& [key, emitter] : emitters_) {
-        all += alive(emitter);
+        all += emitter.left.has_value() ? 0 : alive(emitter);
     }
     return all;
 }
@@ -223,6 +231,7 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
                                                                      const Limits& limits,
                                                                      double elapsed) {
     std::vector<Kept> kept;
+    away_.clear();
     for (const EmitterInstance& kInstance : emitters) {
         const ParticleEmitter& kEmitter = kInstance.emitter;
         if (!sound(kInstance)) {
@@ -243,7 +252,7 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
         bool held = kEmitter.rate > limits.maximumParticleRate || kEmitter.lifetime > limits.maximumParticleLifetime;
         const double kLongest = double{std::max(kLifetime, 0.0F)} * (1 + kVariation);
         // How fast it went since the frame before; nothing where it was not
-        // kept then.
+        // known then.
         std::array<double, 3> velocity{};
         const bool kStill = !(elapsed > 0);
         bool jumped = false;
@@ -270,6 +279,12 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
         // Seen where it is, or by the particles it left behind.
         if (!viewer.sees(kCenter, kReach) &&
             (kKnown == emitters_.end() || !showsParticles(kKnown->second, kWidest, viewer))) {
+            // It stands until it is seen again. One turned off goes with its
+            // last particle.
+            if (kKnown != emitters_.end() &&
+                (!kOff || passed(kKnown->second, elapsed) <= std::max(lasts(kKnown->second), elapsed))) {
+                stand(kKnown->first, kInstance, jumped || kStill, kLongest, elapsed);
+            }
             continue;
         }
         const float kExtent = MVFX_MAX_EXTENT;
@@ -297,10 +312,84 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
     }
     // The nearest up to the limit, drawn farthest first.
     std::ranges::stable_sort(kept, {}, &Kept::distance);
+    bound(kept, elapsed);
     share(frame, kept, limits, elapsed);
     std::ranges::reverse(kept);
     frame.emittersHeld = static_cast<std::size_t>(std::ranges::count(kept, true, &Kept::held));
     return kept;
+}
+
+double Particles::Simulation::passed(const Emitter& emitter, double elapsed) const noexcept {
+    return emitter.left.has_value() ? now_ - *emitter.left : elapsed;
+}
+
+double Particles::Simulation::lasts(const Emitter& emitter) noexcept {
+    double last = 0;
+    const double kLeft = emitter.left.value_or(0);
+    for (const Poured& kPoured : emitter.poured) {
+        last = std::max(last, std::min(kPoured.ended, kLeft) + kPoured.longest - kLeft);
+    }
+    for (const Burst& kBurst : emitter.flying) {
+        last = std::max(last, kBurst.until - kLeft);
+    }
+    return last;
+}
+
+double Particles::Simulation::strideOf(const Emitter& emitter) noexcept {
+    const bool kMoved = std::ranges::any_of(emitter.way, [&](const Point& point) {
+        return point.at != emitter.way.front().at;
+    });
+    return kMoved ? kWayStep : MVFX_MAX_STEP_SECONDS;
+}
+
+void Particles::Simulation::stand(
+    const Key& key, const EmitterInstance& instance, bool jumped, double longest, double elapsed) {
+    Emitter& emitter = emitters_.at(key);
+    away_.insert(key);
+    if (!emitter.left.has_value()) {
+        emitter.left = now_ - elapsed;
+        emitter.way = {{.when = *emitter.left, .at = emitter.position}};
+        for (const Stage& kStage : emitter.stages) {
+            static_cast<void>(mvfxInstance_SetVisible(context_, kStage.instance, false));
+        }
+    }
+    std::vector<Point>& way = emitter.way;
+    if (jumped && emitter.position != instance.position) {
+        way.clear();
+    }
+    if (way.size() > 1 && now_ - way[way.size() - 2].when < kWayStep) {
+        way.pop_back();
+    }
+    way.push_back({.when = now_, .at = instance.position});
+    while (way.size() > 2 && way[1].when <= now_ - longest) {
+        way.erase(way.begin());
+    }
+    emitter.position = instance.position;
+    emitter.bursts.take(instance.emitter.bursts, elapsed);
+}
+
+void Particles::Simulation::bound(std::vector<Kept>& kept, double elapsed) {
+    double caught = 0;
+    std::erase_if(kept, [&](const Kept& each) {
+        const Key kKey{each.instance->entity, each.instance->component};
+        const auto kKnown = emitters_.find(kKey);
+        if (kKnown == emitters_.end() || !kKnown->second.left.has_value()) {
+            return false;
+        }
+        const double kLongest = longestOf(each.motion, each.flow);
+        const double kGone = passed(kKnown->second, elapsed);
+        const double kNew = std::min(kGone, kLongest);
+        const bool kLives = kGone < lasts(kKnown->second);
+        const double kParticles = (each.flow.rate * kNew) + (kLives ? alive(kKnown->second) : 0);
+        const double kTakes = kParticles * (kLives ? kGone : kNew) / strideOf(kKnown->second);
+        const bool kWaits = caught > 0 && caught + kTakes > kMostCaughtUp;
+        if (kWaits) {
+            stand(kKey, *each.instance, each.jumped, kLongest, elapsed);
+        } else {
+            caught += kTakes;
+        }
+        return kWaits;
+    });
 }
 
 double Particles::Simulation::longestOf(const Motion& motion, const Flow& flow) noexcept {
@@ -340,7 +429,7 @@ void Particles::Simulation::share(Frame& frame, std::vector<Kept>& kept, const L
         const auto kKnown = emitters_.find(Key{kept[at].instance->entity, kept[at].instance->component});
         if (kKnown != emitters_.end()) {
             held[at] = alive(kKnown->second);
-            stays[at] = staying(kKnown->second, held[at], elapsed);
+            stays[at] = staying(kKnown->second, held[at], passed(kKnown->second, elapsed));
             open -= std::min(open, stays[at]);
         }
     }
@@ -389,8 +478,9 @@ void Particles::Simulation::share(Frame& frame, std::vector<Kept>& kept, const L
         const auto kSteady = static_cast<std::uint32_t>(std::min(kWanted, static_cast<double>(steadyRoom)));
         // Its steady births, where there is room for them all; one held back
         // waits for some more.
+        const double kPassed = kNew ? elapsed : passed(kKnown->second, elapsed);
         const auto kBirths =
-            static_cast<std::uint32_t>(flow.rate > 0 ? std::min(std::ceil(flow.rate * std::min(elapsed, kLongest)) + 1,
+            static_cast<std::uint32_t>(flow.rate > 0 ? std::min(std::ceil(flow.rate * std::min(kPassed, kLongest)) + 1,
                                                                 static_cast<double>(kSteady))
                                                      : 0);
         const std::uint32_t kAsks = kBirths + (!kNew && kKnown->second.waits ? kSteady / kWaitsFor : 0);
@@ -555,6 +645,8 @@ bool Particles::Simulation::start(const Kept& kept, const std::array<double, 3>&
     def.effect = kEffect->second.id;
     std::ranges::copy(at, def.origin);
     std::ranges::copy(turnTo(kept.instance->way), def.rotation);
+    // Out of the view it stands.
+    def.offscreen = mvfx_offscreenPause;
     // Each stage draws numbers of its own.
     def.seed = std::max(base::pcg(emitter.seed + emitter.started), 1U);
     mvfxInstanceId instance{};
@@ -591,22 +683,135 @@ bool Particles::Simulation::plays(const Stage& stage, const Motion& motion) {
     return played == motion;
 }
 
-void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept, double elapsed) {
-    const double kBegins = now_ - elapsed;
+void Particles::Simulation::forget(std::map<Key, Emitter>::iterator emitter) {
+    for (const Stage& kStage : emitter->second.stages) {
+        end(kStage);
+    }
+    emitters_.erase(emitter);
+}
+
+void Particles::Simulation::rest(std::span<const Kept> kept, const Limits& limits) {
     std::set<Key> present;
     for (const Kept& kKept : kept) {
         present.insert({kKept.instance->entity, kKept.instance->component});
     }
+    // By how long they are gone, the longest first.
+    std::vector<std::pair<double, Key>> resting;
+    std::uint64_t room = 0;
     for (auto each = emitters_.begin(); each != emitters_.end();) {
-        if (present.contains(each->first)) {
-            ++each;
+        const auto kAt = each++;
+        auto& [key, emitter] = *kAt;
+        if (present.contains(key)) {
             continue;
         }
-        for (const Stage& kStage : each->second.stages) {
+        if (!away_.contains(key)) {
+            forget(kAt);
+            continue;
+        }
+        for (const Stage& kStage : emitter.stages) {
+            room += kStage.effect->first.capacity;
+        }
+        resting.emplace_back(*emitter.left, key);
+    }
+    std::ranges::sort(resting);
+    std::size_t count = resting.size();
+    for (const auto& [kLeft, kKey] : resting) {
+        if (count <= limits.maximumEmitters && room <= limits.maximumParticles) {
+            break;
+        }
+        const auto kAt = emitters_.find(kKey);
+        for (const Stage& kStage : kAt->second.stages) {
+            room -= kStage.effect->first.capacity;
+        }
+        forget(kAt);
+        --count;
+    }
+}
+
+bool Particles::Simulation::needsStage(const Kept& kept, double when) {
+    const Emitter& emitter = *kept.emitter;
+    if (emitter.stages.empty()) {
+        return true;
+    }
+    // Its motion changed, and the one it has it had long enough; or its last
+    // has no room for what is born now, and another would: one with more, or
+    // with none of what was born at a rate or of a life it has no more, which
+    // stays there and lives on.
+    const double kLongest = longestOf(kept.motion, kept.flow);
+    const Stage& kLast = emitter.stages.back();
+    const std::uint32_t kHas = kLast.effect->first.capacity;
+    const std::uint32_t kAlive = alive(kLast);
+    return (!plays(kLast, kept.motion) && when - emitter.changed >= between(kLongest)) ||
+           (kHas < kept.motion.capacity && kAlive + kept.births > kHas) ||
+           (std::min(kAlive, kept.stays) + kept.births > kHas && poursOtherwise(emitter, kept.flow, kLongest));
+}
+
+void Particles::Simulation::catchUp(const Kept& kept, double elapsed) {
+    Emitter& emitter = *kept.emitter;
+    const double kBegins = now_ - elapsed;
+    const double kLongest = longestOf(kept.motion, kept.flow);
+    double from = *emitter.left;
+    if (kBegins - from >= lasts(emitter)) {
+        // All it left with is dead.
+        for (const Stage& kStage : emitter.stages) {
             end(kStage);
         }
-        each = emitters_.erase(each);
+        emitter.stages.clear();
+        emitter.poured.clear();
+        emitter.flying.clear();
+        emitter.owed = 0;
+        from = std::max(from, kBegins - kLongest);
     }
+    const auto kWas = [&way = emitter.way](double when) {
+        const auto kNext = std::ranges::find_if(way, [when](const Point& point) {
+            return point.when >= when;
+        });
+        if (kNext == way.begin() || kNext == way.end()) {
+            return kNext == way.end() ? way.back().at : kNext->at;
+        }
+        const Point& kBefore = *(kNext - 1);
+        std::array<double, 3> at{};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            at.at(axis) = std::lerp(
+                kBefore.at.at(axis), kNext->at.at(axis), (when - kBefore.when) / (kNext->when - kBefore.when));
+        }
+        return at;
+    };
+    for (const Stage& kStage : emitter.stages) {
+        static_cast<void>(mvfxInstance_SetVisible(context_, kStage.instance, true));
+    }
+    // What it bears now it bore all the while.
+    if (!kept.drains && needsStage(kept, kBegins)) {
+        static_cast<void>(start(kept, kWas(from), kBegins));
+    }
+    Flow flow = kept.flow;
+    flow.rate = kept.drains ? 0 : flow.rate;
+    if (!emitter.stages.empty()) {
+        Stage& last = emitter.stages.back();
+        set(last, flow);
+        pour(emitter, flow.rate, kLongest, from);
+        const std::array<float, 4> kTurn = turnTo(kept.instance->way);
+        const double kStride = strideOf(emitter);
+        static_cast<void>(mvfxInstance_SetTransform(context_, last.instance, kWas(from).data(), kTurn.data(), 1, true));
+        while (from < kBegins) {
+            const double kStep = std::min(kBegins - from, kStride);
+            from = kStep < kStride ? kBegins : from + kStep;
+            static_cast<void>(
+                mvfxInstance_SetTransform(context_, last.instance, kWas(from).data(), kTurn.data(), 1, false));
+            for (const Stage& kStage : emitter.stages) {
+                static_cast<void>(
+                    mvfxInstance_Prewarm(context_, kStage.instance, kStep, MVFX_MAX_STEP_SECONDS, 1, nullptr));
+            }
+            last.came += flow.rate * kStep;
+        }
+    }
+    emitter.left.reset();
+    emitter.way.clear();
+}
+
+void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept, const Limits& limits, double elapsed) {
+    const double kBegins = now_ - elapsed;
+    rest(kept, limits);
     for (Kept& each : kept) {
         const EmitterInstance& kInstance = *each.instance;
         const auto [kAt, kNew] = emitters_.try_emplace(Key{kInstance.entity, kInstance.component});
@@ -618,6 +823,12 @@ void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept, doubl
                 kInstance.emitter.seed != 0 ? kInstance.emitter.seed : seedOf(kInstance.entity, kInstance.component);
         }
         each.emitter = &emitter;
+        if (emitter.left.has_value()) {
+            catchUp(each, elapsed);
+            // Those it caught up on are in the air by now.
+            const double kRate = each.drains ? 0 : each.flow.rate;
+            each.births = each.burst + (kRate > 0 ? static_cast<std::uint32_t>(std::ceil(kRate * elapsed)) + 1 : 0);
+        }
         // The stages before its last whose particles all died.
         for (std::size_t at = 0; at + 1 < emitter.stages.size();) {
             if (mvfxInstance_IsFinished(context_, emitter.stages[at].instance)) {
@@ -638,22 +849,7 @@ void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept, doubl
             emitter.bursts.take(kInstance.emitter.bursts, elapsed);
             continue;
         }
-        // It has none; its motion changed, and the one it has it had long
-        // enough; or its last has no room for what is born now, and another
-        // would: one with more, or with none of what was born at a rate or
-        // of a life it has no more, which stays there and lives on.
-        const auto kStarts = [&]() {
-            if (emitter.stages.empty()) {
-                return true;
-            }
-            const Stage& kLast = emitter.stages.back();
-            const std::uint32_t kHas = kLast.effect->first.capacity;
-            const std::uint32_t kAlive = alive(kLast);
-            return (!plays(kLast, each.motion) && kBegins - emitter.changed >= between(kLongest)) ||
-                   (kHas < each.motion.capacity && kAlive + each.births > kHas) ||
-                   (std::min(kAlive, each.stays) + each.births > kHas && poursOtherwise(emitter, each.flow, kLongest));
-        };
-        if (kStarts() && !start(each, each.jumped ? kInstance.position : emitter.position, kBegins) &&
+        if (needsStage(each, kBegins) && !start(each, each.jumped ? kInstance.position : emitter.position, kBegins) &&
             emitter.stages.empty()) {
             frame.leaveOut({.entity = kInstance.entity, .component = kInstance.component, .why = LeftOut::NotStarted});
         }
@@ -853,7 +1049,7 @@ void Particles::Simulation::update(Frame& frame,
     }
     now_ = clock;
     std::vector<Kept> kept = keep(frame, emitters, viewer, limits, elapsed);
-    prepare(frame, kept, elapsed);
+    prepare(frame, kept, limits, elapsed);
     if (kept.empty()) {
         return;
     }

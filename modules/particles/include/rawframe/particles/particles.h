@@ -536,7 +536,9 @@ public:
     /// dead, seen or not; and the nearest of each kind are kept up to the
     /// limits, drawn farthest first. What a game changes of an emitter's
     /// size, color, material, flipbook or streak shows on the particles it
-    /// has; the rest on those born after. The nearest effects, up to the
+    /// has; the rest on those born after. An emitter out of the view stands,
+    /// and seen again it has what it would have by then; where many come back
+    /// at once, some follow a few frames later. The nearest effects, up to the
     /// limits, play and are given their room before the emitters: one keeps
     /// playing out of view, and what it left in the air stays when its
     /// entity goes on. `materials` places each material

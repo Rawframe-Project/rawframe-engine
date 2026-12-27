@@ -17,8 +17,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <span>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -642,6 +644,156 @@ RAWFRAME_TEST(AnEmitterOutOfViewIsKeptByWhatItLeftInIt) {
         static_cast<void>(rig.update(kEighth));
     }
     RAWFRAME_EXPECT(rig.frame.emitters.empty());
+}
+
+RAWFRAME_TEST(AnEmitterSeenAgainIsInFullFlow) {
+    // A fountain; an engine at eight meters a second whose steam hangs where it
+    // was born; and sparks, that burst as the eye turns away, and once more
+    // while it is turned.
+    Rig rig;
+    rig.place(fountain(), -5);
+    ParticleEmitter steam = fountain();
+    steam.speed = 0;
+    const std::size_t kEngine = rig.place(steam, -30);
+    const std::size_t kSparks = rig.place(sparks(16), -90);
+    const auto kSees = std::exchange(rig.viewer.sees, nullptr);
+    std::array<double, 3> ahead{0, 0, -1};
+    const auto kFrames = [&](int frames, bool turned) {
+        rig.viewer.sees = turned ? [](const Vector&, float) { return false; } : kSees;
+        for (int frame = 0; frame < frames; ++frame) {
+            rig.emitters[kEngine].position[0] += ahead[0];
+            rig.emitters[kEngine].position[2] += ahead[2];
+            static_cast<void>(rig.update(kEighth));
+        }
+    };
+    kFrames(11, false);
+    rig.emitters[kSparks].emitter.bursts = 1;
+    kFrames(1, false);
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 3 && rig.of(0).size() == 16);
+    kFrames(10, true);
+    RAWFRAME_EXPECT(rig.frame.emitters.empty());
+    rig.emitters[kSparks].emitter.bursts = 2;
+    kFrames(6, true);
+    // The engine turns off to the side.
+    ahead = {1, 0, 0};
+    kFrames(4, true);
+    kFrames(1, false);
+    // The farthest first, and nothing of the sparks.
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 2 && rig.frame.particlesLeftOut == 0);
+    for (const std::size_t kAt : {0U, 1U}) {
+        RAWFRAME_EXPECT(rig.of(kAt).size() >= 64 && rig.of(kAt).size() <= 65);
+        RAWFRAME_EXPECT(aged(rig.of(kAt), 0.5F) >= 32 && aged(rig.of(kAt), 0.5F) <= 33);
+    }
+    // The steam lies over the last second of the engine's way, its turn five
+    // eighths of a second ago in it.
+    const float kEnd = static_cast<float>(rig.emitters[kEngine].position[2]);
+    const bool kAlong = std::ranges::all_of(rig.of(0), [kEnd](const ParticleRecord& record) {
+        return near(record.place[0], std::max(5 - (8 * record.through), 0.0F), 0.05F) &&
+               near(record.place[2], kEnd + std::max((8 * record.through) - 5, 0.0F), 0.05F);
+    });
+    RAWFRAME_EXPECT(kAlong);
+}
+
+RAWFRAME_TEST(AnEmitterSeenAgainIsWhatItCameToBe) {
+    // Four whose smoke hangs for ten seconds. While they are unseen, for five
+    // seconds, one is put three hundred meters away, one comes to live one
+    // second, one bears four times as many, and one feels a wind.
+    Rig rig;
+    ParticleEmitter smoke = fountain();
+    smoke.speed = 0;
+    smoke.lifetime = 10;
+    smoke.rate = 8;
+    for (const double kAt : {-500.0, -400.0, -300.0, -200.0}) {
+        rig.place(smoke, kAt);
+    }
+    const auto kSees = rig.viewer.sees;
+    const auto kFrames = [&](int frames, bool turned) {
+        rig.viewer.sees = turned ? [](const Vector&, float) { return false; } : kSees;
+        for (int frame = 0; frame < frames; ++frame) {
+            static_cast<void>(rig.update(kEighth));
+        }
+    };
+    const auto kCount = [&rig](std::size_t place, auto is) {
+        return std::ranges::count_if(rig.of(place), is);
+    };
+    kFrames(100, false);
+    kFrames(20, true);
+    rig.emitters[0].position[0] = 300;
+    rig.emitters[1].emitter.lifetime = 1;
+    rig.emitters[2].emitter.rate = 32;
+    rig.emitters[3].emitter.accelerationX = 2;
+    kFrames(20, true);
+    kFrames(1, false);
+    RAWFRAME_EXPECT(rig.frame.emitters.size() == 4 && rig.frame.particlesLeftOut == 0);
+    // What each left with lives on: 39 a frame past five seconds later. What it
+    // bore since is as it is now.
+    const auto kNear = [](double count, double wanted) {
+        return std::abs(count - wanted) <= 2;
+    };
+    const auto kHere = kCount(0, [](const ParticleRecord& record) {
+        return near(record.place[0], 300, 0.01F);
+    });
+    const auto kThere = kCount(0, [](const ParticleRecord& record) {
+        return near(record.place[0], 0, 0.01F);
+    });
+    RAWFRAME_EXPECT(kNear(kHere, 41) && kNear(kThere, 39) &&
+                    rig.of(0).size() == static_cast<std::size_t>(kHere + kThere));
+    RAWFRAME_EXPECT(kNear(static_cast<double>(rig.of(1).size()), 39 + 8));
+    RAWFRAME_EXPECT(kNear(static_cast<double>(rig.of(2).size()), 39 + 164));
+    RAWFRAME_EXPECT(kNear(kCount(3,
+                                 [](const ParticleRecord& record) {
+                                     const float kAge = 10 * record.through;
+                                     return record.through < 0.51F &&
+                                            near(record.place[0], kAge * kAge, 0.05F * (1 + kAge));
+                                 }),
+                          41));
+    // Unseen for longer than all that lived: nothing old is left.
+    kFrames(80, true);
+    kFrames(1, false);
+    RAWFRAME_EXPECT(kNear(static_cast<double>(rig.of(1).size()), 8));
+}
+
+RAWFRAME_TEST(EmittersSeenAgainShareTheRoomThereIs) {
+    // Each would fill the view alone. The eye turns from the one to the other.
+    Rig rig({.maximumParticles = 80});
+    rig.place(fountain(), -5);
+    rig.place(fountain(), 5);
+    const auto kAhead = rig.viewer.sees;
+    const auto kBehind = [](const Vector& center, float radius) {
+        return center[2] > -radius;
+    };
+    for (int turn = 0; turn < 6; ++turn) {
+        rig.viewer.sees = turn % 2 == 0 ? std::function<bool(const Vector&, float)>{kAhead} : kBehind;
+        for (int frame = 0; frame < 12; ++frame) {
+            static_cast<void>(rig.update(kEighth));
+            RAWFRAME_EXPECT(rig.frame.records.size() <= 80 && rig.frame.particlesLeftOut == 0);
+        }
+        RAWFRAME_EXPECT(rig.of(0).size() >= 60);
+    }
+}
+
+RAWFRAME_TEST(ManyEmittersSeenAgainComeOneAfterAnother) {
+    // Three that hold as many as an emitter may for as long as a particle
+    // lives: each is all a frame catches up on.
+    Rig rig;
+    ParticleEmitter smoke = fountain();
+    smoke.rate = 300;
+    smoke.lifetime = 20;
+    for (const double kAt : {-5.0, -6.0, -7.0}) {
+        rig.place(smoke, kAt);
+    }
+    const auto kSees = rig.viewer.sees;
+    for (const bool kTurned : {false, true}) {
+        rig.viewer.sees = kTurned ? [](const Vector&, float) { return false; } : kSees;
+        for (int frame = 0; frame < 170; ++frame) {
+            static_cast<void>(rig.update(kEighth));
+        }
+    }
+    rig.viewer.sees = kSees;
+    for (const std::size_t kCame : {1U, 2U, 3U, 3U}) {
+        static_cast<void>(rig.update(kEighth));
+        RAWFRAME_EXPECT(rig.frame.emitters.size() == kCame && rig.frame.records.size() >= kCame * 4000);
+    }
 }
 
 RAWFRAME_TEST(AnEmittersParticlesInheritItsVelocity) {
