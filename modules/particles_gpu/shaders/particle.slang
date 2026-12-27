@@ -1098,9 +1098,16 @@ float seenOf(float wide, float across)
     return 1.0 - smoothstep(0.25, 0.75, wide / across);
 }
 
+// How many texels wide the picture is that tells how near a texture's outline is:
+// from there inward a puff gets thick within half a texel of it. A thick one so ends
+// over some 6 hundredths of its radius. With 32 it was half of that, a pixel or two,
+// and a plume's outline looked like torn paper; with fewer than 8 nothing is left of
+// the outline's own shape.
+static const float kOutlineCells = 8.0;
+
 // How thick a puff is here, one at its middle: a ball's, and nought at its
 // texture's own outline, which its smaller pictures tell how near it is. They
-// are the smaller the more is worn, so an old puff's outline is a soft one.
+// are the smaller the more is worn, so an old puff's outline is a softer one yet.
 float thickness(Corner corner)
 {
     float inside = 1.0;
@@ -1111,7 +1118,7 @@ float thickness(Corner corner)
         uint levels;
         baseTexture.GetDimensions(0u, width, height, levels);
         const float across = float(width) * abs(material.baseMap.x) / corner.gone.y;
-        const float level = max(log2(across) - 5.0 + 2.0 * corner.worn.w, 0.0);
+        const float level = max(log2(across / kOutlineCells) + 2.0 * corner.worn.w, 0.0);
         const float covers = baseTexture.SampleLevel(baseSampler, corner.uv * material.baseMap.xy + material.baseMap.zw, level).a;
         inside = clamp(2.0 * covers - 1.0, 0.0, 1.0);
     }
