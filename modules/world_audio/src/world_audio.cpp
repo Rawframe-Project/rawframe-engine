@@ -87,6 +87,9 @@ struct WorldAudio::State {
     /// By entity and emitter component, its place in `emitters`.
     std::map<std::pair<world::EntityHandle, std::size_t>, Tracked> followed;
     std::optional<world::EntityHandle> bound;
+    /// What it began that no emitter is followed for: a play of its own, and
+    /// what an emitter that went away left to its end.
+    std::vector<audio::Instance> loose;
     /// The static geometry last read, from which source at which revision,
     /// each shape's material by index in the scene's (nought lets nothing
     /// through), and whether the Sounds have a scene of it.
@@ -406,6 +409,9 @@ struct WorldAudio::State {
         for (auto& [entity, follow] : followed) {
             follow.seen = false;
         }
+        std::erase_if(loose, [this](audio::Instance each) {
+            return sounds->state(each) == audio::InstanceState::Finished;
+        });
         std::vector<std::pair<std::pair<world::EntityHandle, std::size_t>, Emitter>> present;
         for (std::size_t component = 0; component < emitters.size(); ++component) {
             emitters[component].forEachChunk(world, [&](const world::ColumnChunk& chunk) {
@@ -505,6 +511,7 @@ struct WorldAudio::State {
                     // It plays to its end; a loop, which has none, fades as
                     // `fade_out` would.
                     if (!sounds->declaration(at->second.sound)->loop) {
+                        loose.push_back(*kContinuous);
                         break;
                     }
                     [[fallthrough]];
@@ -516,9 +523,34 @@ struct WorldAudio::State {
                     break;
                 }
             }
+            loose.insert(loose.end(), at->second.cued.begin(), at->second.cued.end());
             at = followed.erase(at);
         }
         sounds->update(seconds);
+    }
+
+    /// Fades out all it began, and forgets the World it was heard in.
+    void leave(float fade) {
+        for (const auto& [key, follow] : followed) {
+            loose.insert(loose.end(), follow.cued.begin(), follow.cued.end());
+            if (follow.continuous) {
+                loose.push_back(*follow.continuous);
+            }
+        }
+        for (const audio::Instance kEach : loose) {
+            sounds->stop(kEach, fade);
+        }
+        followed.clear();
+        loose.clear();
+        bound.reset();
+        if (listened) {
+            // Whoever listens next did not go there from here.
+            listened->entity = world::EntityHandle{};
+        }
+        if (const std::string* kOut = snapshotNamed(zoned); kOut != nullptr && settings.snapshots != nullptr) {
+            static_cast<void>(settings.snapshots->release(*kOut, zonedFade));
+        }
+        zoned = 0;
     }
 };
 
@@ -649,6 +681,11 @@ void WorldAudio::playOnce(const world::World& world, std::uint64_t sound, world:
                  kPlace ? std::optional{kPlace->forward} : std::nullopt,
                  {},
                  false);
+    state_->loose.insert(state_->loose.end(), unfollowed.cued.begin(), unfollowed.cued.end());
+}
+
+void WorldAudio::leave(float fade) {
+    state_->leave(fade);
 }
 
 const WorldAudioStatistics& WorldAudio::statistics() const noexcept {

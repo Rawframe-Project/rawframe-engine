@@ -29,6 +29,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if RAWFRAME_FILE_SYSTEM
@@ -68,6 +69,9 @@ constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        view::kHeadsetEyes.name,
                                        kFrameSink.name};
 constexpr std::uint32_t kRecordingRate = 48'000;
+
+/// How long what a World made heard fades out as it goes away, in seconds.
+constexpr float kLeavingSeconds = 0.25F;
 
 /// A sound's identity as its game writes it, 16 lowercase hexadecimal
 /// digits: a log's integers are signed, and JSON readers round past 2^53.
@@ -119,6 +123,10 @@ struct Hearing {
     std::optional<execution::MonotonicInstant> last;
     /// What the World was shown at then.
     std::optional<double> shownTo;
+    /// Whether the client was admitted since what it hears was last left, and
+    /// whether that was left, its World or its server gone, and none came since.
+    bool admitted = false;
+    bool left = false;
     /// The game's sounds, read by identity from the Runtime's cooked
     /// content, which outlives them.
     std::unique_ptr<SoundLoader> loader;
@@ -399,7 +407,7 @@ struct Hearing {
         }
         const world_replication::ClientView kView = clients->client(client);
         if (kView.world == nullptr) {
-            return std::nullopt;
+            return heard != nullptr ? std::optional{unheard(frame)} : std::nullopt;
         }
         if (heard == nullptr) {
             auto made = WorldAudio::create(kView.world->registry(), *sounds, settings);
@@ -416,6 +424,16 @@ struct Hearing {
         if (music != nullptr && kView.seconds) {
             music->worldAt(*kView.seconds);
         }
+        // A client whose server is lost goes on: its present systems may ask for
+        // other music, and the player for other volumes.
+        admitted = admitted || (kView.tick && !kView.gone);
+        if (kView.gone && admitted) {
+            leave();
+        } else if (!kView.gone && kView.seconds && std::exchange(left, false) && volumes != nullptr) {
+            // The music begins anew as it was last asked for. Not as the client
+            // is let in: the World's bars are known from its first state on.
+            hearMusic(0, kView);
+        }
         // The player's volumes as they are now, each role's on its bus, and
         // each snapshot sent since.
         if (volumes != nullptr && volumes->revision != volumesSeen) {
@@ -428,7 +446,9 @@ struct Hearing {
                 static_cast<void>(sent->active ? snapshots->activate(sent->name, sent->seconds)
                                                : snapshots->release(sent->name, sent->seconds));
             }
-            hearMusic(volumesSeen, kView);
+            if (!left || kView.gone) {
+                hearMusic(volumesSeen, kView);
+            }
             volumesSeen = volumes->revision;
             ++volumesSet;
         }
@@ -471,6 +491,34 @@ struct Hearing {
             }
         }
         weighMix();
+        return kSeconds;
+    }
+
+    /// Fades out what the World that went away made heard, and the music.
+    void leave() noexcept {
+        left = true;
+        admitted = false;
+        heard->leave(kLeavingSeconds);
+        shownTo.reset();
+        if (music != nullptr) {
+            music->stop(kLeavingSeconds);
+        }
+    }
+
+    /// A frame without the World that was heard: what it began and the music
+    /// fade out, and all is moved on, so what ends lets its voice go. The
+    /// seconds since the last frame.
+    double unheard(const composition::HostFrame& frame) noexcept {
+        if (!left) {
+            leave();
+        }
+        const double kSeconds = static_cast<double>((frame.now - *last).nanoseconds) / 1e9;
+        last = frame.now;
+        snapshots->update(static_cast<float>(kSeconds), *mixer);
+        sounds->update(static_cast<float>(kSeconds));
+        if (music != nullptr) {
+            music->update(static_cast<float>(kSeconds));
+        }
         return kSeconds;
     }
 

@@ -98,6 +98,10 @@ struct PlayParameters {
     /// takes the play, begins at once. A volume set before then is the one
     /// it begins at.
     std::uint64_t at = 0;
+    /// For a stream: whether it goes on where it would be by now after its ring
+    /// ran dry, what it missed left out, as music in step with other voices
+    /// does. Else it goes on where it stopped, late.
+    bool keepsTime = false;
 };
 
 enum class PlaybackState : std::uint8_t {
@@ -207,6 +211,8 @@ public:
     void setBinaural(bool binaural);
     /// Whether it is binaural, as last set.
     [[nodiscard]] bool binaural() const noexcept;
+    /// Minus infinity is silence; what is no number, or without end, changes
+    /// nothing, here and in `setVolume`.
     void setBusVolume(std::size_t bus, float decibels);
     /// The player's volume for the bus of `role`, in decibels on top of the bus's own, from -80 to
     /// +12; nought, as at first, leaves the bus as it is. A role no bus

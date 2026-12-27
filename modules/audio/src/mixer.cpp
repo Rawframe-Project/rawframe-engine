@@ -11,6 +11,7 @@
 #include <bit>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <maul-audio/binaural.h>
 #include <maul-audio/direct.h>
 #include <numbers>
@@ -99,6 +100,7 @@ struct Command {
     std::uint32_t loopEnd = 0;
     std::uint32_t startFrame = 0;
     bool rises = false;
+    bool keepsTime = false;
     /// Play and Stop: the mixer frame it happens on, nought for at once.
     std::uint64_t at = 0;
     /// EffectParameter: which effect of the bus, which band, and what.
@@ -196,6 +198,8 @@ struct Voice {
     /// much it rises a frame.
     float risen = 1;
     float riseStep = 0;
+    /// Whether its stream goes on where it would be after its ring ran dry.
+    bool keepsTime = false;
 };
 
 /// The filter of one voice's air and occlusion: Maul Audio's direct effect
@@ -232,6 +236,11 @@ bool validOcclusion(const audio::Occlusion& occlusion) noexcept {
 /// A play's occlusion: a clear path for one that is not valid.
 audio::Occlusion occlusionOf(const audio::Occlusion& occlusion) noexcept {
     return validOcclusion(occlusion) ? occlusion : audio::Occlusion{};
+}
+
+/// Whether it is a level in decibels: minus infinity is, for silence.
+bool isLevel(float decibels) noexcept {
+    return decibels < std::numeric_limits<float>::infinity();
 }
 
 /// Whether each of a place's coordinates is finite.
@@ -426,7 +435,8 @@ struct Mixer::State {
                           .placed = command.placed,
                           .startAt = command.at > rendered ? command.at : 0,
                           .risen = command.rises ? 0.0F : 1.0F,
-                          .riseStep = 1.0F / std::max(settings.shortestFade * static_cast<float>(settings.rate), 1.0F)};
+                          .riseStep = 1.0F / std::max(settings.shortestFade * static_cast<float>(settings.rate), 1.0F),
+                          .keepsTime = command.keepsTime};
             if (!filters.empty()) {
                 for (maudDirectEffect* effect : filters[command.voice].channels) {
                     static_cast<void>(maudDirectEffect_Reset(effect));
@@ -681,7 +691,8 @@ struct Mixer::State {
 
     /// One streaming voice into its bus: its position counts from the
     /// stream's next frame, and what it passes is consumed. A ring run dry
-    /// holds the voice where it is, silent, and counts each frame.
+    /// is silent and counts each frame; the voice waits where it is, or goes on
+    /// unheard where it keeps time.
     void mixStream(Voice& voice,
                    std::size_t frames,
                    float* out,
@@ -692,8 +703,27 @@ struct Mixer::State {
         const double kStep = voice.pitch * static_cast<double>(stream.rate()) / static_cast<double>(settings.rate);
         const float kFrom = voice.currentGain;
         const float kRamp = (voice.gain - kFrom) / static_cast<float>(frames);
+        // A frame on: what it passes is let go of, as far as it is there.
+        const auto kGoOn = [&voice, &stream, kStep](std::size_t available) {
+            voice.position += kStep;
+            const auto kPassed = std::min(static_cast<std::size_t>(voice.position), available);
+            if (kPassed != 0) {
+                voice.passed = {stream.sample(kPassed - 1, 0), stream.sample(kPassed - 1, 1)};
+            }
+            stream.consume(kPassed);
+            voice.position -= static_cast<double>(kPassed);
+        };
         for (std::size_t frame = 0; frame < frames; ++frame) {
             const auto kWhole = static_cast<std::size_t>(voice.position);
+            // It stops in its time though its ring is dry.
+            stopOn(voice, first + frame);
+            if (voice.stopping) {
+                voice.fade -= voice.fadeStep;
+                if (voice.fade <= 0) {
+                    finish(voice);
+                    return;
+                }
+            }
             const bool kEnded = stream.ended();
             const std::size_t kAvailable = stream.available();
             if (kAvailable < kWhole + 3) {
@@ -703,15 +733,12 @@ struct Mixer::State {
                 }
                 if (!kEnded) {
                     stream.countUnderrun();
+                    if (voice.keepsTime) {
+                        // It comes back where it would be, from within its wave.
+                        kGoOn(kAvailable);
+                        voice.risen = 0;
+                    }
                     continue;
-                }
-            }
-            stopOn(voice, first + frame);
-            if (voice.stopping) {
-                voice.fade -= voice.fadeStep;
-                if (voice.fade <= 0) {
-                    finish(voice);
-                    return;
                 }
             }
             const auto kPart = static_cast<float>(voice.position - static_cast<double>(kWhole));
@@ -730,13 +757,7 @@ struct Mixer::State {
                 const float kSide = sides[channel] + (turn[channel] * static_cast<float>(frame));
                 out[(frame * 2) + channel] += kValue * kGain * kSide;
             }
-            voice.position += kStep;
-            const auto kPassed = std::min(static_cast<std::size_t>(voice.position), kAvailable);
-            if (kPassed != 0) {
-                voice.passed = {stream.sample(kPassed - 1, 0), stream.sample(kPassed - 1, 1)};
-            }
-            stream.consume(kPassed);
-            voice.position -= static_cast<double>(kPassed);
+            kGoOn(kAvailable);
         }
         voice.currentGain = voice.gain;
     }
@@ -984,6 +1005,7 @@ result::Result<Playback> Mixer::play(std::shared_ptr<Stream> stream, const PlayP
                             .place = parameters.place.value_or(Place{}),
                             .placed = parameters.place && finitePlace(*parameters.place),
                             .rises = parameters.rises,
+                            .keepsTime = parameters.keepsTime,
                             .at = state.scheduled(parameters.at)})) {
         stream->releasePlay();
         return result::fail(result::ErrorClass::ResourceExhausted,
@@ -1024,7 +1046,7 @@ void Mixer::stop(Playback playback, float fade, std::uint64_t at) {
 
 void Mixer::setVolume(Playback playback, float decibels) {
     State& state = *state_;
-    if (state.slotOf(playback) != nullptr) {
+    if (state.slotOf(playback) != nullptr && isLevel(decibels)) {
         static_cast<void>(state.send(Command{.kind = Command::Kind::Volume,
                                              .voice = playback.voice,
                                              .generation = playback.generation,
@@ -1093,7 +1115,7 @@ bool Mixer::binaural() const noexcept {
 
 void Mixer::setBusVolume(std::size_t bus, float decibels) {
     State& state = *state_;
-    if (bus < state.layout.buses.size()) {
+    if (bus < state.layout.buses.size() && isLevel(decibels)) {
         state.busDecibels[bus] = decibels;
         const float kRole = state.roleDecibels[static_cast<std::size_t>(state.layout.buses[bus].role)];
         static_cast<void>(state.send(Command{.kind = Command::Kind::BusVolume,

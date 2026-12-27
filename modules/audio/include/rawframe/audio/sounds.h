@@ -113,9 +113,11 @@ struct SoundsStatistics {
 
 /// When a play begins, as a mixer frame (`Mixer::clock`; nought for at once), and
 /// how many seconds into its sound; a loop goes round.
+/// And whether a streamed sound keeps its time (`PlayParameters::keepsTime`).
 struct Begin {
     std::uint64_t on = 0;
     double into = 0;
+    bool keepsTime = false;
 };
 
 class Sounds {

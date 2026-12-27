@@ -107,6 +107,33 @@ RAWFRAME_TEST(ADryRingIsSilenceAndLosesNothing) {
     RAWFRAME_EXPECT(kLater == wholeReference(20'000));
 }
 
+RAWFRAME_TEST(AStreamThatKeepsTimeLeavesOutWhatItMissed) {
+    auto stream = *Stream::open(fixture(), {.bufferFrames = 12'000});
+    auto mixer = *Mixer::create(master(), {});
+    const auto kPlayback = mixer->play(stream, {.bus = 0, .keepsTime = true});
+    // Decoded for a while, then not, until its ring is dry; then again.
+    std::vector<float> out = renderIn(*mixer, 10'240, [&] {
+        stream->decodeAhead();
+    });
+    const std::vector<float> kDry = renderIn(*mixer, 20'480, [] {});
+    out.insert(out.end(), kDry.begin(), kDry.end());
+    RAWFRAME_EXPECT(stream->statistics().underrunFrames > 5'000);
+    const std::vector<float> kLater = renderIn(*mixer, 20'480, [&] {
+        stream->decodeAhead();
+    });
+    out.insert(out.end(), kLater.begin(), kLater.end());
+    // Once it has caught up and risen again it is where the whole sound is.
+    const std::vector<float> kReference = wholeReference(51'200);
+    RAWFRAME_EXPECT(std::equal(out.begin() + (40'000 * 2), out.end(), kReference.begin() + (40'000 * 2)));
+    // And one that is dry stops when it is told to.
+    static_cast<void>(renderIn(*mixer, 20'480, [] {}));
+    RAWFRAME_EXPECT(kPlayback.has_value());
+    mixer->stop(*kPlayback);
+    static_cast<void>(renderIn(*mixer, 1'024, [] {}));
+    mixer->collect();
+    RAWFRAME_EXPECT(mixer->state(*kPlayback) == PlaybackState::Finished);
+}
+
 RAWFRAME_TEST(ALoopingStreamHasNoSeam) {
     auto stream = *Stream::open(fixture(), {.bufferFrames = 12'000, .loop = true});
     auto mixer = *Mixer::create(master(), {});

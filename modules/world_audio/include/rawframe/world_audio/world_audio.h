@@ -179,6 +179,12 @@ public:
     /// game does not declare counts as unknown.
     void playOnce(const world::World& world, std::uint64_t sound, world::EntityHandle from);
 
+    /// The World went away: all that was begun for it fades out over `fade`
+    /// seconds, with the snapshot of the zone the listener was in. The Sounds
+    /// are to be moved on by whoever calls this, until the next World's
+    /// `update`, which begins anew.
+    void leave(float fade);
+
     [[nodiscard]] const WorldAudioStatistics& statistics() const noexcept;
 
 private:
