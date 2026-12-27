@@ -64,13 +64,15 @@ void FileLock::release() noexcept {
 #else
 
 FileLock::FileLock(const std::filesystem::path& path, bool make) noexcept
-    : file_(make ? ::open(path.c_str(), O_RDWR | O_CLOEXEC | O_CREAT, 0644) : -1) {
-    // One that is not to be made, or that another user made.
-    if (file_ < 0) {
-        file_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    : file_(::open(path.c_str(), (make ? O_RDWR | O_CREAT : O_RDONLY) | O_CLOEXEC, 0644)) {
+    if (file_ >= 0) {
+        return;
     }
-    if (file_ < 0) {
-        why_ = {errno, std::generic_category()};
+    why_ = {errno, std::generic_category()};
+    // One that is there and another user's: why it cannot be made says more than
+    // that it is not there.
+    if (make) {
+        file_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     }
 }
 
