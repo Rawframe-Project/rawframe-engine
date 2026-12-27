@@ -436,7 +436,7 @@ struct Pipelines {
     /// no frame's failure. Of the programs not seen before one has its shaders
     /// made, and more until `kLongestAsking` has passed (`kLongestAskingCovered`
     /// while a loading covers the picture, `Device::compilesWide`): whether none
-    /// is left for the next frame. What this frame draws is compiled first, then
+    /// that this frame draws is left for the next. What this frame draws is compiled first, then
     /// what a view to come will, then the rest (`render::Builds`); the shadows'
     /// are quick, and never wait for others.
     bool wantPrograms(const render_scene::SceneFrame& frame, bool decaled, bool sampled);

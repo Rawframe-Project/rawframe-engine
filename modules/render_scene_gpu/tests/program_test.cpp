@@ -1254,14 +1254,12 @@ RAWFRAME_TEST(FramesGoOnHoweverManyPipelinesWait) {
     // It lacks them, but not once it draws none of them: what is made for later
     // holds no picture up.
     RAWFRAME_EXPECT((**made).lacking().things > 0);
-    SceneFrame without = frame;
-    without.draws.resize(1);
-    RAWFRAME_EXPECT(drawn(**framer, **made, without, kMeshes).has_value() && (**made).lacking().things == 0);
+    frame.draws.resize(1);
+    RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value() && (**made).lacking().things == 0);
     released = true;
     // Materials that go while theirs are still compiled leave nothing behind:
     // what nobody names is answered too, and let go.
     frame.programs = {nullptr};
-    frame.draws.resize(1);
     for (int wait = 0; wait < 60'000 && kCounts.programsHeld > 0; ++wait) {
         RAWFRAME_EXPECT(drawn(**framer, **made, frame, kMeshes).has_value());
         std::this_thread::sleep_for(std::chrono::milliseconds{1});
