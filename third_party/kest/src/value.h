@@ -1051,7 +1051,7 @@ bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
                        KestNoLeast *reasons, KestReason *why);
 
 void kest_module_init(KestModule *module, KestArena *arena);
-KestChunk *kest_module_add(KestModule *module, const char *name);
+KEST_MUST_READ KestChunk *kest_module_add(KestModule *module, const char *name);
 // The index of a function by name, or -1. Calls are resolved through this, so
 // a chunk holds an index rather than a pointer and stays copyable.
 int32_t kest_module_find(const KestModule *module, const char *name);
@@ -1087,8 +1087,9 @@ int32_t kest_module_entry(const KestModule *module, const char *name);
 // module has no name to put it under, and when there was no memory for it,
 // which `starved` says. A module's name has no limit, and a lookup that gave
 // up past 256 bytes answered that a declared function was not there.
-char *kest_module_qualify(const KestModule *module, const char *name,
-                          char *stack, size_t room, bool *starved);
+KEST_MUST_READ char *kest_module_qualify(const KestModule *module,
+                                         const char *name, char *stack,
+                                         size_t room, bool *starved);
 void kest_module_unqualify(char *qualified, const char *stack);
 
 // Where the instruction holding this byte was written, which is a walk over the
@@ -1203,8 +1204,8 @@ static inline uint16_t kest_chunk_u16(const KestChunk *chunk, uint32_t offset) {
 void kest_chunk_take_back(KestChunk *chunk, uint32_t to);
 // That a value of the enum laid out at `layout` is finished being made by the
 // instruction at `at`. False when there is no room for one more.
-bool kest_chunk_made(KestModule *module, KestChunk *chunk, uint32_t at,
-                     uint16_t layout);
+KEST_MUST_READ bool kest_chunk_made(KestModule *module, KestChunk *chunk,
+                                    uint32_t at, uint16_t layout);
 
 // Writes down that this body called a slot something. Quietly does nothing
 // when there is no room: a name a debugger cannot show is not worth refusing a
@@ -1220,15 +1221,16 @@ bool kest_chunk_names(KestModule *module, KestChunk *chunk, const char *name,
 const char *kest_chunk_named(const KestChunk *chunk, uint16_t slot,
                              uint16_t *slots, uint8_t *kind, bool *at_address);
 
-bool kest_chunk_emit(KestModule *module, KestChunk *chunk, uint8_t byte,
-                     uint32_t origin);
-bool kest_chunk_emit_u16(KestModule *module, KestChunk *chunk, uint16_t value,
-                         uint32_t origin);
+KEST_MUST_READ bool kest_chunk_emit(KestModule *module, KestChunk *chunk,
+                                    uint8_t byte, uint32_t origin);
+KEST_MUST_READ bool kest_chunk_emit_u16(KestModule *module, KestChunk *chunk,
+                                        uint16_t value, uint32_t origin);
 // Records a name the host must provide and returns where it sits in the list.
 // Declaring the same one twice records it once.
-int32_t kest_module_extern(KestModule *module, const char *name, KestSpan span,
-                           const KestSource *source, bool promises,
-                           bool deterministic);
+KEST_MUST_READ int32_t kest_module_extern(KestModule *module, const char *name,
+                                          KestSpan span,
+                                          const KestSource *source,
+                                          bool promises, bool deterministic);
 // What the program expects the extern at `at` to take and give. The layouts
 // are the caller's to work out, because working one out is the compiler's job
 // and this file is where they are kept.
@@ -1237,7 +1239,8 @@ void kest_module_extern_shape(KestModule *module, uint32_t at, uint16_t *takes,
 
 // The layout of a type, built once and shared. Returns where it sits in the
 // module's table.
-int32_t kest_module_layout(KestModule *module, const KestType *type);
+KEST_MUST_READ int32_t kest_module_layout(KestModule *module,
+                                          const KestType *type);
 
 // Where a type already laid out sits, or -1 when it is not: the lookup above
 // for a reader that may not add one.
@@ -1260,7 +1263,8 @@ int32_t kest_module_laid_out(const KestModule *module, const KestType *type);
 // anything it does not take. Run once every body is emitted and before the
 // module is proved; false when there was no room, which is said into
 // nothing.
-bool kest_module_type_calls(KestModule *module, KestArena *arena);
+KEST_MUST_READ bool kest_module_type_calls(KestModule *module,
+                                           KestArena *arena);
 // How many types of a written name the program lays out, filling `layout` when
 // there is exactly one. Nought is a name the program does not hold in an
 // array, which is the same as one it cannot lend, and more than one is a name
@@ -1285,8 +1289,9 @@ const char *kest_module_askable(const KestModule *module, const char *name);
 // False when the word is not one of that type, and `why` is what to say about
 // it -- a reason without the word or the type in front of it, so that a caller
 // says where it came from in its own words.
-bool kest_value_read(KestArena *arena, const char *text, const KestType *type,
-                     KestValue *into, const char **why);
+KEST_MUST_READ bool kest_value_read(KestArena *arena, const char *text,
+                                    const KestType *type, KestValue *into,
+                                    const char **why);
 
 // What a piece of a layout is called, which is the name a program writes for
 // that type. Anything that is not one of them is said as such rather than read
@@ -1331,8 +1336,9 @@ uint32_t kest_chunk_constant_run(KestModule *module, KestChunk *chunk,
 // caller's to say: a library does not know which functions a host will call.
 // False when there was no room to work out all of it, and then what was
 // written has lines missing and is not to be shown.
-bool kest_module_disassemble(const KestModule *module,
-                             const char *const *entries, FILE *out);
+KEST_MUST_READ bool kest_module_disassemble(const KestModule *module,
+                                            const char *const *entries,
+                                            FILE *out);
 // The same thing for whatever is reading it rather than for a person: what is
 // laid out, what the host must provide, and every function with its
 // instructions as an offset, a name and the numbers after it. What the text
@@ -1344,7 +1350,8 @@ bool kest_module_disassemble(const KestModule *module,
 // says it through here, so the shape a tool reads for a program and the shape
 // it reads for a function are the same shape, nulls and all.
 // False when there was no room to work the answer out, which it then says.
-bool kest_module_needs_json(const KestModule *module, int32_t only, FILE *out);
+KEST_MUST_READ bool kest_module_needs_json(const KestModule *module,
+                                           int32_t only, FILE *out);
 
 // The same, as one object. `entries` is the names to answer about beside the
 // program, and every one of them the program has is in the answer whether or
@@ -1358,8 +1365,9 @@ uint64_t kest_module_mark(const KestModule *module);
 uint64_t kest_module_text_mark(const KestModule *module);
 
 // False as the text form is.
-bool kest_module_disassemble_json(const KestModule *module,
-                                  const char *const *entries, FILE *out);
+KEST_MUST_READ bool kest_module_disassemble_json(const KestModule *module,
+                                                 const char *const *entries,
+                                                 FILE *out);
 
 // What the C this project's other backend writes reads of the machine's own
 // memory directly: a run of elements, a standing call and where the calls

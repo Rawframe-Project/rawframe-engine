@@ -513,7 +513,13 @@ typedef struct {
             uint32_t resumes;
             // NULL when the function returns nothing.
             KestTypeRef *result;
-            bool is_extern;
+            bool is_extern : 1;
+            // Set when the checker has been over the whole body, and the only
+            // thing the compiler takes for it: a body that was not reached
+            // has nothing in it that says so. Not for a generic, whose copies
+            // each say it of themselves. In the byte of the one before it: a
+            // ninth byte here widens every node of every program.
+            bool whole : 1;
             bool no_alloc;
             bool no_host;
             bool deterministic;

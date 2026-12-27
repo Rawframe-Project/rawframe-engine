@@ -8427,8 +8427,9 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
     // and hands over: what it needs, where it calls into the host and which
     // function that is. A machine used to walk it here, in its own room and
     // handed back after, so a host that makes a machine a frame did the same
-    // walk every frame -- 1596 bytes of scratch for `examples/embed.kest`
-    // against the 600 a machine is made of. The module does not change after
+    // walk every frame -- 3700 bytes of scratch for a program of a hundred
+    // functions against the 600 a machine is made of. The module does not
+    // change after
     // it is compiled, so neither does the answer.
     rt->host_measured = walked->measured;
     rt->host_slots = walked->host_slots;

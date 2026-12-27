@@ -11,9 +11,9 @@ typedef struct KestLower KestLower;
 
 // Made in the arena the bodies are in, which is where its own working memory
 // goes. Answers NULL when there is none.
-KestLower *kest_lower_new(KestProgram *program, KestModule *module,
-                          KestArena *arena);
-bool kest_lower_body(void *lower, const KestIrBody *body);
+KEST_MUST_READ KestLower *kest_lower_new(KestProgram *program,
+                                         KestModule *module, KestArena *arena);
+KEST_MUST_READ bool kest_lower_body(void *lower, const KestIrBody *body);
 
 // The instruction that answers a call of the function at `index` where the
 // machine has one -- the sine, the cosine, the root and the whole numbers

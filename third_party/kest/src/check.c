@@ -5863,6 +5863,10 @@ static int64_t byte_of(Checker *checker, KestSpan span) {
         const char *stands_for =
             kest_literal_text(checker->program->diags->arena,
                               checker->program->source, content, &bytes);
+        if (stands_for == NULL) {
+            checker->out_of_memory = true;
+            return -1;
+        }
         if (bytes != 1) {
             report(checker, span, "K0344", "a byte literal holds one byte");
             kest_diags_suggest(checker->program->diags,
@@ -7508,6 +7512,7 @@ static bool check_unit(KestProgram *program, KestUnit *unit) {
         if (!check_function(program, &checker, decl, symbol->type)) {
             return false;
         }
+        decl->function.whole = true;
     }
     return true;
 }
@@ -7665,6 +7670,9 @@ bool kest_check_bodies(KestProgram *program, KestUnits *units) {
             checker.asking_source = instance->site_source;
             bool ok = check_function(program, &checker, instance->decl,
                                      instance->type);
+            // Asked for again: a body that calls another generic may have
+            // moved the list this one is in.
+            program->instances[i].whole = ok;
             checker.asking.length = 0;
             checker.asking_source = NULL;
             kest_unbind_types(program);

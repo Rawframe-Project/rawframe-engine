@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "mem.h"
+
 // What a running program's values stand on, and the one thing the arena under
 // them could not do: give a piece back without giving all of it back.
 //
@@ -105,14 +107,15 @@ void kest_ground_plots(const KestGround *ground, KestGroundPlots *into);
 uint32_t kest_ground_widths(const KestGround *ground, uint32_t *widths,
                             uint64_t *taken, uint32_t many, uint64_t *kinds);
 
-KestGround *kest_ground_new(void);
+KEST_MUST_READ KestGround *kest_ground_new(void);
 void kest_ground_free(KestGround *ground);
 
 // Room for one value, zeroed, or NULL when there is none. The alignment is the
 // alignment every place has, which is sixteen: the machine asks for eight and
 // for sixteen and nothing wider, so one alignment serves both and a place does
 // not have to say which it is.
-void *kest_ground_take(KestGround *ground, size_t bytes, KestGroundKind kind);
+KEST_MUST_READ void *kest_ground_take(KestGround *ground, size_t bytes,
+                                      KestGroundKind kind);
 
 // How wide the place a take of `bytes` gets is, which is the most that place
 // can hold, without a place: a block that is going to grow asks for all of it
@@ -194,7 +197,7 @@ void kest_ground_unmark(KestGround *ground);
 //
 // Answers false when there is no room to remember what a block takes, which is
 // the one way opening one fails.
-bool kest_ground_open(KestGround *ground);
+KEST_MUST_READ bool kest_ground_open(KestGround *ground);
 void kest_ground_close(KestGround *ground);
 // What the open blocks took, one after another, and nothing after the last.
 // Both counts begin at nought. A walk follows all of it, reached or not: the

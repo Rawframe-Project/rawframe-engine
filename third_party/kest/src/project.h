@@ -51,22 +51,26 @@ typedef struct {
 // for `kest.project`. Answers NULL when there is none, which is not a mistake:
 // a file on its own is a program and needs no project around it. `why` is what
 // was wrong when there was a file and it could not be read.
-KestProject *kest_project_read(KestArena *arena, const char *where,
-                               const char **why);
+KEST_MUST_READ KestProject *
+kest_project_read(KestArena *arena, const char *where, const char **why);
 
 // The same, from the text of a manifest handed over rather than read, which is
 // how a release binary is a project with no files around it. `handed` NULL is
 // `kest_project_read`.
-KestProject *kest_project_from(KestArena *arena, const char *where,
-                               const char *handed, const char **why);
+KEST_MUST_READ KestProject *kest_project_from(KestArena *arena,
+                                              const char *where,
+                                              const char *handed,
+                                              const char **why);
 
 // Where the manifest for `where` is, as long as `where` is: a path cut short
 // names another file or none. NULL when the arena has no room for it.
-const char *kest_project_path(KestArena *arena, const char *where);
+KEST_MUST_READ const char *kest_project_path(KestArena *arena,
+                                             const char *where);
 
 // The one a project would be written as, for `kest new`. Answers the bytes,
 // which the caller writes wherever it likes, or NULL when the arena has no
 // room for them.
-const char *kest_project_written(KestArena *arena, const char *name);
+KEST_MUST_READ const char *kest_project_written(KestArena *arena,
+                                                const char *name);
 
 #endif

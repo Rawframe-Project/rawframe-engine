@@ -1085,8 +1085,13 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
     }
     case KEST_EXPR_BYTE: {
         KestSpan content = {expr->span.offset + 1, expr->span.length - 2};
-        out->integer = (unsigned char)kest_literal_text(
-            program->arena, program->source, content, NULL)[0];
+        const char *byte =
+            kest_literal_text(program->arena, program->source, content, NULL);
+        if (byte == NULL) {
+            kest_diags_starve(program->diags);
+            return false;
+        }
+        out->integer = (unsigned char)byte[0];
         return true;
     }
     case KEST_EXPR_FLOAT:
@@ -1097,6 +1102,10 @@ static bool fold(KestProgram *program, const KestExpr *expr, KestValue *out,
         KestSpan content = {expr->span.offset + 1, expr->span.length - 2};
         out->text =
             kest_literal_text(program->arena, program->source, content, NULL);
+        if (out->text == NULL) {
+            kest_diags_starve(program->diags);
+            return false;
+        }
         return true;
     }
     case KEST_EXPR_BOOL:
@@ -1639,8 +1648,10 @@ static size_t folded_text_length(KestProgram *program, const KestExpr *expr,
         case KEST_EXPR_STRING: {
             KestSpan content = {expr->span.offset + 1, expr->span.length - 2};
             size_t length = 0;
-            kest_literal_text(program->arena, program->source, content,
-                              &length);
+            if (kest_literal_text(program->arena, program->source, content,
+                                  &length) == NULL) {
+                kest_diags_starve(program->diags);
+            }
             return length;
         }
         case KEST_EXPR_NAME: {
@@ -3767,8 +3778,8 @@ void kest_say_unsaid(KestProgram *program, KestType *type) {
     if (program->unsaid == 0 || type == NULL || program->diags->muted) {
         return;
     }
-    if (type->unsaid) {
-        fill_copy(program, type);
+    if (type->unsaid && !fill_copy(program, type)) {
+        kest_diags_starve(program->diags);
     }
     kest_say_unsaid(program, type->element);
     kest_say_unsaid(program, type->result);

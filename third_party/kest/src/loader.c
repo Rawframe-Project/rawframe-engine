@@ -568,11 +568,30 @@ static void refuse_to_read(KestDiags *diags, const char *path, KestSpan blame,
                    path);
 }
 
-static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
-                     const char *library, const Roots *roots, const char *given,
-                     KestUnits *units, KestSpan blame,
-                     const KestSource *blamed_in, bool follow,
-                     bool from_library, const char **root_out) {
+// What one read of a tree of files is read with, the same for every file of it.
+typedef struct {
+    KestArena *arena;
+    KestDiags *diags;
+    // Where an import resolves from, which the first file settles.
+    const char *root;
+    const char *library;
+    const Roots *roots;
+    KestUnits *units;
+    bool follow;
+} Loading;
+
+// Reads one file and adds it to the units, whose imports are then `*added`'s to
+// follow, or adds none where there is nothing more to do about it. `first`
+// where it is the file that settles the root.
+static bool read_one(Loading *loading, const char *given, KestSpan blame,
+                     const KestSource *blamed_in, bool from_library, bool first,
+                     bool *added) {
+    KestArena *arena = loading->arena;
+    KestDiags *diags = loading->diags;
+    const Roots *roots = loading->roots;
+    KestUnits *units = loading->units;
+    *added = false;
+
     // One spelling per file, whether it was named on a command line or worked
     // out from an import.
     const char *path = tidied(arena, given);
@@ -796,27 +815,47 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
         }
     }
 
-    if (root_out != NULL) {
-        *root_out =
+    if (first) {
+        loading->root =
             root_of(arena, path,
                     module == NULL ? NULL
                                    : kest_span_text(&units->items[self].source,
                                                     module->name),
                     module == NULL ? 0 : module->name.length);
-        root = *root_out;
     }
+    *added = true;
+    return true;
+}
 
-    for (uint32_t i = 0; i < units->items[self].unit.count; i++) {
-        const KestDecl *decl = units->items[self].unit.items[i];
+// One file that has been read, and how many of its lines have been followed.
+typedef struct {
+    uint32_t self;
+    uint32_t next;
+} Following;
+
+// The next file that one asks for, or NULL in `*path` where it asks for no
+// more. `*refused` where an import of it says two things, which ends it.
+static bool next_import(Loading *loading, Following *of, const char **path,
+                        const KestDecl **asks, bool *from_library,
+                        bool *refused) {
+    KestArena *arena = loading->arena;
+    KestDiags *diags = loading->diags;
+    const Roots *roots = loading->roots;
+    const KestUnits *units = loading->units;
+    uint32_t self = of->self;
+    *path = NULL;
+    *refused = false;
+    while (loading->follow && of->next < units->items[self].unit.count) {
+        const KestDecl *decl = units->items[self].unit.items[of->next++];
         const char *name =
             kest_span_text(&units->items[self].source, decl->name);
 
-        if (decl->kind != KEST_DECL_IMPORT || !follow) {
+        if (decl->kind != KEST_DECL_IMPORT) {
             continue;
         }
 
         bool library_import = is_library(name, decl->name.length);
-        const char *from = library_import ? library : root;
+        const char *from = library_import ? loading->library : loading->root;
         const char *next = path_of_import(arena, from, name, decl->name.length);
         if (next == NULL) {
             kest_diags_starve(diags);
@@ -855,6 +894,7 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
                                    "name, and which one this is cannot be "
                                    "worked out from the line",
                                    found, twice);
+                *refused = true;
                 return true;
             }
             // Nothing under any of them is nothing, and what is refused is
@@ -865,16 +905,17 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
                 next = found;
             }
         }
-        if (!load_one(arena, diags, root, library, roots, next, units,
-                      decl->name, &units->items[self].source, follow,
-                      library_import, NULL)) {
-            return false;
-        }
+        *path = next;
+        *asks = decl;
+        *from_library = library_import;
+        return true;
     }
+    return true;
+}
 
-    // Collected after the walk, because the source pointer is stable but the
-    // unit array is not.
-    KestUnitInfo *loaded = &units->items[self];
+// Writes down what one file imports.
+static bool keep_imports(KestArena *arena, KestDiags *diags,
+                         KestUnitInfo *loaded) {
     uint32_t imports = 0;
     for (uint32_t i = 0; i < loaded->unit.count; i++) {
         if (loaded->unit.items[i]->kind == KEST_DECL_IMPORT) {
@@ -905,6 +946,65 @@ static bool load_one(KestArena *arena, KestDiags *diags, const char *root,
         }
     }
     return true;
+}
+
+// Reads a file and everything it imports, each after the file that asks for it
+// first and before what that asks for next. The files whose imports are being
+// followed are a list and not a call for each: how long a row of files that
+// import one another is, is the program's to choose, and the stack of the
+// thread that builds it is not.
+static bool load_one(Loading *loading, const char *given, bool first) {
+    KestArena *arena = loading->arena;
+    KestUnits *units = loading->units;
+    KestSpan nowhere = {0, 0};
+    Following *inside = NULL;
+    uint32_t room = 0;
+    uint32_t depth = 0;
+    const char *path = given;
+    const KestDecl *asks = NULL;
+    const KestSource *asked_in = NULL;
+    bool from_library = false;
+    while (true) {
+        bool added = false;
+        if (path != NULL &&
+            !read_one(loading, path, asks == NULL ? nowhere : asks->name,
+                      asked_in, from_library, first && asks == NULL, &added)) {
+            return false;
+        }
+        if (added && depth == room) {
+            uint32_t grown = room == 0 ? 8 : room * 2;
+            Following *moved = KEST_ARENA_ARRAY(arena, Following, grown);
+            if (moved == NULL) {
+                kest_diags_starve(loading->diags);
+                return false;
+            }
+            if (depth > 0) {
+                memcpy(moved, inside, depth * sizeof *moved);
+            }
+            inside = moved;
+            room = grown;
+        }
+        if (added) {
+            inside[depth++] = (Following){units->count - 1, 0};
+        }
+        if (depth == 0) {
+            return true;
+        }
+        uint32_t self = inside[depth - 1].self;
+        bool refused = false;
+        if (!next_import(loading, &inside[depth - 1], &path, &asks,
+                         &from_library, &refused)) {
+            return false;
+        }
+        asked_in = &units->items[self].source;
+        if (path == NULL) {
+            depth--;
+            if (!refused &&
+                !keep_imports(arena, loading->diags, &units->items[self])) {
+                return false;
+            }
+        }
+    }
 }
 
 bool kest_load_many(KestArena *arena, KestDiags *diags, const char *library,
@@ -963,10 +1063,10 @@ bool kest_load_many(KestArena *arena, KestDiags *diags, const char *library,
         kest_diags_suggest(diags, "`kest doctor` says what it read of it");
         return false;
     }
+    Loading loading = {arena, diags, root, library, &roots, units, true};
     for (int i = 0; i < count; i++) {
         // The first file settles the root; the rest are read against it.
-        if (!load_one(arena, diags, root, library, &roots, paths[i], units,
-                      nowhere, NULL, true, false, i == 0 ? &root : NULL)) {
+        if (!load_one(&loading, paths[i], i == 0)) {
             return false;
         }
     }
@@ -1184,7 +1284,6 @@ bool kest_read_source(KestArena *arena, KestDiags *diags, const char *path,
 
 bool kest_read_unit(KestArena *arena, KestDiags *diags, const char *path,
                     KestUnits *units) {
-    KestSpan nowhere = {0, 0};
-    return load_one(arena, diags, "", "", NULL, path, units, nowhere, NULL,
-                    false, false, NULL);
+    Loading loading = {arena, diags, "", "", NULL, units, false};
+    return load_one(&loading, path, false);
 }

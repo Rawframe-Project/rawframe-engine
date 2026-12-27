@@ -13,45 +13,55 @@
 // same walk for both promises, because the thing that differs is one
 // instruction: what reaches the heap is a list of them, and what reaches the
 // host is `KEST_OP_CALL_HOST` and nothing else.
-static int32_t breaks_in(const KestModule *module, uint32_t which,
-                         uint8_t *state, uint32_t *where, int about) {
-    if (state[which] != 0) {
+//
+// `inside` is the bodies the walk is in, outermost first, with how far each has
+// been read, and has a place for every one: a list and not a call for each,
+// since how deep the calls of a program go is the program's to choose and the
+// stack of the thread that builds it is not.
+typedef struct {
+    uint32_t which;
+    uint32_t at;
+} Reading;
+
+static int32_t breaks_in(const KestModule *module, uint32_t from,
+                         uint8_t *state, Reading *inside, uint32_t *where,
+                         int about) {
+    if (state[from] != 0) {
         return -1;
     }
-    state[which] = 1;
-
-    const KestChunk *chunk = module->functions[which];
-    for (uint32_t at = 0; at < chunk->code_count;) {
-        uint8_t op = chunk->code[at];
-        if (about == 0 && kest_op_allocates(op)) {
-            *where = at;
-            return (int32_t)which;
+    uint32_t depth = 0;
+    state[from] = 1;
+    inside[depth++] = (Reading){from, 0};
+    while (depth > 0) {
+        Reading *in = &inside[depth - 1];
+        const KestChunk *chunk = module->functions[in->which];
+        if (in->at >= chunk->code_count) {
+            depth--;
+            continue;
         }
-        if (about == 1 && op == KEST_OP_CALL_HOST) {
-            *where = at;
-            return (int32_t)which;
-        }
+        uint8_t op = chunk->code[in->at];
+        bool breaks = about == 0   ? kest_op_allocates(op)
+                      : about == 1 ? op == KEST_OP_CALL_HOST
+                                   : false;
         // And a crossing out of the simulation profile, which is a crossing to
         // a door that does not promise it is inside one. `no.host` refuses
         // every crossing; this refuses the ones nobody has vouched for.
         if (about == 2 && op == KEST_OP_CALL_HOST) {
-            uint16_t door = kest_chunk_u16(chunk, at + 1);
-            if (door >= module->extern_count ||
-                !module->externs[door].deterministic) {
-                *where = at;
-                return (int32_t)which;
-            }
+            uint16_t door = kest_chunk_u16(chunk, in->at + 1);
+            breaks = door >= module->extern_count ||
+                     !module->externs[door].deterministic;
         }
-        if (op == KEST_OP_CALL) {
-            uint16_t callee = kest_chunk_u16(chunk, at + 1);
-            if (callee < module->count) {
-                int32_t found = breaks_in(module, callee, state, where, about);
-                if (found >= 0) {
-                    return found;
-                }
-            }
+        if (breaks) {
+            *where = in->at;
+            return (int32_t)in->which;
         }
-        at += kest_op_wide(op);
+        uint32_t callee =
+            op == KEST_OP_CALL ? kest_chunk_u16(chunk, in->at + 1) : UINT32_MAX;
+        in->at += kest_op_wide(op);
+        if (callee < module->count && state[callee] == 0) {
+            state[callee] = 1;
+            inside[depth++] = (Reading){callee, 0};
+        }
     }
     return -1;
 }
@@ -5845,7 +5855,9 @@ static const char *holds_on_every_path(Verifying *v, const KestChunk *chunk,
             fold_into(v, &kept, 0, first);
             place_push(work, &waiting, 0);
         }
-        if (waiting == 0) {
+        // With no room for the frame it begins with there is nothing to walk
+        // from.
+        if (waiting == 0 || kept.starved) {
             break;
         }
         uint32_t at = place_pop(work, &waiting);
@@ -6019,7 +6031,8 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
     // proof that never started reported nothing, so a module nobody proved
     // was handed on as one that had been.
     uint8_t *state = kest_arena_alloc(arena, module->count, 1);
-    if (state == NULL) {
+    Reading *inside = KEST_ARENA_ARRAY(arena, Reading, module->count);
+    if (state == NULL || inside == NULL) {
         kest_diags_starve(diags);
         return false;
     }
@@ -6230,7 +6243,7 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
             }
             memset(state, 0, module->count);
             uint32_t where = 0;
-            int32_t at = breaks_in(module, i, state, &where, about);
+            int32_t at = breaks_in(module, i, state, inside, &where, about);
             if (at < 0) {
                 continue;
             }

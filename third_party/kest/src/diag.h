@@ -155,8 +155,9 @@ typedef struct {
 uint64_t kest_mark_bytes(uint64_t mark, const void *bytes, size_t length);
 uint64_t kest_mark_number(uint64_t mark, uint64_t value, unsigned bytes);
 
-bool kest_source_init(KestSource *source, KestArena *arena, const char *path,
-                      const char *text, size_t length);
+KEST_MUST_READ bool kest_source_init(KestSource *source, KestArena *arena,
+                                     const char *path, const char *text,
+                                     size_t length);
 
 // Line and column are one-based. Column counts characters rather than bytes,
 // so a caret lands under the right glyph in a UTF-8 identifier.

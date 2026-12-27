@@ -60,7 +60,13 @@ typedef struct {
     bool allocates;
     bool promises;
     bool is_extern;
-    bool visiting;
+    // How many calls away the nearest body is that does it itself, which of
+    // this one's calls leads there, and the last function of this program on
+    // the way: that body, or the one that calls what the host provides. Read
+    // where `allocates`, and `toward` where that is a call away.
+    uint32_t away;
+    uint32_t toward;
+    uint32_t end;
     // A node standing for a body's contracts rather than its body: a contract
     // keeps all three promises whatever its function promises, because a
     // check that changed anything would make a program mean something else
@@ -666,78 +672,86 @@ static void walk_block(Graph *graph, Function *function,
     }
 }
 
-// Follows the calls down to a body that allocates, collecting the names it
-// went through. Reporting where the promise was made leaves the reader to
-// walk the graph; reporting where the allocation is does not.
-//
-// As deep as the graph is. This was sixteen, and a promise broken further down
-// than that was reported at the line that made it, saying `this allocates` of
-// a body that allocates nothing. A path cannot be longer than the number of
-// functions, because a function on it is not walked into twice.
-typedef struct {
-    const char **names;
-    // Where each call is, and in which file, so the path is a place per hop
-    // rather than a sentence.
-    KestSpan *calls;
-    uint32_t *units;
-    uint32_t room;
-    uint32_t count;
-    KestSpan site;
-    const char *why;
-    // Set when the site is a call through a value rather than an allocation:
-    // the shape the value is written as. What is wrong with it is not that it
-    // allocates but that nothing says it does not.
-    const char *shape;
-    // Which file the site is in. A span alone does not say, and the body that
-    // breaks a promise is often not in the file that made it.
-    uint32_t unit;
-    // Set when the path ends at a foreign function rather than at a body,
-    // because then there is a declaration to point at rather than a line.
-    bool ends_in_extern;
-} Path;
-
-static bool trace(Graph *graph, uint32_t index, Path *path) {
-    Function *function = &graph->functions[index];
-    if (function->visiting || path->count == path->room) {
+// What reaches the thing a promise is about, up from the bodies that do it
+// themselves to everything that calls them, which is what makes a promise about
+// a whole call tree rather than one body. Nearest first and each function once,
+// so what a function reaches it reaches by the fewest calls, and of those that
+// are as few by the one written first.
+static bool spread(Graph *graph, KestArena *arena) {
+    size_t calls = 0;
+    for (uint32_t i = 0; i < graph->count; i++) {
+        calls += graph->functions[i].call_count;
+    }
+    if (calls > UINT32_MAX - graph->count) {
         return false;
     }
-
-    if (function->site.length > 0) {
-        path->site = function->site;
-        path->unit = function->unit;
-        path->shape = function->shape;
-        path->why = function->why;
-        return true;
-    }
-    if (function->is_extern) {
+    kest_diags_looked(graph->program->diags, (uint32_t)calls + graph->count);
+    KestMark before = kest_arena_mark(arena);
+    // Every call by what it calls: those of a function lie together, from
+    // where `from` says to where it says for the next.
+    uint32_t *from = KEST_ARENA_ARRAY(arena, uint32_t, graph->count + 1);
+    uint32_t *callers = KEST_ARENA_ARRAY(arena, uint32_t, calls + 1);
+    uint32_t *which = KEST_ARENA_ARRAY(arena, uint32_t, calls + 1);
+    uint32_t *queue = KEST_ARENA_ARRAY(arena, uint32_t, graph->count + 1);
+    if (from == NULL || callers == NULL || which == NULL || queue == NULL) {
+        kest_arena_rewind(arena, before);
         return false;
     }
-
-    function->visiting = true;
-    for (uint32_t i = 0; i < function->call_count; i++) {
-        Function *callee = &graph->functions[function->callees[i]];
-        if (!callee->allocates) {
-            continue;
+    memset(from, 0, sizeof *from * (graph->count + 1));
+    for (uint32_t i = 0; i < graph->count; i++) {
+        const Function *function = &graph->functions[i];
+        for (uint32_t c = 0; c < function->call_count; c++) {
+            from[function->callees[c] + 1]++;
         }
-
-        path->calls[path->count] = function->calls[i];
-        path->units[path->count] = function->unit;
-        path->names[path->count++] = callee->display;
-        if (callee->is_extern) {
-            path->site = function->calls[i];
-            path->unit = function->unit;
-            path->ends_in_extern = true;
-            function->visiting = false;
-            return true;
-        }
-        if (trace(graph, function->callees[i], path)) {
-            function->visiting = false;
-            return true;
-        }
-        path->count--;
     }
-    function->visiting = false;
-    return false;
+    for (uint32_t i = 0; i < graph->count; i++) {
+        from[i + 1] += from[i];
+    }
+    // Filled from the last to the first, each group from its end, which leaves
+    // `from` one place on: where a group ends is where it began.
+    for (uint32_t i = graph->count; i-- > 0;) {
+        const Function *function = &graph->functions[i];
+        for (uint32_t c = function->call_count; c-- > 0;) {
+            uint32_t at = --from[function->callees[c] + 1];
+            callers[at] = i;
+            which[at] = c;
+        }
+    }
+
+    uint32_t found = 0;
+    for (uint32_t i = 0; i < graph->count; i++) {
+        Function *function = &graph->functions[i];
+        function->away = 0;
+        function->end = i;
+        if (function->allocates) {
+            queue[found++] = i;
+        }
+    }
+    for (uint32_t next = 0; next < found; next++) {
+        uint32_t reached = queue[next];
+        Function *callee = &graph->functions[reached];
+        if (callee->away > 0) {
+            const Function *under =
+                &graph->functions[callee->callees[callee->toward]];
+            callee->end = under->is_extern ? reached : under->end;
+        }
+        uint32_t last =
+            reached + 1 < graph->count ? from[reached + 2] : (uint32_t)calls;
+        for (uint32_t at = from[reached + 1]; at < last; at++) {
+            Function *caller = &graph->functions[callers[at]];
+            if (!caller->allocates) {
+                caller->allocates = true;
+                caller->away = callee->away + 1;
+                caller->toward = which[at];
+                queue[found++] = callers[at];
+            } else if (caller->away == callee->away + 1 &&
+                       which[at] < caller->toward) {
+                caller->toward = which[at];
+            }
+        }
+    }
+    kest_arena_rewind(arena, before);
+    return true;
 }
 
 // `walked` is the graph an earlier promise built by walking every body, or
@@ -933,17 +947,20 @@ static bool prove_promise(KestProgram *program, const KestUnits *units,
         // The tree is typed for this copy before it is read, which is the
         // whole of what makes the answer that copy's own.
         if (function->contracts) {
-            if (function->copy > 0) {
-                kest_retype_instance(program,
-                                     &program->instances[function->copy - 1]);
+            if (function->copy > 0 &&
+                !kest_retype_instance(
+                    program, &program->instances[function->copy - 1])) {
+                return false;
             }
             for (uint32_t c = 0; c < kest_contracts(function->decl).count;
                  c++) {
                 walk_expr(&graph, function,
                           kest_contracts(function->decl).items[c]);
             }
-        } else if (i >= first_copy) {
-            kest_retype_instance(program, &program->instances[i - first_copy]);
+        } else if (i >= first_copy &&
+                   !kest_retype_instance(program,
+                                         &program->instances[i - first_copy])) {
+            return false;
         }
         if (!function->is_extern && !function->contracts) {
             walk_block(&graph, function, &function->decl->function.body);
@@ -953,24 +970,8 @@ static bool prove_promise(KestProgram *program, const KestUnits *units,
         }
     }
 
-    // Allocation spreads up the call graph until nothing changes, which is
-    // what makes a promise about a whole call tree rather than one body.
-    bool moved = true;
-    while (moved) {
-        moved = false;
-        for (uint32_t i = 0; i < graph.count; i++) {
-            Function *function = &graph.functions[i];
-            if (function->allocates) {
-                continue;
-            }
-            for (uint32_t c = 0; c < function->call_count; c++) {
-                if (graph.functions[function->callees[c]].allocates) {
-                    function->allocates = true;
-                    moved = true;
-                    break;
-                }
-            }
-        }
+    if (!spread(&graph, program->arena)) {
+        return false;
     }
 
     // What the walk found, written back where a reader can be told it. A body
@@ -1001,33 +1002,31 @@ static bool prove_promise(KestProgram *program, const KestUnits *units,
             continue;
         }
 
-        Path path = {0};
-        path.room = graph.count;
-        path.names =
-            KEST_ARENA_ARRAY(program->arena, const char *, graph.count);
-        path.calls = KEST_ARENA_ARRAY(program->arena, KestSpan, graph.count);
-        path.units = KEST_ARENA_ARRAY(program->arena, uint32_t, graph.count);
-        if (path.names == NULL || path.calls == NULL || path.units == NULL) {
-            return false;
-        }
-        path.unit = function->unit;
-        if (!trace(&graph, i, &path)) {
-            path.site = function->decl->name;
-        }
+        const Function *end = &graph.functions[function->end];
+        const Function *provided =
+            end->away > 0 ? &graph.functions[end->callees[end->toward]] : NULL;
+        KestSpan site = provided != NULL       ? end->calls[end->toward]
+                        : end->site.length > 0 ? end->site
+                                               : function->decl->name;
+        // Set when the site is a call through a value rather than an
+        // allocation: the shape the value is written as. What is wrong with it
+        // is not that it allocates but that nothing says it does not.
+        const char *shape = provided != NULL ? NULL : end->shape;
+        const char *why = provided != NULL ? NULL : end->why;
         const char *promise = about == 3   ? "writes nothing"
                               : about == 2 ? "deterministic"
                               : about == 1 ? "no.host"
                                            : "no.alloc";
-        kest_program_in(program, &units->items[path.unit]);
+        kest_program_in(program, &units->items[end->unit]);
         kest_diags_in(program->diags, program->source);
 
         if (function->contracts && about == 3) {
             // Not a promise anybody writes, so said in its own words: a
             // contract is asked on every call, and one that changed what it
             // reads would make the function it holds do something else.
-            if (path.shape != NULL) {
+            if (shape != NULL) {
                 kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0404",
-                               path.site,
+                               site,
                                "this calls through a value, and nothing says "
                                "what it writes, which a contract of `%s` "
                                "must not",
@@ -1037,33 +1036,32 @@ static bool prove_promise(KestProgram *program, const KestUnits *units,
                                    "can be read");
             } else {
                 kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0404",
-                               path.site,
+                               site,
                                "this writes into what it was handed, and a "
                                "contract of `%s` changes nothing",
                                function->display);
                 kest_diags_suggest(program->diags, "%s",
-                                   path.why != NULL
-                                       ? path.why
+                                   why != NULL
+                                       ? why
                                        : "a contract reads what the body is "
                                          "handed and gives back");
             }
         } else if (function->contracts) {
             // A contract reads; it changes nothing, so it keeps all three
             // promises whatever the body it is written on promises.
-            const char *does = path.shape != NULL ? "calls through a value "
-                                                    "nothing promises about"
-                               : about == 2 ? "reaches outside the simulation "
-                                              "profile"
-                               : about == 1 ? "calls the host"
-                                            : "allocates";
-            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0403",
-                           path.site,
+            const char *does = shape != NULL ? "calls through a value "
+                                               "nothing promises about"
+                               : about == 2  ? "reaches outside the simulation "
+                                               "profile"
+                               : about == 1  ? "calls the host"
+                                             : "allocates";
+            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0403", site,
                            "this %s, and a contract of `%s` keeps `%s`", does,
                            function->display, promise);
-            if (path.shape != NULL) {
+            if (shape != NULL) {
                 kest_diags_suggest(program->diags,
                                    "write the promise into the shape: `%s %s`",
-                                   path.shape, promise);
+                                   shape, promise);
             } else {
                 kest_diags_suggest(program->diags,
                                    "a contract reads what the body is handed "
@@ -1071,51 +1069,46 @@ static bool prove_promise(KestProgram *program, const KestUnits *units,
                                    "keeps `no.alloc`, `no.host` and "
                                    "`deterministic`");
             }
-        } else if (path.shape != NULL) {
+        } else if (shape != NULL) {
             // Not that it allocates: that nothing says it does not. The fix
             // is in the shape the value is written as, which is where a
             // promise about a body nobody can see has to live.
-            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0402",
-                           path.site,
+            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0402", site,
                            "nothing promises about what this calls, and `%s` "
                            "promises `%s`",
                            function->display, promise);
             kest_diags_suggest(program->diags,
                                "write the promise into the shape: `%s %s`",
-                               path.shape, promise);
+                               shape, promise);
         } else if (about == 2) {
-            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0401",
-                           path.site,
+            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0401", site,
                            "this reaches outside the simulation profile, and "
                            "`%s` promises `deterministic`",
                            function->display);
         } else if (about == 1) {
-            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0401",
-                           path.site,
+            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0401", site,
                            "this calls the host, and `%s` promises `no.host`",
                            function->display);
         } else {
-            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0401",
-                           path.site,
+            kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0401", site,
                            "this allocates, and `%s` promises `no.alloc`",
                            function->display);
-            if (path.why != NULL) {
-                kest_diags_suggest(program->diags, "%s", path.why);
+            if (why != NULL) {
+                kest_diags_suggest(program->diags, "%s", why);
             }
         }
 
-        if (path.ends_in_extern) {
+        if (provided != NULL) {
             kest_diags_suggest(program->diags,
                                about != 0 ? "`%s` is the host's"
                                           : "`%s` is declared to allocate",
-                               path.names[path.count - 1]);
+                               provided->display);
         }
 
         // Every other place this body breaks it, before the promise, so the
         // allocations read as one list. A path through calls stays a chain
         // because there the chain is the story; a body is a list.
-        if (path.shape == NULL && path.count == 0 && path.why != NULL &&
-            path.site.offset == function->site.offset) {
+        if (shape == NULL && function->away == 0 && why != NULL) {
             for (uint32_t n = 0; n < function->site_count; n++) {
                 uint32_t left = function->site_count - n - 1 + function->more;
                 if (n + 1 == MORE_SITES && left > 0) {
@@ -1127,7 +1120,7 @@ static bool prove_promise(KestProgram *program, const KestUnits *units,
                 }
                 // Saying the same reason under every one of them is noise;
                 // saying a different one is the whole point of saying any.
-                if (strcmp(function->whys[n], path.why) == 0) {
+                if (strcmp(function->whys[n], why) == 0) {
                     kest_diags_note(program->diags,
                                     &units->items[function->unit].source,
                                     function->sites[n], "and here");
@@ -1148,23 +1141,28 @@ static bool prove_promise(KestProgram *program, const KestUnits *units,
                             function->decl->name, "`%s` promises it here",
                             function->display);
         }
-        uint32_t hops = path.ends_in_extern ? path.count - 1 : path.count;
+        uint32_t hops = provided != NULL ? function->away - 1 : function->away;
         // One note is the promise, so the rest of the room is the path. A
         // chain longer than that is shown from the promise down, and the last
         // note there is room for counts what is under it: a path that stops
         // without saying so reads as a path that ended.
         uint32_t room = KEST_MOST_PLACES - 1;
+        const Function *caller = function;
         for (uint32_t n = 0; n < hops && n < room; n++) {
             uint32_t left = hops - n - 1;
+            const Function *callee =
+                &graph.functions[caller->callees[caller->toward]];
+            const KestSource *source = &units->items[caller->unit].source;
+            KestSpan call = caller->calls[caller->toward];
             if (n + 1 == room && left > 0) {
-                kest_diags_note(
-                    program->diags, &units->items[path.units[n]].source,
-                    path.calls[n], "which calls `%s`, and %u call%s under that",
-                    path.names[n], left, left == 1 ? "" : "s");
+                kest_diags_note(program->diags, source, call,
+                                "which calls `%s`, and %u call%s under that",
+                                callee->display, left, left == 1 ? "" : "s");
                 break;
             }
-            kest_diags_note(program->diags, &units->items[path.units[n]].source,
-                            path.calls[n], "which calls `%s`", path.names[n]);
+            kest_diags_note(program->diags, source, call, "which calls `%s`",
+                            callee->display);
+            caller = callee;
         }
     }
     *into = graph;

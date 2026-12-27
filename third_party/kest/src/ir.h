@@ -623,8 +623,9 @@ KestIrBody *kest_ir_body_begin(KestIrProgram *program);
 // fills in as it goes. Called once, before the first body, and skipped when
 // nothing proves ranges. False when there was no room, which the build says
 // the way it says any other.
-bool kest_ir_program_functions(KestIrProgram *program, uint32_t count);
-bool kest_ir_body_end(KestIrProgram *program);
+KEST_MUST_READ bool kest_ir_program_functions(KestIrProgram *program,
+                                              uint32_t count);
+KEST_MUST_READ bool kest_ir_body_end(KestIrProgram *program);
 
 // Says that `slots` from `slot` on are something else's now: a name's, or what
 // a value is kept in for a while. A slot serves many of them one after another,

@@ -7,6 +7,7 @@
 // that breaks it. A callee defined in this file is judged by what it does; a
 // foreign one is judged by what it declares, because nothing can be inferred
 // about a body that is not here.
-bool kest_check_contracts(KestProgram *program, const KestUnits *units);
+KEST_MUST_READ bool kest_check_contracts(KestProgram *program,
+                                         const KestUnits *units);
 
 #endif

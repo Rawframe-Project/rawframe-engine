@@ -27,11 +27,12 @@ typedef struct KestEmitC KestEmitC;
 // bodies, which are freed one at a time: everything kept here is copied into
 // it rather than pointed at. The module is what is being compiled, read for
 // how a value is laid out and for what a body promised.
-KestEmitC *kest_emitc_new(KestArena *arena, const KestModule *module);
+KEST_MUST_READ KestEmitC *kest_emitc_new(KestArena *arena,
+                                         const KestModule *module);
 
 // One body, in the shape a backend is handed one. It answers false only when
 // there was no memory: a body it cannot write is not a failure of the walk.
-bool kest_emitc_body(void *writing, const KestIrBody *body);
+KEST_MUST_READ bool kest_emitc_body(void *writing, const KestIrBody *body);
 
 // The whole translation unit, once every body has been through. `entry` is the
 // symbol the program's `main` is compiled under and `from` is the file it was
@@ -42,9 +43,11 @@ bool kest_emitc_body(void *writing, const KestIrBody *body);
 // carry them, with `library` the root the library's are under: then the host
 // this writes builds from those rather than reading a file, and every word on
 // its command line is the program's. NULL for a host that reads `from`.
-const char *kest_emitc_done(KestEmitC *writing, const char *entry,
-                            const char *from, const KestFile *carried,
-                            uint32_t carried_count, const char *library);
+KEST_MUST_READ const char *kest_emitc_done(KestEmitC *writing,
+                                           const char *entry, const char *from,
+                                           const KestFile *carried,
+                                           uint32_t carried_count,
+                                           const char *library);
 
 // What a writing holds outside the caller's arena, given back when the build
 // stops before `kest_emitc_done`, which gives it back itself.

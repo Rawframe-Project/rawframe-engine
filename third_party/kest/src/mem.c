@@ -124,6 +124,10 @@ struct KestArena {
     // out of room is not this one running out.
     KestArena *watched_by;
     bool refused_anywhere;
+    // Whether what is being done now ends with the first refusal, for every
+    // arena this one answers for, and whether there has been one since.
+    bool all_or_nothing;
+    bool stopped;
 #if KEST_CHECKED
     // How many allocations are left before its blocks are walked again.
     size_t before_walk;
@@ -234,6 +238,26 @@ static KestArena *watcher(const KestArena *arena) {
     return arena->watched_by != NULL ? arena->watched_by : (KestArena *)arena;
 }
 
+static void refuses(const KestArena *arena) {
+    KestArena *all = watcher(arena);
+    all->refused_anywhere = true;
+    all->stopped = all->all_or_nothing;
+}
+
+bool kest_arena_all_or_nothing(KestArena *arena, bool from_here) {
+    KestArena *all = watcher(arena);
+    bool was = all->all_or_nothing;
+    all->all_or_nothing = from_here;
+    if (!was || !from_here) {
+        all->stopped = false;
+    }
+    return was;
+}
+
+bool kest_arena_stopped(const KestArena *arena) {
+    return watcher(arena)->stopped;
+}
+
 // What an arena holds with what is taken under it, which is what its ceiling
 // is asked about.
 static size_t holding(const KestArena *arena) {
@@ -264,7 +288,7 @@ static bool crosses(KestArena *arena, size_t taking) {
         arena->refused = taking;
         arena->refused_by_ceiling = true;
         arena->refused_holding = holding(arena);
-        watcher(arena)->refused_anywhere = true;
+        refuses(arena);
     }
     return over;
 }
@@ -534,7 +558,9 @@ static bool refuse_this_one(void) {
         atomic_fetch_add_explicit(&allocations_so_far, 1,
                                   memory_order_relaxed) +
         1;
-    return at != 0 && counted >= at;
+    static atomic_ullong alone;
+    return (at != 0 && counted >= at) ||
+           counted == asked_once("KEST_REFUSE_ONE", &alone);
 }
 #endif
 
@@ -543,12 +569,15 @@ bool kest_arena_refused_anywhere(const KestArena *arena) {
 }
 
 void *kest_arena_alloc(KestArena *arena, size_t size, size_t align) {
+    if (watcher(arena)->stopped) {
+        return NULL;
+    }
     // More than any block is, and what `kest_room` answers where a size cannot
     // say how much is wanted: added to an offset it would come out small.
     if (size > SIZE_MAX / 2) {
         arena->refused = size;
         arena->refused_by_ceiling = false;
-        watcher(arena)->refused_anywhere = true;
+        refuses(arena);
         return NULL;
     }
     size_t offset = (arena->head->used + align - 1) & ~(align - 1);
@@ -563,7 +592,7 @@ void *kest_arena_alloc(KestArena *arena, size_t size, size_t align) {
     if (refuse_this_one()) {
         arena->refused = taking;
         arena->refused_by_ceiling = false;
-        watcher(arena)->refused_anywhere = true;
+        refuses(arena);
         return NULL;
     }
 #endif
@@ -582,7 +611,7 @@ void *kest_arena_alloc(KestArena *arena, size_t size, size_t align) {
             // being made when this happened.
             arena->refused = taking;
             arena->refused_by_ceiling = false;
-            watcher(arena)->refused_anywhere = true;
+            refuses(arena);
             return NULL;
         }
         block->next = arena->head;
@@ -615,7 +644,8 @@ void *kest_arena_alloc(KestArena *arena, size_t size, size_t align) {
 }
 
 void *kest_arena_extend(KestArena *arena, void *last, size_t was, size_t want) {
-    if (arena == NULL || last == NULL || want <= was) {
+    if (arena == NULL || last == NULL || want <= was ||
+        watcher(arena)->stopped) {
         return NULL;
     }
     Block *block = arena->head;

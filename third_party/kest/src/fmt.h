@@ -16,8 +16,9 @@
 // Returns the file as it should be written, in arena memory. Returning it
 // rather than writing it is what lets a caller compare it with what is there
 // and leave a file alone that is already right.
-const char *kest_format(const KestUnit *unit, const KestSource *source,
-                        KestArena *arena, size_t *length);
+KEST_MUST_READ const char *kest_format(const KestUnit *unit,
+                                       const KestSource *source,
+                                       KestArena *arena, size_t *length);
 
 typedef enum {
     KEST_WORDS_SAME,

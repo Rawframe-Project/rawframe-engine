@@ -728,6 +728,13 @@ static void ir_place_of(Compiler *compiler, uint32_t at, uint32_t place) {
     }
 }
 
+// How many values, or slots, are under the one on top of `values` of them. None
+// where there is none on top either: a body whose memory or whose work ran out
+// is walked to its end with nothing more put on the stack.
+static uint32_t ir_under(uint32_t values) {
+    return values == 0 ? 0 : values - 1;
+}
+
 // A value this walk has made and not yet read, counted from the top.
 static KestIrRef ir_top(Compiler *compiler, uint32_t back) {
     if (back >= compiler->value_count) {
@@ -1009,8 +1016,13 @@ static void ir_wrap(Compiler *compiler, const KestType *type, KestSpan span) {
 // the lexer's to know, because both are about how a thing is spelled.
 static const char *literal_text(Compiler *compiler, KestSpan span,
                                 size_t *length) {
-    return kest_literal_text(compiler->program->arena,
-                             compiler->program->source, span, length);
+    const char *text = kest_literal_text(
+        compiler->program->arena, compiler->program->source, span, length);
+    if (text == NULL) {
+        compiler->out_of_memory = true;
+        return "";
+    }
+    return text;
 }
 
 static void emit_constant(Compiler *compiler, KestValue value,
@@ -3449,6 +3461,9 @@ static void compile_expansion(Compiler *compiler, const KestExpr *expr) {
     }
     kest_program_in(program, unit);
     compiler->unit = unit_index(compiler->units, unit);
+    if (!(instance != NULL ? instance->whole : decl->function.whole)) {
+        compiler->out_of_memory = true;
+    }
     if (instance != NULL) {
         if (!kest_retype_instance(program, instance)) {
             compiler->out_of_memory = true;
@@ -3987,7 +4002,7 @@ static void try_failure(Compiler *compiler, const KestExpr *expr,
     uint32_t done = ir_go(compiler, expr->span);
     ir_lands(compiler, failed);
     stack_pop(compiler, wide);
-    compiler->value_count = values - 1;
+    compiler->value_count = ir_under(values);
     if (kest_type_equal(made, gives)) {
         stack_push(compiler, made->slots);
         load_slots(compiler, held, made->slots, made, expr->span);
@@ -4046,7 +4061,7 @@ static void try_failure(Compiler *compiler, const KestExpr *expr,
     }
     ir_lands(compiler, done);
     compiler->stack_depth = depth;
-    compiler->value_count = values - 1;
+    compiler->value_count = ir_under(values);
     ir_leaves(compiler, opened);
 }
 
@@ -4093,7 +4108,7 @@ static void compile_try(Compiler *compiler, const KestExpr *expr) {
         give_back(compiler, gives, expr->span);
         ir_lands(compiler, has);
         compiler->stack_depth = holding;
-        compiler->value_count = values - 1;
+        compiler->value_count = ir_under(values);
         if (held > 0) {
             ir_leaves(compiler, bound);
         }
@@ -4111,8 +4126,8 @@ static void compile_try(Compiler *compiler, const KestExpr *expr) {
     ir_emit(compiler, KEST_IR_FALSE, gives, 0, gives, 1, expr->span);
     give_back(compiler, gives, expr->span);
     ir_lands(compiler, worked);
-    compiler->stack_depth = depth - 1;
-    compiler->value_count = values - 1;
+    compiler->stack_depth = ir_under(depth);
+    compiler->value_count = ir_under(values);
 }
 
 static void compile_name(Compiler *compiler, const KestExpr *expr) {
@@ -6695,9 +6710,13 @@ static void compile_for(Compiler *compiler, const KestStmt *stmt) {
     }
 
     const KestType *bound = over_store || over_text ? NULL : sequence->element;
+    uint32_t declared = compiler->local_count;
     uint16_t element_slot =
         declare_local(compiler, stmt->each->name, by_address ? NULL : bound);
-    if (by_address) {
+    // Where the memory ran out, or the body has as many names as it may,
+    // there is no such local: the one on top is another's, or there is none.
+    if (by_address && compiler->local_count > declared &&
+        !compiler->out_of_memory) {
         Local *held = &compiler->locals[compiler->local_count - 1];
         held->is_address = true;
         // The name was written down as the local was declared, which is
@@ -6705,9 +6724,7 @@ static void compile_for(Compiler *compiler, const KestStmt *stmt) {
         // says so to whatever asks the body about itself -- and what asks
         // is a host reading a stopped machine, which would otherwise be
         // handed an address as though it were a `Body`.
-        if (!compiler->ir->out_of_memory) {
-            compiler->body->names[held->name_at].by_address = true;
-        }
+        compiler->body->names[held->name_at].by_address = true;
     }
     stack_pop(compiler, by_address ? 1 : stride);
     store_slots(compiler, element_slot, by_address ? 1 : stride,
@@ -7483,6 +7500,11 @@ bool kest_compile(KestProgram *program, const KestUnits *units,
                 continue;
             }
 
+            // Only the memory running out leaves a body the checker has not
+            // been over, so that is what this answers.
+            if (!decl->function.whole) {
+                return false;
+            }
             KestSymbol *symbol =
                 kest_symbol_at(program, program->source, decl->name);
             KestChunk *chunk = module->functions[index];
@@ -7522,7 +7544,7 @@ bool kest_compile(KestProgram *program, const KestUnits *units,
         kest_program_in(program, (KestUnitInfo *)instance->unit);
         kest_diags_in(program->diags, program->source);
         KestInstance *made = &program->instances[i];
-        if (!kest_retype_instance(program, made)) {
+        if (!made->whole || !kest_retype_instance(program, made)) {
             return false;
         }
         kest_bind_types(program, made->names, made->bindings, made->count);
@@ -7555,6 +7577,10 @@ bool kest_compile(KestProgram *program, const KestUnits *units,
         const Origin *from = &compiler.origins[copy.of];
         kest_program_in(program, (KestUnitInfo *)&units->items[from->unit]);
         kest_diags_in(program->diags, program->source);
+        if (!(from->instance != NULL ? from->instance->whole
+                                     : from->decl->function.whole)) {
+            return false;
+        }
         if (from->instance != NULL) {
             if (!kest_retype_instance(program, from->instance)) {
                 return false;
