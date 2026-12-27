@@ -35,7 +35,7 @@ void ShellParticipant::followSplitter() {
     // drag.
     const bool kReleased = std::exchange(released_, false);
     // An entity row let go after a drag reparents it.
-    if (kReleased && heldEntity_.has_value()) {
+    if (kReleased && held_.row.has_value()) {
         dropEntity();
     }
     // And an asset's card onto a folder moves it there.
@@ -104,11 +104,15 @@ void ShellParticipant::callOffPress(std::uint64_t apart) {
     if (released_) {
         followSplitter();
     }
-    heldEntity_.reset();
+    held_.row.reset();
     browser_.held.reset();
     browser_.opening.reset();
     browser_.choosing = false;
     held_.wiring.reset();
+    // A graph's card goes back to where the graph has it.
+    if (held_.cardHeld.has_value() && tree_->contains(held_.cardHeld->card)) {
+        static_cast<void>(tree_->setLayout(held_.cardHeld->card, held_.cardHeld->layout));
+    }
     held_.cardHeld.reset();
     held_.planPressed = false;
     docking_.held.reset();

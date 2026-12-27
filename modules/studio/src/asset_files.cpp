@@ -245,15 +245,16 @@ void ShellParticipant::refreshFiles(const std::string& from, const std::string& 
 
 void ShellParticipant::dropAsset() {
     const std::optional<std::string> kHeld = std::exchange(browser_.held, std::nullopt);
-    const std::optional<std::size_t> kOpening = std::exchange(browser_.opening, std::nullopt);
+    const std::optional<std::string> kOpening = std::exchange(browser_.opening, std::nullopt);
     const bool kChoosing = std::exchange(browser_.choosing, false);
     const std::optional<std::array<float, 2>> kPointer = releasedAt_.has_value() ? releasedAt_ : pointerLaidOut();
     if (!kHeld.has_value() || pointing_ == nullptr || !kPointer.has_value() ||
         std::hypot((*kPointer)[0] - pressedAt_[0], (*kPointer)[1] - pressedAt_[1]) < kDragAfter) {
         // A scene's row clicked, not dragged, opens it, and a source's
         // card chooses it.
-        if (kOpening.has_value() && *kOpening < scenes_.size()) {
-            showScene(*kOpening);
+        const auto kScene = kOpening.has_value() ? std::ranges::find(scenes_, *kOpening) : scenes_.end();
+        if (kScene != scenes_.end()) {
+            showScene(static_cast<std::size_t>(kScene - scenes_.begin()));
         } else if (kChoosing && kHeld.has_value()) {
             chooseSource(*kHeld);
         }

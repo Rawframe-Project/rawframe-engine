@@ -122,6 +122,15 @@ struct ButtonParts {
 };
 
 struct EditorsHeld {
+    /// The entity row pressed, until the press is let go: its identity too,
+    /// since the document may be read again meanwhile, and what it held, where a
+    /// document names its items by their places.
+    struct Row {
+        std::size_t place = 0;
+        std::string identity;
+        std::optional<document::Value> value;
+    };
+    std::optional<Row> row;
     /// The most rows a data document or the settings list.
     static constexpr std::size_t kMostRows = 512;
     /// The platform's clipboard, none where the host lends none; the

@@ -38,7 +38,7 @@ void ShellParticipant::pressAt(float x, float y) {
     docking_.pressedApart = 0;
     const bool kMoving = beforePress();
     const auto kHit = tree_->hit(root_, x, y);
-    heldEntity_.reset();
+    held_.row.reset();
     browser_.held.reset();
     // A secondary press chooses the row or card it met, as a primary one
     // does, and presses nothing else; then the context menu for where it
@@ -475,7 +475,7 @@ void ShellParticipant::pressOn(ui::Node node, bool moving) {
             moveTo(static_cast<std::size_t>(kScene - sceneRows_.begin()));
         } else if (pointerPress_) {
             // Opened as it is let go, so a drag places it instead.
-            browser_.opening = static_cast<std::size_t>(kScene - sceneRows_.begin());
+            browser_.opening = browser_.held;
         } else {
             showScene(static_cast<std::size_t>(kScene - sceneRows_.begin()));
         }
@@ -484,7 +484,11 @@ void ShellParticipant::pressOn(ui::Node node, bool moving) {
     } else if (const auto kEntity = std::ranges::find(entityRows_, node); kEntity != entityRows_.end()) {
         // Held, it may be dragged onto another.
         if (pointerPress_) {
-            heldEntity_ = static_cast<std::size_t>(kEntity - entityRows_.begin());
+            const auto kPlace = static_cast<std::size_t>(kEntity - entityRows_.begin());
+            held_.row = EditorsHeld::Row{.place = kPlace, .identity = entities_[kPlace], .value = {}};
+            if (kPlace < held_.data.size()) {
+                held_.row->value = held_.data[kPlace];
+            }
         }
         if (moving && chosen(Listed::Ui)) {
             moveNodeInto(entities_[static_cast<std::size_t>(kEntity - entityRows_.begin())]);

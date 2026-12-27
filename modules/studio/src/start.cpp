@@ -642,7 +642,8 @@ void ShellParticipant::rebuild() {
     endEdit();
     // The panes shown apart go back with the tree they were in.
     closeAsides();
-    // The dialogs went with the tree they were in.
+    // The dialogs went with the tree they were in, and a menu open in it.
+    closePopup();
     dialog_.reset();
     held_.exportDialog.reset();
     // The window's access goes with the tree it read.
@@ -674,6 +675,20 @@ void ShellParticipant::rebuild() {
     reopenAsides();
     if (seat_ != nullptr) {
         static_cast<void>(seat_->seat(*tree_, root_));
+    }
+}
+
+void ShellParticipant::layOutAnew() {
+    rebuild();
+    if (!scene_.empty() && sceneAt_ < scenes_.size()) {
+        showScene(sceneAt_);
+        if (!documentChosen()) {
+            showView();
+        }
+    } else if (gameOpen() && !documentChosen()) {
+        // A game with no scene still has its viewport.
+        clear(viewRows_);
+        showViewport();
     }
 }
 

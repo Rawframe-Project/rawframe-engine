@@ -1,6 +1,7 @@
 #include "hierarchy.h"
 #include "shell.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -15,8 +16,17 @@ constexpr std::string_view kAttachments[] = {"rawframe.physics3d.attach", "rawfr
 } // namespace
 
 void ShellParticipant::dropEntity() {
-    const std::optional<std::size_t> kHeld = std::exchange(heldEntity_, std::nullopt);
-    if (!kHeld.has_value() || *kHeld >= entities_.size() || pointing_ == nullptr) {
+    const std::optional<EditorsHeld::Row> kPressed = std::exchange(held_.row, std::nullopt);
+    if (!kPressed.has_value() || pointing_ == nullptr) {
+        return;
+    }
+    // Where the document has it now: an undo may have put others before it
+    // since it was pressed, or taken it away.
+    std::size_t held = kPressed->place;
+    if (held >= entities_.size() || entities_[held] != kPressed->identity) {
+        held = static_cast<std::size_t>(std::ranges::find(entities_, kPressed->identity) - entities_.begin());
+    }
+    if (held == entities_.size()) {
         return;
     }
     // Where it was let go, not where the pointer is now.
@@ -28,8 +38,8 @@ void ShellParticipant::dropEntity() {
     // A clip's items have no parents: a mark dragged along its timeline
     // moves its key, event, or marker in time.
     if (held_.timelineScale > 0) {
-        if (std::exchange(held_.planPressed, false)) {
-            dropKey(*kHeld, (*kPointer)[0] - pressedAt_[0]);
+        if (std::exchange(held_.planPressed, false) && kPressed->value.has_value()) {
+            dropKey(kPressed->identity, *kPressed->value, (*kPointer)[0] - pressedAt_[0]);
         }
         return;
     }
@@ -37,7 +47,7 @@ void ShellParticipant::dropEntity() {
     // moves its solid, and a row dragged does nothing.
     if (chosen(Listed::Blockout)) {
         if (std::exchange(held_.planPressed, false)) {
-            dropSolid(*kHeld, {(*kPointer)[0] - pressedAt_[0], (*kPointer)[1] - pressedAt_[1]});
+            dropSolid(held, {(*kPointer)[0] - pressedAt_[0], (*kPointer)[1] - pressedAt_[1]});
         }
         return;
     }
@@ -50,11 +60,11 @@ void ShellParticipant::dropEntity() {
     const auto kOnto = std::ranges::find(entityRows_, *kHit->node);
     if (kOnto != entityRows_.end()) {
         const auto kTarget = static_cast<std::size_t>(kOnto - entityRows_.begin());
-        if (kTarget != *kHeld) {
-            reparent(*kHeld, kTarget);
+        if (kTarget != held) {
+            reparent(held, kTarget);
         }
     } else if (*kHit->node == entitiesColumn_) {
-        reparent(*kHeld, std::nullopt);
+        reparent(held, std::nullopt);
     }
 }
 

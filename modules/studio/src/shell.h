@@ -390,10 +390,11 @@ private:
     void arrangeTabs();
     void lightTabs();
     [[nodiscard]] Dock readRightPanes();
-    /// A pane shown apart in a window of its own; what those windows did followed, each
-    /// laid out and drawn; all closed, as the tree is made again; those kept opened again.
+    /// A pane shown apart in a window of its own; what those windows did followed, each laid out
+    /// and drawn; one closed with what is held from it, or all of them; those kept opened again.
     void tearOut(Dock pane);
     void followAsides(double seconds);
+    void closeAside(std::uint64_t key);
     void closeAsides();
     void reopenAsides();
     /// The six layouts Studio ships and the author's own, and one put in
@@ -741,9 +742,10 @@ private:
     /// go, by the same function as `rawframe-author new`, and chosen.
     void makeGame(const std::string& name);
 
-    /// The tree built again, as the game or Studio's state now is, and
-    /// given to assistive technology afresh.
+    /// The tree built again, as the game or Studio's state now is, and given to
+    /// assistive technology afresh; and the same with the scene chosen shown again.
     void rebuild();
+    void layOutAnew();
 
     /// The preferences written where `studio.preferences` keeps them, if
     /// it names a file.
@@ -791,7 +793,7 @@ private:
     void showPlan();
     void showBlockoutSolid(std::size_t at);
     void dropSolid(std::size_t at, std::array<float, 2> moved);
-    void dropKey(std::size_t at, float moved);
+    void dropKey(const std::string& path, const document::Value& pressed, float moved);
     /// A terrain's layers as rows, its brush, and its map.
     void showTerrain();
     void showBrush();
@@ -1185,8 +1187,6 @@ private:
     };
     std::optional<Resizing> resizing_;
     std::array<float, 2> pressedAt_{};
-    /// The entity row pressed, until the press is let go.
-    std::optional<std::size_t> heldEntity_;
     /// The entities chosen, a Shift press's start, edits to many.
     std::vector<std::string> selected_;
     std::optional<std::size_t> anchor_;

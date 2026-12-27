@@ -154,7 +154,7 @@ struct AssetBrowser {
     ui::Node rootRow{};
     /// A scene's row pressed, opened as it is let go unless it was dragged
     /// to be placed; and how many assets a drag placed.
-    std::optional<std::size_t> opening;
+    std::optional<std::string> opening;
     bool choosing = false;
     std::uint64_t placed = 0;
     /// How many files were moved and removed, and folders made.

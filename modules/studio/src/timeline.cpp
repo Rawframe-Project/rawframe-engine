@@ -52,6 +52,27 @@ std::string timeText(double seconds) {
     return made;
 }
 
+/// The item of `document` at `path`, as `tracks[0].keys[3]`, or none.
+const Value* itemAt(const Value& document, std::string_view path) {
+    const Value* at = &document;
+    while (at != nullptr && !path.empty()) {
+        const std::size_t kOpen = path.find('[');
+        std::size_t place = 0;
+        const char* const kDigits = path.data() + kOpen + 1;
+        const Value* kList = kOpen != std::string_view::npos ? at->find(path.substr(0, kOpen)) : nullptr;
+        if (kList == nullptr) {
+            return nullptr;
+        }
+        const auto [kStop, kError] = std::from_chars(kDigits, path.data() + path.size(), place);
+        if (kError != std::errc{} || kList->kind() != Value::Kind::Array || place >= kList->items().size()) {
+            return nullptr;
+        }
+        at = &kList->items()[place];
+        path.remove_prefix(std::min(path.find('.'), path.size() - 1) + 1);
+    }
+    return at;
+}
+
 /// The playhead's time as the transport says it, as `0.40 s`.
 std::string clockText(double seconds) {
     char made[32];
@@ -424,15 +445,12 @@ void ShellParticipant::runClip(double seconds) {
     }
 }
 
-void ShellParticipant::dropKey(std::size_t at, float moved) {
+void ShellParticipant::dropKey(const std::string& path, const Value& pressed, float moved) {
     // As far in time as it was carried along the timeline, on a hundredth
     // of a second, never before the clip begins; the clip's reader refuses
     // a key past its neighbors or its end, as it refuses one typed there.
-    if (at >= entities_.size() || at >= held_.data.size() || held_.timelineScale <= 0) {
-        return;
-    }
-    const Value* kTime = held_.data[at].kind() == Value::Kind::Object ? held_.data[at].find("time") : nullptr;
-    if (kTime == nullptr || !kTime->real().has_value()) {
+    const Value* kTime = pressed.kind() == Value::Kind::Object ? pressed.find("time") : nullptr;
+    if (kTime == nullptr || !kTime->real().has_value() || held_.timelineScale <= 0) {
         return;
     }
     const double kTo =
@@ -440,12 +458,22 @@ void ShellParticipant::dropKey(std::size_t at, float moved) {
     if (kTo == *kTime->real()) {
         return;
     }
-    const std::string kPath = entities_[at];
+    // Its path names a place among the keys: one put before it since, from
+    // outside or by an undo, has made that another key's.
+    const std::optional<Value> kRead = read(scene_, "data.read");
+    const Value* kClip = kRead.has_value() ? kRead->find("data") : nullptr;
+    const Value* kNow = kClip != nullptr ? itemAt(*kClip, path) : nullptr;
+    if (kNow == nullptr || document::writeCompact(*kNow) != document::writeCompact(pressed)) {
+        ++refused_;
+        say("the clip has changed since that was pressed; nothing moved");
+        refresh(std::nullopt);
+        return;
+    }
     Value operation = Value::object();
     operation.add("operation", Value::string("data.set"));
-    operation.add("path", Value::string(kPath + ".time"));
+    operation.add("path", Value::string(path + ".time"));
     operation.add("value", Value::real(kTo));
-    commit(std::move(operation), kPath + " moved to " + timeText(kTo), kPath);
+    commit(std::move(operation), path + " moved to " + timeText(kTo), path);
 }
 
 void ShellParticipant::showCurves() {

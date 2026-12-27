@@ -219,13 +219,7 @@ void ShellParticipant::startPlaying(bool edited) {
     // the scene chosen shown again in the panels made anew, its viewport
     // among them.
     if (playing_->inProcess()) {
-        rebuild();
-        if (!scene_.empty() && sceneAt_ < scenes_.size()) {
-            showScene(sceneAt_);
-            if (!documentChosen()) {
-                showView();
-            }
-        }
+        layOutAnew();
     }
     // Its logs read into the Console as they grow, each from its start.
     tails_.clear();
@@ -318,13 +312,7 @@ void ShellParticipant::stopPlaying() {
     // And laid out as it was once the scene is no longer drawn in its frame,
     // the scene chosen shown again.
     if (kWasHere) {
-        rebuild();
-        if (!scene_.empty() && sceneAt_ < scenes_.size()) {
-            showScene(sceneAt_);
-            if (!documentChosen()) {
-                showView();
-            }
-        }
+        layOutAnew();
     }
     // The scene's own entities again in the Hierarchy.
     if (live_.on) {
