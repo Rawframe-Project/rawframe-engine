@@ -63,6 +63,12 @@ jobs:
         env:
           RAWFRAME_REQUIRE_GPU: 1
         run: python3 tools/quarantined.py out/clang-development -j 3
+      # Without the shader tools and the web player, which are not here.
+      - name: Package Studio
+        run: |
+          set -euo pipefail
+          RAWFRAME_WEB_TREE=none tools/package_studio.sh out/clang-development "$RUNNER_TEMP/studio" runners
+          test ! -e "$RUNNER_TEMP/studio/rawframe-studio.desktop"
       # Stalls exported and played, its purse read through the AX API as a
       # screen reader reads it, and pressed there.
       - name: Read Stalls through the AX API

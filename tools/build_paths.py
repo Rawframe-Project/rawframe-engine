@@ -12,7 +12,9 @@ whose place it can log; the compiler is told to leave the root out
 are given to nobody. A desktop entry names the folder it was packed into, for
 the machine it is on.
 """
-import itertools
+# A Mac's own Python is 3.9, which takes `str | None` only so.
+from __future__ import annotations
+
 import pathlib
 import sys
 
@@ -30,7 +32,7 @@ def plain(data: bytes) -> bytes:
 def names(folders: list[pathlib.PurePath]) -> list[str]:
     """Any two of the folders' names one in the other. One alone, such as
     `/root` or a user called `rawframe`, would be found in anything."""
-    return sorted({f"{one}/{next}/" for folder in folders for one, next in itertools.pairwise(folder.parts[1:])})
+    return sorted({f"{one}/{next}/" for folder in folders for one, next in zip(folder.parts[1:], folder.parts[2:])})
 
 
 def told(data: bytes, wanted: list[str]) -> str | None:
