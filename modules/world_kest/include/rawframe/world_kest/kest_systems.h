@@ -230,6 +230,10 @@ public:
     [[nodiscard]] kest::Machine& machine() noexcept {
         return *machine_;
     }
+    /// Every door the program is offered, its components' among them.
+    [[nodiscard]] const kest::DoorTable& doors() const noexcept {
+        return doors_;
+    }
 
     class KestSystem;
     struct Declared;

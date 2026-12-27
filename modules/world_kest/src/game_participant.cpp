@@ -310,7 +310,8 @@ public:
                                 kSettings.unsignedInteger("kest.admission_fuel", 100'000));
             admissionLimits_ = kest::MachineLimits{.heapBytes = static_cast<std::size_t>(kAdmissionHeap),
                                                    .fuelPerCall = kAdmissionFuel};
-            RAWFRAME_TRY_ASSIGN(admission_, KestAdmission::create(program_, game_.admission, admissionLimits_));
+            RAWFRAME_TRY_ASSIGN(admission_,
+                                KestAdmission::create(program_, game_.admission, systems_->doors(), admissionLimits_));
         }
         // Each taken mod's handlers on a machine of its own.
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kModHeap,
@@ -532,7 +533,8 @@ public:
     result::Status reloadSystems(const std::shared_ptr<const kest::Program>& program) {
         std::unique_ptr<KestAdmission> admission;
         if (admission_ != nullptr) {
-            RAWFRAME_TRY_ASSIGN(admission, KestAdmission::create(program, game_.admission, admissionLimits_));
+            RAWFRAME_TRY_ASSIGN(admission,
+                                KestAdmission::create(program, game_.admission, systems_->doors(), admissionLimits_));
         }
         RAWFRAME_TRY(systems_->reload(program));
         debugging_.attach(systems_->machine());

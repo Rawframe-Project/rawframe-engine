@@ -7,8 +7,11 @@
 #include "rawframe/test/executors.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world_kest/game.h"
+#include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/program_check.h"
 #include "rawframe/world_replication/plan.h"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 
@@ -125,13 +128,15 @@ RAWFRAME_TEST(AGamesRuleDecidesWhoJoins) {
     RAWFRAME_EXPECT(verdict("solo", "") == network::RejectReason::TicketInvalid);
     RAWFRAME_EXPECT(verdict("full", "pass") == network::RejectReason::Capacity);
     RAWFRAME_EXPECT(verdict("late", "pass") == network::RejectReason::Unavailable);
-    // A rule that runs out of fuel, or answers what it may not, keeps the
-    // client out, and the log says why; the next hello is asked afresh.
+    // A rule that runs out of fuel, answers what it may not or calls a door
+    // of its game's systems keeps the client out, and the log says why; the next hello is asked afresh.
     RAWFRAME_EXPECT(verdict("loop", "pass") == network::RejectReason::Unavailable);
     RAWFRAME_EXPECT(verdict("odd ", "pass") == network::RejectReason::Unavailable);
+    RAWFRAME_EXPECT(verdict("door", "pass") == network::RejectReason::Unavailable);
     RAWFRAME_EXPECT(verdict("solo", "pass") == std::nullopt);
-    RAWFRAME_EXPECT(reasons.said.size() == 2 && reasons.said[0].contains("gate.kest") &&
-                    reasons.said[1].contains("does not name"));
+    RAWFRAME_EXPECT(reasons.said.size() == 3 && reasons.said[0].contains("gate.kest") &&
+                    reasons.said[1].contains("does not name") &&
+                    reasons.said[2].contains("the session and the ticket alone"));
     run.composition->stop();
     plan = nullptr;
 }
@@ -141,4 +146,27 @@ RAWFRAME_TEST(ARuleOfTheWrongShapeStopsTheGameLoading) {
     const auto kStarted = run.start("misadmitted.game");
     RAWFRAME_EXPECT(!kStarted.has_value());
     plan = nullptr;
+    // The cook asks before any server does: a rule, one of the wrong shape,
+    // and one the program does not have, each of the last two by its name.
+    const std::string kGames = RAWFRAME_WORLD_KEST_GAMES;
+    const auto kFiles = world_kest::GameFiles::fromHeld(
+        "gate.game",
+        {{"gate.game", test::readFile(kGames + "gate.game")}, {"gate.kest", test::readFile(kGames + "gate.kest")}});
+    RAWFRAME_EXPECT(kFiles.has_value());
+    if (!kFiles.has_value()) {
+        return;
+    }
+    const auto kProgram = kFiles->compile("gate.kest");
+    RAWFRAME_EXPECT(kProgram.has_value());
+    if (!kProgram.has_value()) {
+        return;
+    }
+    world_kest::GameDescription game = kFiles->description();
+    RAWFRAME_EXPECT(world_kest::checkProgram(game, *kProgram).has_value());
+    for (const std::string_view kRule : {"twice", "nobody"}) {
+        game.admission = kRule;
+        const auto kChecked = world_kest::checkProgram(game, *kProgram);
+        RAWFRAME_EXPECT(!kChecked.has_value() &&
+                        std::ranges::contains(kChecked.error().context(), kRule, &result::ContextField::value));
+    }
 }

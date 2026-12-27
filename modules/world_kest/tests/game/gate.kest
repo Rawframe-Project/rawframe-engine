@@ -2,8 +2,8 @@ module gate
 
 // A game that decides who joins: a ticket is the word "pass", a session
 // asking for "full" meets a full game and one asking for "late" a game not
-// taking players; "loop" runs out of fuel and "odd" answers what
-// rawframe.admission does not name.
+// taking players; "loop" runs out of fuel, "odd" answers what
+// rawframe.admission does not name and "door" asks the engine for something.
 
 import rawframe.admission
 
@@ -19,6 +19,8 @@ fn spells(bytes: [u8], a: u32, b: u32, c: u32, d: u32) -> bool {
         u32(bytes[3]) == d
 }
 
+extern fn Seat.count() -> i32
+
 fn admit(session: [u8], ticket: [u8]) -> u32 {
     if spells(session, 108, 111, 111, 112) {
         let spun = 0
@@ -28,6 +30,9 @@ fn admit(session: [u8], ticket: [u8]) -> u32 {
     }
     if spells(session, 111, 100, 100, 32) {
         return 3
+    }
+    if spells(session, 100, 111, 111, 114) {
+        return u32(Seat.count())
     }
     if len(session) == 0 && len(ticket) == 0 {
         return admission.admitted
