@@ -8,6 +8,7 @@
 module stars;
 
 import lighting;
+import pcg;
 
 // How far a star's light spreads where a pixel is finer, in radians.
 static const float kStarWide = 0.0005;
@@ -15,12 +16,9 @@ static const float kStarWide = 0.0005;
 // Three numbers of nought to one for a cell of the cube's grid.
 float3 drawnFor(uint3 cell)
 {
-    uint3 mixed = cell * uint3(1597334677u, 3812015801u, 2798796415u);
-    uint3 once = (mixed.x ^ mixed.y ^ mixed.z) * uint3(1597334677u, 3812015801u, 2798796415u);
-    once ^= once >> 15;
-    once *= uint3(2246822519u, 3266489917u, 668265263u);
-    once ^= once >> 13;
-    return float3(once & 0xFFFFFFu) / 16777215.0;
+    const uint first = pcg(cell.x + pcg(cell.y + pcg(cell.z)));
+    const uint second = pcg(first);
+    return float3(uint3(first, second, pcg(second)) >> 8u) / 16777215.0;
 }
 
 // The stars' light along `toward`: `luminance` is the brightest's, `side`

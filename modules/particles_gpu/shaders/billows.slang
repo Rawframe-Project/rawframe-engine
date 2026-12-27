@@ -8,24 +8,20 @@
 // Each is made as even as its spread lets it be, from nought to one, so the
 // same share of a puff is worn away whichever billows it lies in.
 
+import pcg;
+
 [[vk::binding(0, 0)]] [[vk::image_format("rgba8")]] RWTexture3D<float4> made;
 
 static const uint kSide = 64u;
 
 // Three numbers from nought to one for a cell of `cells` a side, the cell past
-// the last being the first (Jarzynski and Olano's pcg3d).
+// the last being the first.
 float3 dice(int3 cell, int cells, uint salt)
 {
-    uint3 value = uint3((cell + cells) % cells) + uint3(salt, salt * 7u, salt * 13u);
-    value = value * 1664525u + 1013904223u;
-    value.x += value.y * value.z;
-    value.y += value.z * value.x;
-    value.z += value.x * value.y;
-    value = value ^ (value >> 16u);
-    value.x += value.y * value.z;
-    value.y += value.z * value.x;
-    value.z += value.x * value.y;
-    return float3(value >> 8u) / 16777216.0;
+    const uint3 place = uint3((cell + cells) % cells);
+    const uint first = pcg(place.x + pcg(place.y + pcg(place.z + (salt << 8u))));
+    const uint second = pcg(first);
+    return float3(uint3(first, second, pcg(second)) >> 8u) / 16777216.0;
 }
 
 // Round billows: one at a cell's point, less the farther from the nearest.

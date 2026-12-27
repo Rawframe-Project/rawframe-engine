@@ -3,6 +3,8 @@
 // The pattern the gusts of the wind and the eddies of moved air are, the same
 // numbers on every processor and device.
 
+#include "rawframe/base/pcg.h"
+
 #include <cmath>
 #include <cstdint>
 
@@ -11,12 +13,7 @@ namespace rawframe::render_scene {
 /// A corner of the gusts' lattice: a number from minus one to one, of
 /// nothing but its place, in whole numbers, so every device gives the same.
 inline float corner(std::uint32_t x, std::uint32_t z) noexcept {
-    // The number added keeps nought from mixing to nought, which would lay
-    // the full lull at one place whatever the pattern.
-    std::uint32_t mixed = ((x * 1597334677U) ^ (z * 3812015801U)) + 2654435769U;
-    mixed = (mixed ^ (mixed >> 15U)) * 2246822519U;
-    mixed ^= mixed >> 13U;
-    return (static_cast<float>(mixed & 0xFFFFU) / 32767.5F) - 1.0F;
+    return (static_cast<float>(base::pcg(x + base::pcg(z)) >> 16U) / 32767.5F) - 1.0F;
 }
 
 /// The pattern at `x` and `z`, in its own cells, repeating every `cells`:

@@ -1,6 +1,7 @@
 #include "simulation.h"
 
 #include "rawframe/base/color.h"
+#include "rawframe/base/pcg.h"
 #include "seeds.h"
 
 #include <algorithm>
@@ -555,7 +556,7 @@ bool Particles::Simulation::start(const Kept& kept, const std::array<double, 3>&
     std::ranges::copy(at, def.origin);
     std::ranges::copy(turnTo(kept.instance->way), def.rotation);
     // Each stage draws numbers of its own.
-    def.seed = std::max(hashed(emitter.seed + emitter.started), 1U);
+    def.seed = std::max(base::pcg(emitter.seed + emitter.started), 1U);
     mvfxInstanceId instance{};
     if (mvfxCreateInstance(context_, &def, &instance) != mvfx_success) {
         if (kEffect->second.players == 0) {

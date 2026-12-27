@@ -143,8 +143,8 @@ INVARIANT = ("scene",)
 # its lighting model, the air it is seen through, the ways a
 # place of a light volume is asked, and what stands outside a room.
 LINKED = {"scene": ("blob_material", "material", "light", "lighting", "lamps", "air", "ways", "outside", "mesh",
-                    "painted", "wind"),
-          "shadow": ("blob_material", "material", "mesh", "painted", "wind")}
+                    "painted", "wind", "pcg"),
+          "shadow": ("blob_material", "material", "mesh", "painted", "wind", "pcg")}
 # Where each of a mesh's two sets of values is handed to a linked container's
 # fragment entries, for a material that reads it there.
 VALUES_AT = (11, 12)
