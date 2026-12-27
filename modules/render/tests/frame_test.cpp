@@ -825,6 +825,35 @@ private:
 
 } // namespace
 
+RAWFRAME_TEST(ACaptureThatNothingIsReadBackForIsRefused) {
+    constexpr std::array<composition::RegistrarEntry, 1> kRegistrars = {
+        composition::RegistrarEntry{"render", &render::registerParticipants, render::kScopes}};
+    std::vector<composition::Problem> problems;
+    const auto kPlan = composition::compose(
+        composition::CompositionRequest{.registrars = kRegistrars,
+                                        .shutdownBudget = execution::MonotonicDuration::fromSeconds(5)},
+        problems);
+    const auto kConfiguration = composition::Configuration::parse(
+        "render.device = any\nrender.offscreen = true\nrender.capture = none.tga\nrender.read_every = 0\n");
+    RAWFRAME_EXPECT(kPlan.has_value() && problems.empty() && kConfiguration.has_value());
+    if (!kPlan.has_value() || !kConfiguration.has_value()) {
+        return;
+    }
+    execution::Executor workers{{.kind = execution::ExecutorKind::BlockingIo, .workers = 1}};
+    execution::ManualClock clock;
+    execution::CancellationScope root{clock};
+    composition::Composition composition{*kPlan,
+                                         composition::HostServices{.clock = &clock,
+                                                                   .scope = &root,
+                                                                   .cpu = &test::cpuExecutor(),
+                                                                   .blockingIo = &workers,
+                                                                   .configuration = &*kConfiguration}};
+    const result::Status kStarted = composition.start();
+    RAWFRAME_EXPECT(!kStarted.has_value() &&
+                    kStarted.error().code() == code(composition::CompositionError::BadConfiguration));
+    composition.stop();
+}
+
 RAWFRAME_TEST(AFrameTellsAWordThoughItsRecorderIsGone) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {

@@ -179,6 +179,12 @@ public:
         }
         capture_ = configuration.path("render.capture");
         stream_ = configuration.path("render.stream");
+        // rawframe-bake reads none back but where it is told to, and an exported
+        // game neither: the file would never come, without a word.
+        if ((capture_.has_value() || stream_.has_value()) && readEvery_ == 0) {
+            return badConfiguration("render.capture and render.stream write the pictures that are read back, and "
+                                    "render.read_every is 0: give it, 1 for every picture");
+        }
         const std::optional<std::string> kShare = configuration.path("render.share");
 #if RAWFRAME_FILE_SYSTEM
         // Shared only offscreen, as an editor shows the picture: a window
