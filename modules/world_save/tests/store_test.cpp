@@ -34,10 +34,18 @@ RAWFRAME_TEST(ADirectoryKeepsSavesBySlot) {
     RAWFRAME_EXPECT(store.load("world", 1024) == kSecond);
     RAWFRAME_EXPECT(!std::filesystem::exists(kDirectory / "world.rfsave.partial"));
     RAWFRAME_EXPECT(refusedWith(store.load("world", 39), SaveError::LimitExceeded));
+    // One store at a time holds a slot, until it goes; another slot is free.
+    {
+        DirectorySaveStore first{kDirectory};
+        RAWFRAME_EXPECT(first.hold("world").has_value() && refusedWith(store.hold("world"), SaveError::InUse));
+        RAWFRAME_EXPECT(store.hold("other").has_value() && first.keep("world", kSecond).has_value());
+    }
+    RAWFRAME_EXPECT(store.hold("world").has_value());
     // Slots are plain names, so none reaches outside the directory.
     for (const std::string_view kSlot : {"", "../world", "World", "a/b", "a.b"}) {
         RAWFRAME_EXPECT(refusedWith(store.keep(kSlot, kFirst), SaveError::InvalidSlot));
         RAWFRAME_EXPECT(refusedWith(store.load(kSlot, 1024), SaveError::InvalidSlot));
+        RAWFRAME_EXPECT(refusedWith(store.hold(kSlot), SaveError::InvalidSlot));
     }
     std::filesystem::remove_all(kDirectory.parent_path());
 }

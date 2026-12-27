@@ -2,7 +2,7 @@
 # process of its own, then its client pinned to it, after following its
 # release channel where it does. No runtime closure contains it.
 rawframe_host(NAME play_tool OUTPUT rawframe-play
-    SOURCES src/main.cpp src/one_start.cpp
+    SOURCES src/main.cpp src/bring_forward.cpp
     DEPS process composition diagnostics result base
 )
 if(WIN32)

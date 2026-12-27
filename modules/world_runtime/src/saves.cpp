@@ -113,6 +113,10 @@ public:
         io_ = context.blockingIoExecutor();
         owner_ = context.owner();
         lastKept_ = context.clock().now();
+        if (declaration_ != nullptr) {
+            // Before it is read, whatever ports the two would take.
+            RAWFRAME_TRY(store_->hold(slot_));
+        }
         if (declaration_ != nullptr && restoring_) {
             // The checkpoint is the whole World, and the operator chose it.
             emitter_.log(diagnostics::Severity::Warning,

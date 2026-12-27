@@ -39,6 +39,8 @@ enum class SaveError : std::uint32_t {
     StorageFailed = 11,
     /// A slot name that is not 1 to 64 of a-z, 0-9, `_`, and `-`.
     InvalidSlot = 12,
+    /// The slot is held by another store, of this program or another.
+    InUse = 13,
 };
 
 [[nodiscard]] constexpr result::ErrorCode code(SaveError error) noexcept {

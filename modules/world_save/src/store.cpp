@@ -37,6 +37,21 @@ result::Status checkSlot(std::string_view slot) {
 
 } // namespace
 
+result::Status DirectorySaveStore::hold(std::string_view slot) {
+    RAWFRAME_TRY(execution::requireBlockingAllowed());
+    RAWFRAME_TRY(checkSlot(slot));
+    std::error_code error;
+    std::filesystem::create_directories(directory_, error);
+    if (!held_.emplace_back(directory_ / (std::string{slot} + ".lock"), true).held()) {
+        held_.pop_back();
+        return failed(
+            result::ErrorClass::Unavailable,
+            SaveError::InUse,
+            "another server has this save: stop it, or give this one a save.directory or save.slot of its own");
+    }
+    return {};
+}
+
 result::Result<std::vector<std::byte>> DirectorySaveStore::load(std::string_view slot, std::size_t maximumBytes) {
     RAWFRAME_TRY(execution::requireBlockingAllowed());
     RAWFRAME_TRY(checkSlot(slot));

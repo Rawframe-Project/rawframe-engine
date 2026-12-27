@@ -65,7 +65,8 @@
 // `play.log` beside it, and what ended a game that did not end well is told the
 // player in a message.
 
-#include "one_start.h"
+#include "bring_forward.h"
+#include "rawframe/base/file_lock.h"
 #include "rawframe/base/secure_random.h"
 #include "rawframe/composition/configuration.h"
 #include "rawframe/diagnostics/player_told.h"
@@ -408,7 +409,7 @@ void tell(const composition::Configuration& configuration, const std::string& wh
 /// or says so where there is none after a moment, one that is only starting or a
 /// player of another account. Whether the game ended in that moment instead, its
 /// window closed just before.
-bool endedMeanwhile(play::OneStart& playing,
+bool endedMeanwhile(base::FileLock& playing,
                     [[maybe_unused]] const composition::Configuration& configuration,
                     const std::string& client) {
     const auto kUntil = std::chrono::steady_clock::now() + std::chrono::seconds{4};
@@ -434,7 +435,7 @@ bool endedMeanwhile(play::OneStart& playing,
 
 /// Waits for a launcher whose game was closed and whose server is still stopping;
 /// whether it ended within `ending`.
-bool ended(play::OneStart& folder, std::chrono::milliseconds ending) {
+bool ended(base::FileLock& folder, std::chrono::milliseconds ending) {
     const auto kUntil = std::chrono::steady_clock::now() + ending;
     while (!folder.held()) {
         if (std::chrono::steady_clock::now() > kUntil) {
@@ -499,10 +500,12 @@ int main(int argc, char** argv) {
         return 2;
     }
     const std::chrono::milliseconds kGraceTime{*kGrace};
-    // One while the game is played, and one until its server has stopped: a start
-    // between the two waits a moment and plays.
-    play::OneStart playing{*kClientConfig};
-    play::OneStart folder{file};
+    // One start of a game at a time from one folder: its settings, its logs and what
+    // the driver compiled for it lie there, and two would write over one another's.
+    // One is held while the game is played, and one until its server has stopped: a
+    // start between the two waits a moment and plays.
+    base::FileLock playing{*kClientConfig};
+    base::FileLock folder{file};
     if (!playing.held() && !endedMeanwhile(playing, configuration, *kClient)) {
         return 3;
     }

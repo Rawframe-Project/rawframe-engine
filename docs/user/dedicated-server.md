@@ -29,7 +29,7 @@ The configuration is `key = value` lines; `#` starts a comment, and relative pat
 | `kest.fuel_per_system`, `kest.heap_bytes` | Each system's steps a tick, and the program's heap. |
 | `kest.reload_every` | Reload the program and scenes when their sources change. |
 | `kest.log_level`, `kest.log_mute` | The least level of the game's own log records written (`debug`, `info`, `warning` or `error`), and the systems whose records are left out, apart by spaces. |
-| `save.directory`, `save.slot`, `save.every_seconds`, `save.namespace` | Where and how often the game's save is kept. |
+| `save.directory`, `save.slot`, `save.every_seconds`, `save.namespace` | Where and how often the game's save is kept. One server at a time plays by a slot of a directory: a second is refused as it starts. Beside each save lies an empty file, `<slot>.lock`, by which they tell; it may stay, and holds nothing once its server has ended. |
 | `tooling.endpoint`, `tooling.token_file`, `tooling.grants` | A tooling endpoint for inspecting and debugging the running game. |
 | `host.iteration_rate`, `host.maximum_iterations` | How often the Host iterates, and a bound for test runs. |
 | `host.drain_ms`, `host.shutdown_budget_ms` | How long a stop may wait for players, and for the server to stop. |
