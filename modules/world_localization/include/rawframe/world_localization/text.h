@@ -97,8 +97,9 @@ public:
     }
     /// `player` asks for the offered locale at `index` from now on, the
     /// other local players keeping theirs (a change is a revision
-    /// every formatted word follows); false for none such. Choosing the one
-    /// asked for changes nothing.
+    /// every formatted word follows); false for none such. Choosing
+    /// the one chosen before changes nothing; choosing one that is shown and was
+    /// not chosen, as the system's, is a change.
     bool choose(std::size_t player, std::size_t index);
     /// Counts the changes of any local player's locale, so what formatted
     /// words formats them again when one moves.

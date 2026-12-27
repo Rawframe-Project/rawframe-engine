@@ -573,8 +573,8 @@ result::Status WindowHost::start(window::Windows& windows) {
         if (settings_.preview != nullptr) {
             settings_.preview->showEdited(kEdited);
         }
-        // What it shows until the first picture, as an export gives it: the
-        // ground of the game's loading.
+        // What it shows until the loading is drawn, as an export gives it: the
+        // ground of that.
         if (const auto kColor = kConfiguration->text("window.background")) {
             const auto kRead = kColor->size() == 7 && kColor->front() == '#'
                                    ? base::parseHex64(std::string(10, '0') + std::string{kColor->substr(1)})
@@ -590,6 +590,7 @@ result::Status WindowHost::start(window::Windows& windows) {
                         .withContext("value", *kColor)};
             }
             made.background = static_cast<std::uint32_t>(*kRead);
+            loadingColor_ = made.background != 0;
         }
         // A game's own name over its window, as an export gives it.
         if (const auto kTitle = kConfiguration->text("window.title")) {
@@ -702,6 +703,12 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
             }
         }
     }
+    // The game's own pictures may be dark where its loading is light.
+    if (loadingColor_ && loadingSeen_ && !covering_.covers()) {
+        loadingColor_ = false;
+        static_cast<void>(windows.requestBackground(window_, 0));
+    }
+    loadingSeen_ = loadingSeen_ || covering_.covers();
     // Where the pointer is once the game is no longer covered.
     if (!covering_.covers() && pointerCovered_.has_value()) {
         injected_.push_front(*std::exchange(pointerCovered_, std::nullopt));
