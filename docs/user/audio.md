@@ -23,6 +23,8 @@ A game's `mixer` line names an `audio.mixer` document: one tree of buses from th
 
 A bus's `role` is what a player's volume settings bind to, never its name.
 
+The limiter on the master is the game's to write: the engine adds none. Loud sounds together, and a loud one at another pitch, may pass full scale, and a device may cut what does hard, which is heard as crackling. A limiter holds it below, but for the moment its `attack` takes. A client whose mix is past full scale for ten milliseconds of a second says so once in its log, as `mix_past_full_scale`.
+
 A mixer's `snapshots` name mixes a game moves between, a pause menu's or one under water, each after the master and the concurrency sets:
 
 ```json

@@ -262,6 +262,10 @@ struct Mixer::State {
     /// The frames rendered: the mix thread's, and as the owner reads them.
     std::uint64_t rendered = 0;
     std::atomic<std::uint64_t> clock{0};
+    /// What of the mix passed full scale: the frames, and the highest level.
+    std::atomic<std::uint64_t> pastFull{0};
+    std::atomic<float> highest{0};
+    std::atomic<std::uint64_t> broken{0};
 
     State(const Layout& made, const MixerSettings& chosen)
         : settings(chosen), layout(made), order(made.mixOrder()), commands(chosen.commandQueue),
@@ -711,6 +715,33 @@ struct Mixer::State {
         }
     }
 
+    /// Counts the frames of a block of the mix that pass full scale, and those
+    /// that are no numbers. Only the mix thread writes what it counts into.
+    void countPast(std::span<const float> mix) noexcept {
+        // A peak passes over what is no number; the sum of squares does not.
+        const float kPeak =
+            std::max(meters[0].load(std::memory_order_relaxed), meters[1].load(std::memory_order_relaxed));
+        const float kSum = meters[2].load(std::memory_order_relaxed) + meters[3].load(std::memory_order_relaxed);
+        if (!(kPeak > 1) && std::isfinite(kSum)) {
+            return;
+        }
+        std::uint64_t past = 0;
+        std::uint64_t wrong = 0;
+        float most = highest.load(std::memory_order_relaxed);
+        for (std::size_t at = 0; at < mix.size(); at += 2) {
+            if (!std::isfinite(mix[at]) || !std::isfinite(mix[at + 1])) {
+                ++wrong;
+                continue;
+            }
+            const float kLevel = std::max(std::abs(mix[at]), std::abs(mix[at + 1]));
+            past += kLevel > 1 ? 1U : 0U;
+            most = std::max(most, kLevel);
+        }
+        highest.store(most, std::memory_order_relaxed);
+        broken.fetch_add(wrong, std::memory_order_relaxed);
+        pastFull.fetch_add(past, std::memory_order_release);
+    }
+
     void renderBlock(float* output, std::size_t frames) noexcept {
         Command command;
         while (commands.pop(command)) {
@@ -767,6 +798,7 @@ struct Mixer::State {
             meter[3].store(std::sqrt(power[1] / static_cast<float>(frames)), std::memory_order_relaxed);
         }
         std::copy_n(buses[0].buffer.begin(), frames * 2, output);
+        countPast(std::span{output, frames * 2});
         rendered += frames;
         clock.store(rendered, std::memory_order_release);
     }
@@ -1121,6 +1153,13 @@ BusMeter Mixer::meter(std::size_t bus) const noexcept {
 
 const MixerStatistics& Mixer::statistics() const noexcept {
     return state_->statistics;
+}
+
+PastFullScale Mixer::pastFullScale() const noexcept {
+    const std::uint64_t kFrames = state_->pastFull.load(std::memory_order_acquire);
+    return PastFullScale{.frames = kFrames,
+                         .peak = state_->highest.load(std::memory_order_relaxed),
+                         .broken = state_->broken.load(std::memory_order_relaxed)};
 }
 
 std::uint32_t Mixer::rate() const noexcept {
