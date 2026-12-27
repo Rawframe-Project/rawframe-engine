@@ -192,7 +192,8 @@ fn locale() -> u32 {
 
 // The player's words given in the locale at `index` of them from now on,
 // the labels in their view formatted again; false for none such. Each
-// local player has their own; the others keep theirs.
+// local player has their own; the others keep theirs. The first player's is
+// kept with their settings, and is theirs again in the next run.
 fn chooseLocale(index: u32) -> bool {
     return Text.choose(index)
 }

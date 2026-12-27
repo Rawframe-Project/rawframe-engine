@@ -196,7 +196,7 @@ public:
             }
             settings->kept.resize(keptNames_.size());
             for (std::size_t at = 0; at < keptNames_.size(); ++at) {
-                if (const auto kHeld = held_.find(keptNames_[at]); kHeld != held_.end()) {
+                if (const auto kHeld = held_.values.find(keptNames_[at]); kHeld != held_.values.end()) {
                     settings->kept[at] = kHeld->second;
                 }
             }
@@ -205,9 +205,14 @@ public:
         // A label's words from the game's text in the player's locale; none
         // without it.
         if (context.has(world_localization::kGameText.name)) {
-            RAWFRAME_TRY_ASSIGN(const world_localization::GameText* text,
-                                context.capability(world_localization::kGameText));
+            RAWFRAME_TRY_ASSIGN(world_localization::GameText * text, context.capability(world_localization::kGameText));
             text_ = text;
+#if RAWFRAME_FILE_SYSTEM
+            // The language the player chose before, unless the client is
+            // configured with one.
+            static_cast<void>(text->recall(held_.locale));
+            localeAsked_ = text->revision();
+#endif
             reworded_ = text->revision();
             settings->words = [this, text, labels = files->description().labels](
                                   std::size_t player,
@@ -597,8 +602,7 @@ public:
         // The last of the player's settings written before the UI goes.
         if (keeper_ != nullptr) {
             keeper_->finish(io_);
-            if (ui_->statistics().kept != keptAsked_) {
-                keptAsked_ = ui_->statistics().kept;
+            if (changed()) {
                 keeper_->keep(keptNow(), nullptr, owner_);
             }
             if (keeper_->failed() != 0) {
@@ -788,25 +792,38 @@ private:
 #endif
     }
 
+#if RAWFRAME_FILE_SYSTEM
+    /// Whether one of the player's settings changed since this was last asked.
+    bool changed() noexcept {
+        const std::uint64_t kLocales = text_ != nullptr ? text_->revision() : localeAsked_;
+        const bool kChanged = ui_->statistics().kept != keptAsked_ || kLocales != localeAsked_;
+        keptAsked_ = ui_->statistics().kept;
+        localeAsked_ = kLocales;
+        return kChanged;
+    }
+#endif
+
     /// The player's settings as they hold now: those read, each the
-    /// UI holds over them.
-    KeptValues keptNow() const {
-        KeptValues values = held_;
+    /// UI holds over them, and the language they chose.
+    Kept keptNow() const {
+        Kept now = held_;
+        if (const auto kChosen = text_ != nullptr ? text_->choice(0) : std::nullopt; kChosen.has_value()) {
+            now.locale = kChosen->text();
+        }
         const std::span<const std::optional<float>> kKept = ui_->kept();
         for (std::size_t at = 0; at < keptNames_.size() && at < kKept.size(); ++at) {
             if (kKept[at].has_value()) {
-                values[keptNames_[at]] = *kKept[at];
+                now.values[keptNames_[at]] = *kKept[at];
             }
         }
-        return values;
+        return now;
     }
 
     /// The player's settings written as they change, one write at a
     /// time, the changes made while one is under way by the next.
     void keepSettings() {
 #if RAWFRAME_FILE_SYSTEM
-        if (keeper_ != nullptr && ui_->statistics().kept != keptAsked_ && !keeper_->writing()) {
-            keptAsked_ = ui_->statistics().kept;
+        if (keeper_ != nullptr && !keeper_->writing() && changed()) {
             keeper_->keep(keptNow(), io_, owner_);
         }
 #endif
@@ -937,8 +954,9 @@ private:
     execution::Executor* io_ = nullptr;
     execution::OwnerId owner_{};
     std::uint64_t keptAsked_ = 0;
+    std::uint64_t localeAsked_ = 0;
 #endif
-    KeptValues held_;
+    Kept held_;
     std::vector<std::string> keptNames_;
     std::optional<std::string> unkept_;
     diagnostics::Emitter emitter_;

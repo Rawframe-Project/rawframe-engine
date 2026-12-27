@@ -24,6 +24,30 @@
 
 namespace rawframe::world_localization {
 
+/// Who says which locale a client's words are given in at its start.
+enum class Asked : std::uint8_t {
+    /// Nobody: it is the project's default.
+    Default,
+    /// The person's system, by the languages they prefer in it.
+    System,
+    /// The client's configuration, which goes before all else.
+    Configured
+};
+
+/// The locale a client starts in, and who asked for it: `configured`, a tag as
+/// a player gives it; else the one of `offered` that serves the system's
+/// `preferred` languages (localization::preferredOf), or `fallback`. A tag that
+/// is refused leaves `fallback`, since the configuration still meant one.
+struct Start {
+    localization::Locale locale;
+    Asked by = Asked::Default;
+    bool refused = false;
+};
+[[nodiscard]] Start startOf(std::optional<std::string_view> configured,
+                            std::string_view preferred,
+                            std::span<const localization::Locale> offered,
+                            const localization::Locale& fallback);
+
 class GameText {
 public:
     /// `offered` is what a player may choose among while playing:
@@ -33,7 +57,8 @@ public:
              std::vector<std::pair<std::string, base::Bits128>> tables,
              localization::Locale requested,
              localization::Locale projectDefault,
-             std::vector<localization::Locale> offered = {}) noexcept;
+             std::vector<localization::Locale> offered = {},
+             Asked by = Asked::Default) noexcept;
 
     [[nodiscard]] const localization::Catalog& catalog() const noexcept {
         return catalog_;
@@ -43,8 +68,18 @@ public:
     /// that player chooses another. `player` is a local player's place,
     /// which the client bounds.
     [[nodiscard]] const localization::Locale& requested(std::size_t player) const noexcept {
-        return player < asked_.size() ? asked_[player] : requested_;
+        return player < asked_.size() && asked_[player].has_value() ? *asked_[player] : requested_;
     }
+    /// What `player` chose, in this run or an earlier one (`recall`); none
+    /// before.
+    [[nodiscard]] std::optional<localization::Locale> choice(std::size_t player) const {
+        return player < asked_.size() ? asked_[player] : std::nullopt;
+    }
+    /// The first local player chose the locale `tag` names in an earlier run:
+    /// it is what they ask for, before any word is formatted, unless the client
+    /// was configured with one (`Asked::Configured`). False where it was, or
+    /// where the game offers no such locale any more.
+    bool recall(std::string_view tag);
     /// The project's default, which every key falls back through
     /// (locale.h).
     [[nodiscard]] const localization::Locale& projectDefault() const noexcept {
@@ -56,6 +91,10 @@ public:
         return offered_;
     }
     [[nodiscard]] std::size_t chosen(std::size_t player) const noexcept;
+    /// Who asked for the locale the client started in.
+    [[nodiscard]] Asked by() const noexcept {
+        return by_;
+    }
     /// `player` asks for the offered locale at `index` from now on, the
     /// other local players keeping theirs (a change is a revision
     /// every formatted word follows); false for none such. Choosing the one
@@ -87,10 +126,11 @@ private:
     localization::Catalog catalog_;
     std::vector<std::pair<std::string, base::Bits128>> tables_;
     localization::Locale requested_;
-    /// Each local player's locale, up to the last who chose one.
-    std::vector<localization::Locale> asked_;
+    /// Each local player's locale who chose one, up to the last who did.
+    std::vector<std::optional<localization::Locale>> asked_;
     localization::Locale projectDefault_;
     std::vector<localization::Locale> offered_;
+    Asked by_ = Asked::Default;
     std::uint64_t revision_ = 0;
     bool showingKeys_ = false;
 };

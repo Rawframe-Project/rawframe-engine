@@ -109,3 +109,12 @@ RAWFRAME_TEST(TheChainFollowsCldrsParents) {
     RAWFRAME_EXPECT(refusedWith(fallbackChain(tag("zh-TW"), tag("en"), tag("ja"), {.maximumLocales = 3}),
                                 LocalizationError::OverLimit));
 }
+
+RAWFRAME_TEST(TheFirstPreferredLanguageThatIsOfferedServes) {
+    const std::vector<Locale> kOffered{tag("en"), tag("pt-BR"), tag("tr"), tag("zh-Hant")};
+    RAWFRAME_EXPECT(preferredOf("tr-TR,en-US", kOffered) == 2 && preferredOf("en-GB,tr", kOffered) == 0);
+    // One the game lacks is passed over, as is what is no tag at all.
+    RAWFRAME_EXPECT(preferredOf("de-DE,x-klingon,zh_TW,tr", kOffered) == 3);
+    // Another writing or another country's words do not serve.
+    RAWFRAME_EXPECT(!preferredOf("zh-CN,pt-PT", kOffered).has_value() && !preferredOf("", kOffered).has_value());
+}

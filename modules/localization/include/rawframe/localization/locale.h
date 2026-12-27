@@ -29,6 +29,8 @@
 
 #include <compare>
 #include <cstddef>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -73,5 +75,11 @@ struct ChainLimits {
                                                                 const Locale& projectDefault,
                                                                 const Locale& source,
                                                                 const ChainLimits& limits = {});
+
+/// Which of `offered` serves someone who prefers `tags`, in their order and
+/// `,` between them, as a platform gives them: the first one that the first of
+/// them to have any falls back to, by its own chain alone. A tag that `intake`
+/// refuses is passed over. None where none has any.
+[[nodiscard]] std::optional<std::size_t> preferredOf(std::string_view tags, std::span<const Locale> offered);
 
 } // namespace rawframe::localization

@@ -504,6 +504,7 @@ WindowHost::WindowHost(const host::HostRequest& request, WindowHostSettings sett
     lent_.push_back(composition::LentCapability{ui::kAccessSeat.name, composition::provideAs(access_)});
     lent_.push_back(composition::LentCapability{view::kHeadsetAway.name, composition::provideAs(away_)});
     lent_.push_back(composition::LentCapability{view::kCovering.name, composition::provideAs(covering_)});
+    lent_.push_back(composition::LentCapability{view::kPreferredLocales.name, composition::provideAs(locales_)});
     lent_.push_back(composition::LentCapability{world_kest::kLoadingPlace.name, composition::provideAs(loading_)});
     lent_.push_back(composition::LentCapability{view::kFilesDropped.name, composition::provideAs(dropped_)});
     lent_.push_back(composition::LentCapability{view::kFileDialogs.name, composition::provideAs(dialogs_)});
@@ -626,6 +627,7 @@ result::Status WindowHost::start(window::Windows& windows) {
         }
     }
     bridge_.emplace(feed_);
+    locales_.tags = windows.preferredLocales();
     host_ = std::make_unique<host::Host>(request_);
     return {};
 }

@@ -74,6 +74,32 @@ RAWFRAME_TEST(APlayerChoosesAmongTheOfferedLocalesWhilePlaying) {
     RAWFRAME_EXPECT(text.format(1, "hud.strings", "menu.play", {}) == "Oyna");
     RAWFRAME_EXPECT(text.format(0, "hud.strings", "menu.play", {}) == "Play");
     RAWFRAME_EXPECT(text.chosen(2) == 2 && text.requested(2).text() == "de");
+    RAWFRAME_EXPECT(text.choice(1) == *parseLocale("tr") && !text.choice(2).has_value());
+}
+
+RAWFRAME_TEST(AClientStartsAsConfiguredThenAsChosenBeforeThenAsItsSystem) {
+    using world_localization::Asked;
+    using world_localization::startOf;
+    const std::vector<Locale> kOffered{*parseLocale("en"), *parseLocale("de"), *parseLocale("tr")};
+    const world_localization::Start kConfigured = startOf("de_DE", "tr-TR,en-US", kOffered, kOffered[0]);
+    RAWFRAME_EXPECT(kConfigured.by == Asked::Configured && kConfigured.locale.text() == "de-DE");
+    // Of the system's, the one offered, so a menu finds it in its list.
+    const world_localization::Start kSystem = startOf(std::nullopt, "fr,tr-TR,en-US", kOffered, kOffered[0]);
+    RAWFRAME_EXPECT(kSystem.by == Asked::System && kSystem.locale == kOffered[2]);
+    const world_localization::Start kNone = startOf(std::nullopt, "fr", kOffered, kOffered[0]);
+    RAWFRAME_EXPECT(kNone.by == Asked::Default && kNone.locale == kOffered[0] && !kNone.refused);
+    const world_localization::Start kRefused = startOf("no tag", "tr", kOffered, kOffered[0]);
+    RAWFRAME_EXPECT(kRefused.refused && kRefused.locale == kOffered[0]);
+    const auto kStarted = [&kOffered](const world_localization::Start& start) {
+        return world_localization::GameText{*Catalog::build({}, {}), {}, start.locale, kOffered[0], kOffered, start.by};
+    };
+    // What the player chose in an earlier run goes before the system's, but not
+    // before the configuration's; one no longer offered is forgotten.
+    world_localization::GameText text = kStarted(kSystem);
+    RAWFRAME_EXPECT(!text.recall("fr") && !text.recall("") && text.chosen(0) == 2 && !text.choice(0).has_value());
+    RAWFRAME_EXPECT(text.recall("de") && text.chosen(0) == 1 && text.chosen(1) == 2 && text.revision() == 0);
+    world_localization::GameText configured = kStarted(kConfigured);
+    RAWFRAME_EXPECT(!configured.recall("tr") && configured.requested(0).text() == "de-DE");
 }
 
 RAWFRAME_TEST(DisplayKeysModeShowsEveryKeyAsItsToken) {

@@ -242,4 +242,22 @@ fallbackChain(const Locale& requested, const Locale& projectDefault, const Local
     return chain;
 }
 
+std::optional<std::size_t> preferredOf(std::string_view tags, std::span<const Locale> offered) {
+    while (!tags.empty()) {
+        const std::size_t kEnd = std::min(tags.find(','), tags.size());
+        const result::Result<Locale> kPreferred = intake(tags.substr(0, kEnd));
+        tags.remove_prefix(std::min(kEnd + 1, tags.size()));
+        if (!kPreferred.has_value()) {
+            continue;
+        }
+        const result::Result<std::vector<Locale>> kChain = fallbackChain(*kPreferred, *kPreferred, *kPreferred);
+        for (const Locale& each : kChain.has_value() ? *kChain : std::vector<Locale>{}) {
+            if (const auto kFound = std::ranges::find(offered, each); kFound != offered.end()) {
+                return static_cast<std::size_t>(kFound - offered.begin());
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 } // namespace rawframe::localization

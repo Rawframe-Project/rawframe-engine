@@ -33,6 +33,7 @@
 #include "rawframe/view/dialogs.h"
 #include "rawframe/view/dropping.h"
 #include "rawframe/view/headset.h"
+#include "rawframe/view/locales.h"
 #include "rawframe/view/navigation.h"
 #include "rawframe/view/players.h"
 #include "rawframe/view/pointing.h"
@@ -131,6 +132,7 @@ private:
     /// Told while a loading's screen covers the game, and the last record of
     /// where the pointer went meanwhile. What a player lets go of still arrives.
     view::Covering covering_;
+    view::PreferredLocales locales_;
     world_kest::LoadingPlace loading_;
     std::optional<window::Event> pointerCovered_;
     /// Whether the sticks and triggers are to be read again: what was held was
