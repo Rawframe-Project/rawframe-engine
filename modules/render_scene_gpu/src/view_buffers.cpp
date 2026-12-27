@@ -121,6 +121,16 @@ void ViewBuffers::litBy(std::vector<mrhiAccess>& reads) const {
     }
 }
 
+void ViewBuffers::part(const render_scene::SceneFrame& frame,
+                       const std::map<std::uint64_t, const HeldMesh*>& usable,
+                       const Pipelines& pipelines,
+                       std::uint32_t samples,
+                       bool decaled) {
+    sides = pipelines.depthsMade(placed.translucentRuns, decaled)
+                ? paneSidesOf(frame, usable, block.viewProjection, samples)
+                : PaneSides{};
+}
+
 particles_gpu::Lamps ViewBuffers::particleLamps(const ShadowPasses& shadows) const noexcept {
     return {.map = keyOf(shadows.lightMap()),
             .squares = {keyOf(shadows.squares()), shadows.squareBytes()},

@@ -439,6 +439,9 @@ struct Pipelines {
     /// for a program refused. A caster's is one for every side.
     [[nodiscard]] const Asked*
     programPipeline(const material::ProgramMaterial* program, Shade shade, Side side, bool decaled, bool sampled) const;
+    /// Whether the depth of every one of `panes` can be drawn as its light is, from
+    /// its own side and moved by its own material.
+    [[nodiscard]] bool depthsMade(const Runs& panes, bool decaled) const;
     /// The engine's own for models seen from another side than their fronts,
     /// made; none before, and for the fronts, which its first ones draw.
     [[nodiscard]] const Asked* sidedPipeline(Shade shade, Side side, bool decaled, bool sampled) const;

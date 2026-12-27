@@ -274,6 +274,19 @@ Fitting fittingOf(const particles::Frame& frame, std::uint64_t most) {
     return made;
 }
 
+/// What two parts of a picture have in common, each its left, top, width and height.
+std::array<std::uint32_t, 4> inBoth(const std::array<std::uint32_t, 4>& one,
+                                    const std::array<std::uint32_t, 4>& other) noexcept {
+    std::array<std::uint32_t, 4> made{};
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        const std::uint32_t kFrom = std::max(one.at(axis), other.at(axis));
+        const std::uint32_t kTo = std::min(one.at(axis) + one.at(2 + axis), other.at(axis) + other.at(2 + axis));
+        made.at(axis) = kFrom;
+        made.at(2 + axis) = kTo > kFrom ? kTo - kFrom : 0;
+    }
+    return made;
+}
+
 } // namespace
 
 std::uint64_t uploadBytesOf(const particles::Frame& frame, std::uint64_t most) {
@@ -304,6 +317,8 @@ struct Particles::State {
     /// The same over the panes, for what lies nearer than they do, and what the
     /// passes of both read.
     std::vector<Layer> nearerLayers;
+    /// The pixels those are drawn in.
+    std::array<std::uint32_t, 4> nearerPart{};
     std::vector<mrhiAccess> layerReads;
     std::array<std::vector<particles::Turn>, (2 * particles::kBodyChannels) + 1> turns;
     std::size_t apart = 0;
@@ -443,14 +458,16 @@ struct Particles::State {
         return with.region.value_or(std::array<std::uint32_t, 4>{0, 0, with.size[0], with.size[1]});
     }
 
-    /// The pixels a body is seen in.
-    [[nodiscard]] std::array<std::uint32_t, 4> pixelsOf(const Seen& body) const noexcept {
+    /// The pixels of what is seen from `least` to `most`, each from -1 to 1 across
+    /// and up the view.
+    [[nodiscard]] std::array<std::uint32_t, 4> pixelsOf(const std::array<float, 2>& least,
+                                                        const std::array<float, 2>& most) const noexcept {
         const std::array<std::uint32_t, 4> kRegion = regionOf();
         std::array<std::uint32_t, 4> made{};
         for (std::size_t axis = 0; axis < 2; ++axis) {
             // Down the picture is down in the view.
-            const float kFrom = axis == 0 ? body.least[0] : -body.most[1];
-            const float kTo = axis == 0 ? body.most[0] : -body.least[1];
+            const float kFrom = axis == 0 ? least[0] : -most[1];
+            const float kTo = axis == 0 ? most[0] : -least[1];
             const auto kSide = static_cast<float>(kRegion.at(2 + axis));
             const float kFirst = std::floor(std::clamp((kFrom + 1) * 0.5F, 0.0F, 1.0F) * kSide);
             const float kLast = std::ceil(std::clamp((kTo + 1) * 0.5F, 0.0F, 1.0F) * kSide);
@@ -520,7 +537,8 @@ struct Particles::State {
                     std::ranges::stable_sort(body, {}, kMaterial);
                 }
                 kLay(body, layer.firstWeighed, layer.weighed);
-                layer.seen = pixelsOf(bodies.at(order.at(at - 1)));
+                const Seen& kBody = bodies.at(order.at(at - 1));
+                layer.seen = pixelsOf(kBody.least, kBody.most);
             }
             kLay(turns.at(2 * at), layer.firstPlain, layer.plain);
             layers.push_back(layer);
@@ -866,7 +884,12 @@ struct Particles::State {
 
     /// The same layers once more, over the panes.
     result::Status declareNearer() {
-        if (layers.empty() || !with.panes.has_value() || !with.panes->nearer) {
+        if (layers.empty() || !with.panes.has_value() || !with.panes->nearer.has_value()) {
+            return {};
+        }
+        const std::array<float, 4>& kOver = *with.panes->nearer;
+        nearerPart = pixelsOf({kOver[0], kOver[1]}, {kOver[2], kOver[3]});
+        if (nearerPart[2] == 0 || nearerPart[3] == 0) {
             return {};
         }
         nearerLayers = layers;
@@ -1011,15 +1034,20 @@ struct Particles::State {
         return {};
     }
 
-    /// Has `pass` draw in a part of its picture alone: left, top, width, height.
+    /// Has `pass` draw in a part of its picture alone: left, top, width, height; and
+    /// of what it draws there only what lies in `shown`.
     result::Status within(mrhiPassId pass, const std::array<std::uint32_t, 4>& part) const {
+        return within(pass, part, part);
+    }
+    result::Status
+    within(mrhiPassId pass, const std::array<std::uint32_t, 4>& part, const std::array<std::uint32_t, 4>& shown) const {
         const mrhiViewport kViewport{.x = static_cast<float>(part[0]),
                                      .y = static_cast<float>(part[1]),
                                      .width = static_cast<float>(part[2]),
                                      .height = static_cast<float>(part[3]),
                                      .minDepth = 0,
                                      .maxDepth = 1};
-        const mrhiScissorRect kScissor{.x = part[0], .y = part[1], .width = part[2], .height = part[3]};
+        const mrhiScissorRect kScissor{.x = shown[0], .y = shown[1], .width = shown[2], .height = shown[3]};
         if (mrhiResult outcome = mrhi_success;
             (outcome = mrhiPass_SetViewport(native, pass, &kViewport)) != mrhi_success ||
             (outcome = mrhiPass_SetScissor(native, pass, &kScissor)) != mrhi_success) {
@@ -1276,7 +1304,9 @@ struct Particles::State {
         return {};
     }
 
-    result::Status recordLayer(const Layer& layer, bool first, mrhiResourceId seenBy) {
+    result::Status recordLayer(const Layer& layer, bool first, bool nearer) {
+        const mrhiResourceId seenBy = nearer ? nearerViewResource : viewResource;
+        const std::array<std::uint32_t, 4> kPart = nearer ? nearerPart : regionOf();
         std::array<mrhiBinding, 24> table = tableOf();
         table[0] = bufferAt(0, seenBy, sizeof(ViewBlock));
         table[15].resource = thickness;
@@ -1286,7 +1316,7 @@ struct Particles::State {
             if (const mrhiResult kOutcome = mrhiPass_Begin(native, *layer.weighing); kOutcome != mrhi_success) {
                 return failed("a lit body could not begin", kOutcome);
             }
-            RAWFRAME_TRY(within(*layer.weighing, regionOf()));
+            RAWFRAME_TRY(within(*layer.weighing, regionOf(), kPart));
             RAWFRAME_TRY(drawTogether(*layer.weighing,
                                       table,
                                       std::span{together}.subspan(layer.firstWeighed, layer.weighed),
@@ -1302,15 +1332,16 @@ struct Particles::State {
         if (const mrhiResult kOutcome = mrhiPass_Begin(native, kPass); kOutcome != mrhi_success) {
             return failed("the particles' drawing could not begin", kOutcome);
         }
-        if (with.region.has_value()) {
-            RAWFRAME_TRY(within(kPass, *with.region));
+        if (with.region.has_value() || nearer) {
+            RAWFRAME_TRY(within(kPass, regionOf(), kPart));
         }
         if (first && ribboned) {
             RAWFRAME_TRY(drawRibbons(kPass, table));
         }
-        if (layer.weighed > 0 && layer.seen[2] > 0 && layer.seen[3] > 0) {
-            RAWFRAME_TRY(putDown(kPass, table, layer.seen));
-            RAWFRAME_TRY(within(kPass, regionOf()));
+        const std::array<std::uint32_t, 4> kSeen = inBoth(layer.seen, kPart);
+        if (layer.weighed > 0 && kSeen[2] > 0 && kSeen[3] > 0) {
+            RAWFRAME_TRY(putDown(kPass, table, kSeen));
+            RAWFRAME_TRY(within(kPass, regionOf(), kPart));
         }
         RAWFRAME_TRY(
             drawTogether(kPass, table, std::span{together}.subspan(layer.firstPlain, layer.plain), std::nullopt));
@@ -1338,14 +1369,14 @@ struct Particles::State {
         RAWFRAME_TRY(recordInto(*sunPasses[0], programs->sun[0], &Together::sunned, std::nullopt));
         RAWFRAME_TRY(recordInto(*sunPasses[1], programs->sun[1], &Together::sunned, sunBodies[0]));
         for (const Layer& kLayer : layers) {
-            RAWFRAME_TRY(recordLayer(kLayer, &kLayer == &layers.front(), viewResource));
+            RAWFRAME_TRY(recordLayer(kLayer, &kLayer == &layers.front(), false));
         }
         return {};
     }
 
     result::Status recordNearer() {
         for (const Layer& kLayer : nearerLayers) {
-            RAWFRAME_TRY(recordLayer(kLayer, &kLayer == &nearerLayers.front(), nearerViewResource));
+            RAWFRAME_TRY(recordLayer(kLayer, &kLayer == &nearerLayers.front(), true));
         }
         return {};
     }

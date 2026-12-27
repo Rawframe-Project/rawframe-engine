@@ -21,8 +21,10 @@ namespace rawframe::render_scene_gpu {
 struct PaneSides {
     /// Some lie past a pane, where it is seen: they are drawn before it.
     bool past = false;
-    /// Some lie nearer than one, where it is seen: they are drawn after it.
-    bool nearer = false;
+    /// Where on the picture some may lie nearer than one: they are drawn after it.
+    /// Least and most across, then up, each from -1 to 1 (least x, least y, most x,
+    /// most y); none where none do.
+    std::optional<std::array<float, 4>> nearer;
 };
 
 /// Of `frame`'s particles and its draws whose mesh is `usable`, by the view's

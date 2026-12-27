@@ -60,6 +60,14 @@ struct ViewBuffers {
     result::Status declare(mrhiDevice* native, std::vector<mrhiAccess>& writes);
     result::Status write(mrhiDevice* native, mrhiPassId upload) const;
 
+    /// Tells its particles' sides of the panes (`paneSidesOf`), once the panes'
+    /// depth can be drawn: until then all go over them.
+    void part(const render_scene::SceneFrame& frame,
+              const std::map<std::uint64_t, const HeldMesh*>& usable,
+              const Pipelines& pipelines,
+              std::uint32_t samples,
+              bool decaled);
+
     /// The lamps as the particles take them, whose shadows `shadows` draws.
     [[nodiscard]] particles_gpu::Lamps particleLamps(const ShadowPasses& shadows) const noexcept;
 

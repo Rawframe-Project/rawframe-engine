@@ -235,26 +235,28 @@ RAWFRAME_TEST(AGlassLiesOverTheSmokeBehindItAndUnderTheNearer) {
     if (!made.has_value() || !framer.has_value()) {
         return;
     }
-    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
-        return render_scene::engineMesh(id);
+    // A pane three meters ahead, drawn as one sees through: gray and thick enough to
+    // hide all behind it, and seen from its back, as a window is from inside. Red
+    // smoke past it, before it, and both, as one body.
+    const auto kPane = leaf(-1);
+    const render_scene_gpu::MeshSource kMeshes = [&kPane](std::uint64_t) {
+        return kPane;
     };
-    // A ball three meters ahead, drawn as one sees through: gray and thick enough to
-    // hide all behind it. Red smoke past it, before it, and both, as one body.
     const std::array<float, 3> kRed = {1, 0.1F, 0.1F};
     const Puff kPast{.color = kRed, .ahead = 8, .thickness = 6, .size = 10};
     const Puff kNearer{.color = kRed, .ahead = 1.4F, .thickness = 6, .size = 0.8F};
-    const auto kSeen = [&](const char* name, const std::vector<Puff>& these, bool ball) {
-        SceneFrame given = puffs(these);
-        if (ball) {
+    const auto kSeen = [&](const char* name, SceneFrame given, bool pane) {
+        if (pane) {
             given.materials.push_back(render_scene::noMaterial());
+            // Double-sided.
+            given.materials.back()[render_scene::kFlagsAt] = 64;
             given.textures.resize(3);
-            render_scene::SceneDraw drawn = box(3, 0.8F, {0.5F, 0.5F, 0.5F, 1}, render_scene::kSphere);
+            render_scene::SceneDraw drawn = box(3, 0.4F, {0.5F, 0.5F, 0.5F, 1}, 1);
             drawn.material = 2;
             given.draws = {drawn};
             seenThrough(given);
         }
-        const auto kPixels =
-            litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        const auto kPixels = drawnWhole(**framer, **made, given, kMeshes);
         const auto kMiddle = kPixels.has_value() ? at(*kPixels, 32, 32) : std::array<int, 3>{-1, -1, -1};
         const auto kBeside = kPixels.has_value() ? at(*kPixels, 32, 18) : std::array<int, 3>{-1, -1, -1};
         std::printf("%s: %d %d %d, beside it %d %d %d\n",
@@ -267,16 +269,25 @@ RAWFRAME_TEST(AGlassLiesOverTheSmokeBehindItAndUnderTheNearer) {
                     kBeside[2]);
         return std::pair{kMiddle, kBeside};
     };
-    // First of all while the smoke's pipelines are still made.
-    static_cast<void>(kSeen("at once", {kPast}, true));
-    const auto [kSmoke, kSmokeBeside] = kSeen("smoke alone", {kPast}, false);
-    const auto [kGlass, kGlassBeside] = kSeen("a glass before it", {kPast}, true);
-    const auto [kOver, kOverBeside] = kSeen("smoke before the glass", {kNearer}, true);
-    const auto [kBoth, kBothBeside] = kSeen("smoke on both sides", {kPast, kNearer}, true);
+    // The first is drawn while the smoke's pipelines are still made.
+    const auto [kGlass, kGlassBeside] = kSeen("a glass before it", puffs({kPast}), true);
+    const auto [kSmoke, kSmokeBeside] = kSeen("smoke alone", puffs({kPast}), false);
+    const auto [kOver, kOverBeside] = kSeen("smoke before the glass", puffs({kNearer}), true);
+    const auto [kBoth, kBothBeside] = kSeen("smoke on both sides", puffs({kPast, kNearer}), true);
     RAWFRAME_EXPECT(kSmoke[0] > kSmoke[1] + 60 && std::abs(kGlass[0] - kGlass[1]) < 8);
     RAWFRAME_EXPECT(kOver[0] > kOver[1] + 60 && kBoth[0] > kBoth[1] + 60);
     // Beside the glass the smoke is what it was.
     for (std::size_t each = 0; each < 3; ++each) {
         RAWFRAME_EXPECT(std::abs(kGlassBeside.at(each) - kSmokeBeside.at(each)) <= 2);
     }
+    // A spark that flew through the glass, slowed by the air: its streak reaches four
+    // times as far back as its speed tells, and its end is before the glass.
+    SceneFrame flown = puffs({}, 4.4F);
+    flown.particles.emitters.back().streak = 0.6F;
+    flown.particles.emitters.back().drag = 4;
+    flown.particles.records.back().size = 1;
+    flown.particles.records.back().through = 0.5F;
+    flown.particles.records.back().velocity = {0, -0.05F, -1};
+    const auto [kStreak, kStreakBeside] = kSeen("a streak through the glass", flown, true);
+    RAWFRAME_EXPECT(kStreak[1] > kStreak[0] + 40);
 }

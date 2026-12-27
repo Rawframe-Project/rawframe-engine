@@ -125,7 +125,8 @@ constexpr std::uint32_t shadesOf(Kind kind) noexcept {
         const Passes kPasses = passesOf(kind, kSurfaced, kBends);
         shades |= bitOf(kPasses.lit) | (kPasses.before.has_value() ? bitOf(*kPasses.before) : 0);
     }
-    return shades;
+    // The panes' own, which tells the particles past them from the nearer.
+    return kind == Kind::Glass ? shades | bitOf(Shade::Depth) : shades;
 }
 
 /// Which of `shades` the engine's own draw for a model of `program`: the depth
@@ -422,6 +423,29 @@ const Asked* Pipelines::programPipeline(
     }
     const Asked& kVariant = kAt->second.variants.at(placeOf(shade, side, decaled, sampled));
     return kVariant.ready ? &kVariant : nullptr;
+}
+
+bool Pipelines::depthsMade(const Runs& panes, bool decaled) const {
+    return std::ranges::all_of(panes, [&](const Run& run) {
+        const auto kHeld = programs.find(run.program);
+        const bool kMoves =
+            run.program != nullptr && run.program->moves && (kHeld == programs.end() || !kHeld->second.refused);
+        const auto kMade = [&](Shade shade, Side side) {
+            return programPipeline(run.program, shade, side, shade != Shade::Depth && decaled, false) != nullptr;
+        };
+        // From both sides as well, where that stands in for its own
+        // (`ModelPasses::settleSides`).
+        return std::ranges::all_of(std::array{run.side, Side::Both}, [&](Side side) {
+            const bool kStandsIn = side != run.side;
+            if (kStandsIn &&
+                (run.side == Side::Front ||
+                 (!kMade(Shade::Glass, side) && sidedPipeline(Shade::Glass, side, decaled, false) == nullptr))) {
+                return true;
+            }
+            return kMoves ? kMade(Shade::Depth, side)
+                          : side == Side::Front || sidedPipeline(Shade::Depth, side, false, false) != nullptr;
+        });
+    });
 }
 
 const Asked* Pipelines::sidedPipeline(Shade shade, Side side, bool decaled, bool sampled) const {

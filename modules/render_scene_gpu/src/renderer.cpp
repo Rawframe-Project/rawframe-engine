@@ -797,7 +797,7 @@ struct SceneRenderer::State {
         // Its levels halved by the bloom's halving, once its pipelines are
         // made, so a rough model blurs what it lets through.
         RAWFRAME_TRY_ASSIGN(const bool kHalving, made(open, kTransmission, kTransmits, Effect::Bloom));
-        now.sides = paneSidesOf(*frame, kUsable, now.block.viewProjection, kSamples);
+        now.part(*frame, kUsable, *pipelines, kSamples, decalAtlas->drawn() > 0);
         // With the ambient occlusion, the reflections, what casts nothing to
         // tell, or mirrors asked about, each point's surface beside its depth.
         RAWFRAME_TRY(models->declare(open.width,

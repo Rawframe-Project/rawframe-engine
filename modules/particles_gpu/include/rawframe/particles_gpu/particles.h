@@ -174,10 +174,12 @@ struct LandMaps {
 
 /// The panes that the host draws after `Particles::declare`: their nearest depth
 /// (reversed-Z, nought where none is). What lies nearer than that is left out, and
-/// drawn by `declareNearer`, where the host says that there may be some.
+/// drawn by `declareNearer` in the part of the view where the host says that there
+/// may be some: least and most across, then up, each from -1 to 1 (least x, least
+/// y, most x, most y).
 struct Panes {
     std::uint64_t depth = 0;
-    bool nearer = false;
+    std::optional<std::array<float, 4>> nearer;
 };
 
 /// What a frame's draws take from the host, each named as
