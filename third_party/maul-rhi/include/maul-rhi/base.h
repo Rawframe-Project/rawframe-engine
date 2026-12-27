@@ -29,7 +29,7 @@ extern "C"
 #define MRHI_VERSION_MINOR 50
 // x-release-please-end
 // x-release-please-start-patch
-#define MRHI_VERSION_PATCH 0
+#define MRHI_VERSION_PATCH 1
 // x-release-please-end
 
 // The binary interface the headers describe, which the root def carries: the
@@ -754,6 +754,14 @@ extern "C"
         // to be written and to be only read; or one draw or dispatch binds two
         // parts that meet, one of which it may write.
         mrhi_diagnosticBindingScope = 171,
+        // A driver refused a frame's submission since the graphics card's own
+        // driver does not make a small program of the library's that the frame
+        // needs: on Direct3D 12 the one that checks the counts of indirect
+        // dispatches, or the one that writes the arguments of indirect draws
+        // whose vertex shader reads the vertex or instance number. Frames
+        // without such work run on. The device does not ask for the program
+        // again; one made anew does.
+        mrhi_diagnosticSubmitKernel = 172,
     };
 
     // A record from an instance's or a device's diagnostic queue.

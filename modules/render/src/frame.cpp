@@ -191,17 +191,27 @@ struct Framer::State {
         }
     }
 
-    /// Takes every record the device's diagnostic queue holds: the limit
-    /// the last of them names, if one does.
-    std::optional<std::string_view> takeLimit() noexcept {
-        std::optional<std::string_view> named;
+    /// What the records of the device's diagnostic queue say of a refusal.
+    struct Refusal {
+        /// The limit the last of them names, if one does.
+        std::optional<std::string_view> limit;
+        /// The driver does not make a small program of the device layer's that
+        /// the frame needs. It is asked once in the device's life, so no later
+        /// frame fares better.
+        bool program = false;
+    };
+
+    /// Takes every record the queue holds.
+    Refusal takeRefusal() noexcept {
+        Refusal refusal;
         mrhiDiagnostic diagnostic{};
         while (mrhiDevice_TakeDiagnostic(native, &diagnostic) == mrhi_success) {
             if (const std::optional<std::string_view> kLimit = limitOf(diagnostic.code); kLimit.has_value()) {
-                named = kLimit;
+                refusal.limit = kLimit;
             }
+            refusal.program = refusal.program || diagnostic.code == mrhi_diagnosticSubmitKernel;
         }
-        return named;
+        return refusal;
     }
 
     /// What the frame begun last took of each limit, kept where it is the
@@ -223,11 +233,17 @@ struct Framer::State {
     }
 
     /// `error`, which a frame call's refusal led to, with the limit the
-    /// device named for it, whoever made the call.
+    /// device named for it, whoever made the call. A program the driver does
+    /// not make is no limit: a frame without room is left out, and the next
+    /// may have it.
     result::Error named(result::Error error) noexcept {
         static_cast<void>(measure());
-        if (const std::optional<std::string_view> kLimit = takeLimit(); kLimit.has_value()) {
-            return std::move(error).withContext("limit", std::string{*kLimit});
+        const Refusal kRefusal = takeRefusal();
+        if (kRefusal.program) {
+            return std::move(error).withContext("driver", "refuses a small program that drawing needs");
+        }
+        if (kRefusal.limit.has_value()) {
+            return std::move(error).withContext("limit", std::string{*kRefusal.limit});
         }
         return error;
     }
@@ -274,7 +290,7 @@ struct Framer::State {
         }
         // What earlier refusals left, the pipelines' among them, is taken,
         // so the queue has room for this frame's and names nothing older.
-        static_cast<void>(takeLimit());
+        static_cast<void>(takeRefusal());
         const mrhiFrameDef kFrameDef = mrhiDefaultFrameDef();
         if (const mrhiResult kBegun = mrhiDevice_BeginFrame(native, &kFrameDef); kBegun != mrhi_success) {
             return std::unexpected<result::Error>{named(failed("a frame could not begin", kBegun).error())};

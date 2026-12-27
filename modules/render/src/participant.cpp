@@ -111,6 +111,10 @@ public:
         settings_->frameTransferBytes = static_cast<std::uint32_t>(kUploadMib << 20U);
         RAWFRAME_TRY_ASSIGN(says_, context.configuration().truth("render.unavailable_says", false));
         log_ = context.configuration().path("render.unavailable_log").value_or("");
+#if defined(_WIN32)
+        // A person reads it, and Windows takes either.
+        std::ranges::replace(log_, '/', '\\');
+#endif
         // A headset's runtime makes the device where one answered.
         if (context.has(kHeadset.name)) {
             RAWFRAME_TRY_ASSIGN(Headset * headset, context.capability(kHeadset));

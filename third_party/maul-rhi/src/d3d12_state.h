@@ -162,6 +162,18 @@ typedef enum mrhiD3d12Indirect
     mrhiD3d12IndirectCount,
 } mrhiD3d12Indirect;
 
+// One of the library's own compute programs: its DXIL, with the root
+// signature embedded in it, the one time D3D12 is asked for it, and what it
+// made: no state where it refused.
+typedef struct mrhiD3d12Kernel
+{
+    const uint8_t* dxil;
+    size_t bytes;
+    ID3D12RootSignature* root;
+    ID3D12PipelineState* state;
+    INIT_ONCE once;
+} mrhiD3d12Kernel;
+
 typedef struct mrhiD3d12Recorder
 {
     ID3D12Device* device;
@@ -260,12 +272,10 @@ typedef struct mrhiD3d12Recorder
     uint32_t placeCount;
     uint32_t placeLimit;
     // The kernel expanding counted draws' records.
-    ID3D12RootSignature* expandRoot;
-    ID3D12PipelineState* expand;
+    const mrhiD3d12Kernel* expand;
     // The kernel guarding indirect dispatches' counts in the scratch
     // buffer, and the device's workgroupsPerDimension.
-    ID3D12RootSignature* guardRoot;
-    ID3D12PipelineState* guard;
+    const mrhiD3d12Kernel* guard;
     uint32_t workgroupsPerDimension;
     // mrhi_errorCapacity once a descriptor ring, the scratch buffer or a
     // command list runs out, which fails the frame, and the budget that

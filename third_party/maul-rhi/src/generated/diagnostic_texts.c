@@ -326,6 +326,8 @@ const char* mrhiGetDiagnosticText(mrhiDiagnosticCode code)
         return TEXT(mrhi_diagnosticPipelineBuild, "A pipeline def's build is none the library knows, or a device was destroyed while a pipeline of it was being built.");
     case mrhi_diagnosticBindingScope:
         return TEXT(mrhi_diagnosticBindingScope, "Storage bindings that may not stand together. A dispatch, or a pass with targets as a whole, binds a buffer or a part of a texture both to be written and to be only read; or one draw or dispatch binds two parts that meet, one of which it may write.");
+    case mrhi_diagnosticSubmitKernel:
+        return TEXT(mrhi_diagnosticSubmitKernel, "A driver refused a frame's submission since the graphics card's own driver does not make a small program of the library's that the frame needs: on Direct3D 12 the one that checks the counts of indirect dispatches, or the one that writes the arguments of indirect draws whose vertex shader reads the vertex or instance number. Frames without such work run on. The device does not ask for the program again; one made anew does.");
     default:
         return "An unknown diagnostic code.";
     }

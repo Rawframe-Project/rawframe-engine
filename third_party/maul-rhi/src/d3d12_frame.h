@@ -101,12 +101,10 @@ typedef struct mrhiD3d12Frames
     // The kernel that expands counted multi-draws' records for pipelines
     // reading the vertex information; every device has it, since a
     // multi-draw without a count needs no feature.
-    ID3D12RootSignature* expandRoot;
-    ID3D12PipelineState* expand;
+    mrhiD3d12Kernel expand;
     // The kernel guarding indirect dispatches' counts, and the device's
     // workgroupsPerDimension it holds them to.
-    ID3D12RootSignature* guardRoot;
-    ID3D12PipelineState* guard;
+    mrhiD3d12Kernel guard;
     uint32_t workgroupsPerDimension;
     ID3D12Resource* zeros;
     // Whether the device fills transients, and the set bytes it then has.
