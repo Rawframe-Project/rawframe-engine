@@ -15,6 +15,7 @@ add_library(rawframe_maul2d_vendor STATIC
     src/ccd.c
     src/chain.c
     src/contact.c
+    src/contact_prepare.c
     src/contact_solver.c
     src/contact_kernel.c
     src/core.c
@@ -40,6 +41,7 @@ add_library(rawframe_maul2d_vendor STATIC
     src/joint_gear.c
     src/joint_kernel.c
     src/kept_contact.c
+    src/kept_lanes.c
     src/joint_motor.c
     src/joint_mouse.c
     src/joint_prismatic.c
