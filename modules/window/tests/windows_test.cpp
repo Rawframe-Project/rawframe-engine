@@ -387,8 +387,9 @@ RAWFRAME_TEST(EachSurfaceGenerationsHandlesAreGivenOnce) {
     Script script{{
         [&](Windows& windows, Script& self) {
             surfaces.watch(self.window);
+            RAWFRAME_EXPECT(testing::setLocales(windows, "tr-TR,en-US").has_value());
             surfaces.update(windows);
-            RAWFRAME_EXPECT(surfaces.states().size() == 1);
+            RAWFRAME_EXPECT(surfaces.states().size() == 1 && surfaces.locales() == "tr-TR,en-US");
             first = surfaces.states()[0].generation;
             RAWFRAME_EXPECT(first != 0);
             const auto kBundle = surfaces.take(self.window);

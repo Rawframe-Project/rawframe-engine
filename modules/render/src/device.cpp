@@ -1,5 +1,6 @@
 #include "rawframe/render/device.h"
 
+#include "cards.h"
 #include "present.h"
 #include "rawframe/execution/companion.h"
 #include "rawframe/render/builds.h"
@@ -112,10 +113,20 @@ private:
     PFN_vkGetInstanceProcAddr entry_ = nullptr;
 };
 
-/// The system's Vulkan devices, each its name and the Vulkan it offers
-/// ("name 1.1.128"), apart by commas: what a machine has when Maul RHI
-/// lists no adapter, which it does for any below Vulkan 1.3. Empty where there is no loader or no device.
-std::string vulkanDevicesSeen() {
+/// A Vulkan device of the system: its name, the Vulkan it offers ("1.1.128"),
+/// whether that is enough for Maul RHI, and whether it is a graphics card: no
+/// rasterizer on the CPU, and none that a virtual machine shows its guest.
+struct VulkanSeen {
+    std::string name;
+    std::string version;
+    bool enough = false;
+    bool card = false;
+};
+
+/// The system's Vulkan devices: what a machine has when Maul RHI lists no
+/// adapter, which it does for any below Vulkan 1.3. None where there is no
+/// loader or no device.
+std::vector<VulkanSeen> vulkanDevicesSeen() {
     VulkanLoader loader;
     if (!loader.open()) {
         return {};
@@ -133,7 +144,7 @@ std::string vulkanDevicesSeen() {
     const auto kRead =
         reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(loader.entry()(instance, "vkGetPhysicalDeviceProperties"));
     const auto kDestroy = reinterpret_cast<PFN_vkDestroyInstance>(loader.entry()(instance, "vkDestroyInstance"));
-    std::string seen;
+    std::vector<VulkanSeen> seen;
     std::array<VkPhysicalDevice, 8> devices{};
     auto count = static_cast<std::uint32_t>(devices.size());
     // VK_INCOMPLETE, a positive result, still lists the first eight.
@@ -141,11 +152,13 @@ std::string vulkanDevicesSeen() {
         for (std::uint32_t at = 0; at < count; ++at) {
             VkPhysicalDeviceProperties properties{};
             kRead(devices.at(at), &properties);
-            seen += seen.empty() ? "" : ", ";
-            seen += std::string{properties.deviceName} + " " +
-                    std::to_string(VK_API_VERSION_MAJOR(properties.apiVersion)) + "." +
-                    std::to_string(VK_API_VERSION_MINOR(properties.apiVersion)) + "." +
-                    std::to_string(VK_API_VERSION_PATCH(properties.apiVersion));
+            seen.push_back({.name = properties.deviceName,
+                            .version = std::to_string(VK_API_VERSION_MAJOR(properties.apiVersion)) + "." +
+                                       std::to_string(VK_API_VERSION_MINOR(properties.apiVersion)) + "." +
+                                       std::to_string(VK_API_VERSION_PATCH(properties.apiVersion)),
+                            .enough = properties.apiVersion >= VK_API_VERSION_1_3,
+                            .card = properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU &&
+                                    properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU});
         }
     }
     if (kDestroy != nullptr) {
@@ -313,6 +326,7 @@ struct Device::State {
     struct Serving {
         mrhiAdapterId id{};
         std::string name;
+        bool software = false;
     };
     std::vector<Serving> serving;
     std::size_t next = 0;
@@ -457,7 +471,7 @@ struct Device::State {
             if (mrhiAdapter_GetInfo(instance, kEach, &info) == mrhi_success &&
                 (settings.adapters != Adapters::Software || info.kind == mrhi_adapterSoftware)) {
                 names.emplace_back(info.name, info.nameLength);
-                serving.push_back({.id = kEach, .name = names.back()});
+                serving.push_back({.id = kEach, .name = names.back(), .software = info.kind == mrhi_adapterSoftware});
             }
         }
         // One refused before, by a search for the best alone, is not tried again.
@@ -466,11 +480,58 @@ struct Device::State {
                 serving.erase(kAt);
             }
         }
-        if (const auto kNamed = adapterNamed(names, settings.adapter); kNamed.has_value()) {
-            const auto kPlace = serving.begin() + static_cast<std::ptrdiff_t>(*kNamed);
-            std::rotate(serving.begin(), kPlace, kPlace + 1);
+        const auto kNamed = adapterNamed(names, settings.adapter);
+        if (!kNamed.has_value() && settings.adapters != Adapters::Software) {
+            refuseUnlisted();
         }
-        return !serving.empty();
+        if (kNamed.has_value()) {
+            const auto kPlace = std::ranges::find(serving, names[*kNamed], &Serving::name);
+            if (kPlace != serving.end()) {
+                std::rotate(serving.begin(), kPlace, kPlace + 1);
+            }
+        }
+        return left();
+    }
+
+    /// Where rasterizers alone are listed, the system's graphics cards that are
+    /// too old for Maul RHI, which leaves them out, count as refused.
+    void refuseUnlisted() {
+        if (!refused.empty() || !std::ranges::all_of(serving, &Serving::software)) {
+            return;
+        }
+#if defined(_WIN32)
+        for (std::string& name : cardsOfWindows()) {
+            refused.push_back({.name = std::move(name),
+                               .why = "no Direct3D 12 device of feature level 12_0 and shader model 6 opens on it: the "
+                                      "card or its driver is too old"});
+        }
+#else
+        for (VulkanSeen& each : vulkanDevicesSeen()) {
+            // One new enough is left out where it cannot present to the window,
+            // as under Xvfb: it refused nothing, and a rasterizer may draw.
+            if (each.card && !each.enough) {
+                refused.push_back({.name = std::move(each.name),
+                                   .why = "it offers Vulkan " + each.version +
+                                          " where 1.3 is needed: the card or its driver is too old"});
+            }
+        }
+#endif
+        if (!refused.empty()) {
+            failure = refuse(result::ErrorClass::Unavailable, RenderError::Device, refused.front().why).error();
+        }
+    }
+
+    /// Whether one is left that may be tried. After a GPU that made no device no
+    /// rasterizer on the CPU is, unless the settings ask for one.
+    bool left() {
+        const bool kNone =
+            settings.adapters != Adapters::Software && std::ranges::any_of(refused, [](const RefusedAdapter& each) {
+                return !each.software;
+            });
+        while (kNone && next < serving.size() && serving[next].software) {
+            ++next;
+        }
+        return next < serving.size();
     }
 
     /// Asks for the adapters: the best one alone at first, where nothing asks
@@ -501,7 +562,7 @@ struct Device::State {
     /// the last one's refusal where there is no other.
     result::Status openNext() {
         for (;;) {
-            if (next == serving.size()) {
+            if (!left()) {
                 return search();
             }
             chosen = serving[next++].id;
@@ -520,9 +581,10 @@ struct Device::State {
         for (const result::ContextField& each : why.context()) {
             reason.append(": ").append(each.value);
         }
-        refused.push_back({.name = serving[next - 1].name, .why = std::move(reason)});
+        refused.push_back(
+            {.name = serving[next - 1].name, .why = std::move(reason), .software = serving[next - 1].software});
         adapter.reset();
-        if (next < serving.size() || !searchedAll) {
+        if (left() || !searchedAll) {
             failure = why.clone();
             return true;
         }
@@ -566,8 +628,12 @@ struct Device::State {
                 return fail(failure->clone());
             }
             result::Error none = refuse(result::ErrorClass::NotFound, RenderError::NoAdapter, noneWhy()).error();
-            if (const std::string kSeen = vulkanDevicesSeen(); !kSeen.empty()) {
-                none = std::move(none).withContext("vulkan", kSeen);
+            std::string seen;
+            for (const VulkanSeen& kEach : vulkanDevicesSeen()) {
+                seen += (seen.empty() ? "" : ", ") + kEach.name + " " + kEach.version;
+            }
+            if (!seen.empty()) {
+                none = std::move(none).withContext("vulkan", seen);
             }
             return fail(std::move(none));
         }

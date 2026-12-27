@@ -195,7 +195,9 @@ bool writeNative(const Exported& exported, const std::array<fs::path, 4>& progra
         "# cannot keep up.\n"
         "scene.render_scale_least_percent = 50\n"
         "# No picture read back: that is for tests.\n"
-        "render.read_every = 0\n" +
+        "render.read_every = 0\n"
+        "# Where no graphics card can be used the player is told, and the game ends.\n"
+        "render.unavailable_says = true\nrender.unavailable_log = client.log\n" +
         partsLeftOut() +
         "# The player's settings kept beside it between runs, the graphics\n"
         "# driver's compiled pipelines, and the effects its views wanted, so a\n"

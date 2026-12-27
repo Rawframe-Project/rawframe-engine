@@ -59,6 +59,7 @@ void Surfaces::update(const Windows& windows) {
             if (auto bundle = windows.handles(state.window); bundle.has_value()) {
                 pending = std::move(*bundle);
                 read = state.generation;
+                locales_ = windows.preferredLocales();
             }
         }
         states_[kept] = state;

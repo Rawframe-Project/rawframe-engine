@@ -44,6 +44,9 @@ namespace rawframe::window::testing {
 /// first. Superseded and Cancelled are the window system's own answers.
 [[nodiscard]] result::Status answer(Windows& windows, RequestKind kind, Outcome outcome);
 
+/// Sets the languages the person prefers (`Windows::preferredLocales`).
+[[nodiscard]] result::Status setLocales(Windows& windows, std::string_view locales);
+
 /// Sets the clock that stamps every record; it never goes back.
 [[nodiscard]] result::Status setTime(Windows& windows, std::uint64_t timeNs);
 

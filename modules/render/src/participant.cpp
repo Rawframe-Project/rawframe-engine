@@ -8,6 +8,7 @@
 #include "rawframe/render/headset.h"
 #include "rawframe/render/registrar.h"
 #include "rawframe/window/windows.h"
+#include "unavailable.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -16,7 +17,9 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #if RAWFRAME_FILE_SYSTEM
@@ -32,6 +35,8 @@ constexpr diagnostics::EventIdentity kAdapterNotFound{"render", "adapter_not_fou
 constexpr diagnostics::EventIdentity kAdapterRefused{"render", "adapter_refused"};
 constexpr diagnostics::EventIdentity kUnavailable{"render", "device_unavailable"};
 constexpr diagnostics::EventIdentity kLost{"render", "device_lost"};
+constexpr diagnostics::EventIdentity kPlayerTold{"render", "player_told"};
+constexpr diagnostics::EventIdentity kPlayerNotTold{"render", "player_not_told"};
 constexpr diagnostics::EventIdentity kSurfaceMade{"render", "surface_made"};
 constexpr diagnostics::EventIdentity kSurfaceFailed{"render", "surface_failed"};
 constexpr diagnostics::EventIdentity kSubstituted{"render", "present_policy_substituted"};
@@ -104,6 +109,7 @@ public:
         }
         settings_->frameTransferBytes = static_cast<std::uint32_t>(kUploadMib << 20U);
         RAWFRAME_TRY_ASSIGN(says_, context.configuration().truth("render.unavailable_says", false));
+        log_ = context.configuration().path("render.unavailable_log").value_or("");
         // A headset's runtime makes the device where one answered.
         if (context.has(kHeadset.name)) {
             RAWFRAME_TRY_ASSIGN(Headset * headset, context.capability(kHeadset));
@@ -165,6 +171,24 @@ public:
     }
 
     void stop() noexcept override {
+        // On the main thread, while the windows are still there.
+        if (says_ && ended_.has_value()) {
+            ended_->vulkan = settings_->vulkan != nullptr;
+            const result::Status kShown =
+                window::showMessage(messageOf(*ended_, windows_ != nullptr ? windows_->locales() : std::string_view{}));
+            // The launcher reads this one, and leaves out a box of its own.
+            if (kShown.has_value()) {
+                emitter_.log(diagnostics::Severity::Info,
+                             kPlayerTold,
+                             "the player was told in a message why the program ends",
+                             {});
+            } else {
+                emitter_.log(diagnostics::Severity::Warning,
+                             kPlayerNotTold,
+                             "no box could say why nothing is drawn",
+                             {diagnostics::field("reason", std::string{kShown.error().description()})});
+            }
+        }
         if (device_ == nullptr) {
             unasked();
             return;
@@ -209,6 +233,12 @@ public:
 
     std::optional<std::string> failure() const override {
         return failure_;
+    }
+
+    void stopped(std::string why) noexcept override {
+        if (!ended_.has_value() && device_ != nullptr && device_->adapter().has_value()) {
+            ended_ = Unavailable{.card = device_->adapter()->name, .stopped = true, .why = std::move(why), .log = log_};
+        }
     }
 
     std::span<const window::SurfaceState> windows() const noexcept override {
@@ -307,8 +337,6 @@ private:
         if (!settings_.has_value()) {
             return;
         }
-        // What opens the device may say in a box of the system's own why none
-        // could be had, which only the main thread shows.
         if (windows_ == nullptr) {
             context_->keepInRow(captures_ || !opened_);
             return;
@@ -389,7 +417,7 @@ private:
             const auto kOpen = device_->open();
             for (; refusedSaid_ < device_->refusedAdapters().size(); ++refusedSaid_) {
                 const RefusedAdapter& refused = device_->refusedAdapters()[refusedSaid_];
-                emitter_.log(diagnostics::Severity::Warning,
+                emitter_.log(diagnostics::Severity::Error,
                              kAdapterRefused,
                              "a graphics card made no device: the next one is tried, if there is one",
                              {diagnostics::field("adapter", refused.name), diagnostics::field("why", refused.why)});
@@ -414,9 +442,12 @@ private:
                              "no graphics card has the name render.adapter asks for: the usual one is used",
                              {diagnostics::field("wanted", settings_->adapter), diagnostics::field("found", found)});
             }
-            emitter_.log(diagnostics::Severity::Info,
+            // A picture or two a second, where nobody asked for it.
+            const bool kSlow = device_->adapter()->software && settings_->adapters != Adapters::Software;
+            emitter_.log(kSlow ? diagnostics::Severity::Warning : diagnostics::Severity::Info,
                          kReady,
-                         "the device is ready",
+                         kSlow ? "the device is ready, but the processor draws: no graphics card could be used"
+                               : "the device is ready",
                          {diagnostics::field("adapter", device_->adapter()->name),
                           diagnostics::field("found", found),
                           diagnostics::field("software", device_->adapter()->software),
@@ -428,6 +459,7 @@ private:
         if (!lostSeen_ && device_->lost()) {
             lostSeen_ = true;
             emitter_.log(diagnostics::Severity::Error, kLost, "the device was lost: nothing more is drawn", {});
+            stopped("the device was lost");
             // A lost device is the presentation's end, and the Host's policy
             // a client's exit.
             if (context_ != nullptr) {
@@ -498,26 +530,22 @@ private:
         for (const result::ContextField& each : error.context()) {
             seen = each.key == "vulkan" ? std::string_view{each.value} : seen;
         }
-        emitter_.log(diagnostics::Severity::Warning,
+        emitter_.log(diagnostics::Severity::Error,
                      kUnavailable,
                      "no device could be had: nothing is drawn",
                      {diagnostics::field("reason", std::string{error.description()}),
                       diagnostics::field("vulkanDevices", std::string{seen})});
         failure_ = std::string{error.description()} +
                    (seen.empty() ? std::string{} : " (the system's Vulkan devices: " + std::string{seen} + ")");
-        // Said where nothing else can be: the device a program draws
-        // its every word with is the one missing.
-        if (says_ && !said_) {
-            said_ = true;
-            static_cast<void>(window::showMessage(window::Message{
-                .title = "The graphics card could not start",
-                .text = "Nothing can be drawn: " + *failure_ +
-                        ".\n\nIt needs a GPU with Vulkan 1.3 (Direct3D 12 on Windows).\n\nWhat to try:\n"
-                        "1. Update the graphics driver from its maker's site.\n"
-                        "2. On a laptop with two GPUs, choose the faster one for this program.\n"
-                        "3. Work without a view: rawframe-author and rawframe-cook make and cook a game "
-                        "from its text documents.",
-                .kind = window::Message::Kind::Error}));
+        // Of several cards the first: the one that should have drawn. Told as
+        // the program ends, which one that is nothing without its view does.
+        const std::span<const RefusedAdapter> kRefused =
+            device_ != nullptr ? device_->refusedAdapters() : std::span<const RefusedAdapter>{};
+        ended_ = Unavailable{.card = kRefused.empty() ? std::string{} : kRefused.front().name,
+                             .why = kRefused.empty() ? *failure_ : kRefused.front().why,
+                             .log = log_};
+        if (says_ && context_ != nullptr) {
+            context_->reportHealth(composition::Health::Unhealthy, "device_unavailable");
         }
     }
 
@@ -584,7 +612,10 @@ private:
     std::size_t cacheRead_ = 0;
     bool cacheTooLarge_ = false;
     bool says_ = false;
-    bool said_ = false;
+    /// The log's file, which the message names.
+    std::string log_;
+    /// Why nothing is drawn any more, told as the program ends.
+    std::optional<Unavailable> ended_;
     /// How many adapters that made no device were told in the log.
     std::size_t refusedSaid_ = 0;
     std::optional<std::string> failure_;
