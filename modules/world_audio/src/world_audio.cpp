@@ -49,6 +49,8 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, WorldAudioE
 /// An emitter as the owner follows it between updates.
 struct Tracked {
     std::optional<audio::Instance> continuous;
+    /// What its cues began and has not ended.
+    std::vector<audio::Instance> cued;
     base::Steps cues;
     std::uint8_t despawn = kStop;
     /// The sound it plays, by index in the Sounds.
@@ -331,6 +333,8 @@ struct WorldAudio::State {
         }
         if (continuous) {
             follow.continuous = *instance;
+        } else {
+            follow.cued.push_back(*instance);
         }
     }
 
@@ -384,6 +388,21 @@ struct WorldAudio::State {
             }
             const std::uint32_t kCues = follow.cues.to(kEmitter.cue, shown);
             follow.cues.take(kEmitter.cue, shown);
+            // An emitter without a pose sounds where the listener is.
+            const auto kPlace = placeOf(world, kEntity);
+            const std::optional<audio::Position> kAt =
+                kPlace ? std::optional{kPlace->position} : (heard ? std::optional{heard->position} : std::nullopt);
+            const std::optional<audio::Position> kFacing = kPlace ? std::optional{kPlace->forward} : std::nullopt;
+            const audio::Position kShifted = kPlace ? kPlace->shifted : audio::Position{};
+            // What it was cued to play goes with it, whatever it plays next.
+            std::erase_if(follow.cued, [this](audio::Instance each) {
+                return sounds->state(each) == audio::InstanceState::Finished;
+            });
+            for (const audio::Instance kEach : follow.cued) {
+                if (kAt) {
+                    sounds->move(kEach, *kAt, kFacing, kShifted);
+                }
+            }
             // Sound nought is none: an emitter that is quiet for now.
             if (kEmitter.sound == 0) {
                 continue;
@@ -394,11 +413,6 @@ struct WorldAudio::State {
                 continue;
             }
             follow.sound = *kSound;
-            // An emitter without a pose sounds where the listener is.
-            const auto kPlace = placeOf(world, kEntity);
-            const std::optional<audio::Position> kAt =
-                kPlace ? std::optional{kPlace->position} : (heard ? std::optional{heard->position} : std::nullopt);
-            const std::optional<audio::Position> kFacing = kPlace ? std::optional{kPlace->forward} : std::nullopt;
             Parameters given;
             for (const schema::ComponentRuntimeId kEach : parameters) {
                 if (const void* const kSaid = world.getErased(kEntity, kEach); kSaid != nullptr) {
@@ -430,7 +444,7 @@ struct WorldAudio::State {
                 follow.continuous.reset();
             } else if (follow.continuous) {
                 if (kAt) {
-                    sounds->move(*follow.continuous, *kAt, kFacing, kPlace ? kPlace->shifted : audio::Position{});
+                    sounds->move(*follow.continuous, *kAt, kFacing, kShifted);
                 }
                 sounds->give(*follow.continuous, given);
             }
