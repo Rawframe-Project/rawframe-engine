@@ -76,12 +76,15 @@ struct PastWindows {
 /// Of the probe at `at` of `frame`, whose light `block` has and whose probes are
 /// drawn as `shown`, in their order. The rooms after it
 /// whose boxes hold its middle are about it, but for as many of the first as its
-/// picture was taken in; `known` has the outlooks by their pictures.
+/// picture was taken in; `known` has the outlooks by their pictures. What a way
+/// meets past them goes on so into the room that begins there, and the next, to
+/// the last window of a row: a tunnel in several pictures is open at its mouth
+/// alone.
 [[nodiscard]] PastWindows pastWindows(const render_scene::SceneFrame& frame,
                                       std::span<const ShownPicture> shown,
                                       std::size_t at,
                                       const std::map<std::uint64_t, Outlook>& known,
-                                      const FrameBlock& block) noexcept;
+                                      const FrameBlock& block);
 
 /// What stands outside gives back, over π, into `block`: under a sky with a
 /// picture what fields, woods and bare earth do on the mean, half of it lying and

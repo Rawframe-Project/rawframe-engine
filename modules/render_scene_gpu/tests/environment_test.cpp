@@ -385,6 +385,15 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     frame.probes = {opening, hall};
     kNamed();
     const std::array<int, 3> kInHall = kCenter(frame);
+    // And in the room that begins behind the open wall, that room.
+    render_scene::SceneProbe behind = kGreenRoomProbe;
+    behind.position = {0, 0, 2};
+    behind.environment = kBlue;
+    frame.probes = {opening, behind};
+    kNamed();
+    const std::array<int, 3> kNextRoom = kCenter(frame);
+    print("the next room", kNextRoom);
+    RAWFRAME_EXPECT(mostly(kNextRoom, 2));
     opening.environment = kBothOpen;
     frame.probes = {opening, hall};
     kNamed();
