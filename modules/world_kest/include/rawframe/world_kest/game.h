@@ -737,6 +737,13 @@ struct GameModApi {
     std::vector<GameExtensionPoint> points;
 };
 
+/// A setting of the engine's that the game sets for itself (settings.h), from
+/// a `setting <key> <value>` line.
+struct GameSetting {
+    std::string key;
+    std::string value;
+};
+
 struct GameDescription {
     std::string program;
     std::vector<GameComponent> components;
@@ -858,6 +865,7 @@ struct GameDescription {
     /// loads (loading_picture.h), from a `loading <file>` line; empty for the
     /// engine's own ground and bar.
     std::string loading;
+    std::vector<GameSetting> settings;
     /// From `label <16 hex digits> <table> <key> [<argument>]` lines, each
     /// table one a `text` line names.
     std::vector<GameLabel> labels;

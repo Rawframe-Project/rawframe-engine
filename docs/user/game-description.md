@@ -15,6 +15,7 @@ A game is a Kest program and a game description, `<name>.game`: lines the engine
 - [Assets](#assets)
 - [Text and UI](#text-and-ui)
 - [Saves, admission and mods](#saves-admission-and-mods)
+- [Settings of the game's own](#settings-of-the-games-own)
 
 ## A small game
 
@@ -134,6 +135,7 @@ Each names a source beside the description by the identity components use for it
 | `text <file>` | A string table or its translations ([localization](localization.md)). |
 | `locale <tag>` | The project's default locale. |
 | `label <16 hex digits> <table> <key> [<argument>]` | Words a UI node shows, by key. |
+| `setting <key> <value>` | One of the engine's settings, as this game needs it ([below](#settings-of-the-games-own)). |
 | `loading <file>` | What a player sees while the game loads ([UI](ui.md#a-loading-picture-of-the-games-own)). |
 | `ui <file> [designed <width> <height> [least <times>]]` | The UI document: which nodes nest in which, how they start and what they show ([UI](ui.md)). `designed` names the view it is made for, and it is drawn larger or smaller with the player's, never under `least` times its size. |
 | `styles <file>` | The UI's style classes. |
@@ -150,3 +152,32 @@ Each names a source beside the description by the identity components use for it
 | `approve <publisher/name>` | A mod a curated game approves. |
 | `extension <name> data\|event\|service\|replacement ...` | An extension point. |
 | `prefer <point> <publisher/name>...` | Which mod keeps an exclusive point when several claim it. |
+
+## Settings of the game's own
+
+A game made with other settings than the engine's defaults names them, so that whoever plays it or runs a server for it gets the game its makers saw:
+
+```
+setting scene.shadow_side 2048
+setting kest.fuel_per_system 1000000
+```
+
+**The order:** the engine's default, then the game's `setting`, then `server.conf` or `client.conf`, then the command line. The host and the player have the last word.
+
+| A game may set | Values |
+|---|---|
+| `kest.fuel_per_system`, `kest.heap_bytes` | 1,000 to 100,000,000 steps; 65,536 bytes to 1 GiB |
+| `kest.sample_fuel`, `kest.sample_heap_bytes` | 1,000 to 10,000,000 steps; 65,536 bytes to 16 MiB |
+| `kest.admission_fuel`, `kest.admission_heap_bytes` | 1,000 to 1,000,000 steps; 65,536 bytes to 16 MiB |
+| `kest.prediction_heap_bytes` | 65,536 bytes to 64 MiB |
+| `scene.shadow_cascades`, `scene.shadow_side` | 0 to 4; 64 to 4,096 |
+| `scene.shadow_filter` | `hardware`, `soft`, `contact_hardening` |
+| `scene.light_shadow_side` | 0, 512, 1024, 2048, 4096, 8192 |
+| `scene.anti_aliasing`, `scene.msaa_samples` | `taa`, `fxaa`, `msaa`, `off`; 2 or 4 |
+| `scene.texture_budget_mib` | 16 to 4,096 |
+| `replication.compensated_lag_ms` | 0 to 1,000 |
+| `replication.state_rate` | 0 to 1,000,000; more than the World has ticks a second is every tick |
+
+A game may ask for less than a person may: it runs on machines that are not its maker's, and for whoever knocks at a server. Whoever wants more for a game sets it in their own `client.conf` or `server.conf`, whose ranges are wider. A client predicts with 1,000,000 steps at most, whatever `kest.fuel_per_system` says, so a predicted system stays below that for one player.
+
+What each means is on the pages of [the client's settings](exporting.md) and [the server's](dedicated-server.md#configuration). Any other key is an error that names its line, in the cook too: paths, addresses, keys and logs are the host's or the player's, how many players there are and how much each is sent is paid for by the host, and what a mod's code may use is not the game's to widen.

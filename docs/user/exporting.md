@@ -48,7 +48,7 @@ The web client and its page files are found under `<tools>/web/` unless named (`
 
 ## The picture
 
-A native client reads its settings from `client.conf` beside it, and a phone's from `game/client.conf`. These lines set how the 3D scene is drawn; a value out of range stops the client with a record naming it.
+A native client reads its settings from `client.conf` beside it, and a phone's from `game/client.conf`. They stand over what the game [sets for itself](game-description.md#settings-of-the-games-own). These lines set how the 3D scene is drawn; a value out of range stops the client with a record naming it.
 
 | Setting | Meaning |
 |---|---|

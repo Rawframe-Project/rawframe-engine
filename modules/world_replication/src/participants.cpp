@@ -111,9 +111,13 @@ public:
         // State at most so many times a second, every tick by default; the
         // period is the whole number of ticks that keeps under the rate.
         const world::TickRate kRate = simulation_->rate();
-        RAWFRAME_TRY_ASSIGN(const std::uint64_t kStateRate,
-                            context.configuration().unsignedInteger("replication.state_rate", 0));
         const std::uint64_t kTicksPerSecond = kRate.ticks / kRate.seconds;
+        // A game does not know at what rate its World is run: more than it has
+        // ticks is every tick. The host's own is refused below.
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kStateRate,
+                            context.configuration().unsignedInteger(
+                                "replication.state_rate",
+                                std::min(plan->setting("replication.state_rate").value_or(0), kTicksPerSecond)));
         if (kStateRate > kTicksPerSecond) {
             return missing("replication.state_rate is at most the World's tick rate");
         }
@@ -131,8 +135,10 @@ public:
         // Over a link slowed on purpose its own player plays as from elsewhere.
         const std::size_t kOwnPerPublish = std::max(static_cast<std::size_t>(kPerPublish),
                                                     transport->slowed() ? std::size_t{0} : kOwnStateBytesPerPublish);
-        RAWFRAME_TRY_ASSIGN(const std::uint64_t kCompensated,
-                            context.configuration().unsignedInteger("replication.compensated_lag_ms", 250));
+        RAWFRAME_TRY_ASSIGN(
+            const std::uint64_t kCompensated,
+            context.configuration().unsignedInteger("replication.compensated_lag_ms",
+                                                    plan->setting("replication.compensated_lag_ms").value_or(250)));
         if (kCompensated > 1000) {
             return missing("replication.compensated_lag_ms is at most 1000");
         }

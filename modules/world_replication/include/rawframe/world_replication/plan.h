@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 
 namespace rawframe::world_replication {
 
@@ -88,6 +89,12 @@ public:
     /// The components a client shows remote entities' values of between
     /// states; empty for a game that shows every state as it arrives.
     [[nodiscard]] virtual std::span<const schema::ComponentTypeId> interpolatedComponents() const noexcept = 0;
+    /// What the game sets a `replication.*` key to, where the process is not
+    /// configured with it; none for a key it leaves alone.
+    [[nodiscard]] virtual std::optional<std::uint64_t> setting(std::string_view key) const noexcept {
+        static_cast<void>(key);
+        return std::nullopt;
+    }
     /// Whether each command carries the moment its client saw.
     [[nodiscard]] virtual bool perceivedInput() const noexcept = 0;
     /// Who is sent what: none for a game whose every entity every

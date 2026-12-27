@@ -77,7 +77,15 @@ public:
     result::Status load(composition::ParticipantContext& context) {
         // Its keys are read first, so a scene left idle does not leave them
         // unread.
-        RAWFRAME_TRY_ASSIGN(const SceneConfiguration kConfigured, readConfiguration(context.configuration()));
+        const world_kest::GameFiles* files = nullptr;
+        if (context.has(world_kest::kGameFiles.name)) {
+            RAWFRAME_TRY_ASSIGN(files, context.capability(world_kest::kGameFiles));
+        }
+        const bool kNamed = files != nullptr && files->named();
+        RAWFRAME_TRY_ASSIGN(const SceneConfiguration kConfigured,
+                            readConfiguration(context.configuration(),
+                                              kNamed ? std::span{files->description().settings}
+                                                     : std::span<const world_kest::GameSetting>{}));
         const std::optional<std::size_t> client = kConfigured.client;
         width_ = kConfigured.width;
         height_ = kConfigured.height;
@@ -97,11 +105,7 @@ public:
         if (context.has(world_kest::kPresentedDrawings.name)) {
             RAWFRAME_TRY_ASSIGN(drawings_, context.capability(world_kest::kPresentedDrawings));
         }
-        if (!context.has(world_kest::kGameFiles.name) || !context.has(world_replication::kClientWorlds.name)) {
-            return {};
-        }
-        RAWFRAME_TRY_ASSIGN(const world_kest::GameFiles* files, context.capability(world_kest::kGameFiles));
-        if (!files->named()) {
+        if (!kNamed || !context.has(world_replication::kClientWorlds.name)) {
             return {};
         }
         std::string report;

@@ -4,6 +4,7 @@
 #include "rawframe/input_kest/registrar.h"
 #include "rawframe/input_kest/sources.h"
 #include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/settings.h"
 #include "rawframe/world_replication/client_worlds.h"
 #include "rawframe/world_replication/plan.h"
 
@@ -112,10 +113,11 @@ public:
                                     "input.pairing is merged, keyboard_first, or gamepads");
             }
         }
+        const world_kest::Settings kSettings{configuration, game->description().settings};
         RAWFRAME_TRY_ASSIGN(settings.limits.heapBytes,
-                            configuration.unsignedInteger("kest.sample_heap_bytes", settings.limits.heapBytes));
+                            kSettings.unsignedInteger("kest.sample_heap_bytes", settings.limits.heapBytes));
         RAWFRAME_TRY_ASSIGN(settings.limits.fuelPerCall,
-                            configuration.unsignedInteger("kest.sample_fuel", settings.limits.fuelPerCall));
+                            kSettings.unsignedInteger("kest.sample_fuel", settings.limits.fuelPerCall));
         RAWFRAME_TRY_ASSIGN(sources_, makeInputSources(settings));
         return {};
     }

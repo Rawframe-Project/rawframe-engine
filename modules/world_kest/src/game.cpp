@@ -13,6 +13,7 @@
 #include "rawframe/world_animation/components.h"
 #include "rawframe/world_kest/errors.h"
 #include "rawframe/world_kest/layouts.h"
+#include "rawframe/world_kest/settings.h"
 #include "rawframe/world_replication/client_worlds.h"
 #include "rawframe/world_replication/perception.h"
 #include "waypoints.h"
@@ -244,6 +245,14 @@ result::Result<GameDescription> parseGame(std::string_view text) {
                     number, WorldKestError::BadGameLine, "a game names one styles document, `styles <file>`");
             }
             game.styles = kWords[1];
+        } else if (kKeyword == "setting") {
+            if (kWords.size() != 3 || std::ranges::contains(game.settings, kWords[1], &GameSetting::key)) {
+                return badLine(number, "a game sets a key once, `setting <key> <value>`");
+            }
+            if (const auto kWhy = settingRefused(kWords[1], kWords[2]); kWhy.has_value()) {
+                return badLine(number, *kWhy);
+            }
+            game.settings.push_back({.key = std::string{kWords[1]}, .value = std::string{kWords[2]}});
         } else if (kKeyword == "loading") {
             if (!game.loading.empty() || kWords.size() != 2) {
                 return badLine(

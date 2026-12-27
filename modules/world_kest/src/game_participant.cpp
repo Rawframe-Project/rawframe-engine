@@ -37,6 +37,7 @@
 #include "rawframe/world_kest/log_doors.h"
 #include "rawframe/world_kest/registrar.h"
 #include "rawframe/world_kest/replication.h"
+#include "rawframe/world_kest/settings.h"
 #include "rawframe/world_kest/sound_doors.h"
 #include "rawframe/world_kest/view_doors.h"
 #include "rawframe/world_replication/perception.h"
@@ -54,6 +55,7 @@
 #include "winds.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -367,12 +369,13 @@ public:
         if (winds_ != nullptr && physics2d_.has_value()) {
             physics2d_->air = winds_->field();
         }
-        RAWFRAME_TRY_ASSIGN(const std::uint64_t kHeap, configuration.unsignedInteger("kest.heap_bytes", 64U << 20U));
+        const Settings kSettings{configuration, game_.settings};
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kHeap, kSettings.unsignedInteger("kest.heap_bytes", 64U << 20U));
         // Half a million steps: about 3.5 ms of a spinning loop here, so a
         // system that runs away is stopped within the 8 ms
         // containment with room for a slower machine, and deterministically.
         // The crowd's busiest system takes a few tens of thousands.
-        RAWFRAME_TRY_ASSIGN(const std::uint64_t kFuel, configuration.unsignedInteger("kest.fuel_per_system", 500'000));
+        RAWFRAME_TRY_ASSIGN(const std::uint64_t kFuel, kSettings.unsignedInteger("kest.fuel_per_system", 500'000));
         RAWFRAME_TRY_ASSIGN(systems_,
                             KestSystems::create(KestSystemsSettings{
                                 .program = program_,
@@ -385,9 +388,9 @@ public:
                                 .staging = staging_}));
         if (!game_.admission.empty()) {
             RAWFRAME_TRY_ASSIGN(const std::uint64_t kAdmissionHeap,
-                                configuration.unsignedInteger("kest.admission_heap_bytes", 1U << 20U));
+                                kSettings.unsignedInteger("kest.admission_heap_bytes", 1U << 20U));
             RAWFRAME_TRY_ASSIGN(const std::uint64_t kAdmissionFuel,
-                                configuration.unsignedInteger("kest.admission_fuel", 100'000));
+                                kSettings.unsignedInteger("kest.admission_fuel", 100'000));
             admissionLimits_ = kest::MachineLimits{.heapBytes = static_cast<std::size_t>(kAdmissionHeap),
                                                    .fuelPerCall = kAdmissionFuel};
             RAWFRAME_TRY_ASSIGN(admission_, KestAdmission::create(program_, game_.admission, admissionLimits_));
@@ -680,6 +683,16 @@ public:
     const std::optional<world_replication::ComponentCodec>& input() const noexcept override {
         return input_;
     }
+    std::optional<std::uint64_t> setting(std::string_view key) const noexcept override {
+        const auto kFound = std::ranges::find(game_.settings, key, &GameSetting::key);
+        std::uint64_t value = 0;
+        if (kFound == game_.settings.end() ||
+            std::from_chars(kFound->value.data(), kFound->value.data() + kFound->value.size(), value).ec !=
+                std::errc{}) {
+            return std::nullopt;
+        }
+        return value;
+    }
     network::Fingerprint game() const noexcept override {
         return fingerprint_;
     }
@@ -968,8 +981,9 @@ private:
         predictedPhysics_ = std::move(plan.physics2d);
         predictedPhysics3d_ = std::move(plan.physics3d);
         level_ = std::move(plan.level);
-        RAWFRAME_TRY_ASSIGN(const std::uint64_t kHeap,
-                            configuration.unsignedInteger("kest.prediction_heap_bytes", 4U << 20U));
+        RAWFRAME_TRY_ASSIGN(
+            const std::uint64_t kHeap,
+            (Settings{configuration, game_.settings}.unsignedInteger("kest.prediction_heap_bytes", 4U << 20U)));
         predictionLimits_ = kest::MachineLimits{.heapBytes = static_cast<std::size_t>(kHeap), .fuelPerCall = 1'000'000};
         return {};
     }
