@@ -353,7 +353,7 @@ bool Pipelines::wantPrograms(const render_scene::SceneFrame& frame, bool decaled
     const std::vector<Wanted> kWanted = wantedOf(frame, plants);
     drawsNothing = frame.draws.empty() && plants.empty();
     std::vector<std::size_t> order(frame.programs.size());
-    std::ranges::iota(order, std::size_t{0});
+    std::iota(order.begin(), order.end(), std::size_t{0});
     std::ranges::stable_sort(order, {}, [&kWanted](std::size_t place) {
         return kWanted[place].turn;
     });
