@@ -13,6 +13,7 @@
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/layouts.h"
 #include "rawframe/world_kest/loading_picture.h"
+#include "rawframe/world_kest/settings.h"
 #include "rawframe/world_kest/spawn_scene.h"
 
 #include <algorithm>
@@ -757,6 +758,38 @@ RAWFRAME_TEST(ANavigationLineNamesItsAgentAndNeedsThreeDimensions) {
     }
     RAWFRAME_EXPECT(refusedAt("program p.kest\nphysics2d\nnavigation\n", WorldKestError::BadGameLine, "3"));
     RAWFRAME_EXPECT(refusedAt("program p.kest\nnavigation\n", WorldKestError::BadGameLine, "2"));
+}
+
+RAWFRAME_TEST(AGamesSettingsStandUnderTheProcesssOwn) {
+    const auto kGame =
+        parseGame("program p.kest\nsetting scene.shadow_side 2048\nsetting scene.shadow_filter hardware\n"
+                  "setting kest.fuel_per_system 1000000\n");
+    const auto kGiven = composition::Configuration::parse("scene.shadow_side = 512\nscene.shadow_filter = soft\n");
+    const auto kNothing = composition::Configuration::parse("");
+    RAWFRAME_EXPECT(kGame.has_value() && kGiven.has_value() && kNothing.has_value());
+    if (kGame.has_value() && kGiven.has_value() && kNothing.has_value()) {
+        const world_kest::Settings kOver{*kGiven, kGame->settings};
+        const world_kest::Settings kAlone{*kNothing, kGame->settings};
+        RAWFRAME_EXPECT(kOver.unsignedInteger("scene.shadow_side", 1024) == 512U &&
+                        kAlone.unsignedInteger("scene.shadow_side", 1024) == 2048U);
+        RAWFRAME_EXPECT(kOver.text("scene.shadow_filter") == "soft" &&
+                        kAlone.text("scene.shadow_filter") == "hardware");
+        RAWFRAME_EXPECT(kOver.unsignedInteger("kest.fuel_per_system", 7) == 1'000'000U &&
+                        kAlone.unsignedInteger("scene.shadow_cascades", 3) == 3U);
+    }
+    // What is the host's or a mod's, no key, out of its range, and said twice.
+    for (const char* const kWrong : {"replication.endpoint 0.0.0.0:1",
+                                     "kest.mod_heap_bytes 1073741824",
+                                     "scene.shadow_sides 2048",
+                                     "scene.shadow_side 8192",
+                                     "scene.shadow_side 2048x",
+                                     "scene.texture_budget_mib 65536",
+                                     "scene.shadow_filter sharp",
+                                     "scene.msaa_samples 2\nsetting scene.msaa_samples 4"}) {
+        const std::string kText = std::string{"setting "} + kWrong + "\n";
+        RAWFRAME_EXPECT(refusedAt(
+            "program p.kest\n" + kText, WorldKestError::BadGameLine, std::ranges::count(kText, '\n') == 1 ? "2" : "3"));
+    }
 }
 
 RAWFRAME_TEST(BadLinesAreRefusedWhereTheyAre) {

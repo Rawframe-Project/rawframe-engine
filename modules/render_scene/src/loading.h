@@ -11,12 +11,14 @@
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/result/result.h"
 #include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/settings.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -49,8 +51,10 @@ struct SceneConfiguration {
     std::uint8_t debugLayers = 0;
 };
 
-/// Reads every `scene.*` key, refusing one out of its bounds.
-[[nodiscard]] result::Result<SceneConfiguration> readConfiguration(const composition::Configuration& configuration);
+/// Reads every `scene.*` key, refusing one out of its bounds; `game` is what the
+/// game sets for itself.
+[[nodiscard]] result::Result<SceneConfiguration> readConfiguration(const composition::Configuration& configuration,
+                                                                   std::span<const world_kest::GameSetting> game);
 
 /// The game's materials at `quality` read from `store`, surfaces into
 /// `materials` and post processes into `postProcesses`; one that cannot be

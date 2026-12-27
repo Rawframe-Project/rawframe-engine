@@ -94,7 +94,9 @@ bool missing(const result::Error& error, content::ContentError why) {
 
 } // namespace
 
-result::Result<SceneConfiguration> readConfiguration(const composition::Configuration& configuration) {
+result::Result<SceneConfiguration> readConfiguration(const composition::Configuration& configuration,
+                                                     std::span<const world_kest::GameSetting> game) {
+    const world_kest::Settings kSettings{configuration, game};
     SceneConfiguration read;
     if (configuration.text("scene.client").has_value()) {
         RAWFRAME_TRY_ASSIGN(const std::uint64_t kClient, configuration.unsignedInteger("scene.client", 0));
@@ -115,9 +117,9 @@ result::Result<SceneConfiguration> readConfiguration(const composition::Configur
     // profile's values).
     const ShadowSettings kShadowDefaults;
     RAWFRAME_TRY_ASSIGN(const std::uint64_t kCascades,
-                        configuration.unsignedInteger("scene.shadow_cascades", kShadowDefaults.cascades));
+                        kSettings.unsignedInteger("scene.shadow_cascades", kShadowDefaults.cascades));
     RAWFRAME_TRY_ASSIGN(const std::uint64_t kSide,
-                        configuration.unsignedInteger("scene.shadow_side", kShadowDefaults.side));
+                        kSettings.unsignedInteger("scene.shadow_side", kShadowDefaults.side));
     RAWFRAME_TRY_ASSIGN(
         const std::uint64_t kDistance,
         configuration.unsignedInteger("scene.shadow_distance", static_cast<std::uint64_t>(kShadowDefaults.distance)));
@@ -131,7 +133,7 @@ result::Result<SceneConfiguration> readConfiguration(const composition::Configur
                 .error()};
     }
     // Its filter, a class of the ladder.
-    const std::string_view kFilter = configuration.text("scene.shadow_filter").value_or("soft");
+    const std::string_view kFilter = kSettings.text("scene.shadow_filter").value_or("soft");
     if (kFilter != "hardware" && kFilter != "soft" && kFilter != "contact_hardening") {
         return std::unexpected<result::Error>{
             result::fail(result::ErrorClass::InvalidArgument,
@@ -151,7 +153,7 @@ result::Result<SceneConfiguration> readConfiguration(const composition::Configur
     // or nought for none; its squares from a quarter of it, at most 512
     // texels, down to a quarter of that.
     RAWFRAME_TRY_ASSIGN(const std::uint64_t kAtlas,
-                        configuration.unsignedInteger("scene.light_shadow_side", LightShadowSettings{}.side));
+                        kSettings.unsignedInteger("scene.light_shadow_side", LightShadowSettings{}.side));
     if (kAtlas != 0 && (kAtlas < 64 || kAtlas > 8192 || (kAtlas & (kAtlas - 1)) != 0)) {
         return std::unexpected<result::Error>{
             result::fail(result::ErrorClass::InvalidArgument,
@@ -165,7 +167,7 @@ result::Result<SceneConfiguration> readConfiguration(const composition::Configur
         LightShadowSettings{.side = static_cast<std::uint32_t>(kAtlas), .largest = kLargest, .smallest = kLargest / 4};
     // The anti-aliasing method: temporal
     // unless another is named; multisampling's samples, two or four.
-    const std::string_view kMethod = configuration.text("scene.anti_aliasing").value_or("taa");
+    const std::string_view kMethod = kSettings.text("scene.anti_aliasing").value_or("taa");
     if (kMethod != "taa" && kMethod != "fxaa" && kMethod != "msaa" && kMethod != "off") {
         return std::unexpected<result::Error>{result::fail(result::ErrorClass::InvalidArgument,
                                                            composition::kCompositionDomain,
@@ -178,7 +180,7 @@ result::Result<SceneConfiguration> readConfiguration(const composition::Configur
                         : kMethod == "msaa" ? AntiAliasing::Msaa
                                             : AntiAliasing::Taa;
     RAWFRAME_TRY_ASSIGN(const std::uint64_t kSamples,
-                        configuration.unsignedInteger("scene.msaa_samples", kDefaultMultisamples));
+                        kSettings.unsignedInteger("scene.msaa_samples", kDefaultMultisamples));
     if (kSamples != 2 && kSamples != 4) {
         return std::unexpected<result::Error>{result::fail(result::ErrorClass::InvalidArgument,
                                                            composition::kCompositionDomain,
@@ -227,8 +229,7 @@ result::Result<SceneConfiguration> readConfiguration(const composition::Configur
     read.leastRenderScalePercent = static_cast<std::uint32_t>(kLeast);
     // What the materials' textures may hold: a scene of a couple of hundred
     // at 2048 fits the default.
-    RAWFRAME_TRY_ASSIGN(const std::uint64_t kTextureMib,
-                        configuration.unsignedInteger("scene.texture_budget_mib", 1024));
+    RAWFRAME_TRY_ASSIGN(const std::uint64_t kTextureMib, kSettings.unsignedInteger("scene.texture_budget_mib", 1024));
     if (kTextureMib < 16 || kTextureMib > 65536) {
         return std::unexpected<result::Error>{result::fail(result::ErrorClass::InvalidArgument,
                                                            composition::kCompositionDomain,
