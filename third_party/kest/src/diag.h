@@ -413,6 +413,13 @@ static inline bool kest_diags_guesses(KestDiags *diags, uint32_t names) {
 // went wrong here is that the machine this is running on has no more room.
 void kest_diags_starve(KestDiags *diags);
 
+// Takes back what was said since there were `count` of them and `errors`
+// mistakes among those, for a form of the program that is not kept, and is
+// asked only of a run that had not run out by then. That it ran out in the form
+// stays said: with it taken back, a build that stopped half way answered as
+// though it had compiled.
+void kest_diags_take_back(KestDiags *diags, uint32_t count, uint32_t errors);
+
 // A file that is nobody's, for what is said to be read back: `tmpfile`, and
 // nothing where WebAssembly's system interface has none. Every caller says
 // what it cannot do without one.

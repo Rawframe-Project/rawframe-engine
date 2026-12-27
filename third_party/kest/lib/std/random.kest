@@ -12,7 +12,7 @@ import std.wrapping
 // state and the next number. That is one thing to hold rather than two, and it
 // is why `next` gives a `Source` and not a number.
 //
-// This is xorshift64, which is small, fast and good enough to place things
+// This is George Marsaglia's xorshift64, which is small, fast and good enough to place things
 // with. It is not for anything that has to be unguessable.
 
 struct Source {
@@ -21,8 +21,9 @@ struct Source {
 
 // A source for a seed, any whole number there is. The generator takes many
 // steps to spread a small state over all of its bits, and the seeds a program
-// writes are small, so the bits are mixed here first: what is drawn from 1
-// says nothing about what is drawn from 2. Nought is not a state this can
+// writes are small, so the bits are mixed here first, by the steps of SplitMix64
+// (Steele, Lea and Flood; the constants are David Stafford's): what is drawn
+// from 1 says nothing about what is drawn from 2. Nought is not a state this can
 // leave, so the one seed that would be mixed into it is given another.
 fn from(seed: u64) -> Source no.alloc no.host deterministic {
     let x = wrapping.add(seed, 0x9E3779B97F4A7C15)

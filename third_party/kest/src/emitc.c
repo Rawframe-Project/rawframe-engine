@@ -4308,6 +4308,19 @@ static void write_carried_main(KestEmitC *c, Text *file,
         "    }\n");
 }
 
+// Whether the file holds any of `std.fdlibm`, which is others' work under their
+// notices.
+static bool holds_mathematics(const KestEmitC *c) {
+    static const char MODULE[] = "std.fdlibm.";
+    bool holds = c->wants_sine || c->wants_cosine;
+    for (uint32_t i = 0; !holds && i < c->count; i++) {
+        const Body *body = &c->bodies[i];
+        holds = body->written && body->symbol != NULL &&
+                strncmp(body->symbol, MODULE, sizeof MODULE - 1) == 0;
+    }
+    return holds;
+}
+
 const char *kest_emitc_done(KestEmitC *c, const char *entry, const char *from,
                             const KestFile *carried, uint32_t carried_count,
                             const char *library) {
@@ -4533,6 +4546,56 @@ const char *kest_emitc_done(KestEmitC *c, const char *entry, const char *from,
             "// third copy.\n"
             "int64_t kest_real_to_int(uint16_t scalar, double value);\n"
             "double kest_left_over(double left, double right);\n\n");
+    }
+    if (holds_mathematics(c)) {
+        say(c, &file,
+            "// Some of what is below is `std.fdlibm`, whose algorithms are\n"
+            "// fdlibm's and, for a length, musl's. Pass their notices on:\n"
+            "//\n"
+            "// Copyright (C) 1993 by Sun Microsystems, Inc. All rights "
+            "reserved.\n"
+            "// Developed at SunSoft and at SunPro, Sun Microsystems, Inc. "
+            "businesses.\n"
+            "// Copyright (C) 2004 by Sun Microsystems, Inc. All rights "
+            "reserved.\n"
+            "// Permission to use, copy, modify, and distribute this software "
+            "is freely\n"
+            "// granted, provided that this notice is preserved.\n"
+            "//\n"
+            "// Copyright (C) 2005-2020 Rich Felker, et al.\n"
+            "//\n"
+            "// Permission is hereby granted, free of charge, to any person "
+            "obtaining\n"
+            "// a copy of this software and associated documentation files "
+            "(the\n"
+            "// \"Software\"), to deal in the Software without restriction, "
+            "including\n"
+            "// without limitation the rights to use, copy, modify, merge, "
+            "publish,\n"
+            "// distribute, sublicense, and/or sell copies of the Software, "
+            "and to\n"
+            "// permit persons to whom the Software is furnished to do so, "
+            "subject to\n"
+            "// the following conditions:\n"
+            "//\n"
+            "// The above copyright notice and this permission notice shall "
+            "be\n"
+            "// included in all copies or substantial portions of the "
+            "Software.\n"
+            "//\n"
+            "// THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY "
+            "KIND,\n"
+            "// EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE "
+            "WARRANTIES OF\n"
+            "// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND "
+            "NONINFRINGEMENT.\n"
+            "// IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE "
+            "FOR ANY\n"
+            "// CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF "
+            "CONTRACT,\n"
+            "// TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH "
+            "THE\n"
+            "// SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n\n");
     }
     if (c->wants_sine || c->wants_cosine) {
         say(c, &file,

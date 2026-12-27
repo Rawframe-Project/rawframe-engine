@@ -3258,9 +3258,7 @@ static void what_it_needed(Vm *vm, const KestRuntime *rt, int32_t called) {
     // left to guess what the next size up costs. One saying and not two,
     // because a diagnostic holds one and the second would take the first's
     // place.
-    uint32_t widest = 0;
-    uint32_t in_a_turn = 0;
-    uint32_t off_the_turns = 0;
+    KestTurns turns;
     // Over what the call a host made reaches rather than over everything the
     // file defines. A host sizing a machine for one name asks `kest_bound_of`
     // about that name, so a refusal that answers about the whole program is
@@ -3268,15 +3266,15 @@ static void what_it_needed(Vm *vm, const KestRuntime *rt, int32_t called) {
     // back is arithmetic about bodies the host never calls. Nought or less
     // where there is no call to name, which is a machine that could not be
     // made rather than one that ran out.
-    kest_module_cycles(rt->module, rt->heap, called, false, &widest, &in_a_turn,
-                       &off_the_turns);
-    bool by_turns =
-        in_a_turn > 0 &&
-        (uint64_t)off_the_turns + (uint64_t)in_a_turn * rt->ledger.most <
-            (uint64_t)widest * rt->ledger.most;
-    uint32_t a_frame = by_turns ? in_a_turn : widest;
-    uint32_t besides = by_turns ? off_the_turns : 0;
-    if (widest == 0) {
+    bool bounded =
+        kest_module_cycles(rt->module, rt->heap, called, false, &turns);
+    bool by_turns = turns.in_a_turn > 0 &&
+                    (uint64_t)turns.off_the_turns +
+                            (uint64_t)turns.in_a_turn * rt->ledger.most <
+                        (uint64_t)turns.widest * rt->ledger.most;
+    uint32_t a_frame = by_turns ? turns.in_a_turn : turns.widest;
+    uint32_t besides = by_turns ? turns.off_the_turns : 0;
+    if (!bounded || turns.widest == 0) {
         kest_diags_suggest(vm->diags, "there is no number to ask for: `%s` %s",
                            why.where == NULL ? "something here" : why.where,
                            kest_reach_name(why.reach));
@@ -8446,7 +8444,7 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
     // ones are what there is. Half a megabyte of stack for a program that
     // wants sixteen slots is what saying nothing used to cost.
     uint32_t wants_frames = MAX_FRAMES;
-    if (rt->host_measured && reached + rt->host_slots > 0) {
+    if (rt->host_measured && deep > 0) {
         wants_frames = deep + rt->host_frames;
     }
     rt->ledger.most = limits == NULL || limits->call_depth == 0
@@ -8470,7 +8468,7 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
 #endif
     if (rt->host_measured && reached + rt->host_slots > 0) {
         wants_slots = reached + rt->host_slots;
-    } else if (walked->widest > 0) {
+    } else if (walked->turns.widest > 0) {
         // A program with no least still has a ceiling on frames, and a frame
         // is at most the widest body this program has. So the slots are that
         // many a frame rather than the usual number -- which is what a program
@@ -8479,7 +8477,8 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
         // slots for. The usual number when even this is more, because that is
         // what it was before and no worse. The frames are settled first,
         // because the slots are worked out from them.
-        uint64_t a_frame_each = (uint64_t)walked->widest * rt->ledger.most;
+        uint64_t a_frame_each =
+            (uint64_t)walked->turns.widest * rt->ledger.most;
         // And the same chain read the other way round: the frames that go
         // round cost the widest body that does, and the ones that do not can
         // each stand in the chain once, because twice would be a run of calls
@@ -8488,9 +8487,10 @@ KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
         // program whose loop is its widest body is smaller by the first, and
         // one whose loop is narrow and whose bodies are many is smaller by
         // the second. Both are true, so the smaller is.
-        uint64_t a_turn_each = (uint64_t)walked->off_the_turns +
-                               (uint64_t)walked->in_a_turn * rt->ledger.most;
-        if (walked->in_a_turn > 0 && a_turn_each < a_frame_each) {
+        uint64_t a_turn_each =
+            (uint64_t)walked->turns.off_the_turns +
+            (uint64_t)walked->turns.in_a_turn * rt->ledger.most;
+        if (walked->turns.in_a_turn > 0 && a_turn_each < a_frame_each) {
             a_frame_each = a_turn_each;
         }
         wants_slots = a_frame_each < (uint64_t)STACK_SLOTS

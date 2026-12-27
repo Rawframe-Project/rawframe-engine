@@ -743,7 +743,7 @@ static bool read_one(Loading *loading, const char *given, KestSpan blame,
     }
 
     // Its path and its source first, so that a file that is counted has both:
-    // a host asks a build that was refused for what it read too.
+    // `check --json` lists what was read after a refusal too.
     const char *owned = kest_arena_strndup(arena, path, strlen(path));
     KestSource *source = KEST_ARENA_NEW(arena, KestSource);
     KestUnitInfo *info =

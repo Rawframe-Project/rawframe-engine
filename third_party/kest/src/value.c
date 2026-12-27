@@ -1069,6 +1069,7 @@ static const KestMoving *walk_of(KestArena *arena, const KestType *type) {
 // a lookup table for short modules and functions.
 #define LAYOUT_INDEX_AT 16
 
+// The last step of MurmurHash3, as `kest_mix` is.
 static uint32_t mix_u64(uint64_t x) {
     x ^= x >> 33;
     x *= 0xff51afd7ed558ccdULL;
@@ -2285,18 +2286,18 @@ static void count_the_call(const Measuring *m, uint32_t callee, Sums *sums,
     if (callee_adds > sums->widest) {
         sums->widest = callee_adds;
     }
-    if (m->host_depth[callee] > 0) {
-        sums->reaches_host = true;
+    if (m->host_depth[callee] == 0) {
+        return;
     }
     if (m->host_depth[callee] > sums->host_deepest) {
         sums->host_deepest = m->host_depth[callee];
     }
-    uint32_t host_adds =
-        m->host_slots[callee] == 0 ? 0 : m->host_slots[callee] - handed;
-    if (host_adds > sums->host_widest) {
+    uint32_t host_adds = m->host_slots[callee] - handed;
+    if (!sums->reaches_host || host_adds > sums->host_widest) {
         sums->host_widest = host_adds;
         sums->host_started = m->host_from[callee];
     }
+    sums->reaches_host = true;
 }
 
 static bool ever_a_value(const KestModule *module, uint32_t which) {
@@ -2353,7 +2354,8 @@ static void measure_one(const Measuring *m, uint32_t which) {
     if (through.host_deepest > sums.host_deepest) {
         sums.host_deepest = through.host_deepest;
     }
-    if (through.host_widest >= sums.host_widest) {
+    if (through.reaches_host &&
+        (!sums.reaches_host || through.host_widest >= sums.host_widest)) {
         sums.host_widest = through.host_widest;
         sums.host_started = through.host_started;
     }
@@ -2568,15 +2570,12 @@ static bool calls_a_host(const KestChunk *chunk) {
     return false;
 }
 
-void kest_module_cycles(const KestModule *module, KestArena *arena,
-                        int32_t only, bool to_host, uint32_t *widest,
-                        uint32_t *widest_in_a_turn, uint32_t *all_the_rest) {
-    *widest = 0;
-    *widest_in_a_turn = 0;
-    *all_the_rest = 0;
+bool kest_module_cycles(const KestModule *module, KestArena *arena,
+                        int32_t only, bool to_host, KestTurns *turns) {
+    memset(turns, 0, sizeof *turns);
     if (module == NULL || module->count == 0 ||
         (only >= 0 && (uint32_t)only >= module->count)) {
-        return;
+        return true;
     }
     KestMark before = kest_arena_mark(arena);
     uint8_t *state = KEST_ARENA_ARRAY(arena, uint8_t, module->count);
@@ -2587,7 +2586,7 @@ void kest_module_cycles(const KestModule *module, KestArena *arena,
     if (state == NULL || on_cycle == NULL || chain == NULL || where == NULL ||
         within == NULL) {
         kest_arena_rewind(arena, before);
-        return;
+        return false;
     }
     for (uint32_t i = 0; i < module->count; i++) {
         state[i] = 0;
@@ -2614,7 +2613,7 @@ void kest_module_cycles(const KestModule *module, KestArena *arena,
         to_a_host = KEST_ARENA_ARRAY(arena, uint8_t, module->count);
         if (to_a_host == NULL) {
             kest_arena_rewind(arena, before);
-            return;
+            return false;
         }
         for (uint32_t i = 0; i < module->count; i++) {
             to_a_host[i] =
@@ -2666,18 +2665,18 @@ void kest_module_cycles(const KestModule *module, KestArena *arena,
         if (state[i] == 0 || (to_host && !to_a_host[i])) {
             continue;
         }
-        if (own > *widest) {
-            *widest = own;
+        turns->bodies++;
+        if (own > turns->widest) {
+            turns->widest = own;
         }
-        if (on_cycle[i]) {
-            if (own > *widest_in_a_turn) {
-                *widest_in_a_turn = own;
-            }
-        } else {
-            *all_the_rest += own;
+        if (!on_cycle[i]) {
+            turns->off_the_turns += own;
+        } else if (own > turns->in_a_turn) {
+            turns->in_a_turn = own;
         }
     }
     kest_arena_rewind(arena, before);
+    return true;
 }
 
 // Whether an instruction reaches the heap. This is the list the machine
@@ -3435,7 +3434,9 @@ bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
     uint32_t worst_slots = 0;
     uint32_t worst_host_depth = 0;
     uint32_t worst_host_slots = 0;
-    uint32_t started_at = 0;
+    // None yet, which is not told by the slots: a body that reaches the host
+    // may need no slot.
+    uint32_t started_at = module->count;
     uint32_t from = only < 0 ? 0 : (uint32_t)only;
     uint32_t until = only < 0 ? module->count : from + 1;
     if (from >= module->count) {
@@ -3469,7 +3470,8 @@ bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
         if (host_depth[i] > worst_host_depth) {
             worst_host_depth = host_depth[i];
         }
-        if (host_slots[i] > worst_host_slots) {
+        if (host_depth[i] > 0 &&
+            (started_at == module->count || host_slots[i] > worst_host_slots)) {
             worst_host_slots = host_slots[i];
             started_at = host_from[i];
         }
@@ -3498,7 +3500,7 @@ bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
         // answer is about. A host reads the number to size a machine; the name
         // is what it would have to shorten to make the number smaller, and
         // nothing said it.
-        if (worst_host_slots > 0 && started_at < module->count) {
+        if (started_at < module->count) {
             why->where = module->functions[started_at]->name;
         }
     }

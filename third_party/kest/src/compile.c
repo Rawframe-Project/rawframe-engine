@@ -5719,7 +5719,9 @@ static void compile_counting(Compiler *compiler, const KestStmt *stmt) {
     Written before = written_so_far(compiler);
     compile_count(compiler, stmt);
     uint32_t walked_to = compiler->body->op_count;
-    if (compiler->out_of_memory ||
+    // A build that has run out keeps the walk, and what the walk was told: the
+    // other form could only end, and take that back.
+    if (compiler->out_of_memory || compiler->program->diags->starved ||
         compiler->program->diags->count != before.diags ||
         walked_to - before.ops > MOST_UNROLLED_OPS) {
         return;
@@ -5738,14 +5740,8 @@ static void compile_counting(Compiler *compiler, const KestStmt *stmt) {
         return;
     }
     take_back(compiler, &before);
-    // What the unrolled form said is taken back with it, unless it was that
-    // the build ran out: that is said once, by the stage that ran out, and a
-    // count taken back under it was a build that stopped half way and
-    // answered as though it had compiled.
-    if (!compiler->program->diags->starved) {
-        compiler->program->diags->count = before.diags;
-        compiler->program->diags->error_count = before.errors;
-    }
+    // What the unrolled form said is taken back with it.
+    kest_diags_take_back(compiler->program->diags, before.diags, before.errors);
     compile_count(compiler, stmt);
     if (compiler->slot_high_water < high_water) {
         compiler->slot_high_water = high_water;

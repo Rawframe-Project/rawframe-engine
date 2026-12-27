@@ -113,7 +113,7 @@ fn facing(forward: vec3, up: vec3) -> Turn? no.alloc no.host deterministic {
 // one, square to each other and right-handed: the third is the cross of the
 // first two. That is the caller's to see to, and any other three give what is
 // no turn. Worked out from whichever part of it is largest, because dividing
-// by a small one is where the others go wrong.
+// by a small one is where the others go wrong, which is Shepperd's method.
 fn ofAxes(x: vec3, y: vec3, z: vec3) -> Turn no.alloc no.host deterministic {
     let trace = x.x + y.y + z.z
     if trace > 0.0 {

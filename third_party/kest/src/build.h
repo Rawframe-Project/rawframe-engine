@@ -70,8 +70,8 @@ struct KestBuild {
     bool index_names;
     // Whether what was read of each file is still there after compiling it.
     bool keeps_trees;
-    // The one walk of the whole program, worked out when somebody first asks
-    // and handed to everybody who asks after, machines included.
+    // The one walk of the whole program, taken as the build is finished and
+    // handed to everybody who asks, machines included.
     KestWalk walked;
     // Whether the bodies are written as C as well as as bytecode, and what
     // came out. Said between opening a build and compiling it: the two
