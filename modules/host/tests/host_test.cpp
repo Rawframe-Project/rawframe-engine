@@ -369,7 +369,8 @@ RAWFRAME_TEST(AHostRunsItsIterationsAndStopsInOrder) {
 
 RAWFRAME_TEST(ASteppedHostGoesOnByOneStepUnlessItsTimeIsHeld) {
     // Three iterations ask for the time to stand, so each after them is at the
-    // time they were at. The bound is of the steps.
+    // time they were at. The bound is of the steps, each rounded up to a whole
+    // nanosecond.
     reset();
     counts.holds = {4, 7};
     std::string log;
@@ -382,15 +383,21 @@ RAWFRAME_TEST(ASteppedHostGoesOnByOneStepUnlessItsTimeIsHeld) {
     }
     RAWFRAME_EXPECT((went == std::vector<std::int64_t>{0,
                                                        16'666'667,
-                                                       33'333'334,
+                                                       33'333'333,
                                                        50'000'000,
                                                        50'000'000,
                                                        50'000'000,
                                                        50'000'000,
                                                        66'666'667,
-                                                       83'333'334,
+                                                       83'333'333,
                                                        100'000'000,
                                                        116'666'667}));
+    // The last step is waited for too.
+    reset();
+    counts.holds = {4, 7};
+    RAWFRAME_EXPECT(run("host.maximum_iterations = 4\nhost.step_rate = 60\nhost.cpu_workers = 1", log) ==
+                    host::HostExit::Stopped);
+    RAWFRAME_EXPECT(counts.runWorlds == 7);
 }
 
 RAWFRAME_TEST(FramesSayWhileThePlatformSuspendsTheProgram) {

@@ -139,7 +139,7 @@ public:
         const composition::Configuration& configuration = context.configuration();
         RAWFRAME_TRY_ASSIGN(simulation_, context.capability(world_runtime::kSimulation));
         files_ = &files;
-        timing_ = std::make_unique<KestTiming>(context.clock());
+        timing_ = std::make_unique<KestTiming>(context.machineClock());
         game_ = files.description();
         RAWFRAME_TRY_ASSIGN(reloadEvery_, configuration.unsignedInteger("kest.reload_every", 0));
         const auto kPlanOnly = configuration.text("kest.plan_only");

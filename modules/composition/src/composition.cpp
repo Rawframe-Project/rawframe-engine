@@ -68,6 +68,10 @@ const execution::MonotonicSource& ParticipantContext::clock() const noexcept {
     return *composition_->services_.clock;
 }
 
+const execution::MonotonicSource& ParticipantContext::machineClock() const noexcept {
+    return *composition_->services_.machine;
+}
+
 diagnostics::Emitter ParticipantContext::emitter() const noexcept {
     return composition_->services_.emitter;
 }

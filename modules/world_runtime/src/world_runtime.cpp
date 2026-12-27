@@ -231,7 +231,7 @@ public:
         started_ = true;
         context_ = &context;
         emitter_ = context.emitter();
-        clock_ = &context.clock();
+        clock_ = &context.machineClock();
         durations_.reserve(kKeptTickDurations);
         RAWFRAME_TRY_ASSIGN(registry_, registryBuilder_.freeze());
         world_ = std::make_unique<world::World>(registry_, settings_.world);

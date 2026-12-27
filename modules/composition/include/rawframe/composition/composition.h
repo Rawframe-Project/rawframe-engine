@@ -31,8 +31,8 @@ class Composition;
 struct HostServices {
     /// The participants' time.
     const execution::MonotonicSource* clock = nullptr;
-    /// The machine's time, by which phases and stops are told, where `clock` is
-    /// not that: a stepped Host's. Null where it is.
+    /// The machine's time, by which is told how long something took, where
+    /// `clock` is not that: a stepped Host's. Null where it is.
     const execution::MonotonicSource* machine = nullptr;
     /// The parent of every participant's cancellation scope.
     execution::CancellationScope* scope = nullptr;
@@ -120,6 +120,9 @@ public:
     [[nodiscard]] execution::Executor* cpuExecutor() const noexcept;
     [[nodiscard]] execution::Executor* blockingIoExecutor() const noexcept;
     [[nodiscard]] const execution::MonotonicSource& clock() const noexcept;
+    /// The machine's time, for how long something took: `clock` stands within an
+    /// iteration of a stepped Host.
+    [[nodiscard]] const execution::MonotonicSource& machineClock() const noexcept;
     [[nodiscard]] diagnostics::Emitter emitter() const noexcept;
     /// The Runtime's configuration snapshot, empty if the host gave none.
     [[nodiscard]] const Configuration& configuration() const noexcept;

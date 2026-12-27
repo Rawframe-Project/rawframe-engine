@@ -1,4 +1,5 @@
 #include "rawframe/composition/composition.h"
+#include "rawframe/network/errors.h"
 #include "rawframe/network/transport.h"
 #include "rawframe/network_web/registrar.h"
 #include "rawframe/network_web/web.h"
@@ -23,7 +24,14 @@ public:
     }
 };
 
-result::Result<composition::ParticipantOwner> makeWeb(composition::ParticipantContext&) noexcept {
+result::Result<composition::ParticipantOwner> makeWeb(composition::ParticipantContext& context) noexcept {
+    RAWFRAME_TRY_ASSIGN(const std::uint64_t kSteps, context.configuration().unsignedInteger("host.step_rate", 0));
+    if (kSteps != 0) {
+        return result::fail(result::ErrorClass::InvalidArgument,
+                            network::kNetworkDomain,
+                            network::code(network::NetworkError::InvalidProfile),
+                            "host.step_rate steps the time of one process, and the server a page joins goes on");
+    }
     return composition::ParticipantOwner{new WebTransport{}};
 }
 

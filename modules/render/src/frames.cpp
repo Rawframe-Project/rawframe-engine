@@ -40,7 +40,6 @@ namespace rawframe::render {
 namespace {
 
 constexpr diagnostics::EventIdentity kFrameSummary{"render", "frame_summary"};
-constexpr diagnostics::EventIdentity kFilmSummary{"render", "film_summary"};
 constexpr diagnostics::EventIdentity kFramesMade{"render", "frames_made"};
 constexpr diagnostics::EventIdentity kPipelineSlow{"render", "pipeline_slow"};
 constexpr diagnostics::EventIdentity kFailed{"render", "frame_failed"};
@@ -52,6 +51,7 @@ constexpr diagnostics::EventIdentity kPartLeftOut{"render", "part_left_out"};
 constexpr diagnostics::EventIdentity kPartsLeftOut{"render", "parts_left_out"};
 #if RAWFRAME_FILE_SYSTEM
 constexpr diagnostics::EventIdentity kFrameShare{"render", "frame_share"};
+constexpr diagnostics::EventIdentity kFilmSummary{"render", "film_summary"};
 #endif
 constexpr std::string_view kProvided[] = {kFrames.name};
 /// The device's limit for what its readbacks hold, as a refused frame names it.
@@ -75,9 +75,11 @@ constexpr std::uint32_t kServer = composition::only(composition::TargetRole::Ded
 /// How long stopping waits for the last frame: lavapipe draws a view in
 /// milliseconds.
 constexpr std::uint64_t kFinishNanoseconds = 100'000'000;
+#if RAWFRAME_FILE_SYSTEM
 /// How long a film waits for one picture, which a software device may take
 /// seconds for.
 constexpr std::uint64_t kLongestFilmed = 60'000'000'000;
+#endif
 /// Colors counted in a picture at most: a lit scene has many shades, an
 /// empty picture one.
 constexpr std::size_t kMostColors = 4096;
@@ -189,6 +191,9 @@ public:
             if (kSteps == 0) {
                 return badConfiguration(
                     "render.film takes a picture each step of the Host's time: give host.step_rate");
+            }
+            if (configuration.path("render.stream").has_value()) {
+                return badConfiguration("render.film and render.stream are one or the other");
             }
             // Every picture, one after the other, as fast as they come.
             readEvery_ = 1;
@@ -742,6 +747,9 @@ private:
         }
         if (const result::Status kWritten = film_->begin(clock_.now(), loading_.over()); !kWritten.has_value()) {
             fail(kWritten.error());
+            // The last picture is written as the Host stops, past its last look
+            // at the health.
+            context_->reportUndone("film_not_written");
         }
         tellTime();
 #endif

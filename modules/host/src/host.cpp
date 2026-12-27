@@ -614,9 +614,11 @@ struct Host::State {
         if (settings.stepRate == 0 || composition->holdsTime()) {
             return;
         }
-        // Each counted from the first, so that no rounding adds up.
+        // Each counted from the first, so that no rounding adds up, and rounded
+        // up: a tick is owed once all its time has gone by, so one cut short
+        // would hold it back a step and then run two.
         const auto kAt = [this](std::uint64_t count) {
-            return static_cast<std::int64_t>(count * 1'000'000'000 / settings.stepRate);
+            return static_cast<std::int64_t>((count * 1'000'000'000 + settings.stepRate - 1) / settings.stepRate);
         };
         steps.advance(execution::MonotonicDuration{kAt(stepped + 1) - kAt(stepped)});
         ++stepped;
@@ -644,9 +646,9 @@ struct Host::State {
             return iterateLoading();
         }
         // A stepped Host's bound is of its steps: how many iterations its time
-        // stands for hangs on the machine.
+        // stands for hangs on the machine. The last is waited for as the others.
         if (settings.maximumIterations != 0 &&
-            (settings.stepRate != 0 ? stepped : iteration) >= settings.maximumIterations) {
+            (settings.stepRate != 0 ? stepped : iteration) >= settings.maximumIterations && !composition->holdsTime()) {
             return false;
         }
         // A stop request, or an unhealthy report, drains: admission closes
