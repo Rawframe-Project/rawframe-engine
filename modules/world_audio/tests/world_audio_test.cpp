@@ -296,9 +296,10 @@ RAWFRAME_TEST(AClientHearsThroughTheWallsOfItsStaticBodies) {
     walls.geometry.indices = {0, 1, 2, 0, 2, 3};
     walls.geometry.shapes = {physics3d::StaticShape{.entity = kWallBody, .firstIndex = 0, .indexCount = 6}};
 
+    // A tenth of a second, in which a wall hides a sound whole or lets it go.
     const auto kFrame = [&](const world_kest::StaticsView& statics) {
         heard->hearStatics(statics);
-        heard->update(world, 0.01F, 0.01);
+        heard->update(world, 0.1F, 0.1);
         std::vector<float> out(960);
         mixer->render(out);
         return std::pair{out[958], out[959]};

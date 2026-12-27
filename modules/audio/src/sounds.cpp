@@ -30,6 +30,11 @@ constexpr std::size_t kPrimedFrames = 1'920;
 /// The points a sound with volume occlusion is seen by.
 constexpr std::uint32_t kOcclusionPoints = 32;
 
+/// How long what hides a sound takes to hide it whole, or to let it go, in
+/// seconds: a ray at a wall's edge that turns from update to update is heard
+/// as neither, and not as a flutter.
+constexpr float kHidingSeconds = 0.1F;
+
 /// The scene the spatializer's ray queries go to, or none for clear paths.
 struct Rays {
     maudScene* scene = nullptr;
@@ -179,15 +184,43 @@ struct Sounds::State {
         }
     }
 
+    /// Moves what hides an instance toward `now`, the whole way in
+    /// `kHidingSeconds`. While it is let go it is still heard through what hid
+    /// it.
+    static void hide(Occlusion& occlusion, const Occlusion& now, float seconds) noexcept {
+        const float kStep = std::max(seconds, 0.0F) / kHidingSeconds;
+        const auto kToward = [kStep](float& value, float target) {
+            value += std::clamp(target - value, -kStep, kStep);
+        };
+        if (occlusion.hidden == 0) {
+            occlusion.transmission = now.transmission;
+        } else if (now.hidden > 0) {
+            for (std::size_t band = 0; band < now.transmission.size(); ++band) {
+                kToward(occlusion.transmission.at(band), now.transmission.at(band));
+            }
+        }
+        kToward(occlusion.hidden, now.hidden);
+        if (occlusion.hidden == 0) {
+            occlusion.transmission = Occlusion{}.transmission;
+        }
+    }
+
     /// Steps the spatializer for where the listener and every source are
-    /// now, and takes what each was hidden by. With no listener or no scene
-    /// every path is clear.
-    void occlude() {
+    /// now, `seconds` after it was last, and moves what hides each toward what
+    /// it finds; `begun`, which starts now, takes it at once. With no listener
+    /// or no scene every path is clear.
+    void occlude(float seconds, const Live* begun) {
+        const auto kTake = [seconds, begun](Live& live, const Occlusion& now) {
+            if (&live == begun) {
+                live.occlusion = now;
+            } else {
+                hide(live.occlusion, now, seconds);
+            }
+        };
         bool any = false;
         for (Live& live : instances) {
             if (live.used && live.source.index1 != 0) {
                 any = true;
-                live.occlusion = Occlusion{};
                 if (live.at) {
                     // Refused only for a place not finite, which keeps the last.
                     const maudPose kPose = poseAt(*live.at);
@@ -195,7 +228,15 @@ struct Sounds::State {
                 }
             }
         }
-        if (!any || !listener || scene == nullptr) {
+        if (!any) {
+            return;
+        }
+        if (!listener || scene == nullptr) {
+            for (Live& live : instances) {
+                if (live.used && live.source.index1 != 0) {
+                    kTake(live, Occlusion{});
+                }
+            }
             return;
         }
         const maudPose kListener = poseAt(listener->position);
@@ -207,9 +248,10 @@ struct Sounds::State {
             maudDirectResult result{};
             if (live.used && live.source.index1 != 0 &&
                 maudSource_GetDirectResult(spatializer, live.source, &result) == maud_success) {
-                live.occlusion =
-                    Occlusion{.hidden = result.occlusion,
-                              .transmission = {result.transmission[0], result.transmission[1], result.transmission[2]}};
+                kTake(live,
+                      Occlusion{
+                          .hidden = result.occlusion,
+                          .transmission = {result.transmission[0], result.transmission[1], result.transmission[2]}});
             }
         }
     }
@@ -728,7 +770,7 @@ result::Result<Instance> Sounds::play(std::size_t sound,
     state.idle[sound] = 0;
     state.addSource(live);
     if (live.source.index1 != 0) {
-        state.occlude();
+        state.occlude(0, &live);
     }
     const auto [kAudible, kPan] = state.placement(live);
     live.audible = kAudible;
@@ -861,7 +903,7 @@ void Sounds::update(float seconds) {
             live.doppler = state.dopplerOf(live);
         }
     }
-    state.occlude();
+    state.occlude(seconds, nullptr);
     state.mixer->collect();
     if (state.settings.streamer != nullptr) {
         state.settings.streamer->update();
