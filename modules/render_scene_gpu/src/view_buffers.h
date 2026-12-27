@@ -65,10 +65,10 @@ struct ViewBuffers {
     /// pixel has more than one of `samples` none is told: those are the models'
     /// alone, and the panes are drawn among them.
     [[nodiscard]] bool part(const render_scene::SceneFrame& frame,
-              const std::map<std::uint64_t, const HeldMesh*>& usable,
-              const Pipelines& pipelines,
-              std::uint32_t samples,
-              bool decaled);
+                            const std::map<std::uint64_t, const HeldMesh*>& usable,
+                            const Pipelines& pipelines,
+                            std::uint32_t samples,
+                            bool decaled);
 
     /// The lamps as the particles take them, whose shadows `shadows` draws.
     [[nodiscard]] particles_gpu::Lamps particleLamps(const ShadowPasses& shadows) const noexcept;
