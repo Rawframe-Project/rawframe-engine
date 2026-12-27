@@ -133,7 +133,12 @@ if [ -n "$slangc" ] && [ -n "$dxc" ] && [ -n "$cross" ] && [ -n "$validator" ] &
     else
         cp -R "$(dirname "$slangc")/../lib/." "$shaders/lib/"
         rm -rf "$shaders/lib/pkgconfig"
-        strip --strip-unneeded -o "$shaders/lib/libdxcompiler.so" "$(dirname "$dxc")/../lib/libdxcompiler.so"
+        if [ "$(uname -s)" = Darwin ]; then
+            # As it is signed: what is stripped is signed no longer.
+            cp "$(dirname "$dxc")/../lib/libdxcompiler.dylib" "$shaders/lib/"
+        else
+            strip --strip-unneeded -o "$shaders/lib/libdxcompiler.so" "$(dirname "$dxc")/../lib/libdxcompiler.so"
+        fi
     fi
 else
     echo "package_studio.sh: no shader toolchain here; the packaged cook refuses a material graph the blob cannot fold" >&2
@@ -156,7 +161,7 @@ done
 # On Linux, its icon and a desktop entry beside it, double-clicked from
 # the folder or copied to ~/.local/share/applications to sit in the
 # desktop's menu, naming where the folder is now.
-if [ -z "$exe" ]; then
+if [ "$(uname -s)" = Linux ]; then
     cp hosts/studio/resources/rawframe-studio.png "$into/"
     at="$(cd "$into" && pwd)"
     cat >"$into/rawframe-studio.desktop" <<DESKTOP
