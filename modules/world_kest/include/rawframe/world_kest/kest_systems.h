@@ -49,10 +49,13 @@ struct KestColumn {
 };
 
 /// A component programs may add and take away through the doors
-/// `<kestType>.insert(entity: Entity, value: <kestType>)` and
-/// `<kestType>.remove(entity: Entity)`, recorded in the running system's
-/// command buffer, and look up where a system declares it. It must be plain data shaped like its Kest type. A
-/// Kest type two components share has no such doors.
+/// `<name>.insert(entity: Entity, value: <kestType>)` and
+/// `<name>.remove(entity: Entity)`, recorded in the running system's command
+/// buffer, and look up where a system declares it. The name is the type's
+/// own, without its module: `Clock` for `rawframe.clock.Clock`. It must be
+/// plain data shaped like its Kest type. Two components whose types go by one
+/// name have no such doors, but a type named without a module keeps its own
+/// before a library's.
 struct KestComponent {
     schema::ComponentTypeId component;
     std::string_view kestType;

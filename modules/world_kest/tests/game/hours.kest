@@ -58,10 +58,15 @@ fn hurry(count: i32, clocks: [clock.Clock]) {
     }
 }
 
-fn read(count: i32, clocks: [clock.Clock], shown: [Shown]) {
+// The doors of a library's component, by its type's own name.
+extern fn Clock.count() -> i32
+extern fn Clock.entity(index: i32) -> world.Entity
+extern fn Clock.get(entity: world.Entity) -> clock.Clock
+
+fn read(count: i32, shown: [Shown]) {
     let i = 0
-    while i < count {
-        shown[i].hour = clock.now(clocks[i], world.tick())
+    while i < count && Clock.count() == 1 {
+        shown[i].hour = clock.now(Clock.get(Clock.entity(0)), world.tick())
         i = i + 1
     }
 }

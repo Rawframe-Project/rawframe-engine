@@ -307,6 +307,27 @@ RAWFRAME_TEST(LookupsOutsideTheDeclarationAreRefused) {
     RAWFRAME_EXPECT(!scheduled(kWritten, *kRegistry, kest, declared).has_value());
 }
 
+RAWFRAME_TEST(TwoTypesOfOneNameHaveNoDoorsAndTheRefusalNamesBoth) {
+    const auto kMade = [](std::string_view first, std::string_view second) {
+        const std::array<KestComponent, 2> kBoth = {
+            KestComponent{.component = Position::kComponentTypeId, .kestType = first},
+            KestComponent{.component = Target::kComponentTypeId, .kestType = second}};
+        return KestSystems::create({.program = program(), .components = kBoth, .limits = kLimits, .systems = {}});
+    };
+    // One the description names without a module keeps its name.
+    RAWFRAME_EXPECT(kMade("Position", "chess.Position").has_value());
+    const auto kShared = kMade("maps.Position", "chess.Position");
+    RAWFRAME_EXPECT(!kShared.has_value());
+    if (!kShared.has_value()) {
+        const auto kSays = [&kShared](std::string_view key, std::string_view value) {
+            return std::ranges::any_of(kShared.error().context(), [&](const auto& each) {
+                return each.key == key && each.value == value;
+            });
+        };
+        RAWFRAME_EXPECT(kSays("type", "maps.Position") && kSays("other", "chess.Position"));
+    }
+}
+
 RAWFRAME_TEST(ALookupCountsAndNamesTheComponentsHolders) {
     const auto kRegistry = registry();
     world::World world{kRegistry};
