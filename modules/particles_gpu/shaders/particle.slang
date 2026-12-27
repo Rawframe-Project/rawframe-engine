@@ -961,11 +961,17 @@ float seenBy(float3 placed, uint channel, float ahead)
 // there only how much more is seen of one than of the next tells, and not how much.
 // Past the mean thickness of the four cells that runs evenly from cell to cell. The
 // mean of what is seen leaps next to a cell that hides it, and draws the cell's edge.
+// Where the nearest ones end, all that is left may lie past `kUnseen`. There too the
+// nearer has to outweigh the farther, or a bright one far behind shows through the
+// dark ones before it: the share goes on falling, as fast at first and ever slower
+// then, and ends half as far down again, where 16 bits still hold a color.
 float seenAmong(float3 placed, uint channel, float ahead)
 {
     const float2 within = withinView(placed);
     const float4 steps = thicknessMap.SampleLevel(billowsSampler, squareAt(within, channel, kThickCells), 0.0);
-    return exp(-min(dot(min(steps, float4(kThickest)), countsBefore(within, channel, ahead)), kUnseen));
+    const float before = dot(min(steps, float4(kThickest)), countsBefore(within, channel, ahead));
+    const float past = max(before - kUnseen, 0.0);
+    return exp(-(min(before, kUnseen) + past / (1.0 + past / (0.5 * kUnseen))));
 }
 
 // What of a particle that is no part of a lit body is seen past the smoke before
@@ -1101,8 +1107,8 @@ float seenOf(float wide, float across)
 // How many texels wide the picture is that tells how near a texture's outline is:
 // from there inward a puff gets thick within half a texel of it. A thick one so ends
 // over some 6 hundredths of its radius. With 32 it was half of that, a pixel or two,
-// and a plume's outline looked like torn paper; with fewer than 8 nothing is left of
-// the outline's own shape.
+// and a plume's outline looked like torn paper. As the air eats a puff the picture
+// gets coarser yet, to 2 texels at the end, when no outline of its own is left.
 static const float kOutlineCells = 8.0;
 
 // How thick a puff is here, one at its middle: a ball's, and nought at its
@@ -1291,6 +1297,16 @@ float4 fs(Corner corner) : SV_Target0
     return (material.flags.x & 2u) != 0u ? float4(lerp(float3(1.0), shown.rgb, seen), shown.a * seen) : shown * seen;
 }
 
+// All weights are this many times the share that is seen. `put` divides by their sum,
+// so it changes no color, but the least of them, some millionths, keep theirs in 16
+// bits.
+static const float kWeighed = 8.0;
+
+// The most light one of them adds to the sum, held by its hue: four of the brightest
+// still add up to what 16 bits hold. Past that one channel ends before the next, and
+// fire turns pure red.
+static const float kMostSeen = kMostLight / (4.0 * kWeighed);
+
 struct Weighed
 {
     float4 light : SV_Target0;
@@ -1311,7 +1327,9 @@ Weighed weigh(Corner corner)
     // A quarter of what lies before that place is its own, which `shownOf` has
     // counted: taken twice, a thick one would weigh less than a rim before it.
     const float seen = min(seenAmong(corner.placed, uint(corner.gone.z), ahead) * exp(0.25 * made.thick), 1.0);
-    made.light = shown * seen;
+    const float3 light = shown.rgb * seen;
+    const float brightest = max(max(light.r, light.g), max(light.b, kMostSeen));
+    made.light = float4(light * (kMostSeen / brightest), shown.a * seen) * kWeighed;
     return made;
 }
 

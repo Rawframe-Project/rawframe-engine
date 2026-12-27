@@ -1,12 +1,14 @@
 // Lit bodies of particles: a body's are put together in any order, so two that
 // pass each other change nothing at once; what lies among them is seen past those
-// before it; and one body lies over another by where each ends.
+// before it, none of it that is far behind through a slit; and one body lies over
+// another by where each ends.
 
 #include "fixture.h"
 #include "rawframe/material/material.h"
 #include "rawframe/render/frame.h"
 #include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/test/test.h"
+#include "rawframe/texture/texture.h"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -172,6 +175,105 @@ RAWFRAME_TEST(ARimHidesAsMuchOfTheSmokeBehindItAsOfTheSky) {
     }
     std::printf("%d pixels of rim, off by %.3f, at most %.3f\n", rim, off / std::max(rim, 1), most);
     RAWFRAME_EXPECT(rim > 100 && off / rim < 0.13);
+}
+
+RAWFRAME_TEST(ABrightBodyKeepsItsHue) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // Four thin orange puffs, each seen past the others: in plain light, and as bright
+    // as fire is at night, 8,192 times that, which the camera's grade takes back.
+    const auto kShown = [&](float times) {
+        const Puff kOrange{.color = {1, 0.6F, 0.2F}, .ahead = 5, .thickness = 1};
+        SceneFrame frame = puffs({kOrange, kOrange, kOrange, kOrange});
+        const float kLight = 24'000 * times;
+        frame.lights.sky = frame.lights.ground = {kLight, kLight, kLight};
+        frame.grading.enabled = true;
+        frame.grading.balance = {1 / times, 0, 0, 0, 1 / times, 0, 0, 0, 1 / times};
+        const auto kPixels =
+            litWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        const auto kSeen = kPixels.has_value() ? lightAt(*kPixels, 32, 32) : std::array<float, 3>{};
+        std::printf("orange %.0f times as bright: %.3f %.3f %.3f\n", times, kSeen[0], kSeen[1], kSeen[2]);
+        return kSeen;
+    };
+    const std::array<float, 3> kPlain = kShown(1);
+    const std::array<float, 3> kBright = kShown(8192);
+    RAWFRAME_EXPECT(kPlain[0] > 0.2F && kBright[0] > 0.2F);
+    for (const std::size_t kEach : {1U, 2U}) {
+        RAWFRAME_EXPECT(std::abs((kBright.at(kEach) / kBright[0]) - (kPlain.at(kEach) / kPlain[0])) < 0.03F);
+    }
+}
+
+RAWFRAME_TEST(NothingFarBehindShowsThroughASlit) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    static_cast<void>(
+        litWith(**framer, **made, puffs({{}}), kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    // A red puff with a slit in its texture, a blue one behind it, and far behind that
+    // three green ones, all apart. The slit is so narrow that in the small
+    // picture of how thick they are there is none, but it lets the blue one show.
+    constexpr std::uint32_t kAcross = 256;
+    texture::Texture slit{.format = texture::Format::Rgba8};
+    texture::Level level{.width = kAcross, .height = kAcross};
+    for (std::uint32_t at = 0; at < kAcross * kAcross; ++at) {
+        const bool kOpen = at % kAcross >= (kAcross / 2) - 1 && at % kAcross <= (kAcross / 2) + 1;
+        level.bytes.insert(level.bytes.end(), 3, std::byte{255});
+        level.bytes.push_back(std::byte{static_cast<std::uint8_t>(kOpen ? 0 : 255)});
+    }
+    slit.levels.push_back(std::move(level));
+    const auto kSlit = std::make_shared<const texture::Texture>(std::move(slit));
+    const render_scene_gpu::TextureSource kTextures = [&](std::uint64_t id) {
+        return id == 0xb3 ? kSlit : nullptr;
+    };
+    material::Material cut;
+    cut.surface.baseColor = {1, 1, 1};
+    cut.textures.base.id = 0xb3;
+    cut.textures.opacity = true;
+    std::vector<Puff> these(3, Puff{.color = {0.1F, 1, 0.1F}, .ahead = 14, .thickness = 20, .size = 6});
+    these.push_back({.color = {0.1F, 0.1F, 1}, .ahead = 8, .thickness = 12, .size = 4});
+    these.push_back({.color = {1, 0.1F, 0.1F}, .ahead = 4, .thickness = 12, .size = 3});
+    SceneFrame frame = puffs(these);
+    frame.particles.emitters.back().material = 2;
+    frame.materials.push_back(render_scene::sceneBlobOf(material::blobOf(cut)));
+    frame.textures.resize(3);
+    frame.textures[2].base.id = 0xb3;
+    constexpr std::uint32_t kRows = 1024;
+    static_cast<void>(drawnWhole(**framer, **made, frame, kMeshes, kTextures));
+    const auto kPixels = drawn(**framer, **made, frame, kMeshes, kTextures, kRows);
+    RAWFRAME_EXPECT(kPixels.has_value());
+    if (!kPixels.has_value()) {
+        return;
+    }
+    // Along the row through its middle: the bluest place, and the greenest.
+    std::array<int, 2> most{};
+    for (std::size_t x = (kRows / 2) - 32; x < (kRows / 2) + 32; ++x) {
+        const std::size_t kAt = ((std::size_t{kRows / 2} * kRows) + x) * 4;
+        most[0] = std::max(most[0], std::to_integer<int>((*kPixels)[kAt + 2]));
+        most[1] = std::max(most[1], std::to_integer<int>((*kPixels)[kAt + 1]));
+    }
+    std::printf("in the slit blue %d and green %d\n", most[0], most[1]);
+    RAWFRAME_EXPECT(most[0] > most[1] + 60);
 }
 
 RAWFRAME_TEST(NoCellShowsInTheSmokeThatItIsPutTogetherBy) {
