@@ -56,8 +56,11 @@ MWIN_NODISCARD static bool FindCore(mwinX11Api* api)
            FIND(library, translateCoordinatesReply, xcb_translate_coordinates_reply) &&
            FIND(library, changeWindowAttributes, xcb_change_window_attributes) &&
            FIND(library, createPixmap, xcb_create_pixmap) &&
-           FIND(library, freePixmap, xcb_free_pixmap) && FIND(library, createGc, xcb_create_gc) &&
-           FIND(library, freeGc, xcb_free_gc) && FIND(library, putImage, xcb_put_image) &&
+           FIND(library, freePixmap, xcb_free_pixmap) &&
+           FIND(library, allocColor, xcb_alloc_color) &&
+           FIND(library, allocColorReply, xcb_alloc_color_reply) &&
+           FIND(library, createGc, xcb_create_gc) && FIND(library, freeGc, xcb_free_gc) &&
+           FIND(library, putImage, xcb_put_image) &&
            FIND(library, createCursor, xcb_create_cursor) &&
            FIND(library, freeCursor, xcb_free_cursor) &&
            FIND(library, grabPointer, xcb_grab_pointer) &&

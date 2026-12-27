@@ -117,6 +117,7 @@ typedef struct mwinRequest
             uint32_t height;
         } aspect;
         float opacity;
+        uint32_t background;
         // An address or path: a copy with a NUL after it, in a block of
         // length + 1 bytes from the allocator, given back when the request
         // is answered.
