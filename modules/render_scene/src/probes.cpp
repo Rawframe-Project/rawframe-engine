@@ -149,9 +149,46 @@ void clusterProbes(SceneFrame& frame,
     }
 }
 
+void nameComingRooms(SceneFrame& frame,
+                     std::span<const ProbeInstance> probes,
+                     std::span<const ComingView> views,
+                     float aspect,
+                     float near) {
+    frame.comingRooms.clear();
+    for (const ComingView& kView : views) {
+        std::vector<std::pair<float, std::uint64_t>> rooms;
+        for (const ProbeInstance& each : probes) {
+            const ReflectionProbe& kProbe = each.probe;
+            SceneProbe placed{.turn = unitOf(each.rotation), .half = {kProbe.halfX, kProbe.halfY, kProbe.halfZ}};
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                placed.position[axis] = static_cast<float>(each.position[axis] - kView.eye[axis]);
+            }
+            const float kRadius = 1.1F * std::sqrt((kProbe.halfX * kProbe.halfX) + (kProbe.halfY * kProbe.halfY) +
+                                                   (kProbe.halfZ * kProbe.halfZ));
+            const float kAway = awayFrom(placed);
+            const bool kUsable = kProbe.environment != 0 && kProbe.halfX > 0 && kProbe.halfY > 0 && kProbe.halfZ > 0 &&
+                                 std::isfinite(kRadius) && std::isfinite(kAway);
+            if (kUsable && !outsideView(kView.axes,
+                                        {.sees = true, .half = kView.half, .aspect = aspect, .near = near},
+                                        placed.position,
+                                        kRadius)) {
+                rooms.emplace_back(kAway, kProbe.environment);
+            }
+        }
+        std::ranges::sort(rooms);
+        for (const auto& [kAway, kPicture] : rooms) {
+            if (frame.comingRooms.size() < kMostComingRooms && !std::ranges::contains(frame.comingRooms, kPicture) &&
+                !std::ranges::contains(frame.probes, kPicture, &SceneProbe::environment)) {
+                frame.comingRooms.push_back(kPicture);
+            }
+        }
+    }
+}
+
 void withoutProbes(SceneFrame& frame) noexcept {
     frame.probes.clear();
     frame.probesOverLimit = 0;
+    frame.comingRooms.clear();
     for (std::size_t at = 3; at < frame.clusters.ranges.size(); at += 4) {
         frame.clusters.ranges[at] = 0;
     }

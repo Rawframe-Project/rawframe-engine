@@ -206,6 +206,9 @@ void ScenePictures::askAll(const SceneFrame& frame) noexcept {
     for (const SceneProbe& kProbe : frame.probes) {
         ask(kProbe.environment);
     }
+    for (const std::uint64_t kRoom : frame.comingRooms) {
+        ask(kRoom);
+    }
     for (const SceneDecal& kDecal : frame.decals) {
         ask(kDecal.texture);
         ask(kDecal.normal);

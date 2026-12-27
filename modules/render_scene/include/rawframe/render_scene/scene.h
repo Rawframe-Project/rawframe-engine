@@ -947,6 +947,10 @@ struct SceneFrame {
     /// the limit.
     std::vector<SceneProbe> probes;
     std::size_t probesOverLimit = 0;
+    /// The environments of the rooms that a view to come
+    /// (`rawframe.model.Coming`) would show and this one does not, each once, the
+    /// first view's nearest first: to be there when it does.
+    std::vector<std::uint64_t> comingRooms;
     /// The entities that show a light volume the game has not, and those whose
     /// volume no cook has worked out.
     std::size_t unknownVolumes = 0;

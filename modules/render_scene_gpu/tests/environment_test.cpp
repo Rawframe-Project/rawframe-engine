@@ -230,6 +230,7 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     constexpr std::uint64_t kBlue = 0x5be20c91f4a76d38ULL;
     constexpr std::uint64_t kBothOpen = 0x1c84a7e05d3bf962ULL;
     constexpr std::uint64_t kMany = 0x6f1b38c2e94d7a00ULL;
+    constexpr std::uint64_t kNext = 0x2b97e4d05c61a83eULL;
     const std::shared_ptr<const texture::Texture> kCube =
         cubeOf({{{0, 1, 0}, {0, 0, 1}, {1, 1, 1}, {0, 0, 0}, {1, 1, 0}, {1, 0, 0}}});
     const std::shared_ptr<const texture::Texture> kGreenCube =
@@ -255,7 +256,7 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
         if (id == kOpen) {
             return kOpenCube;
         }
-        if (id == kBlue) {
+        if (id == kBlue || id == kNext) {
             return kBlueCube;
         }
         if (id == kBothOpen) {
@@ -336,6 +337,20 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     const std::array<int, 3> kFarthest = kFull.has_value() ? at(*kFull, kSide / 2, kSide / 2) : std::array<int, 3>{};
     print("the farthest of sixteen", kFarthest);
     RAWFRAME_EXPECT(mostly(kFarthest, 2));
+    // The picture of a room to come is there in the first frame that shows it.
+    frame.probes.clear();
+    frame.comingRooms = {kNext};
+    kNamed();
+    for (int drawnBefore = 0; drawnBefore < 4; ++drawnBefore) {
+        static_cast<void>(kCenter(frame, false));
+    }
+    frame.comingRooms.clear();
+    frame.probes = {kGreenRoomProbe};
+    frame.probes[0].environment = kNext;
+    kNamed();
+    const std::array<int, 3> kCome = kCenter(frame, false);
+    print("the room that came", kCome);
+    RAWFRAME_EXPECT(mostly(kCome, 2));
     frame.probes = {kGreenRoomProbe};
     kNamed();
     // A dull one, which reflects nothing to speak of, is lit green there.

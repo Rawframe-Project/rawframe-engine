@@ -753,6 +753,7 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
                   {.sees = kSees, .half = kHalf, .aspect = kAspect, .near = kNear},
                   settings.limits,
                   named);
+    nameComingRooms(frame, probes, comings, kAspect, kNear);
     packClusters(frame, named, settings.limits);
     shadowLights(frame, shadowed, candidates, settings.lightShadows, settings.limits, resting);
     playParticles(camera, eyes);

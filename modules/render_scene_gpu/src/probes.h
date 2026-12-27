@@ -5,6 +5,7 @@
 #include "rawframe/particles_gpu/particles.h"
 #include "rawframe/render/textures.h"
 #include "rawframe/render_scene/scene.h"
+#include "rawframe/render_scene_gpu/renderer.h"
 #include "rawframe/result/result.h"
 #include "rawframe/texture/texture.h"
 #include "windows.h"
@@ -75,6 +76,14 @@ public:
     /// `texture`, an environment.
     [[nodiscard]] bool knows(std::uint64_t picture) const noexcept;
     void learn(std::uint64_t picture, const texture::Texture& texture);
+    /// Learns the pictures `frame` names that are not known yet and that
+    /// `textures` has: its probes', those its mirror shows, and those of the rooms
+    /// to come.
+    void learnAll(const render_scene::SceneFrame& frame, const TextureSource& textures);
+    /// Whether `frame` has a probe, or a room to come, to give a cube to.
+    [[nodiscard]] static bool asked(const render_scene::SceneFrame& frame) noexcept {
+        return !frame.probes.empty() || !frame.comingRooms.empty();
+    }
     /// The pictures known of `frame`'s probes that are to have a cube and
     /// have none, so `textures` must hold them.
     [[nodiscard]] std::vector<std::uint64_t> lacks(const render_scene::SceneFrame& frame) const;

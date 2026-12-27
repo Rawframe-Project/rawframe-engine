@@ -278,6 +278,15 @@ RAWFRAME_TEST(AViewToComeNamesWhatItWouldDraw) {
                     kWhy(kBox) == NamedFor::World);
     RAWFRAME_EXPECT(kWhy(kCylinder) == NamedFor::Coming && kWhy(kCapsule) == NamedFor::Coming &&
                     kWhy(kGrid) == NamedFor::Coming);
+    // The picture of a room it shows is told, and not that of one it does not.
+    for (const auto& [kPicture, kX] : {std::pair<std::uint64_t, double>{0x77, 880}, {0x78, 3000}}) {
+        ReflectionProbe probe{.halfX = 1, .halfY = 1, .halfZ = 1, .intensity = 1, .environment = kPicture};
+        const world::EntityHandle kRoom = *rig.world.create();
+        RAWFRAME_EXPECT(rig.world.insertErased(kRoom, *rig.schema->find(kProbeId), &probe).has_value() &&
+                        rig.world.insert(kRoom, *rig.schema->key<physics3d::Pose3D>(), kAt(kX, 1000)).has_value());
+    }
+    const SceneFrame& kFrame = rig.frame({.fovY = 1});
+    RAWFRAME_EXPECT(kFrame.probes.empty() && kFrame.comingRooms == std::vector<std::uint64_t>{0x77});
     // One that casts nothing does not cast into it.
     Casting nothing{.kind = 1};
     RAWFRAME_EXPECT(rig.world.insertErased(kNear, *rig.schema->find(kCastingId), &nothing).has_value());

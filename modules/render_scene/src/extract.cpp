@@ -397,7 +397,7 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
             }
         });
     }
-    std::ranges::stable_sort(state.comings, {}, &State::ComingView::entity);
+    std::ranges::stable_sort(state.comings, {}, &ComingView::entity);
     state.comings.resize(std::min(state.comings.size(), kMostComings));
     state.emitters.clear();
     for (std::size_t component = 0; component < state.emitterQueries.size(); ++component) {
