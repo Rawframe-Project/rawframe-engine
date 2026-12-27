@@ -77,7 +77,7 @@ nexts[i] = model.Coming(120.0, 14.0, -30.0, 1.57, -0.1, 0.9, model.FIXED, 0.0)
 Its fields are those of a `Camera` with the same names: `offsetX`, `offsetY`, `offsetZ`, `yaw`, `pitch`, `fovY`, `anchor`, `roll`. Nothing is drawn for it. What that camera would show, and what casts shadows into it, is loaded before all else that is out of view, and its materials' own shaders are compiled first.
 
 - **Name it early.** At most some 4 MB go ahead in a frame, so a view of 100 MB takes half a second at 60 frames a second, and longer while the present view has much to load itself. Two seconds are a good start, and a game that knows its cuts can name them all the time.
-- **A model that is hidden until the cut counts,** by a scale or an alpha of nought. One with no `mesh` yet does not: give it its mesh and hide it by its scale.
+- **A model that is hidden until the cut counts,** by [`model.HIDDEN`](#what-casts-a-shadow) or by a scale or an alpha of nought. Prefer `model.HIDDEN`: the model keeps its scale, so it is loaded by the size it will have. One with no `mesh` yet does not count: give it its mesh and hide it.
 - **A material's own shader takes longest:** a second or more each on a player's first start, when the graphics driver knows none of them. The first picture waits only for those it shows, and the others follow behind it. A model that is shown before its shader is ready looks plainer until it is, and the log has a line `scene_program_late` for it.
 - **At most four count,** in the order of their entities. One whose `fovY` is nought is none, so it can stay where it is between two cuts.
 - **Only what the client holds can be loaded.** What the server has not sent yet, or what is still read from the disk, comes later.
@@ -126,10 +126,12 @@ Every model that is drawn casts shadows, of the sun and of each lamp whose `shad
 | `model.CASTS` | yes | yes, as without a `Casting` |
 | `model.CASTS_NOTHING` | yes | no |
 | `model.CASTS_UNSEEN` | no | yes |
+| `model.HIDDEN` | no | no |
 
 - **A lamp in its shade:** a silk shade lets light through, and to a shadow it is a wall. With `model.CASTS_NOTHING` on the shade alone, the lamp's shadows can be on, and the table under it holds the light back while the silk does not.
 - **A stand-in:** a finely modelled chair that casts nothing, and a few plain boxes at its place that cast unseen. The shadow is plainer and costs less.
 - **Hills in the distance:** a terrain shades far past the sun's shadow maps, by its heights alone. Hills that are drawn as models do not; a coarse terrain at their place that casts unseen does it for them. The shade reaches over the box about all of a view's terrains and no farther, so the valley must lie in it. Where two terrains lie over one another, the finer one's hills count. Keep the coarse one a little under hills that are drawn as models, or they stand in its shadow.
+- **Hidden for a while:** the fine inside of a coach that is seen from afar with `model.HIDDEN`, and a plain one drawn in its place. A view named ahead with [`model.Coming`](#a-cut-to-another-place) brings what it would show of the hidden ones too, so they are there once they are shown.
 - A system may change the `kind` at any time, as for a car's own body that casts nothing while the eye sits inside.
 - The view's `ContactShadows` go by what is drawn. A model that casts nothing is passed over there too, and what stands behind it, which nobody sees, casts nothing in them either.
 

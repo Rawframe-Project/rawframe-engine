@@ -37,7 +37,9 @@ enum class Casts : std::uint8_t {
     /// Drawn, and in no shadow.
     Nothing,
     /// In the shadows, and drawn nowhere.
-    Unseen
+    Unseen,
+    /// In neither, and named for a view to come as if it were shown.
+    Hidden
 };
 
 /// `rawframe.model.Placed` as C++ reads it: where an entity's

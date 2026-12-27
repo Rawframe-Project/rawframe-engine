@@ -195,7 +195,7 @@ void Scene::extract(world::World& world, const world_animation::AnimationQueries
                 }
                 for (const schema::ComponentRuntimeId kCasting : state.castings) {
                     if (const auto* casting = static_cast<const Casting*>(world.getErased(instance.entity, kCasting))) {
-                        instance.casts = casting->kind <= static_cast<std::uint32_t>(Casts::Unseen)
+                        instance.casts = casting->kind <= static_cast<std::uint32_t>(Casts::Hidden)
                                              ? std::optional{static_cast<Casts>(casting->kind)}
                                              : std::nullopt;
                         break;

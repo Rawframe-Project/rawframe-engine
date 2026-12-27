@@ -310,7 +310,7 @@ void Scene::State::reflect(const SceneCamera& camera) {
             continue;
         }
         // One drawn nowhere shows nothing.
-        if (kModel.casts.value_or(Casts::Unseen) == Casts::Unseen) {
+        if (kModel.casts.value_or(Casts::Hidden) >= Casts::Unseen) {
             continue;
         }
         const auto kMesh = meshes.find(kModel.model.mesh);

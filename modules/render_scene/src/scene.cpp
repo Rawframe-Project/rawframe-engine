@@ -346,8 +346,8 @@ const SceneFrame& Scene::State::queue(const SceneCamera& camera, const HeadsEyes
             }
             continue;
         }
-        if (kModel.mesh == 0 || (kModel.color & 0xFFU) == 0 || kModel.scaleX == 0 || kModel.scaleY == 0 ||
-            kModel.scaleZ == 0) {
+        if (instance->casts == Casts::Hidden || kModel.mesh == 0 || (kModel.color & 0xFFU) == 0 || kModel.scaleX == 0 ||
+            kModel.scaleY == 0 || kModel.scaleZ == 0) {
             ++frame.hidden;
             // It may be shown the next moment: named after all that is drawn.
             if (const auto kHidden = meshes.find(kModel.mesh); kHidden != meshes.end()) {

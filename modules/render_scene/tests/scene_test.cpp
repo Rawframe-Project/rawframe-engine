@@ -257,9 +257,12 @@ RAWFRAME_TEST(AViewToComeNamesWhatItWouldDraw) {
     rig.spawn(Model{.mesh = kSphere}, kAt(900, 1000));
     const world::EntityHandle kNear = rig.spawn(Model{.mesh = kRock}, kAt(1005, 1000));
     rig.spawn(Model{.mesh = kBox}, kAt(3000, 1000));
-    // And two that draw nothing yet, which the view to come may show.
+    // And three that draw nothing yet, which the view to come may show.
     rig.spawn(Model{.mesh = kCylinder, .scaleX = 0, .scaleY = 0, .scaleZ = 0}, kAt(700, 1000));
     rig.spawn(Model{.mesh = kCapsule, .color = 0xFFFFFF00}, kAt(600, 1000));
+    const world::EntityHandle kHidden = rig.spawn(Model{.mesh = kGrid}, kAt(650, 1000));
+    Casting hidden{.kind = 3};
+    RAWFRAME_EXPECT(rig.world.insertErased(kHidden, *rig.schema->find(kCastingId), &hidden).has_value());
     const auto kWhy = [&rig](std::uint64_t mesh) {
         const SceneFrame& kFrame = rig.frame({.fovY = 1});
         const auto kFound = std::ranges::find(kFrame.named, mesh, &SceneNamed::mesh);
@@ -273,7 +276,8 @@ RAWFRAME_TEST(AViewToComeNamesWhatItWouldDraw) {
     RAWFRAME_EXPECT(rig.world.insert(kEntity, *rig.schema->key<physics3d::Pose3D>(), kAt(900, 1000)).has_value());
     RAWFRAME_EXPECT(kWhy(kSphere) == NamedFor::Coming && kWhy(kRock) == NamedFor::Coming &&
                     kWhy(kBox) == NamedFor::World);
-    RAWFRAME_EXPECT(kWhy(kCylinder) == NamedFor::Coming && kWhy(kCapsule) == NamedFor::Coming);
+    RAWFRAME_EXPECT(kWhy(kCylinder) == NamedFor::Coming && kWhy(kCapsule) == NamedFor::Coming &&
+                    kWhy(kGrid) == NamedFor::Coming);
     // One that casts nothing does not cast into it.
     Casting nothing{.kind = 1};
     RAWFRAME_EXPECT(rig.world.insertErased(kNear, *rig.schema->find(kCastingId), &nothing).has_value());
