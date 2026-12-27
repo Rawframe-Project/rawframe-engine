@@ -149,7 +149,8 @@ void ShellParticipant::readNetwork(double seconds) {
                               (now.at - network_.last->at));
             line += rate;
         }
-        line += ", " + std::to_string(kOf("recordsDeferred")) + " deferred, " + std::to_string(kOf("unacknowledged")) +
+        line += ", " + std::to_string(kOf("recordsDeferred")) + " deferred, the longest for " +
+                std::to_string(kOf("waitsTicks")) + " ticks, " + std::to_string(kOf("unacknowledged")) +
                 " unacknowledged";
         if (const Value* kLag = kConnection.find("lagTicks"); kLag != nullptr && kLag->real().has_value()) {
             char lag[40];

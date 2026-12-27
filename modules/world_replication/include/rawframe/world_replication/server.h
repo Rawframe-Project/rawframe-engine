@@ -250,6 +250,28 @@ struct Divergence {
     std::vector<std::vector<std::byte>> committed;
 };
 
+/// A connection whose changed values have waited a quarter of a second or
+/// longer, and for more than four publishes, for a second: its player sees things
+/// late, and what belongs together of several moments. Not before it was sent the
+/// World whole once, or for thirty seconds.
+struct FallenBehind {
+    network::ConnectionId connection;
+    /// The ticks the value that waits longest has waited.
+    std::uint64_t waited = 0;
+    /// What waits now, whole, and what the publish could hold of it.
+    std::size_t waitingBytes = 0;
+    std::size_t publishBytes = 0;
+    /// Whether most publishes since could hold less than the budget, as the
+    /// client had not answered for so much: a larger budget does not help it.
+    bool unanswered = false;
+    /// The components with the most of it, the most first, and their bytes.
+    struct Part {
+        schema::ComponentTypeId component;
+        std::size_t bytes = 0;
+    };
+    std::vector<Part> most;
+};
+
 /// What the server counted.
 struct ServerReplicationStatistics {
     std::uint64_t stateDatagrams = 0;
@@ -332,6 +354,9 @@ struct ConnectionTraffic {
     std::uint64_t recordsResent = 0;
     std::uint64_t recordsResentNeedlessly = 0;
     std::uint64_t recordsDeferred = 0;
+    /// The ticks the changed value that waits longest has waited, its own
+    /// player's and those never sent it left out: a few where all is well.
+    std::uint64_t waitsTicks = 0;
     std::uint64_t inputWindows = 0;
     std::uint64_t inputBytes = 0;
     /// Of the state datagrams it keeps for acknowledgement, those not yet
@@ -403,6 +428,9 @@ public:
     /// Divergences found since last asked, the oldest first, at most 64; a
     /// detection, never a response.
     [[nodiscard]] std::vector<Divergence> takeDivergences();
+    /// The connections that fell behind since last asked, each once until it
+    /// has been well for thirty seconds.
+    [[nodiscard]] std::vector<FallenBehind> takeFallenBehind();
     /// Each admitted connection's replication so far, in connection order.
     [[nodiscard]] std::vector<ConnectionTraffic> connectionTraffic() const;
     /// How many of a connection's checksum records did not match.

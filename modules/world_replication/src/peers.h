@@ -291,6 +291,42 @@ struct Nearness {
     std::vector<world::EntityHandle> undone;
 };
 
+/// Whether a connection is behind, which counts once it has been so for a
+/// second, and is over once it has not for thirty, so a game with bursts is told
+/// of once.
+struct Behind {
+    bool late = false;
+    bool told = false;
+    /// The tick `late` began to be as it is; the publishes since, and those of
+    /// them that held less than the budget, for want of the client's answers.
+    std::uint64_t since = 0;
+    std::uint64_t publishes = 0;
+    std::uint64_t narrowed = 0;
+    /// The tick the connection was first published to, and whether it has been
+    /// sent all there was: until then what changes waits beside a whole World.
+    std::optional<std::uint64_t> began;
+    bool whole = false;
+
+    static constexpr std::uint64_t kOverSeconds = 30;
+
+    /// Whether it has just fallen behind.
+    [[nodiscard]] bool notes(bool isLate, bool isNarrowed, std::uint64_t tick, std::uint64_t second) noexcept {
+        if (isLate != late) {
+            late = isLate;
+            since = tick;
+            publishes = 0;
+            narrowed = 0;
+        }
+        ++publishes;
+        narrowed += isNarrowed ? 1 : 0;
+        if (late == told || tick - since < (late ? second : kOverSeconds * second)) {
+            return false;
+        }
+        told = late;
+        return told;
+    }
+};
+
 struct Peer {
     network::ConnectionId connection;
     network::Accept accept;
@@ -397,6 +433,9 @@ struct Peer {
     std::uint64_t recordsResent = 0;
     std::uint64_t recordsResentNeedlessly = 0;
     std::uint64_t recordsDeferred = 0;
+    /// The ticks the value that waits longest has waited.
+    std::uint64_t waitsTicks = 0;
+    Behind behind;
     std::uint64_t inputWindows = 0;
     std::uint64_t inputBytes = 0;
 };
