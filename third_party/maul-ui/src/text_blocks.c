@@ -26,12 +26,10 @@
 
 #define TEXT_BLOCK_DEF_COOKIE 0x6D757462u // "mutb"
 
-// Puts an analysis into a block, whose shaping it makes stale.
-static void Adopt(const muiAllocator* allocator, muiTextBlock* block, muiTextAnalysis* analysis)
+// Gives a block an analysis, whose buffers it takes, and makes its
+// shaping stale.
+static void Take(muiTextBlock* block, const muiTextAnalysis* analysis)
 {
-    muiFreeBuffer(allocator, &block->text);
-    muiFreeBuffer(allocator, &block->breaks);
-    muiFreeBuffer(allocator, &block->scripts);
     block->text = analysis->text;
     block->length = analysis->length;
     block->breaks = analysis->breaks;
@@ -42,6 +40,16 @@ static void Adopt(const muiAllocator* allocator, muiTextBlock* block, muiTextAna
     block->shaped = false;
     // New text: its run styles are made again for it.
     block->runKey = 0;
+}
+
+// Puts an analysis into a block in place of its own.
+static void Adopt(const muiAllocator* allocator, muiTextBlock* block,
+                  const muiTextAnalysis* analysis)
+{
+    muiFreeBuffer(allocator, &block->text);
+    muiFreeBuffer(allocator, &block->breaks);
+    muiFreeBuffer(allocator, &block->scripts);
+    Take(block, analysis);
 }
 
 // mui_success, mui_errorInvalid for NULL text with a length, or
@@ -197,16 +205,22 @@ muiResult muiTextBlock_SetText(muiTextService* service, muiTextBlockId blockId, 
     return result;
 }
 
-bool muiSetBlockText(muiTextService* service, muiTextBlock* block, const char* text,
-                     uint32_t length)
+bool muiRemakeBlockText(muiTextService* service, muiTextBlock* block, const char* text,
+                        uint32_t length)
 {
-    muiTextAnalysis analysis;
-    if (!muiAnalyzeText(&service->allocator, text, length, &analysis))
+    muiTextAnalysis analysis = {
+        .text = block->text, .breaks = block->breaks, .scripts = block->scripts};
+    bool fits =
+        muiAnalyzeTextAgain(&service->allocator, &service->maskScratch, text, length, &analysis);
+    if (!fits)
     {
-        return false;
+        analysis.length = 0;
+        analysis.breakCount = 0;
+        analysis.scriptCount = 0;
     }
-    Adopt(&service->allocator, block, &analysis);
-    return true;
+    // The buffers may have grown before memory ran out.
+    Take(block, &analysis);
+    return fits;
 }
 
 // Where a position goes when the bytes from start up to end become

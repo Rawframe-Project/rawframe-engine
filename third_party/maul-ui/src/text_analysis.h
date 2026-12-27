@@ -33,6 +33,16 @@ void muiFreeTextAnalysis(const muiAllocator* allocator, muiTextAnalysis* analysi
 MUI_NODISCARD bool muiAnalyzeText(const muiAllocator* allocator, const char* text, uint32_t length,
                                   muiTextAnalysis* analysis);
 
+// As muiAnalyzeText, into the buffers an analysis and the scratch hold
+// already, which grow only for a longer text than any before; the text
+// lies outside them. False when memory runs out, the analysis then
+// holding buffers but no text.
+MUI_NODISCARD bool muiAnalyzeTextAgain(const muiAllocator* allocator, muiAnalysisScratch* scratch,
+                                       const char* text, uint32_t length,
+                                       muiTextAnalysis* analysis);
+
+void muiFreeAnalysisScratch(const muiAllocator* allocator, muiAnalysisScratch* scratch);
+
 // Analyzes a block's text with its bytes from start up to end replaced by
 // a text of length bytes, which may be part of the old, as
 // muiBlockTextStatus allowed: the paragraphs the edit reaches are found

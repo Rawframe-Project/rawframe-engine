@@ -280,7 +280,9 @@ static hb_font_t* ShaperOf(const muiFontChain* chain, const muiTextItem* item)
 }
 
 // What shaping a region of whole paragraphs makes: its items and glyphs,
-// apart from the block's; the per-byte tables go into the block's.
+// in the block's own buffers when the whole text is shaped and in the
+// service's scratch when the block's are still read, so that neither
+// allocates once grown; the per-byte tables go into the block's.
 typedef struct Region
 {
     muiBuffer items;
@@ -288,12 +290,6 @@ typedef struct Region
     muiBuffer glyphs;
     uint32_t glyphCount;
 } Region;
-
-static void FreeRegion(const muiAllocator* allocator, Region* region)
-{
-    muiFreeBuffer(allocator, &region->items);
-    muiFreeBuffer(allocator, &region->glyphs);
-}
 
 // Shapes a paragraph from first up to last on its own: its levels,
 // fonts, items and glyphs, HarfBuzz taking it as the whole text, and its
@@ -385,20 +381,17 @@ MUI_NODISCARD static bool Shape(muiTextService* service, muiTextBlock* block,
     block->shapings++;
     block->glyphCount = 0;
     block->itemCount = 0;
-    Region region = {0};
+    Region region = {block->items, 0, block->glyphs, 0};
     bool shaped = ReserveTables(service, block, &chains->chain, 0) &&
                   ShapeRegion(service, block, chains, rtl, 0, block->length, &region);
+    // Shaping may have grown them, whether or not it then finished.
+    block->items = region.items;
+    block->glyphs = region.glyphs;
     if (shaped)
     {
-        muiFreeBuffer(&service->allocator, &block->items);
-        muiFreeBuffer(&service->allocator, &block->glyphs);
-        block->items = region.items;
         block->itemCount = region.itemCount;
-        block->glyphs = region.glyphs;
         block->glyphCount = region.glyphCount;
-        region = (Region){0};
     }
-    FreeRegion(&service->allocator, &region);
     return shaped;
 }
 
@@ -857,19 +850,20 @@ MUI_NODISCARD static bool Reshape(muiTextService* service, muiTextBlock* block,
     MoveEntries(&block->unsafe, 1, from, to, tail);
     MoveEntries(&block->advances, sizeof(double), from, to, tail);
     MoveEntries(&block->clusters, sizeof(uint32_t), from, to, tail);
-    Region region = {0};
+    Region region = {service->regionItems, 0, service->regionGlyphs, 0};
     Windowed result =
         windowed ? ShapeWindow(service, block, chains, rtl, delta, &region) : windowWhole;
     if (result == windowWhole)
     {
-        FreeRegion(&service->allocator, &region);
-        region = (Region){0};
+        region.itemCount = 0;
+        region.glyphCount = 0;
         result = ShapeRegion(service, block, chains, rtl, start, end, &region) ? windowShaped
                                                                                : windowFailed;
     }
     bool shaped =
         result == windowShaped && SpliceItems(service, block, start, oldEnd, delta, &region);
-    FreeRegion(&service->allocator, &region);
+    service->regionItems = region.items;
+    service->regionGlyphs = region.glyphs;
     return shaped;
 }
 

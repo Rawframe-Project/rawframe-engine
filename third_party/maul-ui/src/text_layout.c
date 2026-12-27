@@ -44,6 +44,12 @@ static muiSize MeasureText(void* user, muiNodeId nodeId, uint64_t hostKey, muiMe
         // layout (muiMeasureFunction).
         return FailuresOf(user) != failures ? (muiSize){NAN, NAN} : (muiSize){0.0f, 0.0f};
     }
+    // An empty field keeps a line's height for its caret, as browsers'
+    // inputs and editable elements do; other empty text has none.
+    if (paragraph.block->length == 0 && paragraph.source->editing.on)
+    {
+        tall = paragraph.lineHeight;
+    }
     return (muiSize){width.mode == mui_measureExact ? width.size : widest, tall};
 }
 
@@ -302,7 +308,8 @@ static float TextBaseline(void* user, muiNodeId nodeId, uint64_t hostKey, float 
     (void)height;
     muiParagraph paragraph;
     uint64_t failures = FailuresOf(user);
-    if (!muiPrepareParagraph(user, nodeId, hostKey, &paragraph) || paragraph.block->length == 0)
+    if (!muiPrepareParagraph(user, nodeId, hostKey, &paragraph) ||
+        (paragraph.block->length == 0 && !paragraph.source->editing.on))
     {
         // A baseline that could not be found is found again by the next
         // layout (muiBaselineFunction).

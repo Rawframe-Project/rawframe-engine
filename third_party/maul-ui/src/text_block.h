@@ -43,6 +43,15 @@ MUI_NODISCARD bool muiReserveItems(const muiAllocator* allocator, muiBuffer* buf
 
 void muiFreeBuffer(const muiAllocator* allocator, muiBuffer* buffer);
 
+// Room Maul Unicode's answers for one paragraph take, kept across the
+// paragraphs of an analysis (src/text_analysis.h).
+typedef struct muiAnalysisScratch
+{
+    muiBuffer offsets;
+    muiBuffer mandatory;
+    muiBuffer runs;
+} muiAnalysisScratch;
+
 // A caller's byte offset as the text component counts offsets, in 32
 // bits: one past UINT32_MAX becomes UINT32_MAX, which is past every
 // text as it is (MUI_MAX_TEXT_BYTES), so a check against a text answers

@@ -17,15 +17,6 @@
 #include <stdint.h>
 #include <string.h>
 
-// Room Maul Unicode's answers for one paragraph take, kept across the
-// paragraphs of an analysis.
-typedef struct Scratch
-{
-    muiBuffer offsets;
-    muiBuffer mandatory;
-    muiBuffer runs;
-} Scratch;
-
 void muiFreeTextAnalysis(const muiAllocator* allocator, muiTextAnalysis* analysis)
 {
     muiFreeBuffer(allocator, &analysis->text);
@@ -33,7 +24,7 @@ void muiFreeTextAnalysis(const muiAllocator* allocator, muiTextAnalysis* analysi
     muiFreeBuffer(allocator, &analysis->scripts);
 }
 
-static void FreeScratch(const muiAllocator* allocator, Scratch* scratch)
+void muiFreeAnalysisScratch(const muiAllocator* allocator, muiAnalysisScratch* scratch)
 {
     muiFreeBuffer(allocator, &scratch->offsets);
     muiFreeBuffer(allocator, &scratch->mandatory);
@@ -44,7 +35,7 @@ static void FreeScratch(const muiAllocator* allocator, Scratch* scratch)
 // Maul Unicode is asked once, into room for an opportunity every other
 // byte, which only text broken after nearly every character passes; then
 // it says how many there are, and is asked again into that room.
-MUI_NODISCARD static bool FindBreaks(const muiAllocator* allocator, Scratch* scratch,
+MUI_NODISCARD static bool FindBreaks(const muiAllocator* allocator, muiAnalysisScratch* scratch,
                                      const char* text, uint32_t at, uint32_t length,
                                      muiTextAnalysis* analysis)
 {
@@ -92,7 +83,7 @@ MUI_NODISCARD static bool FindBreaks(const muiAllocator* allocator, Scratch* scr
 // Appends a paragraph's script runs, their ends from at: asked once into
 // room for a few runs, and again into room for as many as there are when
 // they do not fit.
-MUI_NODISCARD static bool FindScripts(const muiAllocator* allocator, Scratch* scratch,
+MUI_NODISCARD static bool FindScripts(const muiAllocator* allocator, muiAnalysisScratch* scratch,
                                       const char* text, uint32_t at, uint32_t length,
                                       muiTextAnalysis* analysis)
 {
@@ -139,19 +130,18 @@ MUI_NODISCARD static bool FindScripts(const muiAllocator* allocator, Scratch* sc
 // up to end, each paragraph found alone (UAX #14 breaks and UAX #24
 // runs never reach across a mandatory break), so that an edit finds a
 // paragraph's again as a whole text's analysis does.
-MUI_NODISCARD static bool AnalyzeParagraphs(const muiAllocator* allocator, const char* text,
+MUI_NODISCARD static bool AnalyzeParagraphs(const muiAllocator* allocator,
+                                            muiAnalysisScratch* scratch, const char* text,
                                             uint32_t start, uint32_t end, muiTextAnalysis* analysis)
 {
-    Scratch scratch = {0};
     bool fits = true;
     for (uint32_t at = start; fits && at < end;)
     {
         uint32_t next = muiParagraphEnd(text, end, at);
-        fits = FindBreaks(allocator, &scratch, text, at, next - at, analysis) &&
-               FindScripts(allocator, &scratch, text, at, next - at, analysis);
+        fits = FindBreaks(allocator, scratch, text, at, next - at, analysis) &&
+               FindScripts(allocator, scratch, text, at, next - at, analysis);
         at = next;
     }
-    FreeScratch(allocator, &scratch);
     return fits;
 }
 
@@ -309,14 +299,24 @@ bool muiAnalyzeText(const muiAllocator* allocator, const char* text, uint32_t le
                     muiTextAnalysis* analysis)
 {
     *analysis = (muiTextAnalysis){0};
-    const Piece piece = {text, length};
-    if (!Join(allocator, &piece, 1, analysis) ||
-        !AnalyzeParagraphs(allocator, analysis->text.data, 0, length, analysis))
+    muiAnalysisScratch scratch = {0};
+    bool fits = muiAnalyzeTextAgain(allocator, &scratch, text, length, analysis);
+    muiFreeAnalysisScratch(allocator, &scratch);
+    if (!fits)
     {
         muiFreeTextAnalysis(allocator, analysis);
-        return false;
     }
-    return true;
+    return fits;
+}
+
+bool muiAnalyzeTextAgain(const muiAllocator* allocator, muiAnalysisScratch* scratch,
+                         const char* text, uint32_t length, muiTextAnalysis* analysis)
+{
+    analysis->breakCount = 0;
+    analysis->scriptCount = 0;
+    const Piece piece = {text, length};
+    return Join(allocator, &piece, 1, analysis) &&
+           AnalyzeParagraphs(allocator, scratch, analysis->text.data, 0, length, analysis);
 }
 
 bool muiAnalyzeReplace(const muiAllocator* allocator, const muiTextBlock* block, uint32_t start,
@@ -337,8 +337,11 @@ bool muiAnalyzeReplace(const muiAllocator* allocator, const muiTextBlock* block,
     uint32_t from = ParagraphBefore(block, start);
     uint32_t to = muiParagraphEnd(analysis->text.data, analysis->length, start + length);
     int64_t delta = (int64_t)analysis->length - (int64_t)block->length;
-    if (!AnalyzeParagraphs(allocator, analysis->text.data, from, to, analysis) ||
-        !Splice(allocator, block, from, (uint32_t)((int64_t)to - delta), delta, analysis))
+    muiAnalysisScratch scratch = {0};
+    bool fits = AnalyzeParagraphs(allocator, &scratch, analysis->text.data, from, to, analysis) &&
+                Splice(allocator, block, from, (uint32_t)((int64_t)to - delta), delta, analysis);
+    muiFreeAnalysisScratch(allocator, &scratch);
+    if (!fits)
     {
         muiFreeTextAnalysis(allocator, analysis);
         return false;

@@ -71,8 +71,6 @@ typedef struct Row
     uint8_t high;
 } Row;
 
-#define LAYOUT(field, type, kind, low, high)                                                       \
-    {(uint16_t)offsetof(muiLayoutStyle, field), (uint8_t)sizeof(type), kind, groupLayout, low, high}
 #define VISUAL(field, type, kind)                                                                  \
     {(uint16_t)offsetof(muiVisualStyle, field), (uint8_t)sizeof(type), kind, groupVisual, 0, 0}
 #define TEXT(field, type, kind, low, high)                                                         \
@@ -84,61 +82,82 @@ typedef struct Row
      groupInteraction,                                                                             \
      low,                                                                                          \
      high}
-#define DIMENSION(field)    LAYOUT(field, muiDimension, kindDimension, 0, 0)
-#define NUMBER(field, kind) LAYOUT(field, float, kind, 0, 0)
-#define ENUM(field, low, high)                                                                     \
-    {(uint16_t)offsetof(muiLayoutStyle, field),                                                    \
-     (uint8_t)sizeof(((const muiLayoutStyle*)nullptr)->field),                                     \
-     kindEnum,                                                                                     \
-     groupLayout,                                                                                  \
-     low,                                                                                          \
-     high}
+// The layout properties, one a row: its id, its field, how its value is
+// checked and, for an enumerator, the values allowed. A container's
+// alignment cannot be automatic.
+#define LAYOUT_ROWS(ROW)                                                                           \
+    ROW(mui_propertyWidth, sizing.width, kindDimension, 0, 0)                                      \
+    ROW(mui_propertyHeight, sizing.height, kindDimension, 0, 0)                                    \
+    ROW(mui_propertyMinWidth, sizing.minWidth, kindDimension, 0, 0)                                \
+    ROW(mui_propertyMinHeight, sizing.minHeight, kindDimension, 0, 0)                              \
+    ROW(mui_propertyMaxWidth, sizing.maxWidth, kindDimension, 0, 0)                                \
+    ROW(mui_propertyMaxHeight, sizing.maxHeight, kindDimension, 0, 0)                              \
+    ROW(mui_propertyAspectRatio, sizing.aspectRatio, kindLength, 0, 0)                             \
+    ROW(mui_propertyFlexDirection, container.direction, kindEnum, mui_flexRow,                     \
+        mui_flexColumnReverse)                                                                     \
+    ROW(mui_propertyFlexWrap, container.wrap, kindEnum, mui_wrapNone, mui_wrapReverse)             \
+    ROW(mui_propertyJustify, container.justify, kindEnum, mui_justifyStart,                        \
+        mui_justifySpaceEvenly)                                                                    \
+    ROW(mui_propertyAlignItems, container.alignItems, kindEnum, mui_alignStretch,                  \
+        mui_alignBaseline)                                                                         \
+    ROW(mui_propertyAlignContent, container.alignContent, kindEnum, mui_alignContentStretch,       \
+        mui_alignContentSpaceEvenly)                                                               \
+    ROW(mui_propertyRowGap, container.rowGap, kindLength, 0, 0)                                    \
+    ROW(mui_propertyColumnGap, container.columnGap, kindLength, 0, 0)                              \
+    ROW(mui_propertyGrow, item.grow, kindLength, 0, 0)                                             \
+    ROW(mui_propertyShrink, item.shrink, kindLength, 0, 0)                                         \
+    ROW(mui_propertyBasis, item.basis, kindDimension, 0, 0)                                        \
+    ROW(mui_propertyAlignSelf, item.alignSelf, kindEnum, mui_alignAuto, mui_alignBaseline)         \
+    ROW(mui_propertyMarginStart, margin.start, kindFinite, 0, 0)                                   \
+    ROW(mui_propertyMarginEnd, margin.end, kindFinite, 0, 0)                                       \
+    ROW(mui_propertyMarginTop, margin.top, kindFinite, 0, 0)                                       \
+    ROW(mui_propertyMarginBottom, margin.bottom, kindFinite, 0, 0)                                 \
+    ROW(mui_propertyMarginAuto, marginAuto, kindEnum, 0,                                           \
+        mui_edgeStart | mui_edgeEnd | mui_edgeTop | mui_edgeBottom)                                \
+    ROW(mui_propertyBorderStart, border.start, kindLength, 0, 0)                                   \
+    ROW(mui_propertyBorderEnd, border.end, kindLength, 0, 0)                                       \
+    ROW(mui_propertyBorderTop, border.top, kindLength, 0, 0)                                       \
+    ROW(mui_propertyBorderBottom, border.bottom, kindLength, 0, 0)                                 \
+    ROW(mui_propertyPaddingStart, padding.start, kindLength, 0, 0)                                 \
+    ROW(mui_propertyPaddingEnd, padding.end, kindLength, 0, 0)                                     \
+    ROW(mui_propertyPaddingTop, padding.top, kindLength, 0, 0)                                     \
+    ROW(mui_propertyPaddingBottom, padding.bottom, kindLength, 0, 0)                               \
+    ROW(mui_propertyPosition, placement.position, kindEnum, mui_positionFlow,                      \
+        mui_positionAbsolute)                                                                      \
+    ROW(mui_propertyInsetStart, placement.inset.start, kindDimension, 0, 0)                        \
+    ROW(mui_propertyInsetEnd, placement.inset.end, kindDimension, 0, 0)                            \
+    ROW(mui_propertyInsetTop, placement.inset.top, kindDimension, 0, 0)                            \
+    ROW(mui_propertyInsetBottom, placement.inset.bottom, kindDimension, 0, 0)                      \
+    ROW(mui_propertyAnchorX, placement.anchorX, kindFraction, 0, 0)                                \
+    ROW(mui_propertyAnchorY, placement.anchorY, kindFraction, 0, 0)                                \
+    ROW(mui_propertyTextDirection, textDirection, kindEnum, mui_inlineInherit,                     \
+        mui_inlineRightToLeft)                                                                     \
+    ROW(mui_propertyContent, content, kindEnum, mui_contentNone, mui_contentHost)                  \
+    ROW(mui_propertyScrollAxes, scrollAxes, kindEnum, mui_scrollNone, mui_scrollBoth)              \
+    ROW(mui_propertySafeArea, safeArea, kindEnum, 0,                                               \
+        mui_edgeStart | mui_edgeEnd | mui_edgeTop | mui_edgeBottom)
 
-static const Row s_layoutRows[] = {
-    DIMENSION(sizing.width),
-    DIMENSION(sizing.height),
-    DIMENSION(sizing.minWidth),
-    DIMENSION(sizing.minHeight),
-    DIMENSION(sizing.maxWidth),
-    DIMENSION(sizing.maxHeight),
-    NUMBER(sizing.aspectRatio, kindLength),
-    ENUM(container.direction, mui_flexRow, mui_flexColumnReverse),
-    ENUM(container.wrap, mui_wrapNone, mui_wrapReverse),
-    ENUM(container.justify, mui_justifyStart, mui_justifySpaceEvenly),
-    // A container's alignment cannot be automatic.
-    ENUM(container.alignItems, mui_alignStretch, mui_alignBaseline),
-    ENUM(container.alignContent, mui_alignContentStretch, mui_alignContentSpaceEvenly),
-    NUMBER(container.rowGap, kindLength),
-    NUMBER(container.columnGap, kindLength),
-    NUMBER(item.grow, kindLength),
-    NUMBER(item.shrink, kindLength),
-    DIMENSION(item.basis),
-    ENUM(item.alignSelf, mui_alignAuto, mui_alignBaseline),
-    NUMBER(margin.start, kindFinite),
-    NUMBER(margin.end, kindFinite),
-    NUMBER(margin.top, kindFinite),
-    NUMBER(margin.bottom, kindFinite),
-    ENUM(marginAuto, 0, mui_edgeStart | mui_edgeEnd | mui_edgeTop | mui_edgeBottom),
-    NUMBER(border.start, kindLength),
-    NUMBER(border.end, kindLength),
-    NUMBER(border.top, kindLength),
-    NUMBER(border.bottom, kindLength),
-    NUMBER(padding.start, kindLength),
-    NUMBER(padding.end, kindLength),
-    NUMBER(padding.top, kindLength),
-    NUMBER(padding.bottom, kindLength),
-    ENUM(placement.position, mui_positionFlow, mui_positionAbsolute),
-    DIMENSION(placement.inset.start),
-    DIMENSION(placement.inset.end),
-    DIMENSION(placement.inset.top),
-    DIMENSION(placement.inset.bottom),
-    NUMBER(placement.anchorX, kindFraction),
-    NUMBER(placement.anchorY, kindFraction),
-    ENUM(textDirection, mui_inlineInherit, mui_inlineRightToLeft),
-    ENUM(content, mui_contentNone, mui_contentHost),
-    ENUM(scrollAxes, mui_scrollNone, mui_scrollBoth),
-    ENUM(safeArea, 0, mui_edgeStart | mui_edgeEnd | mui_edgeTop | mui_edgeBottom),
-};
+#define LAYOUT_ROW(id, field, kind, low, high)                                                     \
+    [id] = {(uint16_t)offsetof(muiLayoutStyle, field),                                             \
+            (uint8_t)sizeof(((const muiLayoutStyle*)nullptr)->field),                              \
+            kind,                                                                                  \
+            groupLayout,                                                                           \
+            low,                                                                                   \
+            high},
+static const Row s_layoutRows[] = {LAYOUT_ROWS(LAYOUT_ROW)};
+
+// The layout properties of the kinds most writes are, from the same rows,
+// so that a loop over one kind checks it without asking each its kind.
+#define DIMENSION_BIT(id, field, kind, low, high)                                                  \
+    | ((kind) == kindDimension ? MUI_PROPERTY_BIT(id) : 0)
+#define LENGTH_BIT(id, field, kind, low, high) | ((kind) == kindLength ? MUI_PROPERTY_BIT(id) : 0)
+#define ENUM_BIT(id, field, kind, low, high)   | ((kind) == kindEnum ? MUI_PROPERTY_BIT(id) : 0)
+static const uint64_t s_dimensionBits = 0 LAYOUT_ROWS(DIMENSION_BIT);
+static const uint64_t s_lengthBits = 0 LAYOUT_ROWS(LENGTH_BIT);
+static const uint64_t s_enumBits = 0 LAYOUT_ROWS(ENUM_BIT);
+#define IS_ONE_WORD(id, field, kind, low, high)                                                    \
+    &&((kind) == kindDimension || sizeof(((const muiLayoutStyle*)nullptr)->field) == 4)
+static_assert(true LAYOUT_ROWS(IS_ONE_WORD), "a layout number or enumerator is copied as a word");
 
 static const Row s_visualRows[] = {
     VISUAL(background, muiColor, kindColor),
@@ -270,88 +289,6 @@ muiPropertyBits muiKnownProperties(void)
     return s_known;
 }
 
-// The lowest bit of a word that is not 0, by a de Bruijn sequence.
-static uint32_t LowestBit(uint64_t word)
-{
-    static const uint8_t index[64] = {
-        0,  1,  48, 2,  57, 49, 28, 3,  61, 58, 50, 42, 38, 29, 17, 4,  62, 55, 59, 36, 53, 51,
-        43, 22, 45, 39, 33, 30, 24, 18, 12, 5,  63, 47, 56, 27, 60, 41, 37, 16, 54, 35, 52, 21,
-        44, 32, 23, 11, 46, 26, 40, 15, 34, 20, 31, 10, 25, 14, 19, 9,  13, 8,  7,  6};
-    return index[((word & (~word + 1)) * 0x03F79D71B4CB0A89ull) >> 58];
-}
-
-static const muiLayoutStyle s_layoutDefaults = {
-    .container = {.direction = mui_flexRow,
-                  .wrap = mui_wrapNone,
-                  .justify = mui_justifyStart,
-                  .alignItems = mui_alignStretch,
-                  .alignContent = mui_alignContentStretch},
-    .item = {.shrink = 1.0f, .alignSelf = mui_alignAuto},
-};
-
-static const muiVisualStyle s_visualDefaults = {
-    .radius = {{0.0f, 0.0f, mui_dimensionValue},
-               {0.0f, 0.0f, mui_dimensionValue},
-               {0.0f, 0.0f, mui_dimensionValue},
-               {0.0f, 0.0f, mui_dimensionValue}},
-    .borderColor = {{0.0f, 0.0f, 0.0f, 1.0f},
-                    {0.0f, 0.0f, 0.0f, 1.0f},
-                    {0.0f, 0.0f, 0.0f, 1.0f},
-                    {0.0f, 0.0f, 0.0f, 1.0f}},
-    .imageTint = {1.0f, 1.0f, 1.0f, 1.0f},
-    .opacity = 1.0f,
-    .scale = {1.0f, 1.0f, 0.5f, 0.5f},
-};
-
-const muiLayoutStyle* muiLayoutDefaults(void)
-{
-    return &s_layoutDefaults;
-}
-
-const muiVisualStyle* muiVisualDefaults(void)
-{
-    return &s_visualDefaults;
-}
-
-// CSS's medium size and normal weight, black, and the font's own line
-// height.
-static const muiTextStyle s_textDefaults = {
-    .color = {0.0f, 0.0f, 0.0f, 1.0f},
-    .size = {0.0f, 16.0f, mui_dimensionValue},
-    .lineHeight = {0.0f, 0.0f, mui_dimensionAuto},
-    .letterSpacing = {0.0f, 0.0f, mui_dimensionValue},
-    .baselineShift = {0.0f, 0.0f, mui_dimensionValue},
-    .weight = 400.0f,
-    .slant = mui_slantNormal,
-    .align = mui_textAlignStart,
-    .wrap = mui_textWrap,
-};
-
-const muiTextStyle* muiTextDefaults(void)
-{
-    return &s_textDefaults;
-}
-
-muiTextStyle muiDefaultTextStyle(void)
-{
-    return s_textDefaults;
-}
-
-// Hit in full, blocking.
-static const muiInteractionStyle s_interactionDefaults = {.hitMode = mui_hitAuto};
-
-const muiInteractionStyle* muiInteractionDefaults(void)
-{
-    return &s_interactionDefaults;
-}
-
-muiInteractionStyle muiDefaultInteractionStyle(void)
-{
-    return s_interactionDefaults;
-}
-
-// The index of the lowest set bit of a mask that is not 0, by a de Bruijn
-// sequence: portable, and the same on every compiler.
 // The struct of a group's values, found once per group by the loops over
 // properties, so each property reads its own field at an offset.
 static const unsigned char* GroupOf(muiConstValuesRef values, uint32_t group)
@@ -508,26 +445,6 @@ MUI_NODISCARD static bool IsEnumValid(const void* at, const Row* row)
     return value >= row->low && value <= row->high;
 }
 
-// Whether the value at at is one the property of row allows, for the
-// kinds the layout group has: small enough for its loop to inline.
-MUI_NODISCARD static bool IsLayoutValid(const void* at, const Row* row)
-{
-    switch (row->kind)
-    {
-    case kindDimension:
-        return IsDimensionValid(DimensionAt(at));
-    case kindFinite:
-        return IsFinite(NumberAt(at));
-    case kindLength:
-        return IsLength(NumberAt(at));
-    case kindFraction:
-        return IsUnit(NumberAt(at));
-    default:
-        MUI_ASSERT(row->kind == kindEnum);
-        return IsEnumValid(at, row);
-    }
-}
-
 // Whether the value at at is one the property of row allows.
 MUI_NODISCARD static bool IsValid(const void* at, const Row* row)
 {
@@ -558,14 +475,57 @@ MUI_NODISCARD static bool IsValid(const void* at, const Row* row)
         return value >= 1.0f && value <= 1000.0f;
     }
     case kindDimension:
+        return IsDimensionValid(DimensionAt(at));
     case kindFinite:
+        return IsFinite(NumberAt(at));
     case kindLength:
+        return IsLength(NumberAt(at));
     case kindFraction:
+        return IsUnit(NumberAt(at));
     case kindEnum:
-        return IsLayoutValid(at, row);
+        return IsEnumValid(at, row);
     default:
         return IsCompoundValid(at, row);
     }
+}
+
+// Whether the layout properties bits names have values they allow.
+MUI_NODISCARD static bool IsLayoutValid(const unsigned char* base, uint64_t bits)
+{
+    for (uint64_t left = bits & s_dimensionBits; left != 0; left &= left - 1)
+    {
+        if (!IsDimensionValid(DimensionAt(base + s_layoutRows[muiLowestBit(left)].offset)))
+        {
+            return false;
+        }
+    }
+    for (uint64_t left = bits & s_lengthBits; left != 0; left &= left - 1)
+    {
+        if (!IsLength(NumberAt(base + s_layoutRows[muiLowestBit(left)].offset)))
+        {
+            return false;
+        }
+    }
+    for (uint64_t left = bits & s_enumBits; left != 0; left &= left - 1)
+    {
+        const Row* row = &s_layoutRows[muiLowestBit(left)];
+        uint32_t value = 0;
+        memcpy(&value, base + row->offset, sizeof value);
+        if (value < row->low || value > row->high)
+        {
+            return false;
+        }
+    }
+    uint64_t others = bits & ~(s_dimensionBits | s_lengthBits | s_enumBits);
+    for (uint64_t left = others; left != 0; left &= left - 1)
+    {
+        const Row* row = &s_layoutRows[muiLowestBit(left)];
+        if (!IsValid(base + row->offset, row))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 // Whether count floats at a and b are equal by value, as 0 and -0 are.
@@ -638,20 +598,17 @@ bool muiArePropertiesValid(muiConstValuesRef values, muiPropertyBits properties)
     {
         return false;
     }
-    for (uint32_t group = 0; group < MUI_PROPERTY_GROUPS; group++)
+    if (!IsLayoutValid((const unsigned char*)values.layout, properties.words[groupLayout]))
     {
-        uint64_t left = properties.words[group];
-        if (left == 0)
-        {
-            continue;
-        }
-        const Row* rows = s_groups[group].rows;
+        return false;
+    }
+    for (uint32_t group = groupLayout + 1; group < MUI_PROPERTY_GROUPS; group++)
+    {
         const unsigned char* base = GroupOf(values, group);
-        for (; left != 0; left &= left - 1)
+        for (uint64_t left = properties.words[group]; left != 0; left &= left - 1)
         {
-            const Row* row = &rows[LowestBit(left)];
-            if (group == groupLayout ? !IsLayoutValid(base + row->offset, row)
-                                     : !IsValid(base + row->offset, row))
+            const Row* row = &s_groups[group].rows[muiLowestBit(left)];
+            if (!IsValid(base + row->offset, row))
             {
                 return false;
             }
@@ -676,7 +633,7 @@ muiResult muiPropertiesStatus(muiConstValuesRef values, muiPropertyBits properti
         const unsigned char* base = GroupOf(values, group);
         for (uint64_t left = properties.words[group]; left != 0; left &= left - 1)
         {
-            const Row* row = &rows[LowestBit(left)];
+            const Row* row = &rows[muiLowestBit(left)];
             muiGradient gradient;
             if (row->kind == kindGradient)
             {
@@ -691,45 +648,34 @@ muiResult muiPropertiesStatus(muiConstValuesRef values, muiPropertyBits properti
     return mui_errorInvalid;
 }
 
-// Copies one property.
-static void ApplyRow(void* to, const void* from, const Row* row)
+// Copies the layout properties bits names: dimensions, then the numbers
+// and enumerators, each one word, so that every copy compiles to moves.
+static void ApplyLayout(unsigned char* to, const unsigned char* from, uint64_t bits)
 {
-    // Constant sizes for layout's kinds, so each copy compiles to a move.
-    switch (row->kind)
+    for (uint64_t left = bits & s_dimensionBits; left != 0; left &= left - 1)
     {
-    case kindDimension:
-        memcpy(to, from, sizeof(muiDimension));
-        break;
-    case kindEnum:
-        memcpy(to, from, sizeof(uint8_t));
-        break;
-    case kindFinite:
-    case kindLength:
-    case kindFraction:
-        memcpy(to, from, sizeof(float));
-        break;
-    default:
-        memcpy(to, from, row->size);
-        break;
+        uint32_t offset = s_layoutRows[muiLowestBit(left)].offset;
+        memcpy(to + offset, from + offset, sizeof(muiDimension));
+    }
+    for (uint64_t left = bits & ~s_dimensionBits; left != 0; left &= left - 1)
+    {
+        uint32_t offset = s_layoutRows[muiLowestBit(left)].offset;
+        memcpy(to + offset, from + offset, sizeof(uint32_t));
     }
 }
 
 void muiApplyProperties(muiValuesRef target, muiConstValuesRef source, muiPropertyBits properties)
 {
-    for (uint32_t group = 0; group < MUI_PROPERTY_GROUPS; group++)
+    ApplyLayout((unsigned char*)target.layout, (const unsigned char*)source.layout,
+                properties.words[groupLayout]);
+    for (uint32_t group = groupLayout + 1; group < MUI_PROPERTY_GROUPS; group++)
     {
-        uint64_t left = properties.words[group];
-        if (left == 0)
-        {
-            continue;
-        }
-        const Row* rows = s_groups[group].rows;
         unsigned char* to = MutableGroupOf(target, group);
         const unsigned char* from = GroupOf(source, group);
-        for (; left != 0; left &= left - 1)
+        for (uint64_t left = properties.words[group]; left != 0; left &= left - 1)
         {
-            const Row* row = &rows[LowestBit(left)];
-            ApplyRow(to + row->offset, from + row->offset, row);
+            const Row* row = &s_groups[group].rows[muiLowestBit(left)];
+            memcpy(to + row->offset, from + row->offset, row->size);
         }
     }
 }
@@ -748,7 +694,7 @@ bool muiDoPropertiesDiffer(muiConstValuesRef a, muiConstValuesRef b, muiProperty
         const unsigned char* y = GroupOf(b, group);
         for (; left != 0; left &= left - 1)
         {
-            const Row* row = &rows[LowestBit(left)];
+            const Row* row = &rows[muiLowestBit(left)];
             if (!AreEqual(x + row->offset, y + row->offset, row))
             {
                 return true;

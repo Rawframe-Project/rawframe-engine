@@ -184,21 +184,24 @@ static MUI_NOINLINE float HostBaseline(const muiSolver* solver, muiNodeId id, ui
 
 static muiSize SizeLeaf(const muiSolver* solver, uint32_t node, const muiSizingInput* input)
 {
+    // Both sizes exact decide the size, as the final pass always gives
+    // them: its limits are not read, nor the host asked.
+    if (input->width.mode == mui_measureExact && input->height.mode == mui_measureExact)
+    {
+        return (muiSize){input->width.size, input->height.size};
+    }
     const muiLayoutStyle* style = &solver->nodes[node - 1].style;
     const muiEdges* padding = &solver->paddings[node - 1];
     float boxWidth = muiBoxSum(padding, style, true);
     float boxHeight = muiBoxSum(padding, style, false);
     muiSize content = {0.0f, 0.0f};
-    // Both sizes exact decide the size, as the final pass always gives
-    // them: the host is not asked.
-    bool decided = input->width.mode == mui_measureExact && input->height.mode == mui_measureExact;
     muiAxisSizing width = muiResolveAxis(&style->sizing, true, input->parentWidth);
     muiAxisSizing height = muiResolveAxis(&style->sizing, false, input->parentHeight);
     if (input->contentOnly)
     {
         *(input->contentOnlyHeight ? &height : &width) = (muiAxisSizing){.maximum = INFINITY};
     }
-    if (style->content == mui_contentHost && solver->measure != nullptr && !decided)
+    if (style->content == mui_contentHost && solver->measure != nullptr)
     {
         // The content is laid out within the width the node ends at, which
         // its minimum floors and its maximum caps: text measured in other

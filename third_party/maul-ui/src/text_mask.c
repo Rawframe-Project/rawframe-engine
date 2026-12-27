@@ -110,7 +110,7 @@ muiTextBlock* muiMakeMask(muiTextService* service, muiTextBlock* block, uint32_t
     {
         memcpy(bullets + (size_t)i * BULLET_BYTES, s_bullet, BULLET_BYTES);
     }
-    if (!muiSetBlockText(service, block->mask, bullets, count * BULLET_BYTES))
+    if (!muiRemakeBlockText(service, block->mask, bullets, count * BULLET_BYTES))
     {
         return nullptr;
     }
