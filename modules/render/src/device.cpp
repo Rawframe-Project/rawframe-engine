@@ -145,15 +145,16 @@ std::string_view lackOf(mrhiLeftOutReason reason) noexcept {
     }
 }
 
-/// What of it is to be mended. A shader model comes with a driver, and so does a
-/// version of Vulkan on a card that is not many years old; Direct3D's feature level
-/// is the card's.
-Fault faultOf(const mrhiLeftOutAdapter& adapter) noexcept {
-    switch (adapter.reason) {
+/// What of it is to be mended. A shader model comes with a driver. A version may be
+/// either's: the last driver of an old card ends below Vulkan 1.3, and Direct3D
+/// answers so for a card below its level and for a good one whose driver is from
+/// before it.
+Fault faultOf(mrhiLeftOutReason reason) noexcept {
+    switch (reason) {
     case mrhi_leftOutShaderModel:
         return Fault::Driver;
     case mrhi_leftOutVersion:
-        return adapter.info.driver == mrhi_driverD3d12 ? Fault::Card : Fault::Driver;
+        return Fault::Either;
     case mrhi_leftOutFeature:
     case mrhi_leftOutFormat:
     case mrhi_leftOutLimit:
@@ -531,7 +532,13 @@ struct Device::State {
         if (mrhiInstance_GetLeftOutAdapters(instance, found.data(), found.size(), &count) != mrhi_success) {
             return;
         }
-        for (const mrhiLeftOutAdapter& kEach : std::span{found}.first(std::min(count, found.size()))) {
+        // As those that serve are tried: a card of its own before one beside the
+        // processor.
+        const std::span<mrhiLeftOutAdapter> kFound = std::span{found}.first(std::min(count, found.size()));
+        std::ranges::stable_sort(kFound, std::ranges::greater{}, [](const mrhiLeftOutAdapter& each) {
+            return each.info.kind == mrhi_adapterDiscrete;
+        });
+        for (const mrhiLeftOutAdapter& kEach : kFound) {
             std::string why{lackOf(kEach.reason)};
             if (kEach.nativeResult != 0) {
                 why.append(": ").append(answerOf(kEach.nativeResult));
@@ -540,7 +547,7 @@ struct Device::State {
                                .driver = std::string{kEach.info.driverVersion, kEach.info.driverVersionLength},
                                .why = std::move(why),
                                .software = !isCard(kEach.info),
-                               .fault = faultOf(kEach),
+                               .fault = faultOf(kEach.reason),
                                .maker = kEach.info.vendorId});
         }
     }
@@ -562,12 +569,12 @@ struct Device::State {
     }
 
     /// Whose fault that is: a program of the device layer that is refused is the
-    /// driver's.
+    /// driver's, unless the device was lost, which refuses every one.
     [[nodiscard]] Fault refusedBy() const {
         mrhiDeviceRefusal told{};
         const bool kTold = mrhiInstance_GetDeviceRefusal(instance, &told) == mrhi_success;
-        return kTold && told.result != mrhi_success && told.part == mrhi_refusedProgram ? Fault::Driver
-                                                                                        : Fault::Unknown;
+        const bool kRefused = kTold && told.result != mrhi_success && told.result != mrhi_errorDeviceLost;
+        return kRefused && told.part == mrhi_refusedProgram ? Fault::Driver : Fault::Unknown;
     }
 
     /// Why the device asked for last was refused, with what the driver tells.
@@ -731,6 +738,7 @@ struct Device::State {
         }
         adapter = AdapterDescription{.name = std::string{info.name, info.nameLength},
                                      .driver = std::string{info.driverVersion, info.driverVersionLength},
+                                     .maker = info.vendorId,
                                      .found = names,
                                      .software = info.kind == mrhi_adapterSoftware,
                                      .blockCompression = features.textureCompressionBc,
@@ -873,14 +881,6 @@ result::Result<bool> Device::open() {
             if (record.outcome != mrhi_success) {
                 why = state.refusal("the device did not open", record.outcome);
                 fault = state.refusedBy();
-            } else if (const mrhiResult kPrepared = mrhiDevice_PrepareIndirect(state.device, true, true);
-                       kPrepared != mrhi_success) {
-                // Asked here, before any pipeline: a frame that needs them would be
-                // refused, and nothing drawn from then on.
-                why = failed("the card's driver refuses a program that draws and dispatches counted by the card need",
-                             kPrepared)
-                          .error();
-                fault = Fault::Driver;
             }
             if (why.has_value()) {
                 const result::Error& kWhy = *why;

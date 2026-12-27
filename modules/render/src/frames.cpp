@@ -994,7 +994,10 @@ private:
         if (context_ != nullptr) {
             context_->reportHealth(composition::Health::Unhealthy, kPresentationFailed);
         }
-        devices_->stopped(std::string{error.description()} + (detail.empty() ? "" : ": ") + detail);
+        // A program of the device layer's that the driver does not make (`Framer`).
+        const bool kDriver = std::ranges::contains(error.context(), "driver", &result::ContextField::key);
+        devices_->stopped(std::string{error.description()} + (detail.empty() ? "" : ": ") + detail,
+                          kDriver ? Fault::Driver : Fault::Unknown);
     }
 
     DeviceHolder* devices_ = nullptr;

@@ -322,47 +322,48 @@ RAWFRAME_TEST(EveryAdapterIsTriedBeforeTheDeviceFails) {
                     !kRefused.back().why.empty());
 }
 
-RAWFRAME_TEST(ACardIsPassedOverThatLacksWhatIsNeededOrRefusesIt) {
-    const auto kAdapter = [](std::string_view name, mrhiAdapterKind kind) {
+RAWFRAME_TEST(OfTheCardsThatCannotDrawTheOneToMendIsNamed) {
+    const auto kAdapter = [](std::string_view name, mrhiAdapterKind kind, mrhiLeftOutReason reason) {
         mrhiTestAdapter made{};
         made.info.kind = kind;
         made.info.nameLength = name.copy(made.info.name, sizeof made.info.name);
         made.info.driverVersionLength = std::string_view{"31.0"}.copy(made.info.driverVersion, 4);
-        made.features = {};
         made.limits = mrhiDefaultLimits();
+        made.leftOut = reason;
         return made;
     };
-    std::array<mrhiTestAdapter, 3> adapters{kAdapter("old", mrhi_adapterDiscrete),
-                                            kAdapter("refusing", mrhi_adapterDiscrete),
-                                            kAdapter("beside", mrhi_adapterIntegrated)};
-    adapters[0].leftOut = mrhi_leftOutShaderModel;
-    adapters[1].refuseDraws = true;
-    mrhiTestDriverDef driver{
-        .chain = {.next = nullptr, .type = mrhi_structTestDriver}, .adapters = adapters.data(), .adapterCount = 3};
-    const auto kOpened = [&driver](bool& opens) {
-        auto device = render::Device::request({.adapters = render::Adapters::Any, .tested = &driver});
-        opens = device.has_value() && openToTheEnd(**device).value_or(false);
-        return device.has_value() ? std::move(*device) : nullptr;
+    std::array<mrhiTestAdapter, 3> adapters{
+        kAdapter("beside", mrhi_adapterIntegrated, mrhi_leftOutShaderModel),
+        kAdapter("strong", mrhi_adapterDiscrete, mrhi_leftOutFeature),
+        kAdapter("rasterizer", mrhi_adapterSoftware, mrhiLeftOutReason{}),
     };
-    // The one that refuses a program is passed over before anything is drawn, and
-    // the one beside the processor serves.
-    bool opens = false;
-    const auto kServed = kOpened(opens);
-    RAWFRAME_EXPECT(opens && kServed->adapter()->name == "beside" && kServed->adapter()->driver == "31.0");
-    RAWFRAME_EXPECT(kServed->refusedAdapters().size() == 1 && kServed->refusedAdapters()[0].name == "refusing" &&
-                    kServed->refusedAdapters()[0].fault == render::Fault::Driver);
-    RAWFRAME_EXPECT(kServed->leftOutAdapters().size() == 1 && kServed->leftOutAdapters()[0].name == "old");
-    // Beside a rasterizer alone, the one left out is why nothing is drawn; none of
-    // a virtual machine is.
-    adapters[1] = kAdapter("rasterizer", mrhi_adapterSoftware);
-    driver.adapterCount = 2;
-    const auto kNone = kOpened(opens);
-    RAWFRAME_EXPECT(!opens && kNone->refusedAdapters().size() == 1 &&
-                    kNone->refusedAdapters()[0].fault == render::Fault::Driver &&
-                    kNone->refusedAdapters()[0].driver == "31.0");
+    const mrhiTestDriverDef kDriver{
+        .chain = {.next = nullptr, .type = mrhi_structTestDriver}, .adapters = adapters.data(), .adapterCount = 3};
+    const auto kNamed = [&kDriver]() -> std::optional<render::RefusedAdapter> {
+        const auto kDevice = render::Device::request({.adapters = render::Adapters::Any, .tested = &kDriver});
+        RAWFRAME_EXPECT(kDevice.has_value());
+        if (!kDevice.has_value() || openToTheEnd(**kDevice).value_or(false)) {
+            return std::nullopt;
+        }
+        const render::RefusedAdapter* const kFound =
+            render::toMend((*kDevice)->refusedAdapters(), (*kDevice)->leftOutAdapters());
+        return kFound != nullptr ? std::optional{*kFound} : std::nullopt;
+    };
+    // A rasterizer alone would draw: nothing does, and it is told why. A new driver
+    // is had for the weaker one, whatever the stronger lacks.
+    const auto kOld = kNamed();
+    RAWFRAME_EXPECT(kOld.has_value() && kOld->name == "beside" && kOld->fault == render::Fault::Driver &&
+                    kOld->driver == "31.0");
+    adapters[0].leftOut = mrhi_leftOutLimit;
+    const auto kLacking = kNamed();
+    RAWFRAME_EXPECT(kLacking.has_value() && kLacking->name == "strong" && kLacking->fault == render::Fault::Card);
+    adapters[0].leftOut = mrhi_leftOutVersion;
+    const auto kEither = kNamed();
+    RAWFRAME_EXPECT(kEither.has_value() && kEither->name == "beside" && kEither->fault == render::Fault::Either);
+    // What a virtual machine shows is no card: the rasterizer draws beside it.
     adapters[0].info.vendorId = 0x15AD;
-    static_cast<void>(kOpened(opens));
-    RAWFRAME_EXPECT(opens);
+    adapters[1].info.vendorId = 0x15AD;
+    RAWFRAME_EXPECT(!kNamed().has_value());
 }
 
 RAWFRAME_TEST(ThePersonIsToldInTheirLanguageWhatCannotDraw) {
@@ -390,6 +391,14 @@ RAWFRAME_TEST(ThePersonIsToldInTheirLanguageWhatCannotDraw) {
     RAWFRAME_EXPECT(kFault(render::Fault::Card).contains("andere Grafikkarte") &&
                     !kFault(render::Fault::Card).contains("Treiber"));
     RAWFRAME_EXPECT(kFault(render::Fault::Unknown).contains("nicht bekannt"));
+    // One of the two is: the driver first, and what if it does not help.
+    RAWFRAME_EXPECT(kFault(render::Fault::Either).starts_with("GeForce oder der Treiber") &&
+                    kFault(render::Fault::Either).contains("neuesten Treiber") &&
+                    kFault(render::Fault::Either).contains("andere Grafikkarte"));
+    // One that drew till a frame needed what its driver does not make.
+    RAWFRAME_EXPECT(render::messageOf({.card = "GeForce", .fault = render::Fault::Driver, .stopped = true}, "de")
+                        .text.starts_with("Der Treiber von GeForce"));
+    RAWFRAME_EXPECT(render::messageOf({.vulkan = true}, "").text.contains("Vulkan 1.3"));
 }
 
 RAWFRAME_TEST(MemoryIsTakenAheadOnlyPastWhatThePicturesNeed) {

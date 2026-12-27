@@ -241,10 +241,12 @@ public:
         return failure_;
     }
 
-    void stopped(std::string why) noexcept override {
+    void stopped(std::string why, Fault fault) noexcept override {
         if (!ended_.has_value() && device_ != nullptr && device_->adapter().has_value()) {
             ended_ = Unavailable{.card = device_->adapter()->name,
                                  .driver = device_->adapter()->driver,
+                                 .fault = fault,
+                                 .maker = device_->adapter()->maker,
                                  .stopped = true,
                                  .why = std::move(why),
                                  .log = log_};
@@ -474,7 +476,7 @@ private:
         if (!lostSeen_ && device_->lost()) {
             lostSeen_ = true;
             emitter_.log(diagnostics::Severity::Error, kLost, "the device was lost: nothing more is drawn", {});
-            stopped("the device was lost");
+            stopped("the device was lost", Fault::Unknown);
             // A lost device is the presentation's end, and the Host's policy
             // a client's exit.
             if (context_ != nullptr) {
@@ -563,16 +565,17 @@ private:
                       diagnostics::field("leftOut", std::string{seen})});
         failure_ = std::string{error.description()} +
                    (seen.empty() ? std::string{} : " (left out: " + std::string{seen} + ")");
-        // Of several cards the first: the one that should have drawn. Told as
-        // the program ends, which one that is nothing without its view does.
-        const std::span<const RefusedAdapter> kRefused =
-            device_ != nullptr ? device_->refusedAdapters() : std::span<const RefusedAdapter>{};
-        ended_ = Unavailable{.card = kRefused.empty() ? std::string{} : kRefused.front().name,
-                             .driver = kRefused.empty() ? std::string{} : kRefused.front().driver,
-                             .fault = kRefused.empty() ? Fault::Unknown : kRefused.front().fault,
-                             .maker = kRefused.empty() ? 0 : kRefused.front().maker,
-                             .why = kRefused.empty() ? *failure_ : kRefused.front().why,
-                             .log = log_};
+        // Of several cards the one that is mended the most easily. Told as the
+        // program ends, which one that is nothing without its view does.
+        const RefusedAdapter* const kNamed =
+            device_ != nullptr ? toMend(device_->refusedAdapters(), device_->leftOutAdapters()) : nullptr;
+        ended_ = kNamed == nullptr ? Unavailable{.why = *failure_, .log = log_}
+                                   : Unavailable{.card = kNamed->name,
+                                                 .driver = kNamed->driver,
+                                                 .fault = kNamed->fault,
+                                                 .maker = kNamed->maker,
+                                                 .why = kNamed->why,
+                                                 .log = log_};
         if (says_ && context_ != nullptr) {
             context_->reportHealth(composition::Health::Unhealthy, "device_unavailable");
         }

@@ -19,6 +19,9 @@ struct Words {
     std::string_view unknown;
     std::string_view card;
     std::string_view driver;
+    /// Where the card or its driver is too old, and after `mend` for it.
+    std::string_view either;
+    std::string_view otherwise;
     std::string_view version;
     std::string_view site;
     std::string_view stopped;
@@ -34,6 +37,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "The reason is not known.",
      .card = "{} lacks something that this game needs. Another graphics card is needed.",
      .driver = "The driver of {} is too old for this game.",
+     .either = "{} or its driver is too old for this game.",
+     .otherwise = "If that does not help, another graphics card is needed.",
      .version = "Its version is {}.",
      .site = "The maker's site is {}.",
      .stopped = "{} stopped drawing, so the game had to end.",
@@ -46,6 +51,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "Nedeni bilinmiyor.",
      .card = "{} bu oyunun gerektirdiği bir özelliğe sahip değil. Başka bir ekran kartı gerekiyor.",
      .driver = "{} kartının sürücüsü bu oyun için çok eski.",
+     .either = "{} ya da sürücüsü bu oyun için çok eski.",
+     .otherwise = "Bu işe yaramazsa başka bir ekran kartı gerekiyor.",
      .version = "Sürücünün sürümü: {}.",
      .site = "Üreticinin sitesi: {}.",
      .stopped = "{} çizmeyi bıraktı, bu yüzden oyun kapandı.",
@@ -58,6 +65,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "Der Grund ist nicht bekannt.",
      .card = "{} fehlt etwas, das dieses Spiel braucht. Es wird eine andere Grafikkarte benötigt.",
      .driver = "Der Treiber von {} ist zu alt für dieses Spiel.",
+     .either = "{} oder der Treiber der Karte ist zu alt für dieses Spiel.",
+     .otherwise = "Hilft das nicht, wird eine andere Grafikkarte benötigt.",
      .version = "Er hat die Version {}.",
      .site = "Die Website des Herstellers ist {}.",
      .stopped = "{} hat aufgehört zu zeichnen, daher musste das Spiel beendet werden.",
@@ -71,6 +80,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "La raison n'est pas connue.",
      .card = "Il manque à {} quelque chose dont ce jeu a besoin. Une autre carte graphique est nécessaire.",
      .driver = "Le pilote de {} est trop ancien pour ce jeu.",
+     .either = "{} ou son pilote est trop ancien pour ce jeu.",
+     .otherwise = "Si cela ne suffit pas, une autre carte graphique est nécessaire.",
      .version = "Sa version est {}.",
      .site = "Le site du fabricant est {}.",
      .stopped = "{} a cessé d'afficher l'image : le jeu a dû s'arrêter.",
@@ -83,6 +94,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "No se conoce el motivo.",
      .card = "A {} le falta algo que este juego necesita. Se necesita otra tarjeta gráfica.",
      .driver = "El controlador de {} es demasiado antiguo para este juego.",
+     .either = "{} o su controlador es demasiado antiguo para este juego.",
+     .otherwise = "Si eso no ayuda, se necesita otra tarjeta gráfica.",
      .version = "Su versión es {}.",
      .site = "El sitio del fabricante es {}.",
      .stopped = "{} dejó de mostrar la imagen, así que el juego tuvo que cerrarse.",
@@ -96,6 +109,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "O motivo não é conhecido.",
      .card = "Falta a {} algo de que este jogo precisa. É necessária outra placa de vídeo.",
      .driver = "O driver de {} é antigo demais para este jogo.",
+     .either = "{} ou o driver da placa é antigo demais para este jogo.",
+     .otherwise = "Se isso não ajudar, é necessária outra placa de vídeo.",
      .version = "A versão dele é {}.",
      .site = "O site do fabricante é {}.",
      .stopped = "{} parou de exibir a imagem, por isso o jogo teve de ser encerrado.",
@@ -108,6 +123,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "Il motivo non è noto.",
      .card = "A {} manca qualcosa di cui questo gioco ha bisogno. Serve un'altra scheda grafica.",
      .driver = "Il driver di {} è troppo vecchio per questo gioco.",
+     .either = "{} o il suo driver è troppo vecchio per questo gioco.",
+     .otherwise = "Se non basta, serve un'altra scheda grafica.",
      .version = "La sua versione è {}.",
      .site = "Il sito del produttore è {}.",
      .stopped = "{} ha smesso di mostrare l'immagine: il gioco si è dovuto chiudere.",
@@ -120,6 +137,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "Przyczyna nie jest znana.",
      .card = "Karta {} nie ma czegoś, czego wymaga ta gra. Potrzebna jest inna karta graficzna.",
      .driver = "Sterownik karty {} jest zbyt stary dla tej gry.",
+     .either = "Karta {} lub jej sterownik są zbyt stare dla tej gry.",
+     .otherwise = "Jeśli to nie pomoże, potrzebna jest inna karta graficzna.",
      .version = "Jego wersja to {}.",
      .site = "Strona producenta: {}.",
      .stopped = "Karta graficzna przestała wyświetlać obraz ({}), więc gra musiała się zakończyć.",
@@ -132,6 +151,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "Причина неизвестна.",
      .card = "У видеокарты {} нет того, что нужно этой игре. Нужна другая видеокарта.",
      .driver = "Драйвер видеокарты {} слишком старый для этой игры.",
+     .either = "Видеокарта {} или её драйвер слишком старые для этой игры.",
+     .otherwise = "Если это не поможет, нужна другая видеокарта.",
      .version = "Его версия: {}.",
      .site = "Сайт производителя: {}.",
      .stopped = "Видеокарта перестала выводить изображение ({}), поэтому игра была закрыта.",
@@ -144,6 +165,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "原因はわかっていません。",
      .card = "{} には、このゲームに必要な機能がありません。別のグラフィックカードが必要です。",
      .driver = "{} のドライバーは、このゲームには古すぎます。",
+     .either = "{} またはそのドライバーは、このゲームには古すぎます。",
+     .otherwise = "それでも解決しない場合は、別のグラフィックカードが必要です。",
      .version = "ドライバーのバージョンは {} です。",
      .site = "メーカーのサイトは {} です。",
      .stopped = "{} が描画できなくなったため、ゲームを終了しました。",
@@ -157,6 +180,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "원인은 알 수 없습니다.",
      .card = "{}에는 이 게임에 필요한 기능이 없습니다. 다른 그래픽 카드가 필요합니다.",
      .driver = "{}의 드라이버가 이 게임을 실행하기에는 너무 오래되었습니다.",
+     .either = "{} 또는 해당 드라이버가 이 게임을 실행하기에는 너무 오래되었습니다.",
+     .otherwise = "그래도 해결되지 않으면 다른 그래픽 카드가 필요합니다.",
      .version = "드라이버 버전: {}.",
      .site = "제조사 사이트: {}.",
      .stopped = "{}이(가) 화면을 그릴 수 없게 되어 게임이 종료되었습니다.",
@@ -169,6 +194,8 @@ constexpr std::array<Words, 12> kWords = {{
      .unknown = "原因不明。",
      .card = "{} 缺少此游戏所需的功能。需要更换其他显卡。",
      .driver = "{} 的驱动程序对此游戏来说过旧。",
+     .either = "{} 或其驱动程序对此游戏来说过旧。",
+     .otherwise = "如果仍然无效，则需要更换其他显卡。",
      .version = "驱动程序版本为 {}。",
      .site = "制造商网站为 {}。",
      .stopped = "{} 无法继续显示画面，游戏已结束。",
@@ -222,6 +249,19 @@ std::string filled(std::string_view words, std::string_view with) {
 
 } // namespace
 
+const RefusedAdapter* toMend(std::span<const RefusedAdapter> refused,
+                             std::span<const RefusedAdapter> leftOut) noexcept {
+    const RefusedAdapter* named = nullptr;
+    for (const std::span<const RefusedAdapter> kCards : {refused, leftOut}) {
+        for (const RefusedAdapter& kEach : kCards) {
+            if (!kEach.software && (named == nullptr || kEach.fault < named->fault)) {
+                named = &kEach;
+            }
+        }
+    }
+    return named != nullptr || refused.empty() ? named : &refused.front();
+}
+
 window::Message messageOf(const Unavailable& unavailable, std::string_view locales) {
     const Words& kSaid = wordsOf(locales);
     std::string text;
@@ -229,16 +269,16 @@ window::Message messageOf(const Unavailable& unavailable, std::string_view local
     [[maybe_unused]] bool mends = true;
     if (unavailable.card.empty()) {
         text = filled(kSaid.none, unavailable.vulkan ? kVulkan : kInterface);
+    } else if (unavailable.fault == Fault::Driver || unavailable.fault == Fault::Either) {
+        text = filled(unavailable.fault == Fault::Driver ? kSaid.driver : kSaid.either, unavailable.card);
+        if (!unavailable.driver.empty()) {
+            text.append(" ").append(filled(kSaid.version, unavailable.driver));
+        }
     } else if (unavailable.stopped) {
         text = filled(kSaid.stopped, unavailable.card);
     } else if (unavailable.fault == Fault::Card) {
         text = filled(kSaid.card, unavailable.card);
         mends = false;
-    } else if (unavailable.fault == Fault::Driver) {
-        text = filled(kSaid.driver, unavailable.card);
-        if (!unavailable.driver.empty()) {
-            text.append(" ").append(filled(kSaid.version, unavailable.driver));
-        }
     } else {
         text = filled(kSaid.refused, unavailable.card).append(" ").append(kSaid.unknown);
     }
@@ -249,6 +289,9 @@ window::Message messageOf(const Unavailable& unavailable, std::string_view local
         if (const std::string_view kSite = siteOf(unavailable.maker); !kSite.empty()) {
             text.append(" ").append(filled(kSaid.site, kSite));
         }
+        if (unavailable.fault == Fault::Either) {
+            text.append(" ").append(kSaid.otherwise);
+        }
     }
 #endif
     if (!unavailable.log.empty()) {
@@ -256,7 +299,7 @@ window::Message messageOf(const Unavailable& unavailable, std::string_view local
     }
     if (!unavailable.why.empty()) {
         text.append("\n\n(").append(unavailable.why);
-        if (!unavailable.driver.empty() && unavailable.fault != Fault::Driver) {
+        if (!unavailable.driver.empty() && unavailable.fault != Fault::Driver && unavailable.fault != Fault::Either) {
             text.append("; driver ").append(unavailable.driver);
         }
         text.append(")");

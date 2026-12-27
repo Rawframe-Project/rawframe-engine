@@ -4,6 +4,7 @@
 #include "rawframe/window/windows.h"
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -28,6 +29,12 @@ struct Unavailable {
     /// The log's file, or empty.
     std::string log;
 };
+
+/// Of the adapters that made no device and those that cannot be asked for one, the
+/// card a person mends the most easily (`Fault`), the first of several; where there
+/// is no card the first that was asked, and none where none was.
+[[nodiscard]] const RefusedAdapter* toMend(std::span<const RefusedAdapter> refused,
+                                           std::span<const RefusedAdapter> leftOut) noexcept;
 
 /// The message that says so in the first of `locales` it is written in, BCP 47
 /// tags by preference and separated by commas, else in English. The game's own
