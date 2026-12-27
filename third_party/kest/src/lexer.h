@@ -108,21 +108,25 @@ typedef struct {
 // tokens the array had room for, against how many were put in it: a chunk says
 // `room` beside `bytes` for the same reason, that a reader with both can see
 // what was taken against what was wanted. Nought when nothing came back.
-KestToken *kest_lex_all(KestArena *arena, const KestSource *source,
-                        KestDiags *diags, uint32_t *count, uint32_t *room);
+KEST_MUST_READ KestToken *kest_lex_all(KestArena *arena,
+                                       const KestSource *source,
+                                       KestDiags *diags, uint32_t *count,
+                                       uint32_t *room);
 
 // Tokenises one region of the source. The offsets a token carries are into
 // the whole file either way, so what comes back from inside a string reports
 // at the place it was written.
-KestToken *kest_lex_range(KestArena *arena, const KestSource *source,
-                          KestDiags *diags, uint32_t start, uint32_t end,
-                          uint32_t *count);
+KEST_MUST_READ KestToken *kest_lex_range(KestArena *arena,
+                                         const KestSource *source,
+                                         KestDiags *diags, uint32_t start,
+                                         uint32_t end, uint32_t *count);
 
 // Tokenises one region of the source the way the file around it is read: a
 // piece of a program read a second time, rather than the inside of a hole.
-KestToken *kest_lex_again(KestArena *arena, const KestSource *source,
-                          KestDiags *diags, uint32_t start, uint32_t end,
-                          uint32_t *count);
+KEST_MUST_READ KestToken *kest_lex_again(KestArena *arena,
+                                         const KestSource *source,
+                                         KestDiags *diags, uint32_t start,
+                                         uint32_t end, uint32_t *count);
 
 // The next token from `offset` that is not the end of a line, and `offset`
 // moved past it. Kept nowhere and said to nobody, so it needs no memory: what
@@ -130,14 +134,16 @@ KestToken *kest_lex_again(KestArena *arena, const KestSource *source,
 KestToken kest_lex_one(const KestSource *source, uint32_t *offset);
 
 // What a string literal holds: the characters between its quotes with the
-// escapes read. The span is the content, without them.
+// escapes read. The span is the content, without them. NULL when there is no
+// room for it.
 // Whether a run of bytes is UTF-8 throughout, and the offset of the first byte
 // that is not where it is not. Text is UTF-8: a source file is held to it while
 // it is read and bytes arriving at runtime are held to it where they arrive.
 bool kest_utf8_whole(const char *bytes, uint32_t length, uint32_t *bad);
 
-const char *kest_literal_text(KestArena *arena, const KestSource *source,
-                              KestSpan span, size_t *length);
+KEST_MUST_READ const char *kest_literal_text(KestArena *arena,
+                                             const KestSource *source,
+                                             KestSpan span, size_t *length);
 
 // How far the escape written at this offset reaches, counted from the
 // backslash it begins at. Two for every one that stands for a byte, and more

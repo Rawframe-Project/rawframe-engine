@@ -234,7 +234,7 @@ const char *kest_literal_text(KestArena *arena, const KestSource *source,
         if (length_out != NULL) {
             *length_out = 0;
         }
-        return "";
+        return NULL;
     }
 
     size_t used = 0;

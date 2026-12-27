@@ -582,6 +582,8 @@ struct KestInstance {
     KestType **bindings;
     uint32_t count;
     bool checked;
+    // Whether that went over the whole body: see `whole` of a function.
+    bool whole;
     // Whether something was wrong with what it takes and gives while nothing
     // was said, as `unsaid` of a type.
     bool unsaid;
@@ -608,8 +610,9 @@ double kest_left_over(double left, double right);
 
 // `index_names` keeps the answers the checker works out for every name, which
 // is what an editor reads and what nothing else does.
-bool kest_check(KestArena *arena, KestDiags *diags, const KestUnits *units,
-                bool index_names, KestProgram **out);
+KEST_MUST_READ bool kest_check(KestArena *arena, KestDiags *diags,
+                               const KestUnits *units, bool index_names,
+                               KestProgram **out);
 
 // Points the program at one file, so what follows resolves names the way that
 // file writes them.
@@ -646,9 +649,10 @@ KestSymbol *kest_lookup_global(KestProgram *program, const char *name,
 // settled by what is passed. They are written into `held` when `room` holds
 // them all and into the program's arena when it does not, and `count` says how
 // many; NULL, with a count of 0, is the arena with no room for them.
-KestSymbol **kest_overloads(KestProgram *program, const char *name,
-                            size_t length, KestSymbol **held, uint32_t room,
-                            uint32_t *count);
+KEST_MUST_READ KestSymbol **kest_overloads(KestProgram *program,
+                                           const char *name, size_t length,
+                                           KestSymbol **held, uint32_t room,
+                                           uint32_t *count);
 
 // The one declared at this place. Two functions may share a name, so where a
 // declaration is is the only thing that names exactly one of them.
@@ -670,7 +674,8 @@ bool kest_out_of_reach(KestProgram *program, const char *name, size_t length);
 uint32_t kest_name_hash(const char *name, size_t length);
 // The way a file writes a registered name: the last part of its module and
 // then the name.
-const char *kest_written_as(KestProgram *program, const char *whole);
+KEST_MUST_READ const char *kest_written_as(KestProgram *program,
+                                           const char *whole);
 
 // And which import a name was reached through, marked where the reach is
 // decided rather than where it is offered: the suggestion machine asks whether
@@ -725,8 +730,8 @@ const KestSymbol *kest_first_under(KestProgram *program, const char *name,
 
 // One copy of a generic struct per set of types, made the first time that set
 // is written and found again after that.
-KestType *kest_struct_of(KestProgram *program, KestType *shape, KestType **args,
-                         uint32_t count);
+KEST_MUST_READ KestType *kest_struct_of(KestProgram *program, KestType *shape,
+                                        KestType **args, uint32_t count);
 
 // How deep `type` is: one, and one more than the deepest type it is made of --
 // what it holds, what it takes and gives, and what it is a copy over -- and
@@ -753,10 +758,11 @@ bool kest_mentions_name(const KestType *type);
 // The same type with every type name replaced by what it stands for. A
 // `[T; N]` that comes out bigger than a value may be is refused with K0327 at
 // `where`, the call that asked for it, and is a type that is wrong.
-KestType *kest_substitute(KestProgram *program, KestType *type,
-                          const char **names, KestType **bindings,
-                          uint32_t count, const KestSource *where,
-                          KestSpan span);
+KEST_MUST_READ KestType *kest_substitute(KestProgram *program, KestType *type,
+                                         const char **names,
+                                         KestType **bindings, uint32_t count,
+                                         const KestSource *where,
+                                         KestSpan span);
 
 // Works out what each type name has to stand for by putting a declared type
 // beside the one that was passed. False when two uses disagree. A function
@@ -781,11 +787,13 @@ void kest_unbind_types(KestProgram *program);
 
 // The copy of a generic function for one set of types, made if it is the
 // first time that set was asked for.
-KestInstance *kest_instance_of(KestProgram *program, const KestDecl *decl,
-                               const KestUnitInfo *unit, const char **names,
-                               KestType **bindings, uint32_t count);
+KEST_MUST_READ KestInstance *
+kest_instance_of(KestProgram *program, const KestDecl *decl,
+                 const KestUnitInfo *unit, const char **names,
+                 KestType **bindings, uint32_t count);
 
-KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref);
+KEST_MUST_READ KestType *kest_resolve_type_ref(KestProgram *program,
+                                               const KestTypeRef *ref);
 
 // Makes the type of an array holding this element, for a literal whose type
 // nobody wrote down.
@@ -802,7 +810,7 @@ void kest_types_hold_together(const KestProgram *program);
 // `fails`. A place that may hold another later, and a value that is one of
 // several, may be any that fits, so their type has neither. `NULL` where there
 // is no room.
-KestType *kest_held_as(KestProgram *program, KestType *given);
+KEST_MUST_READ KestType *kest_held_as(KestProgram *program, KestType *given);
 
 // The type of a value that is one of either: `a` where `b` fits it, and
 // otherwise, where they differ only in what functions promise, the one that
@@ -811,24 +819,28 @@ KestType *kest_held_as(KestProgram *program, KestType *given);
 // reference holds, which has to be the same. What does not fit it is no mistake
 // of this, and is said where the two are held to it. Made in `arena`; `NULL`
 // where there is no room.
-KestType *kest_either_of(KestArena *arena, KestType *a, KestType *b);
+KEST_MUST_READ KestType *kest_either_of(KestArena *arena, KestType *a,
+                                        KestType *b);
 
 // Something that holds another. One made of more than `KEST_MOST_TYPES`, or too
 // big for a value, is refused at `where` and is a type that is wrong.
-KestType *kest_array_of(KestProgram *program, KestType *element,
-                        const KestSource *where, KestSpan span);
+KEST_MUST_READ KestType *kest_array_of(KestProgram *program, KestType *element,
+                                       const KestSource *where, KestSpan span);
 // What has no type because something was wrong with it. It is one word, so what
 // holds one has a size like any other.
 KestType *kest_error_type(KestProgram *program);
-KestType *kest_optional_of(KestProgram *program, KestType *element,
-                           const KestSource *where, KestSpan span);
-KestType *kest_ref_of(KestProgram *program, KestType *element,
-                      const KestSource *where, KestSpan span);
+KEST_MUST_READ KestType *kest_optional_of(KestProgram *program,
+                                          KestType *element,
+                                          const KestSource *where,
+                                          KestSpan span);
+KEST_MUST_READ KestType *kest_ref_of(KestProgram *program, KestType *element,
+                                     const KestSource *where, KestSpan span);
 // That many of something, laid out where it stands rather than behind a
 // handle. Copying one copies all of it. One bigger than a value may be is
 // refused with K0327 at `where`, and is a type that is wrong.
-KestType *kest_fixed_of(KestProgram *program, KestType *element, uint32_t count,
-                        const KestSource *where, KestSpan span);
+KEST_MUST_READ KestType *kest_fixed_of(KestProgram *program, KestType *element,
+                                       uint32_t count, const KestSource *where,
+                                       KestSpan span);
 
 KestType *kest_find_type(KestProgram *program, const char *name, size_t length);
 KestSymbol *kest_find_global(KestProgram *program, const char *name,
@@ -1299,7 +1311,8 @@ unsigned kest_inside_taken(KestInside held, uint64_t into);
 uint64_t kest_inside_bit(KestTypeTag tag, const KestType *element);
 
 // The spelling used in diagnostics: `i32`, `[Player]`, `ref<Npc>?`.
-const char *kest_type_name(KestArena *arena, const KestType *type);
+KEST_MUST_READ const char *kest_type_name(KestArena *arena,
+                                          const KestType *type);
 
 // The declared types a fold has met, in the order it met them, so that one met
 // again -- a struct holding an array of itself, or two fields of one shape --
@@ -1323,7 +1336,8 @@ typedef struct {
 // in it is, and a host holding two programs to one shape needs every bit of
 // it. False when there was no room to remember a type, and then `*mark` says
 // nothing.
-bool kest_type_mark(uint64_t *mark, const KestType *type, KestTypeWalk *walk);
+KEST_MUST_READ bool kest_type_mark(uint64_t *mark, const KestType *type,
+                                   KestTypeWalk *walk);
 void kest_type_walk_free(KestTypeWalk *walk);
 // Whether a name it gave back is one: false for the one it gives when there was
 // no room to write it, which reads as `?` and is no type's.
@@ -1331,7 +1345,8 @@ bool kest_type_named(const char *name);
 
 // The same, cut where a reader stops reading, for a message that names a type
 // it cannot promise is short.
-const char *kest_type_name_read(KestArena *arena, const KestType *type);
+KEST_MUST_READ const char *kest_type_name_read(KestArena *arena,
+                                               const KestType *type);
 
 // Whether the file imported the module at this whole path, and if it did, that
 // the import was written to: a function reached through a value's type rather
@@ -1351,8 +1366,9 @@ const char *kest_retired(KestProgram *program, const char *alias,
 // one in front of them; `--json` holds all of it either way. False when there
 // was no room to work out all of it, and then what was written is not the
 // program's and is not to be shown.
-bool kest_program_dump(const KestProgram *program, KestArena *arena,
-                       const char *root, FILE *out);
+KEST_MUST_READ bool kest_program_dump(const KestProgram *program,
+                                      KestArena *arena, const char *root,
+                                      FILE *out);
 
 // The same, as JSON: what a tool asks when it wants to know what is in a
 // program rather than what is wrong with one.
@@ -1363,7 +1379,7 @@ bool kest_program_dump(const KestProgram *program, KestArena *arena,
 void kest_program_costs(const KestProgram *program, FILE *out);
 
 // False as the one above is.
-bool kest_program_dump_json(const KestProgram *program, KestArena *arena,
-                            FILE *out);
+KEST_MUST_READ bool kest_program_dump_json(const KestProgram *program,
+                                           KestArena *arena, FILE *out);
 
 #endif

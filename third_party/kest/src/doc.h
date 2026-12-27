@@ -14,7 +14,7 @@
 // declaration nobody wrote a comment above is said with nothing under it.
 // As JSON the object starts with what `diags` holds, the way every command's
 // does. False when there was no room for the file's comments.
-bool kest_doc(const KestUnitInfo *file, KestArena *arena,
-              const KestDiags *diags, bool json, FILE *out);
+KEST_MUST_READ bool kest_doc(const KestUnitInfo *file, KestArena *arena,
+                             const KestDiags *diags, bool json, FILE *out);
 
 #endif

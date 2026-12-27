@@ -11,8 +11,8 @@
 // promise holds of the code that was emitted rather than of the tree it was
 // checked on. Reports what it finds and returns false when it found
 // anything.
-bool kest_module_prove(const KestModule *module, KestArena *arena,
-                       KestDiags *diags);
+KEST_MUST_READ bool kest_module_prove(const KestModule *module,
+                                      KestArena *arena, KestDiags *diags);
 
 // What the walk that proves a body says one slot of it holds where the
 // instruction at `at` starts, on every way the body can get there: what a

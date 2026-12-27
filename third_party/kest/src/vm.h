@@ -24,10 +24,10 @@ KestDiags *kest_runtime_said(KestRuntime *runtime);
 //
 // A machine for code nobody trusts takes only the doors the host opened to it
 // and never enters a body the other backend wrote.
-KestRuntime *kest_runtime_new(KestArena *own, KestModule *stamped,
-                              const KestHost *host, KestDiags *diags,
-                              const KestLimits *limits, const KestWalk *walked,
-                              bool untrusted, uint64_t walk_floor);
+KEST_MUST_READ KestRuntime *
+kest_runtime_new(KestArena *own, KestModule *stamped, const KestHost *host,
+                 KestDiags *diags, const KestLimits *limits,
+                 const KestWalk *walked, bool untrusted, uint64_t walk_floor);
 bool kest_runtime_free(KestRuntime *runtime);
 
 // The type of the argument at `which` of the function at `entry`, or of what

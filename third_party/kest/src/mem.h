@@ -28,6 +28,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// On a function that can fail for want of memory and whose answer is the only
+// thing that says so. Memory that ran out unseen left a body unchecked and
+// compiled it, so dropping one of these does not compile.
+#if defined(__GNUC__)
+#define KEST_MUST_READ __attribute__((warn_unused_result))
+#else
+#define KEST_MUST_READ
+#endif
+
 // Every file that works a number out includes this one, and so what `mode.h`
 // asks of the compiler.
 #include "mode.h"
@@ -37,14 +46,14 @@
 // compilation, so none of it is freed individually.
 typedef struct KestArena KestArena;
 
-KestArena *kest_arena_new(void);
+KEST_MUST_READ KestArena *kest_arena_new(void);
 
 // `malloc`, for the few things that cannot live in an arena because they are
 // worked out before any arena is taken: where the standard library is. The
 // build that checks itself refuses the n-th of these in the process when
 // `KEST_REFUSE_MALLOC=n` says so, and only that one, which is what lets a
 // check ask whether running out there is said as running out.
-void *kest_malloc(size_t size);
+KEST_MUST_READ void *kest_malloc(size_t size);
 void kest_arena_free(KestArena *arena);
 
 // An arena taken under another: what it holds is counted beside what the
@@ -52,7 +61,7 @@ void kest_arena_free(KestArena *arena);
 // stage that works in memory of its own and throws it away -- the bodies a
 // backend writes, the verifier's tables -- is still inside what a host gave a
 // build.
-KestArena *kest_arena_new_under(KestArena *under);
+KEST_MUST_READ KestArena *kest_arena_new_under(KestArena *under);
 
 // Has `arena` answer `kest_arena_refused_anywhere` with `by`: a refusal in
 // either is a refusal in both. An arena taken under another is watched with
@@ -72,7 +81,8 @@ size_t kest_arena_most_beneath(const KestArena *arena);
 
 // Returns zeroed memory, or NULL when the host is out of it. Alignment must be
 // a power of two.
-void *kest_arena_alloc(KestArena *arena, size_t size, size_t align);
+KEST_MUST_READ void *kest_arena_alloc(KestArena *arena, size_t size,
+                                      size_t align);
 
 // Makes the last thing handed out bigger, when it is the last thing handed out.
 // Answers where it is now, which is where it was when the block it is in had
@@ -83,7 +93,8 @@ void *kest_arena_alloc(KestArena *arena, size_t size, size_t align);
 // What it gains is nought, like everything else handed out. What moves is only
 // ever the thing itself, because a block that is made bigger is one nothing
 // else is in.
-void *kest_arena_extend(KestArena *arena, void *last, size_t was, size_t want);
+KEST_MUST_READ void *kest_arena_extend(KestArena *arena, void *last, size_t was,
+                                       size_t want);
 
 // Where an arena is now, and how to put it back there. A walk that needs room
 // for the length of one answer -- working out what a program would have needed,
@@ -115,7 +126,8 @@ void kest_arena_reset(KestArena *arena);
 
 // Copies len bytes and terminates them, so the result is usable wherever a C
 // string is expected.
-char *kest_arena_strndup(KestArena *arena, const char *text, size_t len);
+KEST_MUST_READ char *kest_arena_strndup(KestArena *arena, const char *text,
+                                        size_t len);
 
 // How many bytes have been handed out. What a running program allocated is
 // the cost freeing it defers, and a number is what makes it a thing a host can
@@ -186,6 +198,16 @@ bool kest_arena_refused_by_ceiling(const KestArena *arena);
 // fresh arena has refused nothing, and a build on another thread is never
 // heard. False for NULL.
 bool kest_arena_refused_anywhere(const KestArena *arena);
+
+// Between a call with true and one with what that answered, the first request
+// that this arena or any watched with it refuses is the last it answers: every
+// one after it is refused too. A stage of a build is such a stretch. One that
+// went on past a refusal, with what was too large refused and what is small
+// given, said wrong things of right programs.
+bool kest_arena_all_or_nothing(KestArena *arena, bool from_here);
+
+// Whether such a stretch has met its refusal.
+bool kest_arena_stopped(const KestArena *arena);
 
 // What the allocation this arena last refused was asking for, and nought when
 // it has refused nothing. A ceiling stops a program at the allocation that

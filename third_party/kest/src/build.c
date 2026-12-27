@@ -48,7 +48,12 @@ open_it(const char *library, char **paths, int count, const KestFile *handed,
         kest_diags_starve(&build->diags);
         return build;
     }
+    kest_arena_all_or_nothing(arena, true);
     kest_load_many(arena, &build->diags, where, paths, count, &build->units);
+    if (kest_arena_stopped(arena)) {
+        kest_diags_starve(&build->diags);
+    }
+    kest_arena_all_or_nothing(arena, false);
     // Read while the build opens and not after: the texts are the caller's.
     build->units.over = NULL;
     build->units.over_count = 0;
@@ -131,14 +136,22 @@ static KEST_IN_ONE_MODE bool check_it(KestBuild *build) {
     }
     build->spent.naming += kest_ir_ticked(build->now, build->now_context) - at;
     at = kest_ir_ticked(build->now, build->now_context);
-    kest_check_bodies(build->program, &build->units);
+    // A body nobody checked is not compiled, and what was said of one that was
+    // checked with something missing is not said.
+    if (!kest_check_bodies(build->program, &build->units)) {
+        kest_diags_starve(&build->diags);
+    }
     kest_types_hold_together(build->program);
     build->spent.bodies += kest_ir_ticked(build->now, build->now_context) - at;
     if (build->diags.error_count > 0) {
         return false;
     }
     at = kest_ir_ticked(build->now, build->now_context);
-    kest_check_contracts(build->program, &build->units);
+    // What it answers is whether it could be asked: a promise that is broken is
+    // said, and one there was no room to follow is not kept.
+    if (!kest_check_contracts(build->program, &build->units)) {
+        kest_diags_starve(&build->diags);
+    }
     build->spent.promises +=
         kest_ir_ticked(build->now, build->now_context) - at;
     return build->diags.error_count == 0;
@@ -148,7 +161,15 @@ static KEST_IN_ONE_MODE bool check_it(KestBuild *build) {
 // worked out where the bodies are checked and where they are compiled.
 static bool in_one_mode(bool (*stage)(KestBuild *), KestBuild *build) {
     uint32_t host = kest_mode_enter();
+    bool was = kest_arena_all_or_nothing(build->arena, true);
     bool went = stage(build);
+    // A stage that was refused anything has not been done, whoever coped.
+    if (kest_arena_stopped(build->arena)) {
+        kest_diags_starve(&build->diags);
+        build->compiled = false;
+        went = false;
+    }
+    kest_arena_all_or_nothing(build->arena, was);
     kest_mode_leave(host);
     return went;
 }
@@ -890,11 +911,11 @@ const char *kest_build_name(KestBuild *build, const char *name) {
 }
 
 // The whole program's walk, worked out the first time anybody asks for it and
-// answered out of the build after. What it costs is scratch -- six arrays a
-// function wide -- and for `examples/embed.kest` that is 1596 bytes against the
-// 600 a machine is made of, so a host that makes a machine a frame was paying
-// for the same walk every frame. The module it walks does not change after it
-// is compiled, so neither does the answer.
+// answered out of the build after. What it costs is scratch -- seven arrays, 37
+// bytes a function -- and for a program of a hundred functions that is six
+// times the 600 a machine is made of, so a host that makes a machine a frame
+// was paying for the same walk every frame. The module it walks does not change
+// after it is compiled, so neither does the answer.
 static const KestWalk *walk_it(KestBuild *build) {
     if (!build->walked.taken) {
         build->walked.taken = true;

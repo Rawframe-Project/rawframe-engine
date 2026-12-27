@@ -2237,41 +2237,40 @@ typedef struct {
     uint32_t host_started;
 } Sums;
 
-static bool measure_chunk(const KestModule *module, uint32_t which,
-                          uint8_t *state, uint32_t *depth, uint32_t *slots,
-                          uint32_t *host_depth, uint32_t *host_slots,
-                          uint32_t *host_from, KestNoLeast *reasons,
-                          KestReason *why);
+// What the walk over the calls writes down, each a place for every function.
+// `state` says of one whether nothing has been asked of it, whether the walk is
+// inside it, or whether its answer is known: nought, one and two.
+typedef struct {
+    const KestModule *module;
+    uint8_t *state;
+    uint32_t *depth;
+    uint32_t *slots;
+    uint32_t *host_depth;
+    uint32_t *host_slots;
+    uint32_t *host_from;
+    KestNoLeast *reasons;
+    KestReason *why;
+    // The functions the walk is inside, outermost first, and how far it has
+    // read each. A list of its own rather than a call for each: how deep the
+    // calls of a program go is the program's to choose, and the stack of the
+    // thread that asks is not.
+    struct Within *within;
+} Measuring;
 
-static bool count_the_call(const KestModule *module, uint32_t which,
-                           uint16_t callee, uint8_t *state, uint32_t *depth,
-                           uint32_t *slots, uint32_t *host_depth,
-                           uint32_t *host_slots, uint32_t *host_from,
-                           KestNoLeast *reasons, KestReason *why, Sums *sums,
+typedef struct Within {
+    uint32_t which;
+    uint32_t at;
+    // How many of the functions that ever become a value have been looked at,
+    // for a call through one, and how many of the bodies carried here.
+    uint32_t maybe;
+    uint32_t carried;
+} Within;
+
+static void count_the_call(const Measuring *m, uint32_t callee, Sums *sums,
                            bool framed) {
-    if (callee >= module->count ||
-        !measure_chunk(module, callee, state, depth, slots, host_depth,
-                       host_slots, host_from, reasons, why)) {
-        state[which] = 0;
-        // A function that calls one with no answer has none either, and for
-        // the same reason: what a reader asks about a function is whether its
-        // own stack can be worked out, and it cannot if anything it reaches
-        // has no bottom.
-        if (reasons != NULL && callee < module->count) {
-            // And where it came from, which is what a reader opens: a
-            // function three calls above a `call.value` is told it calls
-            // through a value, and the one that does is the one to look at.
-            reasons[which].reach = reasons[callee].reach != 0
-                                       ? reasons[callee].reach
-                                       : (uint8_t)why->reach;
-            reasons[which].from =
-                reasons[callee].reach != 0 ? reasons[callee].from : callee;
-        }
-        return false;
-    }
     // A body carried rather than called runs in its caller's frame, on both
     // engines: what it adds is its slots and not a frame.
-    uint32_t deeper = framed ? depth[callee] : depth[callee] - 1;
+    uint32_t deeper = framed ? m->depth[callee] : m->depth[callee] - 1;
     if (deeper > sums->deepest) {
         sums->deepest = deeper;
     }
@@ -2281,65 +2280,110 @@ static bool count_the_call(const KestModule *module, uint32_t which,
     // the same slots counted once. Added whole, a chain of calls was charged
     // its arguments twice at every step -- which is room a host is told to
     // find and no program reaches.
-    uint32_t callee_adds =
-        slots[callee] - module->functions[callee]->param_slots;
+    uint32_t handed = m->module->functions[callee]->param_slots;
+    uint32_t callee_adds = m->slots[callee] - handed;
     if (callee_adds > sums->widest) {
         sums->widest = callee_adds;
     }
-    if (host_depth[callee] > 0) {
+    if (m->host_depth[callee] > 0) {
         sums->reaches_host = true;
     }
-    if (host_depth[callee] > sums->host_deepest) {
-        sums->host_deepest = host_depth[callee];
+    if (m->host_depth[callee] > sums->host_deepest) {
+        sums->host_deepest = m->host_depth[callee];
     }
     uint32_t host_adds =
-        host_slots[callee] == 0
-            ? 0
-            : host_slots[callee] - module->functions[callee]->param_slots;
+        m->host_slots[callee] == 0 ? 0 : m->host_slots[callee] - handed;
     if (host_adds > sums->host_widest) {
         sums->host_widest = host_adds;
-        sums->host_started = host_from[callee];
+        sums->host_started = m->host_from[callee];
     }
-    return true;
 }
 
-static bool measure_chunk(const KestModule *module, uint32_t which,
-                          uint8_t *state, uint32_t *depth, uint32_t *slots,
-                          uint32_t *host_depth, uint32_t *host_slots,
-                          uint32_t *host_from, KestNoLeast *reasons,
-                          KestReason *why) {
-    if (state[which] == 2) {
-        return true;
-    }
-    if (state[which] == 1) {
-        // The one that comes back round, which is the one to name: it is where
-        // the run of calls closes.
-        why->reach = KEST_REACH_ITSELF;
-        why->where = module->functions[which]->name;
-        if (reasons != NULL) {
-            reasons[which].reach = KEST_REACH_ITSELF;
-            reasons[which].from = which;
-        }
-        return false;
-    }
-    state[which] = 1;
+static bool ever_a_value(const KestModule *module, uint32_t which) {
+    return module->functions[which] != NULL &&
+           module->functions[which]->as_value;
+}
 
+// What one function needs, once what each it calls needs is known.
+static void measure_one(const Measuring *m, uint32_t which) {
+    const KestModule *module = m->module;
     const KestChunk *chunk = module->functions[which];
-    uint32_t deepest = 0;
-    uint32_t widest = 0;
-    // The same two numbers again, over the runs of calls that end at a host
-    // function rather than at a `return`. A host function is where a host may
-    // call back in, and what it starts on top of is what is in use there.
-    uint32_t host_deepest = 0;
-    uint32_t host_widest = 0;
-    bool reaches_host = false;
-    // Which function the deepest call into the host is in, which is this one
-    // until a callee turns out to reach one from further in. A host reads the
+    // The same numbers twice, the second time over the runs of calls that end
+    // at a host function rather than at a `return`. A host function is where a
+    // host may call back in, and what it starts on top of is what is in use
+    // there. Which function the deepest call into the host is in is this one
+    // until a callee turns out to reach one from further in: a host reads the
     // number to size a machine and the name to know what to shorten.
-    uint32_t host_started = which;
     Sums sums = {0, 0, false, 0, 0, which};
+    // Any call through a value costs the worst of every function that ever
+    // becomes one, so the second in a body adds nothing to the first.
+    Sums through = sums;
+    bool valued = false;
     for (uint32_t at = 0; at < chunk->code_count;) {
         uint8_t op = chunk->code[at];
+        for (uint32_t maybe = 0;
+             op == KEST_OP_CALL_VALUE && !valued && maybe < module->count;
+             maybe++) {
+            if (ever_a_value(module, maybe)) {
+                count_the_call(m, maybe, &through, true);
+            }
+        }
+        valued = valued || op == KEST_OP_CALL_VALUE;
+        if (op == KEST_OP_CALL_HOST) {
+            through.reaches_host = true;
+        }
+        if (op == KEST_OP_CALL) {
+            count_the_call(m, read_u16(chunk, at + 1), &sums, true);
+        }
+        at += kest_op_wide(op);
+    }
+    // And the bodies carried here rather than called: the other backend
+    // still calls them, above this body's own slots, and neither engine gives
+    // one a frame.
+    for (uint16_t i = 0; i < chunk->carried_count; i++) {
+        count_the_call(m, chunk->carried[i], &sums, false);
+    }
+
+    if (through.deepest > sums.deepest) {
+        sums.deepest = through.deepest;
+    }
+    if (through.widest > sums.widest) {
+        sums.widest = through.widest;
+    }
+    if (through.host_deepest > sums.host_deepest) {
+        sums.host_deepest = through.host_deepest;
+    }
+    if (through.host_widest >= sums.host_widest) {
+        sums.host_widest = through.host_widest;
+        sums.host_started = through.host_started;
+    }
+    sums.reaches_host = sums.reaches_host || through.reaches_host;
+
+    uint32_t own = chunk->slot_count + chunk->stack_needed;
+    m->depth[which] = sums.deepest + 1;
+    m->slots[which] = sums.widest + own;
+    // A chunk that reaches no host function is nought rather than its own
+    // width: what this measures is where a call into the host happens, and one
+    // that never happens is not a place.
+    m->host_depth[which] = sums.reaches_host ? sums.host_deepest + 1 : 0;
+    m->host_slots[which] = sums.reaches_host ? sums.host_widest + own : 0;
+    m->host_from[which] = sums.host_started;
+}
+
+typedef enum {
+    CALLS_ONE,
+    CALLS_NOBODY,
+    CALLS_NO_MORE,
+} Calls;
+
+// The next function this one calls whose answer is not known, in the order it
+// is written. `CALLS_NOBODY` for a call through a value in a program that never
+// makes a function one.
+static Calls calls_next(const Measuring *m, Within *in, uint32_t *callee) {
+    const KestModule *module = m->module;
+    const KestChunk *chunk = module->functions[in->which];
+    while (in->at < chunk->code_count) {
+        uint8_t op = chunk->code[in->at];
         if (op == KEST_OP_CALL_VALUE) {
             // Which function this enters is not known here, but which
             // functions it could enter is: a function becomes a value in one
@@ -2351,106 +2395,102 @@ static bool measure_chunk(const KestModule *module, uint32_t which,
             // hands in something wider than these meets the machine asking
             // for room at the call and being told no, which is what every
             // other under-asking meets.
-            bool any = false;
-            for (uint32_t maybe = 0; maybe < module->count; maybe++) {
-                if (module->functions[maybe] == NULL ||
-                    !module->functions[maybe]->as_value) {
+            bool any = in->maybe > 0;
+            while (in->maybe < module->count) {
+                uint32_t maybe = in->maybe++;
+                if (!ever_a_value(module, maybe)) {
                     continue;
                 }
                 any = true;
-                if (!measure_chunk(module, maybe, state, depth, slots,
-                                   host_depth, host_slots, host_from, reasons,
-                                   why)) {
-                    state[which] = 0;
-                    if (reasons != NULL && maybe < module->count) {
-                        reasons[which].reach = reasons[maybe].reach != 0
-                                                   ? reasons[maybe].reach
-                                                   : (uint8_t)why->reach;
-                        reasons[which].from = reasons[maybe].reach != 0
-                                                  ? reasons[maybe].from
-                                                  : maybe;
-                    }
-                    return false;
-                }
-                if (depth[maybe] > deepest) {
-                    deepest = depth[maybe];
-                }
-                uint32_t through =
-                    slots[maybe] - module->functions[maybe]->param_slots;
-                if (through > widest) {
-                    widest = through;
-                }
-                if (host_depth[maybe] > 0) {
-                    reaches_host = true;
-                }
-                if (host_depth[maybe] > host_deepest) {
-                    host_deepest = host_depth[maybe];
-                }
-                uint32_t host_through =
-                    host_slots[maybe] == 0
-                        ? 0
-                        : host_slots[maybe] -
-                              module->functions[maybe]->param_slots;
-                if (host_through > host_widest) {
-                    host_widest = host_through;
-                    host_started = host_from[maybe];
+                if (m->state[maybe] != 2) {
+                    *callee = maybe;
+                    return CALLS_ONE;
                 }
             }
             if (!any) {
-                why->reach = KEST_REACH_VALUE;
-                why->where = chunk->name;
-                state[which] = 0;
-                if (reasons != NULL) {
-                    reasons[which].reach = KEST_REACH_VALUE;
-                    reasons[which].from = which;
-                }
-                return false;
+                return CALLS_NOBODY;
             }
-            at += kest_op_wide(op);
+        }
+        uint32_t called = op == KEST_OP_CALL ? read_u16(chunk, in->at + 1) : 0;
+        in->at += kest_op_wide(op);
+        if (op == KEST_OP_CALL &&
+            (called >= module->count || m->state[called] != 2)) {
+            *callee = called;
+            return CALLS_ONE;
+        }
+    }
+    while (in->carried < chunk->carried_count) {
+        uint32_t called = chunk->carried[in->carried++];
+        if (called >= module->count || m->state[called] != 2) {
+            *callee = called;
+            return CALLS_ONE;
+        }
+    }
+    return CALLS_NO_MORE;
+}
+
+// The deepest run of frames a call can make, and the slots those frames take
+// together, written into `depth` and `slots` at this function's own place. A
+// program that can reach itself has no answer and neither has one that calls
+// through a value, because what a value points at is not known until it runs.
+static bool measure_chunk(const Measuring *m, uint32_t which) {
+    if (m->state[which] == 2) {
+        return true;
+    }
+    const KestModule *module = m->module;
+    uint32_t inside = 0;
+    m->within[inside++] = (Within){.which = which};
+    m->state[which] = 1;
+    while (inside > 0) {
+        Within *in = &m->within[inside - 1];
+        uint32_t callee = in->which;
+        Calls calls = calls_next(m, in, &callee);
+        if (calls == CALLS_NO_MORE) {
+            measure_one(m, in->which);
+            m->state[in->which] = 2;
+            inside--;
             continue;
         }
-        if (op == KEST_OP_CALL_HOST) {
-            reaches_host = true;
+        if (calls == CALLS_ONE && callee < module->count &&
+            m->state[callee] == 0) {
+            m->state[callee] = 1;
+            m->within[inside++] = (Within){.which = callee};
+            continue;
         }
-        if (op == KEST_OP_CALL &&
-            !count_the_call(module, which, read_u16(chunk, at + 1), state,
-                            depth, slots, host_depth, host_slots, host_from,
-                            reasons, why, &sums, true)) {
-            return false;
-        }
-        at += kest_op_wide(op);
-    }
-    // And the bodies carried here rather than called: the other backend
-    // still calls them, above this body's own slots, and neither engine gives
-    // one a frame.
-    for (uint16_t i = 0; i < chunk->carried_count; i++) {
-        if (!count_the_call(module, which, chunk->carried[i], state, depth,
-                            slots, host_depth, host_slots, host_from, reasons,
-                            why, &sums, false)) {
-            return false;
-        }
-    }
-    deepest = deepest > sums.deepest ? deepest : sums.deepest;
-    widest = widest > sums.widest ? widest : sums.widest;
-    reaches_host = reaches_host || sums.reaches_host;
-    if (sums.host_deepest > host_deepest) {
-        host_deepest = sums.host_deepest;
-    }
-    if (sums.host_widest > host_widest) {
-        host_widest = sums.host_widest;
-        host_started = sums.host_started;
-    }
 
-    state[which] = 2;
-    uint32_t own = chunk->slot_count + chunk->stack_needed;
-    depth[which] = deepest + 1;
-    slots[which] = widest + own;
-    // A chunk that reaches no host function is nought rather than its own
-    // width: what this measures is where a call into the host happens, and one
-    // that never happens is not a place.
-    host_depth[which] = reaches_host ? host_deepest + 1 : 0;
-    host_slots[which] = reaches_host ? host_widest + own : 0;
-    host_from[which] = host_started;
+        // There is no answer: the one that is called is one the walk is
+        // inside, which is where the run of calls closes and so the one to
+        // name, or nobody knows which it is.
+        if (calls == CALLS_NOBODY) {
+            m->state[callee] = 0;
+            inside--;
+        }
+        if (callee < module->count) {
+            m->why->reach =
+                calls == CALLS_NOBODY ? KEST_REACH_VALUE : KEST_REACH_ITSELF;
+            m->why->where = module->functions[callee]->name;
+            if (m->reasons != NULL) {
+                m->reasons[callee].reach = (uint8_t)m->why->reach;
+                m->reasons[callee].from = callee;
+            }
+        }
+        // A function that calls one with no answer has none either, and for
+        // the same reason: what a reader asks about a function is whether its
+        // own stack can be worked out, and it cannot if anything it reaches
+        // has no bottom. And where it came from, which is what a reader opens:
+        // a function three calls above a `call.value` is told it calls through
+        // a value, and the one that does is the one to look at.
+        while (inside > 0) {
+            uint32_t caller = m->within[--inside].which;
+            m->state[caller] = 0;
+            if (m->reasons != NULL && callee < module->count) {
+                m->reasons[caller].reach = m->reasons[callee].reach;
+                m->reasons[caller].from = m->reasons[callee].from;
+            }
+            callee = caller;
+        }
+        return false;
+    }
     return true;
 }
 
@@ -2460,42 +2500,60 @@ static bool measure_chunk(const KestModule *module, uint32_t which,
 // is an edge to every function this program ever names as one, the same set
 // its cost is measured against, so a loop that closes through a function value
 // is one of these too.
-static void cycle_walk(const KestModule *module, uint32_t which, uint8_t *state,
+//
+// `chain` is what the walk is inside, outermost first, `where` the place of
+// each in it, and `within` how far each has been read: lists rather than a call
+// for each, as above.
+static void cycle_walk(const KestModule *module, uint32_t from, uint8_t *state,
                        uint8_t *on_cycle, uint32_t *chain, uint32_t *where,
-                       uint32_t depth) {
-    state[which] = 1;
-    where[which] = depth;
-    chain[depth] = which;
-    const KestChunk *chunk = module->functions[which];
-    for (uint32_t at = 0; chunk != NULL && at < chunk->code_count;) {
-        uint8_t op = chunk->code[at];
-        uint32_t first = module->count;
-        uint32_t last = module->count;
-        if (op == KEST_OP_CALL) {
-            first = read_u16(chunk, at + 1);
-            last = first + 1;
-        } else if (op == KEST_OP_CALL_VALUE) {
-            first = 0;
-            last = module->count;
-        }
-        for (uint32_t callee = first; callee < last; callee++) {
-            if (callee >= module->count || module->functions[callee] == NULL ||
-                (op == KEST_OP_CALL_VALUE &&
-                 !module->functions[callee]->as_value)) {
-                continue;
-            }
-            if (state[callee] == 1) {
-                for (uint32_t back = where[callee]; back <= depth; back++) {
-                    on_cycle[chain[back]] = 1;
+                       Within *within) {
+    uint32_t inside = 0;
+    chain[inside++] = from;
+    where[from] = 0;
+    within[0] = (Within){.which = from};
+    state[from] = 1;
+    while (inside > 0) {
+        Within *in = &within[inside - 1];
+        const KestChunk *chunk = module->functions[in->which];
+        uint32_t callee = module->count;
+        while (chunk != NULL && callee == module->count &&
+               in->at < chunk->code_count) {
+            uint8_t op = chunk->code[in->at];
+            // Every call through a value goes to the same functions, so the
+            // second in a body says what the first did.
+            while (op == KEST_OP_CALL_VALUE && in->maybe < module->count) {
+                uint32_t maybe = in->maybe++;
+                if (ever_a_value(module, maybe) && state[maybe] != 2) {
+                    callee = maybe;
+                    break;
                 }
-            } else if (state[callee] == 0) {
-                cycle_walk(module, callee, state, on_cycle, chain, where,
-                           depth + 1);
             }
+            if (callee != module->count) {
+                break;
+            }
+            if (op == KEST_OP_CALL) {
+                uint32_t called = read_u16(chunk, in->at + 1);
+                if (called < module->count &&
+                    module->functions[called] != NULL && state[called] != 2) {
+                    callee = called;
+                }
+            }
+            in->at += kest_op_wide(op);
         }
-        at += kest_op_wide(op);
+        if (callee == module->count) {
+            state[in->which] = 2;
+            inside--;
+        } else if (state[callee] == 1) {
+            for (uint32_t back = where[callee]; back < inside; back++) {
+                on_cycle[chain[back]] = 1;
+            }
+        } else {
+            state[callee] = 1;
+            where[callee] = inside;
+            chain[inside] = callee;
+            within[inside++] = (Within){.which = callee};
+        }
     }
-    state[which] = 2;
 }
 
 // Whether this body reaches a host function without going through a call:
@@ -2525,7 +2583,9 @@ void kest_module_cycles(const KestModule *module, KestArena *arena,
     uint8_t *on_cycle = KEST_ARENA_ARRAY(arena, uint8_t, module->count);
     uint32_t *chain = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
     uint32_t *where = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
-    if (state == NULL || on_cycle == NULL || chain == NULL || where == NULL) {
+    Within *within = KEST_ARENA_ARRAY(arena, Within, module->count);
+    if (state == NULL || on_cycle == NULL || chain == NULL || where == NULL ||
+        within == NULL) {
         kest_arena_rewind(arena, before);
         return;
     }
@@ -2534,11 +2594,12 @@ void kest_module_cycles(const KestModule *module, KestArena *arena,
         on_cycle[i] = 0;
     }
     if (only >= 0) {
-        cycle_walk(module, (uint32_t)only, state, on_cycle, chain, where, 0);
+        cycle_walk(module, (uint32_t)only, state, on_cycle, chain, where,
+                   within);
     } else {
         for (uint32_t i = 0; i < module->count; i++) {
             if (state[i] == 0) {
-                cycle_walk(module, i, state, on_cycle, chain, where, 0);
+                cycle_walk(module, i, state, on_cycle, chain, where, within);
             }
         }
     }
@@ -3343,8 +3404,9 @@ bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
     uint32_t *host_depth = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
     uint32_t *host_slots = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
     uint32_t *host_from = KEST_ARENA_ARRAY(arena, uint32_t, module->count);
+    Within *within = KEST_ARENA_ARRAY(arena, Within, module->count);
     if (state == NULL || depth == NULL || slots == NULL || host_depth == NULL ||
-        host_slots == NULL || host_from == NULL) {
+        host_slots == NULL || host_from == NULL || within == NULL) {
         // Not that there is no answer: a host that frees something and asks
         // again may be told one, and a host told nothing was asked would not
         // know to.
@@ -3352,6 +3414,18 @@ bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
         return false;
     }
     memset(state, 0, module->count);
+    const Measuring measuring = {
+        .module = module,
+        .state = state,
+        .depth = depth,
+        .slots = slots,
+        .host_depth = host_depth,
+        .host_slots = host_slots,
+        .host_from = host_from,
+        .reasons = reasons,
+        .why = why,
+        .within = within,
+    };
 
     // A host may call anything the program defines, so the answer is the worst
     // of them -- unless a host says which one it calls, and then the answer is
@@ -3376,8 +3450,7 @@ bool kest_module_needs(const KestModule *module, KestArena *arena, int32_t only,
     bool answered = true;
     KestReason first = {KEST_REACH_KNOWN, NULL};
     for (uint32_t i = from; i < until; i++) {
-        if (!measure_chunk(module, i, state, depth, slots, host_depth,
-                           host_slots, host_from, reasons, why)) {
+        if (!measure_chunk(&measuring, i)) {
             if (answered) {
                 first = *why;
                 answered = false;
