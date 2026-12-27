@@ -8,6 +8,7 @@
 #include "rawframe/kest/program.h"
 #include "rawframe/result/result.h"
 
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -24,10 +25,11 @@ struct KestProject {
 /// naming `program`) without a sidecar that names rawframe.kest.
 [[nodiscard]] result::Result<KestProject> projectBeside(Reads& reads, std::string_view program);
 
-/// Refused (`BadReference`) unless `program` is a plain path under the
-/// description's directory that compiles, with the engine's library, from
-/// `project`'s files: the error names the first diagnostic, and `reads`
-/// is told the compiler's whole report.
-[[nodiscard]] result::Status compiles(Reads& reads, const KestProject& project, std::string_view program);
+/// The program at `program`, compiled with the engine's library from
+/// `project`'s files. Refused (`BadReference`) unless it is a plain path under
+/// the description's directory that compiles: the error names the first
+/// diagnostic, and `reads` is told the compiler's whole report.
+[[nodiscard]] result::Result<std::shared_ptr<const kest::Program>>
+compiled(Reads& reads, const KestProject& project, std::string_view program);
 
 } // namespace rawframe::cook

@@ -717,6 +717,12 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     const std::string kProgram = readText(kGame / "runners.kest");
     writeText(kGame / "runners.kest", kProgram + "\nfn broken( {\n");
     RAWFRAME_EXPECT(failedWith(kCook(), CookError::BadReference));
+    // One that asks for a door no server holds is refused by its name.
+    writeText(kGame / "runners.kest", kProgram + "\nextern fn No.way()\n\nfn lost() {\n    No.way()\n}\n");
+    const CookReport kDoorless = kCook();
+    RAWFRAME_EXPECT(failedWith(kDoorless, CookError::BadReference) &&
+                    std::ranges::contains(
+                        kDoorless.failures[0].context(), std::string_view{"No.way"}, &result::ContextField::value));
     writeText(kGame / "runners.kest", kProgram);
     const std::string kMixer = readText(kGame / "runners.mixer");
     writeText(kGame / "runners.mixer", "{}\n");

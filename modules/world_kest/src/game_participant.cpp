@@ -14,7 +14,6 @@
 #include "navigation.h"
 #include "physics_doors.h"
 #include "physics_facts.h"
-#include "player_doors.h"
 #include "predictor.h"
 #include "presentation.h"
 #include "queue_doors.h"
@@ -26,10 +25,7 @@
 #include "rawframe/physics2d/physics.h"
 #include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/physics.h"
-#include "rawframe/world_kest/cursor_doors.h"
-#include "rawframe/world_kest/debug_doors.h"
 #include "rawframe/world_kest/errors.h"
-#include "rawframe/world_kest/frame_doors.h"
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/kest_systems.h"
@@ -38,8 +34,6 @@
 #include "rawframe/world_kest/registrar.h"
 #include "rawframe/world_kest/replication.h"
 #include "rawframe/world_kest/settings.h"
-#include "rawframe/world_kest/sound_doors.h"
-#include "rawframe/world_kest/view_doors.h"
 #include "rawframe/world_replication/perception.h"
 #include "rawframe/world_replication/plan.h"
 #include "rawframe/world_runtime/checkpoint.h"
@@ -48,9 +42,9 @@
 #include "rawframe/world_runtime/save.h"
 #include "scene_follower.h"
 #include "sequences.h"
+#include "server_systems.h"
 #include "splines.h"
 #include "timers.h"
-#include "ui_doors.h"
 #include "waypoints.h"
 #include "winds.h"
 
@@ -225,41 +219,6 @@ public:
             return {};
         }
 
-        columns_.resize(game_.systems.size());
-        for (std::size_t index = 0; index < game_.systems.size(); ++index) {
-            const GameSystem& system = game_.systems[index];
-            for (const GameColumn& column : system.columns) {
-                if (column.entities) {
-                    columns_[index].push_back(KestColumn{.component = {}, .element = {}, .entities = true});
-                    continue;
-                }
-                const GameComponent& component = *componentNamed(column.component);
-                columns_[index].push_back(
-                    KestColumn{.component = component.id, .element = component.kestType, .access = column.access});
-            }
-            after_.emplace_back(system.after.begin(), system.after.end());
-            before_.emplace_back(system.before.begin(), system.before.end());
-            streams_.emplace_back(system.randomStreams.begin(), system.randomStreams.end());
-            std::vector<schema::ComponentTypeId>& lookups = lookups_.emplace_back();
-            for (const std::string& name : system.lookups) {
-                lookups.push_back(componentNamed(name)->id);
-            }
-            std::vector<KestScan>& scans = scans_.emplace_back();
-            for (const std::string& name : system.scans) {
-                const GameComponent& component = *componentNamed(name);
-                scans.push_back(KestScan{.component = component.id, .kestType = component.kestType});
-            }
-            std::vector<KestLifecycleTerm>& terms = lifecycle_.emplace_back();
-            for (const GameSystem::Lifecycle& term : system.lifecycle) {
-                if (term.kind == world::LifecycleKind::Destroyed) {
-                    terms.push_back(KestLifecycleTerm{.kind = term.kind, .component = {}, .kestType = {}});
-                    continue;
-                }
-                const GameComponent& component = *componentNamed(term.component);
-                terms.push_back(
-                    KestLifecycleTerm{.kind = term.kind, .component = component.id, .kestType = component.kestType});
-            }
-        }
         // A system a mod replaces runs the mod's function instead, on the
         // mod's machine.
         std::vector<std::string> replaced;
@@ -269,78 +228,23 @@ public:
                 replaced.push_back(kPoint->accepts);
             }
         }
-        std::vector<KestSystemDeclaration> declarations;
-        for (std::size_t index = 0; index < game_.systems.size(); ++index) {
-            const GameSystem& system = game_.systems[index];
-            if (std::ranges::contains(replaced, system.identity)) {
-                continue;
-            }
-            declarations.push_back(KestSystemDeclaration{.identity = system.identity,
-                                                         .phase = system.phase,
-                                                         .entry = system.entry,
-                                                         .columns = columns_[index],
-                                                         .after = after_[index],
-                                                         .before = before_[index],
-                                                         .randomStreams = streams_[index],
-                                                         .lookups = lookups_[index],
-                                                         .scans = scans_[index],
-                                                         .lifecycle = lifecycle_[index]});
-        }
-        entityOffsets_.reserve(game_.components.size());
-        for (const GameComponent& component : game_.components) {
-            // What the program never names it cannot insert or remove.
-            if (program_->layout(component.kestType).has_value()) {
-                const kest::TypeLayout& layout =
-                    layouts_[static_cast<std::size_t>(&component - game_.components.data())];
-                std::vector<std::size_t>& offsets = entityOffsets_.emplace_back();
-                for (const GameEntityField& field : game_.entityFields) {
-                    const auto kSlot = std::ranges::find(layout.fields, field.field + ".slot", &kest::Field::name);
-                    if (field.component == component.name && kSlot != layout.fields.end()) {
-                        offsets.push_back(kSlot->offset);
-                    }
-                }
-                components_.push_back(
-                    KestComponent{.component = component.id, .kestType = component.kestType, .entityFields = offsets});
-            }
-        }
-        kest::DoorTable doors;
-        RAWFRAME_TRY(kest::addStandardMath(doors));
-        RAWFRAME_TRY(addAnimationDoors(doors, &animationDoors_));
-        // A server plays for everyone: it shows no one player.
-        RAWFRAME_TRY(addPlayerDoor(doors, nullptr));
-        RAWFRAME_TRY(addUiDoors(doors, nullptr));
-        RAWFRAME_TRY(addViewDoors(doors, nullptr));
-        RAWFRAME_TRY(addSoundDoors(doors, nullptr));
-        RAWFRAME_TRY(addCursorDoors(doors, nullptr));
-        RAWFRAME_TRY(addFrameDoors(doors, nullptr));
-        RAWFRAME_TRY(addDebugDoors(doors, nullptr));
+        planned_.plan(game_, *program_, layouts_, replaced);
         std::vector<std::size_t> sizes;
         for (const kest::TypeLayout& layout : layouts_) {
             sizes.push_back(layout.size);
         }
         modServices_ = std::make_unique<ModServices>(game_, sizes);
-        RAWFRAME_TRY(modServices_->addDoors(doors));
         // A server presents nothing: its effect doors keep nothing.
         effects_ = std::make_unique<EffectDoors>(game_, false);
-        RAWFRAME_TRY(effects_->addDoors(doors));
-        RAWFRAME_TRY(messages_->addDoors(doors));
-        RAWFRAME_TRY(commands_->addDoors(doors));
-        RAWFRAME_TRY(queues_->addDoors(doors));
         log_ = std::make_unique<GameLog>(logSettings_);
-        RAWFRAME_TRY(log_->addDoors(doors));
         staging_ = {messages_.get(), commands_.get(), queues_.get(), log_.get(), &doorContext_.held, nullptr};
         for (const GameEffect& effect : game_.effects) {
             effectClasses_.push_back(effect.effectClass);
         }
-        if (game_.physics.has_value()) {
-            RAWFRAME_TRY(addPhysicsDoors(doors, game_.physics->dimensions, &doorContext_));
-        }
         // Splines its programs follow, measured from their points.
         RAWFRAME_TRY(planSplines());
-        RAWFRAME_TRY(addSplineDoors(doors, splines_.get()));
         // Sequences it plays, and the events they fire.
         RAWFRAME_TRY(planSequences());
-        RAWFRAME_TRY(addSequenceDoors(doors, sequences_.get()));
         // Lifespans and timers it counts.
         RAWFRAME_TRY(planTimers());
         // The server bakes the navmesh its programs ask the way across.
@@ -348,21 +252,34 @@ public:
             navmesh_ = std::make_unique<GameNavmesh>(*game_.navigation);
             navmesh_->attach(doorContext_.queries3d);
         }
-        // Without one, rawframe.navigation's programs are told there is no way.
-        RAWFRAME_TRY(addNavigationDoors(
-            doors, navmesh_.get(), game_.navigation.has_value() ? &game_.navigation->areas : nullptr));
         // And its tilemaps as grids, each made on its first asking.
         grids_ = std::make_unique<GameGrids>(files_->tilemaps());
-        RAWFRAME_TRY(addGridDoors(doors, grids_.get()));
         navigationTicks_ = std::make_unique<NavigationTicks>(navmesh_.get(), grids_.get());
         staging_.back() = navigationTicks_.get();
         // And the graph its waypoints make, where it places any.
         if (game_.waypoints) {
             waypoints_ = std::make_unique<GameWaypoints>();
         }
-        RAWFRAME_TRY(addWaypointDoors(doors, waypoints_.get()));
         winds_ = GameWinds::of(game_);
-        RAWFRAME_TRY(addWindDoors(doors, winds_.get()));
+        kest::DoorTable doors;
+        // Without a navmesh, rawframe.navigation's programs are told there is
+        // no way.
+        RAWFRAME_TRY(addServerDoors(doors,
+                                    game_,
+                                    ServerDoors{.mods = *modServices_,
+                                                .effects = *effects_,
+                                                .messages = *messages_,
+                                                .commands = *commands_,
+                                                .queues = *queues_,
+                                                .log = *log_,
+                                                .animation = &animationDoors_,
+                                                .physics = &doorContext_,
+                                                .splines = splines_.get(),
+                                                .sequences = sequences_.get(),
+                                                .navmesh = navmesh_.get(),
+                                                .grids = grids_.get(),
+                                                .waypoints = waypoints_.get(),
+                                                .winds = winds_.get()}));
         if (winds_ != nullptr && physics3d_.has_value()) {
             physics3d_->air = winds_->field();
         }
@@ -380,10 +297,10 @@ public:
                             KestSystems::create(KestSystemsSettings{
                                 .program = program_,
                                 .doors = std::move(doors),
-                                .components = components_,
+                                .components = planned_.components(),
                                 .prefabs = prefabs_,
                                 .limits = {.heapBytes = static_cast<std::size_t>(kHeap), .fuelPerCall = kFuel},
-                                .systems = declarations,
+                                .systems = planned_.systems(),
                                 .timing = timing_.get(),
                                 .staging = staging_}));
         if (!game_.admission.empty()) {
@@ -1209,8 +1126,6 @@ private:
     BodyReach bodyReach_;
     SceneFollower scenes_;
     std::vector<KestPrefab> prefabs_;
-    /// Each Kest component's entity fields, which its declaration views.
-    std::vector<std::vector<std::size_t>> entityOffsets_;
     std::optional<world_replication::InterestSettings> interest_;
     std::vector<schema::ComponentTypeId> interpolated_;
     std::vector<schema::ComponentTypeId> own_;
@@ -1233,14 +1148,7 @@ private:
     std::optional<world_animation::AnimationSettings> animation_;
     AnimationDoorContext animationDoors_;
     GamePersistence persistence_;
-    std::vector<std::vector<KestColumn>> columns_;
-    std::vector<KestComponent> components_;
-    std::vector<std::vector<std::string_view>> after_;
-    std::vector<std::vector<std::string_view>> before_;
-    std::vector<std::vector<std::string_view>> streams_;
-    std::vector<std::vector<schema::ComponentTypeId>> lookups_;
-    std::vector<std::vector<KestScan>> scans_;
-    std::vector<std::vector<KestLifecycleTerm>> lifecycle_;
+    ServerSystems planned_;
     /// Before the machines whose doors name its services.
     std::unique_ptr<ModServices> modServices_;
     /// Every Kest system's time per tick, the game's and its mods'.

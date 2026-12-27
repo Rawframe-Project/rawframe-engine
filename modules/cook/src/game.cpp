@@ -20,12 +20,14 @@
 #include "rawframe/world_kest/game.h"
 #include "rawframe/world_kest/game_files.h"
 #include "rawframe/world_kest/loading_picture.h"
+#include "rawframe/world_kest/program_check.h"
 
 #include <algorithm>
 #include <functional>
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 
 namespace rawframe::cook {
 
@@ -140,7 +142,13 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             RAWFRAME_TRY_ASSIGN(KestProject found, projectBeside(reads, program));
             project = std::move(found);
         }
-        RAWFRAME_TRY(compiles(reads, *project, program));
+        RAWFRAME_TRY_ASSIGN(auto made, compiled(reads, *project, program));
+        // The game's own is one a server can start, or nobody can play it.
+        if (program == kDescription.program) {
+            if (const auto kStarts = world_kest::checkProgram(kDescription, std::move(made)); !kStarts.has_value()) {
+                return unreadable("a server cannot start this game's program", program, kStarts.error());
+            }
+        }
         game.programs.push_back(
             world_kest::CookedGameProgram{.path = program, .sources = project->sources, .entry = program});
     }

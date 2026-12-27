@@ -19,6 +19,56 @@ std::unexpected<result::Error> refuse(result::ErrorClass errorClass, WorldKestEr
     return result::fail(errorClass, kWorldKestDomain, code(error), why);
 }
 
+/// The name the doors of a type go by: its own, without the module that
+/// declares it, as `extern fn` takes one name and no path.
+std::string_view doorOwner(std::string_view kestType) noexcept {
+    const std::size_t kModule = kestType.rfind('.');
+    return kModule == std::string_view::npos ? kestType : kestType.substr(kModule + 1);
+}
+
+/// Whether a component's type has doors. A name that several components go by
+/// has none, since the program does not say which of them it means; but a type
+/// the description names without a module keeps its name before a library's.
+bool ownsDoors(std::span<const KestComponent> components, std::string_view kestType) noexcept {
+    const std::string_view kOwner = doorOwner(kestType);
+    const auto kPlain = std::ranges::count(components, kOwner, &KestComponent::kestType);
+    if (kestType == kOwner) {
+        return kPlain <= 1;
+    }
+    return kPlain == 0 && std::ranges::count_if(components, [kOwner](const KestComponent& each) {
+                              return doorOwner(each.kestType) == kOwner;
+                          }) == 1;
+}
+
+/// Refused where the program asks for a door that no component has because
+/// two would, naming both: the machine would only say that it is not there.
+result::Status
+sayWhoShares(const kest::Program& program, const kest::DoorTable& doors, std::span<const KestComponent> components) {
+    for (const std::string& asked : program.doorsRequested()) {
+        if (doors.find(asked) != nullptr) {
+            continue;
+        }
+        const std::string_view kOwner = std::string_view{asked}.substr(0, asked.rfind('.'));
+        std::vector<std::string_view> sharing;
+        for (const KestComponent& component : components) {
+            if (doorOwner(component.kestType) == kOwner) {
+                sharing.push_back(component.kestType);
+            }
+        }
+        if (sharing.size() > 1) {
+            return std::unexpected<result::Error>{
+                refuse(result::ErrorClass::InvalidArgument,
+                       WorldKestError::EntryMismatch,
+                       "the program asks for a door by a name that two components' types go by, so neither has it")
+                    .error()
+                    .withContext("door", asked)
+                    .withContext("type", sharing[0])
+                    .withContext("other", sharing[1])};
+        }
+    }
+    return {};
+}
+
 /// `error` with the system it is about and the function that one runs.
 std::unexpected<result::Error> ofSystem(result::Error error, std::string_view system, std::string_view function) {
     return std::unexpected<result::Error>{
@@ -618,12 +668,13 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
         added.id = component.component;
         added.kestType = std::string{component.kestType};
         added.entityFields.assign(component.entityFields.begin(), component.entityFields.end());
-        added.insertName = added.kestType + ".insert";
-        added.removeName = added.kestType + ".remove";
-        added.getName = added.kestType + ".get";
-        added.hasName = added.kestType + ".has";
-        added.countName = added.kestType + ".count";
-        added.entityName = added.kestType + ".entity";
+        const std::string kOwner{doorOwner(added.kestType)};
+        added.insertName = kOwner + ".insert";
+        added.removeName = kOwner + ".remove";
+        added.getName = kOwner + ".get";
+        added.hasName = kOwner + ".has";
+        added.countName = kOwner + ".count";
+        added.entityName = kOwner + ".entity";
     }
     // rawframe.world asks for the persistent identity's insert whether or
     // not the game lists it; any program that lays it out may insert it.
@@ -679,9 +730,7 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
     RAWFRAME_TRY(doors.add(kest::Door{
         .name = "Random.unit", .function = &unitDoor, .context = doorway.get(), .takes = kStream, .gives = kF64}));
     for (Doorway::Component& component : doorway->components) {
-        // A Kest type two components share has no doors: which of them an
-        // insert would add is not the program's to say.
-        if (std::ranges::count(doorway->components, component.kestType, &Doorway::Component::kestType) > 1) {
+        if (!ownsDoors(settings.components, component.kestType)) {
             continue;
         }
         component.insertTakes[1] = kest::Parameter{kest::Slot::Value, component.kestType};
@@ -719,6 +768,7 @@ result::Result<std::unique_ptr<KestSystems>> KestSystems::create(KestSystemsSett
                                           .safeForUntrusted = true}));
     }
 
+    RAWFRAME_TRY(sayWhoShares(*settings.program, doors, settings.components));
     RAWFRAME_TRY_ASSIGN(std::unique_ptr<kest::Machine> machine,
                         kest::Machine::start(settings.program, doors, settings.trust, settings.limits));
     std::vector<Declared> declared;

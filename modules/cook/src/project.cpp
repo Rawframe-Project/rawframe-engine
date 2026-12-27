@@ -42,16 +42,18 @@ result::Result<KestProject> projectBeside(Reads& reads, std::string_view program
     return project;
 }
 
-result::Status compiles(Reads& reads, const KestProject& project, std::string_view program) {
+result::Result<std::shared_ptr<const kest::Program>>
+compiled(Reads& reads, const KestProject& project, std::string_view program) {
     if (!kest_library::plainGamePath(program)) {
         return refuse("a program is named by a plain path under the description's directory", program);
     }
     std::string report;
-    if (!kest_library::compile(program, project.files, {}, &report).has_value()) {
+    auto made = kest_library::compile(program, project.files, {}, &report);
+    if (!made.has_value()) {
         reads.say(report);
         return refuse("a program does not compile: " + kest::firstDiagnostic(report), program);
     }
-    return {};
+    return made;
 }
 
 } // namespace rawframe::cook
