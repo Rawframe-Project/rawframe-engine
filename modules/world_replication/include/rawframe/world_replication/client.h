@@ -14,6 +14,7 @@
 #include "rawframe/world/world.h"
 #include "rawframe/world_replication/codec.h"
 #include "rawframe/world_replication/interpolation.h"
+#include "rawframe/world_replication/joining.h"
 #include "rawframe/world_replication/messages.h"
 #include "rawframe/world_replication/prediction.h"
 #include "rawframe/world_replication/records.h"
@@ -116,6 +117,8 @@ public:
     [[nodiscard]] bool ended() const noexcept;
     /// The mirror of the entity this client plays, once declared.
     [[nodiscard]] world::EntityHandle owned() const noexcept;
+    /// How much of the World it joined is on its way still.
+    [[nodiscard]] Joining joining() const noexcept;
     /// The newest server tick applied.
     [[nodiscard]] std::uint64_t serverTick() const noexcept;
     /// The server tick the World is shown at, as of the last pump: the one

@@ -45,12 +45,14 @@ On a phone, a notch, rounded corners and the home indicator cover part of the sc
 
 ## While the game loads
 
-From the first frame of its window until the first whole picture, a player sees a plain dark ground instead of a half-made scene, and past half a second a thin bar with how far the loading is. Whole means that every pipeline the picture needs is compiled, and every mesh and texture in view is there. The bar then goes the rest of its way, in 0.4 seconds at the most, and the screen fades in a quarter of a second. With several players on one screen it waits for the view of each.
+From the first frame of its window until the first whole picture, a player sees a plain dark ground instead of a half-made scene, and past half a second a thin bar with how far the loading is. Whole means that the World the player joined has come, every pipeline the picture needs is compiled, and every mesh and texture in view is there. The bar then goes the rest of its way, in 0.4 seconds at the most, and the screen fades in a quarter of a second. With several players on one screen it waits for the view of each.
 
 It covers joining a server too, until the server refuses, the connection is lost, or nothing comes for five seconds. From then on the game's own UI can say what it knows of the connection.
 
 While the screen is up, neither the game nor its UI gets the player's keys, presses or pointer: nobody can press what cannot be seen. They begin as it fades, a stick or a trigger held by then included. Input that a tool or an editor sends into a preview is refused with the error `loading` meanwhile.
 
+- **The World a player joins** is every entity the server has told them of by the first state it sends, each there once its own first values are shown. What is made or comes near later is not waited for. Nor is what a server tells of later since it tells of at most `replication.mappings_per_publish` (4,096) at once.
+- **It is waited for ten seconds at the most**, by the player's own clock, from the first of it that came; the rest arrives as they play. A World that takes longer needs an [interest](multiplayer.md), or more `replication.egress_bytes_per_second`.
 - The bar never goes back. When more turns out to be needed, it goes slower.
 - A picture that lacks something for good, such as a mesh that cannot be read, is shown once nothing more has come for five seconds. A pipeline that is still being compiled counts as something coming, however long it takes; one that takes longer than a minute is named in the log (`pipeline_slow`), so a driver that never ends one is not taken for a server that does not answer. A render texture is not waited for: it fills in as it is drawn.
 - A game may show [a picture of its own](#a-loading-picture-of-the-games-own) in place of the ground and the bar.

@@ -175,6 +175,9 @@ private:
         if (canvas_->idle()) {
             return;
         }
+        if (const auto kJoining = canvas_->joining(); kJoining.awaited > 0) {
+            frames_->lacks({.things = kJoining.awaited, .come = kJoining.arrived, .worlds = true});
+        }
         if (!canvas_->seen() || renderer_ == nullptr) {
             frames_->lacks({.things = 1, .worlds = !canvas_->seen()});
             return;

@@ -208,6 +208,7 @@ public:
                           .tick = tick,
                           .gone = bots_[index].lost ||
                                   ((kClient.ended() || kClient.rejection().has_value()) && !asksAgain(bots_[index])),
+                          .joining = kClient.joining(),
                           .instead = &bots_[index].client->instead()};
     }
 

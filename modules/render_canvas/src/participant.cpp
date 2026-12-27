@@ -306,7 +306,7 @@ public:
                         {diagnostics::field("textures", static_cast<std::uint64_t>(textures_->counts().ready))});
                 }
             }
-            extract();
+            extract(frame.now);
             if (extracted_) {
                 layOutPlayers();
             }
@@ -410,6 +410,10 @@ public:
         return seen_;
     }
 
+    world_replication::Joining joining() const noexcept override {
+        return joining_;
+    }
+
     bool idle() const noexcept override {
         return clients_ == nullptr || gone_;
     }
@@ -450,11 +454,12 @@ public:
 private:
     /// The client's World copied out, and the view moved to its player,
     /// through the player's camera if it has one.
-    void extract() noexcept {
+    void extract(execution::MonotonicInstant now) noexcept {
         const std::size_t kClient = client_.value_or(clients_->playerClient().value_or(0));
         const world_replication::ClientView kView = clients_->client(kClient);
         seen_ = false;
         gone_ = kView.gone;
+        joining_ = joiningWait_.at(*clients_, kClient, localPlayers_.size() + 1, now);
         if (kView.world == nullptr) {
             return;
         }
@@ -718,6 +723,8 @@ private:
     std::uint64_t viewed_ = 0;
     bool seen_ = false;
     bool gone_ = false;
+    world_replication::Joining joining_{};
+    world_replication::JoiningWait joiningWait_;
     std::uint64_t reloaded_ = 0;
     std::unique_ptr<Canvas> canvas_;
     std::unique_ptr<game_textures::GameTextures> textures_;

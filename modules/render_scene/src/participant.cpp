@@ -525,6 +525,10 @@ public:
         return seen_;
     }
 
+    world_replication::Joining joining() const noexcept override {
+        return joining_;
+    }
+
     std::span<const TextureFrame> textureFrames() const noexcept override {
         return textureViews_.frames();
     }
@@ -641,6 +645,7 @@ private:
         const std::size_t kClient = client_.value_or(clients_->playerClient().value_or(0));
         const world_replication::ClientView kView = clients_->client(kClient);
         gone_ = kView.gone;
+        joining_ = joiningWait_.at(*clients_, kClient, localPlayers_.size() + 1, now);
         if (kView.world == nullptr) {
             return;
         }
@@ -1239,6 +1244,8 @@ private:
     std::uint64_t viewed_ = 0;
     bool seen_ = false;
     bool gone_ = false;
+    world_replication::Joining joining_{};
+    world_replication::JoiningWait joiningWait_;
     /// Frames seen through a preview's camera.
     std::uint64_t previewed_ = 0;
     std::unique_ptr<Scene> scene_;

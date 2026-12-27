@@ -112,6 +112,14 @@ struct ReplicationClient::State {
         std::uint64_t shownTick = 0;
         std::optional<double> shownMoment;
         bool stateHeard = false;
+        /// Whether a state had anything of the World it joined, the last ID
+        /// declared by then, how many up to it are unheard of and how many came
+        /// since, the last of them at the server's tick `joinedAt`.
+        bool joined = false;
+        std::uint32_t joinedLast = 0;
+        std::uint32_t unheardOf = 0;
+        std::uint32_t arrived = 0;
+        std::uint64_t joinedAt = 0;
         std::uint64_t stateSequence = 0;
         std::uint64_t consumedInputTick = 0;
         /// State datagrams received, for the next acknowledgement.
@@ -193,6 +201,15 @@ struct ReplicationClient::State {
         acknowledge(kRun);
     }
 
+    /// Whether `net` is of the World this client joined and nothing of it came.
+    [[nodiscard]] bool awaits(std::uint32_t net) const {
+        if (session.unheardOf == 0 || net > session.joinedLast) {
+            return false;
+        }
+        const auto kFirst = session.appliedAt.lower_bound({net, 0});
+        return kFirst == session.appliedAt.end() || kFirst->first.first != net;
+    }
+
     /// A retirement: what of each run it holds, let go. Only what is held
     /// is walked, whatever a run's count.
     void retire(const MappingRetirement& retirement) {
@@ -200,6 +217,7 @@ struct ReplicationClient::State {
             const std::uint64_t kEnd = std::uint64_t{kRun.first.value} + kRun.count;
             auto at = session.mirrored.lower_bound(kRun.first.value);
             while (at != session.mirrored.end() && at->first < kEnd) {
+                session.unheardOf -= awaits(at->first) ? 1 : 0;
                 static_cast<void>(world->destroy(at->second));
                 if (at->second == session.owned) {
                     session.owned = {};
@@ -517,7 +535,17 @@ struct ReplicationClient::State {
         if (tickBlend) {
             tickBlend->heard(kHeader->serverTick);
         }
+        if (!session.joined && !staged.empty()) {
+            session.joined = true;
+            session.joinedLast = session.mirrored.rbegin()->first;
+            session.unheardOf = static_cast<std::uint32_t>(session.mirrored.size());
+        }
         for (const Staged& record : staged) {
+            if (awaits(record.net)) {
+                --session.unheardOf;
+                ++session.arrived;
+                session.joinedAt = std::max(session.joinedAt, kHeader->serverTick);
+            }
             session.appliedAt[{record.net, record.component}] = kHeader->serverTick;
             ++statistics.recordsApplied;
             const std::optional<std::span<const std::byte>> kStaged = valueOf(record);
@@ -986,6 +1014,17 @@ world::EntityHandle ReplicationClient::owned() const noexcept {
 
 std::uint64_t ReplicationClient::serverTick() const noexcept {
     return state_->session.serverTick;
+}
+
+Joining ReplicationClient::joining() const noexcept {
+    const State::Session& session = state_->session;
+    if (!session.joined) {
+        return {.awaited = 1};
+    }
+    // What is shown between states is shown a little after it came.
+    const bool kShown =
+        session.shownMoment.has_value() && !(*session.shownMoment < static_cast<double>(session.joinedAt));
+    return {.awaited = std::max(session.unheardOf, kShown ? 0U : 1U), .arrived = session.arrived};
 }
 
 std::uint64_t ReplicationClient::shownTick() const noexcept {
