@@ -27,6 +27,12 @@ extern "C"
 // The bytes an adapter's name may take, in UTF-8.
 #define MRHI_ADAPTER_NAME_BYTES 256
 
+// The bytes the version of an adapter's driver may take, in UTF-8.
+#define MRHI_ADAPTER_DRIVER_VERSION_BYTES 64
+
+// The adapters left out that a search tells of at most.
+#define MRHI_MAX_LEFT_OUT_ADAPTERS 8
+
     // An adapter: a GPU, or a software rasterizer, that a driver found.
     typedef struct mrhiAdapterId
     {
@@ -101,7 +107,50 @@ extern "C"
         // NUL.
         char name[MRHI_ADAPTER_NAME_BYTES];
         size_t nameLength;
+        // The version of the graphics card's driver, as the system writes it,
+        // for people and logs: well-formed UTF-8 without NUL,
+        // driverVersionLength bytes, not NUL-terminated.
+        char driverVersion[MRHI_ADAPTER_DRIVER_VERSION_BYTES];
+        // 0 where the system does not say: on Metal, whose drivers come with
+        // the system, and on the web.
+        size_t driverVersionLength;
     } mrhiAdapterInfo;
+
+    // Why an adapter that is there was left out of a search's answer.
+    typedef int32_t mrhiLeftOutReason;
+
+    enum
+    {
+        // The system did not open it.
+        mrhi_leftOutOpen = 1,
+        // Its version of the API is too old: Direct3D 12 below feature level
+        // 12_0, Vulkan below 1.3.
+        mrhi_leftOutVersion = 2,
+        // Its shader model is too old: Direct3D 12 below 6.0.
+        mrhi_leftOutShaderModel = 3,
+        // It lacks a feature or a queue that every device has; on the web, the
+        // browser gave an adapter without WebGPU's core features.
+        mrhi_leftOutFeature = 4,
+        // It lacks what every device can do with a format.
+        mrhi_leftOutFormat = 5,
+        // One of its limits is below the default limits.
+        mrhi_leftOutLimit = 6,
+    };
+
+    // An adapter that is there and does not meet what every device of the
+    // library has.
+    typedef struct mrhiLeftOutAdapter
+    {
+        // What it is. Its kind is mrhi_adapterSoftware for a software one, and
+        // may be unknown for a graphics card, since some systems tell it only
+        // of one they open.
+        mrhiAdapterInfo info;
+        // The first thing it lacks.
+        mrhiLeftOutReason reason;
+        // The system's own answer, for logs, where a call was refused: Direct3D
+        // 12's HRESULT; otherwise 0.
+        int32_t nativeResult;
+    } mrhiLeftOutAdapter;
 
     // A surface of an instance: a window's drawable area, for one generation of
     // the window's surface.
@@ -505,6 +554,29 @@ extern "C"
     MRHI_NODISCARD MRHI_API mrhiResult mrhiInstance_GetAdapters(mrhiInstance* instance,
                                                                 mrhiAdapterId* adaptersOut,
                                                                 size_t capacity, size_t* countOut);
+
+    /// Lists the adapters the last answered request found and left out, because
+    /// they lack what every device of the library has. A program that finds
+    /// only a software adapter can so tell its user that the graphics card
+    /// needs a newer driver, or is too old. Adapters that the request itself
+    /// excluded, by its features, limits, surface or allowSoftware, are not
+    /// among them. A request with maxAdapters may end before it has seen every
+    /// adapter; it tells of those it saw. At most MRHI_MAX_LEFT_OUT_ADAPTERS
+    /// are told of.
+    ///
+    /// @param instance     The instance.
+    /// @param adaptersOut  Receives up to capacity adapters, in the order they
+    ///                     were seen; zeros, as many as capacity, on any
+    ///                     failure. May be NULL when capacity is 0.
+    /// @param capacity     The adapters the array holds.
+    /// @param countOut     Receives the number of adapters, which may exceed
+    ///                     capacity; 0 on any failure.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL instance or
+    /// count, or a NULL array with a capacity.
+    /// @par Thread safety
+    /// Safe from any thread; the instance is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiInstance_GetLeftOutAdapters(
+        mrhiInstance* instance, mrhiLeftOutAdapter* adaptersOut, size_t capacity, size_t* countOut);
 
     /// Reads what an adapter is.
     ///

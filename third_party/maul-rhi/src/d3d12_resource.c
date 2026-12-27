@@ -14,6 +14,7 @@
 #include "d3d12_resource.h"
 
 #include "d3d12_names.h"
+#include "d3d12_refusal.h"
 #include "invariant.h"
 
 #include <stdalign.h>
@@ -71,13 +72,15 @@ void mrhiD3d12LayObjects(mrhiD3d12Objects* objects, unsigned char* block,
 
 // A CPU-only descriptor heap of count descriptors, and where it starts.
 static ID3D12DescriptorHeap* MakeHeap(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type,
-                                      uint32_t count, D3D12_CPU_DESCRIPTOR_HANDLE* startOut)
+                                      uint32_t count, D3D12_CPU_DESCRIPTOR_HANDLE* startOut,
+                                      mrhiDeviceRefusal* refusal)
 {
     // At least one descriptor, which D3D12 requires of a heap.
     D3D12_DESCRIPTOR_HEAP_DESC desc = {.Type = type, .NumDescriptors = count > 0 ? count : 1};
     ID3D12DescriptorHeap* heap = nullptr;
-    if (FAILED(ID3D12Device_CreateDescriptorHeap(device, &desc, &IID_ID3D12DescriptorHeap,
-                                                 (void**)&heap)))
+    if (!mrhiD3d12Took(ID3D12Device_CreateDescriptorHeap(device, &desc, &IID_ID3D12DescriptorHeap,
+                                                         (void**)&heap),
+                       refusal, mrhi_refusedDescriptors, desc.NumDescriptors))
     {
         return nullptr;
     }
@@ -85,15 +88,16 @@ static ID3D12DescriptorHeap* MakeHeap(ID3D12Device* device, D3D12_DESCRIPTOR_HEA
     return heap;
 }
 
-mrhiResult mrhiD3d12OpenObjects(mrhiD3d12Objects* objects)
+mrhiResult mrhiD3d12OpenObjects(mrhiD3d12Objects* objects, mrhiDeviceRefusal* refusal)
 {
     ID3D12Device* device = objects->device;
     objects->viewHeap = MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                                 2 * objects->viewSlots.capacity, &objects->viewStart);
-    objects->samplerHeap = MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
-                                    objects->samplerSlots.capacity, &objects->samplerStart);
+                                 2 * objects->viewSlots.capacity, &objects->viewStart, refusal);
+    objects->samplerHeap =
+        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, objects->samplerSlots.capacity,
+                 &objects->samplerStart, refusal);
     if (objects->viewHeap == nullptr || objects->samplerHeap == nullptr ||
-        !mrhiD3d12OpenKept(&objects->kept, device))
+        !mrhiD3d12OpenKept(&objects->kept, device, refusal))
     {
         mrhiD3d12CloseObjects(objects);
         return mrhi_errorCapacity;
@@ -306,10 +310,24 @@ ID3D12Resource* mrhiD3d12CommitTransient(const mrhiD3d12Objects* objects,
     return Commit(objects, desc, nullptr, 0);
 }
 
-ID3D12Resource* mrhiD3d12CommitBuffer(const mrhiD3d12Objects* objects, const mrhiBufferDef* def)
+ID3D12Resource* mrhiD3d12CommitBuffer(const mrhiD3d12Objects* objects, const mrhiBufferDef* def,
+                                      mrhiDeviceRefusal* refusal)
 {
     D3D12_RESOURCE_DESC desc = mrhiD3d12DescribeBuffer(objects, def);
-    return Commit(objects, &desc, def->label, def->labelLength);
+    ID3D12Resource* resource = nullptr;
+    HRESULT result = ID3D12Device_CreateCommittedResource(
+        objects->device, &s_defaultHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON,
+        nullptr, &IID_ID3D12Resource, (void**)&resource);
+    if (FAILED(result))
+    {
+        if (refusal != nullptr)
+        {
+            mrhiRefusePart(refusal, mrhi_refusedMemory, def->size, result);
+        }
+        return nullptr;
+    }
+    mrhiD3d12Label((ID3D12Object*)resource, def->label, def->labelLength);
+    return resource;
 }
 
 mrhiResult mrhiD3d12CreateQuerySet(mrhiD3d12Objects* objects, const mrhiQuerySetDef* def,

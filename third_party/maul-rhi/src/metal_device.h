@@ -15,7 +15,8 @@
 // queue labelled as the def says: success, mrhi_errorCapacity when the
 // allocator fails, or mrhi_errorPlatform when Metal makes no queue.
 mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> device,
-                                 const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut);
+                                 const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut,
+                                 mrhiDeviceRefusal* refusalOut);
 
 #include "metal_native.h"
 

@@ -21,7 +21,8 @@
 // on failure.
 mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12Api* api,
                                  IDXGIFactory4* factory, ID3D12Device* device,
-                                 const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut);
+                                 const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut,
+                                 mrhiDeviceRefusal* refusalOut);
 
 // Reads a device's ID3D12Device and command queue, borrowed:
 // false for a device driver that is not D3D12's.

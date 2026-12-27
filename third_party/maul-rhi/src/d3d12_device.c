@@ -20,6 +20,7 @@
 #include "d3d12_heap.h"
 #include "d3d12_names.h"
 #include "d3d12_pipeline.h"
+#include "d3d12_refusal.h"
 #include "d3d12_resource.h"
 #include "d3d12_shared.h"
 #include "d3d12_swapchain.h"
@@ -299,6 +300,31 @@ static void BufferMemory(const void* self, const mrhiBufferDef* def, uint64_t* b
     mrhiD3d12BufferMemory(&device->objects, def, bytesOut, alignmentOut);
 }
 
+static mrhiResult PrepareIndirect(void* self, bool dispatches, bool draws)
+{
+    D3d12Device* device = self;
+    mrhiD3d12Kernel* const kernels[2] = {
+        dispatches ? &device->frames.guard : nullptr,
+        draws ? &device->frames.expand : nullptr,
+    };
+    bool made = true;
+    for (int i = 0; i < 2; ++i)
+    {
+        if (kernels[i] != nullptr)
+        {
+            mrhiD3d12MakeKernel(device->device, kernels[i]);
+            made = made && kernels[i]->state != nullptr;
+        }
+    }
+    if (made)
+    {
+        return mrhi_success;
+    }
+    // A removed device refuses every program too.
+    return FAILED(ID3D12Device_GetDeviceRemovedReason(device->device)) ? mrhi_errorDeviceLost
+                                                                       : mrhi_errorUnsupported;
+}
+
 static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textureBytes)
 {
     D3d12Device* device = self;
@@ -407,6 +433,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
     .reserveMemory = ReserveMemory,
+    .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = Poll,
@@ -518,7 +545,8 @@ static uint64_t MemoryOf(ID3D12Device* device, const DXGI_ADAPTER_DESC1* adapter
 
 mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12Api* api,
                                  IDXGIFactory4* factory, ID3D12Device* device,
-                                 const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut)
+                                 const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut,
+                                 mrhiDeviceRefusal* refusalOut)
 {
     if (def->features.bindlessSampling &&
         !mrhiD3d12HeapsFit(def->budgets.heaps, def->limits.heapSize, def->limits.samplerHeapSize))
@@ -533,12 +561,14 @@ mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12
     if (made == nullptr)
     {
         ID3D12Device_Release(device);
+        mrhiRefusePart(refusalOut, mrhi_refusedHostMemory, room.layout.size, 0);
         return mrhi_errorCapacity;
     }
     D3D12_COMMAND_QUEUE_DESC desc = {.Type = D3D12_COMMAND_LIST_TYPE_DIRECT};
     ID3D12CommandQueue* queue = nullptr;
-    if (FAILED(ID3D12Device_CreateCommandQueue(device, &desc, &IID_ID3D12CommandQueue,
-                                               (void**)&queue)))
+    if (!mrhiD3d12Took(
+            ID3D12Device_CreateCommandQueue(device, &desc, &IID_ID3D12CommandQueue, (void**)&queue),
+            refusalOut, mrhi_refusedQueue, 0))
     {
         mrhiRelease(allocator, made, room.layout.size, alignof(D3d12Device));
         ID3D12Device_Release(device);
@@ -562,8 +592,8 @@ mrhiResult mrhiCreateD3d12Device(const mrhiAllocator* allocator, const mrhiD3d12
     made->objects.vertexRoom = mrhiVertexRoomOf(adapter.VendorId, UINT32_MAX);
     made->pipelines.vertexRoom = made->objects.vertexRoom;
     made->frames.fills = def->fillTransients;
-    if (mrhiD3d12OpenObjects(&made->objects) != mrhi_success ||
-        mrhiD3d12OpenFrames(&made->frames) != mrhi_success)
+    if (mrhiD3d12OpenObjects(&made->objects, refusalOut) != mrhi_success ||
+        mrhiD3d12OpenFrames(&made->frames, refusalOut) != mrhi_success)
     {
         Destroy(made);
         return mrhi_errorCapacity;

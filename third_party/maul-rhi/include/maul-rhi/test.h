@@ -97,6 +97,11 @@ extern "C"
         // none.
         mrhiFormat limitedFormat;
         mrhiFormatCaps limitedCaps;
+        // Has the driver leave the adapter out for this reason, to test a
+        // graphics card that is too old; 0 for none.
+        mrhiLeftOutReason leftOut;
+        // The system's answer it then tells of.
+        int32_t leftOutResult;
         // Objects a device on the adapter makes before every further one fails
         // with mrhi_errorPlatform; 0 for no failure.
         uint32_t objectsBeforeFailure;
@@ -137,6 +142,16 @@ extern "C"
         // Set to refuse every object its devices make with mrhi_errorCapacity,
         // as a driver out of memory does, read at each; NULL for never.
         const bool* refuseObjects;
+        // Has the driver refuse every device at once with this result, telling
+        // of the rest; result mrhi_success for none.
+        mrhiDeviceRefusal deviceRefusal;
+        // Has its devices lack what the library needs for indirect dispatches,
+        // as mrhiDevice_PrepareIndirect tells; set submitBudget to
+        // mrhi_diagnosticSubmitKernel to have frames refused too.
+        bool refuseDispatches;
+        // The same for indirect draws whose vertex shader reads the vertex or
+        // instance number.
+        bool refuseDraws;
         // The reason a lost device's report gives.
         mrhiDeviceLossReason lossReason;
     } mrhiTestAdapter;

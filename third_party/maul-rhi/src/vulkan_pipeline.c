@@ -12,6 +12,7 @@
 #include "invariant.h"
 #include "reflection.h"
 #include "vulkan_label.h"
+#include "vulkan_refusal.h"
 
 #include <stdalign.h>
 #include <string.h>
@@ -30,11 +31,12 @@ mrhiResult mrhiVulkanStatus(VkResult result)
     }
 }
 
-mrhiResult mrhiVulkanPipelinesInit(mrhiVulkanPipelines* pipelines)
+mrhiResult mrhiVulkanPipelinesInit(mrhiVulkanPipelines* pipelines, mrhiDeviceRefusal* refusal)
 {
     const VkPipelineCacheCreateInfo info = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    VkResult result =
-        pipelines->api->vkCreatePipelineCache(pipelines->device, &info, nullptr, &pipelines->cache);
+    VkResult result = mrhiVulkanTook(
+        pipelines->api->vkCreatePipelineCache(pipelines->device, &info, nullptr, &pipelines->cache),
+        refusal, mrhi_refusedProgram, 0);
     return result == VK_SUCCESS ? mrhi_success : mrhiVulkanStatus(result);
 }
 

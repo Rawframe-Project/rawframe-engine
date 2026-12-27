@@ -174,7 +174,7 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
 // allocators, first lists, staging and descriptor heaps, and the
 // readback buffer: success, or mrhi_errorCapacity when D3D12 makes one
 // of them not.
-mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames);
+mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames, mrhiDeviceRefusal* refusal);
 
 // Waits for every frame, then releases everything the frames hold, the
 // retiring objects included.

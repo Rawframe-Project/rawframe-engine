@@ -13,13 +13,13 @@
 #include "vulkan_api.h"
 #include "vulkan_facts.h"
 
-// Describes a physical device as an adapter whose handle is the device:
-// false, with nothing written, for a device below the floor. The
+// Describes a physical device as an adapter whose handle is the device: 0,
+// or why a device is below the floor, with only what it is written. The
 // allocator lends room to read its extensions.
-MRHI_NODISCARD bool mrhiDescribeVulkanAdapter(const mrhiVulkan* vulkan,
-                                              const mrhiAllocator* allocator,
-                                              VkPhysicalDevice device,
-                                              mrhiDriverAdapter* adapterOut);
+MRHI_NODISCARD mrhiLeftOutReason mrhiDescribeVulkanAdapter(const mrhiVulkan* vulkan,
+                                                           const mrhiAllocator* allocator,
+                                                           VkPhysicalDevice device,
+                                                           mrhiDriverAdapter* adapterOut);
 
 // The depth and stencil format a device uses: the first of D24S8 and
 // D32S8 it renders to.

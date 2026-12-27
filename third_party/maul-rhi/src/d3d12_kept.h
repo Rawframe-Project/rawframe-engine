@@ -46,7 +46,8 @@ uint32_t mrhiD3d12KeptCount(const mrhiDeviceBudgets* limits);
 void mrhiD3d12LayKept(mrhiD3d12KeptViews* kept, mrhiD3d12KeptView* entries, uint32_t count);
 
 // Makes the heap of the laid out entries: false when D3D12 makes none.
-MRHI_NODISCARD bool mrhiD3d12OpenKept(mrhiD3d12KeptViews* kept, ID3D12Device* device);
+MRHI_NODISCARD bool mrhiD3d12OpenKept(mrhiD3d12KeptViews* kept, ID3D12Device* device,
+                                      mrhiDeviceRefusal* refusal);
 void mrhiD3d12CloseKept(mrhiD3d12KeptViews* kept);
 
 // Begins a table: the views it finds stay as they are until the next.

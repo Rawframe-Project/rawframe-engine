@@ -31,6 +31,7 @@
 #include "d3d12_surface.h"
 #include "format_caps.h"
 #include "invariant.h"
+#include "version_text.h"
 
 #include <stdalign.h>
 #include <string.h>
@@ -85,7 +86,7 @@ static uint64_t HandleOf(const DXGI_ADAPTER_DESC1* desc, UINT index)
 // read-only ones too. Feature level 12_0 promises stores and the 32-bit
 // single-channel formats' loads; D3D12 grants the loads of rgba8unorm,
 // rgba16float and rgba32float together, and of rg32float on its own.
-MRHI_NODISCARD static bool HasStorageFormats(ID3D12Device* device)
+MRHI_NODISCARD static bool HasStorageFormats(ID3D12Device* device, HRESULT* resultOut)
 {
     static const DXGI_FORMAT formats[] = {
         DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT,
@@ -96,8 +97,9 @@ MRHI_NODISCARD static bool HasStorageFormats(ID3D12Device* device)
     for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i)
     {
         D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {.Format = formats[i]};
-        if (FAILED(ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_FORMAT_SUPPORT, &support,
-                                                    sizeof(support))) ||
+        *resultOut = ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_FORMAT_SUPPORT,
+                                                      &support, sizeof(support));
+        if (FAILED(*resultOut) ||
             (support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) == 0 ||
             (support.Support2 & typed) != typed)
         {
@@ -107,19 +109,41 @@ MRHI_NODISCARD static bool HasStorageFormats(ID3D12Device* device)
     return true;
 }
 
-// Opens a device on an adapter at the floor: nullptr below it.
-static ID3D12Device* OpenDevice(const D3d12Driver* driver, IDXGIAdapter1* adapter)
+// What an adapter lacks of the driver's floor, and D3D12's answer where it
+// refused a call.
+typedef struct Lack
+{
+    mrhiLeftOutReason reason;
+    HRESULT result;
+} Lack;
+
+// Opens a device on an adapter at the floor: nullptr below it, with what the
+// adapter lacks.
+static ID3D12Device* OpenDevice(const D3d12Driver* driver, IDXGIAdapter1* adapter, Lack* lackOut)
 {
     ID3D12Device* device = nullptr;
-    if (FAILED(driver->api.createDevice((IUnknown*)adapter, D3D_FEATURE_LEVEL_12_0,
-                                        &IID_ID3D12Device, (void**)&device)))
+    HRESULT result = driver->api.createDevice((IUnknown*)adapter, D3D_FEATURE_LEVEL_12_0,
+                                              &IID_ID3D12Device, (void**)&device);
+    if (FAILED(result))
     {
+        // D3D12's answer for an adapter below the feature level.
+        bool old = result == DXGI_ERROR_UNSUPPORTED;
+        *lackOut = (Lack){old ? mrhi_leftOutVersion : mrhi_leftOutOpen, result};
         return nullptr;
     }
     D3D12_FEATURE_DATA_SHADER_MODEL model = {.HighestShaderModel = D3D_SHADER_MODEL_6_0};
-    if (FAILED(ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_SHADER_MODEL, &model,
-                                                sizeof(model))) ||
-        model.HighestShaderModel < D3D_SHADER_MODEL_6_0 || !HasStorageFormats(device))
+    result =
+        ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_SHADER_MODEL, &model, sizeof(model));
+    *lackOut = (Lack){0};
+    if (FAILED(result) || model.HighestShaderModel < D3D_SHADER_MODEL_6_0)
+    {
+        *lackOut = (Lack){mrhi_leftOutShaderModel, FAILED(result) ? result : S_OK};
+    }
+    else if (!HasStorageFormats(device, &result))
+    {
+        *lackOut = (Lack){mrhi_leftOutFormat, FAILED(result) ? result : S_OK};
+    }
+    if (lackOut->reason != 0)
     {
         ID3D12Device_Release(device);
         return nullptr;
@@ -136,7 +160,7 @@ MRHI_NODISCARD static bool IsSoftware(const DXGI_ADAPTER_DESC1* desc)
            (desc->VendorId == D3D12_WARP_VENDOR_ID && desc->DeviceId == D3D12_WARP_DEVICE_ID);
 }
 
-// An adapter's kind.
+// An adapter's kind, unknown without a device where it is no software one.
 static mrhiAdapterKind KindOf(const DXGI_ADAPTER_DESC1* desc, ID3D12Device* device)
 {
     if (IsSoftware(desc))
@@ -144,7 +168,8 @@ static mrhiAdapterKind KindOf(const DXGI_ADAPTER_DESC1* desc, ID3D12Device* devi
         return mrhi_adapterSoftware;
     }
     D3D12_FEATURE_DATA_ARCHITECTURE architecture = {0};
-    if (FAILED(ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_ARCHITECTURE, &architecture,
+    if (device == nullptr ||
+        FAILED(ID3D12Device_CheckFeatureSupport(device, D3D12_FEATURE_ARCHITECTURE, &architecture,
                                                 sizeof(architecture))))
     {
         return mrhi_adapterUnknown;
@@ -152,8 +177,11 @@ static mrhiAdapterKind KindOf(const DXGI_ADAPTER_DESC1* desc, ID3D12Device* devi
     return architecture.UMA ? mrhi_adapterIntegrated : mrhi_adapterDiscrete;
 }
 
-// DXGI's name in UTF-8, cut at a character's boundary.
-static mrhiAdapterInfo InfoOf(const DXGI_ADAPTER_DESC1* desc, ID3D12Device* device)
+// What an adapter is, read with its device or without one: DXGI's name in
+// UTF-8, cut at a character's boundary, and the version of its driver, as
+// Windows shows it.
+static mrhiAdapterInfo InfoOf(IDXGIAdapter1* adapter, const DXGI_ADAPTER_DESC1* desc,
+                              ID3D12Device* device)
 {
     mrhiAdapterInfo info = {
         .driver = mrhi_driverD3d12,
@@ -179,6 +207,14 @@ static mrhiAdapterInfo InfoOf(const DXGI_ADAPTER_DESC1* desc, ID3D12Device* devi
         memcpy(info.name, name, length);
     }
     info.nameLength = length;
+    LARGE_INTEGER version;
+    if (SUCCEEDED(IDXGIAdapter1_CheckInterfaceSupport(adapter, &IID_IDXGIDevice, &version)))
+    {
+        const uint32_t high = (uint32_t)version.HighPart;
+        const uint32_t numbers[4] = {high >> 16, high & 0xFFFF, version.LowPart >> 16,
+                                     version.LowPart & 0xFFFF};
+        mrhiWriteDriverVersion(&info, numbers, 4, 1);
+    }
     return info;
 }
 
@@ -358,10 +394,11 @@ MRHI_NODISCARD static bool AdapterAt(const D3d12Driver* driver, IDXGIFactory6* f
 }
 
 // Reads an adapter at the floor into its description, with a device that
-// is held for it or made: false below the floor. The device stays held for
-// a search that asks for a number of adapters.
+// is held for it or made: false below the floor, told of as left out. The
+// device stays held for a search that asks for a number of adapters.
 MRHI_NODISCARD static bool Describe(D3d12Driver* driver, IDXGIAdapter1* adapter, UINT place,
-                                    const mrhiDriverSearch* search, mrhiDriverAdapter* describedOut)
+                                    const mrhiDriverSearch* search, mrhiDriverAdapter* describedOut,
+                                    mrhiDriverLeftOut* leftOut)
 {
     DXGI_ADAPTER_DESC1 desc;
     if (FAILED(IDXGIAdapter1_GetDesc1(adapter, &desc)) ||
@@ -372,16 +409,19 @@ MRHI_NODISCARD static bool Describe(D3d12Driver* driver, IDXGIAdapter1* adapter,
     const uint64_t handle = HandleOf(&desc, place);
     ID3D12Device* device = HeldFor(&driver->held, handle);
     bool held = device != nullptr;
-    device = held ? device : OpenDevice(driver, adapter);
+    Lack lack = {0};
+    device = held ? device : OpenDevice(driver, adapter, &lack);
     if (device == nullptr)
     {
+        const mrhiAdapterInfo info = InfoOf(adapter, &desc, nullptr);
+        mrhiLeaveOut(leftOut, &info, lack.reason, lack.result);
         return false;
     }
     mrhiFeatures features = FeaturesOf(device);
     features.presentTiming = DrivesDisplay(adapter, &desc);
     *describedOut = (mrhiDriverAdapter){
         .handle = handle,
-        .info = InfoOf(&desc, device),
+        .info = InfoOf(adapter, &desc, device),
         .features = features,
         .limits = LimitsOf(&features),
     };
@@ -399,7 +439,7 @@ MRHI_NODISCARD static bool Describe(D3d12Driver* driver, IDXGIAdapter1* adapter,
 // Lists the adapters at the floor, in DXGI's order for the preference, and
 // no more than the search asks for where that order is known.
 static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
-                          size_t capacity)
+                          size_t capacity, mrhiDriverLeftOut* leftOut)
 {
     D3d12Driver* driver = self;
     IDXGIFactory6* factory = nullptr;
@@ -415,7 +455,7 @@ static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriver
          ++i)
     {
         mrhiDriverAdapter described;
-        if (Describe(driver, adapter, i, search, &described))
+        if (Describe(driver, adapter, i, search, &described, leftOut))
         {
             if (found < capacity)
             {
@@ -483,7 +523,7 @@ static IDXGIAdapter1* AdapterOf(const D3d12Driver* driver, uint64_t handle)
 
 // Opens the device at once and answers the opening at the next poll.
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut)
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut)
 {
     D3d12Driver* driver = self;
     if (driver->pendingCount == driver->pendingLimit)
@@ -495,17 +535,22 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
     // program that has opened one needs the rest no longer.
     LetGo(&driver->held);
     IDXGIAdapter1* found = device == nullptr ? AdapterOf(driver, adapter) : nullptr;
+    // The answer for an adapter that is gone.
+    HRESULT refused = DXGI_ERROR_NOT_FOUND;
     if (found != nullptr)
     {
-        device = OpenDevice(driver, found);
+        Lack lack;
+        device = OpenDevice(driver, found, &lack);
         IDXGIAdapter1_Release(found);
+        refused = lack.result;
     }
     if (device == nullptr)
     {
+        mrhiRefusePart(refusalOut, mrhi_refusedOpen, 0, refused);
         return mrhi_errorPlatform;
     }
     mrhiResult status = mrhiCreateD3d12Device(&def->allocator, &driver->api, driver->factory,
-                                              device, def, deviceOut);
+                                              device, def, deviceOut, refusalOut);
     if (status == mrhi_success)
     {
         driver->pending[driver->pendingCount++] =

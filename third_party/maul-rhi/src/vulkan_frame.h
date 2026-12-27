@@ -242,7 +242,7 @@ void mrhiVulkanFramesLanes(mrhiVulkanFrames* frames, const uint32_t families[MRH
 // bytes after the zeros when it fills transients: mrhi_success, or the
 // error.
 mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, const mrhiDeviceBudgets* limits,
-                                uint32_t widest, bool fills);
+                                uint32_t widest, bool fills, mrhiDeviceRefusal* refusal);
 
 // Destroys everything the frames hold, the retiring objects included,
 // on an idle device.

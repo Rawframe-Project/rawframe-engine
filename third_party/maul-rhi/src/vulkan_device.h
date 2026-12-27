@@ -20,7 +20,7 @@
 // functions must outlive the device.
 mrhiResult mrhiCreateVulkanDevice(const mrhiAllocator* allocator, const mrhiVulkan* vulkan,
                                   VkPhysicalDevice physical, const mrhiDeviceDef* def,
-                                  mrhiDeviceDriver* deviceOut);
+                                  mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut);
 
 // A device's native objects, borrowed.
 typedef struct mrhiVulkanNative

@@ -148,7 +148,7 @@ void mrhiD3d12LayObjects(mrhiD3d12Objects* objects, unsigned char* block,
 
 // Makes the descriptor heaps of the laid out tables: success, or
 // mrhi_errorCapacity when D3D12 makes none.
-mrhiResult mrhiD3d12OpenObjects(mrhiD3d12Objects* objects);
+mrhiResult mrhiD3d12OpenObjects(mrhiD3d12Objects* objects, mrhiDeviceRefusal* refusal);
 void mrhiD3d12CloseObjects(mrhiD3d12Objects* objects);
 
 // Each maker answers success with the handle, never zero, or
@@ -169,12 +169,14 @@ D3D12_RESOURCE_DESC mrhiD3d12DescribeBuffer(const mrhiD3d12Objects* objects,
 D3D12_RESOURCE_DESC mrhiD3d12DescribeTexture(const mrhiTextureDef* def);
 // A frame's transient, placed in a heap at an offset, or committed, and
 // a committed buffer of the driver's own, each in the common state
-// without a table slot: nullptr when D3D12 makes none.
+// without a table slot: nullptr when D3D12 makes none, which a buffer made
+// as a device opens keeps in refusal, nullptr for others.
 ID3D12Resource* mrhiD3d12PlaceTransient(const mrhiD3d12Objects* objects, ID3D12Heap* heap,
                                         const D3D12_RESOURCE_DESC* desc, uint64_t offset);
 ID3D12Resource* mrhiD3d12CommitTransient(const mrhiD3d12Objects* objects,
                                          const D3D12_RESOURCE_DESC* desc);
-ID3D12Resource* mrhiD3d12CommitBuffer(const mrhiD3d12Objects* objects, const mrhiBufferDef* def);
+ID3D12Resource* mrhiD3d12CommitBuffer(const mrhiD3d12Objects* objects, const mrhiBufferDef* def,
+                                      mrhiDeviceRefusal* refusal);
 void mrhiD3d12ReleaseObject(mrhiD3d12Objects* objects, mrhiD3d12Kind kind, uint64_t handle);
 
 // Fills a texture's slot with a resource and its def, and a shared

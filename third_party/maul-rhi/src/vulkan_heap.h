@@ -38,7 +38,7 @@ typedef struct mrhiVulkanHeaps
 
 // Makes the device's heap layout when it has bindless sampling:
 // mrhi_success, or the error.
-mrhiResult mrhiVulkanHeapsInit(mrhiVulkanHeaps* heaps);
+mrhiResult mrhiVulkanHeapsInit(mrhiVulkanHeaps* heaps, mrhiDeviceRefusal* refusal);
 
 // Destroys every heap left and the layout.
 void mrhiVulkanHeapsEnd(mrhiVulkanHeaps* heaps);

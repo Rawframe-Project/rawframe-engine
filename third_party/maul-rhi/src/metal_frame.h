@@ -73,7 +73,7 @@ typedef struct mrhiMetalFrames
 
 // Starts the frames of a device: success, or mrhi_errorPlatform when
 // Metal makes no depth and stencil state.
-mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames);
+mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames, mrhiDeviceRefusal* refusal);
 
 // Waits for every running frame and releases what the frames keep.
 void mrhiMetalCloseFrames(mrhiMetalFrames* frames);

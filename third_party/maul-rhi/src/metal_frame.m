@@ -104,7 +104,7 @@ static id<MTLComputePipelineState> MakeKernel(id<MTLDevice> device, const char* 
     return state;
 }
 
-mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames)
+mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames, mrhiDeviceRefusal* refusal)
 {
     @autoreleasepool
     {
@@ -125,10 +125,23 @@ mrhiResult mrhiMetalOpenFrames(mrhiMetalFrames* frames)
                    frames->fills ? MRHI_METAL_ZERO_BYTES : 0);
         }
     }
-    return frames->noDepth != nil && frames->turn != nil && frames->zeros != nil &&
-                   frames->guard != nil && (frames->clamp != nil || !frames->counted)
-               ? mrhi_success
-               : mrhi_errorPlatform;
+    if (frames->noDepth == nil || frames->guard == nil || (frames->clamp == nil && frames->counted))
+    {
+        mrhiRefusePart(refusal, mrhi_refusedProgram, 0, 0);
+        return mrhi_errorPlatform;
+    }
+    if (frames->turn == nil)
+    {
+        mrhiRefusePart(refusal, mrhi_refusedQueue, 0, 0);
+        return mrhi_errorPlatform;
+    }
+    if (frames->zeros == nil)
+    {
+        mrhiRefusePart(refusal, mrhi_refusedMemory,
+                       (uint64_t)MRHI_METAL_ZERO_BYTES * (frames->fills ? 2 : 1), 0);
+        return mrhi_errorPlatform;
+    }
+    return mrhi_success;
 }
 
 // Releases the command buffers a slot's frame committed and the

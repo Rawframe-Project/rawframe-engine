@@ -19,6 +19,7 @@
 #include "d3d12_barrier.h"
 #include "d3d12_lanes.h"
 #include "d3d12_record.h"
+#include "d3d12_refusal.h"
 #include "invariant.h"
 
 #include "generated/d3d12_expand.h"
@@ -30,7 +31,7 @@
 // Makes a buffer in an upload or readback heap, in the state that heap
 // keeps, and maps it: nullptr when D3D12 makes none.
 static ID3D12Resource* MakeMapped(ID3D12Device* device, D3D12_HEAP_TYPE type, uint64_t size,
-                                  uint8_t** bytesOut)
+                                  uint8_t** bytesOut, mrhiDeviceRefusal* refusal)
 {
     const D3D12_HEAP_PROPERTIES heap = {.Type = type};
     const D3D12_RESOURCE_DESC desc = {
@@ -45,9 +46,10 @@ static ID3D12Resource* MakeMapped(ID3D12Device* device, D3D12_HEAP_TYPE type, ui
     D3D12_RESOURCE_STATES state = type == D3D12_HEAP_TYPE_UPLOAD ? D3D12_RESOURCE_STATE_GENERIC_READ
                                                                  : D3D12_RESOURCE_STATE_COPY_DEST;
     ID3D12Resource* resource = nullptr;
-    if (FAILED(ID3D12Device_CreateCommittedResource(device, &heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                                    state, nullptr, &IID_ID3D12Resource,
-                                                    (void**)&resource)))
+    if (!mrhiD3d12Took(ID3D12Device_CreateCommittedResource(device, &heap, D3D12_HEAP_FLAG_NONE,
+                                                            &desc, state, nullptr,
+                                                            &IID_ID3D12Resource, (void**)&resource),
+                       refusal, mrhi_refusedMemory, size))
     {
         return nullptr;
     }
@@ -55,8 +57,9 @@ static ID3D12Resource* MakeMapped(ID3D12Device* device, D3D12_HEAP_TYPE type, ui
     // buffer whole.
     const D3D12_RANGE none = {0, 0};
     void* mapped = nullptr;
-    if (FAILED(ID3D12Resource_Map(resource, 0, type == D3D12_HEAP_TYPE_UPLOAD ? &none : nullptr,
-                                  &mapped)))
+    if (!mrhiD3d12Took(ID3D12Resource_Map(
+                           resource, 0, type == D3D12_HEAP_TYPE_UPLOAD ? &none : nullptr, &mapped),
+                       refusal, mrhi_refusedMemory, size))
     {
         ID3D12Resource_Release(resource);
         return nullptr;
@@ -66,7 +69,7 @@ static ID3D12Resource* MakeMapped(ID3D12Device* device, D3D12_HEAP_TYPE type, ui
 }
 
 static ID3D12DescriptorHeap* MakeHeap(ID3D12Device* device, D3D12_DESCRIPTOR_HEAP_TYPE type,
-                                      uint32_t count, bool visible)
+                                      uint32_t count, bool visible, mrhiDeviceRefusal* refusal)
 {
     const D3D12_DESCRIPTOR_HEAP_DESC desc = {
         .Type = type,
@@ -75,8 +78,9 @@ static ID3D12DescriptorHeap* MakeHeap(ID3D12Device* device, D3D12_DESCRIPTOR_HEA
             visible ? D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE : D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
     };
     ID3D12DescriptorHeap* heap = nullptr;
-    return SUCCEEDED(ID3D12Device_CreateDescriptorHeap(device, &desc, &IID_ID3D12DescriptorHeap,
-                                                       (void**)&heap))
+    return mrhiD3d12Took(ID3D12Device_CreateDescriptorHeap(device, &desc, &IID_ID3D12DescriptorHeap,
+                                                           (void**)&heap),
+                         refusal, mrhi_refusedDescriptors, count)
                ? heap
                : nullptr;
 }
@@ -256,14 +260,16 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
     }
 }
 
-MRHI_NODISCARD static bool OpenSlot(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot)
+MRHI_NODISCARD static bool OpenSlot(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot,
+                                    mrhiDeviceRefusal* refusal)
 {
     ID3D12Device* device = frames->device;
     for (int lane = 0; lane < mrhiD3d12LaneCount; ++lane)
     {
-        if (FAILED(ID3D12Device_CreateCommandAllocator(
-                device, mrhiD3d12ListType((mrhiD3d12Lane)lane), &IID_ID3D12CommandAllocator,
-                (void**)&slot->lanes.allocators[lane])))
+        if (!mrhiD3d12Took(ID3D12Device_CreateCommandAllocator(
+                               device, mrhiD3d12ListType((mrhiD3d12Lane)lane),
+                               &IID_ID3D12CommandAllocator, (void**)&slot->lanes.allocators[lane]),
+                           refusal, mrhi_refusedQueue, 0))
         {
             return false;
         }
@@ -272,37 +278,41 @@ MRHI_NODISCARD static bool OpenSlot(mrhiD3d12Frames* frames, mrhiD3d12Slot* slot
     ID3D12GraphicsCommandList** parts = slot->lanes.lists[mrhiD3d12LaneDirect];
     for (uint32_t i = 0; i < 1 + MRHI_MAX_NATIVE_PASSES; ++i)
     {
-        if (FAILED(ID3D12Device_CreateCommandList(device, 0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                                  slot->lanes.allocators[mrhiD3d12LaneDirect],
-                                                  nullptr, &IID_ID3D12GraphicsCommandList,
-                                                  (void**)&parts[i])) ||
-            FAILED(ID3D12GraphicsCommandList_Close(parts[i])))
+        if (!mrhiD3d12Took(
+                ID3D12Device_CreateCommandList(device, 0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                               slot->lanes.allocators[mrhiD3d12LaneDirect], nullptr,
+                                               &IID_ID3D12GraphicsCommandList, (void**)&parts[i]),
+                refusal, mrhi_refusedQueue, 0) ||
+            !mrhiD3d12Took(ID3D12GraphicsCommandList_Close(parts[i]), refusal, mrhi_refusedQueue,
+                           0))
         {
             return false;
         }
     }
     // One view past each ring, which every clear of a new texture takes.
     slot->targetHeap =
-        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, frames->targetLimit + 1, false);
+        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, frames->targetLimit + 1, false, refusal);
     slot->depthHeap =
-        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, frames->depthLimit + 1, false);
-    slot->viewHeap = MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                              frames->heapCount * frames->heapEntries + frames->viewLimit, true);
+        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, frames->depthLimit + 1, false, refusal);
+    slot->viewHeap =
+        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                 frames->heapCount * frames->heapEntries + frames->viewLimit, true, refusal);
     slot->samplerHeap =
         MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
-                 frames->heapCount * frames->heapSamplers + frames->samplerLimit, true);
-    slot->clearHeap =
-        MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, frames->clearLimit, false);
-    slot->staging =
-        MakeMapped(device, D3D12_HEAP_TYPE_UPLOAD,
-                   frames->placesAt + frames->placeLimit * sizeof(uint32_t), &slot->stagingBytes);
+                 frames->heapCount * frames->heapSamplers + frames->samplerLimit, true, refusal);
+    slot->clearHeap = MakeHeap(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, frames->clearLimit,
+                               false, refusal);
+    slot->staging = MakeMapped(device, D3D12_HEAP_TYPE_UPLOAD,
+                               frames->placesAt + frames->placeLimit * sizeof(uint32_t),
+                               &slot->stagingBytes, refusal);
     return slot->targetHeap != nullptr && slot->depthHeap != nullptr && slot->viewHeap != nullptr &&
            slot->samplerHeap != nullptr && slot->clearHeap != nullptr && slot->staging != nullptr;
 }
 
 // The command signature of an indirect draw or dispatch reading its
 // arguments alone: nullptr when D3D12 makes none.
-static ID3D12CommandSignature* SignatureOf(ID3D12Device* device, mrhiD3d12Indirect kind)
+static ID3D12CommandSignature* SignatureOf(ID3D12Device* device, mrhiD3d12Indirect kind,
+                                           mrhiDeviceRefusal* refusal)
 {
     static const D3D12_INDIRECT_ARGUMENT_TYPE types[] = {
         [mrhiD3d12IndirectDraw] = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW,
@@ -321,8 +331,10 @@ static ID3D12CommandSignature* SignatureOf(ID3D12Device* device, mrhiD3d12Indire
         .pArgumentDescs = &argument,
     };
     ID3D12CommandSignature* signature = nullptr;
-    return SUCCEEDED(ID3D12Device_CreateCommandSignature(
-               device, &desc, nullptr, &IID_ID3D12CommandSignature, (void**)&signature))
+    return mrhiD3d12Took(ID3D12Device_CreateCommandSignature(device, &desc, nullptr,
+                                                             &IID_ID3D12CommandSignature,
+                                                             (void**)&signature),
+                         refusal, mrhi_refusedProgram, 0)
                ? signature
                : nullptr;
 }
@@ -331,7 +343,7 @@ static ID3D12CommandSignature* SignatureOf(ID3D12Device* device, mrhiD3d12Indire
 // which D3D12 zeroes as it commits them, with set bytes beside them on a
 // device that fills transients. The library's kernels are made with
 // the first pipeline that may need each (d3d12_device.c).
-MRHI_NODISCARD static bool OpenShared(mrhiD3d12Frames* frames)
+MRHI_NODISCARD static bool OpenShared(mrhiD3d12Frames* frames, mrhiDeviceRefusal* refusal)
 {
     frames->guard =
         (mrhiD3d12Kernel){.dxil = mrhiD3d12GuardDxil, .bytes = sizeof(mrhiD3d12GuardDxil)};
@@ -340,20 +352,20 @@ MRHI_NODISCARD static bool OpenShared(mrhiD3d12Frames* frames)
     bool made = true;
     for (int i = 0; i < mrhiD3d12IndirectCount; ++i)
     {
-        frames->signatures[i] = SignatureOf(frames->device, (mrhiD3d12Indirect)i);
+        frames->signatures[i] = SignatureOf(frames->device, (mrhiD3d12Indirect)i, refusal);
         made = made && frames->signatures[i] != nullptr;
     }
     if (made)
     {
         const mrhiBufferDef def = {.size = MRHI_D3D12_ZERO_BYTES};
-        frames->zeros = mrhiD3d12CommitBuffer(frames->objects, &def);
+        frames->zeros = mrhiD3d12CommitBuffer(frames->objects, &def, refusal);
         made = frames->zeros != nullptr;
     }
     if (made && frames->fills)
     {
         uint8_t* bytes = nullptr;
-        frames->ones =
-            MakeMapped(frames->device, D3D12_HEAP_TYPE_UPLOAD, MRHI_D3D12_ZERO_BYTES, &bytes);
+        frames->ones = MakeMapped(frames->device, D3D12_HEAP_TYPE_UPLOAD, MRHI_D3D12_ZERO_BYTES,
+                                  &bytes, refusal);
         made = frames->ones != nullptr;
         if (made)
         {
@@ -366,7 +378,7 @@ MRHI_NODISCARD static bool OpenShared(mrhiD3d12Frames* frames)
 // Makes the compute and copy queues and each lane's fence, and compares
 // the compute and direct queues' timestamp frequencies: whether D3D12
 // made them all.
-MRHI_NODISCARD static bool OpenLanes(mrhiD3d12Lanes* lanes)
+MRHI_NODISCARD static bool OpenLanes(mrhiD3d12Lanes* lanes, mrhiDeviceRefusal* refusal)
 {
     bool made = true;
     for (int lane = 0; lane < mrhiD3d12LaneCount && made; ++lane)
@@ -374,12 +386,15 @@ MRHI_NODISCARD static bool OpenLanes(mrhiD3d12Lanes* lanes)
         if (lane != mrhiD3d12LaneDirect)
         {
             const D3D12_COMMAND_QUEUE_DESC desc = {.Type = mrhiD3d12ListType((mrhiD3d12Lane)lane)};
-            made = SUCCEEDED(ID3D12Device_CreateCommandQueue(
-                lanes->device, &desc, &IID_ID3D12CommandQueue, (void**)&lanes->queues[lane]));
+            made = mrhiD3d12Took(ID3D12Device_CreateCommandQueue(lanes->device, &desc,
+                                                                 &IID_ID3D12CommandQueue,
+                                                                 (void**)&lanes->queues[lane]),
+                                 refusal, mrhi_refusedQueue, 0);
         }
-        made = made &&
-               SUCCEEDED(ID3D12Device_CreateFence(lanes->device, 0, D3D12_FENCE_FLAG_NONE,
-                                                  &IID_ID3D12Fence, (void**)&lanes->fences[lane]));
+        made = made && mrhiD3d12Took(
+                           ID3D12Device_CreateFence(lanes->device, 0, D3D12_FENCE_FLAG_NONE,
+                                                    &IID_ID3D12Fence, (void**)&lanes->fences[lane]),
+                           refusal, mrhi_refusedQueue, 0);
     }
     UINT64 direct = 0;
     UINT64 compute = 0;
@@ -392,29 +407,34 @@ MRHI_NODISCARD static bool OpenLanes(mrhiD3d12Lanes* lanes)
     return made;
 }
 
-mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames)
+mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames, mrhiDeviceRefusal* refusal)
 {
-    if (FAILED(ID3D12Device_CreateFence(frames->device, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence,
-                                        (void**)&frames->fence)) ||
-        !OpenLanes(&frames->lanes))
+    if (!mrhiD3d12Took(ID3D12Device_CreateFence(frames->device, 0, D3D12_FENCE_FLAG_NONE,
+                                                &IID_ID3D12Fence, (void**)&frames->fence),
+                       refusal, mrhi_refusedQueue, 0) ||
+        !OpenLanes(&frames->lanes, refusal))
     {
         return mrhi_errorCapacity;
     }
     frames->event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (frames->event == nullptr)
+    {
+        mrhiRefusePart(refusal, mrhi_refusedQueue, 0, HRESULT_FROM_WIN32(GetLastError()));
+    }
     D3D12_FEATURE_DATA_D3D12_OPTIONS options = {0};
     frames->placing =
         SUCCEEDED(ID3D12Device_CheckFeatureSupport(frames->device, D3D12_FEATURE_D3D12_OPTIONS,
                                                    &options, sizeof(options))) &&
         options.ResourceHeapTier >= D3D12_RESOURCE_HEAP_TIER_2;
-    bool made = frames->event != nullptr && OpenShared(frames);
+    bool made = frames->event != nullptr && OpenShared(frames, refusal);
     for (uint32_t i = 0; i < frames->slotCount && made; ++i)
     {
-        made = OpenSlot(frames, &frames->slots[i]);
+        made = OpenSlot(frames, &frames->slots[i], refusal);
     }
     if (made && frames->readbackSize > 0)
     {
         frames->readback = MakeMapped(frames->device, D3D12_HEAP_TYPE_READBACK,
-                                      frames->readbackSize, &frames->readbackBytes);
+                                      frames->readbackSize, &frames->readbackBytes, refusal);
         made = frames->readback != nullptr;
     }
     return made ? mrhi_success : mrhi_errorCapacity;

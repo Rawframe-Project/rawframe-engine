@@ -13,6 +13,7 @@
 
 #include "d3d12_kept.h"
 
+#include "d3d12_refusal.h"
 #include "invariant.h"
 
 #include <string.h>
@@ -40,12 +41,13 @@ void mrhiD3d12LayKept(mrhiD3d12KeptViews* kept, mrhiD3d12KeptView* entries, uint
     *kept = (mrhiD3d12KeptViews){.entries = entries, .count = count};
 }
 
-bool mrhiD3d12OpenKept(mrhiD3d12KeptViews* kept, ID3D12Device* device)
+bool mrhiD3d12OpenKept(mrhiD3d12KeptViews* kept, ID3D12Device* device, mrhiDeviceRefusal* refusal)
 {
     const D3D12_DESCRIPTOR_HEAP_DESC desc = {.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
                                              .NumDescriptors = kept->count};
-    if (FAILED(ID3D12Device_CreateDescriptorHeap(device, &desc, &IID_ID3D12DescriptorHeap,
-                                                 (void**)&kept->heap)))
+    if (!mrhiD3d12Took(ID3D12Device_CreateDescriptorHeap(device, &desc, &IID_ID3D12DescriptorHeap,
+                                                         (void**)&kept->heap),
+                       refusal, mrhi_refusedDescriptors, kept->count))
     {
         kept->heap = nullptr;
         return false;
