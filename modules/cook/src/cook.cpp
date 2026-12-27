@@ -423,11 +423,12 @@ void boundOutput(const std::filesystem::path& output,
     }
 }
 
-/// A failure for each artifact that `named` names and `output` has not: another
-/// cook into the same output, or anybody else, deleted it since it was put or
-/// found there. By one listing, which asks nothing of the files themselves.
-std::vector<result::Error> goneFrom(const std::filesystem::path& output,
-                                    std::span<const content::ManifestEntry> named) {
+/// A failure where `output` has not every artifact that `named` names: another
+/// cook into the same output, or anybody else, deleted some since they were put or
+/// found there. It names the first and counts them, as a whole folder may be gone.
+/// By one listing, which asks nothing of the files themselves.
+std::optional<result::Error> goneFrom(const std::filesystem::path& output,
+                                      std::span<const content::ManifestEntry> named) {
     std::set<std::string, std::less<>> there;
     std::error_code ended;
     for (std::filesystem::directory_iterator each{output / "objects", ended};
@@ -435,15 +436,22 @@ std::vector<result::Error> goneFrom(const std::filesystem::path& output,
          each.increment(ended)) {
         there.insert("objects/" + each->path().filename().string());
     }
-    std::vector<result::Error> gone;
-    for (const content::ManifestEntry& kEntry : named) {
-        if (!there.contains(kEntry.locator)) {
-            gone.push_back(
-                failure(CookError::WriteFailed, "an artifact is gone from the output; cook again", kEntry.locator)
-                    .withContext("resource", hexOf(kEntry.id.value)));
-        }
+    // A folder that is not there holds nothing; one that cannot be listed says
+    // nothing of its files.
+    if (ended && ended != std::errc::no_such_file_or_directory) {
+        return failure(CookError::WriteFailed, "the output's artifacts cannot be listed", "objects")
+            .withContext("error", ended.message());
     }
-    return gone;
+    const auto kGone = [&there](const content::ManifestEntry& entry) {
+        return !there.contains(entry.locator);
+    };
+    const auto kFirst = std::ranges::find_if(named, kGone);
+    if (kFirst == named.end()) {
+        return std::nullopt;
+    }
+    return failure(CookError::WriteFailed, "artifacts are gone from the output; cook again", kFirst->locator)
+        .withContext("resource", hexOf(kFirst->id.value))
+        .withContext("gone", std::to_string(std::ranges::count_if(named, kGone)));
 }
 
 /// Every sidecar under `sources`, relative to it, in path order: never in
@@ -1038,7 +1046,9 @@ result::Result<CookReport> cookSources(const CookRequest& request) {
     std::filesystem::remove(kOutput / "cook.receipt", error);
     const bool kNamed = writeText(kOutput / "content.manifest", kManifest);
     if (kNamed) {
-        report.failures = goneFrom(kOutput, entries);
+        if (std::optional<result::Error> gone = goneFrom(kOutput, entries); gone.has_value()) {
+            report.failures.push_back(std::move(*gone));
+        }
     }
     if (!kNamed || (report.failures.empty() && !writeText(kOutput / "cook.receipt", document::write(receipt)))) {
         report.failures.push_back(failure(CookError::WriteFailed, "the manifest or receipt cannot be written", ""));

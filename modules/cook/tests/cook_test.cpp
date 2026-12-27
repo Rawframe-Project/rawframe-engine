@@ -222,7 +222,7 @@ RAWFRAME_TEST(TheCacheIsKeyedOnEveryInputAndVerified) {
                                           return true;
                                       }});
     RAWFRAME_EXPECT(kRobbed.has_value() && failedWith(*kRobbed, CookError::WriteFailed) &&
-                    !fs::exists(kProject.output / "cook.receipt"));
+                    kRobbed->failures.size() == 1 && !fs::exists(kProject.output / "cook.receipt"));
     RAWFRAME_EXPECT(kProject.cook().failures.empty() && fs::exists(kProject.output / "cook.receipt"));
 }
 
