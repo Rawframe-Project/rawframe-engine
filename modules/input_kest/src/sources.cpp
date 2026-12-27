@@ -612,7 +612,7 @@ private:
     bool local_ = false;
     std::size_t player_ = 0;
     /// The device classes said to be seen, by index.
-    std::array<bool, 4> seen_{};
+    std::array<bool, std::tuple_size_v<decltype(input::MapperStatistics::events)>> seen_{};
     diagnostics::Emitter emitter_;
     view::UiTyping* typing_ = nullptr;
     view::UiTyping* submissions_ = nullptr;
