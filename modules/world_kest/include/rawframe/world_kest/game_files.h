@@ -204,9 +204,12 @@ struct GameModProgram {
 /// cooked, from the Runtime's content, and whole, as a Runtime must; or named
 /// only, each found by its sidecar and none read, for a tool that edits the
 /// game's scenes and draws or collides with nothing, so `meshes()` and
-/// `stands()` are empty.
+/// `stands()` are empty. A program that draws nothing holds only what is solid
+/// of the meshes (`physics3d::BodyMesh::solid`), and nothing of them in a game
+/// without 3D physics.
 enum class MeshReading : std::uint8_t {
     Cooked,
+    Solid,
     Named,
 };
 
@@ -240,7 +243,8 @@ public:
     [[nodiscard]] static result::Result<GameFiles> fromHeld(std::string_view description,
                                                             std::vector<std::pair<std::string, std::string>> files,
                                                             game_content::GameContent* content = nullptr,
-                                                            const execution::Helpers& helpers = {});
+                                                            const execution::Helpers& helpers = {},
+                                                            MeshReading meshes = MeshReading::Cooked);
     /// The game whose cooked description is `description` in `content`:
     /// its documents from the description's record, each scene from
     /// the scene resource it names, each mesh from the mesh resource
@@ -255,7 +259,8 @@ public:
     [[nodiscard]] static result::Result<GameFiles> fromContent(game_content::GameContent& content,
                                                                content::ResourceId description,
                                                                const execution::Helpers& helpers = {},
-                                                               LoadingPlace* loading = nullptr);
+                                                               LoadingPlace* loading = nullptr,
+                                                               MeshReading reading = MeshReading::Cooked);
 
     [[nodiscard]] bool named() const noexcept {
         return named_;
@@ -361,7 +366,8 @@ public:
         return materials_;
     }
     /// Every mesh the description names, decoded, by the identity its line
-    /// gives it, in the order of its lines.
+    /// gives it, in the order of its lines; for a game read with
+    /// `MeshReading::Solid` what is solid of each, and no mesh.
     [[nodiscard]] const std::vector<physics3d::BodyMesh>& meshes() const noexcept {
         return meshes_;
     }
@@ -459,7 +465,8 @@ private:
     /// `resources` names in the order of its lines, from `content`.
     result::Status readMeshes(game_content::GameContent* content,
                               const std::vector<base::Bits128>& resources,
-                              const execution::Helpers& helpers);
+                              const execution::Helpers& helpers,
+                              MeshReading reading);
     /// Reads and parses each of `tilemaps_` from `content`.
     result::Status readTilemaps(game_content::GameContent* content);
     /// Reads every clip and mask the animators' graphs name, every skeleton

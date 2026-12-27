@@ -342,18 +342,22 @@ scenesBeside(std::ranges::random_access_range auto&& texts, const execution::Hel
 /// The bytes of meshes decoded together: more hold more of them in memory twice.
 constexpr std::size_t kDecodedTogether = 32ULL << 20U;
 
-/// The mesh `read` holds, for the caller to name.
-result::Result<physics3d::BodyMesh> decodedMesh(const content::VerifiedContent& read) {
+/// The mesh `read` holds, for the caller to name; where `solid` says so only
+/// what is solid of it.
+result::Result<physics3d::BodyMesh> decodedMesh(const content::VerifiedContent& read, bool solid) {
     // A terrain is kept as the ground it is too: a body collides with
     // that, and what is drawn is made of it.
-    std::shared_ptr<const terrain::Ground> ground;
+    physics3d::BodyMesh made;
     if (read.descriptor().representation.text() == terrain::kGroundRepresentation) {
         RAWFRAME_TRY_ASSIGN(terrain::Ground kept, terrain::decode(read.bytes()));
-        ground = std::make_shared<const terrain::Ground>(std::move(kept));
+        made.ground = std::make_shared<const terrain::Ground>(std::move(kept));
     }
-    RAWFRAME_TRY_ASSIGN(mesh::Mesh decoded, ground != nullptr ? terrain::meshOf(*ground) : mesh::decode(read.bytes()));
-    return physics3d::BodyMesh{
-        .id = 0, .mesh = std::make_shared<const mesh::Mesh>(std::move(decoded)), .ground = std::move(ground)};
+    if (made.ground == nullptr || !solid) {
+        RAWFRAME_TRY_ASSIGN(mesh::Mesh decoded,
+                            made.ground != nullptr ? terrain::meshOf(*made.ground) : mesh::decode(read.bytes()));
+        made.mesh = std::make_shared<const mesh::Mesh>(std::move(decoded));
+    }
+    return solid ? physics3d::BodyMesh{.solid = physics3d::solidOf(made)} : made;
 }
 
 std::unexpected<result::Error> modRefused(std::string_view why, std::string_view mod) {
@@ -463,7 +467,8 @@ GameFiles::compileMod(const GameModProgram& program, const kest::CompileSettings
 
 result::Status GameFiles::readMeshes(game_content::GameContent* content,
                                      const std::vector<base::Bits128>& resources,
-                                     const execution::Helpers& helpers) {
+                                     const execution::Helpers& helpers,
+                                     MeshReading reading) {
     if (description_.meshes.empty()) {
         return {};
     }
@@ -484,6 +489,7 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content,
         references.push_back({.id = content::ResourceId{kMesh}, .type = kMeshType});
     }
     content::ReadsAhead reads{content->store(), std::move(references)};
+    const bool kCollides = description_.physics.has_value() && description_.physics->dimensions == 3;
     meshes_.resize(resources.size());
     // So many bytes at a time, decoded together while the next are read.
     std::vector<content::VerifiedContent> read;
@@ -504,7 +510,11 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content,
         const std::size_t kFirst = at + 1 - read.size();
         RAWFRAME_TRY(execution::share(helpers, read.size(), [&](std::size_t one) -> result::Status {
             const GameMesh& declared = description_.meshes[kFirst + one];
-            auto decoded = decodedMesh(read[one]);
+            if (reading == MeshReading::Solid && !kCollides) {
+                meshes_[kFirst + one].id = declared.id;
+                return {};
+            }
+            auto decoded = decodedMesh(read[one], reading == MeshReading::Solid);
             if (!decoded.has_value()) {
                 return std::unexpected<result::Error>{std::move(decoded).error().withContext("name", declared.path)};
             }
@@ -731,8 +741,8 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
             mapped.second.emplace_back(kKey, kId.value);
         }
     }
-    if (reading == MeshReading::Cooked) {
-        RAWFRAME_TRY(game.readMeshes(content, meshes, helpers));
+    if (reading != MeshReading::Named) {
+        RAWFRAME_TRY(game.readMeshes(content, meshes, helpers, reading));
     }
     // Each text document, by the resource its sidecar names.
     for (const std::string& text : game.description_.texts) {
@@ -756,7 +766,7 @@ result::Result<GameFiles> GameFiles::fromReader(std::string_view description,
         game.tilemaps_.push_back(
             GameTilemapResource{.id = tilemap.id, .path = tilemap.path, .tilemap = (*kSidecarRead)->id.value});
     }
-    if (reading == MeshReading::Cooked) {
+    if (reading != MeshReading::Named) {
         RAWFRAME_TRY(game.readTilemaps(content));
     }
     // Each sequence, by the resource its sidecar names, read from its
@@ -949,7 +959,8 @@ result::Result<GameFiles> GameFiles::fromDirectory(const std::filesystem::path& 
 result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
                                               std::vector<std::pair<std::string, std::string>> files,
                                               game_content::GameContent* content,
-                                              const execution::Helpers& helpers) {
+                                              const execution::Helpers& helpers,
+                                              MeshReading meshes) {
     std::ranges::sort(files, {}, &std::pair<std::string, std::string>::first);
     const auto kFind = [&files](std::string_view path) {
         const auto kAt = std::ranges::lower_bound(files, path, {}, &std::pair<std::string, std::string>::first);
@@ -974,7 +985,7 @@ result::Result<GameFiles> GameFiles::fromHeld(std::string_view description,
                              }
                              return paths;
                          }};
-    return fromReader(description, kReader, content, MeshReading::Cooked, helpers);
+    return fromReader(description, kReader, content, meshes, helpers);
 }
 
 namespace {
@@ -1030,7 +1041,8 @@ LoadingPlace::Answer loadingPictureOf(game_content::GameContent& content,
 result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& content,
                                                  content::ResourceId description,
                                                  const execution::Helpers& helpers,
-                                                 LoadingPlace* loading) {
+                                                 LoadingPlace* loading,
+                                                 MeshReading reading) {
     const content::ResourceTypeId kGameType{kCookedGameType};
     const content::ResourceTypeId kSourcesType{kest_library::kGameSourcesType};
     const content::ResourceTypeId kSceneType{scene::kSceneType};
@@ -1096,7 +1108,7 @@ result::Result<GameFiles> GameFiles::fromContent(game_content::GameContent& cont
     result::Status meshesRead;
     std::vector<std::optional<result::Result<scene::Scene>>> scenes =
         scenesBeside(game.scenes_ | std::views::transform(&Named::text), helpers, [&] {
-            meshesRead = game.readMeshes(&content, meshes, helpers);
+            meshesRead = game.readMeshes(&content, meshes, helpers, reading);
         });
     game.made_ = std::make_shared<Made>();
     for (std::size_t at = 0; at < scenes.size(); ++at) {

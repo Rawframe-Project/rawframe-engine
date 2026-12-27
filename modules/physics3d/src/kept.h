@@ -46,8 +46,7 @@ struct KeptView {
 /// the collision document, and the triangles, heights and trunks bodies are
 /// made of. A snapshot holds the shapes made of them, so it is only for a
 /// World set up the same.
-[[nodiscard]] base::Sha256Digest setupOf(const Physics3DSettings& settings,
-                                         const std::map<std::uint64_t, PreparedMesh>& meshes);
+[[nodiscard]] base::Sha256Digest setupOf(const Physics3DSettings& settings, const PreparedMeshes& meshes);
 
 [[nodiscard]] result::Status keep(const world::World& world,
                                   const KeptView& kept,
@@ -63,7 +62,7 @@ struct KeptView {
 [[nodiscard]] result::Result<std::optional<Kept>> takeBack(const world::World& world,
                                                            const m3WorldDef& definition,
                                                            const base::Sha256Digest& setup,
-                                                           const std::map<std::uint64_t, PreparedMesh>& meshes,
+                                                           const PreparedMeshes& meshes,
                                                            const physics::CollisionFilters& filters,
                                                            world_snapshot::PartReader& from);
 

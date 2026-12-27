@@ -131,17 +131,17 @@ private:
 /// looking again.
 [[nodiscard]] bool shapedAsMade(const m3World* physics,
                                 const Mapped& entry,
-                                const std::map<std::uint64_t, PreparedMesh>& meshes,
+                                const PreparedMeshes& meshes,
                                 const physics::CollisionFilters& filters) {
     const auto kIs = [physics](m3ShapeId shape, m3ShapeType type, bool sensor) {
         return m3Shape_GetType(physics, shape) == type && m3Shape_IsSensor(physics, shape) == sensor;
     };
     if (entry.made.shape == static_cast<std::uint8_t>(Shape::Mesh)) {
         const auto kFound = meshes.find(entry.mesh);
-        if (kFound == meshes.end() || kFound->second.empty() || entry.trigger.index1 != 0) {
+        if (kFound == meshes.end() || kFound->second->empty() || entry.trigger.index1 != 0) {
             return false;
         }
-        const PreparedMesh& mesh = kFound->second;
+        const PreparedMesh& mesh = *kFound->second;
         std::vector<m3ShapeType> types(mesh.fields.size(), m3_heightFieldShape);
         types.insert(types.end(), mesh.pieces.size(), m3_meshShape);
         for (const PreparedMesh::Post& kPost : mesh.posts) {
@@ -178,7 +178,7 @@ struct Building {
 
 } // namespace
 
-base::Sha256Digest setupOf(const Physics3DSettings& settings, const std::map<std::uint64_t, PreparedMesh>& meshes) {
+base::Sha256Digest setupOf(const Physics3DSettings& settings, const PreparedMeshes& meshes) {
     Words words;
     words.f32(settings.gravityX);
     words.f32(settings.gravityY);
@@ -196,7 +196,8 @@ base::Sha256Digest setupOf(const Physics3DSettings& settings, const std::map<std
     }
     words.u32(static_cast<std::uint32_t>(settings.collision.fallback));
     words.u64(meshes.size());
-    for (const auto& [kId, kMesh] : meshes) {
+    for (const auto& [kId, kShared] : meshes) {
+        const PreparedMesh& kMesh = *kShared;
         words.u64(kId);
         words.u64(kMesh.pieces.size());
         for (const PreparedMesh::Piece& kPiece : kMesh.pieces) {
@@ -354,7 +355,7 @@ result::Status keep(const world::World& world,
 result::Result<std::optional<Kept>> takeBack(const world::World& world,
                                              const m3WorldDef& definition,
                                              const base::Sha256Digest& setup,
-                                             const std::map<std::uint64_t, PreparedMesh>& meshes,
+                                             const PreparedMeshes& meshes,
                                              const physics::CollisionFilters& filters,
                                              PartReader& from) {
     // Whose it is, before any of it is the library's to read.
@@ -420,9 +421,9 @@ result::Result<std::optional<Kept>> takeBack(const world::World& world,
             entry.mesh = kMesh != nullptr ? kMesh->mesh : 0;
         }
         const auto kMesh = meshes.find(entry.mesh);
-        entry.upright = kMesh != meshes.end() && !kMesh->second.posts.empty();
+        entry.upright = kMesh != meshes.end() && !kMesh->second->posts.empty();
         entry.reach = entry.made.shape != static_cast<std::uint8_t>(Shape::Mesh) ? reachOf(entry.made)
-                      : kMesh != meshes.end()                                    ? kMesh->second.reach
+                      : kMesh != meshes.end()                                    ? kMesh->second->reach
                                                                                  : 0;
         if (!entry.refused) {
             std::uint32_t pieces = 0;

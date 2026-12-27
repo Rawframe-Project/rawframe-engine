@@ -125,6 +125,19 @@ RAWFRAME_TEST(AGameKnowsItsMeshesSubassetsCookedOrNot) {
                 }
                 RAWFRAME_EXPECT(kKnown.size() == 12);
             }
+            // For a server the same game, of whose meshes it holds what is solid
+            // and nothing that is only drawn.
+            const auto kForServer = world_kest::GameFiles::fromContent(
+                **content,
+                content::ResourceId{base::parseBits128Hex("9c729ea87f092246fec883d1a3f8d6cf").value},
+                {},
+                nullptr,
+                world_kest::MeshReading::Solid);
+            RAWFRAME_EXPECT(kForServer.has_value() && kFromCooked.has_value() &&
+                            kForServer->digest() == kFromCooked->digest() && !kForServer->meshes().empty() &&
+                            std::ranges::all_of(kForServer->meshes(), [](const physics3d::BodyMesh& mesh) {
+                                return mesh.id != 0 && mesh.solid != nullptr && mesh.mesh == nullptr;
+                            }));
             // Its picture is there for whoever waits for one, once. One that
             // cannot be read, here for its image is asked for as a scene, is said and
             // keeps no game from starting.

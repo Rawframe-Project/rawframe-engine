@@ -114,6 +114,16 @@ PreparedMesh prepare(const mesh::Mesh& source) {
     return out;
 }
 
+std::shared_ptr<const PreparedMesh> solidOf(const BodyMesh& mesh) {
+    if (mesh.mesh != nullptr && !mesh::validate(*mesh.mesh).has_value()) {
+        return nullptr;
+    }
+    if (mesh.ground != nullptr) {
+        return std::make_shared<const PreparedMesh>(prepare(*mesh.ground));
+    }
+    return mesh.mesh != nullptr ? std::make_shared<const PreparedMesh>(prepare(*mesh.mesh)) : nullptr;
+}
+
 PreparedMesh prepare(const terrain::Ground& source) {
     const terrain::Terrain& kTerrain = source.terrain;
     PreparedMesh out;

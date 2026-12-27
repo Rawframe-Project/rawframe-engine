@@ -730,7 +730,8 @@ RAWFRAME_TEST(AMeshHoldsWhatFallsOnIt) {
     // From below, the back of the triangles: nothing.
     RAWFRAME_EXPECT(!scene.physics->castRay(2, 0, 2, 0, 5, 0, physics::kEveryClass).hit);
     RAWFRAME_EXPECT(scene.physics->statistics().bodiesMade == 2);
-    Scene again{kSettings};
+    // Again to the bit, of what is solid of it alone, as a server holds it.
+    Scene again{{.meshes = {{.id = kFloorMesh, .solid = solidOf(kSettings.meshes[0])}}}};
     RAWFRAME_EXPECT(std::get<2>(kPlay(again)) == kDigest);
     // And however fine its triangles are: thousands under one box, which
     // stays level.
