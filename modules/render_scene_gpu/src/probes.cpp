@@ -172,6 +172,7 @@ result::Status ProbeAtlas::declare(const render_scene::SceneFrame& frame,
         }
     }
     joined_ = atlas_.index1 != 0;
+    mayAsk_ = kMostAsked;
     blocks_ = blocksOf(frame, sky);
     const auto kHasCube = [](const ProbeBlock& block) {
         return block.place[3] >= 0;
@@ -193,6 +194,9 @@ result::Status ProbeAtlas::declare(const render_scene::SceneFrame& frame,
         kKeep(*frame.mirror->frame);
     }
     shown_ = std::move(shown);
+    std::erase_if(asked_, [this](const auto& each) {
+        return each.second.drawn != frame_;
+    });
     // Without a cube to read its faces may never have been drawn into.
     read_ = std::ranges::any_of(blocks_, kHasCube);
     if (learned_.size() > kMostLearned) {
@@ -255,12 +259,59 @@ result::Status ProbeAtlas::declareBlocks(std::uint64_t behind, std::vector<mrhiA
     return {};
 }
 
-std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& frame, const FrameBlock& sky) const {
+std::vector<PastWays> ProbeAtlas::waysOf(const render_scene::SceneFrame& frame, std::span<const ShownPicture> shown) {
+    std::vector<PastWays> made(frame.probes.size());
+    std::vector<std::pair<std::uint64_t, std::size_t>> rows;
+    for (std::size_t at = 0; at < frame.probes.size(); ++at) {
+        const auto kLearned = learned_.find(shown[at].picture);
+        const auto kOutlook = outlooks_.find(shown[at].picture);
+        // One without windows has no way past them.
+        if (kLearned == learned_.end() || kOutlook == outlooks_.end() ||
+            kLearned->second[0][3] * kEven >= 0.9999F * static_cast<float>(kOutlook->second.rooms)) {
+            continue;
+        }
+        if (frame.probes[at].entity == 0) {
+            // Nothing tells it apart in the next frame.
+            askOn(frame, shown, at, outlooks_, made[at], 1);
+            if (made[at].rowed) {
+                askOn(frame, shown, at, outlooks_, made[at], kAskedWays);
+            }
+            continue;
+        }
+        Asked& kept = asked_[frame.probes[at].entity];
+        kept.drawn = frame_;
+        if (kept.ways.rowed && kept.ways.picture == shown[at].picture) {
+            rows.emplace_back(kept.whole, at);
+        } else {
+            askOn(frame, shown, at, outlooks_, kept.ways, 1);
+            kept.whole = 0;
+        }
+    }
+    std::ranges::sort(rows);
+    for (const auto& [kSince, kRow] : rows) {
+        if (mayAsk_ == 0) {
+            break;
+        }
+        Asked& kept = asked_[frame.probes[kRow].entity];
+        mayAsk_ -= std::min(askOn(frame, shown, kRow, outlooks_, kept.ways, mayAsk_), mayAsk_);
+        kept.whole = kept.ways.whole ? frame_ : kept.whole;
+    }
+    for (std::size_t at = 0; at < made.size(); ++at) {
+        const auto kOfIt = asked_.find(frame.probes[at].entity);
+        if (kOfIt != asked_.end() && kOfIt->second.drawn == frame_) {
+            made[at] = kOfIt->second.ways;
+        }
+    }
+    return made;
+}
+
+std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& frame, const FrameBlock& sky) {
     std::vector<ProbeBlock> made;
     std::vector<ShownPicture> shown;
     for (const render_scene::SceneProbe& kProbe : frame.probes) {
         shown.push_back(shownOf(kProbe));
     }
+    const std::vector<PastWays> kWays = waysOf(frame, shown);
     for (std::size_t at = 0; at < frame.probes.size(); ++at) {
         const render_scene::SceneProbe& kProbe = frame.probes[at];
         ProbeBlock& block =
@@ -284,7 +335,7 @@ std::vector<ProbeBlock> ProbeAtlas::blocksOf(const render_scene::SceneFrame& fra
         block.light[1] = kOwn;
         // The mean of its alpha short of one: it has windows.
         if (block.irradiance[0][3] * kEven < 0.9999F) {
-            const PastWindows kPast = pastWindows(frame, shown, at, outlooks_, sky);
+            const PastWindows kPast = pastWindows(frame, at, kWays[at], sky);
             block.light[2] = 1;
             block.windows = {kPast.rooms[0], kPast.rooms[1], kPast.rooms[2], kPast.open};
             block.through = {kPast.all[0], kPast.all[1], kPast.all[2], 0};

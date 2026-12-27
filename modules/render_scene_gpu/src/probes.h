@@ -63,6 +63,9 @@ public:
     /// The frames a probe whose picture's light is known goes on showing its last
     /// one for want of a cube of the new.
     static constexpr std::uint32_t kMostWaited = 60;
+    /// The cells of rows' windows asked anew in a frame, at most: a train through a
+    /// row of twelve rooms has them all anew in a quarter of a second.
+    static constexpr std::size_t kMostAsked = 24;
     /// The pictures whose irradiance is kept while no probe in view has them.
     static constexpr std::size_t kMostLearned = 256;
 
@@ -153,7 +156,10 @@ private:
     /// The probes of `frame`, the declared one or the one its mirror shows,
     /// as the lit shader reads them, never none: each with the cube its
     /// picture has this frame.
-    [[nodiscard]] std::vector<ProbeBlock> blocksOf(const render_scene::SceneFrame& frame, const FrameBlock& sky) const;
+    /// What the ways past the windows of `frame`'s probes meet, in their order: of
+    /// those longest not asked whole a few cells anew, new ones first.
+    std::vector<PastWays> waysOf(const render_scene::SceneFrame& frame, std::span<const ShownPicture> shown);
+    std::vector<ProbeBlock> blocksOf(const render_scene::SceneFrame& frame, const FrameBlock& sky);
     [[nodiscard]] bool hasCube(std::uint64_t picture) const noexcept;
     /// What `probe` is drawn with: its own picture, or the last it showed, as
     /// bright as it was, until its own is known, and has a cube where it is to
@@ -184,6 +190,16 @@ private:
     std::vector<std::uint64_t> wanted_;
     /// What each probe of the World showed last, by its entity, the mirror's too.
     std::map<std::uint64_t, ShownPicture> shown_;
+    /// What the ways past the windows of each such probe meet, by the same entity,
+    /// and the frame each was last asked whole in and last drawn.
+    struct Asked {
+        PastWays ways;
+        std::uint64_t whole = 0;
+        std::uint64_t drawn = 0;
+    };
+    std::map<std::uint64_t, Asked> asked_;
+    /// How many cells the frame may still ask.
+    std::size_t mayAsk_ = 0;
     /// Whether the open frame may take cubes from the atlas.
     bool joined_ = false;
     std::uint64_t frame_ = 0;

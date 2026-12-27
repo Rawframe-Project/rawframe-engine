@@ -394,6 +394,18 @@ RAWFRAME_TEST(APointReflectsTheProbesThatHoldIt) {
     const std::array<int, 3> kNextRoom = kCenter(frame);
     print("the next room", kNextRoom);
     RAWFRAME_EXPECT(mostly(kNextRoom, 2));
+    // The same where the rooms are told apart from frame to frame, from their first
+    // on, which asks their ways a few at a time.
+    frame.probes[0].entity = 40;
+    frame.probes[1].entity = 41;
+    for (int asked = 0; asked < 8; ++asked) {
+        RAWFRAME_EXPECT(mostly(kCenter(frame), 2));
+    }
+    const std::array<int, 3> kInTurns = kCenter(frame);
+    print("asked in turns", kInTurns);
+    RAWFRAME_EXPECT(std::ranges::equal(kInTurns, kNextRoom, [](int left, int right) {
+        return std::abs(left - right) <= 1;
+    }));
     opening.environment = kBothOpen;
     frame.probes = {opening, hall};
     kNamed();

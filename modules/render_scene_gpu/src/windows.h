@@ -74,18 +74,55 @@ struct PastWindows {
     std::array<float, 3> all{};
 };
 
-/// Of the probe at `at` of `frame`, whose light `block` has and whose probes are
-/// drawn as `shown`, in their order. The rooms after it
-/// whose boxes hold its middle are about it, but for as many of the first as its
-/// picture was taken in; `known` has the outlooks by their pictures. What a way
-/// meets past them goes on so into the room that begins there, and the next, to
-/// the last window of a row: a tunnel in several pictures is open at its mouth
-/// alone.
+/// The ways a room's windows are asked by: every second cell of an outlook each way,
+/// half as many again as a window takes.
+inline constexpr std::size_t kAskedSide = kOutlookSide / 2;
+inline constexpr std::size_t kAskedWays = 6 * kAskedSide * kAskedSide;
+
+/// What the ways through one of those cells meet: how much of the room's windows
+/// they are, the light of the rooms past it, and what of it no wall of those ends.
+struct PastCell {
+    float weight = 0;
+    std::array<float, 3> rooms{};
+    float left = 0;
+};
+
+/// All of them for one room, kept from frame to frame where it is of a row.
+struct PastWays {
+    /// Its picture they were asked with.
+    std::uint64_t picture = 0;
+    std::array<PastCell, kAskedWays> cells{};
+    /// The next to be asked again.
+    std::size_t next = 0;
+    /// Whether rooms begin where those that hold its middle end.
+    bool rowed = false;
+    /// Whether the last asking ended a round of all of them.
+    bool whole = false;
+};
+
+/// Asks what the windows of the probe at `at` of `frame` show, whose probes are
+/// drawn as `shown`, in their order. The rooms after it whose boxes hold its middle
+/// are about it, but for as many of the first as its picture was taken in; `known`
+/// has the outlooks by their pictures. What a way meets past them goes on so into
+/// the room that begins there, and the next, to the last window of a row: a tunnel
+/// in several pictures is open at its mouth alone.
+///
+/// A row takes many ways, so where `ways` has the room's of before only some of them
+/// are asked again, `most` at most; how many that were is returned. One that is of
+/// no row, or that shows another picture than before, is asked whole at once, a row
+/// by coarser ways.
+std::size_t askOn(const render_scene::SceneFrame& frame,
+                  std::span<const ShownPicture> shown,
+                  std::size_t at,
+                  const std::map<std::uint64_t, Outlook>& known,
+                  PastWays& ways,
+                  std::size_t most);
+
+/// Their mean, where `block` has `frame`'s light.
 [[nodiscard]] PastWindows pastWindows(const render_scene::SceneFrame& frame,
-                                      std::span<const ShownPicture> shown,
                                       std::size_t at,
-                                      const std::map<std::uint64_t, Outlook>& known,
-                                      const FrameBlock& block);
+                                      const PastWays& ways,
+                                      const FrameBlock& block) noexcept;
 
 /// What stands outside gives back, over π, into `block`: under a sky with a
 /// picture what fields, woods and bare earth do on the mean, half of it lying and

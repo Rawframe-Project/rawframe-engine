@@ -98,6 +98,8 @@ struct Beside {
     std::array<Way, 3> axes{};
     Way middle{};
     Way half{};
+    /// The square of how far from its middle it holds anything.
+    float reach = 0;
     float intensity = 0;
 };
 
@@ -146,6 +148,9 @@ std::array<float, 4> goingOn(std::span<const Beside> beside, Way from, const Way
             }
             const Way kFrom = {
                 from[0] - beside[room].middle[0], from[1] - beside[room].middle[1], from[2] - beside[room].middle[2]};
+            if (dot(kFrom, kFrom) > beside[room].reach) {
+                continue;
+            }
             const float kHolds = heldBy(turnedInto(beside[room].axes, kFrom), beside[room].half);
             if (kHolds > holds) {
                 holds = kHolds;
@@ -340,6 +345,7 @@ std::vector<Beside> besideOf(const render_scene::SceneFrame& frame,
                                       .axes = render_scene::axesOf(kNext),
                                       .middle = kFrom(next, at),
                                       .half = kNext.half,
+                                      .reach = 1.21F * dot(kNext.half, kNext.half),
                                       .intensity = shown[next].intensity});
             }
         }
@@ -347,148 +353,225 @@ std::vector<Beside> besideOf(const render_scene::SceneFrame& frame,
     return made;
 }
 
-} // namespace
+/// What a room's ways meet past its windows: the rooms about it, then those of the
+/// row it is of, asked cell by cell of its outlook.
+class Past {
+public:
+    /// All must outlive it, and the picture of the probe at `at` be known.
+    Past(const render_scene::SceneFrame& frame,
+         std::span<const ShownPicture> shown,
+         std::size_t at,
+         const std::map<std::uint64_t, Outlook>& known)
+        : room_(&frame.probes[at]), own_(&known.at(shown[at].picture)), axes_(render_scene::axesOf(*room_)) {
+        // The few rooms that hold its middle; a fifth is not looked for.
+        const std::array<std::size_t, kMostTakenIn> kTaken = takenIn(frame, at, own_->rooms);
+        for (std::size_t next = at + 1; next < frame.probes.size() && count_ < about_.size(); ++next) {
+            const render_scene::SceneProbe& kNext = frame.probes[next];
+            const auto kKnown = known.find(shown[next].picture);
+            if (kKnown == known.end() || &kKnown->second == own_ || std::ranges::contains(kTaken, next)) {
+                continue;
+            }
+            About room{.outlook = &kKnown->second,
+                       .room = next,
+                       .axes = render_scene::axesOf(kNext),
+                       .half = kNext.half,
+                       .intensity = shown[next].intensity};
+            const Way kTo = {room_->position[0] - kNext.position[0],
+                             room_->position[1] - kNext.position[1],
+                             room_->position[2] - kNext.position[2]};
+            room.at = turnedInto(room.axes, kTo);
+            room.holds = heldBy(room.at, room.half);
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                room.at[axis] = std::clamp(room.at[axis], -room.half[axis], room.half[axis]);
+            }
+            if (room.holds > 0) {
+                about_[count_++] = room;
+            }
+        }
+        beside_ = besideOf(frame, shown, at, known, about(), kTaken);
+    }
 
-PastWindows pastWindows(const render_scene::SceneFrame& frame,
-                        std::span<const ShownPicture> shown,
-                        std::size_t at,
-                        const std::map<std::uint64_t, Outlook>& known,
-                        const FrameBlock& block) {
-    PastWindows made;
-    const render_scene::SceneProbe& kRoom = frame.probes[at];
-    const auto kOwn = known.find(shown[at].picture);
-    if (kOwn == known.end()) {
+    /// Whether it is of a row, whose ways go on past the rooms about it.
+    [[nodiscard]] bool rowed() const noexcept {
+        return !beside_.empty();
+    }
+
+    [[nodiscard]] Way turned(const Way& own) const noexcept {
+        Way made{};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            for (std::size_t of = 0; of < 3; ++of) {
+                made[axis] += axes_[of][axis] * own[of];
+            }
+        }
         return made;
     }
-    // The few rooms that hold its middle; a fifth is not looked for.
-    std::array<About, 4> about{};
-    std::size_t count = 0;
-    const std::array<std::size_t, kMostTakenIn> kTaken = takenIn(frame, at, kOwn->second.rooms);
-    for (std::size_t next = at + 1; next < frame.probes.size() && count < about.size(); ++next) {
-        const render_scene::SceneProbe& kNext = frame.probes[next];
-        const auto kKnown = known.find(shown[next].picture);
-        if (kKnown == known.end() || kKnown == kOwn || std::ranges::contains(kTaken, next)) {
-            continue;
+
+    /// What the ways through `cell` meet, those past the rooms about it asked
+    /// `finer` times as finely each way.
+    [[nodiscard]] PastCell asked(std::size_t cell, std::size_t finer) const noexcept {
+        const std::size_t kFace = cell / (kAskedSide * kAskedSide);
+        const std::size_t kRow = cell / kAskedSide % kAskedSide;
+        const std::size_t kColumn = cell % kAskedSide;
+        const Way kWay = wayOf(kFace, kColumn, kRow, kAskedSide);
+        const float kLong = dot(kWay, kWay);
+        float seen = 0;
+        for (std::size_t part = 0; part < 4; ++part) {
+            seen += openAt(kFace, (kColumn * 2) + (part % 2), (kRow * 2) + (part / 2));
         }
-        About room{.outlook = &kKnown->second,
-                   .room = next,
-                   .axes = render_scene::axesOf(kNext),
-                   .half = kNext.half,
-                   .intensity = shown[next].intensity};
-        const Way kTo = {kRoom.position[0] - kNext.position[0],
-                         kRoom.position[1] - kNext.position[1],
-                         kRoom.position[2] - kNext.position[2]};
-        float past = 0;
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-            room.at[axis] = dot(kTo, room.axes[axis]);
-            past = std::max(past, (std::abs(room.at[axis]) - room.half[axis]) / (0.1F * room.half[axis]));
-            room.at[axis] = std::clamp(room.at[axis], -room.half[axis], room.half[axis]);
+        // By the angle the cell has.
+        PastCell made{.weight = seen / (kLong * std::sqrt(kLong))};
+        if (!(made.weight > 1e-4F)) {
+            return PastCell{};
         }
-        room.holds = std::clamp(1 - past, 0.0F, 1.0F);
-        if (room.holds > 0) {
-            about[count++] = room;
+        const Way way = turned(kWay);
+        made.left = made.weight;
+        for (const About& kNext : about()) {
+            // Where the way meets that room's box, seen from its middle.
+            const Way kInto = turnedInto(kNext.axes, way);
+            const float kWall = wallAlong(kNext.at, kInto, kNext.half);
+            const std::array<float, 4> kSeen = shownAlong(
+                *kNext.outlook,
+                {kNext.at[0] + (kInto[0] * kWall), kNext.at[1] + (kInto[1] * kWall), kNext.at[2] + (kInto[2] * kWall)});
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                made.rooms[channel] += made.left * kNext.holds * kNext.intensity * kSeen[channel];
+            }
+            made.left *= 1 - (kNext.holds * std::min(kSeen[3], 1.0F));
         }
+        if (beside_.empty() || !(made.left > 1e-3F * made.weight)) {
+            return made;
+        }
+        // By finer ways: the far end of a row of rooms is small.
+        std::array<float, 4> further{};
+        float shares = 0;
+        for (std::size_t part = 0; part < finer * finer; ++part) {
+            const std::size_t kAcross = (kColumn * finer) + (part % finer);
+            const std::size_t kDown = (kRow * finer) + (part / finer);
+            const float kShare = openAt(kFace, kAcross * 2 / finer, kDown * 2 / finer);
+            if (!(kShare > 0)) {
+                continue;
+            }
+            const Way kOwn = wayOf(kFace, kAcross, kDown, kAskedSide * finer);
+            const Way kFine = turned(kOwn);
+            const std::array<float, 4> kOn = goingOn(beside_, leftAt(kFine, kOwn), kFine);
+            for (std::size_t channel = 0; channel < 4; ++channel) {
+                further[channel] += kShare * kOn[channel];
+            }
+            shares += kShare;
+        }
+        if (shares > 0) {
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                made.rooms[channel] += made.left * further[channel] / shares;
+            }
+            made.left *= further[3] / shares;
+        }
+        return made;
     }
-    const std::array<Way, 3> kAxes = render_scene::axesOf(kRoom);
-    const std::vector<Beside> kBeside = besideOf(frame, shown, at, known, std::span{about}.first(count), kTaken);
-    // Where a way leaves the room, and the ones that hold its middle.
-    const auto kLeft = [&](const Way& way, const Way& own) {
-        float wall = wallAlong({}, own, kRoom.half);
-        for (const About& kNext : std::span{about}.first(count)) {
+
+private:
+    [[nodiscard]] std::span<const About> about() const noexcept {
+        return std::span{about_}.first(count_);
+    }
+
+    /// How much of a cell of its own outlook is no wall of its.
+    [[nodiscard]] float openAt(std::size_t face, std::size_t column, std::size_t row) const noexcept {
+        return 1 - std::min(own_->ways[(((face * kOutlookSide) + row) * kOutlookSide) + column][3], 1.0F);
+    }
+
+    /// Where `way`, `own` in its axes, leaves it and the ones that hold its middle.
+    [[nodiscard]] Way leftAt(const Way& way, const Way& own) const noexcept {
+        float wall = wallAlong({}, own, room_->half);
+        for (const About& kNext : about()) {
             wall = std::max(wall, wallAlong(kNext.at, turnedInto(kNext.axes, way), kNext.half));
         }
         return Way{way[0] * wall, way[1] * wall, way[2] * wall};
-    };
+    }
+
+    const render_scene::SceneProbe* room_;
+    const Outlook* own_;
+    std::array<Way, 3> axes_{};
+    std::array<About, 4> about_{};
+    std::size_t count_ = 0;
+    std::vector<Beside> beside_;
+};
+
+/// Three degrees, a tunnel's mouth from some 90 m.
+constexpr std::size_t kFiner = 8;
+/// What a row is asked by at once, until it has been asked as finely as that.
+constexpr std::size_t kCoarser = 2;
+
+} // namespace
+
+std::size_t askOn(const render_scene::SceneFrame& frame,
+                  std::span<const ShownPicture> shown,
+                  std::size_t at,
+                  const std::map<std::uint64_t, Outlook>& known,
+                  PastWays& ways,
+                  std::size_t most) {
+    if (!known.contains(shown[at].picture)) {
+        ways = {};
+        return 0;
+    }
+    if (most == 0 && ways.picture == shown[at].picture) {
+        return 0;
+    }
+    const Past kPast{frame, shown, at, known};
+    const bool kKept = ways.rowed && ways.picture == shown[at].picture;
+    ways.picture = shown[at].picture;
+    ways.rowed = kPast.rowed();
+    if (!kKept || !ways.rowed) {
+        for (std::size_t cell = 0; cell < ways.cells.size(); ++cell) {
+            ways.cells[cell] = kPast.asked(cell, kCoarser);
+        }
+        ways.next = 0;
+        ways.whole = !ways.rowed;
+        return 0;
+    }
+    std::size_t asked = 0;
+    ways.whole = false;
+    while (asked < most && !ways.whole) {
+        // A cell all wall is asked for nothing.
+        const PastCell kCell = kPast.asked(ways.next, kFiner);
+        asked += kCell.weight > 0 ? 1 : 0;
+        ways.cells[ways.next] = kCell;
+        ways.next = (ways.next + 1) % kAskedWays;
+        ways.whole = ways.next == 0;
+    }
+    return asked;
+}
+
+PastWindows pastWindows(const render_scene::SceneFrame& frame,
+                        std::size_t at,
+                        const PastWays& ways,
+                        const FrameBlock& block) noexcept {
+    PastWindows made;
+    const std::array<Way, 3> kAxes = render_scene::axesOf(frame.probes[at]);
+    const Outside kOutside{frame, block};
     float whole = 0;
     float open = 0;
-    const Outside kOutside{frame, block};
-    // Every second cell each way, half as many again as a window takes.
-    constexpr std::size_t kAsked = kOutlookSide / 2;
-    // Three degrees, a tunnel's mouth from some 90 m.
-    constexpr std::size_t kFiner = 8;
-    for (std::size_t face = 0; face < 6; ++face) {
-        for (std::size_t row = 0; row < kAsked; ++row) {
-            for (std::size_t column = 0; column < kAsked; ++column) {
-                const Way kWay = wayOf(face, column, row, kAsked);
-                const float kLong = dot(kWay, kWay);
-                float seen = 0;
-                for (std::size_t cell = 0; cell < 4; ++cell) {
-                    seen +=
-                        1 -
-                        std::min(kOwn->second.ways[((((face * kOutlookSide) + (row * 2) + (cell / 2)) * kOutlookSide) +
-                                                    (column * 2) + (cell % 2))][3],
-                                 1.0F);
-                }
-                // By the angle the cell has.
-                const float kWeight = seen / (kLong * std::sqrt(kLong));
-                if (!(kWeight > 1e-4F)) {
-                    continue;
-                }
-                const auto kTurned = [&kAxes](const Way& own) {
-                    Way turned{};
-                    for (std::size_t axis = 0; axis < 3; ++axis) {
-                        for (std::size_t of = 0; of < 3; ++of) {
-                            turned[axis] += kAxes[of][axis] * own[of];
-                        }
-                    }
-                    return turned;
-                };
-                const Way way = kTurned(kWay);
-                float left = kWeight;
-                for (const About& kNext : std::span{about}.first(count)) {
-                    // Where the way meets that room's box, seen from its middle.
-                    Way along{};
-                    float wall = 1e30F;
-                    for (std::size_t axis = 0; axis < 3; ++axis) {
-                        along[axis] = dot(way, kNext.axes[axis]);
-                        const float kTo = along[axis] < 0 ? -kNext.half[axis] : kNext.half[axis];
-                        wall =
-                            std::abs(along[axis]) > 1e-5F ? std::min(wall, (kTo - kNext.at[axis]) / along[axis]) : wall;
-                    }
-                    const std::array<float, 4> kSeen = shownAlong(*kNext.outlook,
-                                                                  {kNext.at[0] + (along[0] * wall),
-                                                                   kNext.at[1] + (along[1] * wall),
-                                                                   kNext.at[2] + (along[2] * wall)});
-                    for (std::size_t channel = 0; channel < 3; ++channel) {
-                        made.rooms[channel] += left * kNext.holds * kNext.intensity * kSeen[channel];
-                    }
-                    left *= 1 - (kNext.holds * std::min(kSeen[3], 1.0F));
-                }
-                if (!kBeside.empty()) {
-                    // By finer ways: the far end of a row of rooms is small.
-                    std::array<float, 4> further{};
-                    float shares = 0;
-                    for (std::size_t part = 0; part < kFiner * kFiner; ++part) {
-                        const std::size_t kColumn = (column * kFiner) + (part % kFiner);
-                        const std::size_t kRow = (row * kFiner) + (part / kFiner);
-                        const Way kOwnWay = wayOf(face, kColumn, kRow, kAsked * kFiner);
-                        const float kShare =
-                            1 -
-                            std::min(kOwn->second.ways[(((face * kOutlookSide) + (kRow * 2 / kFiner)) * kOutlookSide) +
-                                                       (kColumn * 2 / kFiner)][3],
-                                     1.0F);
-                        if (!(kShare > 0)) {
-                            continue;
-                        }
-                        const Way kFine = kTurned(kOwnWay);
-                        const std::array<float, 4> kOn = goingOn(kBeside, kLeft(kFine, kOwnWay), kFine);
-                        for (std::size_t channel = 0; channel < 4; ++channel) {
-                            further[channel] += kShare * kOn[channel];
-                        }
-                        shares += kShare;
-                    }
-                    for (std::size_t channel = 0; channel < 3; ++channel) {
-                        made.rooms[channel] += left * further[channel] / shares;
-                    }
-                    left *= further[3] / shares;
-                }
-                whole += kWeight;
-                open += left;
-                const Way kOpen = kOutside.along(way);
-                for (std::size_t channel = 0; channel < 3; ++channel) {
-                    made.all[channel] += left * kOpen[channel];
-                }
+    for (std::size_t cell = 0; cell < ways.cells.size(); ++cell) {
+        const PastCell& kCell = ways.cells[cell];
+        if (!(kCell.weight > 0)) {
+            continue;
+        }
+        whole += kCell.weight;
+        open += kCell.left;
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            made.rooms[channel] += kCell.rooms[channel];
+        }
+        if (!(kCell.left > 0)) {
+            continue;
+        }
+        const Way kOwn =
+            wayOf(cell / (kAskedSide * kAskedSide), cell % kAskedSide, cell / kAskedSide % kAskedSide, kAskedSide);
+        Way way{};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            for (std::size_t of = 0; of < 3; ++of) {
+                way[axis] += kAxes[of][axis] * kOwn[of];
             }
+        }
+        const Way kOpen = kOutside.along(way);
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            made.all[channel] += kCell.left * kOpen[channel];
         }
     }
     if (!(whole > 0)) {
