@@ -614,12 +614,13 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     fs::copy(fs::path{RAWFRAME_SAMPLE_GAMES} / "runners", kGame, fs::copy_options::recursive);
     const std::string kSourcesId = "f9f0181057571ecd398d86d2c34a641f";
     writeText(kGame / "runners.game.rfmeta", sidecar("000000000000000000000000000000a5", "", "rawframe.game"));
-    static const std::array<Importer, 9> kImporters = {animationImporter(),
+    static const std::array<Importer, 10> kImporters = {animationImporter(),
                                                        audioImporter(),
                                                        canvasImporter(),
                                                        fontImporter(),
                                                        gameImporter(),
                                                        kestImporter(),
+                                                       materialImporter(),
                                                        sceneImporter(),
                                                        textImporter(),
                                                        textureImporter()};
