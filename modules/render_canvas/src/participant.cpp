@@ -410,6 +410,10 @@ public:
         return seen_;
     }
 
+    world_replication::Joining joining() const noexcept override {
+        return joining_;
+    }
+
     bool idle() const noexcept override {
         return clients_ == nullptr || gone_;
     }
@@ -455,6 +459,7 @@ private:
         const world_replication::ClientView kView = clients_->client(kClient);
         seen_ = false;
         gone_ = kView.gone;
+        joining_ = kView.joining;
         if (kView.world == nullptr) {
             return;
         }
@@ -718,6 +723,7 @@ private:
     std::uint64_t viewed_ = 0;
     bool seen_ = false;
     bool gone_ = false;
+    world_replication::Joining joining_{};
     std::uint64_t reloaded_ = 0;
     std::unique_ptr<Canvas> canvas_;
     std::unique_ptr<game_textures::GameTextures> textures_;

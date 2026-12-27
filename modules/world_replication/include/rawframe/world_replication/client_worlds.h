@@ -7,6 +7,7 @@
 
 #include "rawframe/composition/participant.h"
 #include "rawframe/world/world.h"
+#include "rawframe/world_replication/joining.h"
 #include "rawframe/world_replication/messages.h"
 #include "rawframe/world_replication/prediction.h"
 #include "rawframe/world_replication/shown_instead.h"
@@ -45,6 +46,8 @@ struct ClientView {
     /// Whether nothing more is to be awaited of its server: refused for good, or
     /// lost once it was admitted. It may ask again all the same.
     bool gone = false;
+    /// How much of the World it joined is on its way still; nothing by default.
+    Joining joining{};
     /// Where values are shown in the stead of the entities' own; none for an
     /// editor's own World, which is no mirror: what is written there stays.
     ShownInstead* instead = nullptr;

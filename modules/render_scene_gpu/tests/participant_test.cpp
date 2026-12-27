@@ -163,6 +163,9 @@ public:
     bool seen() const noexcept override {
         return hasPlayer;
     }
+    world_replication::Joining joining() const noexcept override {
+        return {};
+    }
     std::span<const render_scene::TextureFrame> textureFrames() const noexcept override {
         return textures_;
     }

@@ -9,6 +9,7 @@
 #include "rawframe/execution/time.h"
 #include "rawframe/render_scene/scene.h"
 #include "rawframe/texture/texture.h"
+#include "rawframe/world_replication/joining.h"
 
 #include <array>
 #include <cstdint>
@@ -70,6 +71,8 @@ public:
     /// Whether the last World copied out had where it is seen from: its
     /// player, or an editor's look. Until then a frame is a sky alone.
     [[nodiscard]] virtual bool seen() const noexcept = 0;
+    /// How much of that World is on its way still, after its client joined.
+    [[nodiscard]] virtual world_replication::Joining joining() const noexcept = 0;
     /// The game's render textures, each with the frame its view queued in
     /// this Host iteration's `present`, until the next iteration's
     /// `presentation_extract`; a device draws them before the view's.

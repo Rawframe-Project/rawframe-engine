@@ -20,6 +20,50 @@
 using namespace rawframe;
 using namespace rawframe::scenario;
 
+RAWFRAME_TEST(AClientWaitsForTheWorldItJoinedAndNoLonger) {
+    // Few props a tick: a hundred come over some tenths of a second, and those
+    // made meanwhile over seconds more.
+    const Options kNarrow{.stateBytesPerPublish = 128, .interpolating = true};
+    const auto kStand = [](Scenario& scenario, int first, int count) {
+        const auto kPosition = *scenario.schema->key<Position>();
+        for (int index = first; index < first + count; ++index) {
+            const world::EntityHandle kProp = *scenario.serverWorld.create();
+            RAWFRAME_EXPECT(
+                scenario.serverWorld.insert(kProp, kPosition, Position{0, static_cast<float>(index)}).has_value());
+        }
+    };
+    const auto kShown = [](Scenario& scenario, int below) {
+        int shown = 0;
+        auto query = world::Query<world::Read<Position>>::resolve(*scenario.schema);
+        query->forEach(scenario.clientWorld, [&](world::EntityHandle entity, const Position& position) {
+            shown += entity != scenario.client->owned() && position.y < static_cast<float>(below) ? 1 : 0;
+        });
+        return shown;
+    };
+    Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(30)}, kNarrow};
+    kStand(scenario, 1, 100);
+    int steps = 0;
+    for (; scenario.client->joining().awaited > 0 && steps < 600; ++steps) {
+        scenario.step(Steer{});
+        if (steps == 20) {
+            RAWFRAME_EXPECT(scenario.client->joining().arrived > 0 && kShown(scenario, 101) < 100);
+            kStand(scenario, 101, 1000);
+        }
+    }
+    RAWFRAME_EXPECT(steps < 120 && kShown(scenario, 101) == 100 && kShown(scenario, 1101) < 1100);
+    RAWFRAME_EXPECT(scenario.client->joining().arrived == 101);
+
+    // A World too large for its connection is waited for no longer than ten
+    // seconds of its time.
+    Scenario large{{.latency = MonotonicDuration::fromMilliseconds(30)},
+                   {.stateBytesPerPublish = 64, .interpolating = true}};
+    kStand(large, 1, 4000);
+    for (steps = 0; large.client->joining().awaited > 0 && steps < 1200; ++steps) {
+        large.step(Steer{});
+    }
+    RAWFRAME_EXPECT(steps > 600 && steps < 630 && kShown(large, 4001) < 4000);
+}
+
 RAWFRAME_TEST(RemoteEntitiesAreShownBetweenStates) {
     Scenario scenario{{.latency = MonotonicDuration::fromMilliseconds(30),
                        .jitter = MonotonicDuration::fromMilliseconds(20),

@@ -331,6 +331,9 @@ public:
         if (scene_->idle()) {
             return;
         }
+        if (const auto kJoining = scene_->joining(); kJoining.awaited > 0) {
+            frames_->lacks({.things = kJoining.awaited, .come = kJoining.arrived, .worlds = true});
+        }
         if (!scene_->seen() || renderer_ == nullptr) {
             const render::Device* const kDevice = frames_->device();
             frames_->lacks({.things = 1,
