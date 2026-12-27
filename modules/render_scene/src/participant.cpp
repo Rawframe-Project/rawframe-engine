@@ -49,6 +49,7 @@ constexpr diagnostics::EventIdentity kCastingUnknown{"scene", "scene_casting_unk
 constexpr diagnostics::EventIdentity kCoverUnknown{"scene", "scene_cover_unknown"};
 constexpr diagnostics::EventIdentity kStandUnknown{"scene", "scene_stand_unknown"};
 constexpr diagnostics::EventIdentity kCastersOverLimit{"scene", "scene_casters_over_limit"};
+constexpr diagnostics::EventIdentity kCastersSummary{"scene", "scene_casters_summary"};
 constexpr diagnostics::EventIdentity kVolumeUnknown{"scene", "scene_light_volume_unknown"};
 constexpr diagnostics::EventIdentity kVolumeUncooked{"scene", "scene_light_volume_uncooked"};
 constexpr diagnostics::EventIdentity kPlacedSummary{"scene", "scene_placed_summary"};
@@ -390,7 +391,9 @@ public:
                              {diagnostics::field("leftOut", static_cast<std::uint64_t>(kUncast)),
                               diagnostics::field("limit", static_cast<std::uint64_t>(settings_.limits.maximumModels))});
             }
-            mostCasters_ = std::max({mostCasters_, kFrame.shadows.casters.size(), kFrame.lightShadows.casters.size()});
+            mostSunCasters_ = std::max(mostSunCasters_, kFrame.shadows.casters.size());
+            mostLampCasters_ = std::max(mostLampCasters_, kFrame.lightShadows.casters.size());
+            castersLeftOut_ += kUncast;
             overLimit_ += kFrame.overLimit;
             mostDraws_ = std::max(mostDraws_, kFrame.draws.size());
             lightsLit_ += kFrame.lights3d.size();
@@ -423,7 +426,6 @@ public:
             diagnostics::field("unknownMeshes", unknownMeshes_),
             diagnostics::field("overLimit", overLimit_),
             diagnostics::field("mostDraws", static_cast<std::uint64_t>(mostDraws_)),
-            diagnostics::field("mostCasters", static_cast<std::uint64_t>(mostCasters_)),
             diagnostics::field("gameMeshes", static_cast<std::uint64_t>(gameMeshes_)),
             diagnostics::field("gameMaterials", static_cast<std::uint64_t>(gameMaterials_)),
             diagnostics::field("unknownMaterials", unknownMaterials_),
@@ -447,6 +449,13 @@ public:
             // Where the player's view last looked, about +Y.
             diagnostics::field("yaw", camera_.yaw)};
         emitter_.log(diagnostics::Severity::Info, kSceneSummary, "what one client's scene drew", fields);
+        emitter_.log(diagnostics::Severity::Info,
+                     kCastersSummary,
+                     "what cast shadows in one client's scene",
+                     {diagnostics::field("mostSunCasters", static_cast<std::uint64_t>(mostSunCasters_)),
+                      diagnostics::field("mostLampCasters", static_cast<std::uint64_t>(mostLampCasters_)),
+                      diagnostics::field("leftOut", castersLeftOut_),
+                      diagnostics::field("limit", static_cast<std::uint64_t>(settings_.limits.maximumModels))});
         if (eyeFramesQueued_ != 0) {
             emitter_.log(diagnostics::Severity::Info,
                          kEyesSummary,
@@ -1328,7 +1337,9 @@ private:
     std::uint64_t tick_ = 0;
     std::uint64_t overLimit_ = 0;
     std::size_t mostDraws_ = 0;
-    std::size_t mostCasters_ = 0;
+    std::size_t mostSunCasters_ = 0;
+    std::size_t mostLampCasters_ = 0;
+    std::uint64_t castersLeftOut_ = 0;
     /// The point and spot lights each frame lit with, culled, and left out
     /// at the limit; a cluster's lights past its limit.
     AntiAliasing antiAliasing_ = AntiAliasing::Taa;
