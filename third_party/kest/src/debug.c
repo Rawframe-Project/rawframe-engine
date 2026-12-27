@@ -29,7 +29,7 @@ static const KestSource *source_of(Debugger *held, int32_t entry) {
         return NULL;
     }
     const KestSource *said = held->build->module.functions[entry]->source;
-    return said != NULL ? said : &held->build->units.items[0].source;
+    return said != NULL ? said : held->build->units.items[0].source;
 }
 
 static uint32_t line_of(Debugger *held, int32_t entry, uint32_t offset) {
@@ -513,7 +513,7 @@ static bool break_at(Debugger *held, const char *in, uint32_t wanted) {
     // and line 13 of the standard library is not that. `break io.kest:13` is
     // how to mean the other one.
     const KestSource *root = held->build->units.count > 0
-                                 ? &held->build->units.items[0].source
+                                 ? held->build->units.items[0].source
                                  : NULL;
     for (uint32_t entry = 0; entry < held->build->module.count; entry++) {
         const KestSource *came_from = source_of(held, (int32_t)entry);
@@ -577,7 +577,7 @@ uint32_t kest_debugger_break(KestDebugger *held, const char *file,
 
 void kest_debugger_unbreak(KestDebugger *held, const char *file) {
     const KestSource *root = held->build->units.count > 0
-                                 ? &held->build->units.items[0].source
+                                 ? held->build->units.items[0].source
                                  : NULL;
     for (uint32_t i = held->count; i > 0; i--) {
         const KestSource *came_from =

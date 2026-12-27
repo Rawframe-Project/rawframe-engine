@@ -491,13 +491,17 @@ static const char *span_text(Compiler *compiler, KestSpan span) {
 
 static Local *local_called(Compiler *compiler, const char *name,
                            size_t length) {
-    for (uint16_t i = compiler->local_count; i > compiler->visible_floor; i--) {
+    Local *found = NULL;
+    uint16_t i = compiler->local_count;
+    for (; i > compiler->visible_floor && found == NULL; i--) {
         Local *local = &compiler->locals[i - 1];
         if (!local->hidden && kest_word_same(local->name, name, length)) {
-            return local;
+            found = local;
         }
     }
-    return NULL;
+    kest_diags_looked(compiler->program->diags,
+                      (uint32_t)(compiler->local_count - i));
+    return found;
 }
 
 static Local *find_local(Compiler *compiler, KestSpan span) {
@@ -3327,7 +3331,7 @@ static const KestDecl *declared_as(Compiler *compiler, const KestType *callee,
             continue;
         }
         for (uint32_t u = 0; u < compiler->units->count; u++) {
-            if (&compiler->units->items[u].source == symbol->source) {
+            if (compiler->units->items[u].source == symbol->source) {
                 *unit = &compiler->units->items[u];
                 return symbol->decl;
             }
@@ -3349,6 +3353,22 @@ static uint32_t function_depth(const KestDecl *decl) {
         most = held.items[i]->depth > most ? held.items[i]->depth : most;
     }
     return most;
+}
+
+// Which slots so many arguments go into: a list on the stack for the few that
+// most calls have, and one of its own where there are more. NULL where there
+// is no room for that.
+#define FEW_ARGUMENTS 16u
+static uint16_t *argument_slots(Compiler *compiler, uint16_t *few,
+                                uint32_t count) {
+    if (count <= FEW_ARGUMENTS) {
+        return few;
+    }
+    uint16_t *slots = KEST_ARENA_ARRAY(compiler->ir->arena, uint16_t, count);
+    if (slots == NULL) {
+        compiler->out_of_memory = true;
+    }
+    return slots;
 }
 
 static void compile_expansion(Compiler *compiler, const KestExpr *expr) {
@@ -3392,15 +3412,18 @@ static void compile_expansion(Compiler *compiler, const KestExpr *expr) {
     Expanding here;
     memset(&here, 0, sizeof here);
     here.outer = compiler->expanding;
-    uint16_t slots[16] = {0};
-    for (uint32_t i = 0;
-         i < expr->call.arg_count && i < 16 && i < callee->param_count &&
-         i < decl->function.param_count;
+    uint16_t few[FEW_ARGUMENTS] = {0};
+    uint16_t *slots = argument_slots(compiler, few, callee->param_count);
+    if (slots == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < expr->call.arg_count && i < callee->param_count &&
+                         i < decl->function.param_count;
          i++) {
         const KestType *wanted = callee->params[i];
         const KestExpr *argument = expr->call.args[i];
         KestSpan named = decl->function.params[i]->name;
-        const char *name = kest_span_text(&unit->source, named);
+        const char *name = kest_span_text(unit->source, named);
         if (wanted != NULL && wanted->block) {
             if (here.block_count == MOST_BLOCKS) {
                 refuse_limit(compiler, argument->span,
@@ -3456,7 +3479,7 @@ static void compile_expansion(Compiler *compiler, const KestExpr *expr) {
     KestType **was_types = NULL;
     uint32_t was_count = 0;
     bindings_kept(compiler, &was_names, &was_types, &was_count);
-    if (&unit->source != program->source && compiler->span_here.length == 0) {
+    if (unit->source != program->source && compiler->span_here.length == 0) {
         compiler->span_here = expr->span;
     }
     kest_program_in(program, unit);
@@ -3479,8 +3502,7 @@ static void compile_expansion(Compiler *compiler, const KestExpr *expr) {
     compiler->expansion_depth++;
     compiler->written_depth += added;
     for (uint32_t i = 0;
-         i < decl->function.param_count && i < 16 && i < callee->param_count;
-         i++) {
+         i < decl->function.param_count && i < callee->param_count; i++) {
         if (callee->params[i] != NULL && callee->params[i]->block) {
             continue;
         }
@@ -3531,9 +3553,13 @@ static void compile_block_call(Compiler *compiler, const KestExpr *expr,
     KestProgram *program = compiler->program;
     const KestLambda *lambda = bound->lambda->lambda;
     const KestType *block = bound->type;
-    uint16_t slots[16] = {0};
-    for (uint32_t i = 0;
-         i < expr->call.arg_count && i < 16 && i < block->param_count; i++) {
+    uint16_t few[FEW_ARGUMENTS] = {0};
+    uint16_t *slots = argument_slots(compiler, few, block->param_count);
+    if (slots == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < expr->call.arg_count && i < block->param_count;
+         i++) {
         uint16_t size = value_slots(block->params[i]);
         compile_expr(compiler, expr->call.args[i]);
         slots[i] = reserve_slot(compiler, size);
@@ -3566,8 +3592,8 @@ static void compile_block_call(Compiler *compiler, const KestExpr *expr,
     compiler->expanding = bound->expanding;
     kest_bind_types(program, bound->bound_names, bound->bound_types,
                     bound->bound_count);
-    for (uint32_t i = 0;
-         i < lambda->param_count && i < 16 && i < block->param_count; i++) {
+    for (uint32_t i = 0; i < lambda->param_count && i < block->param_count;
+         i++) {
         bind_local(compiler, lambda->params[i], slots[i], block->params[i]);
     }
     bool gives = block->result != NULL && block->result->tag != KEST_T_VOID;
@@ -3981,6 +4007,7 @@ static void try_failure(Compiler *compiler, const KestExpr *expr,
         fault(compiler, expr->span, "`try` on an enum with no `ok` case");
         return;
     }
+    kest_diags_looked(compiler->program->diags, made->case_count);
     // Kept for the rest of the body rather than given back after the value
     // is read out: what a case carries is known by the tag beside it, and a
     // name put where the tag was reads as any of the cases.
@@ -4008,18 +4035,15 @@ static void try_failure(Compiler *compiler, const KestExpr *expr,
         load_slots(compiler, held, made->slots, made, expr->span);
         give_back(compiler, gives, expr->span);
     } else {
+        // The last failure is the one left once the others were asked.
+        uint32_t left = made->case_count - (ok + 1 == made->case_count ? 2 : 1);
         for (uint32_t c = 0; c < made->case_count; c++) {
             if (c == ok) {
                 continue;
             }
             const KestVariantType *from = &made->cases[c];
             const KestVariantType *to = &gives->cases[c];
-            // The last failure is the one left once the others were asked.
-            bool last = true;
-            for (uint32_t later = c + 1; later < made->case_count; later++) {
-                last = last && later == ok;
-            }
-            bool test = !last || asks_the_last(made);
+            bool test = c != left || asks_the_last(made);
             uint32_t other = 0;
             if (test) {
                 other = ask_case(compiler, held, c, false, expr->span);
@@ -4053,7 +4077,7 @@ static void try_failure(Compiler *compiler, const KestExpr *expr,
             give_back(compiler, gives, expr->span);
             if (test) {
                 ir_lands(compiler, other);
-                if (last) {
+                if (c == left) {
                     emit_unreachable_case(compiler, expr->span);
                 }
             }
@@ -4595,8 +4619,8 @@ static void compile_match(Compiler *compiler, const KestExpr *expr) {
                     expr->span);
     }
 
-    uint32_t leaves[MAX_BREAKS];
-    uint32_t leave_count = 0;
+    // Where the arms leave it, as many as there are.
+    Exits leaves = {NULL, 0, 0};
     // How many arms left a value behind them, which is how many ways
     // there are of arriving at what the match is worth.
     uint16_t ways = 0;
@@ -4683,9 +4707,9 @@ static void compile_match(Compiler *compiler, const KestExpr *expr) {
         // And the last arm falls through to where the others meet, the
         // way an `if`'s second arm does: a branch from it would land on
         // the operation after itself.
-        if (!last && leave_count < MAX_BREAKS) {
-            leaves[leave_count++] = ir_go(compiler, expr->span);
-        } else if (last && next_count > 0) {
+        if (!last) {
+            take_exit(compiler, &leaves, ir_go(compiler, expr->span));
+        } else if (next_count > 0) {
             uint32_t past = ir_go(compiler, expr->span);
             for (uint32_t i = 0; i < next_count; i++) {
                 ir_lands(compiler, nexts[i]);
@@ -4698,9 +4722,7 @@ static void compile_match(Compiler *compiler, const KestExpr *expr) {
             ir_lands(compiler, nexts[i]);
         }
     }
-    for (uint32_t i = 0; i < leave_count; i++) {
-        ir_lands(compiler, leaves[i]);
-    }
+    land_exits(compiler, &leaves);
     stack_push(compiler, gives);
     if (ways > 0) {
         ir_emit(compiler, KEST_IR_MEET, expr->type, ways, expr->type, gives,
@@ -7389,7 +7411,7 @@ bool kest_compile(KestProgram *program, const KestUnits *units,
             two_of_one_name(program, instance->symbol, instance->decl->name);
             return false;
         }
-        chunk->source = &instance->unit->source;
+        chunk->source = instance->unit->source;
         // The generic's own declaration, which every copy of it shares: that
         // is what says the copies are copies rather than two functions of a
         // name.
@@ -7471,6 +7493,7 @@ bool kest_compile(KestProgram *program, const KestUnits *units,
         return false;
     }
     ir->scratches = program->scratches;
+    ir->diags = program->diags;
     ir->host_keeps = program->scratches && host_keeps(program, ir);
     // What each was written from, for a call that wants one written again.
     compiler.origin_count = module->count;

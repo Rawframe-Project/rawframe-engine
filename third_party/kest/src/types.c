@@ -125,7 +125,7 @@ static const char *qualified(KestProgram *program, KestSpan span) {
 
 void kest_program_in(KestProgram *program, const KestUnitInfo *unit) {
     program->unit = unit;
-    program->source = &unit->source;
+    program->source = unit->source;
     program->alias = unit->alias;
     program->module = unit->module;
 }
@@ -157,6 +157,20 @@ static const char *under_alias(KestProgram *program, const char *name,
     return out;
 }
 
+// Which import of the file a word names, or how many there are where it names
+// none. A file may write the same one over and over, so what is passed counts.
+static uint32_t import_called(KestProgram *program, const char *alias,
+                              size_t length) {
+    uint32_t count = program->unit == NULL ? 0 : program->unit->import_count;
+    uint32_t at = 0;
+    while (at < count &&
+           !kest_word_same(program->unit->imports[at], alias, length)) {
+        at++;
+    }
+    kest_diags_looked(program->diags, at);
+    return at;
+}
+
 // A name written with somebody else's module in front of it, under the whole
 // of what that module calls itself: `math.twice` in a file that imported
 // `a.math` is `a.math.twice`. NULL where the first part is not an alias this
@@ -182,11 +196,11 @@ static const char *under_import(KestProgram *program, const char *name,
     if (kest_word_same(program->alias, name, head)) {
         whole = program->module;
     }
-    for (uint32_t i = 0; whole == NULL && i < program->unit->import_count;
-         i++) {
-        if (kest_word_same(program->unit->imports[i], name, head)) {
-            whole = program->unit->import_paths[i];
-        }
+    if (whole == NULL) {
+        uint32_t at = import_called(program, name, head);
+        whole = at < program->unit->import_count
+                    ? program->unit->import_paths[at]
+                    : NULL;
     }
     if (whole == NULL || whole[0] == '\0') {
         return NULL;
@@ -291,9 +305,12 @@ static void type_index_put(KestProgram *program, uint32_t at) {
     }
     uint32_t mask = program->types_by_name_slots - 1;
     uint32_t slot = name_hash(name, strlen(name)) & mask;
+    uint32_t looked = 0;
     while (program->types_by_name[slot] != 0) {
         slot = (slot + 1u) & mask;
+        looked++;
     }
+    kest_diags_looked(program->diags, looked);
     program->types_by_name[slot] = at + 1u;
 }
 
@@ -309,10 +326,19 @@ static bool type_index_room(KestProgram *program) {
     if (made == NULL) {
         return false;
     }
+    uint32_t *was = program->types_by_name;
+    uint32_t was_slots = program->types_by_name_slots;
     program->types_by_name = made;
     program->types_by_name_slots = slots;
     for (uint32_t i = 0; i < program->type_count; i++) {
         type_index_put(program, i);
+        // Many of one name go past one another here, so this ends where the
+        // work does, with the table there was.
+        if (program->diags->worked_out) {
+            program->types_by_name = was;
+            program->types_by_name_slots = was_slots;
+            return false;
+        }
     }
     return true;
 }
@@ -348,12 +374,9 @@ void kest_import_reached_by(KestProgram *program, const char *alias,
     // which import put it in reach. Kept apart because the suggestion machine
     // asks the first of every name it offers, and a name offered is not a name
     // written.
-    for (uint32_t i = 0; i < program->unit->import_count; i++) {
-        const char *imported = program->unit->imports[i];
-        if (kest_word_same(imported, alias, length)) {
-            program->unit->import_reached[i] = true;
-            return;
-        }
+    uint32_t at = import_called(program, alias, length);
+    if (at < program->unit->import_count) {
+        program->unit->import_reached[at] = true;
     }
 }
 
@@ -368,12 +391,14 @@ bool kest_import_by_path(KestProgram *program, const char *module,
     }
     for (uint32_t i = 0; i < program->unit->import_count; i++) {
         if (kest_word_same(program->unit->import_paths[i], module, length)) {
+            kest_diags_looked(program->diags, i);
             if (program->unit->import_reached != NULL) {
                 program->unit->import_reached[i] = true;
             }
             return true;
         }
     }
+    kest_diags_looked(program->diags, program->unit->import_count);
     return false;
 }
 
@@ -397,13 +422,7 @@ bool kest_file_reaches(KestProgram *program, const char *alias, size_t length) {
     if (kest_word_same(program->alias, alias, length)) {
         return true;
     }
-    for (uint32_t i = 0; i < program->unit->import_count; i++) {
-        const char *imported = program->unit->imports[i];
-        if (kest_word_same(imported, alias, length)) {
-            return true;
-        }
-    }
-    return false;
+    return import_called(program, alias, length) < program->unit->import_count;
 }
 
 // A module is not a thing in the program: it is what the names under it have
@@ -422,24 +441,21 @@ const char *kest_module_for(KestProgram *program, const char *alias,
     if (program->unit == NULL) {
         return NULL;
     }
-    for (uint32_t i = 0; i < program->unit->import_count; i++) {
-        if (kest_word_same(program->unit->imports[i], alias, length)) {
-            return program->unit->import_paths[i];
-        }
-    }
-    return NULL;
+    uint32_t at = import_called(program, alias, length);
+    return at < program->unit->import_count ? program->unit->import_paths[at]
+                                            : NULL;
 }
 
-// Whether a registered name lives under a module a file wrote the word for.
-// The word is expanded first, because a name lives under the whole of its
-// module and what a file writes is the last part of it.
-static bool under_module_of(KestProgram *program, const char *whole,
-                            const char *name, size_t length) {
-    const char *module = kest_module_for(program, name, length);
-    if (module == NULL || module[0] == '\0') {
-        return kest_under_module(whole, name, length);
+// The whole of the module that a word in this file means, or the word where it
+// means none. A name lives under the whole of its module, and what a file
+// writes is the last part of it.
+static void whole_module(KestProgram *program, const char **name,
+                         size_t *length) {
+    const char *module = kest_module_for(program, *name, *length);
+    if (module != NULL && module[0] != '\0') {
+        *name = module;
+        *length = strlen(module);
     }
-    return kest_under_module(whole, module, strlen(module));
 }
 
 bool kest_under_module(const char *whole, const char *name, size_t length) {
@@ -454,9 +470,13 @@ bool kest_under_module(const char *whole, const char *name, size_t length) {
 const KestSymbol *kest_first_under(KestProgram *program, const char *name,
                                    size_t length) {
     const KestSymbol *any = NULL;
-    for (uint32_t i = 0; i < program->global_count; i++) {
+    whole_module(program, &name, &length);
+    uint32_t looked = 0;
+    for (uint32_t i = 0;
+         i < program->global_count && kest_diags_step(program->diags, &looked);
+         i++) {
         const KestSymbol *symbol = &program->globals[i];
-        if (!under_module_of(program, symbol->name, name, length) ||
+        if (!kest_under_module(symbol->name, name, length) ||
             kest_needs_import(program, symbol->name, strlen(symbol->name))) {
             continue;
         }
@@ -476,31 +496,31 @@ const KestSymbol *kest_first_under(KestProgram *program, const char *name,
 }
 
 bool kest_module_named(KestProgram *program, const char *name, size_t length) {
-    const char *module = kest_module_for(program, name, length);
-    if (module != NULL && module[0] != '\0') {
-        name = module;
-        length = strlen(module);
-    }
-    for (uint32_t i = 0; i < program->global_count; i++) {
+    whole_module(program, &name, &length);
+    // Each of them counts: a name that is no module is asked about by going
+    // over them all, as often as it is written.
+    bool named = false;
+    uint32_t looked = 0;
+    for (uint32_t i = 0; i < program->global_count && !named &&
+                         kest_diags_step(program->diags, &looked);
+         i++) {
         const char *whole = program->globals[i].name;
-        if (kest_under_module(whole, name, length) &&
-            !kest_needs_import(program, whole, strlen(whole))) {
-            return true;
-        }
+        named = kest_under_module(whole, name, length) &&
+                !kest_needs_import(program, whole, strlen(whole));
     }
     // A module may declare nothing but types, and a type is not a global. The
     // copies made since are not walked: one lives where the generic does, and
     // there may be thousands of them for every type that was declared.
     uint32_t declared = program->declared_types != 0 ? program->declared_types
                                                      : program->type_count;
-    for (uint32_t i = 0; i < declared; i++) {
+    for (uint32_t i = 0;
+         i < declared && !named && kest_diags_step(program->diags, &looked);
+         i++) {
         const char *whole = program->types[i]->name;
-        if (whole != NULL && kest_under_module(whole, name, length) &&
-            !kest_needs_import(program, whole, strlen(whole))) {
-            return true;
-        }
+        named = whole != NULL && kest_under_module(whole, name, length) &&
+                !kest_needs_import(program, whole, strlen(whole));
     }
-    return false;
+    return named;
 }
 
 bool kest_needs_import(KestProgram *program, const char *name, size_t length) {
@@ -541,9 +561,11 @@ bool kest_needs_import(KestProgram *program, const char *name, size_t length) {
         size_t reach = strlen(module);
         if (length > reach + 1 && name[reach] == '.' &&
             memcmp(name, module, reach) == 0) {
+            kest_diags_looked(program->diags, i);
             return false;
         }
     }
+    kest_diags_looked(program->diags, program->unit->import_count);
     return !kest_file_reaches(program, name, (size_t)(dot - name));
 }
 
@@ -580,7 +602,11 @@ static bool alias_index(KestProgram *program) {
             continue;
         }
         uint32_t slot = name_hash(alias, strlen(alias)) & mask;
+        uint32_t looked = 0;
         while (program->files_by_alias[slot] != 0) {
+            if (!kest_diags_step(program->diags, &looked)) {
+                return true;
+            }
             slot = (slot + 1u) & mask;
         }
         program->files_by_alias[slot] = i + 1u;
@@ -591,6 +617,12 @@ static bool alias_index(KestProgram *program) {
 bool kest_out_of_reach(KestProgram *program, const char *name, size_t length) {
     const char *dot = memchr(name, '.', length);
     if (dot == NULL || program->files == NULL) {
+        return false;
+    }
+    // What this file reaches is what the name means here, whatever modules of
+    // the same last part it has not imported hold.
+    if (kest_lookup_type(program, name, length) != NULL ||
+        kest_lookup_global(program, name, length) != NULL) {
         return false;
     }
     size_t head = (size_t)(dot - name);
@@ -616,6 +648,9 @@ bool kest_out_of_reach(KestProgram *program, const char *name, size_t length) {
                 return false;
             }
             which = next++;
+        }
+        if (!kest_diags_work(program->diags, 1)) {
+            return false;
         }
         const char *module = program->files->items[which].module;
         const char *alias = program->files->items[which].alias;
@@ -647,6 +682,7 @@ KestType *kest_find_type(KestProgram *program, const char *name,
     }
     uint32_t mask = program->types_by_name_slots - 1;
     uint32_t slot = name_hash(name, length) & mask;
+    kest_diags_letters(program->diags, length);
     uint32_t looked = 0;
     KestType *one = NULL;
     while (program->types_by_name[slot] != 0) {
@@ -783,9 +819,11 @@ static KestNames names_for(KestProgram *program, uint32_t count) {
 }
 
 // Puts the name at `at` of a list into the table, once it is known not to be
-// there.
-static void keep_name(const KestNames *names, uint32_t at, const char *name) {
-    if (names->slots == NULL) {
+// there. Finding that out counted what is gone past here, and what it answers
+// once the work is out is not known.
+static void keep_name(KestProgram *program, const KestNames *names, uint32_t at,
+                      const char *name) {
+    if (names->slots == NULL || program->diags->worked_out) {
         return;
     }
     uint32_t slot = name_hash(name, strlen(name)) & names->mask;
@@ -844,13 +882,16 @@ constants_of(KestProgram *program, const KestUnitInfo *info, uint32_t *count) {
             }
         }
         KestNames names = names_for(program, many);
-        for (uint32_t i = 0; names.slots != NULL && i < many; i++) {
+        bool going = names.slots != NULL;
+        for (uint32_t i = 0; going && i < many; i++) {
             KestSpan name = found[i]->name;
             uint32_t slot =
-                name_hash(kest_span_text(&info->source, name), name.length) &
+                name_hash(kest_span_text(info->source, name), name.length) &
                 names.mask;
-            while (names.slots[slot] != 0) {
+            uint32_t looked = 0;
+            while (going && names.slots[slot] != 0) {
                 slot = (slot + 1) & names.mask;
+                going = kest_diags_step(program->diags, &looked);
             }
             names.slots[slot] = i + 1;
         }
@@ -878,6 +919,7 @@ static const KestDecl *constant_called(KestProgram *program,
     uint32_t looked = 0;
     const KestDecl *found = NULL;
     uint32_t slot = tabled ? name_hash(name, length) & names->mask : 0;
+    kest_diags_letters(program->diags, length);
     while (found == NULL &&
            (tabled ? names->slots[slot] != 0 : looked < count)) {
         uint32_t at = tabled ? names->slots[slot] - 1 : looked;
@@ -913,16 +955,19 @@ static const KestDecl *constant_in_module(KestProgram *program,
                                           const char *name, uint32_t length,
                                           const KestSource **read_in) {
     const KestUnits *files = program->files;
-    for (uint32_t f = 0; files != NULL && f < files->count; f++) {
+    uint32_t looked = 0;
+    for (uint32_t f = 0; files != NULL && f < files->count &&
+                         kest_diags_step(program->diags, &looked);
+         f++) {
         const KestUnitInfo *info = &files->items[f];
         if (info->alias == NULL ||
             !kest_word_same(info->alias, module, module_length)) {
             continue;
         }
         const KestDecl *found =
-            constant_called(program, info, &info->source, name, length);
+            constant_called(program, info, info->source, name, length);
         if (found != NULL) {
-            *read_in = &info->source;
+            *read_in = info->source;
             return found;
         }
     }
@@ -2654,7 +2699,10 @@ static const char *nearest_type(KestProgram *program, const char *name,
     uint32_t best_distance = limit + 1;
 
     bool written_plain = memchr(name, '.', length) == NULL;
-    for (uint32_t i = 0; i < program->type_count; i++) {
+    uint32_t looked = 0;
+    for (uint32_t i = 0;
+         i < program->type_count && kest_diags_step(program->diags, &looked);
+         i++) {
         const char *candidate = program->types[i]->name;
         // A copy of a generic is named for what it was made with, and nobody
         // wrote that name: `Pair<i32, text>` is not what somebody meant to
@@ -3206,10 +3254,15 @@ static KestType *resolve_named(KestProgram *program, const KestTypeRef *ref) {
         // so the functions under a module may not be registered yet where a
         // type is asked for, which is the other reason to look here.
         const char *example = NULL;
-        for (uint32_t i = 0; i < program->type_count; i++) {
+        const char *module = name;
+        size_t reach = length;
+        whole_module(program, &module, &reach);
+        uint32_t looked = 0;
+        for (uint32_t i = 0; i < program->type_count &&
+                             kest_diags_step(program->diags, &looked);
+             i++) {
             const char *whole = program->types[i]->name;
-            if (whole != NULL &&
-                under_module_of(program, whole, name, length) &&
+            if (whole != NULL && kest_under_module(whole, module, reach) &&
                 !kest_needs_import(program, whole, strlen(whole))) {
                 example = whole;
                 break;
@@ -3249,8 +3302,12 @@ static KestType *resolve_named(KestProgram *program, const KestTypeRef *ref) {
     // And one this program has under a module this file has not asked for,
     // which is the same certainty a name of that kind is: not a spelling to
     // try, but the shape the reader has already written, in the file beside
-    // this one. Said before any spelling is guessed at.
-    for (uint32_t i = 0; i < program->type_count; i++) {
+    // this one. Said before any spelling is guessed at. The copies of a
+    // generic are gone over too, and there may be thousands.
+    uint32_t looked = 0;
+    for (uint32_t i = 0;
+         i < program->type_count && kest_diags_step(program->diags, &looked);
+         i++) {
         const KestType *other = program->types[i];
         const char *whole = other->name;
         if (whole == NULL) {
@@ -3969,6 +4026,9 @@ KestType *kest_resolve_type_ref(KestProgram *program, const KestTypeRef *ref) {
                 if (dot != NULL && declared == NULL) {
                     uint32_t named = (uint32_t)(dot - digits);
                     bool anywhere = false;
+                    kest_diags_looked(
+                        program->diags,
+                        program->files == NULL ? 0 : program->files->count);
                     for (uint32_t f = 0; program->files != NULL &&
                                          f < program->files->count && !anywhere;
                          f++) {
@@ -4430,29 +4490,33 @@ static uint32_t named_at(KestProgram *program, const KestNames *names,
     if (list == NULL || name == NULL) {
         return used;
     }
+    if (!kest_diags_letters(program->diags, length)) {
+        return used;
+    }
     uint32_t looked = 0;
     uint32_t found = used;
     if (names->slots == NULL) {
-        for (; looked < used; looked++) {
-            const char *there = name_in_list(list, wide, looked);
+        // One there was no room for a table of is gone over whole.
+        for (uint32_t at = 0;
+             at < used && kest_diags_step(program->diags, &looked); at++) {
+            const char *there = name_in_list(list, wide, at);
             if (there != NULL && kest_word_same(there, name, length)) {
-                found = looked;
+                found = at;
                 break;
             }
         }
     } else {
         uint32_t slot = name_hash(name, length) & names->mask;
-        while (names->slots[slot] != 0) {
+        while (names->slots[slot] != 0 &&
+               kest_diags_step(program->diags, &looked)) {
             uint32_t at = names->slots[slot] - 1;
             if (kest_word_same(name_in_list(list, wide, at), name, length)) {
                 found = at;
                 break;
             }
-            looked++;
             slot = (slot + 1) & names->mask;
         }
     }
-    kest_diags_looked(program->diags, looked);
     return found;
 }
 
@@ -4464,12 +4528,13 @@ bool kest_counted_with(KestProgram *program, const KestSymbol *symbol) {
     if (!program->counted_named) {
         program->counted_named = true;
         program->counted_names = names_for(program, count);
-        for (uint32_t i = 0; program->counted_names.slots != NULL && i < count;
+        for (uint32_t i = 0; program->counted_names.slots != NULL &&
+                             i < count && !program->diags->worked_out;
              i++) {
             const char *one = program->counted[i];
             if (named_at(program, &program->counted_names, program->counted,
                          wide, count, one, strlen(one)) == count) {
-                keep_name(&program->counted_names, i, one);
+                keep_name(program, &program->counted_names, i, one);
             }
         }
     }
@@ -4607,16 +4672,21 @@ static void index_put(KestProgram *program, uint32_t at) {
     const char *name = program->globals[at].name;
     uint32_t mask = program->by_name_slots - 1;
     uint32_t slot = name_hash(name, strlen(name)) & mask;
+    uint32_t looked = 0;
     while (program->by_name[slot] != 0) {
         slot = (slot + 1) & mask;
+        looked++;
     }
+    kest_diags_looked(program->diags, looked);
     program->by_name[slot] = at + 1;
 }
 
 // The same for where a declaration is written. A place is a file and an
-// offset in it, and the two together are one name for one declaration.
+// offset in it, and the two together are one name for one declaration. Out of
+// what the file says rather than where it is held: how many slots are gone past
+// is counted, and the count is the same on every run.
 static uint32_t place_hash(const KestSource *source, uint32_t offset) {
-    uint64_t mixed = (uint64_t)(uintptr_t)source * 1099511628211u;
+    uint64_t mixed = source->mark * 1099511628211u;
     mixed ^= (uint64_t)offset * 2654435761u;
     return (uint32_t)(mixed ^ (mixed >> 32));
 }
@@ -4628,9 +4698,12 @@ static void place_put(KestProgram *program, uint32_t at) {
     const KestSymbol *one = &program->globals[at];
     uint32_t mask = program->by_place_slots - 1;
     uint32_t slot = place_hash(one->source, one->span.offset) & mask;
+    uint32_t looked = 0;
     while (program->by_place[slot] != 0) {
         slot = (slot + 1u) & mask;
+        looked++;
     }
+    kest_diags_looked(program->diags, looked);
     program->by_place[slot] = at + 1u;
 }
 
@@ -4644,10 +4717,17 @@ static bool place_room(KestProgram *program) {
     if (made == NULL) {
         return false;
     }
+    uint32_t *was = program->by_place;
+    uint32_t was_slots = program->by_place_slots;
     program->by_place = made;
     program->by_place_slots = slots;
     for (uint32_t i = 0; i < program->global_count; i++) {
         place_put(program, i);
+        if (program->diags->worked_out) {
+            program->by_place = was;
+            program->by_place_slots = was_slots;
+            return false;
+        }
     }
     return true;
 }
@@ -4666,10 +4746,17 @@ static bool index_room(KestProgram *program) {
     if (made == NULL) {
         return false;
     }
+    uint32_t *was = program->by_name;
+    uint32_t was_slots = program->by_name_slots;
     program->by_name = made;
     program->by_name_slots = slots;
     for (uint32_t i = 0; i < program->global_count; i++) {
         index_put(program, i);
+        if (program->diags->worked_out) {
+            program->by_name = was;
+            program->by_name_slots = was_slots;
+            return false;
+        }
     }
     index_agrees(program, "a bigger index");
     return true;
@@ -4729,7 +4816,10 @@ static uint32_t under_one_name(KestProgram *program, const char *name,
     // seventeenth.
     uint32_t mask = program->by_name_slots - 1;
     uint32_t slot = name_hash(name, length) & mask;
+    kest_diags_letters(program->diags, length);
+    uint32_t looked = 0;
     while (program->by_name[slot] != 0) {
+        looked++;
         KestSymbol *one = &program->globals[program->by_name[slot] - 1];
         if (kest_word_same(one->name, name, length) &&
             one->type->tag == KEST_T_FN) {
@@ -4740,6 +4830,7 @@ static uint32_t under_one_name(KestProgram *program, const char *name,
         }
         slot = (slot + 1) & mask;
     }
+    kest_diags_looked(program->diags, looked);
     return count;
 }
 
@@ -4885,14 +4976,18 @@ KestSymbol *kest_symbol_at(KestProgram *program, const KestSource *source,
     }
     uint32_t mask = program->by_place_slots - 1;
     uint32_t slot = place_hash(source, span.offset) & mask;
-    while (program->by_place[slot] != 0) {
-        KestSymbol *one = &program->globals[program->by_place[slot] - 1u];
+    uint32_t looked = 0;
+    KestSymbol *one = NULL;
+    for (; program->by_place[slot] != 0; looked++) {
+        one = &program->globals[program->by_place[slot] - 1u];
         if (one->source == source && one->span.offset == span.offset) {
-            return one;
+            break;
         }
+        one = NULL;
         slot = (slot + 1u) & mask;
     }
-    return NULL;
+    kest_diags_looked(program->diags, looked);
+    return one;
 }
 
 KestSymbol *kest_find_global(KestProgram *program, const char *name,
@@ -4906,6 +5001,7 @@ KestSymbol *kest_find_global(KestProgram *program, const char *name,
     // out.
     uint32_t mask = program->by_name_slots - 1;
     uint32_t slot = name_hash(name, length) & mask;
+    kest_diags_letters(program->diags, length);
     uint32_t looked = 0;
     KestSymbol *one = NULL;
     while (program->by_name[slot] != 0) {
@@ -4987,7 +5083,11 @@ static bool add_global_value(KestProgram *program, const char *name,
         KestSymbol **all =
             kest_overloads(program, name, strlen(name), held, 32, &count);
         existing = NULL;
-        for (uint32_t i = 0; i < count; i++) {
+        // Each of them is held to this one, and what both take is what that
+        // is as long as.
+        bool going = kest_diags_work(
+            program->diags, (uint64_t)count * (4u + type->param_count) / 8u);
+        for (uint32_t i = 0; going && i < count; i++) {
             if (same_parameters(all[i]->type, type)) {
                 existing = all[i];
                 break;
@@ -5155,7 +5255,7 @@ static bool resolve_struct_fields(KestProgram *program, const KestUnit *unit) {
             }
 
             members[used].name = field_name;
-            keep_name(&listed, used, field_name);
+            keep_name(program, &listed, used, field_name);
             members[used].type = kest_resolve_type_ref(program, field->type);
             members[used].span = field->name;
             members[used].own = field->own.length != 0;
@@ -5813,7 +5913,7 @@ static bool resolve_flags_cases(KestProgram *program, const KestUnit *unit) {
                 continue;
             }
             cases[used].name = case_name;
-            keep_name(&listed, used, case_name);
+            keep_name(program, &listed, used, case_name);
             cases[used].span = written->name;
             cases[used].payload_count = 0;
             cases[used].payload =
@@ -5970,7 +6070,7 @@ static bool resolve_enum_cases(KestProgram *program, const KestUnit *unit) {
 
             uint32_t held = written->payload_count;
             cases[used].name = case_name;
-            keep_name(&listed, used, case_name);
+            keep_name(program, &listed, used, case_name);
             cases[used].span = written->name;
             cases[used].ok = written->ok;
             cases[used].payload_count = held;
@@ -6164,6 +6264,7 @@ bool kest_unify(KestProgram *program, const KestType *declared,
             if (strcmp(names[i], declared->name) != 0) {
                 continue;
             }
+            kest_diags_looked(program->diags, i);
             if (bindings[i] == NULL) {
                 bindings[i] = kest_held_as(program, (KestType *)given);
                 return bindings[i] != NULL;
@@ -6329,9 +6430,10 @@ static uint32_t binding_hash(const KestType *type) {
     return hash;
 }
 
+// And of what, by where it is written, for what `place_hash` says.
 static uint32_t use_hash(const KestDecl *decl, KestType **bindings,
                          uint32_t count) {
-    uint64_t mixed = (uint64_t)(uintptr_t)decl * 1099511628211u;
+    uint64_t mixed = (uint64_t)decl->name.offset * 1099511628211u;
     mixed ^= (uint64_t)count * 2654435761u;
     for (uint32_t i = 0; i < count; i++) {
         mixed = mixed * 31u + binding_hash(bindings[i]);
@@ -6357,14 +6459,16 @@ static uint32_t use_slot(const KestProgram *program, const KestDecl *decl,
                          KestType **bindings, uint32_t count) {
     uint32_t mask = program->instances_by_use_slots - 1;
     uint32_t slot = use_hash(decl, bindings, count) & mask;
-    while (program->instances_by_use[slot] != 0) {
+    uint32_t looked = 0;
+    for (; program->instances_by_use[slot] != 0; looked++) {
         const KestInstance *held =
             &program->instances[program->instances_by_use[slot] - 1u];
         if (same_use(held, decl, bindings, count)) {
-            return slot;
+            break;
         }
         slot = (slot + 1u) & mask;
     }
+    kest_diags_looked(program->diags, looked);
     return slot;
 }
 
@@ -6379,12 +6483,19 @@ static bool use_room(KestProgram *program) {
     if (made == NULL) {
         return false;
     }
+    uint32_t *was = program->instances_by_use;
+    uint32_t was_slots = program->instances_by_use_slots;
     program->instances_by_use = made;
     program->instances_by_use_slots = slots;
     for (uint32_t i = 0; i < program->instance_count; i++) {
         const KestInstance *one = &program->instances[i];
         uint32_t slot = use_slot(program, one->decl, one->bindings, one->count);
         program->instances_by_use[slot] = i + 1u;
+        if (program->diags->worked_out) {
+            program->instances_by_use = was;
+            program->instances_by_use_slots = was_slots;
+            return false;
+        }
     }
     return true;
 }
@@ -6534,7 +6645,7 @@ static bool declare_functions(KestProgram *program, const KestUnit *unit) {
                 named_at(program, &listed, param_names, sizeof *param_names, p,
                          param_name, strlen(param_name));
             if (seen == p) {
-                keep_name(&listed, p, param_name);
+                keep_name(program, &listed, p, param_name);
             } else if (param_name[0] != '\0') {
                 const KestField *earlier = decl->function.params[seen];
                 kest_diags_add(program->diags, KEST_SEVERITY_ERROR, "K0305",
@@ -6652,7 +6763,10 @@ const char *kest_nearest_member(KestProgram *program, const KestType *type,
     const char *best = NULL;
     uint32_t best_distance = limit + 1;
 
-    for (uint32_t i = 0; i < type->member_count; i++) {
+    uint32_t looked = 0;
+    for (uint32_t i = 0;
+         i < type->member_count && kest_diags_step(program->diags, &looked);
+         i++) {
         const char *candidate = type->members[i].name;
         uint32_t distance = kest_word_distance(name, length, candidate,
                                                strlen(candidate), limit);
@@ -6767,11 +6881,22 @@ bool kest_type_equal(const KestType *a, const KestType *b) {
 // written in a file could mean either of them. A program holding two modules
 // under one last part is fine; a file reaching two of them is not, and the
 // file is where the fix goes.
-static const KestUnitInfo *one_file_reaches_both(const KestUnits *units,
+static const KestUnitInfo *one_file_reaches_both(KestDiags *diags,
+                                                 const KestUnits *units,
+                                                 const bool *reaches_two,
                                                  const KestUnitInfo *first,
                                                  const KestUnitInfo *second) {
+    if (!kest_diags_looked(diags, units->count)) {
+        return NULL;
+    }
     for (uint32_t u = 0; u < units->count; u++) {
         const KestUnitInfo *file = &units->items[u];
+        if (!reaches_two[u]) {
+            continue;
+        }
+        if (!kest_diags_looked(diags, file->import_count)) {
+            return NULL;
+        }
         bool saw_first = strcmp(file->module, first->module) == 0;
         bool saw_second = strcmp(file->module, second->module) == 0;
         for (uint32_t k = 0; k < file->import_count; k++) {
@@ -6789,6 +6914,99 @@ static const KestUnitInfo *one_file_reaches_both(const KestUnits *units,
     return NULL;
 }
 
+// Which files reach two modules under one last part, their own among them, or
+// NULL where none does, which is nearly every program. Read off what each file
+// imports, so that the modules are held to each other only where there is one.
+// Every file where two of them say they are one module, which only files named
+// side by side can. `ok` is false where there was no room to ask. Where the
+// work runs out none does, since nothing is said of the program then.
+static const bool *reach_two(KestArena *arena, KestDiags *diags,
+                             const KestUnits *units, bool *ok) {
+    bool *found = KEST_ARENA_ARRAY(arena, bool, units->count + 1);
+    uint32_t most = units->count;
+    for (uint32_t u = 0; u < units->count; u++) {
+        most = units->items[u].import_count > most
+                   ? units->items[u].import_count
+                   : most;
+    }
+    uint32_t room = 8;
+    while (room < (most + 1) * 2) {
+        room *= 2;
+    }
+    // One past an import, where the first is the file's own module.
+    uint32_t *slots = KEST_ARENA_ARRAY(arena, uint32_t, room);
+    *ok = found != NULL && slots != NULL;
+    if (!*ok) {
+        return NULL;
+    }
+    bool any = false;
+    uint32_t looked = 0;
+    for (uint32_t u = 0; u < units->count; u++) {
+        const KestUnitInfo *file = &units->items[u];
+        uint32_t used = 8;
+        while (used < (file->import_count + 1) * 2) {
+            used *= 2;
+        }
+        memset(slots, 0, used * sizeof *slots);
+        found[u] = false;
+        for (uint32_t k = 0; k <= file->import_count && !found[u]; k++) {
+            if (!kest_diags_step(diags, &looked)) {
+                return NULL;
+            }
+            const char *alias = k == 0 ? file->alias : file->imports[k - 1];
+            const char *whole =
+                k == 0 ? file->module : file->import_paths[k - 1];
+            uint32_t slot = kest_name_hash(alias, strlen(alias)) & (used - 1);
+            while (alias[0] != '\0' && slots[slot] != 0) {
+                if (!kest_diags_step(diags, &looked)) {
+                    return NULL;
+                }
+                uint32_t was = slots[slot] - 1;
+                if (strcmp(was == 0 ? file->alias : file->imports[was - 1],
+                           alias) == 0) {
+                    found[u] = strcmp(was == 0 ? file->module
+                                               : file->import_paths[was - 1],
+                                      whole) != 0;
+                    break;
+                }
+                slot = (slot + 1) & (used - 1);
+            }
+            if (alias[0] != '\0' && slots[slot] == 0) {
+                slots[slot] = k + 1;
+            }
+        }
+        any = any || found[u];
+    }
+
+    bool twice = false;
+    memset(slots, 0, room * sizeof *slots);
+    for (uint32_t u = 0; u < units->count && !twice; u++) {
+        const char *module = units->items[u].module;
+        if (!kest_diags_step(diags, &looked)) {
+            return NULL;
+        }
+        if (module[0] == '\0') {
+            continue;
+        }
+        uint32_t slot = kest_name_hash(module, strlen(module)) & (room - 1);
+        while (slots[slot] != 0) {
+            if (!kest_diags_step(diags, &looked)) {
+                return NULL;
+            }
+            if (strcmp(units->items[slots[slot] - 1].module, module) == 0) {
+                twice = true;
+                break;
+            }
+            slot = (slot + 1) & (room - 1);
+        }
+        slots[slot] = u + 1;
+    }
+    for (uint32_t u = 0; twice && u < units->count; u++) {
+        found[u] = true;
+    }
+    return any || twice ? found : NULL;
+}
+
 // Where a file wrote the import that named this module, so a refusal about a
 // file can point at the line the reader has to change rather than at a module
 // declaration somewhere else. The module's own line where the file is the
@@ -6800,7 +7018,7 @@ static KestSpan where_imported(const KestUnitInfo *file,
         if (decl->kind != KEST_DECL_IMPORT && decl->kind != KEST_DECL_MODULE) {
             continue;
         }
-        const char *written = kest_span_text(&file->source, decl->name);
+        const char *written = kest_span_text(file->source, decl->name);
         if (decl->name.length == strlen(named->module) &&
             strncmp(written, named->module, decl->name.length) == 0) {
             return decl->name;
@@ -6846,9 +7064,21 @@ bool kest_check(KestArena *arena, KestDiags *diags, const KestUnits *units,
     // happen is one *file* writing `math.` and meaning either of them, which
     // is what the walk below looks for: two modules a file imports whose last
     // parts are the same, and not the same last part across the program.
-    for (uint32_t i = 0; i < units->count; i++) {
+    KestArena *asking = kest_arena_new();
+    bool asked = false;
+    const bool *reaches_two =
+        asking == NULL ? NULL : reach_two(asking, diags, units, &asked);
+    if (!asked) {
+        kest_arena_free(asking);
+        kest_diags_starve(diags);
+        return false;
+    }
+    for (uint32_t i = 0; reaches_two != NULL && i < units->count; i++) {
         if (units->items[i].alias[0] == '\0') {
             continue;
+        }
+        if (!kest_diags_looked(diags, i)) {
+            break;
         }
         for (uint32_t j = 0; j < i; j++) {
             if (strcmp(units->items[i].alias, units->items[j].alias) != 0) {
@@ -6861,10 +7091,11 @@ bool kest_check(KestArena *arena, KestDiags *diags, const KestUnits *units,
             // meaning either, so this is a refusal about a file rather than
             // about the program.
             const KestUnitInfo *reaching = one_file_reaches_both(
-                units, &units->items[i], &units->items[j]);
+                diags, units, reaches_two, &units->items[i], &units->items[j]);
             if (reaching == NULL) {
                 continue;
             }
+            kest_diags_looked(diags, reaching->unit.count);
             // The one that can be changed is the one to point at. A `std`
             // module is the library's and is not the reader's to rename, so
             // when one of the two is that, the other one is where the message
@@ -6882,7 +7113,7 @@ bool kest_check(KestArena *arena, KestDiags *diags, const KestUnits *units,
             // last part are fine everywhere else.
             KestSpan at_first = where_imported(reaching, first);
             KestSpan at_second = where_imported(reaching, second);
-            kest_diags_in(diags, &reaching->source);
+            kest_diags_in(diags, reaching->source);
             kest_diags_add(diags, KEST_SEVERITY_ERROR, "K0328",
                            at_first.length > 0 ? at_first : module_span(first),
                            "this file reaches two modules called `%s`",
@@ -6896,12 +7127,13 @@ bool kest_check(KestArena *arena, KestDiags *diags, const KestUnits *units,
                                      "either of them, so one of the two has "
                                      "to be called something else",
                                first->alias);
-            kest_diags_note(diags, &reaching->source,
+            kest_diags_note(diags, reaching->source,
                             at_second.length > 0 ? at_second
                                                  : module_span(second),
                             "the other one");
         }
     }
+    kest_arena_free(asking);
 
     // Every struct in every file is registered before any field is resolved,
     // so a type may name one declared in a file that has not been read yet as

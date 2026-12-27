@@ -272,7 +272,7 @@ static const char *piece(KestArena *arena, const char *bytes, size_t length) {
 
 bool kest_doc(const KestUnitInfo *file, KestArena *arena,
               const KestDiags *diags, bool json, FILE *out) {
-    const KestSource *source = &file->source;
+    const KestSource *source = file->source;
     const KestUnit *unit = &file->unit;
     Remarks remarks;
     if (!remarks_read(&remarks, source, arena)) {

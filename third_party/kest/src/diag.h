@@ -370,10 +370,28 @@ static inline bool kest_diags_looked(KestDiags *diags, uint32_t steps) {
     return steps < 8 || kest_diags_work(diags, steps / 8);
 }
 
+// The same a step at a time, and whether to take it, for the condition of a
+// loop: one whose steps go over something themselves has to end where the work
+// does, and with this it cannot count without asking. `steps` is nought before
+// the first. One that only compares may count what it went over once it is
+// done.
+static inline bool kest_diags_step(KestDiags *diags, uint32_t *steps) {
+    if (diags == NULL) {
+        return true;
+    }
+    return ++*steps % 8 == 0 ? kest_diags_work(diags, 1) : !diags->worked_out;
+}
+
 // And for going over the slots of a value or a frame, each of which is far less
 // than that. A narrow one is part of what the instruction itself counts.
 static inline bool kest_diags_slots(KestDiags *diags, uint32_t slots) {
     return slots < 32 || kest_diags_work(diags, slots / 32);
+}
+
+// And for the letters of a name that is looked up, each of which is gone over.
+// One of a usual length is part of what naming something counts.
+static inline bool kest_diags_letters(KestDiags *diags, size_t letters) {
+    return letters < 64 || kest_diags_work(diags, letters / 64);
 }
 
 // Whether what was meant by a name that is not there is to be looked for among

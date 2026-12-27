@@ -649,6 +649,7 @@ static uint32_t enum_number(Verifying *v, const KestType *type) {
 // What a slot says of a function type that nothing laid out, or nought where
 // there is no room for it.
 static uint32_t function_named(Verifying *v, const KestType *type) {
+    kest_diags_looked(v->diags, v->function_count);
     for (uint32_t i = 0; i < v->function_count; i++) {
         if (one_type(v->functions[i], type)) {
             return NAMED | (i + 1);
@@ -6234,14 +6235,16 @@ bool kest_module_prove(const KestModule *module, KestArena *arena,
         return false;
     }
 
-    for (uint32_t i = 0; i < module->count; i++) {
-        for (int about = 0; about < 3; about++) {
+    // One promise after another, and a function once for each: what a body
+    // before it reached and found kept is kept for whoever reaches it next.
+    for (int about = 0; about < 3; about++) {
+        memset(state, 0, module->count);
+        for (uint32_t i = 0; i < module->count; i++) {
             if (!(about == 2   ? module->functions[i]->deterministic
                   : about == 1 ? module->functions[i]->no_host
                                : module->functions[i]->no_alloc)) {
                 continue;
             }
-            memset(state, 0, module->count);
             uint32_t where = 0;
             int32_t at = breaks_in(module, i, state, inside, &where, about);
             if (at < 0) {
