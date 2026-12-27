@@ -112,6 +112,13 @@ struct SoundsStatistics {
     std::uint64_t idled = 0;
 };
 
+/// When a play begins, as a mixer frame (`Mixer::clock`; nought for at once), and
+/// how many seconds into its sound; a loop goes round.
+struct Begin {
+    std::uint64_t on = 0;
+    double into = 0;
+};
+
 class Sounds {
 public:
     [[nodiscard]] static result::Result<std::unique_ptr<Sounds>>
@@ -145,10 +152,10 @@ public:
     /// its next play.
     [[nodiscard]] std::vector<std::size_t> takeIdle();
 
-    /// Plays sound `sound`, at `at` if it is spatial, from mixer frame `on`
-    /// (`Mixer::clock`; nought for at once). Refuses a play its full
-    /// concurrency set turns away, one without a voice that may not go
-    /// virtual, and one of an on-demand sound before its variants are all
+    /// Plays sound `sound`, at `at` if it is spatial, from where and when `begin`
+    /// says. Refuses a play its full concurrency set turns away, one without a
+    /// voice that may not go virtual, one that begins past the sound's end
+    /// (`OutOfRange`), and one of an on-demand sound before its variants are all
     /// in (`NotLoaded`). `given` are the values of its first
     /// parameters; the others have the ones it gives them. One gone virtual
     /// before its frame begins at once when it comes back.
@@ -156,7 +163,7 @@ public:
                                                 std::optional<Position> at = std::nullopt,
                                                 std::optional<Position> facing = std::nullopt,
                                                 const GivenParameters& given = {},
-                                                std::uint64_t on = 0);
+                                                const Begin& begin = {});
     /// Fades it out over `fade` seconds, from mixer frame `on` (nought for
     /// at once); a virtual one ends at once.
     void stop(Instance instance, float fade = 0, std::uint64_t on = 0);

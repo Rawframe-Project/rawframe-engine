@@ -7,10 +7,12 @@
 #include "rawframe/document/errors.h"
 #include "rawframe/test/test.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -134,21 +136,28 @@ struct Player {
     std::unique_ptr<Sounds> sounds;
     std::unique_ptr<Music> music;
     std::vector<float> left;
+    /// How far the World's time is ahead of the mixer's, in seconds.
+    std::optional<double> world;
 
-    Player() {
+    /// `music` read, its stems constant, or with `change` made to each sound.
+    explicit Player(const std::string& text = std::string{kMusic}, void (*change)(LoadedSound&) = nullptr) {
         layout.buses.push_back(Bus{.id = 1, .name = "master", .role = Role::Master, .parent = 0});
         mixer = *Mixer::create(layout, {});
         sounds = *Sounds::create(*mixer, layout, {});
         // A bar at 120 a minute is two seconds: 96,000 frames; a beat
         // 24,000.
-        const std::vector<std::size_t> kStems = {*sounds->add(constant(0.2F, 96'000)),
-                                                 *sounds->add(constant(0.1F, 96'000)),
-                                                 *sounds->add(constant(0.4F, 96'000)),
-                                                 *sounds->add(constant(0.8F, 24'000))};
-        auto read = readMusic(kMusic);
+        std::vector<std::size_t> stems;
+        for (LoadedSound sound :
+             {constant(0.2F, 96'000), constant(0.1F, 96'000), constant(0.4F, 96'000), constant(0.8F, 24'000)}) {
+            if (change != nullptr) {
+                change(sound);
+            }
+            stems.push_back(*sounds->add(std::move(sound)));
+        }
+        auto read = readMusic(text);
         RAWFRAME_EXPECT(read.has_value());
         if (read.has_value()) {
-            music = *Music::create(*sounds, *mixer, std::move(*read), kStems);
+            music = *Music::create(*sounds, *mixer, std::move(*read), stems);
             music->update(0);
         }
     }
@@ -161,8 +170,26 @@ struct Player {
                 left.push_back(out[frame * 2]);
             }
             sounds->update(0.01F);
+            show();
             music->update(0.01F);
         }
+    }
+
+    /// What the World shows now, to the music.
+    void show() const {
+        if (world) {
+            music->worldAt((static_cast<double>(mixer->clock()) / 48'000) + *world);
+        }
+    }
+
+    /// The largest step from one sample to the next, `from` one frame `until`
+    /// another.
+    [[nodiscard]] float steepest(std::size_t from, std::size_t until) const {
+        float most = 0;
+        for (std::size_t frame = from; frame < until; ++frame) {
+            most = std::max(most, std::abs(left[frame + 1] - left[frame]));
+        }
+        return most;
     }
 };
 
@@ -325,14 +352,20 @@ RAWFRAME_TEST(FromSilenceMusicKeepsTheWorldsBar) {
     player.run(4800);
     // The World's grid 1.5 s into a two-second bar: calm begins half a
     // second on, at frame 28,800.
-    RAWFRAME_EXPECT(player.music->play("calm", 1.5));
+    const auto kShown = [&player](double run) {
+        player.world = run - (static_cast<double>(player.mixer->clock()) / 48'000);
+        player.show();
+    };
+    kShown(1.5);
+    RAWFRAME_EXPECT(player.music->play("calm", 0));
     player.music->update(0);
     player.run(33'600);
     RAWFRAME_EXPECT(player.left[28'799] == 0 && near(player.left[28'800], heard(0.3F)));
     player.music->stop(0);
     player.run(43'200);
     // 1.99 s in: a bar's start too near for the margin, so the next one.
-    RAWFRAME_EXPECT(player.music->play("calm", 1.99));
+    kShown(1.99);
+    RAWFRAME_EXPECT(player.music->play("calm", 0));
     player.music->update(0);
     player.run(43'200 + 480 + 96'000 + 4800);
     RAWFRAME_EXPECT(player.left[43'200 + 480 + 96'000 - 1] == 0 &&
@@ -342,11 +375,141 @@ RAWFRAME_TEST(FromSilenceMusicKeepsTheWorldsBar) {
     // More than a bar before the grid begins: calm begins with it. Asked
     // for near its start, before a frame of it sounds, chase takes its place
     // there; and nothing begins of what silence was asked for meanwhile.
-    RAWFRAME_EXPECT(player.music->play("calm", -2.5));
+    kShown(-2.5);
+    RAWFRAME_EXPECT(player.music->play("calm", 0));
     player.run(268'800);
     RAWFRAME_EXPECT(player.music->play("chase"));
     player.run(278'400);
     RAWFRAME_EXPECT(player.left[273'599] == 0 && near(player.left[273'600], heard(0.4F * 0.70795F)));
+    // A shuffled playlist begins on the bars of the clip it plays first: 0.3 s
+    // into the World's, the hit's next is at half a second, calm's at two.
+    std::string shuffled = with("        \"chase\"\n      ]", "        \"hit\"\n      ],\n      \"shuffle\": true");
+    Player random{shuffled};
+    bool calm = false;
+    bool hit = false;
+    for (int start = 0; start < 12 && random.music != nullptr; ++start) {
+        const std::uint64_t kAsked = random.mixer->clock();
+        random.world = 0.3 - (static_cast<double>(kAsked) / 48'000);
+        random.show();
+        RAWFRAME_EXPECT(random.music->play("round", 0));
+        random.music->update(0);
+        random.run(kAsked + 105'600);
+        const bool kHit = random.left[kAsked + 14'400] != 0;
+        (kHit ? hit : calm) = true;
+        const std::size_t kFrom = kAsked + (kHit ? 9600 : 81'600);
+        RAWFRAME_EXPECT(random.left[kFrom - 1] == 0 && random.left[kFrom + 9600] != 0);
+        random.music->stop(0);
+        random.run(random.mixer->clock() + 9600);
+    }
+    RAWFRAME_EXPECT(calm && hit);
+}
+
+RAWFRAME_TEST(MusicGoesBackToTheWorldsBars) {
+    // Stems that say where in their bar they are: from 0.1 up to 0.9 of what is
+    // heard, a step up at each start.
+    const auto kSlope = [](LoadedSound& sound) {
+        auto clip = std::make_shared<Clip>(*sound.clips[0]);
+        for (std::size_t frame = 0; frame < clip->samples.size(); ++frame) {
+            clip->samples[frame] = 0.3F * (0.1F + (0.8F * static_cast<float>(frame) / 96'000.0F));
+        }
+        sound.clips[0] = std::move(clip);
+    };
+    const auto kPlace = [](const Player& player, std::uint64_t frame) {
+        return ((player.left[frame] / heard(0.6F)) - 0.1F) / 0.8F * 96'000.0F;
+    };
+    for (const bool kResync : {false, true}) {
+        Player player{kResync ? with("\"clips\": [\n        \"calm\",\n        \"chase\"\n      ]\n    }\n  ]",
+                                     "\"clips\": [\n        \"calm\",\n        \"chase\"\n      ]\n    }\n  ],\n  "
+                                     "\"resync\": true")
+                              : std::string{kMusic},
+                      kSlope};
+        if (player.music == nullptr) {
+            return;
+        }
+        // Bars at frames 0, 96,000 and so on.
+        player.world = 0;
+        player.run(4800);
+        RAWFRAME_EXPECT(player.music->play("calm", 0));
+        player.run(200'000);
+        RAWFRAME_EXPECT(std::abs(kPlace(player, 199'000) - 7000) < 20);
+        // The World 10 ms ahead, as two clocks come to be: the next clip begins
+        // so much sooner.
+        player.world = 0.01;
+        player.run(300'000);
+        RAWFRAME_EXPECT(std::abs(kPlace(player, 299'000) - 11'480) < 240);
+        // The World stood for 0.7 s, the music did not. It plays on by its own
+        // bars, unless its document has it go back: then on the next beat, a
+        // second after the World went on, where the World is.
+        for (int step = 0; step < 70; ++step) {
+            player.run(player.mixer->clock() + 480);
+            *player.world -= 0.01;
+        }
+        const std::uint64_t kWentOn = player.mixer->clock();
+        player.run(kWentOn + 87'000);
+        const auto kFrame = static_cast<double>(player.mixer->clock() - 1);
+        const double kWorld = std::fmod(kFrame + (*player.world * 48'000), 96'000);
+        const double kOwn = std::fmod(kFrame + 480, 96'000);
+        const float kHeard = kPlace(player, player.mixer->clock() - 1);
+        std::printf("resync %d: heard at %.0f, the World at %.0f, its own bars at %.0f\n",
+                    kResync ? 1 : 0,
+                    static_cast<double>(kHeard),
+                    kWorld,
+                    kOwn);
+        RAWFRAME_EXPECT(std::abs(kHeard - (kResync ? kWorld : kOwn)) < 240);
+        RAWFRAME_EXPECT(player.music->statistics().takenUp == (kResync ? 1 : 0));
+        // Between one start of the clip and the next it fell where it was and rose where it went,
+        // with no click.
+        RAWFRAME_EXPECT(player.steepest(kWentOn + 55'000, kWentOn + 83'000) < 0.002F);
+    }
+}
+
+RAWFRAME_TEST(NoStemStepsWhereItsClipGoesRound) {
+    // Stems that loop, as music's do, in clips of two seconds.
+    const auto kLoops = [](LoadedSound& sound) {
+        sound.declaration.loop = true;
+    };
+    Player player{with("\"fadeIn\": 0.5", "\"fadeIn\": 4"), kLoops};
+    if (player.music == nullptr) {
+        return;
+    }
+    // A fade in longer than its first clip goes on through the next: half way
+    // at the first one's end.
+    RAWFRAME_EXPECT(player.music->play("round"));
+    player.music->update(0);
+    player.run(2400 + 192'000 + 9600);
+    RAWFRAME_EXPECT(std::abs(player.left[2400 + 96'000 + 960] - heard(0.4F * 0.70795F * 0.505F)) < 0.003F &&
+                    player.steepest(2401, 2400 + 95'900) < 0.001F);
+    // Calm, from 194,400 to 290,400: its pads fade over a second across its
+    // end, and go no faster there.
+    player.run(271'200);
+    RAWFRAME_EXPECT(player.music->play("calm"));
+    player.run(300'000);
+    player.run(460'800);
+    RAWFRAME_EXPECT(player.music->position().clip == 0);
+    const auto kEnd = [&player] {
+        const MusicPosition kAt = player.music->position();
+        return player.mixer->clock() +
+               static_cast<std::uint64_t>((4 - static_cast<double>(kAt.beat) - kAt.fraction) * 24'000);
+    };
+    const std::uint64_t kRound = kEnd();
+    player.run(kRound - 24'000);
+    RAWFRAME_EXPECT(player.music->setLevel("pads", -80, 1) && player.music->setLevel("drums", -80, 1));
+    player.run(kRound + 48'000);
+    std::printf("the steepest step as the stems go: %.5f; half way %.4f of %.4f\n",
+                static_cast<double>(player.steepest(kRound - 24'000, kRound + 28'800)),
+                static_cast<double>(player.left[kRound]),
+                static_cast<double>(heard(0.3F)));
+    RAWFRAME_EXPECT(player.steepest(kRound - 24'000, kRound + 28'800) < 0.003F &&
+                    std::abs(player.left[kRound] - heard(0.15F)) < 0.01F && player.left[kRound + 28'800] < 1e-5F);
+    // Asked to stop at the end a tenth of a second before it, over half a
+    // second: it fades from there, and is not cut.
+    RAWFRAME_EXPECT(player.music->setLevel("pads", 0, 0) && player.music->setLevel("drums", 0, 0));
+    const std::uint64_t kLast = kEnd();
+    player.run(kLast - 4800);
+    player.music->stop(0.5F, MusicOn::End);
+    player.run(kLast + 48'000);
+    RAWFRAME_EXPECT(near(player.left[kLast - 1], heard(0.3F)) &&
+                    std::abs(player.left[kLast + 12'000] - heard(0.15F)) < 0.002F && player.left[kLast + 24'100] == 0);
 }
 
 RAWFRAME_TEST(MusicIsRefusedSoundsItCannotPlay) {
@@ -370,8 +533,13 @@ RAWFRAME_TEST(MusicIsRefusedSoundsItCannotPlay) {
     const std::vector<std::size_t> kWithSpatial = {kFlat, kSpatial, kFlat, kFlat};
     const std::vector<std::size_t> kWithLate = {kFlat, kLate, kFlat, kFlat};
     const std::vector<std::size_t> kMissing = {kFlat, kFlat, kFlat, 9};
+    LoadedSound anywhere = constant(0.5F, 100);
+    anywhere.declaration.loop = true;
+    anywhere.declaration.loopBegin = LoopBegin::Anywhere;
+    const std::vector<std::size_t> kWithAnywhere = {kFlat, *sounds->add(std::move(anywhere)), kFlat, kFlat};
     RAWFRAME_EXPECT(!Music::create(*sounds, *mixer, *kRead, kShort).has_value() &&
                     !Music::create(*sounds, *mixer, *kRead, kWithSpatial).has_value() &&
                     !Music::create(*sounds, *mixer, *kRead, kWithLate).has_value() &&
-                    !Music::create(*sounds, *mixer, *kRead, kMissing).has_value());
+                    !Music::create(*sounds, *mixer, *kRead, kMissing).has_value() &&
+                    !Music::create(*sounds, *mixer, *kRead, kWithAnywhere).has_value());
 }

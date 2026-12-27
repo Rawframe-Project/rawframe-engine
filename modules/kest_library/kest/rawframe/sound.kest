@@ -119,9 +119,12 @@ extern fn Sound.stem(name: text, decibels: f32, seconds: f32)
 // transitions: on the next beat, bar or clip end, through a clip on the
 // way, as the document says. Its grid of bars begins at World tick `from`:
 // from silence the music begins on the next bar of that grid at the tick
-// the client shows, so what is heard keeps the beat `beatAt` gives from the
-// same tick. Asked again the same, it changes nothing. A client's present
-// systems send it; in every simulation it does nothing.
+// the client shows, and its clips' starts are held to it while the two are
+// within 30 ms, so what is heard keeps the beat `beatAt` gives from the same
+// tick. A pause, a stall or a transition off that grid parts them; a music
+// document with `resync` goes back to it. Asked again the same, it changes
+// nothing; with another `from`, what plays plays on by the new grid. A
+// client's present systems send it; in every simulation it does nothing.
 fn music(name: text, from: u64) {
     Sound.music(name, from)
 }
@@ -132,8 +135,8 @@ fn silence(seconds: f32) {
 }
 
 // Every stem named `name`, now and in clips to come, moves to `decibels`
-// (at most +24; -80 and below is silence) over `seconds`: layers brought
-// in and out as the play heats up.
+// (at most +24; -80 and below is silence) over `seconds`, in a straight
+// line of gain: layers brought in and out as the play heats up.
 fn stem(name: text, decibels: f32, seconds: f32) {
     Sound.stem(name, decibels, seconds)
 }

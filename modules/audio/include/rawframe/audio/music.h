@@ -79,6 +79,9 @@ struct MusicDeclaration {
     std::vector<MusicClip> clips;
     std::vector<MusicTransition> transitions;
     std::vector<MusicPlaylist> playlists;
+    /// Whether the music goes back to the World's bars where it has parted from
+    /// them by more than a clip's start is moved, into the middle of a clip.
+    bool resync = false;
 };
 
 struct MusicLimits {
@@ -100,8 +103,9 @@ struct MusicLimits {
 /// path.
 [[nodiscard]] result::Result<MusicDeclaration> readMusic(std::string_view text, const MusicLimits& limits = {});
 
-/// Whether a stem may be `sound`: heard flat, and all there when its clip
-/// begins, so neither spatial nor on demand, whose first play is missed.
+/// Whether a stem may be `sound`: heard flat, all there when its clip begins and
+/// in step with it, so neither spatial nor on demand, whose first play is missed,
+/// nor begun anywhere in its wave, nor at a drawn pitch.
 [[nodiscard]] bool playsAsStem(const SoundDeclaration& sound) noexcept;
 
 /// Where the music is: the clip sounding, and in it the bar and the beat in
@@ -125,6 +129,8 @@ struct MusicSettings {
 struct MusicStatistics {
     /// Clips begun, through clips among them.
     std::uint64_t clips = 0;
+    /// Times a clip was taken up at the World's place.
+    std::uint64_t takenUp = 0;
     /// Stem plays the Sounds refused (no voice, a full concurrency set).
     std::uint64_t refused = 0;
 };
@@ -162,24 +168,35 @@ public:
     // A change whose frame went by unhanded, and a clip whose end did, as
     // after a stall, land on the next of what they were to land on: missed
     // clips are not played, and the bars go on as if they had been.
+    //
+    // The World's bars. The mixer's clock and the World's are two, and the World
+    // may stand while the music plays. So a clip that begins within 30 ms of the
+    // World's bar, in its own tempo, begins on it (one within 5 ms is left where
+    // the clip before it ends). Music further off, by its transition or a pause,
+    // keeps its own bars; that of a document with `resync` begins a clip as far
+    // into its first bar as the World is, and a clip that plays is taken up on
+    // the next beat where the World is by now.
 
     /// Goes to the clip or the playlist `name` by the transition from the
     /// clip playing to it (the first naming that clip, then the first
     /// naming none), or at once without fades if no transition names it;
     /// with nothing playing, it begins at once, fading in as the transition
-    /// says, through no clip on the way; and given `grid`, the seconds a
-    /// grid of bars outside it (the World's) has run now, negative before
-    /// it begins, on that grid's next bar, its first at the soonest, in the
-    /// bars of the first clip it plays. Asked for what a change already goes
-    /// to, nothing changes; for what plays, it plays on, and a change that
-    /// waited is dropped. False for a name the document lacks.
-    bool play(std::string_view name, std::optional<double> grid = std::nullopt);
+    /// says, through no clip on the way; and given `from`, the World's time in
+    /// seconds its bars begin at, on the next of them, the first at the soonest,
+    /// in the bars of the first clip it plays. Asked for what a change already
+    /// goes to, or for what plays, it goes on, by the bars from `from`, and a
+    /// change that waited beside what plays is dropped. False for a name the
+    /// document lacks.
+    bool play(std::string_view name, std::optional<double> from = std::nullopt);
+    /// The World's time now, in seconds, as the player is shown it: once a frame,
+    /// before `play`. Without it the music keeps its own bars.
+    void worldAt(double seconds);
     /// Fades the music out over `fade` seconds, on `on`; a start from
     /// silence that waits is dropped.
     void stop(float fade, MusicOn on = MusicOn::Now);
     /// Every stem named `stem`, now and in clips to come, moves to
-    /// `decibels` (at most +24, silence below -80) over `seconds`. False
-    /// for a name no stem has.
+    /// `decibels` (at most +24, silence at -80 and below) over `seconds`, in a
+    /// straight line of gain. False for a name no stem has.
     bool setLevel(std::string_view stem, float decibels, float seconds);
 
     /// Once a frame, after the Sounds' update: hands the mixer what lands

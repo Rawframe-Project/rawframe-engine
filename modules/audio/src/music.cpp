@@ -19,8 +19,8 @@ using document::invalid;
 using document::Record;
 using document::Value;
 
-constexpr std::array<std::string_view, 5> kDocumentFields = {
-    "kind", "formatVersion", "clips", "transitions", "playlists"};
+constexpr std::array<std::string_view, 6> kDocumentFields = {
+    "kind", "formatVersion", "clips", "transitions", "playlists", "resync"};
 constexpr std::array<std::string_view, 5> kClipFields = {"name", "tempo", "beatsPerBar", "bars", "stems"};
 constexpr std::array<std::string_view, 3> kStemFields = {"name", "sound", "volume"};
 constexpr std::array<std::string_view, 6> kTransitionFields = {"from", "to", "on", "fadeOut", "fadeIn", "through"};
@@ -249,9 +249,27 @@ std::unexpected<result::Error> refuse(AudioError error, std::string_view why) {
 /// Silence, in decibels: a level at or below it is none.
 constexpr float kSilence = -80;
 
+/// A gain in decibels, less than any for none.
+float decibelsOf(float gain) noexcept {
+    return 20.0F * std::log10(gain);
+}
+
 /// The changes handled in one update at most: a change and the clips it
 /// begins, bounded however short the clips.
 constexpr int kMostChangesPerUpdate = 16;
+/// The World's time against the mixer's, read once a frame: a step of more than
+/// this between two readings is a World that stood or ran ahead, or a mixer that
+/// did, and smaller ones are the readings' own unrest, evened out over a second.
+/// Bars are held to it only once it went on for so long.
+constexpr double kStep = 0.05;
+constexpr double kSteady = 1;
+/// How far a clip's start may lie from the World's bar and be left there, and
+/// how far and be moved onto it: neither is heard as a slip.
+constexpr double kLeftThere = 0.005;
+constexpr double kMoved = 0.03;
+/// What the music had been playing goes over so long where it is taken up at
+/// another place.
+constexpr float kTakenUpFade = 0.02F;
 /// The frames a start waits for its grid at most: years, and still exact.
 constexpr double kFarthest = 1e15;
 
@@ -272,6 +290,7 @@ result::Result<MusicDeclaration> readMusic(std::string_view text, const MusicLim
     RAWFRAME_TRY(reader.clips(kRecord));
     RAWFRAME_TRY(reader.playlists(kRecord));
     RAWFRAME_TRY(reader.transitions(kRecord));
+    RAWFRAME_TRY_ASSIGN(reader.music.resync, kRecord.truth("resync", false));
     return std::move(reader.music);
 }
 
@@ -284,24 +303,30 @@ struct Music::State {
     /// Each clip's first stem in `stems`, and each stem's sound.
     std::vector<std::size_t> firstStem;
     std::vector<std::size_t> stems;
-    /// Each stem name's level: where it is, where it goes, and decibels a
-    /// second toward there.
+    /// Each stem name's level as a gain: where it is, where it goes, and how
+    /// much a second toward there, a straight line as the fades are: one of
+    /// decibels to silence would be past hearing in a quarter of its time.
     struct Level {
         std::string name;
-        float now = 0;
-        float target = 0;
+        float now = 1;
+        float target = 1;
         float rate = 0;
     };
     std::vector<Level> levels;
 
-    /// A clip handed to the mixer: from which frame to which, its fade in,
-    /// and its stems' instances by their place in `stems`.
+    /// A clip handed to the mixer: from which frame to which, how many of its
+    /// first frames were left out, the fade in that runs over it and from
+    /// where, and its stems' instances by their place in `stems`.
     struct Segment {
         std::size_t clip = 0;
         std::uint64_t start = 0;
         std::uint64_t end = 0;
+        std::uint64_t skipped = 0;
+        std::uint64_t fadeFrom = 0;
         float fadeIn = 0;
         std::vector<std::pair<std::size_t, Instance>> playing;
+        /// The World's time its first frame lies on, once known.
+        std::optional<double> anchor;
     };
     std::vector<Segment> segments;
 
@@ -316,6 +341,10 @@ struct Music::State {
         float fadeOut = 0;
         float fadeIn = 0;
         std::optional<std::size_t> through;
+        /// The World's time its bars begin at, and for a playlist that begins
+        /// from silence its first round, on whose first clip's bars it waits.
+        std::optional<double> from;
+        std::vector<std::size_t> round;
     };
     std::optional<Pending> pending;
     /// What follows the clip playing at its end: a playlist and the place
@@ -327,6 +356,13 @@ struct Music::State {
     std::optional<std::size_t> after;
     float afterFadeIn = 0;
     bool playing = false;
+    /// The World's time the bars of what plays begin at.
+    std::optional<double> from;
+    /// How far the World's time is ahead of the mixer's, in seconds, the mixer's
+    /// time it has gone on evenly since, and at the last reading.
+    std::optional<double> ahead;
+    double evenSince = 0;
+    double readAt = 0;
     world::Pcg32 random = world::deriveStream(world::RootSeed{0}, "rawframe.audio", "music");
 
     [[nodiscard]] double framesOf(double seconds) const noexcept {
@@ -339,6 +375,32 @@ struct Music::State {
         const MusicClip& kClip = declaration.clips[clip];
         return static_cast<std::uint64_t>(
             std::llround(beatFrames(clip) * static_cast<double>(kClip.beatsPerBar) * static_cast<double>(kClip.bars)));
+    }
+
+    [[nodiscard]] double barSeconds(std::size_t clip) const noexcept {
+        return 60.0 / declaration.clips[clip].tempo * declaration.clips[clip].beatsPerBar;
+    }
+    [[nodiscard]] double secondsOf(std::uint64_t frames) const noexcept {
+        return static_cast<double>(frames) / static_cast<double>(mixer->rate());
+    }
+
+    /// The World's time as it will be shown at mixer frame `frame`, once the
+    /// two have gone on evenly for a while.
+    [[nodiscard]] std::optional<double> worldOn(std::uint64_t frame) const noexcept {
+        if (!ahead || secondsOf(mixer->clock()) - evenSince < kSteady) {
+            return std::nullopt;
+        }
+        return secondsOf(frame) + *ahead;
+    }
+
+    /// The seconds from the nearest of the World's bars, in `clip`'s, to `frame`,
+    /// below nought before it; none where the music keeps no bars of the World's.
+    [[nodiscard]] std::optional<double> offBar(std::size_t clip, std::uint64_t frame) const noexcept {
+        const std::optional<double> kWorld = worldOn(frame);
+        if (!kWorld || !from) {
+            return std::nullopt;
+        }
+        return std::remainder(*kWorld - *from, barSeconds(clip));
     }
 
     /// The segment sounding at `frame`, or the last one handed over.
@@ -384,9 +446,10 @@ struct Music::State {
         if (earliest <= segment->start) {
             return segment->start;
         }
-        const double kStep = beatFrames(segment->clip) * (on == MusicOn::Bar ? kClip.beatsPerBar : 1);
-        const double kSteps = std::ceil(static_cast<double>(earliest - segment->start) / kStep);
-        return std::min(segment->end, segment->start + static_cast<std::uint64_t>(std::llround(kSteps * kStep)));
+        const double kEach = beatFrames(segment->clip) * (on == MusicOn::Bar ? kClip.beatsPerBar : 1);
+        const double kSteps = std::ceil(static_cast<double>(earliest - segment->start + segment->skipped) / kEach);
+        return std::min(segment->end,
+                        segment->start + static_cast<std::uint64_t>(std::llround(kSteps * kEach)) - segment->skipped);
     }
 
     [[nodiscard]] const MusicTransition* transition(std::size_t to) const noexcept {
@@ -408,7 +471,7 @@ struct Music::State {
 
     [[nodiscard]] float levelOf(std::string_view name) const noexcept {
         const auto kFound = std::ranges::find(levels, name, &Level::name);
-        return kFound == levels.end() ? 0.0F : kFound->now;
+        return kFound == levels.end() ? 0.0F : decibelsOf(kFound->now);
     }
 
     /// A stem's decibels at `now`: its name's level, its trim, and its
@@ -417,23 +480,36 @@ struct Music::State {
         const MusicStem& kStem = declaration.clips[segment.clip].stems[stem - firstStem[segment.clip]];
         float level = levelOf(kStem.name) + kStem.volume;
         if (segment.fadeIn > 0) {
-            const double kIn = now > segment.start ? static_cast<double>(now - segment.start) : 0.0;
+            const double kIn = now > segment.fadeFrom ? static_cast<double>(now - segment.fadeFrom) : 0.0;
             const double kShare = kIn / framesOf(segment.fadeIn);
             if (kShare < 1) {
-                level += kShare > 0 ? 20.0F * static_cast<float>(std::log10(kShare)) : kSilence;
+                level += decibelsOf(static_cast<float>(kShare));
             }
         }
         return level;
     }
 
-    /// Hands clip `clip`'s stems to the mixer from frame `start`.
-    void begin(std::size_t clip, std::uint64_t start, float fadeIn) {
-        Segment made{.clip = clip, .start = start, .end = start + clipFrames(clip), .fadeIn = fadeIn, .playing = {}};
+    /// Hands clip `clip`'s stems to the mixer from frame `start`, the first
+    /// `skipped` frames of the clip left out; `fadeIn` runs from `fadeFrom`.
+    void begin(std::size_t clip, std::uint64_t start, std::uint64_t skipped, std::uint64_t fadeFrom, float fadeIn) {
+        Segment made{.clip = clip,
+                     .start = start,
+                     .end = start + clipFrames(clip) - skipped,
+                     .skipped = skipped,
+                     .fadeFrom = fadeFrom,
+                     .fadeIn = fadeIn,
+                     .playing = {},
+                     .anchor = std::nullopt};
+        if (const std::optional<double> kWorld = worldOn(start); kWorld && inStep(clip, start, skipped)) {
+            made.anchor = *kWorld - secondsOf(skipped);
+        }
         const std::size_t kCount = declaration.clips[clip].stems.size();
         for (std::size_t stem = firstStem[clip]; stem < firstStem[clip] + kCount; ++stem) {
-            auto instance = sounds->play(stems[stem], std::nullopt, std::nullopt, {}, start);
+            auto instance = sounds->play(
+                stems[stem], std::nullopt, std::nullopt, {}, Begin{.on = start, .into = secondsOf(skipped)});
             if (!instance.has_value()) {
-                ++statistics.refused;
+                // One shorter than what is left out has nothing more to say.
+                statistics.refused += instance.error().errorClass() == result::ErrorClass::OutOfRange ? 0 : 1;
                 continue;
             }
             made.playing.emplace_back(stem, *instance);
@@ -441,87 +517,169 @@ struct Music::State {
         for (const auto& [kStem, kInstance] : made.playing) {
             sounds->setLevel(kInstance, stemLevel(made, kStem, start));
         }
-        ++statistics.clips;
         segments.push_back(std::move(made));
     }
 
-    /// Goes to clip or playlist `to` from frame `start`.
-    void enter(std::size_t to, std::uint64_t start, float fadeIn) {
+    /// Whether `clip`, begun at `start` without its first `skipped` frames, has
+    /// its bars where the World has them.
+    [[nodiscard]] bool inStep(std::size_t clip, std::uint64_t start, std::uint64_t skipped) const noexcept {
+        const std::optional<double> kOff = offBar(clip, start);
+        return kOff && std::abs(std::remainder(*kOff - secondsOf(skipped), barSeconds(clip))) <= kMoved;
+    }
+
+    /// The first frames of `clip` to leave out where it begins at `start`: as
+    /// many as the World's bar is old there, in music that keeps to it.
+    [[nodiscard]] std::uint64_t leftOut(std::size_t clip, std::uint64_t start) const noexcept {
+        const std::optional<double> kOff = declaration.resync ? offBar(clip, start) : std::nullopt;
+        if (!kOff || std::abs(*kOff) <= kMoved) {
+            return 0;
+        }
+        return static_cast<std::uint64_t>(std::llround(framesOf(*kOff < 0 ? *kOff + barSeconds(clip) : *kOff)));
+    }
+
+    /// Begins `clip` as its document has it, at `start`.
+    void enterClip(std::size_t clip, std::uint64_t start, std::uint64_t fadeFrom, float fadeIn) {
+        begin(clip, start, leftOut(clip, start), fadeFrom, fadeIn);
+        ++statistics.clips;
+    }
+
+    /// The clip that clip or playlist `to` begins with, `given` the playlist's
+    /// first round where it was drawn before.
+    [[nodiscard]] std::size_t firstOf(std::size_t to, std::vector<std::size_t> given = {}) {
         if (to < declaration.clips.size()) {
             playlist.reset();
-            begin(to, start, fadeIn);
-            return;
+            return to;
         }
         playlist = to - declaration.clips.size();
-        shuffle();
-        begin(round[0], start, fadeIn);
-    }
-
-    /// A new round of the playlist, shuffled if it says so.
-    void shuffle() {
-        round = declaration.playlists[*playlist].clips;
+        round = given.empty() ? drawRound(*playlist) : std::move(given);
         place = 0;
-        if (declaration.playlists[*playlist].shuffle) {
-            for (std::size_t index = round.size(); index > 1; --index) {
-                std::swap(round[index - 1], round[random.nextU64() % index]);
-            }
-        }
+        return round[0];
     }
 
-    /// The clip after the one ending: the target of a through clip, the
-    /// playlist's next, or the same clip again.
+    /// A round of a playlist, shuffled if it says so.
+    [[nodiscard]] std::vector<std::size_t> drawRound(std::size_t list) {
+        std::vector<std::size_t> made = declaration.playlists[list].clips;
+        if (declaration.playlists[list].shuffle) {
+            for (std::size_t index = made.size(); index > 1; --index) {
+                std::swap(made[index - 1], made[random.nextU64() % index]);
+            }
+        }
+        return made;
+    }
+
+    /// The clip after the one ending at or before `start`: the target of a
+    /// through clip, the playlist's next, or the same clip again; moved by a
+    /// little onto the World's bar.
     void next(std::uint64_t start) {
-        const Segment& kEnding = segments.back();
-        // A looping stem would sound on past its clip's end.
-        for (const auto& [kStem, kInstance] : kEnding.playing) {
-            if (sounds->declaration(stems[kStem])->loop) {
-                sounds->stop(kInstance, 0, kEnding.end);
-            }
-        }
+        std::size_t clip = segments.back().clip;
+        // The fade in belongs to the music, not to its first clip.
+        std::uint64_t fadeFrom = segments.back().fadeFrom;
+        float fadeIn = segments.back().fadeIn;
         if (after) {
-            const std::size_t kTo = *after;
-            after.reset();
-            enter(kTo, start, afterFadeIn);
-            return;
-        }
-        if (playlist) {
+            clip = firstOf(*std::exchange(after, std::nullopt));
+            fadeFrom = start;
+            fadeIn = afterFadeIn;
+        } else if (playlist) {
             if (++place >= round.size()) {
-                shuffle();
+                round = drawRound(*playlist);
+                place = 0;
             }
-            begin(round[place], start, 0);
-            return;
+            clip = round[place];
         }
-        begin(kEnding.clip, start, 0);
+        const std::optional<double> kOff = offBar(clip, start);
+        if (kOff && std::abs(*kOff) > kLeftThere && std::abs(*kOff) <= kMoved) {
+            const auto kFrames = static_cast<std::int64_t>(std::llround(framesOf(*kOff)));
+            const std::uint64_t kOnBar = start - static_cast<std::uint64_t>(kFrames);
+            start = std::max(kOnBar, std::min(start, soonest()));
+        }
+        Segment& ending = segments.back();
+        if (ending.end >= mixer->clock()) {
+            ending.end = start;
+        }
+        // A looping stem would sound on past its clip's end. Where the clip goes
+        // round it is cut: the same wave goes on from that frame, and would be
+        // heard twice through a fade.
+        const float kFade = clip == ending.clip && start == ending.start + clipFrames(clip) - ending.skipped ? kCut : 0;
+        for (const auto& [kStem, kInstance] : ending.playing) {
+            if (sounds->declaration(stems[kStem])->loop) {
+                sounds->stop(kInstance, kFade, ending.end);
+            }
+        }
+        enterClip(clip, start, fadeFrom, fadeIn);
     }
 
     /// Hands the pending change to the mixer.
-    void change(const Pending& kChange) {
+    void change(Pending wanted) {
         // What sounds from its frame fades out there; what was to begin
         // after it never sounds.
         for (Segment& segment : segments) {
             for (const auto& [kStem, kInstance] : segment.playing) {
-                sounds->stop(kInstance, kChange.fadeOut, kChange.frame);
+                sounds->stop(kInstance, wanted.fadeOut, wanted.frame);
             }
-            segment.end = std::min(segment.end, std::max(segment.start, kChange.frame));
+            segment.end = std::min(segment.end, std::max(segment.start, wanted.frame));
         }
-        std::erase_if(segments, [&kChange](const Segment& segment) {
-            return segment.start >= kChange.frame && segment.start == segment.end;
+        std::erase_if(segments, [&wanted](const Segment& segment) {
+            return segment.start >= wanted.frame && segment.start == segment.end;
         });
         after.reset();
-        if (!kChange.to) {
-            playing = false;
+        from = wanted.from;
+        playing = wanted.to.has_value();
+        if (!wanted.to) {
             playlist.reset();
             return;
         }
-        playing = true;
-        if (kChange.through) {
+        if (wanted.through) {
             playlist.reset();
-            begin(*kChange.through, kChange.frame, 0);
-            after = kChange.to;
-            afterFadeIn = kChange.fadeIn;
+            enterClip(*wanted.through, wanted.frame, wanted.frame, 0);
+            after = wanted.to;
+            afterFadeIn = wanted.fadeIn;
             return;
         }
-        enter(*kChange.to, kChange.frame, kChange.fadeIn);
+        enterClip(firstOf(*wanted.to, std::move(wanted.round)), wanted.frame, wanted.frame, wanted.fadeIn);
+    }
+
+    /// Takes the clip playing up where the World is, where a pause, a stall or
+    /// another output has parted the two: on the next beat, at that beat of the
+    /// clip. Only music whose document says `resync`.
+    void takeUp(std::uint64_t now, std::uint64_t horizon) {
+        if (!declaration.resync || !playing || pending || segments.empty()) {
+            return;
+        }
+        Segment& segment = segments.back();
+        const std::uint64_t kSoonest = soonest();
+        const std::optional<double> kWorld = worldOn(kSoonest);
+        const std::optional<double> kOff = offBar(segment.clip, kSoonest);
+        if (segment.start > now || segment.end <= horizon || !kWorld || !kOff) {
+            return;
+        }
+        const double kAt = secondsOf(kSoonest - segment.start + segment.skipped);
+        const double kNearest = kAt - std::remainder(kAt - *kOff, barSeconds(segment.clip));
+        const double kLength = secondsOf(clipFrames(segment.clip));
+        double wanted = segment.anchor ? *kWorld - *segment.anchor : kNearest;
+        if (!(wanted >= 0 && wanted < kLength)) {
+            wanted = kNearest < 0 ? kNearest + barSeconds(segment.clip) : kNearest;
+        }
+        if (std::abs(wanted - kAt) <= kMoved) {
+            segment.anchor = segment.anchor ? segment.anchor : *kWorld - kAt;
+            return;
+        }
+        const double kBeat = 60.0 / declaration.clips[segment.clip].tempo;
+        const double kInto = std::ceil(wanted / kBeat) * kBeat;
+        const std::uint64_t kFrame = kSoonest + static_cast<std::uint64_t>(std::llround(framesOf(kInto - wanted)));
+        // On a later update, or where the clip goes round.
+        if (kFrame > horizon || kInto >= kLength) {
+            return;
+        }
+        for (const auto& [kStem, kInstance] : segment.playing) {
+            sounds->stop(kInstance, kTakenUpFade, kFrame);
+        }
+        segment.end = kFrame;
+        ++statistics.takenUp;
+        begin(segment.clip,
+              kFrame,
+              static_cast<std::uint64_t>(std::llround(framesOf(kInto))),
+              segment.fadeFrom,
+              segment.fadeIn);
     }
 
     /// Forgets clips past whose end `now` is and whose stems have all
@@ -545,7 +703,8 @@ struct Music::State {
 };
 
 bool playsAsStem(const SoundDeclaration& sound) noexcept {
-    return !sound.attenuation && sound.loading != Loading::OnDemand;
+    return !sound.attenuation && sound.loading != Loading::OnDemand &&
+           !(sound.loop && sound.loopBegin == LoopBegin::Anywhere) && sound.pitchMinimum == sound.pitchMaximum;
 }
 
 Music::Music(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {
@@ -575,7 +734,9 @@ result::Result<std::unique_ptr<Music>> Music::create(Sounds& sounds,
     for (const std::size_t kSound : stems) {
         const SoundDeclaration* kDeclared = sounds.declaration(kSound);
         if (kDeclared == nullptr || !playsAsStem(*kDeclared)) {
-            return refuse(AudioError::BadPlay, "a stem's sound is one the Sounds have, neither spatial nor on demand");
+            return refuse(AudioError::BadPlay,
+                          "a stem's sound is one the Sounds have, that is neither spatial nor on demand, begins at its "
+                          "wave's start and draws no pitch");
         }
     }
     if (!(settings.leadSeconds > 0) || !(settings.marginSeconds >= 0) ||
@@ -590,7 +751,23 @@ result::Result<std::unique_ptr<Music>> Music::create(Sounds& sounds,
     return std::unique_ptr<Music>{new Music{std::move(state)}};
 }
 
-bool Music::play(std::string_view name, std::optional<double> grid) {
+void Music::worldAt(double seconds) {
+    State& state = *state_;
+    if (!std::isfinite(seconds)) {
+        return;
+    }
+    const double kNow = state.secondsOf(state.mixer->clock());
+    const double kAhead = seconds - kNow;
+    if (!state.ahead || std::abs(kAhead - *state.ahead) > kStep) {
+        state.ahead = kAhead;
+        state.evenSince = kNow;
+    } else if (const double kSince = kNow - state.readAt; kSince > 0) {
+        *state.ahead += (kAhead - *state.ahead) * std::min(1.0, kSince / std::min(kSteady, kNow - state.evenSince));
+    }
+    state.readAt = kNow;
+}
+
+bool Music::play(std::string_view name, std::optional<double> from) {
     State& state = *state_;
     const MusicDeclaration& kDeclared = state.declaration;
     std::optional<std::size_t> to;
@@ -603,17 +780,28 @@ bool Music::play(std::string_view name, std::optional<double> grid) {
     if (!to) {
         return false;
     }
-    // What a change already goes to stays, and what plays plays on.
-    if (state.pending && state.pending->to == to) {
+    if (from && !std::isfinite(*from)) {
+        from.reset();
+    }
+    // What a change already goes to stays, and what plays plays on, both by the
+    // bars asked for last; a start that waits for its bar waits for the new one.
+    if (state.pending && state.pending->to == to && (state.pending->every == 0 || state.pending->from == from)) {
+        state.pending->from = from;
         return true;
     }
     if (state.goal() == to) {
         state.pending.reset();
+        if (state.from != from) {
+            state.from = from;
+            for (State::Segment& segment : state.segments) {
+                segment.anchor.reset();
+            }
+        }
         return true;
     }
     const std::uint64_t kEarliest = state.soonest();
     const MusicTransition* kWay = state.transition(*to);
-    State::Pending change{.to = to};
+    State::Pending change{.to = to, .from = from, .round = {}};
     if (kWay != nullptr) {
         change.fadeIn = kWay->fadeIn;
     }
@@ -622,22 +810,27 @@ bool Music::play(std::string_view name, std::optional<double> grid) {
         change.fadeOut = kWay != nullptr ? kWay->fadeOut : 0.0F;
         change.through = kWay != nullptr ? kWay->through : std::nullopt;
         change.frame = state.landing(change.on, kEarliest);
-    } else if (grid && std::isfinite(*grid)) {
-        // From silence, the next bar of the outside grid, in the first
-        // clip's bars, or its first where it has yet to begin.
-        const std::size_t kFirst =
-            *to < kDeclared.clips.size() ? *to : kDeclared.playlists[*to - kDeclared.clips.size()].clips[0];
-        const double kBar = 60.0 / kDeclared.clips[kFirst].tempo * kDeclared.clips[kFirst].beatsPerBar;
-        const double kLeft = *grid < 0 ? -*grid : (std::ceil(*grid / kBar) * kBar) - *grid;
+    } else if (from && state.ahead) {
+        // From silence, the next of the World's bars, in the first clip's, or
+        // their first where they have yet to begin.
+        std::size_t first = *to;
+        if (*to >= kDeclared.clips.size()) {
+            change.round = state.drawRound(*to - kDeclared.clips.size());
+            first = change.round[0];
+        }
+        const double kBar = state.barSeconds(first);
+        const double kRun = state.secondsOf(state.mixer->clock()) + *state.ahead - *from;
+        const double kLeft = kRun < 0 ? -kRun : (std::ceil(kRun / kBar) * kBar) - kRun;
         change.every = static_cast<std::uint64_t>(std::llround(state.framesOf(kBar)));
-        change.frame = state.mixer->clock() + static_cast<std::uint64_t>(std::min(state.framesOf(kLeft), kFarthest));
+        change.frame =
+            state.mixer->clock() + static_cast<std::uint64_t>(std::llround(std::min(state.framesOf(kLeft), kFarthest)));
         while (change.frame < kEarliest) {
             change.frame += change.every;
         }
     } else {
         change.frame = kEarliest;
     }
-    state.pending = change;
+    state.pending = std::move(change);
     return true;
 }
 
@@ -648,7 +841,8 @@ void Music::stop(float fade, MusicOn on) {
         state.pending = State::Pending{.to = std::nullopt,
                                        .frame = state.landing(on, state.soonest()),
                                        .on = on,
-                                       .fadeOut = std::isfinite(fade) ? std::clamp(fade, 0.0F, 60.0F) : 0.0F};
+                                       .fadeOut = std::isfinite(fade) ? std::clamp(fade, 0.0F, 60.0F) : 0.0F,
+                                       .round = {}};
     }
 }
 
@@ -658,7 +852,7 @@ bool Music::setLevel(std::string_view stem, float decibels, float seconds) {
     if (kFound == state.levels.end() || std::isnan(decibels)) {
         return false;
     }
-    kFound->target = std::clamp(decibels, kSilence, 24.0F);
+    kFound->target = decibels <= kSilence ? 0.0F : gainOf(std::min(decibels, 24.0F));
     const float kDistance = std::abs(kFound->target - kFound->now);
     if (!(seconds > 0) || !std::isfinite(seconds)) {
         kFound->now = kFound->target;
@@ -683,9 +877,7 @@ void Music::update(float seconds) {
     }
     for (int handled = 0; handled < kMostChangesPerUpdate; ++handled) {
         if (state.pending && state.pending->frame <= kHorizon) {
-            const State::Pending kChange = *state.pending;
-            state.pending.reset();
-            state.change(kChange);
+            state.change(*std::exchange(state.pending, std::nullopt));
         } else if (state.playing && !state.segments.empty() && state.segments.back().end <= kHorizon) {
             const std::uint64_t kEnd = state.segments.back().end;
             state.next(kEnd < kNow ? state.landing(MusicOn::End, state.soonest()) : kEnd);
@@ -693,11 +885,12 @@ void Music::update(float seconds) {
             break;
         }
     }
+    state.takeUp(kNow, kHorizon);
     for (State::Level& level : state.levels) {
         if (level.now != level.target) {
-            const float kStep = std::isfinite(seconds) && seconds > 0 ? level.rate * seconds : 0.0F;
-            level.now = level.now < level.target ? std::min(level.target, level.now + kStep)
-                                                 : std::max(level.target, level.now - kStep);
+            const float kBy = std::isfinite(seconds) && seconds > 0 ? level.rate * seconds : 0.0F;
+            level.now = level.now < level.target ? std::min(level.target, level.now + kBy)
+                                                 : std::max(level.target, level.now - kBy);
         }
     }
     for (const State::Segment& segment : state.segments) {
@@ -716,7 +909,8 @@ MusicPosition Music::position() const {
         return {};
     }
     const MusicClip& kClip = state.declaration.clips[segment->clip];
-    const double kBeats = static_cast<double>(kNow - segment->start) / state.beatFrames(segment->clip);
+    const double kBeats =
+        static_cast<double>(kNow - segment->start + segment->skipped) / state.beatFrames(segment->clip);
     const double kWhole = std::floor(kBeats);
     const auto kBeat = static_cast<std::uint64_t>(kWhole);
     return MusicPosition{.clip = segment->clip,

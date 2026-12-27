@@ -54,6 +54,8 @@ constexpr EventIdentity kSoundsRead{"audio", "sounds_read"};
 constexpr EventIdentity kSoundReloaded{"audio", "sound_reloaded"};
 constexpr EventIdentity kMusicUnheard{"audio", "music_unavailable"};
 constexpr EventIdentity kMusicUnknown{"audio", "music_unknown"};
+constexpr EventIdentity kStemUnheard{"audio", "music_stem_unheard"};
+constexpr std::size_t kMostUnknownSaid = 64;
 constexpr EventIdentity kSoundNotReloaded{"audio", "sound_reload_failed"};
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
                                        game_content::kGameContent.name,
@@ -137,6 +139,10 @@ struct Hearing {
     /// The game's music, made once its sounds are read.
     std::optional<audio::MusicDeclaration> musicDeclared;
     std::unique_ptr<audio::Music> music;
+    /// The names its document lacks that the log told, and whether it told of a
+    /// stem that found no voice.
+    std::vector<std::string> unknownSaid;
+    bool stemUnheardSaid = false;
     std::uint64_t volumesSet = 0;
 
     /// Loads the game's audio for a mixer at `rate` and starts reading its
@@ -314,11 +320,11 @@ struct Hearing {
             if (kAsked.name.empty()) {
                 music->stop(kAsked.seconds);
             } else {
-                std::optional<double> grid;
+                std::optional<double> from;
                 if (view.seconds && view.moment && *view.moment > 0) {
-                    grid = (*view.moment - static_cast<double>(kAsked.from)) * (*view.seconds / *view.moment);
+                    from = static_cast<double>(kAsked.from) * (*view.seconds / *view.moment);
                 }
-                if (!music->play(kAsked.name, grid)) {
+                if (!music->play(kAsked.name, from)) {
                     sayUnknown("the game's music has no clip or playlist of this name", kAsked.name);
                 }
             }
@@ -330,7 +336,12 @@ struct Hearing {
         }
     }
 
+    /// Once a name, and of so many: a script may ask for another each frame.
     void sayUnknown(std::string_view what, std::string_view name) {
+        if (unknownSaid.size() >= kMostUnknownSaid || std::ranges::contains(unknownSaid, name)) {
+            return;
+        }
+        unknownSaid.emplace_back(name);
         emitter.log(diagnostics::Severity::Warning, kMusicUnknown, what, {diagnostics::field("name", name)});
     }
 
@@ -366,6 +377,9 @@ struct Hearing {
         }
         const double kSeconds = static_cast<double>((frame.now - *last).nanoseconds) / 1e9;
         last = frame.now;
+        if (music != nullptr && kView.seconds) {
+            music->worldAt(*kView.seconds);
+        }
         // The player's volumes as they are now, each role's on its bus, and
         // each snapshot sent since.
         if (volumes != nullptr && volumes->revision != volumesSeen) {
@@ -412,6 +426,13 @@ struct Hearing {
         // After the Sounds' update, which the World's hearing ends with.
         if (music != nullptr) {
             music->update(static_cast<float>(kSeconds));
+            if (music->statistics().refused > 0 && !stemUnheardSaid) {
+                stemUnheardSaid = true;
+                emitter.log(diagnostics::Severity::Warning,
+                            kStemUnheard,
+                            "a stem of the game's music found no voice, or its concurrency set was full",
+                            {});
+            }
         }
         return kSeconds;
     }

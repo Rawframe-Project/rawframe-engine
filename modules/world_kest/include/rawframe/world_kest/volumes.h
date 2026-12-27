@@ -55,9 +55,9 @@ struct PresentedStem {
 };
 
 /// The most stems set and the longest music name: past either a call
-/// changes nothing (a music document holds no more stems a clip, nor
+/// changes nothing (a music document holds no more stems in all its clips, nor
 /// longer names).
-inline constexpr std::size_t kMostPresentedStems = 64;
+inline constexpr std::size_t kMostPresentedStems = 512;
 inline constexpr std::size_t kLongestMusicName = 64;
 
 struct PresentedVolumes {
