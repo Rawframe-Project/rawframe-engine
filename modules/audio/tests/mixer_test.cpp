@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -261,6 +262,26 @@ RAWFRAME_TEST(AnOccludedVoiceIsHeardThroughWhatHidesIt) {
     mixer->setOcclusion(*kPlay, {.hidden = std::numeric_limits<float>::quiet_NaN()});
     mixer->setOcclusion(*kPlay, {.hidden = 1, .transmission = {0, -1, 0}});
     RAWFRAME_EXPECT(near(kPeak(), kFull, 1e-3F));
+}
+
+RAWFRAME_TEST(WhatComesBeforeASoundingVoiceIsNoStep) {
+    // A voice begun clear goes behind what lets a tenth of it through.
+    auto mixer = *Mixer::create(layout(), {});
+    const auto kPlay = mixer->play(constant(0.5F, 48'000), {.bus = kMusic});
+    RAWFRAME_EXPECT(kPlay.has_value());
+    if (!kPlay.has_value()) {
+        return;
+    }
+    std::vector<float> out = render(*mixer, 2048);
+    mixer->setOcclusion(*kPlay, {.hidden = 1, .transmission = {0.1F, 0.1F, 0.1F}});
+    const std::vector<float> kAfter = render(*mixer, 2048);
+    out.insert(out.end(), kAfter.begin(), kAfter.end());
+    float largestStep = 0;
+    for (std::size_t index = 2048; index < out.size(); index += 2) {
+        largestStep = std::max(largestStep, std::abs(out[index] - out[index - 2]));
+    }
+    std::printf("from %.3f to %.3f, at most %.4f a frame\n", out[2048], out[out.size() - 2], largestStep);
+    RAWFRAME_EXPECT(largestStep < 0.02F && std::abs(out[out.size() - 2]) < out[2048] * 0.15F);
 }
 
 RAWFRAME_TEST(APlacedVoiceIsHeardThroughTheHrtfSet) {

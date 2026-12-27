@@ -163,6 +163,11 @@ struct Voice {
     float air = 0;
     audio::Occlusion occlusion;
     bool filtered = false;
+    /// Whether a block of it has been mixed, and whether its filter begins on
+    /// one that was heard without it: that filter's first block is a clear
+    /// path, from which it moves to the voice's own.
+    bool heard = false;
+    bool clearFirst = false;
     /// Where it is heard from, for one that has a place.
     audio::Place place;
     bool placed = false;
@@ -362,6 +367,14 @@ struct Mixer::State {
 
     // The mix thread from here on.
 
+    /// Runs a voice through its filter from now on once it needs it.
+    static void filterFrom(Voice& voice) noexcept {
+        if (!voice.filtered && needsFilter(voice.air, voice.occlusion)) {
+            voice.filtered = true;
+            voice.clearFirst = voice.heard;
+        }
+    }
+
     void apply(const Command& command) noexcept {
         switch (command.kind) {
         case Command::Kind::Play: {
@@ -456,7 +469,7 @@ struct Mixer::State {
             Voice& voice = voices[command.voice];
             if (voice.active && voice.generation == command.generation) {
                 voice.air = command.air;
-                voice.filtered = voice.filtered || command.air > 0;
+                filterFrom(voice);
             }
             break;
         }
@@ -464,7 +477,7 @@ struct Mixer::State {
             Voice& voice = voices[command.voice];
             if (voice.active && voice.generation == command.generation) {
                 voice.occlusion = command.occlusion;
-                voice.filtered = voice.filtered || command.occlusion.hidden > 0;
+                filterFrom(voice);
             }
             break;
         }
@@ -507,6 +520,7 @@ struct Mixer::State {
             offset = static_cast<std::size_t>(voice.startAt - rendered);
             voice.startAt = 0;
         }
+        voice.heard = true;
         const std::size_t frames = blockFrames - offset;
         float* const bus = buses[voice.bus].buffer.data() + (offset * 2);
         const bool kBinaural = binaural && voice.placed && voice.channels == 1;
@@ -518,9 +532,11 @@ struct Mixer::State {
         std::fill_n(unfiltered.begin(), frames * 2, 0.0F);
         mixSource(voice, frames, unfiltered.data(), rendered + offset, kBinaural);
         maudDirectParams params = maudDefaultDirectParams();
-        params.distance = voice.air;
-        params.occlusion = voice.occlusion.hidden;
-        std::ranges::copy(voice.occlusion.transmission, std::begin(params.transmission));
+        if (!std::exchange(voice.clearFirst, false)) {
+            params.distance = voice.air;
+            params.occlusion = voice.occlusion.hidden;
+            std::ranges::copy(voice.occlusion.transmission, std::begin(params.transmission));
+        }
         const auto kIndex = static_cast<std::size_t>(&voice - voices.data());
         const auto kFrames = static_cast<std::uint32_t>(frames);
         if (kBinaural) {
