@@ -379,6 +379,17 @@ void show(const composition::Configuration& configuration,
     }
 }
 
+/// Says why the game cannot be started before any program of it ran, to whoever
+/// reads the console, and to a player who reads none in a message under `title`;
+/// the exit code `code`.
+int notStarted(std::string_view title, const std::string& why, int code) {
+    std::fprintf(stderr, "rawframe-play: %s\n", why.c_str());
+    if (unread) {
+        static_cast<void>(play::tellPlayer(title, play::Told::NotStarted, {}, why));
+    }
+    return code;
+}
+
 /// Says that `who` (the server, the client) ended the game and how, and to a
 /// player who reads no console what `told` says. Where it never `ran`, its log is
 /// not looked at: it may be an earlier run's.
@@ -457,6 +468,10 @@ int main(int argc, char** argv) {
     HANDLE standardError = ::GetStdHandle(STD_ERROR_HANDLE);
     unread = standardError == nullptr || standardError == INVALID_HANDLE_VALUE ||
              ::GetFileType(standardError) == FILE_TYPE_UNKNOWN;
+#else
+    // Until its settings are read, which say it: started bare, as a player starts
+    // it, and not by a script.
+    unread = argc == 1 && ::isatty(STDERR_FILENO) == 0;
 #endif
     std::filesystem::path file;
     if (argc == 3 && std::string_view{argv[1]} == "--config") {
@@ -472,15 +487,14 @@ int main(int argc, char** argv) {
     const std::filesystem::path kBase = std::filesystem::absolute(file, error).parent_path();
     std::string text;
     if (error || !readFile(file, text)) {
-        std::fprintf(stderr, "rawframe-play: cannot read %s\n", file.string().c_str());
-        return 2;
+        return notStarted("Rawframe", "cannot read " + file.string(), 2);
     }
     const auto kConfiguration = composition::Configuration::parse(text, kBase.string());
     if (!kConfiguration.has_value()) {
-        std::fprintf(stderr, "rawframe-play: %s\n", std::string{kConfiguration.error().description()}.c_str());
-        return 2;
+        return notStarted("Rawframe", std::string{kConfiguration.error().description()}, 2);
     }
     const composition::Configuration& configuration = *kConfiguration;
+    const std::string kTitle{configuration.text("play.title").value_or("Rawframe")};
     const auto kServer = configuration.path("play.server");
     const auto kServerConfig = configuration.path("play.server_config");
     const auto kClient = configuration.path("play.client");
@@ -491,8 +505,7 @@ int main(int argc, char** argv) {
     const auto kGrace = configuration.unsignedInteger("play.grace_ms", 10'000);
     if (!kServer || !kServerConfig || !kClient || !kClientConfig || !kFreePort.has_value() || !kSays.has_value() ||
         !kWait.has_value() || !kGrace.has_value()) {
-        std::fputs("rawframe-play: the configuration names the server, the client and their configurations\n", stderr);
-        return 2;
+        return notStarted(kTitle, "the configuration names the server, the client and their configurations", 2);
     }
 #if !defined(_WIN32)
     unread = *kSays && ::isatty(STDERR_FILENO) == 0;
@@ -522,10 +535,15 @@ int main(int argc, char** argv) {
             static_cast<void>(std::freopen(kLog.c_str(), "w", stderr));
         }
     }
+    // For as long as a box says why, the next start is not held up.
+    const auto kNotStarted = [&](const std::string& why, int code) {
+        playing.release();
+        folder.release();
+        return notStarted(kTitle, why, code);
+    };
     std::optional<Follow> follow;
     if (!followOf(configuration, kBase, follow)) {
-        std::fputs("rawframe-play: a follow names the installer, the library, the subject, and the origin\n", stderr);
-        return 2;
+        return kNotStarted("a follow names the installer, the library, the subject, and the origin", 2);
     }
     bridgeStops();
     if (follow.has_value() && !followed(*follow, kGraceTime)) {
@@ -534,8 +552,7 @@ int main(int argc, char** argv) {
 
     const OwnFolder kOwn;
     if (kOwn.path().empty()) {
-        std::fputs("rawframe-play: no folder can be made among the system's temporary ones\n", stderr);
-        return 1;
+        return kNotStarted("no folder can be made among the system's temporary ones", 1);
     }
     const std::filesystem::path kFingerprint = kOwn.path() / "fingerprint";
     std::vector<std::string> serverArguments = {
@@ -551,8 +568,7 @@ int main(int argc, char** argv) {
     if (*kFreePort && !keepsSave(*kServerConfig)) {
         const auto kPort = freePort();
         if (!kPort.has_value()) {
-            std::fputs("rawframe-play: this machine has no free port\n", stderr);
-            return 1;
+            return kNotStarted("this machine has no free port", 1);
         }
         const std::string kWhere = "127.0.0.1:" + std::to_string(*kPort);
         serverArguments.insert(serverArguments.end(), {"--set", "replication.endpoint=" + kWhere});

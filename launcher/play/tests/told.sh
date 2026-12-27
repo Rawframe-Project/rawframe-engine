@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # What a player is told where the game ends by itself and nobody reads what the
-# launcher writes: a client that ends with a fault, and a server that never
-# listens, each in the language the player's system has. A stand-in for zenity
-# keeps the words. Needs a display, as the box itself does.
+# launcher writes: a client that ends with a fault, a server that never listens,
+# and a machine with no room for the launcher's own folder, each in the language
+# the player's system has. A stand-in for zenity keeps the words. Needs a
+# display, as the box itself does.
 #
 #   told.sh <rawframe-play>
 set -euo pipefail
@@ -14,6 +15,8 @@ mkdir "$work/bin"
 cat >"$work/bin/zenity" <<ZENITY
 #!/bin/sh
 printf '%s\n' "\$@" >>"$work/told"
+[ -e "$work/again" ] && rm "$work/again" && "$play" --config "$work/play.conf" 2>/dev/null
+exit 0
 ZENITY
 cat >"$work/wait" <<'WAIT'
 #!/bin/sh
@@ -41,3 +44,6 @@ CONF
 }
 told tr_TR.UTF-8 "$work/wait" "$work/fail"
 told de_DE.UTF-8 "$work/fail" "$work/wait"
+# A second start while its box is open: held up by nothing, told the same.
+touch "$work/again"
+TMPDIR="$work/none" told fr_FR.UTF-8 "$work/wait" "$work/wait"
