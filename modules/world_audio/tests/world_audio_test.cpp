@@ -20,6 +20,7 @@
 #include "rawframe/physics3d/physics.h"
 #include "rawframe/test/files.h"
 #include "rawframe/test/test.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world_audio/errors.h"
 #include "rawframe/world_audio/sound_loader.h"
 #include "rawframe/world_audio/world_audio.h"
@@ -28,6 +29,7 @@
 #include <chrono>
 #include <cmath>
 #include <iterator>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -93,6 +95,7 @@ std::shared_ptr<const schema::SchemaRegistry> registry() {
                                             .plainData = true});
     builder.add<physics2d::Pose2D>();
     builder.add<physics3d::Pose3D>();
+    builder.add<world::Jumps>();
     return *builder.freeze();
 }
 
@@ -411,6 +414,61 @@ RAWFRAME_TEST(ACuedSoundGoesWithItsEmitter) {
     static_cast<void>(rig.frame());
     std::tie(left, right) = rig.frame();
     RAWFRAME_EXPECT(near(left, 0.1F) && near(right, 0));
+}
+
+RAWFRAME_TEST(WhatIsPutSomewhereBendsNoPitch) {
+    // A slow ramp to the right, as loud wherever it is: how fast it rises is
+    // its pitch.
+    Rig rig;
+    audio::LoadedSound ramp = constant(0, true);
+    auto clip = std::make_shared<audio::Clip>();
+    for (int at = 0; at < 48000; ++at) {
+        clip->samples.push_back(static_cast<float>(at) / 48000);
+    }
+    ramp.clips = {clip};
+    ramp.declaration.attenuation = audio::Attenuation{.minimumDistance = 1000, .maximumDistance = 2000, .doppler = 1};
+    const std::size_t kRamp = *rig.sounds->add(std::move(ramp));
+    rig.heard = *WorldAudio::create(
+        *rig.schema, *rig.sounds, {.emitters = {kEmitterId}, .listener = kListenerId, .sounds = {{kHum, kRamp}}});
+    const auto kEar = rig.spawn(std::nullopt, Listener{.active = true}, 0);
+    const auto kOther = rig.spawn(std::nullopt, Listener{}, 0);
+    const auto kSource = rig.spawn(Emitter{.sound = kHum, .playing = true}, std::nullopt, 100);
+    const auto kGo = [&rig](world::EntityHandle entity, double by) {
+        rig.world.get(entity, *rig.schema->key<physics2d::Pose2D>())->x += by;
+    };
+    const auto kPut = [&](world::EntityHandle entity, double by) {
+        kGo(entity, by);
+        const auto kJumps = *rig.schema->key<world::Jumps>();
+        const world::Jumps* const kBefore = rig.world.get(entity, kJumps);
+        const world::Jumps kNow{.count = kBefore != nullptr ? kBefore->count + 1 : 1};
+        RAWFRAME_EXPECT(rig.world.insert(entity, kJumps, kNow).has_value());
+    };
+    const auto kPitch = [&rig]() {
+        rig.heard->update(rig.world, 0.01F, 0.01);
+        std::vector<float> out(960);
+        rig.mixer->render(out);
+        return (out[959] - out[759]) * 48000 / 100;
+    };
+    for (int frame = 0; frame < 5; ++frame) {
+        static_cast<void>(kPitch());
+    }
+    const auto kPlain = [&kPitch]() {
+        return std::abs(kPitch() - 1) < 0.02F;
+    };
+    RAWFRAME_EXPECT(kPlain());
+    // At three hundred meters a second it bends; twenty meters on in one
+    // update would too, but for that it was put there.
+    kGo(kSource, 3);
+    RAWFRAME_EXPECT(kPitch() < 0.7F);
+    static_cast<void>(kPitch());
+    kPut(kSource, 20);
+    RAWFRAME_EXPECT(kPlain());
+    kPut(kEar, 20);
+    RAWFRAME_EXPECT(kPlain());
+    // Nor where another comes to listen.
+    static_cast<Listener*>(rig.world.writeErased(kEar, *rig.schema->find(kListenerId)))->active = false;
+    static_cast<Listener*>(rig.world.writeErased(kOther, *rig.schema->find(kListenerId)))->active = true;
+    RAWFRAME_EXPECT(kPlain());
 }
 
 RAWFRAME_TEST(TwoEmittersOnOneEntityAreHeardApart) {
