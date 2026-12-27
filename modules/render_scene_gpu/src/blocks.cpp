@@ -187,11 +187,11 @@ airBlockOf(const render_scene::SceneFrame& frame, const FrameBlock& block, const
         made.sun[channel] = kAir.albedo[channel] * kSun;
         made.toSun[channel] = block.toSun[channel];
     }
-    made.around[3] = 1;
+    made.around[3] = kAir.colored[0];
     made.sun[3] = kAir.glow;
     made.toSun[3] = kAir.start;
     made.layers = {kAir.extinction[0], kAir.extinction[1], kAir.thinning[0], kAir.thinning[1]};
-    made.eye = {kAir.above, 0, 0, 0};
+    made.eye = {kAir.above, 0, 0, kAir.colored[1]};
     return made;
 }
 

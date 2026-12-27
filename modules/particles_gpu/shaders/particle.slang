@@ -231,9 +231,10 @@ struct Corner
     // from around that does so straight; and one where light falls on it, two
     // and the share that comes out of its other side where it is a surface.
     [[vk::location(7)]] float3 lit;
-    // The cosine and the sine of its angle.
-    [[vk::location(8)]] float2 angled;
-    // The light the air before it adds, and how much of its own arrives
+    // The cosine and the sine of its angle; and how much of its red and of
+    // its blue arrives through the air.
+    [[vk::location(8)]] float4 angled;
+    // The light the air before it adds, and how much of its green arrives
     // through it. Taken at the corners: smoke lies in many layers.
     [[vk::location(9)]] float4 air;
     // Of a lit particle: the two rooms that hold most of its middle, each the
@@ -594,15 +595,17 @@ uint3 lampsAt(float3 here, float size, float reach, float points)
     return uint3(packHalf2x16(mean.rg), packHalf2x16(float2(mean.b, lean.x)), packHalf2x16(lean.yz));
 }
 
-// What the air does to what is seen at `placed`, as `Corner` holds it.
-float4 airTo(float3 placed)
+// Gives `corner` what the air does to what is seen at `placed`.
+void seeThroughAir(inout Corner corner, float3 placed)
 {
-    if (view.air.around.w < 0.5)
+    corner.angled.zw = float2(1.0);
+    corner.air = float4(0.0, 0.0, 0.0, 1.0);
+    if (view.air.around.w >= 0.5)
     {
-        return float4(0.0, 0.0, 0.0, 1.0);
+        const float3 passes = airPasses(view.air, placed);
+        corner.angled.zw = passes.rb;
+        corner.air = float4(airBefore(view.air, placed, passes), passes.g);
     }
-    const float passes = airPasses(view.air, placed);
-    return float4(airBefore(view.air, placed, passes), passes);
 }
 
 // A corner of a particle's square: where it is across the particle, turned
@@ -676,7 +679,7 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
     corner.body = float4(0.0);
     corner.across = float3(0.0);
     corner.lit = float3(0.0);
-    corner.angled = float2(1.0, 0.0);
+    corner.angled.xy = float2(1.0, 0.0);
     corner.rooms = float4(0.0);
     corner.lamps = uint3(0u);
     corner.worn = float4(0.0, 0.0, 0.0, -1.0);
@@ -708,20 +711,20 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
         corner.shape = float2(0.0, side * 2.0);
         const float3 edge = there + across * (side * width);
         corner.placed = edge;
-        corner.air = airTo(edge);
+        seeThroughAir(corner, edge);
         corner.position = mul(view.viewProjection, float4(edge, 1.0));
         return corner;
     }
     // Its flipbook's columns, for its wear too.
     const uint2 cells = cellsOf(emitter.shown);
     const Square square = squareOf(particle, at, cells);
-    corner.angled = square.angled;
+    corner.angled.xy = square.angled;
     corner.uv = square.uv;
     corner.shape = square.shape;
     const float2 turned = square.turned;
     const float3 placed = here + (view.right.xyz * turned.x + view.up.xyz * turned.y) * size;
     corner.placed = placed;
-    corner.air = airTo(placed);
+    seeThroughAir(corner, placed);
     corner.position = mul(view.viewProjection, float4(placed, 1.0));
     if (emitter.wear.z > 0.0)
     {
@@ -793,12 +796,12 @@ Corner ribbon(uint vertex : SV_VulkanVertexID)
     corner.soft = max(0.5 * node.placeWidth.w, 1e-4);
     corner.shape = float2(0.0, side * 2.0);
     corner.placed = node.placeWidth.xyz + across * (side * node.placeWidth.w);
-    corner.air = airTo(corner.placed);
+    seeThroughAir(corner, corner.placed);
     corner.position = mul(view.viewProjection, float4(corner.placed, 1.0));
     corner.body = float4(0.0);
     corner.across = float3(0.0);
     corner.lit = float3(0.0);
-    corner.angled = float2(1.0, 0.0);
+    corner.angled.xy = float2(1.0, 0.0);
     corner.rooms = float4(0.0);
     corner.lamps = uint3(0u);
     corner.worn = float4(0.0, 0.0, 0.0, -1.0);
@@ -1257,7 +1260,7 @@ float4 shownOf(Corner corner)
     // Seen through the air: what arrives of it, and the air's own light
     // before what it covers. What multiplies does so less, for the air in
     // front of it is not multiplied.
-    const float passes = corner.air.w;
+    const float3 passes = float3(corner.angled.z, corner.air.w, corner.angled.w);
     if ((material.flags.x & 2u) != 0u)
     {
         return float4(lerp(float3(1.0), color * opacity + float3(1.0 - opacity), passes), opacity);

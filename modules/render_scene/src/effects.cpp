@@ -24,6 +24,10 @@ SceneAir airOf(const std::optional<Fog>& asked, double eyeHeight) noexcept {
     const auto kFinite = [](float value) {
         return std::isfinite(value) ? value : 0.0F;
     };
+    // Ångström's law: what fine matter takes goes as the wavelength to the
+    // power of minus its exponent. The screen's red, green and blue are taken
+    // at 610, 550 and 465 nm; four is the air's own molecules (Rayleigh).
+    const float kFine = std::clamp(kFinite(asked->fineness), 0.0F, 4.0F);
     SceneAir made{
         .extinction = {kExtinction(asked->visibility), kExtinction(asked->mist)},
         .thinning = {kThinning(asked->depth), kThinning(asked->mistDepth)},
@@ -32,7 +36,8 @@ SceneAir airOf(const std::optional<Fog>& asked, double eyeHeight) noexcept {
         .above = static_cast<float>(std::clamp(eyeHeight - static_cast<double>(kFinite(asked->height)), -1e6, 1e6)),
         .start = std::max(kFinite(asked->start), 0.0F),
         .albedo = colorOf(asked->color),
-        .glow = std::clamp(kFinite(asked->glow), 0.0F, 0.95F)};
+        .glow = std::clamp(kFinite(asked->glow), 0.0F, 0.95F),
+        .colored = {std::pow(550.0F / 610.0F, kFine), std::pow(550.0F / 465.0F, kFine)}};
     made.enabled = (made.extinction[0] > 0 || made.extinction[1] > 0) && std::isfinite(made.above);
     return made.enabled ? made : SceneAir{};
 }

@@ -312,6 +312,12 @@ RAWFRAME_TEST(AFogIsMadeSound) {
     RAWFRAME_EXPECT(kHaze.enabled && std::abs(std::exp(-kHaze.extinction[0] * 2000) - 0.02F) < 1e-4F);
     RAWFRAME_EXPECT(kHaze.extinction[1] == 0 && kHaze.thinning[0] == 1.0F / 400 && kHaze.above == 100);
     RAWFRAME_EXPECT(kHaze.start == 10 && kHaze.glow == 0.95F);
+    // Coarse, it takes all colors alike; as fine as clean air, its blue goes
+    // before its green and that before its red, by the fourth power.
+    RAWFRAME_EXPECT((kHaze.colored == std::array{1.0F, 1.0F}));
+    const SceneAir kClean = airOf(Fog{.visibility = 2000, .fineness = 9}, 0);
+    RAWFRAME_EXPECT(kClean.extinction[0] == kHaze.extinction[0] && near(kClean.colored[0], 0.661F, 0.001F) &&
+                    near(kClean.colored[1], 1.957F, 0.001F));
     // Nothing to see through: neither layer, none asked, or not numbers.
     const float kNan = std::numeric_limits<float>::quiet_NaN();
     RAWFRAME_EXPECT(!airOf(std::nullopt, 0).enabled && !airOf(Fog{.depth = 10}, 0).enabled);

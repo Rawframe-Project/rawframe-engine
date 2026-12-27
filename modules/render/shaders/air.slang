@@ -45,7 +45,8 @@ public struct Room
 public struct Air
 {
     // The light of the sky and the ground it scatters, evenly each way;
-    // and one where there is any air.
+    // and what the haze takes of red, over what it takes of green, which is
+    // over a half where there is any air at all.
     public float4 around;
     // The sun's light it scatters, over the ways it goes; and how much of
     // it goes on ahead, nought evenly each way to nearly one.
@@ -57,8 +58,9 @@ public struct Air
     // that never does.
     public float4 layers;
     // Where the eye is above their height, in meters; how many rooms there
-    // are; and which holds the eye, the first where several do, counted from
-    // one, nought for none.
+    // are; which holds the eye, the first where several do, counted from one,
+    // nought for none; and what the haze takes of blue, over what it takes of
+    // green, which its extinction is of. The mist takes all alike.
     public float4 eye;
     public Room rooms[kMostRooms];
     // The ball round each room: its middle relative to the eye, and its
@@ -77,6 +79,12 @@ float2 powers(Air air, float above)
     return -above * air.layers.zw;
 }
 
+// What the haze takes of each color, over what it takes of green.
+float3 hazeOf(Air air)
+{
+    return float3(air.around.w, 1.0, air.eye.w);
+}
+
 // The extinction at a power, over that at the layer's height.
 float2 thickness(float2 power)
 {
@@ -86,8 +94,10 @@ float2 thickness(float2 power)
 // How much of the light from `placed`, relative to `start`, arrives there:
 // the part of a way from the eye that goes on past `start`, itself relative to
 // the eye, as one bent there by a mirror does. One not `bent` starts at the
-// eye, whatever `start` says, and costs nothing for it.
-float airPassesFrom<let bent : bool>(Air air, float3 start, float3 placed)
+// eye, whatever `start` says, and costs nothing for it. Of each color its own
+// share: a fine haze takes more of the blue, so the light it adds instead is
+// bluer near by than endlessly far.
+float3 airPassesFrom<let bent : bool>(Air air, float3 start, float3 placed)
 {
     // Up through a layer the extinction runs as a power of e, and below the
     // power it stops at it is even: its mean over the way is both parts'
@@ -112,11 +122,12 @@ float airPassesFrom<let bent : bool>(Air air, float3 start, float3 placed)
         const float gone = length(start);
         far = max(gone + length(placed) - air.toSun.w, 0.0) - max(gone - air.toSun.w, 0.0);
     }
-    return exp(-dot(air.layers.xy, clamp(mean, float2(0.0), float2(exp(kThickest)))) * far);
+    const float2 depths = air.layers.xy * clamp(mean, float2(0.0), float2(exp(kThickest))) * far;
+    return exp(-(depths.x * hazeOf(air) + depths.y));
 }
 
 // How much of the light from `placed`, relative to the eye, arrives.
-public float airPasses(Air air, float3 placed)
+public float3 airPasses(Air air, float3 placed)
 {
     return airPassesFrom<false>(air, float3(0.0), placed);
 }
@@ -124,7 +135,7 @@ public float airPasses(Air air, float3 placed)
 // How much of the light from endlessly far along `toward` arrives: none
 // through a layer that never thins, or from below the level, where the way
 // goes down into the layer without end, however far above it the eye is.
-float airPassesSky(Air air, float3 toward)
+float3 airPassesSky(Air air, float3 toward)
 {
     // All of a layer above the eye, in meters of its height's extinction
     // times how fast it thins.
@@ -138,7 +149,7 @@ float airPassesSky(Air air, float3 toward)
         select(air.layers.xy <= float2(0.0),
                float2(0.0),
                select(endless, most, min(column / select(endless, float2(1.0), climbs), most)));
-    return exp(-(depths.x + depths.y));
+    return exp(-(depths.x * hazeOf(air) + depths.y));
 }
 
 // The light a depth of air seen along `toward` adds: the sky's and the
@@ -168,7 +179,7 @@ float2 through(Room room, float3 eye, float3 toward, float far)
 // rooms that come before that one, and have the air where they share it, the way
 // may go through one; the `first` looked at is the first one not passed over.
 // False for any other way, which has to be sorted.
-bool airWithin(Air air, float3 toward, float far, float passes, uint first, out float3 added)
+bool airWithin(Air air, float3 toward, float far, float3 passes, uint first, out float3 added)
 {
     added = float3(0.0);
     const uint own = uint(air.eye.z);
@@ -181,7 +192,7 @@ bool airWithin(Air air, float3 toward, float far, float passes, uint first, out 
     {
         return false;
     }
-    added = room.light.rgb * (1.0 - passes);
+    added = room.light.rgb * (float3(1.0) - passes);
     bool met = false;
     for (uint before = first; before + 1u < own; ++before)
     {
@@ -195,9 +206,9 @@ bool airWithin(Air air, float3 toward, float far, float passes, uint first, out 
             return false;
         }
         met = true;
-        const float into = airPassesFrom<false>(air, float3(0.0), toward * part.x);
-        const float outOf = airPassesFrom<false>(air, float3(0.0), toward * part.y);
-        added += (air.rooms[before].light.rgb - room.light.rgb) * max(into - outOf, 0.0);
+        const float3 into = airPassesFrom<false>(air, float3(0.0), toward * part.x);
+        const float3 outOf = airPassesFrom<false>(air, float3(0.0), toward * part.y);
+        added += (air.rooms[before].light.rgb - room.light.rgb) * max(into - outOf, float3(0.0));
     }
     return true;
 }
@@ -208,7 +219,7 @@ bool airWithin(Air air, float3 toward, float far, float passes, uint first, out 
 // is from `start`, relative to the eye. It may be off by `unseen`: the first
 // rooms, whose air is so near that of the ones they stand in, are passed over, as
 // a table's in a coach.
-float3 airAdded<let bent : bool>(Air air, float3 start, float3 toward, float far, float passes, float unseen)
+float3 airAdded<let bent : bool>(Air air, float3 start, float3 toward, float far, float3 passes, float unseen)
 {
     const float3 open = airLight(air, toward);
     const uint rooms = min(uint(air.eye.y), kMostRooms);
@@ -294,7 +305,7 @@ float3 airAdded<let bent : bool>(Air air, float3 start, float3 toward, float far
     // From one end of a stretch to the next, each part with the light of the
     // first that holds it.
     float3 added = float3(0.0);
-    float before = 1.0;
+    float3 before = float3(1.0);
     float from = 0.0;
     for (uint step = 0u; step < 2u * kMostStretches && count > 0u && from < far; ++step)
     {
@@ -312,12 +323,12 @@ float3 airAdded<let bent : bool>(Air air, float3 start, float3 toward, float far
                 holds = at;
             }
         }
-        const float after = next < far ? clamp(airPassesFrom<bent>(air, start, toward * next), passes, before) : passes;
+        const float3 after = next < far ? clamp(airPassesFrom<bent>(air, start, toward * next), passes, before) : passes;
         added += (before - after) * (holds < kMostStretches ? air.rooms[of[holds]].light.rgb : open);
         before = after;
         from = next;
     }
-    return added + open * max(before - passes, 0.0);
+    return added + open * max(before - passes, float3(0.0));
 }
 
 // How much light nobody sees come or go beside `shown`, which is at `exposure`:
@@ -329,7 +340,7 @@ float unseenBeside(float3 shown, float exposure)
 
 // The light the air before `placed`, relative to the eye, adds, of whose
 // light `passes` arrives.
-public float3 airBefore(Air air, float3 placed, float passes)
+public float3 airBefore(Air air, float3 placed, float3 passes)
 {
     const float far = max(length(placed), 1e-6);
     return airAdded<false>(air, float3(0.0), placed / far, far, passes, 0.0);
@@ -339,7 +350,7 @@ public float3 airBefore(Air air, float3 placed, float passes)
 // arrives of it and the air's own, both at `exposure`.
 public float3 airOver(Air air, float3 placed, float3 light, float exposure)
 {
-    const float passes = airPasses(air, placed);
+    const float3 passes = airPasses(air, placed);
     const float far = max(length(placed), 1e-6);
     const float3 arrives = bounded(light) * passes;
     const float unseen = unseenBeside(arrives, exposure);
@@ -350,7 +361,7 @@ public float3 airOver(Air air, float3 placed, float3 light, float exposure)
 // a way from the eye goes on past `start` so, bent there by a mirror.
 public float3 airOnward(Air air, float3 start, float3 placed, float3 light, float exposure)
 {
-    const float passes = airPassesFrom<true>(air, start, placed);
+    const float3 passes = airPassesFrom<true>(air, start, placed);
     const float far = max(length(placed), 1e-6);
     const float3 arrives = bounded(light) * passes;
     const float unseen = unseenBeside(arrives, exposure);
@@ -360,7 +371,7 @@ public float3 airOnward(Air air, float3 start, float3 placed, float3 light, floa
 // The sky's `light` seen along `toward` through all the air there is.
 public float3 airOverSky(Air air, float3 toward, float3 light, float exposure)
 {
-    const float passes = airPassesSky(air, toward);
+    const float3 passes = airPassesSky(air, toward);
     const float unseen = unseenBeside(light * passes, exposure);
     return bounded(light * passes + airAdded<false>(air, float3(0.0), toward, 1e7, passes, unseen) * exposure);
 }
@@ -371,7 +382,7 @@ public float3 airOverSky(Air air, float3 toward, float3 light, float exposure)
 // `exposure` is the picture's, as where the air came over it.
 public float3 airOff(Air air, float3 placed, float3 seen, float exposure)
 {
-    const float passes = max(airPasses(air, placed), 1e-4);
+    const float3 passes = max(airPasses(air, placed), float3(1e-4));
     const float far = max(length(placed), 1e-6);
     const float unseen = unseenBeside(seen * exposure, exposure);
     const float3 added = airAdded<false>(air, float3(0.0), placed / far, far, passes, unseen);
@@ -382,7 +393,7 @@ public float3 airOff(Air air, float3 placed, float3 seen, float exposure)
 // to that.
 public float3 airOffFrom(Air air, float3 start, float3 placed, float3 seen, float exposure)
 {
-    const float passes = max(airPassesFrom<true>(air, start, placed), 1e-4);
+    const float3 passes = max(airPassesFrom<true>(air, start, placed), float3(1e-4));
     const float far = max(length(placed), 1e-6);
     const float unseen = unseenBeside(seen * exposure, exposure);
     return max(seen - airAdded<true>(air, start, placed / far, far, passes, unseen), float3(0.0)) / passes;

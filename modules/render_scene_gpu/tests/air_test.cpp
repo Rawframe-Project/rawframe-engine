@@ -110,6 +110,19 @@ RAWFRAME_TEST(WhatIsFarFadesIntoTheSkyBehindIt) {
     const float kAsked = 1 - std::pow(50.0F, -0.1F * kWay);
     std::printf("bare %.3f, near %.3f of the sky, asked %.3f\n", kBare, kNear, kAsked);
     RAWFRAME_EXPECT(kBare < 0.01F && std::abs(kNear - kAsked) < 0.02F);
+    // As fine as clean air, the haze gives it more of the sky's blue and less
+    // of its red, each by its own extinction, and no other sky.
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 1000, .fineness = 4}, 0);
+    const std::array<int, 3> kVeil = drawing.pixel(frame, 32, 40);
+    const std::array<int, 3> kOpen = drawing.pixel(frame, 32, 8);
+    for (const std::size_t channel : {0U, 1U, 2U}) {
+        const float kColored = channel == 1 ? 1.0F : frame.air.colored[channel / 2];
+        const float kShare = lightOf(kVeil[channel]) / lightOf(kOpen[channel]);
+        std::printf("of the sky's color %zu: %.3f\n", channel, kShare);
+        RAWFRAME_EXPECT(std::abs(kShare - (1 - std::pow(50.0F, -0.1F * kWay * kColored))) < 0.02F);
+    }
+    RAWFRAME_EXPECT(std::abs(lightOf(kOpen[1]) - kSky) < 0.01F);
+    frame.air = render_scene::airOf(render_scene::Fog{.visibility = 1000}, 0);
     // At three times the visibility, no eye tells it from the sky.
     frame.draws = {wall(3000)};
     const std::array<int, 3> kFar = drawing.pixel(frame, 32, 40);

@@ -389,7 +389,8 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
                            {"height", offsetof(Fog, height)},
                            {"start", offsetof(Fog, start)},
                            {"color", offsetof(Fog, color)},
-                           {"glow", offsetof(Fog, glow)}}));
+                           {"glow", offsetof(Fog, glow)},
+                           {"fineness", offsetof(Fog, fineness)}}));
     RAWFRAME_TRY(kLaidOut(loaded.wind.has_value(),
                           "rawframe.model.Wind",
                           sizeof(Wind),

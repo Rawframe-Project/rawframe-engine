@@ -576,7 +576,13 @@ struct Clouds {
 // `color` is the share of the light it scatters that it does not take in
 // (0xRRGGBBAA, sRGB; alpha unused; clean air's is white), and `glow` how
 // much of the sun's light goes on ahead rather than every way alike, from
-// nought to 0.95: the brighter the air toward the sun. Under a sky's
+// nought to 0.95: the brighter the air toward the sun. `fineness` is how much
+// more of the blue than of the red the haze takes, by the size of what floats
+// in it: nought for drops and dust, which take all alike, about 1.3 for the dry
+// haze of a clear day, and 4, the most, for clean air. The light it adds before
+// a hill is bluer so, and the horizon's color only endlessly far; what lies
+// `visibility` meters away has lost that much of its green. The mist is of
+// drops. Under a sky's
 // `environment` the air takes its color from the picture's horizon, and
 // only the mist lies over the picture, which has its own haze. A game
 // declares at most one; without one, there is none. An unlit model, a
@@ -592,6 +598,7 @@ struct Fog {
     start: f32
     color: u32
     glow: f32
+    fineness: f32
 }
 
 // A mirror, on an entity with a flat model: a calm lake, a

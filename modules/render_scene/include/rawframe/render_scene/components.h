@@ -279,6 +279,7 @@ struct Fog {
     float start = 0;
     std::uint32_t color = 0xFFFFFFFF;
     float glow = 0;
+    float fineness = 0;
 };
 
 /// `rawframe.model.Decal` as C++ reads it.
