@@ -489,8 +489,9 @@ static mrhiResult OpenDriver(mrhiInstance* instance, const mrhiDriverAdapter* ad
     driverDef.budgets.framePasses = PassesOf(def);
     driverDef.budgets.frameBarriers += def->budgets.frameResources;
     instance->allocatorGuard.busy = true;
-    mrhiResult status = instance->driver.vtable->createDevice(
-        instance->driver.self, adapter->handle, &driverDef, device->request, &device->driver);
+    mrhiResult status =
+        instance->driver.vtable->createDevice(instance->driver.self, adapter->handle, &driverDef,
+                                              device->request, &device->driver, &instance->refusal);
     instance->allocatorGuard.busy = false;
     if (status == mrhi_success)
     {
@@ -502,6 +503,18 @@ static mrhiResult OpenDriver(mrhiInstance* instance, const mrhiDriverAdapter* ad
             device->driver.vtable->destroy(device->driver.self);
         }
     }
+    return status;
+}
+
+// Keeps what a device was refused with, and returns it. A part the contract
+// does not list says nothing.
+static mrhiResult Refused(mrhiInstance* instance, mrhiResult status)
+{
+    if ((uint32_t)instance->refusal.part > mrhi_refusedHostMemory)
+    {
+        instance->refusal.part = mrhi_refusedNone;
+    }
+    instance->refusal.result = status;
     return status;
 }
 
@@ -534,13 +547,16 @@ mrhiResult mrhiCreateDevice(mrhiInstance* instance, const mrhiDeviceDef* def,
     {
         return status;
     }
+    instance->refusal = (mrhiDeviceRefusal){0};
+    instance->lastDevice = 0;
     // The def's allocator serves the instance until the device holds it.
     instance->allocatorGuard.busy = true;
     mrhiDevice* device = Allocate(def);
     instance->allocatorGuard.busy = false;
     if (device == nullptr)
     {
-        return mrhi_errorCapacity;
+        mrhiRefusePart(&instance->refusal, mrhi_refusedHostMemory, 0, 0);
+        return Refused(instance, mrhi_errorCapacity);
     }
     device->instance = instance;
     device->adapter = adapter->handle;
@@ -567,10 +583,12 @@ mrhiResult mrhiCreateDevice(mrhiInstance* instance, const mrhiDeviceDef* def,
     {
         mrhiAllocator program = device->allocatorGuard.program;
         mrhiRelease(&program, device, device->bytes, alignof(mrhiDevice));
-        return status;
+        return Refused(instance, status);
     }
+    instance->refusal = (mrhiDeviceRefusal){0};
     [[maybe_unused]] uint32_t request = mrhiNextRequest(instance);
     MRHI_ASSERT(request == device->request);
+    instance->lastDevice = device->request;
     device->cacheOutcome =
         mrhiImportPipelineCache(device, def->pipelineCache, def->pipelineCacheBytes);
     ++instance->deviceCount;
@@ -587,7 +605,27 @@ mrhiResult mrhiCreateDevice(mrhiInstance* instance, const mrhiDeviceDef* def,
 mrhiResult mrhiFinishOpening(mrhiDevice* device, mrhiResult outcome)
 {
     device->state = outcome == mrhi_success ? mrhi_deviceReady : mrhi_deviceFailed;
+    // One made after it has a refusal of its own to tell, and one that the
+    // program destroyed was refused by nobody.
+    if (outcome != mrhi_success && outcome != mrhi_errorStale &&
+        device->request == device->instance->lastDevice)
+    {
+        device->instance->refusal =
+            (mrhiDeviceRefusal){.result = outcome, .part = mrhi_refusedOpen};
+    }
     return outcome;
+}
+
+mrhiResult mrhiInstance_GetDeviceRefusal(mrhiInstance* instance, mrhiDeviceRefusal* refusalOut)
+{
+    mrhiClearOutput(refusalOut, sizeof(*refusalOut));
+    if (instance == nullptr || refusalOut == nullptr)
+    {
+        return instance == nullptr ? mrhi_errorInvalid
+                                   : mrhiMisuse(instance, mrhi_diagnosticNullArgument);
+    }
+    mrhiOutDeviceRefusal(refusalOut, &instance->refusal);
+    return mrhi_success;
 }
 
 void mrhiDestroyDevice(mrhiDevice* device)
@@ -853,4 +891,23 @@ mrhiResult mrhiCheckObjectDefWith(mrhiDevice* device, mrhiDefHead head, uint32_t
         return mrhiDeviceMisuse(device, mrhi_diagnosticDefHeader);
     }
     return label == mrhi_errorLimit ? mrhiDeviceOverLimit(device, mrhi_diagnosticDefHeader) : chain;
+}
+
+mrhiResult mrhiDevice_PrepareIndirect(mrhiDevice* device, bool dispatches, bool draws)
+{
+    if (device == nullptr)
+    {
+        return mrhi_errorInvalid;
+    }
+    if (device->allocatorGuard.busy)
+    {
+        return mrhiDeviceBusy(device);
+    }
+    mrhiResult status = mrhiDeviceUsable(device);
+    if (status != mrhi_success)
+    {
+        return status;
+    }
+    return mrhiDriverStatus(
+        device, device->driver.vtable->prepareIndirect(device->driver.self, dispatches, draws));
 }

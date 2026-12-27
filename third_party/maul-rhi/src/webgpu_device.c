@@ -469,6 +469,15 @@ static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textu
     return mrhi_success;
 }
 
+// The browser checks indirect work itself.
+static mrhiResult PrepareIndirect(void* self, bool dispatches, bool draws)
+{
+    (void)self;
+    (void)dispatches;
+    (void)draws;
+    return mrhi_success;
+}
+
 static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
 {
     (void)self;
@@ -726,6 +735,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
     .reserveMemory = ReserveMemory,
+    .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = Poll,
@@ -741,7 +751,8 @@ static const mrhiDeviceDriverVtable s_vtable = {
 };
 
 mrhiResult mrhiCreateWebGpuDevice(const mrhiAllocator* allocator, int instanceState, uint32_t slot,
-                                  const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut)
+                                  const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut,
+                                  mrhiDeviceRefusal* refusalOut)
 {
     uint32_t pipelines = def->budgets.pipelines;
     mrhiLayout layout = {.size = sizeof(WebGpuDevice)};
@@ -752,6 +763,7 @@ mrhiResult mrhiCreateWebGpuDevice(const mrhiAllocator* allocator, int instanceSt
         layout.overflow ? nullptr : mrhiAllocate(allocator, layout.size, alignof(WebGpuDevice));
     if (device == nullptr)
     {
+        mrhiRefusePart(refusalOut, mrhi_refusedHostMemory, layout.size, 0);
         return mrhi_errorCapacity;
     }
     *device = (WebGpuDevice){

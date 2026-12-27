@@ -9,9 +9,14 @@
 
 #include "capabilities_core.h"
 #include "invariant.h"
+#include "version_text.h"
 #include "vulkan_facts.h"
 
 #include <string.h>
+
+// NVIDIA and Intel by their PCI vendor ids.
+#define NVIDIA_VENDOR_ID 0x10DE
+#define INTEL_VENDOR_ID  0x8086
 
 // Each contract format's Vulkan format, as its mapping row names it;
 // the depth and stencil format's first choice. The formats run from 1
@@ -204,6 +209,60 @@ static mrhiAdapterInfo InfoOf(const VkPhysicalDeviceProperties* properties)
     return info;
 }
 
+// Puts the version of the driver into an adapter's info: its own words where
+// Vulkan has them, from 1.2 on, cut at a character's boundary, or the number
+// it gives, in which NVIDIA, and Intel on Windows, pack their versions in ways
+// of their own.
+static void ReadVersion(const mrhiVulkan* vulkan, VkPhysicalDevice device,
+                        const VkPhysicalDeviceProperties* properties, mrhiAdapterInfo* info)
+{
+    VkPhysicalDeviceDriverProperties driver = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
+    };
+    if (properties->apiVersion >= VK_API_VERSION_1_2)
+    {
+        VkPhysicalDeviceProperties2 chain = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+            .pNext = &driver,
+        };
+        vulkan->vkGetPhysicalDeviceProperties2(device, &chain);
+    }
+    const char* end = memchr(driver.driverInfo, 0, VK_MAX_DRIVER_INFO_SIZE);
+    size_t length = end != nullptr ? (size_t)(end - driver.driverInfo) : VK_MAX_DRIVER_INFO_SIZE;
+    if (length > 0)
+    {
+        if (length > MRHI_ADAPTER_DRIVER_VERSION_BYTES)
+        {
+            length = MRHI_ADAPTER_DRIVER_VERSION_BYTES;
+            while (length > 0 && ((unsigned char)driver.driverInfo[length] & 0xC0) == 0x80)
+            {
+                --length;
+            }
+        }
+        memcpy(info->driverVersion, driver.driverInfo, length);
+        info->driverVersionLength = length;
+        return;
+    }
+    const uint32_t number = properties->driverVersion;
+    if (properties->vendorID == NVIDIA_VENDOR_ID)
+    {
+        const uint32_t numbers[2] = {number >> 22, number >> 14 & 0xFF};
+        mrhiWriteDriverVersion(info, numbers, 2, 2);
+        return;
+    }
+#ifdef _WIN32
+    if (properties->vendorID == INTEL_VENDOR_ID)
+    {
+        const uint32_t numbers[2] = {number >> 14, number & 0x3FFF};
+        mrhiWriteDriverVersion(info, numbers, 2, 1);
+        return;
+    }
+#endif
+    const uint32_t numbers[3] = {VK_API_VERSION_MAJOR(number), VK_API_VERSION_MINOR(number),
+                                 VK_API_VERSION_PATCH(number)};
+    mrhiWriteDriverVersion(info, numbers, 3, 1);
+}
+
 // Whether every format has all the wanted optimal tiling features.
 MRHI_NODISCARD static bool AllHave(const mrhiVulkan* vulkan, VkPhysicalDevice device,
                                    const VkFormat* formats, size_t count,
@@ -236,22 +295,30 @@ MRHI_NODISCARD static bool Rg11b10Renderable(const mrhiVulkan* vulkan, VkPhysica
                        VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT);
 }
 
-bool mrhiDescribeVulkanAdapter(const mrhiVulkan* vulkan, const mrhiAllocator* allocator,
-                               VkPhysicalDevice device, mrhiDriverAdapter* adapterOut)
+mrhiLeftOutReason mrhiDescribeVulkanAdapter(const mrhiVulkan* vulkan,
+                                            const mrhiAllocator* allocator, VkPhysicalDevice device,
+                                            mrhiDriverAdapter* adapterOut)
 {
-    mrhiVulkanFacts facts;
-    if (!ReadFacts(vulkan, allocator, device, &facts) || !mrhiVulkanMeetsFloor(&facts))
-    {
-        return false;
-    }
+    VkPhysicalDeviceProperties2 core = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    vulkan->vkGetPhysicalDeviceProperties2(device, &core);
     *adapterOut = (mrhiDriverAdapter){
         .handle = (uint64_t)(uintptr_t)device,
-        .info = InfoOf(&facts.properties.properties),
-        .features = mrhiVulkanFeaturesOf(&facts, Float32Filterable(vulkan, device),
-                                         Rg11b10Renderable(vulkan, device)),
-        .limits = mrhiVulkanLimitsOf(&facts),
+        .info = InfoOf(&core.properties),
     };
-    return true;
+    ReadVersion(vulkan, device, &core.properties, &adapterOut->info);
+    mrhiVulkanFacts facts;
+    if (!ReadFacts(vulkan, allocator, device, &facts))
+    {
+        return mrhi_leftOutVersion;
+    }
+    if (!mrhiVulkanMeetsFloor(&facts))
+    {
+        return mrhi_leftOutFeature;
+    }
+    adapterOut->features = mrhiVulkanFeaturesOf(&facts, Float32Filterable(vulkan, device),
+                                                Rg11b10Renderable(vulkan, device));
+    adapterOut->limits = mrhiVulkanLimitsOf(&facts);
+    return 0;
 }
 
 VkFormat mrhiVulkanDepthStencil(const mrhiVulkan* vulkan, VkPhysicalDevice device)

@@ -42,8 +42,10 @@ typedef struct WebGpuDriver
     uint64_t* tags;
     bool* searches;
     uint32_t slotCount;
-    // What the last finished search found.
+    // What the last finished search found: an adapter, or one without
+    // WebGPU's core features, which is left out.
     bool found;
+    bool leftOut;
     mrhiDriverAdapter adapter;
 } WebGpuDriver;
 
@@ -83,10 +85,14 @@ EM_JS(int, mrhiJsCreateState, (void), {
                        'COPY_DST', 'QUERY_RESOLVE'],
         textureUsages: ['TEXTURE_BINDING', 'STORAGE_BINDING', 'RENDER_ATTACHMENT',
                         'TRANSIENT_ATTACHMENT', 'COPY_SRC', 'COPY_DST'],
+        // A resolve clears the queries the frame has not written, which
+        // takes a copy destination.
         buffer(device, size, usage) {
-            return device.createBuffer({size,
-                                        usage: this.flags(usage, GPUBufferUsage,
-                                                          this.bufferUsages)});
+            let flags = this.flags(usage, GPUBufferUsage, this.bufferUsages);
+            if (flags & GPUBufferUsage.QUERY_RESOLVE) {
+                flags |= GPUBufferUsage.COPY_DST;
+            }
+            return device.createBuffer({size, usage: flags});
         },
         texture(device, volume, format, width, height, depth, mips, samples, usage, views) {
             return device.createTexture({
@@ -198,16 +204,17 @@ EM_JS(bool, mrhiJsPrefersBgra, (void), {
 
 EM_JS_DEPS(mrhi_webgpu_driver, "$UTF8ToString,$stringToUTF8");
 
-// Reads the adapter the last search found, when there is one with
-// WebGPU's core features: false otherwise.
-MRHI_NODISCARD static bool Describe(const WebGpuDriver* driver, mrhiDriverAdapter* adapterOut)
+// Reads the adapter the last search found into the driver: whether there is
+// one with WebGPU's core features. One without them is only told of.
+MRHI_NODISCARD static bool Describe(WebGpuDriver* driver)
 {
-    if (!mrhiJsListAdapter(driver->state) ||
-        !mrhiJsAdapterHas(driver->state, "core-features-and-limits"))
+    mrhiDriverAdapter* adapterOut = &driver->adapter;
+    *adapterOut = (mrhiDriverAdapter){.handle = ADAPTER_HANDLE};
+    driver->leftOut = false;
+    if (!mrhiJsListAdapter(driver->state))
     {
         return false;
     }
-    *adapterOut = (mrhiDriverAdapter){.handle = ADAPTER_HANDLE};
     mrhiAdapterInfo* info = &adapterOut->info;
     info->driver = mrhi_driverWebGpu;
     info->kind = mrhiJsAdapterFallback(driver->state) ? mrhi_adapterSoftware : mrhi_adapterUnknown;
@@ -216,6 +223,11 @@ MRHI_NODISCARD static bool Describe(const WebGpuDriver* driver, mrhiDriverAdapte
     int length = mrhiJsAdapterName(driver->state, name, (int)sizeof(name));
     memcpy(info->name, name, (size_t)length);
     info->nameLength = (size_t)length;
+    if (!mrhiJsAdapterHas(driver->state, "core-features-and-limits"))
+    {
+        driver->leftOut = true;
+        return false;
+    }
     for (size_t i = 0; i < mrhiWebGpuFeatureCount; ++i)
     {
         bool has = mrhiJsAdapterHas(driver->state, mrhiWebGpuFeatures[i].name);
@@ -274,7 +286,7 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
         // A search reads what it found as it settles.
         if (driver->searches[slot])
         {
-            driver->found = Describe(driver, &driver->adapter);
+            driver->found = Describe(driver);
         }
         events[moved++] = (mrhiDriverEvent){.tag = driver->tags[slot], .outcome = outcome};
         driver->tags[slot] = 0;
@@ -284,10 +296,14 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
 }
 
 static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
-                          size_t capacity)
+                          size_t capacity, mrhiDriverLeftOut* leftOut)
 {
     (void)search;
     const WebGpuDriver* driver = self;
+    if (driver->leftOut)
+    {
+        mrhiLeaveOut(leftOut, &driver->adapter.info, mrhi_leftOutFeature, 0);
+    }
     if (driver->found && capacity > 0)
     {
         adapters[0] = driver->adapter;
@@ -370,7 +386,7 @@ static void GetSurfaceCaps(const void* self, uint64_t surface, uint64_t adapter,
 
 // Makes the device at once and answers its opening when the browser has.
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut)
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut)
 {
     WebGpuDriver* driver = self;
     MRHI_ASSERT(adapter == ADAPTER_HANDLE);
@@ -380,7 +396,7 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
         return mrhi_errorCapacity;
     }
     mrhiResult status =
-        mrhiCreateWebGpuDevice(&def->allocator, driver->state, slot, def, deviceOut);
+        mrhiCreateWebGpuDevice(&def->allocator, driver->state, slot, def, deviceOut, refusalOut);
     if (status != mrhi_success)
     {
         driver->tags[slot] = 0;

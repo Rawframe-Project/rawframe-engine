@@ -10,6 +10,7 @@
 #include "vulkan_frame.h"
 
 #include "invariant.h"
+#include "vulkan_refusal.h"
 #include "vulkan_resource.h"
 
 #include "generated/vulkan_guard.h"
@@ -22,13 +23,13 @@
 static VkResult MakeMapped(mrhiVulkanFrames* frames, VkDeviceSize size, VkBufferUsageFlags usage,
                            VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred,
                            VkBuffer* bufferOut, VkDeviceMemory* memoryOut, uint8_t** bytesOut,
-                           VkMemoryPropertyFlags* flagsOut)
+                           VkMemoryPropertyFlags* flagsOut, mrhiDeviceRefusal* refusal)
 {
     const VkBufferCreateInfo info = mrhiVulkanBufferInfo(size, usage, frames->sharing);
     VkResult result = frames->api->vkCreateBuffer(frames->device, &info, nullptr, bufferOut);
     if (result != VK_SUCCESS)
     {
-        return result;
+        return mrhiVulkanTook(result, refusal, mrhi_refusedMemory, size);
     }
     VkMemoryRequirements2 needs = {.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
     const VkBufferMemoryRequirementsInfo2 query = {
@@ -38,6 +39,8 @@ static VkResult MakeMapped(mrhiVulkanFrames* frames, VkDeviceSize size, VkBuffer
                                          required, preferred, 0);
     if (type == UINT32_MAX)
     {
+        // Vulkan was not asked.
+        mrhiRefusePart(refusal, mrhi_refusedMemory, size, 0);
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
     *flagsOut = frames->memory->memoryTypes[type].propertyFlags;
@@ -57,12 +60,13 @@ static VkResult MakeMapped(mrhiVulkanFrames* frames, VkDeviceSize size, VkBuffer
         result = frames->api->vkMapMemory(frames->device, *memoryOut, 0, VK_WHOLE_SIZE, 0, &mapped);
     }
     *bytesOut = mapped;
-    return result;
+    return mrhiVulkanTook(result, refusal, mrhi_refusedMemory, size);
 }
 
 // Makes a slot's guard buffer in device memory, which the guard kernel
 // reaches by its address.
-static VkResult MakeGuards(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot)
+static VkResult MakeGuards(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
+                           mrhiDeviceRefusal* refusal)
 {
     const VkBufferCreateInfo info = mrhiVulkanBufferInfo(
         frames->guardBytes,
@@ -72,7 +76,7 @@ static VkResult MakeGuards(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot)
     VkResult result = frames->api->vkCreateBuffer(frames->device, &info, nullptr, &slot->guards);
     if (result != VK_SUCCESS)
     {
-        return result;
+        return mrhiVulkanTook(result, refusal, mrhi_refusedMemory, frames->guardBytes);
     }
     VkMemoryRequirements2 needs = {.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
     const VkBufferMemoryRequirementsInfo2 query = {
@@ -82,6 +86,8 @@ static VkResult MakeGuards(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot)
                                          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
     if (type == UINT32_MAX)
     {
+        // Vulkan was not asked.
+        mrhiRefusePart(refusal, mrhi_refusedMemory, frames->guardBytes, 0);
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
     const VkMemoryAllocateFlagsInfo flags = {
@@ -106,7 +112,7 @@ static VkResult MakeGuards(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot)
             .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = slot->guards};
         slot->guardAddress = frames->api->vkGetBufferDeviceAddress(frames->device, &address);
     }
-    return result;
+    return mrhiVulkanTook(result, refusal, mrhi_refusedMemory, frames->guardBytes);
 }
 
 // Makes the kernel guarding indirect dispatches: its module, a layout of
@@ -188,12 +194,12 @@ static VkResult MakePools(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot)
 }
 
 static VkResult MakeSlot(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
-                         const mrhiDeviceBudgets* limits)
+                         const mrhiDeviceBudgets* limits, mrhiDeviceRefusal* refusal)
 {
-    VkResult result = MakePools(frames, slot);
+    VkResult result = mrhiVulkanTook(MakePools(frames, slot), refusal, mrhi_refusedQueue, 0);
     if (result == VK_SUCCESS)
     {
-        result = MakeGuards(frames, slot);
+        result = MakeGuards(frames, slot, refusal);
     }
     if (result != VK_SUCCESS || limits->frameUploadBytes == 0)
     {
@@ -202,7 +208,7 @@ static VkResult MakeSlot(mrhiVulkanFrames* frames, mrhiVulkanSlot* slot,
     VkMemoryPropertyFlags flags = 0;
     return MakeMapped(frames, limits->frameUploadBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0,
-                      &slot->staging, &slot->stagingMemory, &slot->stagingBytes, &flags);
+                      &slot->staging, &slot->stagingMemory, &slot->stagingBytes, &flags, refusal);
 }
 
 void mrhiVulkanFramesLanes(mrhiVulkanFrames* frames, const uint32_t families[MRHI_PASS_CLASSES])
@@ -259,19 +265,19 @@ static VkResult MakeLanes(mrhiVulkanFrames* frames)
 }
 
 mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, const mrhiDeviceBudgets* limits,
-                                uint32_t widest, bool fills)
+                                uint32_t widest, bool fills, mrhiDeviceRefusal* refusal)
 {
     // Each indirect dispatch is a command record of the frame's.
     uint64_t dispatches = limits->frameCommandBytes / sizeof(mrhiCommand);
     frames->guardBytes = (dispatches > 0 ? dispatches : 1) * 3 * sizeof(uint32_t);
-    VkResult result = MakeLanes(frames);
+    VkResult result = mrhiVulkanTook(MakeLanes(frames), refusal, mrhi_refusedQueue, 0);
     if (result == VK_SUCCESS)
     {
-        result = MakeGuard(frames);
+        result = mrhiVulkanTook(MakeGuard(frames), refusal, mrhi_refusedProgram, 0);
     }
     for (uint32_t i = 0; i < frames->slotCount && result == VK_SUCCESS; ++i)
     {
-        result = MakeSlot(frames, &frames->slots[i], limits);
+        result = MakeSlot(frames, &frames->slots[i], limits, refusal);
     }
     if (result == VK_SUCCESS)
     {
@@ -284,7 +290,7 @@ mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, const mrhiDeviceBudget
         result = MakeMapped(
             frames, frames->zeroBytes * (fills ? 2 : 1), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0,
-            &frames->zeros, &frames->zerosMemory, &zeros, &flags);
+            &frames->zeros, &frames->zerosMemory, &zeros, &flags, refusal);
         if (zeros != nullptr)
         {
             memset(zeros, 0, frames->zeroBytes);
@@ -294,10 +300,10 @@ mrhiResult mrhiVulkanFramesInit(mrhiVulkanFrames* frames, const mrhiDeviceBudget
     if (result == VK_SUCCESS && limits->readbackBytes > 0)
     {
         VkMemoryPropertyFlags flags = 0;
-        result =
-            MakeMapped(frames, limits->readbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
-                       &frames->readback, &frames->readbackMemory, &frames->readbackBytes, &flags);
+        result = MakeMapped(frames, limits->readbackBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+                            &frames->readback, &frames->readbackMemory, &frames->readbackBytes,
+                            &flags, refusal);
         frames->readbackSize = limits->readbackBytes;
         frames->readbackCoherent = (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
     }

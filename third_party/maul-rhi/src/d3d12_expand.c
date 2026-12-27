@@ -122,7 +122,7 @@ MRHI_NODISCARD static bool TakeScratch(mrhiD3d12Recorder* recorder, uint64_t byt
             .size = recorder->scratchBytes,
             .usage = mrhi_bufferStorage,
         };
-        *recorder->scratch = mrhiD3d12CommitBuffer(recorder->objects, &def);
+        *recorder->scratch = mrhiD3d12CommitBuffer(recorder->objects, &def, nullptr);
     }
     if (*recorder->scratch == nullptr || recorder->scratchBytes - recorder->scratchUsed < bytes)
     {

@@ -476,6 +476,16 @@ static mrhiResult ReserveMemory(void* self, uint64_t bufferBytes, uint64_t textu
     return mrhi_success;
 }
 
+// The kernel that guards dispatches was made with the device, and draws need
+// none.
+static mrhiResult PrepareIndirect(void* self, bool dispatches, bool draws)
+{
+    (void)self;
+    (void)dispatches;
+    (void)draws;
+    return mrhi_success;
+}
+
 static void DeviceMemory(void* self, mrhiDeviceMemory* memoryOut)
 {
     const MetalDevice* device = self;
@@ -588,6 +598,7 @@ static const mrhiDeviceDriverVtable s_vtable = {
     .textureMemory = TextureMemory,
     .bufferMemory = BufferMemory,
     .reserveMemory = ReserveMemory,
+    .prepareIndirect = PrepareIndirect,
     .deviceMemory = DeviceMemory,
     .submitFrame = SubmitFrame,
     .poll = Poll,
@@ -726,8 +737,31 @@ static void Lay(MetalDevice* made, const Room* room, const mrhiDeviceBudgets* li
     made->retireeLimit = room->retireeLimit;
 }
 
+// Opens a placed device's queues, what its frames share and, for heaps, its
+// residency set: whether Metal made them all.
+static bool OpenParts(MetalDevice* device, bool heaps, mrhiDeviceRefusal* refusal)
+{
+    if (!mrhiMetalOpenLanes(&device->frames.lanes, device->device, device->queue,
+                            device->queue.label))
+    {
+        mrhiRefusePart(refusal, mrhi_refusedQueue, 0, 0);
+        return false;
+    }
+    if (mrhiMetalOpenFrames(&device->frames, refusal) != mrhi_success)
+    {
+        return false;
+    }
+    if (heaps && !OpenResidency(device))
+    {
+        mrhiRefusePart(refusal, mrhi_refusedProgram, 0, 0);
+        return false;
+    }
+    return true;
+}
+
 mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> device,
-                                 const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut)
+                                 const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut,
+                                 mrhiDeviceRefusal* refusalOut)
 {
     Room room = RoomOf(def);
     MetalDevice* made = room.layout.overflow
@@ -735,6 +769,7 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
                             : mrhiAllocate(allocator, room.layout.size, alignof(MetalDevice));
     if (made == nullptr)
     {
+        mrhiRefusePart(refusalOut, mrhi_refusedHostMemory, room.layout.size, 0);
         return mrhi_errorCapacity;
     }
     @autoreleasepool
@@ -743,6 +778,7 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
         if (queue == nil)
         {
             mrhiRelease(allocator, made, room.layout.size, alignof(MetalDevice));
+            mrhiRefusePart(refusalOut, mrhi_refusedQueue, 0, 0);
             return mrhi_errorPlatform;
         }
         if (def->labelLength > 0)
@@ -780,9 +816,7 @@ mrhiResult mrhiCreateMetalDevice(const mrhiAllocator* allocator, id<MTLDevice> d
                                        ? (samplerBytes + METAL_OFFSET_ALIGNMENT - 1) /
                                              METAL_OFFSET_ALIGNMENT * METAL_OFFSET_ALIGNMENT
                                        : 0;
-    if (!mrhiMetalOpenLanes(&made->frames.lanes, made->device, made->queue, made->queue.label) ||
-        mrhiMetalOpenFrames(&made->frames) != mrhi_success ||
-        (def->features.bindlessSampling && !OpenResidency(made)))
+    if (!OpenParts(made, def->features.bindlessSampling, refusalOut))
     {
         Destroy(made);
         return mrhi_errorPlatform;

@@ -96,15 +96,14 @@ mrhiFormatCaps mrhiAdapterFormatCaps(const mrhiInstance* instance, const mrhiDri
     return caps;
 }
 
-// Whether an adapter meets the floor: the floor limits, alignments that
-// are powers of two, and the floor capabilities of every format.
-MRHI_NODISCARD static bool MeetsFloor(const mrhiInstance* instance,
-                                      const mrhiDriverAdapter* adapter)
+// What an adapter lacks of the floor, or 0: the floor limits with alignments
+// that are powers of two, and the floor capabilities of every format.
+static mrhiLeftOutReason LacksOf(const mrhiInstance* instance, const mrhiDriverAdapter* adapter)
 {
     mrhiLimits floor = mrhiDefaultLimits();
     if (!mrhiLimitsWithin(&floor, &adapter->limits) || !mrhiAlignmentsValid(&adapter->limits))
     {
-        return false;
+        return mrhi_leftOutLimit;
     }
     for (size_t i = 0; i < MRHI_KNOWN_FORMATS; ++i)
     {
@@ -112,10 +111,10 @@ MRHI_NODISCARD static bool MeetsFloor(const mrhiInstance* instance,
         mrhiFormatCaps caps = mrhiAdapterFormatCaps(instance, adapter, mrhiKnownFormats[i]);
         if (!mrhiFormatCapsWithin(&least, &caps))
         {
-            return false;
+            return mrhi_leftOutFormat;
         }
     }
-    return true;
+    return 0;
 }
 
 // Whether an adapter presents to the search's surface, if it names one.
@@ -132,24 +131,35 @@ MRHI_NODISCARD static bool Presents(const mrhiInstance* instance, const mrhiPend
     return caps.presentable;
 }
 
-// Puts an adapter's facts into what the contract promises, then tells
-// whether it suits the search.
-MRHI_NODISCARD static bool Suits(const mrhiInstance* instance, const mrhiPending* search,
-                                 mrhiDriverAdapter* adapter)
+// Puts what a driver says an adapter is into what the contract promises: a
+// kind it lists, and texts within their room up to the first byte that is
+// not well-formed UTF-8.
+static void Mend(const mrhiInstance* instance, mrhiAdapterInfo* info)
 {
     if (instance->external)
     {
-        adapter->info.driver = mrhi_driverExternal;
+        info->driver = mrhi_driverExternal;
     }
-    // The program reads a kind the contract lists, and the name within its
-    // room up to its first byte that is not well-formed UTF-8.
-    if ((uint32_t)adapter->info.kind > mrhi_adapterSoftware)
+    if ((uint32_t)info->kind > mrhi_adapterSoftware)
     {
-        adapter->info.kind = mrhi_adapterUnknown;
+        info->kind = mrhi_adapterUnknown;
     }
-    size_t room = adapter->info.nameLength <= MRHI_ADAPTER_NAME_BYTES ? adapter->info.nameLength
-                                                                      : MRHI_ADAPTER_NAME_BYTES;
-    adapter->info.nameLength = mrhiValidTextLength(adapter->info.name, room);
+    size_t room =
+        info->nameLength <= MRHI_ADAPTER_NAME_BYTES ? info->nameLength : MRHI_ADAPTER_NAME_BYTES;
+    info->nameLength = mrhiValidTextLength(info->name, room);
+    room = info->driverVersionLength <= MRHI_ADAPTER_DRIVER_VERSION_BYTES
+               ? info->driverVersionLength
+               : MRHI_ADAPTER_DRIVER_VERSION_BYTES;
+    info->driverVersionLength = mrhiValidTextLength(info->driverVersion, room);
+}
+
+// Puts an adapter's facts into what the contract promises, then tells
+// whether it suits the search. One below the floor is told of among those
+// left out, unless the search excludes it for being software.
+MRHI_NODISCARD static bool Suits(mrhiInstance* instance, const mrhiPending* search,
+                                 mrhiDriverAdapter* adapter)
+{
+    Mend(instance, &adapter->info);
     mrhiMaskFeatures(&adapter->features, adapter->info.driver);
     // What the build leaves out, whatever driver the program brings.
     mrhiFeatures* features = &adapter->features;
@@ -158,9 +168,18 @@ MRHI_NODISCARD static bool Suits(const mrhiInstance* instance, const mrhiPending
     features->bindlessSampling = features->bindlessSampling && MRHI_HEAPS;
     features->bindlessHeterogeneous = features->bindlessHeterogeneous && MRHI_HEAPS;
     features->sharedTextures = features->sharedTextures && MRHI_SHARED_TEXTURES;
-    return (search->allowSoftware || adapter->info.kind != mrhi_adapterSoftware) &&
-           mrhiFeaturesWithin(&search->features, &adapter->features) &&
-           mrhiLimitsWithin(&search->limits, &adapter->limits) && MeetsFloor(instance, adapter) &&
+    if (!search->allowSoftware && adapter->info.kind == mrhi_adapterSoftware)
+    {
+        return false;
+    }
+    mrhiLeftOutReason lacks = LacksOf(instance, adapter);
+    if (lacks != 0)
+    {
+        mrhiLeaveOut(&instance->leftOut, &adapter->info, lacks, 0);
+        return false;
+    }
+    return mrhiFeaturesWithin(&search->features, &adapter->features) &&
+           mrhiLimitsWithin(&search->limits, &adapter->limits) &&
            Presents(instance, search, adapter);
 }
 
@@ -174,6 +193,32 @@ static mrhiDriverSearch AskedOf(const mrhiInstance* instance, const mrhiPending*
         .allowSoftware = search->allowSoftware,
         .most = search->maxAdapters <= room ? search->maxAdapters : room + 1,
     };
+}
+
+// Holds what a driver told of the adapters it left out to the contract: no
+// more than there is room for, no software one the search excludes, each with
+// a reason it lists.
+static void TrustLeftOut(mrhiInstance* instance, bool allowSoftware)
+{
+    mrhiDriverLeftOut* leftOut = &instance->leftOut;
+    leftOut->count =
+        leftOut->count <= MRHI_MAX_LEFT_OUT_ADAPTERS ? leftOut->count : MRHI_MAX_LEFT_OUT_ADAPTERS;
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < leftOut->count; ++i)
+    {
+        mrhiLeftOutAdapter* adapter = &leftOut->adapters[i];
+        Mend(instance, &adapter->info);
+        if (!allowSoftware && adapter->info.kind == mrhi_adapterSoftware)
+        {
+            continue;
+        }
+        if (adapter->reason < mrhi_leftOutOpen || adapter->reason > mrhi_leftOutLimit)
+        {
+            adapter->reason = mrhi_leftOutOpen;
+        }
+        leftOut->adapters[kept++] = *adapter;
+    }
+    leftOut->count = kept;
 }
 
 // Fills the instance's found adapters with those that suit the search,
@@ -191,8 +236,10 @@ static size_t Gather(mrhiInstance* instance, const mrhiPending* search, bool* fu
     mrhiDriverSearch asked = AskedOf(instance, search);
     for (;;)
     {
-        size_t total = instance->driver.vtable->getAdapters(instance->driver.self, &asked,
-                                                            instance->found, room);
+        instance->leftOut.count = 0;
+        size_t total = instance->driver.vtable->getAdapters(
+            instance->driver.self, &asked, instance->found, room, &instance->leftOut);
+        TrustLeftOut(instance, search->allowSoftware);
         size_t count = total < room ? total : room;
         size_t kept = 0;
         for (size_t i = 0; i < count; ++i)
@@ -265,6 +312,7 @@ mrhiResult mrhiRefreshAdapters(mrhiInstance* instance, const mrhiPending* search
     bool ended = search->compatibleSurface.index1 != 0 &&
                  mrhiFindSurface(instance, search->compatibleSurface) == 0;
     bool full = false;
+    instance->leftOut.count = 0;
     PlaceFound(instance, ended ? 0 : Gather(instance, search, &full));
     if (ended)
     {
@@ -366,6 +414,29 @@ mrhiResult mrhiInstance_GetAdapters(mrhiInstance* instance, mrhiAdapterId* adapt
 {
     return mrhiClearFailed(ListAdapters(instance, adaptersOut, capacity, countOut), adaptersOut,
                            capacity * sizeof(mrhiAdapterId), countOut);
+}
+
+static mrhiResult ListLeftOut(mrhiInstance* instance, mrhiLeftOutAdapter* adapters, size_t capacity,
+                              size_t* countOut)
+{
+    if (instance == nullptr || countOut == nullptr || (adapters == nullptr && capacity > 0))
+    {
+        return instance == nullptr ? mrhi_errorInvalid
+                                   : mrhiMisuse(instance, mrhi_diagnosticNullArgument);
+    }
+    for (uint32_t i = 0; i < instance->leftOut.count && i < capacity; ++i)
+    {
+        mrhiOutLeftOutAdapter(&adapters[i], &instance->leftOut.adapters[i]);
+    }
+    *countOut = instance->leftOut.count;
+    return mrhi_success;
+}
+
+mrhiResult mrhiInstance_GetLeftOutAdapters(mrhiInstance* instance, mrhiLeftOutAdapter* adaptersOut,
+                                           size_t capacity, size_t* countOut)
+{
+    return mrhiClearFailed(ListLeftOut(instance, adaptersOut, capacity, countOut), adaptersOut,
+                           capacity * sizeof(mrhiLeftOutAdapter), countOut);
 }
 
 const mrhiDriverAdapter* mrhiFindAdapter(const mrhiInstance* instance, mrhiAdapterId adapter)

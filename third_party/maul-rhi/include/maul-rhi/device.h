@@ -148,6 +148,49 @@ extern "C"
     /// Safe from any thread.
     MRHI_API mrhiDeviceDef mrhiDefaultDeviceDef(void);
 
+    // What of a device was refused as it was made.
+    typedef int32_t mrhiRefusedPart;
+
+    enum
+    {
+        // Nothing, or the driver does not say.
+        mrhi_refusedNone = 0,
+        // The device itself: the system did not open it.
+        mrhi_refusedOpen = 1,
+        // A queue, or a list, an allocator or a fence of one.
+        mrhi_refusedQueue = 2,
+        // Room for descriptors; size counts them. The budgets of views,
+        // samplers, heaps and frame commands decide it.
+        mrhi_refusedDescriptors = 3,
+        // Memory the graphics card reads or writes, such as the upload and
+        // readback buffers; size counts bytes. The budgets of frame commands,
+        // upload and readback bytes decide it.
+        mrhi_refusedMemory = 4,
+        // A program of the library's own, or another object it needs, such as a
+        // layout, a state or a cache. No budget changes it; a newer driver may.
+        mrhi_refusedProgram = 5,
+        // Memory of the def's allocator; size counts bytes where the driver
+        // asked for them.
+        mrhi_refusedHostMemory = 6,
+    };
+
+    // How the last mrhiCreateDevice of an instance ended.
+    typedef struct mrhiDeviceRefusal
+    {
+        // What the call answered, or the outcome of the opening where that
+        // failed later; mrhi_success before the first call, while the last one
+        // stands, and for one that the program destroyed as it opened.
+        mrhiResult result;
+        // The first part that was refused.
+        mrhiRefusedPart part;
+        // How much of it was asked for, in the part's own measure; 0 where it
+        // has none.
+        uint64_t size;
+        // The system's own answer, for logs: Direct3D 12's HRESULT, Vulkan's
+        // VkResult; 0 where the driver has none.
+        int32_t nativeResult;
+    } mrhiDeviceRefusal;
+
     /// Makes a device on an adapter. It returns at once with the device
     /// opening, and the instance's queue answers the request with
     /// mrhi_instanceDeviceReady.
@@ -178,6 +221,20 @@ extern "C"
                                                         const mrhiDeviceDef* def,
                                                         mrhiDevice** deviceOut,
                                                         mrhiRequestId* requestOut);
+
+    /// Tells how the instance's last mrhiCreateDevice ended: which part of the
+    /// device was refused, how much was asked for, and what the system
+    /// answered. Write it into the log of a program whose device did not open.
+    /// Smaller budgets may help where descriptors or memory were refused, and
+    /// nowhere else. A call refused for its def alone changes nothing here.
+    ///
+    /// @param instance    The instance.
+    /// @param refusalOut  Receives it; zeros on any failure.
+    /// @return `mrhi_success`; `mrhi_errorInvalid` for a NULL argument.
+    /// @par Thread safety
+    /// Safe from any thread; the instance is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiInstance_GetDeviceRefusal(mrhiInstance* instance,
+                                                                     mrhiDeviceRefusal* refusalOut);
 
     /// Destroys a device in any state, and ends the configurations of the
     /// surfaces it configured. A device still opening answers its request with
@@ -258,6 +315,32 @@ extern "C"
         // The bytes of those that textures take.
         uint64_t textureUsedBytes;
     } mrhiDeviceMemory;
+
+    /// Makes ahead what the library itself needs to run indirect work, and says
+    /// whether the device has it. Call it while loading, before the first
+    /// pipeline: a program so learns at its start, and not from a refused
+    /// frame, that a graphics card's driver refuses one of the library's own
+    /// small programs (mrhi_diagnosticSubmitKernel), and can take another
+    /// adapter or tell its user. It may take a tenth of a second and more at
+    /// the first start on a computer. Without it nothing is lost: each is made
+    /// with the first pipeline that may need it. Asking again costs nothing and
+    /// has the same answer until the device ends.
+    ///
+    /// @param device      The device.
+    /// @param dispatches  Whether to ask for indirect dispatches.
+    /// @param draws       Whether to ask for indirect draws whose vertex shader
+    ///                    reads the vertex or instance number. Other indirect
+    ///                    draws need nothing of the library's.
+    /// @return `mrhi_success` when the device runs all that is asked for, at
+    /// once on a driver that needs nothing for it; `mrhi_errorUnsupported` when
+    /// it does not: ask for each alone to learn which. `mrhi_errorInvalid` for
+    /// a NULL device; `mrhi_errorBusy` from inside the allocator;
+    /// `mrhi_errorState` for a device that is not ready;
+    /// `mrhi_errorDeviceLost`.
+    /// @par Thread safety
+    /// Safe from any thread; the device is used by one thread at a time.
+    MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_PrepareIndirect(mrhiDevice* device,
+                                                                  bool dispatches, bool draws);
 
     /// Makes blocks of the card's memory ahead, so that making buffers and
     /// textures later need not ask the system for memory, which takes

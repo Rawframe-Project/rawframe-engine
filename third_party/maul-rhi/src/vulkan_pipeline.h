@@ -85,7 +85,7 @@ typedef struct mrhiVulkanPipelines
 } mrhiVulkanPipelines;
 
 // Makes the device's empty pipeline cache: mrhi_success, or the error.
-mrhiResult mrhiVulkanPipelinesInit(mrhiVulkanPipelines* pipelines);
+mrhiResult mrhiVulkanPipelinesInit(mrhiVulkanPipelines* pipelines, mrhiDeviceRefusal* refusal);
 
 // Destroys every pipeline and shader left, and the cache.
 void mrhiVulkanPipelinesDestroy(mrhiVulkanPipelines* pipelines);

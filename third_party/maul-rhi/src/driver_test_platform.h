@@ -224,4 +224,18 @@ void mrhiTestTakeSignals(const TestShareSide* side, const mrhiDriverFrame* frame
 // Signals the values a finished frame hands over.
 void mrhiTestSignal(TestShareSide* side, const TestSignals* signals);
 
+// The adapters of a test driver, as its def describes them.
+typedef struct TestAdapters
+{
+    const mrhiTestAdapter* adapters;
+    uint32_t count;
+} TestAdapters;
+
+// Lists the adapters for a search and tells of those that are described as
+// left out: how many are there. Stops at the number asked for where the test
+// driver's own order is wanted.
+size_t mrhiTestListAdapters(const TestAdapters* listed, const mrhiDriverSearch* search,
+                            mrhiDriverAdapter* adapters, size_t capacity,
+                            mrhiDriverLeftOut* leftOut);
+
 #endif // MAUL_RHI_SRC_DRIVER_TEST_PLATFORM_H

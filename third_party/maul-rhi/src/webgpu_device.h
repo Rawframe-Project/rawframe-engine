@@ -14,6 +14,7 @@
 // settles the instance state's request slot: mrhi_success, or
 // mrhi_errorCapacity when the allocator fails.
 mrhiResult mrhiCreateWebGpuDevice(const mrhiAllocator* allocator, int instanceState, uint32_t slot,
-                                  const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut);
+                                  const mrhiDeviceDef* def, mrhiDeviceDriver* deviceOut,
+                                  mrhiDeviceRefusal* refusalOut);
 
 #endif // MAUL_RHI_SRC_WEBGPU_DEVICE_H

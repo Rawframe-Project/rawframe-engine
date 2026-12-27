@@ -75,9 +75,8 @@ static size_t Poll(void* self, mrhiDriverEvent* events, size_t capacity)
 // physical devices than the room counts the ones not read, so that the
 // core answers capacity.
 static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
-                          size_t capacity)
+                          size_t capacity, mrhiDriverLeftOut* leftOut)
 {
-    (void)search;
     const VulkanDriver* driver = self;
     uint32_t present = 0;
     if (driver->vulkan.vkEnumeratePhysicalDevices(driver->instance, &present, nullptr) !=
@@ -96,8 +95,9 @@ static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriver
     for (uint32_t i = 0; i < read; ++i)
     {
         mrhiDriverAdapter adapter;
-        if (mrhiDescribeVulkanAdapter(&driver->vulkan, &driver->allocator, driver->devices[i],
-                                      &adapter))
+        mrhiLeftOutReason lacks = mrhiDescribeVulkanAdapter(&driver->vulkan, &driver->allocator,
+                                                            driver->devices[i], &adapter);
+        if (lacks == 0)
         {
             adapter.features.sharedTextures =
                 mrhiVulkanCanShare(&driver->vulkan, &driver->allocator, driver->devices[i]);
@@ -108,6 +108,10 @@ static size_t GetAdapters(void* self, const mrhiDriverSearch* search, mrhiDriver
                 adapters[found] = adapter;
             }
             ++found;
+        }
+        else if (search->allowSoftware || adapter.info.kind != mrhi_adapterSoftware)
+        {
+            mrhiLeaveOut(leftOut, &adapter.info, lacks, 0);
         }
     }
     return found + (present > read ? present - read : 0);
@@ -194,7 +198,7 @@ MRHI_NODISCARD static bool IsDescribed(const VulkanDriver* driver, uint64_t adap
 
 // Opens the device at once and answers the opening at the next poll.
 static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut)
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut)
 {
     VulkanDriver* driver = self;
     if (driver->pendingCount == driver->pendingLimit)
@@ -209,8 +213,8 @@ static mrhiResult CreateDevice(void* self, uint64_t adapter, const mrhiDeviceDef
     {
         return mrhi_errorUnsupported;
     }
-    mrhiResult status =
-        mrhiCreateVulkanDevice(&def->allocator, &driver->vulkan, DeviceOf(adapter), def, deviceOut);
+    mrhiResult status = mrhiCreateVulkanDevice(&def->allocator, &driver->vulkan, DeviceOf(adapter),
+                                               def, deviceOut, refusalOut);
     if (status == mrhi_success)
     {
         driver->pending[driver->pendingCount++] =

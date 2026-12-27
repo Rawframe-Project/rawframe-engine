@@ -11,6 +11,7 @@
 
 #include "invariant.h"
 #include "vulkan_pipeline.h"
+#include "vulkan_refusal.h"
 
 // The stages that read heaps.
 #define HEAP_STAGES                                                                                \
@@ -35,7 +36,7 @@ static VkDescriptorType ResourceType(const mrhiVulkanHeaps* heaps)
     return heaps->heterogeneous ? VK_DESCRIPTOR_TYPE_MUTABLE_EXT : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 }
 
-mrhiResult mrhiVulkanHeapsInit(mrhiVulkanHeaps* heaps)
+mrhiResult mrhiVulkanHeapsInit(mrhiVulkanHeaps* heaps, mrhiDeviceRefusal* refusal)
 {
     heaps->layout = VK_NULL_HANDLE;
     if (heaps->entries == 0 && heaps->samplers == 0)
@@ -68,8 +69,9 @@ mrhiResult mrhiVulkanHeapsInit(mrhiVulkanHeaps* heaps)
         .bindingCount = 2,
         .pBindings = bindings,
     };
-    VkResult result =
-        heaps->api->vkCreateDescriptorSetLayout(heaps->device, &info, nullptr, &heaps->layout);
+    VkResult result = mrhiVulkanTook(
+        heaps->api->vkCreateDescriptorSetLayout(heaps->device, &info, nullptr, &heaps->layout),
+        refusal, mrhi_refusedProgram, 0);
     return result == VK_SUCCESS ? mrhi_success : mrhiVulkanStatus(result);
 }
 

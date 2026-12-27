@@ -113,9 +113,11 @@ typedef struct mrhiD3d12Frames
     // The frame being recorded's state, kept here for its size.
     mrhiD3d12Recorder recorder;
     mrhiD3d12Lanes lanes;
-    // Frames submitted, and frames reported finished.
+    // Frames submitted, frames reported finished, and frames recorded, the
+    // refused ones included.
     uint64_t submitted;
     uint64_t finished;
+    uint64_t recordings;
     mrhiD3d12Retiree* retirees;
     uint32_t retireFirst;
     uint32_t retireCount;
@@ -174,7 +176,7 @@ void mrhiD3d12LayFrames(mrhiD3d12Frames* frames, unsigned char* block,
 // allocators, first lists, staging and descriptor heaps, and the
 // readback buffer: success, or mrhi_errorCapacity when D3D12 makes one
 // of them not.
-mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames);
+mrhiResult mrhiD3d12OpenFrames(mrhiD3d12Frames* frames, mrhiDeviceRefusal* refusal);
 
 // Waits for every frame, then releases everything the frames hold, the
 // retiring objects included.

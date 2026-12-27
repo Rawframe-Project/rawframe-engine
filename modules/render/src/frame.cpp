@@ -239,7 +239,8 @@ struct Framer::State {
     result::Error named(result::Error error) noexcept {
         static_cast<void>(measure());
         const Refusal kRefusal = takeRefusal();
-        if (kRefusal.program) {
+        // A lost device makes no program either, and that is not its driver's age.
+        if (kRefusal.program && mrhiDevice_PrepareIndirect(native, false, true) == mrhi_errorUnsupported) {
             return std::move(error).withContext("driver", "refuses a small program that drawing needs");
         }
         if (kRefusal.limit.has_value()) {

@@ -6,7 +6,6 @@
 // makes the Vulkan objects, as an OpenXR runtime does, has the device opened
 // on its own adapter.
 
-#include "../src/cards.h"
 #include "../src/present.h"
 #include "../src/unavailable.h"
 #include "rawframe/render/device.h"
@@ -25,6 +24,7 @@
 #include <maul-rhi/encoder.h>
 #include <maul-rhi/frame.h>
 #include <maul-rhi/surface.h>
+#include <maul-rhi/test.h>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -317,17 +317,53 @@ RAWFRAME_TEST(EveryAdapterIsTriedBeforeTheDeviceFails) {
     if (tried.size() > 1) {
         std::erase(tried, rasterizer);
     }
-#if defined(_WIN32)
-    // The system's own list has each graphics card, and no rasterizer.
-    const std::vector<std::string> kCards = render::cardsOfWindows();
-    RAWFRAME_EXPECT(!std::ranges::contains(kCards, rasterizer) &&
-                    std::ranges::all_of(tried, [&](const std::string& name) {
-                        return name == rasterizer || std::ranges::contains(kCards, name);
-                    }));
-#endif
     const auto kRefused = (*device)->refusedAdapters();
     RAWFRAME_EXPECT(std::ranges::equal(kRefused, tried, {}, &render::RefusedAdapter::name) &&
                     !kRefused.back().why.empty());
+}
+
+RAWFRAME_TEST(OfTheCardsThatCannotDrawTheOneToMendIsNamed) {
+    const auto kAdapter = [](std::string_view name, mrhiAdapterKind kind, mrhiLeftOutReason reason) {
+        mrhiTestAdapter made{};
+        made.info.kind = kind;
+        made.info.nameLength = name.copy(made.info.name, sizeof made.info.name);
+        made.info.driverVersionLength = std::string_view{"31.0"}.copy(made.info.driverVersion, 4);
+        made.limits = mrhiDefaultLimits();
+        made.leftOut = reason;
+        return made;
+    };
+    std::array<mrhiTestAdapter, 3> adapters{
+        kAdapter("beside", mrhi_adapterIntegrated, mrhi_leftOutShaderModel),
+        kAdapter("strong", mrhi_adapterDiscrete, mrhi_leftOutFeature),
+        kAdapter("rasterizer", mrhi_adapterSoftware, mrhiLeftOutReason{}),
+    };
+    const mrhiTestDriverDef kDriver{
+        .chain = {.next = nullptr, .type = mrhi_structTestDriver}, .adapters = adapters.data(), .adapterCount = 3};
+    const auto kNamed = [&kDriver]() -> std::optional<render::RefusedAdapter> {
+        const auto kDevice = render::Device::request({.adapters = render::Adapters::Any, .tested = &kDriver});
+        RAWFRAME_EXPECT(kDevice.has_value());
+        if (!kDevice.has_value() || openToTheEnd(**kDevice).value_or(false)) {
+            return std::nullopt;
+        }
+        const render::RefusedAdapter* const kFound =
+            render::toMend((*kDevice)->refusedAdapters(), (*kDevice)->leftOutAdapters());
+        return kFound != nullptr ? std::optional{*kFound} : std::nullopt;
+    };
+    // A rasterizer alone would draw: nothing does, and it is told why. A new driver
+    // is had for the weaker one, whatever the stronger lacks.
+    const auto kOld = kNamed();
+    RAWFRAME_EXPECT(kOld.has_value() && kOld->name == "beside" && kOld->fault == render::Fault::Driver &&
+                    kOld->driver == "31.0");
+    adapters[0].leftOut = mrhi_leftOutLimit;
+    const auto kLacking = kNamed();
+    RAWFRAME_EXPECT(kLacking.has_value() && kLacking->name == "strong" && kLacking->fault == render::Fault::Card);
+    adapters[0].leftOut = mrhi_leftOutVersion;
+    const auto kEither = kNamed();
+    RAWFRAME_EXPECT(kEither.has_value() && kEither->name == "beside" && kEither->fault == render::Fault::Either);
+    // What a virtual machine shows is no card: the rasterizer draws beside it.
+    adapters[0].info.vendorId = 0x15AD;
+    adapters[1].info.vendorId = 0x15AD;
+    RAWFRAME_EXPECT(!kNamed().has_value());
 }
 
 RAWFRAME_TEST(ThePersonIsToldInTheirLanguageWhatCannotDraw) {
@@ -342,6 +378,26 @@ RAWFRAME_TEST(ThePersonIsToldInTheirLanguageWhatCannotDraw) {
     RAWFRAME_EXPECT(kIn("zh-TW,ja-JP").title == kIn("ja").title && kIn("zh-Hant-HK").title == kIn("").title &&
                     kIn("zh-CN").title != kIn("en").title);
     RAWFRAME_EXPECT(!render::messageOf({}, "").text.contains("{}"));
+    // What is to be mended is told apart: an old driver with its version and where
+    // a new one is, a card that lacks something, and what nobody can say.
+    const auto kFault = [](render::Fault fault) {
+        return render::messageOf(
+                   {.card = "GeForce", .driver = "31.0", .fault = fault, .maker = 0x10DE, .why = "below 6.0"}, "de-DE")
+            .text;
+    };
+    RAWFRAME_EXPECT(kFault(render::Fault::Driver).starts_with("Der Treiber von GeForce ist zu alt") &&
+                    kFault(render::Fault::Driver).contains("Version 31.0") &&
+                    kFault(render::Fault::Driver).contains("nvidia.com"));
+    RAWFRAME_EXPECT(kFault(render::Fault::Card).contains("andere Grafikkarte") &&
+                    !kFault(render::Fault::Card).contains("Treiber"));
+    RAWFRAME_EXPECT(kFault(render::Fault::Unknown).contains("nicht bekannt"));
+    // One of the two is: the driver first, and what if it does not help.
+    RAWFRAME_EXPECT(kFault(render::Fault::Either).starts_with("GeForce oder der Treiber") &&
+                    kFault(render::Fault::Either).contains("neuesten Treiber") &&
+                    kFault(render::Fault::Either).contains("andere Grafikkarte"));
+    // One that drew till a frame needed what its driver does not make.
+    RAWFRAME_EXPECT(render::messageOf({.card = "GeForce", .fault = render::Fault::Driver, .stopped = true}, "de")
+                        .text.starts_with("Der Treiber von GeForce"));
     RAWFRAME_EXPECT(render::messageOf({.vulkan = true}, "").text.contains("Vulkan 1.3"));
 }
 

@@ -416,3 +416,32 @@ size_t mrhiTestWriteCache(uint64_t count, void* bytes, size_t capacity)
     }
     return 16;
 }
+
+size_t mrhiTestListAdapters(const TestAdapters* listed, const mrhiDriverSearch* search,
+                            mrhiDriverAdapter* adapters, size_t capacity,
+                            mrhiDriverLeftOut* leftOut)
+{
+    bool stops = search->preference == mrhi_powerDefault && search->most > 0;
+    size_t most = stops ? search->most : SIZE_MAX;
+    size_t total = 0;
+    for (size_t i = 0; i < listed->count && total < most; ++i)
+    {
+        const mrhiTestAdapter* adapter = &listed->adapters[i];
+        if (adapter->leftOut != 0)
+        {
+            mrhiLeaveOut(leftOut, &adapter->info, adapter->leftOut, adapter->leftOutResult);
+            continue;
+        }
+        if (total < capacity)
+        {
+            adapters[total] = (mrhiDriverAdapter){
+                .handle = i + 1,
+                .info = adapter->info,
+                .features = adapter->features,
+                .limits = adapter->limits,
+            };
+        }
+        ++total;
+    }
+    return total;
+}

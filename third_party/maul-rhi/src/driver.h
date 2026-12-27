@@ -20,10 +20,10 @@
 // The SPI version a driver's vtable must carry. Any change to the SPI
 // headers or to a public type they reach, or to what a driver must do or
 // may assume, raises it; 4 is the first installed.
-#define MRHI_SPI_VERSION 33
+#define MRHI_SPI_VERSION 34
 // What a driver sees at this version, as tools/check_spi_version.py
 // digests it; --write records it.
-// SPI digest: 63927c9a5e29a6fe0b18d1294973307e23872231ff67a07a2ea8059cb1003378
+// SPI digest: 603354d0bf98f979fdca04385721a4345805d1ae37e43e77b80142bc45afe2e1
 
 // The pass classes (mrhiPassClass): graphics, async compute and transfer.
 #define MRHI_PASS_CLASSES 3
@@ -48,6 +48,25 @@ typedef struct mrhiDriverAdapter
     mrhiFeatures features;
     mrhiLimits limits;
 } mrhiDriverAdapter;
+
+// The adapters a search saw and left out, as a driver and then the core
+// tell of them: each with its reason, one of mrhiLeftOutReason.
+typedef struct mrhiDriverLeftOut
+{
+    uint32_t count;
+    mrhiLeftOutAdapter adapters[MRHI_MAX_LEFT_OUT_ADAPTERS];
+} mrhiDriverLeftOut;
+
+// Tells of an adapter left out, while there is room for it.
+static inline void mrhiLeaveOut(mrhiDriverLeftOut* leftOut, const mrhiAdapterInfo* info,
+                                mrhiLeftOutReason reason, int32_t nativeResult)
+{
+    if (leftOut->count < MRHI_MAX_LEFT_OUT_ADAPTERS)
+    {
+        leftOut->adapters[leftOut->count++] =
+            (mrhiLeftOutAdapter){.info = *info, .reason = reason, .nativeResult = nativeResult};
+    }
+}
 
 // What a search asks of a driver: the order of its adapters, whether
 // software ones may answer, and how many the core needs at most, 0 for
@@ -396,6 +415,13 @@ typedef struct mrhiDeviceDriverVtable
     // A resource made later is not held to the budget. A driver that places
     // nothing itself succeeds and does nothing.
     mrhiResult (*reserveMemory)(void* self, uint64_t bufferBytes, uint64_t textureBytes);
+    // Makes what the driver itself needs for indirect dispatches, for
+    // indirect draws whose vertex entry reads the vertex or instance number,
+    // or for both, unless it is made: mrhi_success when it has all that is
+    // asked for, mrhi_errorUnsupported when the system refuses some of it,
+    // then or before, or mrhi_errorDeviceLost. A driver that needs nothing
+    // succeeds. Builds may run on other threads meanwhile.
+    mrhiResult (*prepareIndirect)(void* self, bool dispatches, bool draws);
     // Fills in how the card's memory stands, given as zeros: what the
     // driver cannot tell stays 0. A frame may be open.
     void (*deviceMemory)(void* self, mrhiDeviceMemory* memoryOut);
@@ -459,6 +485,19 @@ typedef struct mrhiDeviceDriver
     void* self;
 } mrhiDeviceDriver;
 
+// Keeps the first part of a device that was refused, with how much of it was
+// asked for and the system's answer.
+static inline void mrhiRefusePart(mrhiDeviceRefusal* refusal, mrhiRefusedPart part, uint64_t size,
+                                  int32_t nativeResult)
+{
+    if (refusal->part == mrhi_refusedNone)
+    {
+        refusal->part = part;
+        refusal->size = size;
+        refusal->nativeResult = nativeResult;
+    }
+}
+
 typedef struct mrhiInstanceDriverVtable
 {
     uint32_t spiVersion;
@@ -475,9 +514,12 @@ typedef struct mrhiInstanceDriverVtable
     // of them and hold what it opened for createDevice until the next
     // search, the next opening or its end. When some of those do not suit
     // the core, it asks again for more. Any other driver lists all, and the
-    // core orders and cuts them.
+    // core orders and cuts them. An adapter that lacks what the driver needs
+    // of every device is not among them but told of in leftOut
+    // (mrhiLeaveOut), which is empty at the call. One the search excludes is
+    // in neither; the core drops a software one told of all the same.
     size_t (*getAdapters)(void* self, const mrhiDriverSearch* search, mrhiDriverAdapter* adapters,
-                          size_t capacity);
+                          size_t capacity, mrhiDriverLeftOut* leftOut);
     // Fills what a format can do on an adapter.
     void (*getFormatCaps)(const void* self, uint64_t adapter, mrhiFormat format,
                           mrhiFormatCaps* capsOut);
@@ -494,9 +536,11 @@ typedef struct mrhiInstanceDriverVtable
     // Makes a device on an adapter from a def the core has checked (its
     // features and limits are the grant, its label read only during the
     // call), opening it in the background: the open is answered by an
-    // event with the tag. An immediate failure is returned instead.
+    // event with the tag. An immediate failure is returned instead, with what
+    // was refused in refusalOut (mrhiRefusePart), which comes as zeros and whose
+    // result the core fills.
     mrhiResult (*createDevice)(void* self, uint64_t adapter, const mrhiDeviceDef* def, uint64_t tag,
-                               mrhiDeviceDriver* deviceOut);
+                               mrhiDeviceDriver* deviceOut, mrhiDeviceRefusal* refusalOut);
     void (*destroy)(void* self);
 } mrhiInstanceDriverVtable;
 

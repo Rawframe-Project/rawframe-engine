@@ -92,6 +92,12 @@ struct mrhiInstance
     uint32_t* listing;
     uint32_t listed;
     mrhiDriverAdapter* found;
+    // How the last device was refused, if it was, and its request, 0 for one
+    // that made none.
+    mrhiDeviceRefusal refusal;
+    uint32_t lastDevice;
+    // Those the last answer left out.
+    mrhiDriverLeftOut leftOut;
     // Surfaces: ids, and each slot's driver handle and configuration.
     mrhiPool surfaces;
     mrhiSurfaceSlot* surfaceSlots;

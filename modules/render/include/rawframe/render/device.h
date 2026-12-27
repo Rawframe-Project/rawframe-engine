@@ -35,6 +35,7 @@
 // Maul RHI's own; only the rendering cluster (render, render_canvas,
 // render_scene) includes its headers and so can use one.
 struct mrhiDevice;
+struct mrhiTestDriverDef;
 
 namespace rawframe::render {
 
@@ -144,6 +145,9 @@ struct DeviceSettings {
     /// all else that the one worker has to do.
     execution::Executor* builders = nullptr;
     execution::OwnerId builder;
+    /// Adapters without a GPU in place of the system's, for tests; outlive the
+    /// device. Only a build with tests has the driver they run on.
+    const mrhiTestDriverDef* tested = nullptr;
 };
 
 /// The most pipelines compiled at a time while a game plays, which has a use
@@ -215,6 +219,10 @@ reservable(std::uint64_t bytes, std::uint64_t budget, std::uint64_t used) noexce
 /// What the device was opened on.
 struct AdapterDescription {
     std::string name;
+    /// Its driver's version as the system writes it; empty where that does not say.
+    std::string driver;
+    /// The PCI id of the card's maker; nought where the system hides it.
+    std::uint32_t maker = 0;
     /// The names of all that could have served, the fastest kind first.
     std::vector<std::string> found;
     /// A rasterizer running on the CPU.
@@ -235,13 +243,29 @@ struct AdapterDescription {
     bool timestamps = false;
 };
 
+/// What is to be mended where an adapter cannot be used, what is easiest to first:
+/// its driver, one of the two (a version that is too low is the driver's or the
+/// card's), nobody can say, or the card itself.
+enum class Fault : std::uint8_t {
+    Driver,
+    Either,
+    Unknown,
+    Card
+};
+
 /// An adapter that made no device, and why; also a graphics card of the system
-/// that is too old for the device layer, where it lists rasterizers alone.
+/// that lacks what the device layer needs, where it lists rasterizers alone.
 struct RefusedAdapter {
     std::string name;
+    /// Its driver's version as the system writes it; empty where that does not say.
+    std::string driver;
     std::string why;
-    /// A rasterizer running on the CPU.
+    /// No graphics card: a rasterizer running on the CPU; of those left out, also
+    /// what a virtual machine shows its guest.
     bool software = false;
+    Fault fault = Fault::Unknown;
+    /// The PCI id of the card's maker; nought where the system hides it.
+    std::uint32_t maker = 0;
 };
 
 /// A texture another process shares, as its maker described it: plain
@@ -341,6 +365,9 @@ public:
     [[nodiscard]] const std::optional<AdapterDescription>& adapter() const noexcept;
     /// Those that made no device, in the order they were tried.
     [[nodiscard]] std::span<const RefusedAdapter> refusedAdapters() const noexcept;
+    /// The adapters there are that the device layer cannot use, whichever serves:
+    /// their names, their drivers and what they lack.
+    [[nodiscard]] std::span<const RefusedAdapter> leftOutAdapters() const noexcept;
 
     /// The device, once ready; for the rendering cluster only.
     [[nodiscard]] mrhiDevice* native() const noexcept;
@@ -520,9 +547,10 @@ public:
     /// Why no device could be had, once one was asked for and none came;
     /// none before, while it opens, and once it is ready.
     [[nodiscard]] virtual std::optional<std::string> failure() const = 0;
-    /// The device drew and can no more, for `why`: the program ends, and tells
-    /// the person where its settings ask for it (`render.unavailable_says`).
-    virtual void stopped(std::string why) noexcept = 0;
+    /// The device drew and can no more, for `why` and by that `fault`: the program
+    /// ends, and tells the person where its settings ask for it
+    /// (`render.unavailable_says`).
+    virtual void stopped(std::string why, Fault fault) noexcept = 0;
     /// The process's windows as they were when this frame was taken over from
     /// the program; none without windows. What draws reads them here and never
     /// from the program, which goes on changing them.

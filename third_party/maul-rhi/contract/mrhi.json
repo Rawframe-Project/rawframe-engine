@@ -1176,6 +1176,18 @@
           "doc": "The bytes an adapter's name may take, in UTF-8."
         },
         {
+          "kind": "constant",
+          "name": "adapter_driver_version_bytes",
+          "value": 64,
+          "doc": "The bytes the version of an adapter's driver may take, in UTF-8."
+        },
+        {
+          "kind": "constant",
+          "name": "max_left_out_adapters",
+          "value": 8,
+          "doc": "The adapters left out that a search tells of at most."
+        },
+        {
           "kind": "id",
           "name": "adapter_id",
           "doc": "An adapter: a GPU, or a software rasterizer, that a driver found."
@@ -1343,26 +1355,98 @@
             {
               "name": "name_length",
               "type": "size"
+            },
+            {
+              "name": "driver_version",
+              "type": "char",
+              "array": "adapter_driver_version_bytes",
+              "doc": "The version of the graphics card's driver, as the system writes it, for people and logs: well-formed UTF-8 without NUL, driverVersionLength bytes, not NUL-terminated."
+            },
+            {
+              "name": "driver_version_length",
+              "type": "size",
+              "doc": "0 where the system does not say: on Metal, whose drivers come with the system, and on the web."
             }
           ],
           "mapping": {
             "vulkan": {
               "class": "direct",
-              "note": "VkPhysicalDeviceProperties: vendorID, deviceID, deviceName, deviceType"
+              "note": "VkPhysicalDeviceProperties: vendorID, deviceID, deviceName, deviceType; VkPhysicalDeviceDriverProperties: driverInfo"
             },
             "d3d12": {
               "class": "direct",
-              "note": "DXGI_ADAPTER_DESC1: VendorId, DeviceId, Description, the software flag"
+              "note": "DXGI_ADAPTER_DESC1: VendorId, DeviceId, Description, the software flag; IDXGIAdapter::CheckInterfaceSupport for the driver's version"
             },
             "metal": {
               "class": "direct",
-              "note": "MTLDevice: name, registryID, lowPower and removable"
+              "note": "MTLDevice: name, registryID, lowPower and removable; no driver's version"
             },
             "web_gpu": {
               "class": "direct",
               "note": "GPUAdapterInfo: vendor, architecture, device, description"
             }
           }
+        },
+        {
+          "kind": "enum",
+          "name": "left_out_reason",
+          "doc": "Why an adapter that is there was left out of a search's answer.",
+          "values": [
+            {
+              "name": "left_out_open",
+              "value": 1,
+              "doc": "The system did not open it."
+            },
+            {
+              "name": "left_out_version",
+              "value": 2,
+              "doc": "Its version of the API is too old: Direct3D 12 below feature level 12_0, Vulkan below 1.3."
+            },
+            {
+              "name": "left_out_shader_model",
+              "value": 3,
+              "doc": "Its shader model is too old: Direct3D 12 below 6.0."
+            },
+            {
+              "name": "left_out_feature",
+              "value": 4,
+              "doc": "It lacks a feature or a queue that every device has; on the web, the browser gave an adapter without WebGPU's core features."
+            },
+            {
+              "name": "left_out_format",
+              "value": 5,
+              "doc": "It lacks what every device can do with a format."
+            },
+            {
+              "name": "left_out_limit",
+              "value": 6,
+              "doc": "One of its limits is below the default limits."
+            }
+          ],
+          "library": "names the library's own floor"
+        },
+        {
+          "kind": "struct",
+          "name": "left_out_adapter",
+          "doc": "An adapter that is there and does not meet what every device of the library has.",
+          "members": [
+            {
+              "name": "info",
+              "type": "struct.adapter_info",
+              "doc": "What it is. Its kind is mrhi_adapterSoftware for a software one, and may be unknown for a graphics card, since some systems tell it only of one they open."
+            },
+            {
+              "name": "reason",
+              "type": "enum.left_out_reason",
+              "doc": "The first thing it lacks."
+            },
+            {
+              "name": "native_result",
+              "type": "int32",
+              "doc": "The system's own answer, for logs, where a call was refused: Direct3D 12's HRESULT; otherwise 0."
+            }
+          ],
+          "library": "tells what the library left out"
         },
         {
           "kind": "id",
@@ -3167,6 +3251,46 @@
             "object": "the instance"
           },
           "library": "reads the adapters the library found"
+        },
+        {
+          "kind": "function",
+          "name": "instance_get_left_out_adapters",
+          "object": "instance",
+          "doc": "Lists the adapters the last answered request found and left out, because they lack what every device of the library has. A program that finds only a software adapter can so tell its user that the graphics card needs a newer driver, or is too old. Adapters that the request itself excluded, by its features, limits, surface or allowSoftware, are not among them. A request with maxAdapters may end before it has seen every adapter; it tells of those it saw. At most MRHI_MAX_LEFT_OUT_ADAPTERS are told of.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL instance or count, or a NULL array with a capacity."
+          },
+          "args": [
+            {
+              "name": "instance",
+              "type": "opaque.instance",
+              "pointer": "mutable",
+              "doc": "The instance."
+            },
+            {
+              "name": "adapters_out",
+              "type": "struct.left_out_adapter",
+              "pointer": "mutable",
+              "doc": "Receives up to capacity adapters, in the order they were seen; zeros, as many as capacity, on any failure. May be NULL when capacity is 0."
+            },
+            {
+              "name": "capacity",
+              "type": "size",
+              "doc": "The adapters the array holds."
+            },
+            {
+              "name": "count_out",
+              "type": "size",
+              "pointer": "mutable",
+              "doc": "Receives the number of adapters, which may exceed capacity; 0 on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the instance"
+          },
+          "library": "reads what the library left out"
         },
         {
           "kind": "function",
@@ -7014,6 +7138,77 @@
           "library": "fills a def with the library's defaults"
         },
         {
+          "kind": "enum",
+          "name": "refused_part",
+          "doc": "What of a device was refused as it was made.",
+          "values": [
+            {
+              "name": "refused_none",
+              "value": 0,
+              "doc": "Nothing, or the driver does not say."
+            },
+            {
+              "name": "refused_open",
+              "value": 1,
+              "doc": "The device itself: the system did not open it."
+            },
+            {
+              "name": "refused_queue",
+              "value": 2,
+              "doc": "A queue, or a list, an allocator or a fence of one."
+            },
+            {
+              "name": "refused_descriptors",
+              "value": 3,
+              "doc": "Room for descriptors; size counts them. The budgets of views, samplers, heaps and frame commands decide it."
+            },
+            {
+              "name": "refused_memory",
+              "value": 4,
+              "doc": "Memory the graphics card reads or writes, such as the upload and readback buffers; size counts bytes. The budgets of frame commands, upload and readback bytes decide it."
+            },
+            {
+              "name": "refused_program",
+              "value": 5,
+              "doc": "A program of the library's own, or another object it needs, such as a layout, a state or a cache. No budget changes it; a newer driver may."
+            },
+            {
+              "name": "refused_host_memory",
+              "value": 6,
+              "doc": "Memory of the def's allocator; size counts bytes where the driver asked for them."
+            }
+          ],
+          "library": "names the parts of the library's own device"
+        },
+        {
+          "kind": "struct",
+          "name": "device_refusal",
+          "doc": "How the last mrhiCreateDevice of an instance ended.",
+          "members": [
+            {
+              "name": "result",
+              "type": "result",
+              "doc": "What the call answered, or the outcome of the opening where that failed later; mrhi_success before the first call, while the last one stands, and for one that the program destroyed as it opened."
+            },
+            {
+              "name": "part",
+              "type": "enum.refused_part",
+              "doc": "The first part that was refused."
+            },
+            {
+              "name": "size",
+              "type": "uint64",
+              "doc": "How much of it was asked for, in the part's own measure; 0 where it has none."
+            },
+            {
+              "name": "native_result",
+              "type": "int32",
+              "doc": "The system's own answer, for logs: Direct3D 12's HRESULT, Vulkan's VkResult; 0 where the driver has none."
+            }
+          ],
+          "library": "tells how the library's own device ended"
+        },
+        {
           "kind": "function",
           "name": "create_device",
           "doc": "Makes a device on an adapter. It returns at once with the device opening, and the instance's queue answers the request with mrhi_instanceDeviceReady.",
@@ -7069,6 +7264,35 @@
               "note": "adapter.requestDevice, answered when its promise settles"
             }
           }
+        },
+        {
+          "kind": "function",
+          "name": "instance_get_device_refusal",
+          "object": "instance",
+          "doc": "Tells how the instance's last mrhiCreateDevice ended: which part of the device was refused, how much was asked for, and what the system answered. Write it into the log of a program whose device did not open. Smaller budgets may help where descriptors or memory were refused, and nowhere else. A call refused for its def alone changes nothing here.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success`; `mrhi_errorInvalid` for a NULL argument."
+          },
+          "args": [
+            {
+              "name": "instance",
+              "type": "opaque.instance",
+              "pointer": "mutable",
+              "doc": "The instance."
+            },
+            {
+              "name": "refusal_out",
+              "type": "struct.device_refusal",
+              "pointer": "mutable",
+              "doc": "Receives it; zeros on any failure."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the instance"
+          },
+          "library": "reads what the library kept"
         },
         {
           "kind": "function",
@@ -7268,6 +7492,56 @@
             "web_gpu": {
               "class": "restricted",
               "note": "zeros: a page is told nothing of the card's memory"
+            }
+          }
+        },
+        {
+          "kind": "function",
+          "name": "device_prepare_indirect",
+          "object": "device",
+          "doc": "Makes ahead what the library itself needs to run indirect work, and says whether the device has it. Call it while loading, before the first pipeline: a program so learns at its start, and not from a refused frame, that a graphics card's driver refuses one of the library's own small programs (mrhi_diagnosticSubmitKernel), and can take another adapter or tell its user. It may take a tenth of a second and more at the first start on a computer. Without it nothing is lost: each is made with the first pipeline that may need it. Asking again costs nothing and has the same answer until the device ends.",
+          "returns": {
+            "type": "result",
+            "doc": "`mrhi_success` when the device runs all that is asked for, at once on a driver that needs nothing for it; `mrhi_errorUnsupported` when it does not: ask for each alone to learn which. `mrhi_errorInvalid` for a NULL device; `mrhi_errorBusy` from inside the allocator; `mrhi_errorState` for a device that is not ready; `mrhi_errorDeviceLost`."
+          },
+          "args": [
+            {
+              "name": "device",
+              "type": "opaque.device",
+              "pointer": "mutable",
+              "doc": "The device."
+            },
+            {
+              "name": "dispatches",
+              "type": "bool",
+              "doc": "Whether to ask for indirect dispatches."
+            },
+            {
+              "name": "draws",
+              "type": "bool",
+              "doc": "Whether to ask for indirect draws whose vertex shader reads the vertex or instance number. Other indirect draws need nothing of the library's."
+            }
+          ],
+          "thread_safety": {
+            "class": "any_exclusive",
+            "object": "the device"
+          },
+          "mapping": {
+            "vulkan": {
+              "class": "direct",
+              "note": "nothing more: the device opened with it, and draws need nothing"
+            },
+            "d3d12": {
+              "class": "direct",
+              "note": "ID3D12Device::CreateComputePipelineState for each of the library's two kernels"
+            },
+            "metal": {
+              "class": "direct",
+              "note": "nothing more: the device opened with it, and draws need nothing"
+            },
+            "web_gpu": {
+              "class": "direct",
+              "note": "nothing: the browser checks indirect work itself"
             }
           }
         },
@@ -23782,6 +24056,16 @@
               "type": "struct.format_caps"
             },
             {
+              "name": "left_out",
+              "type": "enum.left_out_reason",
+              "doc": "Has the driver leave the adapter out for this reason, to test a graphics card that is too old; 0 for none."
+            },
+            {
+              "name": "left_out_result",
+              "type": "int32",
+              "doc": "The system's answer it then tells of."
+            },
+            {
               "name": "objects_before_failure",
               "type": "uint32",
               "doc": "Objects a device on the adapter makes before every further one fails with mrhi_errorPlatform; 0 for no failure."
@@ -23847,6 +24131,21 @@
               "doc": "Set to refuse every object its devices make with mrhi_errorCapacity, as a driver out of memory does, read at each; NULL for never."
             },
             {
+              "name": "device_refusal",
+              "type": "struct.device_refusal",
+              "doc": "Has the driver refuse every device at once with this result, telling of the rest; result mrhi_success for none."
+            },
+            {
+              "name": "refuse_dispatches",
+              "type": "bool",
+              "doc": "Has its devices lack what the library needs for indirect dispatches, as mrhiDevice_PrepareIndirect tells; set submitBudget to mrhi_diagnosticSubmitKernel to have frames refused too."
+            },
+            {
+              "name": "refuse_draws",
+              "type": "bool",
+              "doc": "The same for indirect draws whose vertex shader reads the vertex or instance number."
+            },
+            {
               "name": "loss_reason",
               "type": "enum.device_loss_reason",
               "doc": "The reason a lost device's report gives."
@@ -23900,5 +24199,5 @@
       ]
     }
   ],
-  "contract_version": 64
+  "contract_version": 65
 }
