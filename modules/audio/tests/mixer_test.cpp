@@ -123,6 +123,22 @@ RAWFRAME_TEST(LevelsPansAndFadersAreAsDeclared) {
                     near(mixer->meter(kMusic).rmsLeft, mixer->meter(kMusic).peakLeft));
 }
 
+RAWFRAME_TEST(APanMovesAcrossABlock) {
+    auto mixer = *Mixer::create(layout(), {});
+    const auto kPlay = *mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .pan = -1});
+    static_cast<void>(render(*mixer, 256));
+    mixer->setPan(kPlay, 1);
+    // A camera's cut: from hard left to hard right.
+    const auto kOut = render(*mixer, 256);
+    float largestStep = 0;
+    for (std::size_t index = 2; index < kOut.size(); ++index) {
+        largestStep = std::max(largestStep, std::abs(kOut[index] - kOut[index - 2]));
+    }
+    RAWFRAME_EXPECT(near(kOut[0], 0.5F) && near(kOut[1], 0) && largestStep < 0.005F);
+    const auto kAfter = render(*mixer, 1);
+    RAWFRAME_EXPECT(near(kAfter[0], 0) && near(kAfter[1], 0.5F));
+}
+
 RAWFRAME_TEST(AVoicesHighsFadeOverItsAir) {
     // The left channel's peak over the last 2,048 frames of a 12 kHz and a
     // 200 Hz tone a second long, played through `meters` of air.

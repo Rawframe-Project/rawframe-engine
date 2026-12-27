@@ -15,22 +15,27 @@
 
 namespace rawframe::audio {
 
-/// One second-order section, transposed direct form II, per channel.
+/// A second-order section's coefficients, the first of the denominator one.
 struct Biquad {
     float b0 = 1;
     float b1 = 0;
     float b2 = 0;
     float a1 = 0;
     float a2 = 0;
+
+    friend bool operator==(const Biquad&, const Biquad&) = default;
+};
+
+/// One such section, transposed direct form II, per channel.
+struct Section {
+    /// What it was last run by, and what it goes to over the next block: between
+    /// two stable sections every one on the straight way is stable.
+    Biquad by;
+    Biquad to;
     std::array<float, 2> z1{};
     std::array<float, 2> z2{};
 
-    float step(float x, std::size_t channel) noexcept {
-        const float kY = (b0 * x) + z1[channel];
-        z1[channel] = (b1 * x) - (a1 * kY) + z2[channel];
-        z2[channel] = (b2 * x) - (a2 * kY);
-        return kY;
-    }
+    void run(float* buffer, std::size_t frames) noexcept;
 };
 
 /// A reverb's tail: Maul Audio's where the module links it, none on the
@@ -67,11 +72,14 @@ private:
 
     Effect effect_;
     std::uint32_t rate_ = 0;
-    /// A gain effect's gain as last applied, which moves to its level.
+    /// As last applied: a gain effect's gain, how much of a delay or reverb is
+    /// heard, and a delay's feedback.
     float appliedGain_ = 1;
+    float appliedMix_ = 0;
+    float appliedFeedback_ = 0;
     /// A filter's sections, one for 12 dB an octave and two for 24; an
     /// equalizer's, one a band.
-    std::vector<Biquad> sections_;
+    std::vector<Section> sections_;
     /// A delay's lines, one a channel, and where the next sample goes.
     std::array<std::vector<float>, 2> lines_;
     std::size_t written_ = 0;

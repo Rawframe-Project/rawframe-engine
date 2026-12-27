@@ -69,14 +69,13 @@ enum class InstanceState : std::uint8_t {
     Finished,
 };
 
+/// How many bytes all of a game's preloaded and on-demand clips share, decoded.
+inline constexpr std::uint64_t kHeldSoundBytes = std::uint64_t{64} * 1024 * 1024;
+
 /// A declaration with its variants, in their order: decoded clips for a
 /// preloaded sound, cooked Opus for a streamed one, as whoever read its
 /// resources made them. An on-demand sound's clips may be null until
 /// supplied.
-///
-/// All a game's preloaded and on-demand clips share the first many bytes, decoded.
-inline constexpr std::uint64_t kHeldSoundBytes = std::uint64_t{64} * 1024 * 1024;
-
 struct LoadedSound {
     SoundDeclaration declaration;
     std::vector<std::shared_ptr<const Clip>> clips;
