@@ -102,6 +102,10 @@ RAWFRAME_TEST(LevelsPansAndFadersAreAsDeclared) {
     out = render(*mixer, 256);
     RAWFRAME_EXPECT(near(out[0], 0.5F / std::numbers::sqrt2_v<float>) &&
                     near(out[1], (0.5F / std::numbers::sqrt2_v<float>)+0.25F));
+    // What is no number changes nothing.
+    mixer->setVolume(*kPlay, std::numeric_limits<float>::quiet_NaN());
+    mixer->setBusVolume(kMusic, std::numeric_limits<float>::quiet_NaN());
+    static_cast<void>(render(*mixer, 256));
     // The music fader down 6 dB: ramped across one block, then held.
     mixer->setBusVolume(kMusic, -6);
     out = render(*mixer, 256);

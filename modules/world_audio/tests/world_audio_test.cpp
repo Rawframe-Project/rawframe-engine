@@ -471,6 +471,27 @@ RAWFRAME_TEST(WhatIsPutSomewhereBendsNoPitch) {
     RAWFRAME_EXPECT(kPlain());
 }
 
+RAWFRAME_TEST(WhatAWorldMadeHeardFadesAsItGoes) {
+    Rig rig;
+    rig.spawn(std::nullopt, Listener{.active = true}, 0);
+    rig.spawn(Emitter{.sound = kHum, .playing = true}, std::nullopt, 0);
+    // One that is gone, whose sound was left to its end.
+    const auto kGone =
+        rig.spawn(Emitter{.sound = kClick, .playing = true, .despawn = kDetachToCompletion}, std::nullopt, 0);
+    static_cast<void>(rig.frame());
+    RAWFRAME_EXPECT(rig.world.destroy(kGone).has_value());
+    static_cast<void>(rig.frame());
+    RAWFRAME_EXPECT(std::abs(rig.frame().first) > 0.1F);
+    rig.heard->leave(0.02F);
+    std::vector<float> out(960 * 3);
+    rig.mixer->render(out);
+    rig.sounds->update(0.03F);
+    RAWFRAME_EXPECT(out.back() == 0 && out[out.size() - 2] == 0);
+    // Another World, or this one again, begins anew.
+    static_cast<void>(rig.frame());
+    RAWFRAME_EXPECT(std::abs(rig.frame().first) > 0.1F);
+}
+
 RAWFRAME_TEST(TwoEmittersOnOneEntityAreHeardApart) {
     // A replicated emitter and a client's own on one player, each
     // with its own cue count and continuous sound.

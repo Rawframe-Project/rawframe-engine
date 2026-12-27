@@ -505,8 +505,11 @@ struct Music::State {
         }
         const std::size_t kCount = declaration.clips[clip].stems.size();
         for (std::size_t stem = firstStem[clip]; stem < firstStem[clip] + kCount; ++stem) {
-            auto instance = sounds->play(
-                stems[stem], std::nullopt, std::nullopt, {}, Begin{.on = start, .into = secondsOf(skipped)});
+            auto instance = sounds->play(stems[stem],
+                                         std::nullopt,
+                                         std::nullopt,
+                                         {},
+                                         Begin{.on = start, .into = secondsOf(skipped), .keepsTime = true});
             if (!instance.has_value()) {
                 // One shorter than what is left out has nothing more to say.
                 statistics.refused += instance.error().errorClass() == result::ErrorClass::OutOfRange ? 0 : 1;

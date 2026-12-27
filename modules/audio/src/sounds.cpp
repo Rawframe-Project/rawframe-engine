@@ -104,6 +104,8 @@ struct Live {
     /// top of its gain.
     std::uint64_t on = 0;
     float level = 1;
+    /// Whether its stream leaves out what it missed.
+    bool keepsTime = false;
 };
 
 [[nodiscard]] Position movedBy(const Position& from, const Position& by) noexcept {
@@ -444,7 +446,8 @@ struct Sounds::State {
             .occlusion = live.occlusion,
             .place = placeOf(live),
             // One that comes back after its frame begins at once.
-            .at = live.frame == 0 || live.on > mixer->clock() ? live.on : 0};
+            .at = live.frame == 0 || live.on > mixer->clock() ? live.on : 0,
+            .keepsTime = live.keepsTime};
         if (declaration.loading == Loading::Stream) {
             // A stream of its own for each play, begun where the instance is
             // and primed with 40 ms so it sounds at once; the streamer keeps
@@ -760,7 +763,8 @@ result::Result<Instance> Sounds::play(std::size_t sound,
                 .gain = gainOf(state.draw(declaration.volumeMinimum, declaration.volumeMaximum)),
                 .pitch = state.draw(declaration.pitchMinimum, declaration.pitchMaximum),
                 .started = ++state.serial,
-                .on = begin.on};
+                .on = begin.on,
+                .keepsTime = begin.keepsTime};
     state.begin(live);
     if (begin.into > 0 && !state.enter(live, begin.into)) {
         state.release(live);
