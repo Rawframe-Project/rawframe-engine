@@ -159,7 +159,9 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
     }
 
     // Each mesh: the resource its sidecar names, cooked by rawframe.mesh,
-    // or by rawframe.blockout from a blockout's text.
+    // or by rawframe.blockout from a blockout's text. A material may sample the
+    // textures a mesh brings, by the identity the game knows them by.
+    std::set<std::uint64_t> brought;
     for (const world_kest::GameMesh& mesh : kDescription.meshes) {
         auto sidecarBytes = reads.file(mesh.path + std::string{content::kSidecarSuffix});
         if (!sidecarBytes.has_value()) {
@@ -180,6 +182,7 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
             } else if (kKey.starts_with("texture/")) {
                 game.textures.push_back(world_kest::CookedGameTexture{.path = world_kest::subassetPath(mesh.path, kKey),
                                                                       .texture = kId.value});
+                brought.insert(world_kest::subassetIdentity(kId.value));
             }
         }
     }
@@ -302,8 +305,9 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
     // rawframe.material, or by rawframe.postprocess or
     // rawframe.canvasmaterial for one of those domains. What it samples is the
     // game's, or it would be drawn with white in its place; all that are not are
-    // told of together.
+    // told of together, a line each.
     std::string undeclared;
+    std::size_t undeclaredCount = 0;
     for (const world_kest::GameMaterial& material : kDescription.materials) {
         auto sidecarBytes = reads.file(material.path + std::string{content::kSidecarSuffix});
         if (!sidecarBytes.has_value()) {
@@ -319,16 +323,18 @@ result::Result<Artifact> cookGame(std::span<const std::byte> source, std::string
         game.materials.push_back(world_kest::CookedGameMaterial{.path = material.path, .material = kSidecar.id.value});
         const auto kSampled = texturesOf(material.path, kSidecar.importer, reads);
         for (const std::uint64_t texture : kSampled.value_or(std::set<std::uint64_t>{})) {
-            if (!declaresTexture(kDescription, texture)) {
-                undeclared +=
-                    (undeclared.empty() ? "" : ", ") + material.path + " samples " + graph::nodeIdText(texture);
+            if (!brought.contains(texture) && !declaresTexture(kDescription, texture)) {
+                undeclared += material.path + " samples " + graph::nodeIdText(texture) + "\n";
+                ++undeclaredCount;
             }
         }
     }
-    if (!undeclared.empty()) {
-        return refuse("a material samples a texture that no texture, rendertexture or groundtexture line of the game "
-                      "names",
-                      undeclared);
+    if (undeclaredCount != 0) {
+        reads.say(undeclared);
+        return refuse("a material samples a texture that no texture, rendertexture, groundtexture or mesh line of the "
+                      "game brings, " +
+                          std::to_string(undeclaredCount) + " in all, each on a line of its own",
+                      undeclared.substr(0, undeclared.find('\n')));
     }
 
     // Each animator's graph: the resource its sidecar names, cooked by

@@ -614,13 +614,14 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     fs::copy(fs::path{RAWFRAME_SAMPLE_GAMES} / "runners", kGame, fs::copy_options::recursive);
     const std::string kSourcesId = "f9f0181057571ecd398d86d2c34a641f";
     writeText(kGame / "runners.game.rfmeta", sidecar("000000000000000000000000000000a5", "", "rawframe.game"));
-    static const std::array<Importer, 10> kImporters = {animationImporter(),
+    static const std::array<Importer, 11> kImporters = {animationImporter(),
                                                         audioImporter(),
                                                         canvasImporter(),
                                                         fontImporter(),
                                                         gameImporter(),
                                                         kestImporter(),
                                                         materialImporter(),
+                                                        meshImporter(),
                                                         sceneImporter(),
                                                         textImporter(),
                                                         textureImporter()};
@@ -861,6 +862,37 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
         RAWFRAME_EXPECT(std::ranges::none_of(kCook().failures, [](const result::Error& each) {
             return each.description().starts_with("a material samples");
         }));
+    }
+    // The picture inside a model is the game's too, by the first half of its
+    // resource. More materials than one error could name are told each.
+    for (const std::string_view kPart : {"crate.gltf", "crate.gltf.rfmeta", "crate.png"}) {
+        fs::copy_file(fs::path{RAWFRAME_SAMPLE_GAMES} / "plaza" / kPart, kGame / kPart);
+    }
+    std::string many = kDescription + "mesh 00000000000000c1 crate.gltf\n";
+    const std::string kTiled = readText(fs::path{RAWFRAME_SURFACE_SEEDS} / "tiled.material");
+    std::string planks = kTiled;
+    planks.replace(planks.find("9f822820a44af4fc"), 16, "71cc8dbcf82d6cfa");
+    writeText(kGame / "runner.rfmaterial", planks);
+    writeText(kGame / "runners.game", many);
+    RAWFRAME_EXPECT(kCook().failures.empty());
+    std::string told;
+    for (const char kEach : std::string_view{"1234"}) {
+        const std::string kPath = std::string{"river_water_"} + kEach + ".rfmaterial";
+        writeText(kGame / kPath, kTiled);
+        writeText(kGame / (kPath + ".rfmeta"),
+                  sidecar(std::string{"000000000000000000000000000000d"} + kEach, "", "rawframe.material"));
+        many += std::string{"material 00000000000000d"} + kEach + " " + kPath + "\n";
+        told += kPath + " samples 9f822820a44af4fc\n";
+    }
+    writeText(kGame / "runners.game", many);
+    const CookReport kMany = kCook();
+    RAWFRAME_EXPECT(kMany.failures.size() == 1 && kMany.said.size() == 1 && kMany.said.begin()->second == told);
+    writeText(kGame / "runners.game", kDescription);
+    for (const fs::directory_entry& kEach : fs::directory_iterator{kGame}) {
+        const std::string kName = kEach.path().filename().string();
+        if (kName.starts_with("river_water_") || kName.starts_with("crate.")) {
+            fs::remove(kEach.path());
+        }
     }
     writeText(kGame / "runner.rfmaterial", kPainted);
     writeText(kGame / "runner.rfmaterial.rfmeta", kPaintedBy);

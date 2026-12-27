@@ -43,7 +43,7 @@ The resource's identity stays the same when the file is renamed or moved, so not
 
 A material that needs a shader of its own is compiled through the shader toolchain (see [development setup](../operations/development.md#toolchain)); without it, that material is refused and everything else cooks.
 
-A material samples a texture by the 16 digits of the game's `texture`, `rendertexture` or `groundtexture` line. The cook refuses a game with a material whose texture none of its lines names, and says every such material and texture.
+A material samples a texture by the 16 digits of the game's `texture`, `rendertexture` or `groundtexture` line, or a picture inside a model by the first 16 digits of the resource that the model's sidecar gives it. The cook refuses a game with a material whose texture none of its lines brings, and says every such material and texture.
 
 ## Meshes
 
