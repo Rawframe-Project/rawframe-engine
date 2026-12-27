@@ -27,6 +27,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace rawframe::cook {
 
@@ -77,6 +81,43 @@ std::unexpected<result::Error> toolFailed(std::string why) {
 constexpr std::string_view kBuiltIn = "rawframe-material-";
 constexpr std::string_view kHeld = "held";
 
+/// Whether `directory` is one this user's cooks made, itself and not a link,
+/// and `held` in it a file: another user's of that name, on a machine whose
+/// temporary directory they share, is never opened.
+bool ours(const std::filesystem::path& directory) {
+    std::error_code failed;
+#if !defined(_WIN32)
+    struct stat found{};
+    if (::lstat(directory.c_str(), &found) != 0 || found.st_uid != ::geteuid()) {
+        return false;
+    }
+#endif
+    return std::filesystem::is_directory(std::filesystem::symlink_status(directory, failed)) &&
+           std::filesystem::is_regular_file(std::filesystem::symlink_status(directory / kHeld, failed));
+}
+
+/// `directory` and all in it, `held` last: one that cannot be cleared whole, a
+/// tool still ending in it, is cleared by a later cook.
+void clearAll(const std::filesystem::path& directory) {
+    std::error_code failed;
+    std::vector<std::filesystem::path> inside;
+    for (std::filesystem::directory_iterator each{directory, failed}, end; !failed && each != end;
+         each.increment(failed)) {
+        if (each->path().filename() != kHeld) {
+            inside.push_back(each->path());
+        }
+    }
+    for (const std::filesystem::path& each : inside) {
+        if (!failed) {
+            std::filesystem::remove_all(each, failed);
+        }
+    }
+    if (!failed) {
+        std::filesystem::remove(directory / kHeld, failed);
+        std::filesystem::remove(directory, failed);
+    }
+}
+
 /// Takes away what cooks that were killed left there: each directory whose file
 /// nobody holds. One without the file is just being made.
 void clearLeft(const std::filesystem::path& temporary) {
@@ -89,10 +130,13 @@ void clearLeft(const std::filesystem::path& temporary) {
         }
     }
     for (const std::filesystem::path& directory : left) {
+        if (!ours(directory)) {
+            continue;
+        }
+        // Kept until all is gone, so no two cooks clear one directory.
         base::FileLock lock{directory / kHeld};
         if (lock.holder() == base::Holder::This) {
-            lock.release();
-            std::filesystem::remove_all(directory, failed);
+            clearAll(directory);
         }
     }
 }
@@ -123,10 +167,11 @@ result::Result<std::filesystem::path> freshDirectory(std::optional<base::FileLoc
                 std::filesystem::remove(kMade, ignored);
                 break;
             }
-            if (held.emplace(kMade / kHeld, true).holder() != base::Holder::Another) {
-                return kMade;
-            }
-            // Another cook is clearing it already.
+            // Held before it has its name, so another cook that clears never
+            // finds it there and not held.
+            static_cast<void>(held.emplace(kMade / "holding", true).holder());
+            std::filesystem::rename(kMade / "holding", kMade / kHeld, failed);
+            return kMade;
         }
     }
     return toolFailed("no directory of its own could be made to build a program material in");
@@ -162,10 +207,8 @@ public:
     Building& operator=(const Building&) = delete;
     ~Building() {
         child_.reset();
-        held_.reset();
-        std::error_code ignored;
         if (!work_.empty()) {
-            std::filesystem::remove_all(work_, ignored);
+            clearAll(work_);
         }
     }
 
