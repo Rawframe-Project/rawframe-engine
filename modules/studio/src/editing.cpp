@@ -38,7 +38,7 @@ void ShellParticipant::pressAt(float x, float y) {
     docking_.pressedApart = 0;
     const bool kMoving = beforePress();
     const auto kHit = tree_->hit(root_, x, y);
-    heldEntity_.reset();
+    held_.row.reset();
     browser_.held.reset();
     // A secondary press chooses the row or card it met, as a primary one
     // does, and presses nothing else; then the context menu for where it
@@ -485,7 +485,7 @@ void ShellParticipant::pressOn(ui::Node node, bool moving) {
         // Held, it may be dragged onto another.
         if (pointerPress_) {
             const auto kPlace = static_cast<std::size_t>(kEntity - entityRows_.begin());
-            heldEntity_ = HeldEntity{.place = kPlace, .identity = entities_[kPlace]};
+            held_.row = EditorsHeld::Row{.place = kPlace, .identity = entities_[kPlace]};
         }
         if (moving && chosen(Listed::Ui)) {
             moveNodeInto(entities_[static_cast<std::size_t>(kEntity - entityRows_.begin())]);

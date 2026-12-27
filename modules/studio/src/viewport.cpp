@@ -636,7 +636,7 @@ void ShellParticipant::forwardInput() {
     // Nor while Studio holds what a press took elsewhere, so it is let go
     // over the viewport for Studio: an asset dropped there, an entity, a
     // tab, a card, a wire, or an edge.
-    const bool kStudioHolds = browser_.held.has_value() || heldEntity_.has_value() || docking_.held.has_value() ||
+    const bool kStudioHolds = browser_.held.has_value() || held_.row.has_value() || docking_.held.has_value() ||
                               held_.cardHeld.has_value() || held_.wiring.has_value() || resizing_.has_value();
     // Drawn in Studio's own frame, its scene is there with no picture.
     const bool kDrawnHere = playing_.has_value() && playing_->inProcess() && editedGame_ != nullptr;

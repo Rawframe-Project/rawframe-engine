@@ -101,7 +101,7 @@ void ShellParticipant::followAsides(double seconds) {
             kTorn->pointer = {kX, kY};
             docking_.pressedApart = kTorn->key;
             pressedAt_ = {kHappened.mainX * laidOutPerPointer(), kHappened.mainY * laidOutPerPointer()};
-            heldEntity_.reset();
+            held_.row.reset();
             browser_.held.reset();
             const bool kMoving = beforePress();
             const auto kHit = tree_->hit(kTorn->root, kX, kY);

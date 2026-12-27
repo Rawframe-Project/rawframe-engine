@@ -35,7 +35,7 @@ void ShellParticipant::followSplitter() {
     // drag.
     const bool kReleased = std::exchange(released_, false);
     // An entity row let go after a drag reparents it.
-    if (kReleased && heldEntity_.has_value()) {
+    if (kReleased && held_.row.has_value()) {
         dropEntity();
     }
     // And an asset's card onto a folder moves it there.
@@ -104,7 +104,7 @@ void ShellParticipant::callOffPress(std::uint64_t apart) {
     if (released_) {
         followSplitter();
     }
-    heldEntity_.reset();
+    held_.row.reset();
     browser_.held.reset();
     browser_.opening.reset();
     browser_.choosing = false;

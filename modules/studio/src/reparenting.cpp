@@ -16,7 +16,7 @@ constexpr std::string_view kAttachments[] = {"rawframe.physics3d.attach", "rawfr
 } // namespace
 
 void ShellParticipant::dropEntity() {
-    const std::optional<HeldEntity> kPressed = std::exchange(heldEntity_, std::nullopt);
+    const std::optional<EditorsHeld::Row> kPressed = std::exchange(held_.row, std::nullopt);
     if (!kPressed.has_value() || pointing_ == nullptr) {
         return;
     }
