@@ -258,9 +258,9 @@ public:
         if (paused_ && lastFrame_.has_value()) {
             pacer_->excuse(frame.now - *lastFrame_);
         }
-        // The time counts from the first iteration: what the others took to
-        // start is loading, and no World is behind for it.
-        if (!lastFrame_.has_value()) {
+        // Played here, its time counts from the first iteration: what the
+        // others took to start is loading, and the game is not behind for it.
+        if (playedHere_ && !lastFrame_.has_value()) {
             pacer_.emplace(settings_.rate, settings_.maximumTicksPerIteration, frame.now);
         }
         lastFrame_ = frame.now;

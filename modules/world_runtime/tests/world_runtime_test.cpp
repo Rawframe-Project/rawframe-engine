@@ -232,8 +232,8 @@ RAWFRAME_TEST(AWorldPlayedHereGoesSlowerAndIsNeverOverloaded) {
     // One tick an iteration, and each iteration half a second long: a machine
     // on which 10 ticks a second cannot be had. The World somebody plays runs
     // one each, owes no more than a quarter of a second, and goes on past every
-    // limit that ends a server for others. The minute the others took to start
-    // is owed by neither.
+    // limit that ends a server for others. Nor does it owe the minute the
+    // others took to start.
     const auto kPlan = plan();
     RAWFRAME_EXPECT(kPlan.has_value());
     const auto kConfiguration = composition::Configuration::parse(
@@ -252,8 +252,8 @@ RAWFRAME_TEST(AWorldPlayedHereGoesSlowerAndIsNeverOverloaded) {
         world_runtime::Simulation& simulation = movement->simulation();
         if (kPlayed) {
             simulation.playedHere();
+            clock.advance(MonotonicDuration::fromSeconds(60));
         }
-        clock.advance(MonotonicDuration::fromSeconds(60));
         std::uint64_t iteration = 0;
         iterate(composition, iteration++, clock.now());
         RAWFRAME_EXPECT(composition.health().health == composition::Health::Healthy && simulation.tick().value == 0);
