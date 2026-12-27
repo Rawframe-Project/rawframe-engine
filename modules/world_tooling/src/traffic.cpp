@@ -46,7 +46,8 @@ std::optional<std::string> answerTraffic(std::string_view kind,
     made.add("interestLeft", kCount(kTotals.interestLeft));
     made.add("inputWindows", kCount(kTotals.inputWindows));
     made.add("inputBytes", kCount(kTotals.inputBytes));
-    made.add("inputsStale", kCount(kTotals.inputsStale));
+    made.add("inputsHeld", kCount(kTotals.inputsHeld));
+    made.add("inputsNeutral", kCount(kTotals.inputsNeutral));
     made.add("inputsRefused", kCount(kTotals.inputsRefused));
     made.add("messagesSent", kCount(kTotals.messagesSent));
     // Each connection counted alone, the first few hundred: what a

@@ -272,17 +272,15 @@ void ReplicationServer::State::onInput(Peer& peer, const network::SessionEvent& 
     ++peer.inputWindows;
     peer.inputBytes += event.payload.size();
     peer.newestHeard = std::max(peer.newestHeard, kWindow->newestInputTick);
-    // What the lead was since the window before counts if this one came
-    // within a command's age of it; a longer silence was a stall, and
-    // pacing a client ahead for it would leave it that far early once it
-    // made up what it owed, its commands waiting past their age and
-    // dropped.
+    // What the lead was since the window before counts if this one came soon
+    // after it; a longer silence was a stall, and pacing a client ahead for it
+    // would leave it that far early once it made up what it owed.
     // After a silence, and for the first window, the lead is what this
     // window finds as it arrives: a client sending windows further
-    // apart than a command's age, drawn at a few frames a second, is paced
+    // apart than that, drawn at a few frames a second, is paced
     // too, where it never was and every command it sent landed on a tick
     // already played.
-    if (peer.pendingLead.has_value() && pumpTick <= peer.heardAt + maximumAgeTicks(peer)) {
+    if (peer.pendingLead.has_value() && pumpTick <= peer.heardAt + silenceTicks(peer)) {
         peer.leastLead = std::min(peer.leastLead.value_or(*peer.pendingLead), *peer.pendingLead);
     } else {
         const std::int64_t kArrived =
@@ -319,11 +317,11 @@ void ReplicationServer::State::onInput(Peer& peer, const network::SessionEvent& 
     }
 }
 
-std::uint64_t ReplicationServer::State::maximumAgeTicks(const Peer& peer) const noexcept {
+std::uint64_t ReplicationServer::State::silenceTicks(const Peer& peer) const noexcept {
     const std::uint64_t kSeconds = std::max<std::uint64_t>(peer.accept.tickRateSeconds, 1);
-    const std::uint64_t kAge =
-        (settings.inputMaximumAgeMilliseconds * peer.accept.tickRateTicks + (1000 * kSeconds) - 1) / (1000 * kSeconds);
-    return std::max(kAge, settings.targetInputLead + kInputLeadSlack);
+    const std::uint64_t kSilence =
+        (settings.inputSilenceMilliseconds * peer.accept.tickRateTicks + (1000 * kSeconds) - 1) / (1000 * kSeconds);
+    return std::max(kSilence, settings.targetInputLead + kInputLeadSlack);
 }
 
 std::uint64_t ReplicationServer::State::ticksASecond(const Peer& peer) const noexcept {
@@ -358,16 +356,9 @@ void ReplicationServer::State::applyInputs(world::World& world) {
                 static_cast<std::int64_t>(peer.newestHeard) - static_cast<std::int64_t>(peer.nextInputTick);
             peer.pendingLead = std::min(peer.pendingLead.value_or(kLead), kLead);
         }
-        auto waiting = peer.waitingInputs.find(peer.nextInputTick);
-        // Stale input is dropped, not played late: the age
-        // is in server ticks from its arrival.
-        const std::uint64_t kMaximumAge = maximumAgeTicks(peer);
-        if (waiting != peer.waitingInputs.end() && pumpTick > waiting->second.arrived + kMaximumAge) {
-            ++statistics.inputsStale;
-            peer.waitingInputs.erase(waiting);
-            waiting = peer.waitingInputs.end();
-        }
-        const auto kWaiting = waiting;
+        // Played in the tick it names, however long it waited: the client
+        // predicted it there.
+        const auto kWaiting = peer.waitingInputs.find(peer.nextInputTick);
         if (kWaiting != peer.waitingInputs.end()) {
             command = std::move(kWaiting->second.command);
             if (perception) {
@@ -418,7 +409,14 @@ Perception ReplicationServer::State::perceived(Peer& peer,
     }
     const KeptPerception kKept = keepPerception(*kSeen, arrived, settings.perceptionSkew, furthestOf(peer), peer.lag);
     statistics.perceptionsClamped += kKept.clamped ? 1 : 0;
-    return Perception{.baseTick = kKept.moment.baseTick, .fraction = kKept.moment.fraction, .viewer = peer.viewer};
+    // A shot is cast in the tick its command names, which a client may put far
+    // off: what it waited past what it is let be ahead is not made up for, or it
+    // would shoot at those who took cover meanwhile.
+    const std::uint64_t kWaited = pumpTick - std::min(pumpTick, arrived);
+    const std::uint64_t kLet = silenceTicks(peer);
+    const std::uint64_t kPast = kKept.moment.baseTick != 0 && kWaited > kLet ? kWaited - kLet : 0;
+    return Perception{
+        .baseTick = kKept.moment.baseTick + kPast, .fraction = kKept.moment.fraction, .viewer = peer.viewer};
 }
 
 void ReplicationServer::State::onCommand(Peer& peer,

@@ -476,12 +476,14 @@ public:
                     const std::uint64_t kAlarms = bot.client->predictionStatistics().rollbackAlarms;
                     if (kAlarms > bot.alarms) {
                         bot.alarms = kAlarms;
-                        emitter_.log(diagnostics::Severity::Warning,
-                                     kRollbackAlarm,
-                                     "a bot rolled back more in a second than the alarm allows",
-                                     {diagnostics::field("bot", static_cast<std::uint64_t>(&bot - bots_.data())),
-                                      diagnostics::field("alarms", kAlarms),
-                                      diagnostics::field("limit", std::uint64_t{rollbackAlarm_})});
+                        emitter_.log(
+                            diagnostics::Severity::Warning,
+                            kRollbackAlarm,
+                            "a bot rolled back more in a second than the alarm allows",
+                            {diagnostics::field("bot", static_cast<std::uint64_t>(&bot - bots_.data())),
+                             diagnostics::field("alarms", kAlarms),
+                             diagnostics::field("byCommand", bot.client->predictionStatistics().alarmByCommand),
+                             diagnostics::field("limit", std::uint64_t{rollbackAlarm_})});
                     }
                 }
                 admitted += bot.client->admitted() ? 1 : 0;
@@ -601,6 +603,7 @@ public:
             predicted.failedSteps += kBot.failedSteps;
             predicted.checksumsSent += kBot.checksumsSent;
             predicted.rollbackAlarms += kBot.rollbackAlarms;
+            predicted.rollbacksByCommand += kBot.rollbacksByCommand;
             predicted.effectsDelivered += kBot.effectsDelivered;
             predicted.effectsSuppressed += kBot.effectsSuppressed;
             predicted.effectsCancelled += kBot.effectsCancelled;
@@ -623,6 +626,7 @@ public:
                       diagnostics::field("predictedTicks", predicted.predictedTicks),
                       diagnostics::field("confirmed", predicted.confirmed),
                       diagnostics::field("rollbacks", predicted.rollbacks),
+                      diagnostics::field("rollbacksByCommand", predicted.rollbacksByCommand),
                       diagnostics::field("resimulatedTicks", predicted.resimulatedTicks),
                       diagnostics::field("stalled", predicted.stalled),
                       diagnostics::field("failedSteps", predicted.failedSteps),

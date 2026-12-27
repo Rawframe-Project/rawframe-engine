@@ -19,7 +19,9 @@ using Told = std::optional<std::optional<std::span<const std::byte>>>;
 
 class Prediction {
 public:
-    Prediction(PredictionSettings settings, std::size_t inputSize);
+    /// `inputAt` is the input among the predicted components, none where it is
+    /// not one of them.
+    Prediction(PredictionSettings settings, std::size_t inputSize, std::optional<std::size_t> inputAt = std::nullopt);
 
     /// The command for input `tick`: kept for resimulation and, once the
     /// player's state is known, predicted with every tick before it.
@@ -82,6 +84,7 @@ private:
 
     PredictionSettings settings_;
     std::size_t inputSize_;
+    std::optional<std::size_t> inputAt_;
     std::map<std::uint64_t, std::vector<std::byte>> commands_;
     std::map<std::uint64_t, State> history_;
     /// What was last heard of each predicted component, if anything was.
@@ -93,9 +96,10 @@ private:
     State confirmed_;
     std::uint64_t ticksPerSecond_ = 60;
     /// The second of input ticks the rollback alarm counts in, its
-    /// rollbacks, and whether it has raised the alarm.
+    /// rollbacks, those by a command, and whether it has raised the alarm.
     std::uint64_t alarmSecond_ = 0;
     std::uint64_t secondRollbacks_ = 0;
+    std::uint64_t secondByCommand_ = 0;
     bool alarmed_ = false;
     std::function<void()> place_;
     struct Ledgered {

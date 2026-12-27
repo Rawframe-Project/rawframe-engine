@@ -206,6 +206,8 @@ struct Play {
     std::int64_t latencyMilliseconds = 50;
     /// Ticks the client shows others behind.
     std::uint32_t behind = 6;
+    /// Ticks further ahead than it is asked that it names its commands once.
+    std::uint64_t ahead = 0;
 };
 
 /// Three seconds of play. With `unseen`, each connection is sent only what
@@ -316,6 +318,9 @@ Played play(const Play& about) {
         if (!client->admitted()) {
             continue;
         }
+        if (step == 60) {
+            client->skipInputTo(client->nextInputTick() + about.ahead);
+        }
         Aim aim{.x = 1};
         if (!unseen) {
             shown.forEach(mirror, [&aim](world::EntityHandle, const Pose2D& pose) {
@@ -381,6 +386,13 @@ RAWFRAME_TEST(AMomentIsClaimedNoFurtherBackThanTheLinkIsLong) {
                 kPlayed.shots.shots,
                 static_cast<unsigned long long>(kPlayed.shots.oldest));
     RAWFRAME_EXPECT(kPlayed.shots.shots > 100 && kPlayed.shots.oldest < 20);
+    // Nor does one get there by naming its commands for ticks far ahead, whose
+    // shots wait for them.
+    const Played kAhead = play({.latencyMilliseconds = 5, .behind = 50, .ahead = 24});
+    std::printf("and named 24 ticks ahead: %d shots, at most %llu ticks back\n",
+                kAhead.shots.shots,
+                static_cast<unsigned long long>(kAhead.shots.oldest));
+    RAWFRAME_EXPECT(kAhead.shots.shots > 100 && kAhead.shots.oldest < 20);
 }
 
 RAWFRAME_TEST(WhatAClientWasNeverSentIsNotTakenBack) {

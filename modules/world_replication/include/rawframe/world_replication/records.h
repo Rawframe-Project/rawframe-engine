@@ -141,8 +141,8 @@ encodeStateRecordHead(network::Writer& writer, const StateRecordHead& head, std:
 
 /// The pace signal: how far ahead of consumption this connection's
 /// newest input stood at the least since the last signal, how far
-/// the server wants it, and the farthest a command may lead before it waits
-/// past the input age and is dropped as stale.
+/// the server wants it, and the farthest a command may lead: one past that is
+/// refused.
 struct Pace {
     std::int64_t measuredLead = 0;
     std::uint64_t targetLead = 0;

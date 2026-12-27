@@ -287,9 +287,10 @@ struct ReplicationServer::State {
     void onInput(Peer& peer, const network::SessionEvent& event);
 
     void applyInputs(world::World& world);
-    /// The input age at the peer's tick rate: the server
-    /// ticks a command may wait from its arrival, rounded up.
-    [[nodiscard]] std::uint64_t maximumAgeTicks(const Peer& peer) const noexcept;
+    /// `inputSilenceMilliseconds` at the peer's tick rate, rounded up: how long
+    /// a client is quiet before it counts as stalled, and how long the wait of a
+    /// command for its tick is made up for in what it shoots at.
+    [[nodiscard]] std::uint64_t silenceTicks(const Peer& peer) const noexcept;
 
     /// A consumed command's moment, checked when it arrived, kept within the
     /// skew of the lag its connection's claims have shown.

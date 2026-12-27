@@ -17,8 +17,8 @@ std::optional<std::span<const std::byte>> viewed(const std::optional<std::vector
 
 } // namespace
 
-Prediction::Prediction(PredictionSettings settings, std::size_t inputSize)
-    : settings_(std::move(settings)), inputSize_(inputSize), known_(settings_.predicted.size()) {
+Prediction::Prediction(PredictionSettings settings, std::size_t inputSize, std::optional<std::size_t> inputAt)
+    : settings_(std::move(settings)), inputSize_(inputSize), inputAt_(inputAt), known_(settings_.predicted.size()) {
 }
 
 void Prediction::reset() {
@@ -199,10 +199,13 @@ bool Prediction::authoritative(std::uint64_t consumed, std::span<const Told> giv
     }
     bool equal = kPredicted != history_.end();
     State base = equal ? kPredicted->second : read();
+    // A tick the server played before this client had a command for it.
+    bool sameCommand = equal;
     for (std::size_t index = 0; index < values.size() && index < base.size(); ++index) {
         if (values[index].has_value()) {
             std::optional<std::vector<std::byte>> heard = owned(*values[index]);
             equal = equal && base[index] == heard;
+            sameCommand = sameCommand && (index != inputAt_ || base[index] == heard);
             base[index] = std::move(heard);
         }
     }
@@ -219,13 +222,17 @@ bool Prediction::authoritative(std::uint64_t consumed, std::span<const Told> giv
     }
     // Back to the server's state at `consumed`, then every later input again.
     ++statistics_.rollbacks;
+    statistics_.rollbacksByCommand += sameCommand ? 0 : 1;
     if (consumed / ticksPerSecond_ != alarmSecond_) {
         alarmSecond_ = consumed / ticksPerSecond_;
         secondRollbacks_ = 0;
+        secondByCommand_ = 0;
         alarmed_ = false;
     }
+    secondByCommand_ += sameCommand ? 0 : 1;
     if (++secondRollbacks_ > settings_.rollbackAlarm && !alarmed_) {
         alarmed_ = true;
+        statistics_.alarmByCommand = secondByCommand_;
         ++statistics_.rollbackAlarms;
     }
     const std::uint64_t kThrough = std::max(predictedTick_, consumed);
