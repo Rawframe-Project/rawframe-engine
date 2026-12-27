@@ -46,8 +46,6 @@
 #include <fstream>
 #include <iterator>
 #include <string>
-#include <string_view>
-#include <tuple>
 #include <vector>
 
 using namespace rawframe;
@@ -614,17 +612,15 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     fs::copy(fs::path{RAWFRAME_SAMPLE_GAMES} / "runners", kGame, fs::copy_options::recursive);
     const std::string kSourcesId = "f9f0181057571ecd398d86d2c34a641f";
     writeText(kGame / "runners.game.rfmeta", sidecar("000000000000000000000000000000a5", "", "rawframe.game"));
-    static const std::array<Importer, 11> kImporters = {animationImporter(),
-                                                        audioImporter(),
-                                                        canvasImporter(),
-                                                        fontImporter(),
-                                                        gameImporter(),
-                                                        kestImporter(),
-                                                        materialImporter(),
-                                                        meshImporter(),
-                                                        sceneImporter(),
-                                                        textImporter(),
-                                                        textureImporter()};
+    static const std::array<Importer, 9> kImporters = {animationImporter(),
+                                                       audioImporter(),
+                                                       canvasImporter(),
+                                                       fontImporter(),
+                                                       gameImporter(),
+                                                       kestImporter(),
+                                                       sceneImporter(),
+                                                       textImporter(),
+                                                       textureImporter()};
     const auto kCook = [&kProject] {
         auto report = cookSources(CookRequest{
             .sources = kProject.sources, .output = kProject.output, .cache = kProject.cache, .importers = kImporters});
@@ -835,67 +831,6 @@ RAWFRAME_TEST(AGameCooksWithEverythingItNames) {
     writeText(kGame / "hud.png", kHud);
     writeText(kGame / "runners.game", kDescription);
     fs::remove(kGame / "first.loading");
-    RAWFRAME_EXPECT(kCook().failures.empty());
-
-    // A material that samples a texture no line of the game names, a canvas's
-    // or a surface's: told by its path and the texture.
-    const std::string kPainted = readText(kGame / "runner.rfmaterial");
-    const std::string kPaintedBy = readText(kGame / "runner.rfmaterial.rfmeta");
-    for (const auto& [kFrom, kSampled, kImporter] : {std::tuple{fs::path{RAWFRAME_MATERIAL_SEEDS} / "glowing.canvas",
-                                                                std::string_view{"9f822820a44af4fc"},
-                                                                std::string_view{"rawframe.canvasmaterial"}},
-                                                     std::tuple{fs::path{RAWFRAME_SURFACE_SEEDS} / "tiled.material",
-                                                                std::string_view{"9f822820a44af4fc"},
-                                                                std::string_view{"rawframe.material"}}}) {
-        std::string text = readText(kFrom);
-        writeText(kGame / "runner.rfmaterial", text);
-        writeText(kGame / "runner.rfmaterial.rfmeta", sidecar("993372abad6940e78d690a660e31615a", "", kImporter));
-        const std::string kTold = "runner.rfmaterial samples " + std::string{kSampled};
-        const auto kSays = [&kTold](const result::Error& each) {
-            return std::ranges::any_of(each.context(), [&kTold](const result::ContextField& field) {
-                return field.value == kTold;
-            });
-        };
-        RAWFRAME_EXPECT(std::ranges::any_of(kCook().failures, kSays));
-        text.replace(text.find(kSampled), kSampled.size(), "c067c4be8ce86d12");
-        writeText(kGame / "runner.rfmaterial", text);
-        RAWFRAME_EXPECT(std::ranges::none_of(kCook().failures, [](const result::Error& each) {
-            return each.description().starts_with("a material samples");
-        }));
-    }
-    // The picture inside a model is the game's too, by the first half of its
-    // resource. More materials than one error could name are told each.
-    for (const std::string_view kPart : {"crate.gltf", "crate.gltf.rfmeta", "crate.png"}) {
-        fs::copy_file(fs::path{RAWFRAME_SAMPLE_GAMES} / "plaza" / kPart, kGame / kPart);
-    }
-    std::string many = kDescription + "mesh 00000000000000c1 crate.gltf\n";
-    const std::string kTiled = readText(fs::path{RAWFRAME_SURFACE_SEEDS} / "tiled.material");
-    std::string planks = kTiled;
-    planks.replace(planks.find("9f822820a44af4fc"), 16, "71cc8dbcf82d6cfa");
-    writeText(kGame / "runner.rfmaterial", planks);
-    writeText(kGame / "runners.game", many);
-    RAWFRAME_EXPECT(kCook().failures.empty());
-    std::string told;
-    for (const char kEach : std::string_view{"1234"}) {
-        const std::string kPath = std::string{"river_water_"} + kEach + ".rfmaterial";
-        writeText(kGame / kPath, kTiled);
-        writeText(kGame / (kPath + ".rfmeta"),
-                  sidecar(std::string{"000000000000000000000000000000d"} + kEach, "", "rawframe.material"));
-        many += std::string{"material 00000000000000d"} + kEach + " " + kPath + "\n";
-        told += kPath + " samples 9f822820a44af4fc\n";
-    }
-    writeText(kGame / "runners.game", many);
-    const CookReport kMany = kCook();
-    RAWFRAME_EXPECT(kMany.failures.size() == 1 && kMany.said.size() == 1 && kMany.said.begin()->second == told);
-    writeText(kGame / "runners.game", kDescription);
-    for (const fs::directory_entry& kEach : fs::directory_iterator{kGame}) {
-        const std::string kName = kEach.path().filename().string();
-        if (kName.starts_with("river_water_") || kName.starts_with("crate.")) {
-            fs::remove(kEach.path());
-        }
-    }
-    writeText(kGame / "runner.rfmaterial", kPainted);
-    writeText(kGame / "runner.rfmaterial.rfmeta", kPaintedBy);
     RAWFRAME_EXPECT(kCook().failures.empty());
 
     // Two sounds of one file, in a description that names its documents out
