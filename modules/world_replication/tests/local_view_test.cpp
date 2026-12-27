@@ -5,6 +5,7 @@
 #include "rawframe/test/executors.h"
 #include "rawframe/test/test.h"
 #include "rawframe/world_replication/client_worlds.h"
+#include "rawframe/world_replication/joining.h"
 #include "rawframe/world_replication/registrar.h"
 #include "rawframe/world_runtime/registrar.h"
 #include "rawframe/world_runtime/simulation.h"
@@ -23,6 +24,19 @@ namespace {
 /// simulation they show.
 world_replication::ClientWorlds* shown = nullptr;
 world_runtime::Simulation* simulated = nullptr;
+
+/// Two local players and what each still waits for.
+class Two final : public world_replication::ClientWorlds {
+public:
+    std::array<world_replication::ClientView, 2> views;
+
+    [[nodiscard]] std::size_t clientCount() const noexcept override {
+        return views.size();
+    }
+    [[nodiscard]] world_replication::ClientView client(std::size_t index) const noexcept override {
+        return views.at(index);
+    }
+};
 
 constexpr std::string_view kNeeds[] = {world_replication::kClientWorlds.name, world_runtime::kSimulation.name};
 
@@ -131,4 +145,27 @@ RAWFRAME_TEST(ALocalViewOfAPlayedGameIsRefused) {
     composition.stop();
     shown = nullptr;
     simulated = nullptr;
+}
+
+RAWFRAME_TEST(EveryLocalPlayersWorldIsWaitedForAndNoLongerThanTenSeconds) {
+    execution::ManualClock clock;
+    Two two;
+    world_replication::JoiningWait wait;
+    const auto kAwaited = [&](std::int64_t seconds) {
+        clock.advance(execution::MonotonicDuration::fromSeconds(seconds));
+        return wait.at(two, 0, 2, clock.now()).awaited;
+    };
+    // However long the server takes to send the first of it.
+    two.views[0].joining = {.awaited = 1};
+    two.views[1].joining = {.awaited = 1};
+    RAWFRAME_EXPECT(kAwaited(0) == 2 && kAwaited(60) == 2);
+    // The first player's is there, and the second's is not.
+    two.views[0].joining = {.arrived = 5};
+    two.views[1].joining = {.awaited = 3, .arrived = 2};
+    RAWFRAME_EXPECT(kAwaited(0) == 3 && kAwaited(9) == 3);
+    // A server that is gone sends no more, and one that dawdles is not waited for.
+    two.views[1].gone = true;
+    RAWFRAME_EXPECT(kAwaited(0) == 0);
+    two.views[1].gone = false;
+    RAWFRAME_EXPECT(kAwaited(0) == 3 && kAwaited(1) == 0);
 }

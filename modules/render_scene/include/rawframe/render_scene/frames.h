@@ -71,7 +71,8 @@ public:
     /// Whether the last World copied out had where it is seen from: its
     /// player, or an editor's look. Until then a frame is a sky alone.
     [[nodiscard]] virtual bool seen() const noexcept = 0;
-    /// How much of that World is on its way still, after its client joined.
+    /// How much of the Worlds is on its way still that the process's local
+    /// players joined.
     [[nodiscard]] virtual world_replication::Joining joining() const noexcept = 0;
     /// The game's render textures, each with the frame its view queued in
     /// this Host iteration's `present`, until the next iteration's

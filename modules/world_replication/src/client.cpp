@@ -112,10 +112,10 @@ struct ReplicationClient::State {
         std::uint64_t shownTick = 0;
         std::optional<double> shownMoment;
         bool stateHeard = false;
-        /// The tick of the first state that had anything of the World it
-        /// joined, the last ID declared by then, how many up to it are
-        /// unheard of and how many came since, the last of them at `joinedAt`.
-        std::optional<std::uint64_t> joinedFrom;
+        /// Whether a state had anything of the World it joined, the last ID
+        /// declared by then, how many up to it are unheard of and how many came
+        /// since, the last of them at the server's tick `joinedAt`.
+        bool joined = false;
         std::uint32_t joinedLast = 0;
         std::uint32_t unheardOf = 0;
         std::uint32_t arrived = 0;
@@ -535,8 +535,8 @@ struct ReplicationClient::State {
         if (tickBlend) {
             tickBlend->heard(kHeader->serverTick);
         }
-        if (!session.joinedFrom.has_value() && !staged.empty()) {
-            session.joinedFrom = kHeader->serverTick;
+        if (!session.joined && !staged.empty()) {
+            session.joined = true;
             session.joinedLast = session.mirrored.rbegin()->first;
             session.unheardOf = static_cast<std::uint32_t>(session.mirrored.size());
         }
@@ -1018,13 +1018,8 @@ std::uint64_t ReplicationClient::serverTick() const noexcept {
 
 Joining ReplicationClient::joining() const noexcept {
     const State::Session& session = state_->session;
-    if (!session.joinedFrom.has_value() || !session.accept.has_value()) {
+    if (!session.joined) {
         return {.awaited = 1};
-    }
-    const std::uint64_t kLongest = Joining::kLongestSeconds * session.accept->tickRateTicks /
-                                   std::max<std::uint64_t>(session.accept->tickRateSeconds, 1);
-    if (session.serverTick - *session.joinedFrom >= kLongest) {
-        return {.arrived = session.arrived};
     }
     // What is shown between states is shown a little after it came.
     const bool kShown =

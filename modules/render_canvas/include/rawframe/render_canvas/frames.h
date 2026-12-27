@@ -41,7 +41,8 @@ public:
     /// Whether the last World copied out had where it is seen from: its
     /// player, or an editor's look. Until then a frame is empty.
     [[nodiscard]] virtual bool seen() const noexcept = 0;
-    /// How much of that World is on its way still, after its client joined.
+    /// How much of the Worlds is on its way still that the process's local
+    /// players joined.
     [[nodiscard]] virtual world_replication::Joining joining() const noexcept = 0;
     /// Whether nothing is to be waited for: a game without a canvas, or a World
     /// whose server refused this client or was lost.
