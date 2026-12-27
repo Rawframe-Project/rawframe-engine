@@ -1,3 +1,13 @@
+// SPDX-FileCopyrightText: 2026 Sirac Ozmen
+// SPDX-FileCopyrightText: 2022 Erin Catto
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-License-Identifier: LicenseRef-Rawframe-Source-Available AND MIT
+//
+// `slide` takes the steps of the mover in Box2D's character sample (SolveMove),
+// and `climb` with what `moveCharacter` asks before and after it, in part,
+// those of Jolt Physics' CharacterVirtual (ExtendedUpdate, WalkStairs and
+// StickToFloor).
+
 #include "characters.h"
 
 #include <algorithm>
