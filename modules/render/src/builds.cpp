@@ -1,6 +1,5 @@
 #include "rawframe/render/builds.h"
 
-#include <algorithm>
 #include <iterator>
 #include <mutex>
 #include <utility>
@@ -19,10 +18,27 @@ Builds::~Builds() {
     });
 }
 
-void Builds::add(std::uint64_t shader, std::string_view name, std::function<void()> build) {
+void Builds::add(std::uint64_t entry, std::uint64_t shader, std::string_view name, std::function<void()> build) {
     const std::lock_guard kLock{mutex_};
-    waiting_.push_back({.shader = shader, .name = std::string{name}, .run = std::move(build)});
+    const auto kTurn = turns_.find(shader);
+    waiting_.push_back({.entry = entry,
+                        .shader = shader,
+                        .turn = kTurn != turns_.end() ? kTurn->second : Turn::Now,
+                        .name = std::string{name},
+                        .run = std::move(build)});
     beginLocked();
+}
+
+void Builds::take(std::uint64_t shader, Turn turn) {
+    const std::lock_guard kLock{mutex_};
+    if (turn == Turn::Now) {
+        turns_.erase(shader);
+    } else {
+        turns_[shader] = turn;
+    }
+    for (Build& each : waiting_) {
+        each.turn = each.shader == shader ? turn : each.turn;
+    }
 }
 
 void Builds::pump() noexcept {
@@ -51,14 +67,20 @@ std::vector<std::string> Builds::overdue(execution::MonotonicInstant now, execut
 
 void Builds::beginLocked() noexcept {
     while (running_.size() < atOnce_) {
-        const auto kNext = std::ranges::find_if(waiting_, [this](const Build& each) {
-            const auto kBuilt = built_.find(each.shader);
-            return kBuilt == built_.end() || kBuilt->second;
-        });
-        if (kNext == waiting_.end()) {
+        auto next = waiting_.end();
+        for (auto at = waiting_.begin(); at != waiting_.end(); ++at) {
+            const auto kBuilt = built_.find(at->entry);
+            if ((kBuilt == built_.end() || kBuilt->second) && (next == waiting_.end() || at->turn < next->turn)) {
+                next = at;
+            }
+        }
+        // The last place is kept for what comes into view meanwhile: a build is
+        // never broken off.
+        if (next == waiting_.end() ||
+            (next->turn != Turn::Now && running_.size() + 1 == atOnce_ && !running_.empty())) {
             return;
         }
-        running_.splice(running_.end(), waiting_, kNext);
+        running_.splice(running_.end(), waiting_, next);
         const auto kBegun = std::prev(running_.end());
         if (!executor_
                  .submit(owner_, execution::Priority::Normal, execution::Task{[this, kBegun]() noexcept {
@@ -69,14 +91,14 @@ void Builds::beginLocked() noexcept {
             waiting_.splice(waiting_.begin(), running_, kBegun);
             return;
         }
-        built_.try_emplace(kBegun->shader, false);
+        built_.try_emplace(kBegun->entry, false);
     }
 }
 
 void Builds::run(std::list<Build>::iterator build) noexcept {
     build->run();
     const std::lock_guard kLock{mutex_};
-    built_[build->shader] = true;
+    built_[build->entry] = true;
     running_.erase(build);
     beginLocked();
     // Under the lock, since what waits for the last one destroys this.

@@ -293,6 +293,7 @@ void ModelPasses::countPrograms(const Placed& placed,
                                 bool shadowed,
                                 RendererStatistics& statistics) const {
     const bool kMany = samples_ > 1;
+    bool stoodIn = false;
     for (const auto& [kKind, kRuns] : {std::pair{Kind::Whole, &placed.runs},
                                        std::pair{Kind::Cut, &placed.maskedRuns},
                                        std::pair{Kind::Water, &placed.waterRuns},
@@ -314,8 +315,14 @@ void ModelPasses::countPrograms(const Placed& placed,
                      kRun.program, *kPasses.before, kRun.side, false, kMany && kKind != Kind::Water) != nullptr) &&
                 (!kCast || pipelines.programPipeline(kRun.program, castOf(kKind), kRun.side, false, false) != nullptr);
             (kOwn ? statistics.programModelsDrawn : statistics.programModelsWaiting) += kRun.count;
+            const auto kHeld = pipelines.programs.find(kRun.program);
+            if (!kOwn && kHeld != pipelines.programs.end() && !kHeld->second.refused) {
+                stoodIn = true;
+                statistics.stoodInFor = kHeld->second.material;
+            }
         }
     }
+    statistics.framesStoodIn += stoodIn && statistics.framesWhole > 0 ? 1 : 0;
 }
 
 void ModelPasses::settleSides(Placed& placed, const Pipelines& pipelines, bool decaled) const {

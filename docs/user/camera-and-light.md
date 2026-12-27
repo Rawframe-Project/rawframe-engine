@@ -74,10 +74,11 @@ component 9f0c5d1e-6a43-4b7e-8f35-2d1c7b90a6e4 mygame.next rawframe.model.Coming
 nexts[i] = model.Coming(120.0, 14.0, -30.0, 1.57, -0.1, 0.9, model.FIXED, 0.0)
 ```
 
-Its fields are those of a `Camera` with the same names: `offsetX`, `offsetY`, `offsetZ`, `yaw`, `pitch`, `fovY`, `anchor`, `roll`. Nothing is drawn for it. What that camera would show, and what casts shadows into it, is loaded before all else that is out of view.
+Its fields are those of a `Camera` with the same names: `offsetX`, `offsetY`, `offsetZ`, `yaw`, `pitch`, `fovY`, `anchor`, `roll`. Nothing is drawn for it. What that camera would show, and what casts shadows into it, is loaded before all else that is out of view, and its materials' own shaders are compiled first.
 
 - **Name it early.** At most some 4 MB go ahead in a frame, so a view of 100 MB takes half a second at 60 frames a second, and longer while the present view has much to load itself. Two seconds are a good start, and a game that knows its cuts can name them all the time.
 - **A model that is hidden until the cut counts,** by a scale or an alpha of nought. One with no `mesh` yet does not: give it its mesh and hide it by its scale.
+- **A material's own shader takes longest:** a second or more each on a player's first start, when the graphics driver knows none of them. The first picture waits only for those it shows, and the others follow behind it. A model that is shown before its shader is ready looks plainer until it is, and the log has a line `scene_program_late` for it.
 - **At most four count,** in the order of their entities. One whose `fovY` is nought is none, so it can stay where it is between two cuts.
 - **Only what the client holds can be loaded.** What the server has not sent yet, or what is still read from the disk, comes later.
 

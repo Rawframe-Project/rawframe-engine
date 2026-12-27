@@ -197,6 +197,13 @@ struct RendererStatistics {
     /// they were refused.
     std::uint64_t programModelsDrawn = 0;
     std::uint64_t programModelsWaiting = 0;
+    /// Frames that lacked nothing.
+    std::uint64_t framesWhole = 0;
+    /// Frames, since the first of those, that drew a model as if its
+    /// material had no program of its own, since that was not compiled yet; and
+    /// the material of the last such model.
+    std::uint64_t framesStoodIn = 0;
+    std::uint64_t stoodInFor = 0;
     /// Material programs refused, and why the first was: linked with another
     /// scene's shaders, or its shader or a pipeline of it, as the device said.
     std::uint64_t programsRefused = 0;
