@@ -115,6 +115,17 @@ struct BusMeter {
     float rmsRight = 0;
 };
 
+/// How much of the mix passed full scale since the mixer began, which a device
+/// that takes whole numbers cuts hard: the frames, and the highest level, in
+/// linear amplitude. A limiter on the master holds a mix below it.
+struct PastFullScale {
+    std::uint64_t frames = 0;
+    float peak = 0;
+    /// The frames that hold what is no number, or without end: a fault in what
+    /// was mixed, and never a matter of loudness.
+    std::uint64_t broken = 0;
+};
+
 /// A stop's fade for silence from its frame on: for a wave that another takes up
 /// there, which would be heard twice through a fade.
 inline constexpr float kCut = -1;
@@ -216,6 +227,7 @@ public:
     [[nodiscard]] PlaybackState state(Playback playback) const noexcept;
     [[nodiscard]] BusMeter meter(std::size_t bus) const noexcept;
     [[nodiscard]] const MixerStatistics& statistics() const noexcept;
+    [[nodiscard]] PastFullScale pastFullScale() const noexcept;
     /// The frames a second it renders.
     [[nodiscard]] std::uint32_t rate() const noexcept;
     /// The frames it has rendered: the frame the next block begins on,

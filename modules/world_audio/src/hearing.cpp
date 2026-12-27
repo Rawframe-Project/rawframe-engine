@@ -55,6 +55,8 @@ constexpr EventIdentity kSoundReloaded{"audio", "sound_reloaded"};
 constexpr EventIdentity kMusicUnheard{"audio", "music_unavailable"};
 constexpr EventIdentity kMusicUnknown{"audio", "music_unknown"};
 constexpr EventIdentity kStemUnheard{"audio", "music_stem_unheard"};
+constexpr EventIdentity kPastFull{"audio", "mix_past_full_scale"};
+constexpr EventIdentity kBroken{"audio", "mix_broken"};
 constexpr std::size_t kMostUnknownSaid = 64;
 constexpr EventIdentity kSoundNotReloaded{"audio", "sound_reload_failed"};
 constexpr std::string_view kMaybe[] = {world_replication::kClientWorlds.name,
@@ -143,6 +145,13 @@ struct Hearing {
     /// stem that found no voice.
     std::vector<std::string> unknownSaid;
     bool stemUnheardSaid = false;
+    /// The second in which what passes full scale is weighed: the mixer frame
+    /// it began at, and what had passed by then. And whether the log told of it,
+    /// and of a mix that is no numbers.
+    std::uint64_t weighedFrom = 0;
+    std::uint64_t pastBefore = 0;
+    bool pastFullSaid = false;
+    bool brokenSaid = false;
     std::uint64_t volumesSet = 0;
 
     /// Loads the game's audio for a mixer at `rate` and starts reading its
@@ -279,6 +288,32 @@ struct Hearing {
                         "a sound's new revision could not be used: the old one plays on",
                         {diagnostics::field("sound", identityText(settings.sounds[kSound].first)),
                          diagnostics::field("reason", std::string{kError.description()})});
+        }
+    }
+
+    /// Has the log tell once of a mix past full scale for ten milliseconds of a
+    /// second, and once of one that is no numbers. A limiter lets a millisecond
+    /// or so through each time it takes hold, which adds up over a session and
+    /// not in a second.
+    void weighMix() noexcept {
+        const audio::PastFullScale kPast = mixer->pastFullScale();
+        if (const std::uint64_t kClock = mixer->clock(); kClock - weighedFrom >= mixer->rate()) {
+            weighedFrom = kClock;
+            pastBefore = kPast.frames;
+        }
+        if (!pastFullSaid && kPast.frames - pastBefore >= mixer->rate() / 100) {
+            pastFullSaid = true;
+            emitter.log(diagnostics::Severity::Warning,
+                        kPastFull,
+                        "the mix passed full scale, where a device may cut it: a limiter on the master holds it below",
+                        {diagnostics::field("peak", static_cast<double>(kPast.peak))});
+        }
+        if (!brokenSaid && kPast.broken > 0) {
+            brokenSaid = true;
+            emitter.log(diagnostics::Severity::Error,
+                        kBroken,
+                        "the mix holds what is no number, which is heard as silence or worse",
+                        {});
         }
     }
 
@@ -434,6 +469,7 @@ struct Hearing {
                             {});
             }
         }
+        weighMix();
         return kSeconds;
     }
 
@@ -529,7 +565,9 @@ public:
                       diagnostics::field("unknownSounds", kHeard.unknownSounds),
                       diagnostics::field("listenerConflicts", kHeard.listenerConflicts),
                       diagnostics::field("volumesSet", hearing_.volumesSet),
-                      diagnostics::field("continuous", kHeard.continuous)});
+                      diagnostics::field("continuous", kHeard.continuous),
+                      diagnostics::field("framesPastFullScale", hearing_.mixer->pastFullScale().frames),
+                      diagnostics::field("framesBroken", hearing_.mixer->pastFullScale().broken)});
     }
 
 private:
@@ -696,7 +734,9 @@ public:
                           diagnostics::field("refused", kHeard.refused),
                           diagnostics::field("suspensions", suspensions_),
                           diagnostics::field("volumesSet", hearing_.volumesSet),
-                          diagnostics::field("continuous", kHeard.continuous)});
+                          diagnostics::field("continuous", kHeard.continuous),
+                          diagnostics::field("framesPastFullScale", hearing_.mixer->pastFullScale().frames),
+                          diagnostics::field("framesBroken", hearing_.mixer->pastFullScale().broken)});
             return;
         }
         if (output_ == nullptr) {
@@ -723,7 +763,9 @@ public:
                       diagnostics::field("suspensions", suspensions_),
                       diagnostics::field("volumesSet", hearing_.volumesSet),
                       diagnostics::field("continuous", kHeard.continuous),
-                      diagnostics::field("moves", kOutput.moves)});
+                      diagnostics::field("moves", kOutput.moves),
+                      diagnostics::field("framesPastFullScale", hearing_.mixer->pastFullScale().frames),
+                      diagnostics::field("framesBroken", hearing_.mixer->pastFullScale().broken)});
     }
 
 private:

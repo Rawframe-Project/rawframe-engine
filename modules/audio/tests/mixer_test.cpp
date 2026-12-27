@@ -124,6 +124,30 @@ RAWFRAME_TEST(LevelsPansAndFadersAreAsDeclared) {
                     near(mixer->meter(kMusic).rmsLeft, mixer->meter(kMusic).peakLeft));
 }
 
+RAWFRAME_TEST(AMixPastFullScaleIsCounted) {
+    auto mixer = *Mixer::create(layout(), {});
+    const auto kLoud = constant(0.9F, 480, 2);
+    RAWFRAME_EXPECT(mixer->play(kLoud, {.bus = kMusic}).has_value());
+    static_cast<void>(render(*mixer, 480));
+    RAWFRAME_EXPECT(mixer->pastFullScale().frames == 0);
+    // Two of them, for as long as they sound.
+    for (int each = 0; each < 2; ++each) {
+        RAWFRAME_EXPECT(mixer->play(kLoud, {.bus = kMusic}).has_value());
+    }
+    static_cast<void>(render(*mixer, 960));
+    const PastFullScale kPast = mixer->pastFullScale();
+    RAWFRAME_EXPECT(kPast.frames > 200 && kPast.frames <= 480 && kPast.peak > 1.2F && kPast.peak < 1.81F);
+    // What is no number is told apart, and hides nothing of the rest.
+    RAWFRAME_EXPECT(kPast.broken == 0);
+    auto wrong = std::make_shared<Clip>();
+    wrong->samples.assign(480, 0.1F);
+    wrong->samples[100] = std::numeric_limits<float>::quiet_NaN();
+    RAWFRAME_EXPECT(mixer->play(std::shared_ptr<const Clip>{wrong}, {.bus = kMusic}).has_value());
+    static_cast<void>(render(*mixer, 960));
+    RAWFRAME_EXPECT(mixer->pastFullScale().broken >= 1 && mixer->pastFullScale().broken <= 4 &&
+                    mixer->pastFullScale().frames == kPast.frames);
+}
+
 RAWFRAME_TEST(APanMovesAcrossABlock) {
     auto mixer = *Mixer::create(layout(), {});
     const auto kPlay = *mixer->play(constant(0.5F, 48'000), {.bus = kMusic, .pan = -1});
