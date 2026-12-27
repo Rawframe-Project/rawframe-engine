@@ -18,6 +18,7 @@
 #include "rawframe/world_tooling/forwarding.h"
 
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -27,6 +28,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -71,6 +73,15 @@ using Point = std::array<float, 2>;
 
 constexpr float kApartWidth = 1200;
 constexpr float kApartHeight = 400;
+
+/// The two numbers at `at` in `line`, one character between them. Read by
+/// `from_chars`, since `scanf` takes `0x24` for one number.
+bool pairAt(const std::string& line, std::size_t at, Point& read) {
+    const char* const kEnd = line.data() + line.size();
+    const auto kFirst = std::from_chars(line.data() + at, kEnd, read[0]);
+    return kFirst.ec == std::errc{} && kFirst.ptr != kEnd &&
+           std::from_chars(kFirst.ptr + 1, kEnd, read[1]).ec == std::errc{};
+}
 
 /// Studio on a copy of a sample game, its Assets in a window of their own or under the
 /// scene, after `prepare` has changed the copy.
@@ -228,8 +239,7 @@ public:
             const std::size_t kSize = line.rfind(' ', kAt - 1);
             Point at{};
             Point size{};
-            if (kAt == std::string::npos || std::sscanf(line.c_str() + kAt, " @%f,%f", &at[0], &at[1]) != 2 ||
-                std::sscanf(line.c_str() + kSize, " %fx%f", &size[0], &size[1]) != 2) {
+            if (kAt == std::string::npos || !pairAt(line, kAt + 2, at) || !pairAt(line, kSize + 1, size)) {
                 return std::nullopt;
             }
             places.resize(kDepth);
@@ -372,10 +382,13 @@ RAWFRAME_TEST(AKeyHeldWhileItsClipChangesIsNotAnotherOne) {
     Studio studio{false, "runners", [](const std::filesystem::path& game) {
                       writeClip(game, {"0", "0.5"});
                   }};
-    const auto kCard = studio.middleOf("runner/air.rfanim");
-    RAWFRAME_EXPECT(kCard.has_value());
-    studio.press(kCard.value_or(Point{}));
-    studio.release();
+    // Its folder chosen, so that its card is the first.
+    for (const std::string_view kNext : {"runner", "runner/air.rfanim"}) {
+        const auto kAt = studio.middleOf(kNext);
+        RAWFRAME_EXPECT(kAt.has_value());
+        studio.press(kAt.value_or(Point{}));
+        studio.release();
+    }
     const auto kFirst = studio.middleOf("track 1 discrete at 0");
     const auto kKey = studio.middleOf("track 1 discrete at 0.5");
     RAWFRAME_EXPECT(kFirst.has_value() && kKey.has_value());
