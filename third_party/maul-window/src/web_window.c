@@ -99,6 +99,7 @@ void mwinWebCreateWindow(mwinContext* context, uint32_t slot)
     memcpy(window->host + length, suffix, sizeof(suffix) - 1);
     window->hostLength = (uint32_t)length + (uint32_t)sizeof(suffix) - 1;
     window->open = true;
+    mwinWebSetBackground(context, slot, core->def.background);
     mwinWebWatchCanvas(context, slot);
     mwinWebWatchDrops(context, slot);
     uint64_t now = mwinWebNanoseconds(mwinWebNow());
@@ -173,6 +174,9 @@ static int CarryOut(mwinContext* context, uint32_t slot, const mwinRequest* requ
     case mwin_requestOpacity:
         mwinWebSetOpacity(context, slot, request->value.opacity);
         return mwin_outcomeDone;
+    case mwin_requestBackground:
+        mwinWebSetBackground(context, slot, request->value.background);
+        return mwin_outcomeDone;
     case mwin_requestCursorMode:
         return mwinWebSetCursorMode(PlatformOf(context), slot, request->value.code);
     case mwin_requestCursorShape:
@@ -238,6 +242,7 @@ void mwinWebHandleWindowRecord(mwinWebPlatform* platform, const mwinWebRecord* r
     switch (record->kind)
     {
     case mwin_webResized:
+        mwinWebFitCanvas(platform->context, slot);
         // A size not below none, its pixels as counts.
         Resize(platform, slot,
                (mwinSize){record->x > 0.0f ? record->x : 0.0f, record->y > 0.0f ? record->y : 0.0f},

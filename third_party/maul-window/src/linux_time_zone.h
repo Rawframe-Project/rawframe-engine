@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // The system's time zone on Linux, for the Wayland and X11 backends
-// alike, read as glibc reads it:
+// alike. TZ means what it means to the GNU C Library, read by code of our
+// own:
 // - TZ, when it is set: empty for UTC; else, less a leading ':', a path
 //   names its zone by what follows "zoneinfo/" in it, and anything else
 //   is the zone's name. TZ naming the folder's localtime is as if it

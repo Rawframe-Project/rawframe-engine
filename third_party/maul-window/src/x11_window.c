@@ -237,6 +237,29 @@ static void SetInitialProperties(const mwinX11Platform* platform, const mwinWind
     }
 }
 
+// The pixel of a background, or black, which the X server paints where the
+// window holds no picture. It is the default colormap's nearest, and black
+// where that has no room left.
+static uint32_t Background(const mwinX11Platform* platform, uint32_t color)
+{
+    if (color == 0)
+    {
+        return platform->screen->black_pixel;
+    }
+    const mwinX11Api* api = &platform->api;
+    // Eight bits as sixteen: 0xFF is 0xFFFF.
+    xcb_alloc_color_reply_t* reply = api->allocColorReply(
+        platform->connection,
+        api->allocColor(platform->connection, platform->screen->default_colormap,
+                        (uint16_t)((color >> 24) * 257u),
+                        (uint16_t)(((color >> 16) & 0xFFu) * 257u),
+                        (uint16_t)(((color >> 8) & 0xFFu) * 257u)),
+        nullptr);
+    const uint32_t pixel = reply != nullptr ? reply->pixel : platform->screen->black_pixel;
+    mwinReleaseSystemMemory(reply);
+    return pixel;
+}
+
 // What a new window is, as it is made: the X server made it at once.
 static void Establish(mwinX11Platform* platform, mwinX11Window* window)
 {
@@ -286,20 +309,22 @@ void mwinX11CreateWindow(mwinContext* context, uint32_t slot)
     {
         PlacePopup(platform, window, core->def.position);
     }
-    const uint32_t values[4] = {platform->screen->black_pixel, 0, popup,
-                                XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY |
-                                    XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_PROPERTY_CHANGE |
-                                    XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
-                                    XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
-                                    XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_ENTER_WINDOW |
-                                    XCB_EVENT_MASK_LEAVE_WINDOW | XCB_EVENT_MASK_VISIBILITY_CHANGE};
+    // A new size keeps the picture and shows the background where it adds:
+    // the X server would otherwise drop all of the content.
+    const uint32_t values[] = {
+        Background(platform, core->def.background), 0, XCB_GRAVITY_NORTH_WEST, popup,
+        XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_FOCUS_CHANGE |
+            XCB_EVENT_MASK_PROPERTY_CHANGE | XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
+            XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
+            XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_ENTER_WINDOW |
+            XCB_EVENT_MASK_LEAVE_WINDOW | XCB_EVENT_MASK_VISIBILITY_CHANGE};
     xcb_generic_error_t* error = api->requestCheck(
         platform->connection,
         api->createWindowChecked(platform->connection, XCB_COPY_FROM_PARENT, window->window,
                                  platform->screen->root, (int16_t)window->x, (int16_t)window->y,
                                  (uint16_t)window->width, (uint16_t)window->height, 0,
                                  XCB_WINDOW_CLASS_INPUT_OUTPUT, platform->screen->root_visual,
-                                 XCB_CW_BACK_PIXEL | XCB_CW_BORDER_PIXEL |
+                                 XCB_CW_BACK_PIXEL | XCB_CW_BORDER_PIXEL | XCB_CW_BIT_GRAVITY |
                                      XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK,
                                  values));
     int32_t request =
@@ -491,6 +516,29 @@ static int CarryOutGeometry(mwinX11Platform* platform, mwinX11Window* window,
     return mwin_outcomeDone;
 }
 
+// Carries out the requests that change how the window looks.
+static int CarryOutLook(mwinX11Platform* platform, mwinX11Window* window,
+                        const mwinRequest* request)
+{
+    if (request->kind == mwin_requestStyle)
+    {
+        SetStyle(platform, window, request->value.code);
+    }
+    else if (request->kind == mwin_requestOpacity)
+    {
+        SetOpacity(platform, window, request->value.opacity);
+    }
+    else
+    {
+        // Painted where the X server next fills: what shows now may be the
+        // program's picture.
+        const uint32_t pixel = Background(platform, request->value.background);
+        platform->api.changeWindowAttributes(platform->connection, window->window,
+                                             XCB_CW_BACK_PIXEL, &pixel);
+    }
+    return mwin_outcomeDone;
+}
+
 // Carries out a request: its outcome, or -1 for one the window manager
 // answers later.
 static int CarryOut(mwinX11Platform* platform, mwinX11Window* window, mwinWindow* core,
@@ -525,11 +573,9 @@ static int CarryOut(mwinX11Platform* platform, mwinX11Window* window, mwinWindow
         Focus(platform, window);
         return mwin_outcomeDone;
     case mwin_requestStyle:
-        SetStyle(platform, window, request->value.code);
-        return mwin_outcomeDone;
     case mwin_requestOpacity:
-        SetOpacity(platform, window, request->value.opacity);
-        return mwin_outcomeDone;
+    case mwin_requestBackground:
+        return CarryOutLook(platform, window, request);
     case mwin_requestCursorMode:
         return mwinX11SetCursorMode(platform, window->slot, request->value.code);
     case mwin_requestCursorShape:

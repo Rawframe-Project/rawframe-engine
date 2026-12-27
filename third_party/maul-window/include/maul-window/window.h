@@ -138,6 +138,13 @@ extern "C"
         // left of its owner's client area; its state's position is the
         // same. Other windows ignore it.
         mwinPosition position;
+        // What the window shows where it holds no picture of the program's,
+        // before the first one above all: 0xRRGGBBAA in sRGB, with AA 0xFF.
+        // 0 for black, and on the web for the page behind the canvas. It
+        // stays until mwinWindow_RequestBackground changes it. Wayland shows
+        // no window before its first picture, and on Android the activity's
+        // theme decides.
+        uint32_t background;
     } mwinWindowDef;
 
     // What a window is, as far as the program has been told: the values
@@ -437,6 +444,28 @@ extern "C"
     MWIN_NODISCARD MWIN_API mwinResult mwinWindow_RequestOpacity(mwinContext* context,
                                                                  mwinWindowId window, float opacity,
                                                                  mwinRequestId* requestOut);
+
+    /// Asks for another background than the def's: what the window shows
+    /// where it holds no picture of the program's. A program whose first
+    /// picture is there asks for the color of those that follow, or for 0.
+    /// On Windows and X11, what the window shows already stays until the
+    /// platform next paints there. Wayland and Android answer
+    /// mwin_outcomeUnsupported.
+    ///
+    /// @param context     The context.
+    /// @param window      The window.
+    /// @param background  As mwinWindowDef.background: 0xRRGGBBAA in sRGB,
+    ///                    with AA 0xFF, or 0.
+    /// @param requestOut  Receives the request's id. May be NULL. The null
+    ///                    request on failure.
+    /// @return As mwinWindow_RequestTitle, with `mwin_errorInvalid` for a
+    ///         color one could see through.
+    /// @par Thread safety
+    /// Main thread only.
+    MWIN_NODISCARD MWIN_API mwinResult mwinWindow_RequestBackground(mwinContext* context,
+                                                                    mwinWindowId window,
+                                                                    uint32_t background,
+                                                                    mwinRequestId* requestOut);
 
 // The most images of a window's icon, and the most pixels on a side.
 #define MWIN_MAX_ICON_IMAGES 4

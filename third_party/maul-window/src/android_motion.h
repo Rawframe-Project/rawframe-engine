@@ -11,7 +11,7 @@
 //   Android's pointer ids are.
 // - A stylus or its eraser is the pen: hovering, touching, its barrel
 //   button (Android's primary stylus button); tilt and orientation
-//   become tilts toward x and y as Chromium computes them.
+//   become tilts toward x and y by Chromium's steps (android_motion.c).
 // - A mouse is the cursor. Its buttons come from Android's button press
 //   and release, the buttons that changed being those whose state
 //   differs from the last sample's (the NDK names the changed button only

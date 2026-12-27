@@ -41,10 +41,16 @@ MWIN_WEB_IMPORT(mwinWebSetTitle)
 void mwinWebSetTitle(const mwinContext* context, uint32_t slot, const char* title, size_t length);
 MWIN_WEB_IMPORT(mwinWebSetSize)
 void mwinWebSetSize(const mwinContext* context, uint32_t slot, float width, float height);
+// Gives a canvas's drawing buffer the size the page last reported.
+MWIN_WEB_IMPORT(mwinWebFitCanvas)
+void mwinWebFitCanvas(const mwinContext* context, uint32_t slot);
 MWIN_WEB_IMPORT(mwinWebSetVisible)
 void mwinWebSetVisible(const mwinContext* context, uint32_t slot, bool visible);
 MWIN_WEB_IMPORT(mwinWebSetOpacity)
 void mwinWebSetOpacity(const mwinContext* context, uint32_t slot, float opacity);
+// The color behind a canvas (0xRRGGBBAA), or the canvas's own for 0.
+MWIN_WEB_IMPORT(mwinWebSetBackground)
+void mwinWebSetBackground(const mwinContext* context, uint32_t slot, uint32_t color);
 // Focuses a canvas: false when the page did not let it.
 MWIN_NODISCARD bool mwinWebFocus(const mwinContext* context, uint32_t slot)
     MWIN_WEB_IMPORT(mwinWebFocus);

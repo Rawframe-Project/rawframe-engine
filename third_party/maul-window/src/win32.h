@@ -93,7 +93,9 @@ struct mwinWin32Window
     mwinSize maximum;
     uint32_t aspectWidth;
     uint32_t aspectHeight;
-    // The client area's pixels when its background was last painted.
+    // The background, as the def gives it, and the client area's pixels
+    // when it was last painted.
+    uint32_t background;
     SIZE painted;
     // Borderless full screen, and the placement to come back to.
     bool fullscreen;

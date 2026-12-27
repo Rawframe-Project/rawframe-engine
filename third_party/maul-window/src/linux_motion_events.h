@@ -13,8 +13,8 @@
 // timed on the records' clock: by their report's event time, or, where
 // the device sends MSC_TIMESTAMP, by its stamps counted from the event
 // time of the first report that had one, which spaces them as the device
-// took them. They are turned into the contract's frame as SDL turns
-// them: Nintendo's axes reordered.
+// took them. They are turned into the contract's frame, Nintendo's
+// axes in the order SDL gives them (LICENSES/Zlib-SDL.txt).
 
 #ifndef MAUL_WINDOW_SRC_LINUX_MOTION_EVENTS_H
 #define MAUL_WINDOW_SRC_LINUX_MOTION_EVENTS_H
