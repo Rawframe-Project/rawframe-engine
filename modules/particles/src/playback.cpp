@@ -1,6 +1,7 @@
 #include "playback.h"
 
 #include "effect.h"
+#include "rawframe/base/pcg.h"
 #include "seeds.h"
 
 #include <algorithm>
@@ -265,7 +266,7 @@ void Particles::Playback::start(Player& player, const VfxInstance& instance, con
     // Each time it starts it draws numbers of its own.
     const std::uint32_t kSeed =
         instance.player.seed != 0 ? instance.player.seed : seedOf(instance.entity, instance.component);
-    def.seed = std::max(hashed(kSeed + player.started), 1U);
+    def.seed = std::max(base::pcg(kSeed + player.started), 1U);
     def.offscreen = mvfx_offscreenThrottle;
     def.offscreenInterval = kUnseenInterval;
     mvfxInstanceId made{};

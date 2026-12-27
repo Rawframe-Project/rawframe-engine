@@ -192,7 +192,7 @@ RAWFRAME_TEST(ABrightBodyKeepsItsHue) {
         return render_scene::engineMesh(id);
     };
     // Four thin orange puffs, each seen past the others: in plain light, and as bright
-    // as fire is at night, 8,192 times that, which the camera's grade takes back.
+    // as fire is at night, 32,768 times that, which the camera's grade takes back.
     const auto kShown = [&](float times) {
         const Puff kOrange{.color = {1, 0.6F, 0.2F}, .ahead = 5, .thickness = 1};
         SceneFrame frame = puffs({kOrange, kOrange, kOrange, kOrange});
@@ -207,7 +207,7 @@ RAWFRAME_TEST(ABrightBodyKeepsItsHue) {
         return kSeen;
     };
     const std::array<float, 3> kPlain = kShown(1);
-    const std::array<float, 3> kBright = kShown(8192);
+    const std::array<float, 3> kBright = kShown(32'768);
     RAWFRAME_EXPECT(kPlain[0] > 0.2F && kBright[0] > 0.2F);
     for (const std::size_t kEach : {1U, 2U}) {
         RAWFRAME_EXPECT(std::abs((kBright.at(kEach) / kBright[0]) - (kPlain.at(kEach) / kPlain[0])) < 0.03F);

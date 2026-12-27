@@ -16,7 +16,8 @@ namespace rawframe::particles {
            ((component & 0xFFU) << 1U) | (effect ? 1U : 0U);
 }
 
-/// An emitter's seed when it names none: its identity, mixed.
+/// An emitter's seed when it names none: its identity, mixed as Vigna's
+/// splitmix64.c does, which is in the public domain.
 [[nodiscard]] inline std::uint32_t seedOf(world::EntityHandle entity, std::uint32_t component) noexcept {
     const std::uint64_t kKey = (std::uint64_t{entity.slot} << 32U) |
                                ((std::uint64_t{entity.generation} & 0xFFFFFFU) << 8U) | (component & 0xFFU);
@@ -24,13 +25,6 @@ namespace rawframe::particles {
     mixed = (mixed ^ (mixed >> 30U)) * 0xbf58476d1ce4e5b9ULL;
     mixed = (mixed ^ (mixed >> 27U)) * 0x94d049bb133111ebULL;
     return static_cast<std::uint32_t>(mixed ^ (mixed >> 31U)) | 1U;
-}
-
-/// O'Neill's PCG hash of one word.
-[[nodiscard]] inline std::uint32_t hashed(std::uint32_t value) noexcept {
-    const std::uint32_t kState = (value * 747796405U) + 2891336453U;
-    const std::uint32_t kWord = ((kState >> ((kState >> 28U) + 4U)) ^ kState) * 277803737U;
-    return (kWord >> 22U) ^ kWord;
 }
 
 } // namespace rawframe::particles

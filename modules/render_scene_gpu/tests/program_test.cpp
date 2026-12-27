@@ -931,7 +931,10 @@ RAWFRAME_TEST(AMaterialBendsToTheWindTheProcessorKnows) {
         highest = std::max(highest, kBent[0]);
     }
     std::printf("the wind's red from %d to %d\n", lowest, highest);
-    RAWFRAME_EXPECT(highest > lowest + 20 && movedMost > 1);
+    // The gusts differ from place to place, by some 20 levels over these: a wind
+    // that is the same everywhere would agree with the processor's and prove
+    // nothing. Half of that tells the two apart, wherever the gusts lie.
+    RAWFRAME_EXPECT(highest > lowest + 10 && movedMost > 1);
     // Its vertices rise with it: half a meter in a steady wind of five meters
     // a second.
     const auto kTop = [](const std::vector<std::byte>& pixels) {

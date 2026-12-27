@@ -4,6 +4,8 @@
 
 module wind;
 
+import pcg;
+
 // The meters the wind's drift wraps at, where its gusts repeat.
 static const float kWindWrap = 4096.0;
 
@@ -11,10 +13,7 @@ static const float kWindWrap = 4096.0;
 // nothing but its place, in whole numbers, so every device gives the same.
 float gustCorner(uint2 cell)
 {
-    uint mixed = ((cell.x * 1597334677u) ^ (cell.y * 3812015801u)) + 2654435769u;
-    mixed = (mixed ^ (mixed >> 15u)) * 2246822519u;
-    mixed ^= mixed >> 13u;
-    return float(mixed & 0xffffu) / 32767.5 - 1.0;
+    return float(pcg(cell.x + pcg(cell.y)) >> 16u) / 32767.5 - 1.0;
 }
 
 // The gusts' pattern at `at`, in its own cells, repeating every `cells`:

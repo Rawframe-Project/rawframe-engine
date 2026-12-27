@@ -7,6 +7,7 @@
 module clouds;
 
 import lighting;
+import pcg;
 
 // Where the eye is on one size of one of the clouds' noises: the grid's cell,
 // which starts over past 2 to the 32nd, as the noise's numbers do, and how far
@@ -63,14 +64,11 @@ static const float kHeapsDepth = 60.0;
 // is, by the least a way may climb: the clouds there keep their shape.
 static const float kLeastClimb = 0.09;
 
-// Two numbers of nought to one for a place of the noise's grid.
-float2 scattered(uint2 at, uint layer)
+// A number of nought to one for a place of a noise's grid, each layer's far from the
+// others'.
+float scattered(uint2 at, uint layer)
 {
-    uint2 mixed = at * uint2(1597334677u, 3812015801u) + uint2(layer * 2798796415u, layer * 1979697957u);
-    const uint once = (mixed.x ^ mixed.y) * 1597334677u;
-    mixed = uint2(once, once ^ (once >> 16)) * uint2(2246822519u, 3266489917u);
-    mixed ^= mixed >> 15;
-    return float2(mixed & 0xFFFFFFu) / 16777215.0;
+    return float(pcg(at.x + pcg(at.y + (layer << 24u))) >> 8u) / 16777215.0;
 }
 
 // Gradient noise about nought: a slope at each place of a grid, blended
@@ -85,7 +83,7 @@ float noise(CloudCell eye, float2 off, uint layer)
     for (uint corner = 0u; corner < 4u; ++corner)
     {
         const uint2 aside = uint2(corner & 1u, corner >> 1);
-        const float turn = scattered(eye.cell + uint2(int2(cell)) + aside, layer).x * 2.0 * kPi;
+        const float turn = scattered(eye.cell + uint2(int2(cell)) + aside, layer) * 2.0 * kPi;
         corners[corner] = dot(float2(cos(turn), sin(turn)), within - float2(aside));
     }
     return lerp(lerp(corners[0], corners[1], blend.x), lerp(corners[2], corners[3], blend.x), blend.y) * 1.5;
