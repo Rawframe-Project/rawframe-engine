@@ -450,7 +450,7 @@ static const KestUnitInfo *unit_of(Server *server, const Open *file) {
     const KestUnits *units = &server->build->units;
     const KestUnitInfo *open = NULL;
     for (uint32_t k = 0; file->path != NULL && k < units->count; k++) {
-        if (strcmp(units->items[k].source.path, file->path) == 0) {
+        if (strcmp(units->items[k].source->path, file->path) == 0) {
             open = &units->items[k];
         }
     }
@@ -468,7 +468,7 @@ static void imports_failing(Server *server, KestWireSaid *out, bool *first,
         const KestUnitInfo *other = &units->items[k];
         const KestDiag *wrong =
             other == open ? NULL
-                          : first_error(&server->build->diags, &other->source);
+                          : first_error(&server->build->diags, other->source);
         if (wrong == NULL) {
             continue;
         }
@@ -481,7 +481,7 @@ static void imports_failing(Server *server, KestWireSaid *out, bool *first,
             if (decl->kind != KEST_DECL_IMPORT) {
                 continue;
             }
-            const char *text = kest_span_text(&open->source, decl->name);
+            const char *text = kest_span_text(open->source, decl->name);
             if (kest_word_same(other->module, text, decl->name.length)) {
                 where = decl->name;
                 break;
@@ -493,7 +493,7 @@ static void imports_failing(Server *server, KestWireSaid *out, bool *first,
             }
         }
         const char *named =
-            other->module[0] != '\0' ? other->module : other->source.path;
+            other->module[0] != '\0' ? other->module : other->source->path;
         size_t room = strlen(named) + strlen(wrong->message) + 32;
         char *said = kest_arena_alloc(server->arena, room, 1);
         if (said == NULL) {
@@ -569,7 +569,7 @@ static void publish_others(Server *server, const Open *file) {
     }
     const KestUnits *units = &server->build->units;
     for (uint32_t k = 0; k < units->count; k++) {
-        const KestSource *source = &units->items[k].source;
+        const KestSource *source = units->items[k].source;
         if (strcmp(source->path, file->path) == 0 ||
             is_open(server, source->path) || !from_the_root(source->path)) {
             continue;
@@ -1371,7 +1371,7 @@ static const char *written_as(Server *server, const KestUnitInfo *open,
     const KestUnits *units = &server->build->units;
     const KestUnitInfo *home = NULL;
     for (uint32_t k = 0; k < units->count; k++) {
-        if (&units->items[k].source == symbol->source) {
+        if (units->items[k].source == symbol->source) {
             home = &units->items[k];
             break;
         }
@@ -1494,7 +1494,7 @@ static void formatting(Server *server, const KestJson *id) {
     size_t formatted_size = 0;
     if (server->build != NULL && server->build->units.count > 0 &&
         server->build->diags.error_count == 0) {
-        const KestSource *source = &server->build->units.items[0].source;
+        const KestSource *source = server->build->units.items[0].source;
         formatted = kest_format(&server->build->units.items[0].unit, source,
                                 server->build->arena, &formatted_size);
         KestSource written;

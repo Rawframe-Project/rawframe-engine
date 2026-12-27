@@ -339,6 +339,9 @@ static bool room_to_keep(KestDiags *diags) {
 static void add_formatted(KestDiags *diags, KestSeverity severity,
                           const char *code, KestSpan span, const char *message,
                           bool after_the_room) {
+    // A long one is written and read out letter by letter, and what is long in
+    // it is the program's: a name, or a type that takes a hundred things.
+    kest_diags_work(diags, strlen(message) / 16);
     diags->held_back = false;
     KestDiag *diag = &diags->items[diags->count++];
     diag->severity = severity;

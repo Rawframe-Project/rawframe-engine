@@ -3151,13 +3151,7 @@ static bool take_the_copy(KestIrProgram *program, KestIrBody *body, Copies *of,
     if (from.slots == 0 || from.slots != into.slots || from.type != into.type) {
         return false;
     }
-    const KestType *own = NULL;
-    if (from.type == NULL || into.type == NULL ||
-        kest_type_holds_own(from.type, &own) ||
-        kest_type_holds_own(into.type, &own)) {
-        return false;
-    }
-    if (slots_overlap(&from, &into)) {
+    if (from.type == NULL || slots_overlap(&from, &into)) {
         return false;
     }
     // What a body is handed was written before its first operation, by whoever
@@ -3178,6 +3172,13 @@ static bool take_the_copy(KestIrProgram *program, KestIrBody *body, Copies *of,
     // A read of the whole of it or of a field of it. One that goes past either
     // end is a use this cannot follow.
     if (of->split[into.slot] || of->split[into.slot + into.slots]) {
+        return false;
+    }
+    // Last, since it goes over the type, every case of an enum in it: no more
+    // than its `spread`, which is counted for each copy.
+    const KestType *own = NULL;
+    kest_diags_looked(program->diags, from.type->spread);
+    if (kest_type_holds_own(from.type, &own)) {
         return false;
     }
     // Pointing each read back at where the value came from. The two runs are

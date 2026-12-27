@@ -405,6 +405,7 @@ static Local *find_local(Checker *checker, const char *name, size_t length) {
     // The last declared first, so the innermost declaration of a name is the
     // one found.
     uint32_t hash = kest_name_hash(name, length);
+    kest_diags_letters(checker->program->diags, length);
     uint32_t looked = 0;
     Local *found = NULL;
     for (uint32_t at = checker->fall[hash & (checker->local_capacity - 1)];
@@ -942,8 +943,11 @@ static KestSymbol *named_function(Checker *checker, const char *name,
     // fits it. A function value may promise more than is wanted, so two of a
     // name told apart by a promise can both fit; the first of them written
     // was the one named, whether or not the other was the shape asked for.
+    uint32_t looked = 0;
     for (int exact = 1; exact >= 0; exact--) {
-        for (uint32_t i = 0; i < count; i++) {
+        for (uint32_t i = 0;
+             i < count && kest_diags_step(checker->program->diags, &looked);
+             i++) {
             // One that takes types is not one of them: its shape holds names
             // that compare equal to anything, so it would answer for every
             // wanted shape. Which copy of it is meant is settled after this,
@@ -1063,7 +1067,10 @@ static const char *nearest_name(Checker *checker, const char *name,
     uint32_t limit = length <= 5 ? 1 : (uint32_t)length / 3;
     Nearest found = {NULL, NULL, limit + 1, 0};
 
-    for (uint32_t i = 0; i < checker->local_count; i++) {
+    KestDiags *diags = checker->program->diags;
+    uint32_t looked = 0;
+    for (uint32_t i = 0;
+         i < checker->local_count && kest_diags_step(diags, &looked); i++) {
         const char *candidate = checker->locals[i].name;
         offer(&found, candidate,
               kest_word_distance(name, length, candidate, strlen(candidate),
@@ -1076,29 +1083,34 @@ static const char *nearest_name(Checker *checker, const char *name,
     }
 
     bool written_plain = memchr(name, '.', length) == NULL;
-    for (uint32_t i = 0; i < checker->program->global_count; i++) {
+    for (uint32_t i = 0;
+         i < checker->program->global_count && kest_diags_step(diags, &looked);
+         i++) {
         const char *whole = checker->program->globals[i].name;
-        if (kest_needs_import(checker->program, whole, strlen(whole))) {
-            continue;
-        }
         // A global is held under its module. What was written is compared
         // with the part that was written the same way: the last piece when
         // the name has no dot in it, and the whole of it when it has.
         const char *dot = strrchr(whole, '.');
         const char *tail = dot == NULL ? whole : dot + 1;
         // Compared against the way a file writes it, because that is what was
-        // written: `io.print` and not `std.io.print`.
-        const char *as_written = kest_written_as(checker->program, whole);
-        const char *against = written_plain ? tail : as_written;
+        // written: `io.print` and not `std.io.print`. And before it is asked
+        // whether this file reaches it, which takes far longer: nearly all of
+        // them are nothing like it.
+        const char *against =
+            written_plain ? tail : kest_written_as(checker->program, whole);
+        uint32_t distance =
+            kest_word_distance(name, length, against, strlen(against), limit);
+        if (distance > limit ||
+            kest_needs_import(checker->program, whole, strlen(whole))) {
+            continue;
+        }
         // Reachable by the last piece alone means this file declared it, and
         // that is how it is written back.
         const char *written =
             kest_lookup_global(checker->program, tail, strlen(tail)) != NULL
                 ? tail
-                : as_written;
-        offer(
-            &found, written,
-            kest_word_distance(name, length, against, strlen(against), limit));
+                : kest_written_as(checker->program, whole);
+        offer(&found, written, distance);
     }
 
     // And the modules themselves, which are names a file writes as often as it
@@ -1107,11 +1119,10 @@ static const char *nearest_name(Checker *checker, const char *name,
     // declared anywhere to be found in a list, so what says one is there is a
     // name registered under it.
     if (written_plain) {
-        for (uint32_t i = 0; i < checker->program->global_count; i++) {
+        for (uint32_t i = 0; i < checker->program->global_count &&
+                             kest_diags_step(diags, &looked);
+             i++) {
             const char *whole = checker->program->globals[i].name;
-            if (kest_needs_import(checker->program, whole, strlen(whole))) {
-                continue;
-            }
             const char *dot = strrchr(whole, '.');
             if (dot == NULL) {
                 continue;
@@ -1125,6 +1136,12 @@ static const char *nearest_name(Checker *checker, const char *name,
                     from = at + 1;
                 }
             }
+            uint32_t distance = kest_word_distance(name, length, from,
+                                                   (size_t)(dot - from), limit);
+            if (distance > limit ||
+                kest_needs_import(checker->program, whole, strlen(whole))) {
+                continue;
+            }
             const char *module = kest_arena_strndup(checker->program->arena,
                                                     from, (size_t)(dot - from));
             // A name written into the arena, so when there is no room there
@@ -1134,9 +1151,7 @@ static const char *nearest_name(Checker *checker, const char *name,
             if (module == NULL) {
                 break;
             }
-            offer(&found, module,
-                  kest_word_distance(name, length, module, strlen(module),
-                                     limit));
+            offer(&found, module, distance);
         }
     }
 
@@ -1215,7 +1230,7 @@ static bool wants_met(Checker *checker, const KestType *callee, KestSpan named,
                         type_name(checker, bindings[g]));
             }
             if (callee->decl != NULL && callee->unit != NULL) {
-                kest_diags_note(checker->program->diags, &callee->unit->source,
+                kest_diags_note(checker->program->diags, callee->unit->source,
                                 callee->decl->type_params[g].name,
                                 "`%s` is written here",
                                 kest_capability(at)->word);
@@ -1378,16 +1393,7 @@ static KestType *check_name(Checker *checker, KestExpr *expr,
     // A type where a value is wanted: a shape named rather than built. Saying
     // the types at the call is the other half of the same mistake, and the
     // parser says that one where it is written.
-    //
-    // Except where the word in front is a module this file did not import:
-    // `text.chars` with no `import std.text` is a missing import and not the
-    // builtin `text` named where a value goes, and saying the second sends a
-    // reader to fix a line that is right.
     KestType *named = kest_lookup_type(checker->program, name, length);
-    if (named != NULL && !is_error(named) &&
-        kest_out_of_reach(checker->program, name, length)) {
-        named = NULL;
-    }
     if (named != NULL && !is_error(named)) {
         report(checker, expr->span, "K0344",
                "`%.*s` is a type, and this wants a value", (int)length, name);
@@ -1467,7 +1473,10 @@ static KestType *check_name(Checker *checker, KestExpr *expr,
     // spelling -- but a name that is exactly right and one import away is not a
     // spelling mistake, and saying nothing about it sends a reader looking for
     // something they have already written.
-    for (uint32_t i = 0; i < checker->program->global_count; i++) {
+    uint32_t looked = 0;
+    for (uint32_t i = 0; i < checker->program->global_count &&
+                         kest_diags_step(checker->program->diags, &looked);
+         i++) {
         const KestSymbol *symbol = &checker->program->globals[i];
         const char *whole = symbol->name;
         // Where the module ends is wherever this name begins, which is the
@@ -1569,7 +1578,10 @@ static const char *nearest_case(Checker *checker, const KestType *choice,
     uint32_t limit = length == 3 ? 1 : (uint32_t)length / 3;
     const char *best = NULL;
     uint32_t nearest_so_far = limit + 1;
-    for (uint32_t i = 0; i < choice->case_count; i++) {
+    uint32_t looked = 0;
+    for (uint32_t i = 0; i < choice->case_count &&
+                         kest_diags_step(checker->program->diags, &looked);
+         i++) {
         const char *candidate = choice->cases[i].name;
         uint32_t distance = kest_word_distance(name, length, candidate,
                                                strlen(candidate), limit);
@@ -1610,8 +1622,10 @@ static const KestVariantType *find_case(Checker *checker,
     // diagnostic itself rather than by a rule written here: a list that
     // stops without saying so is a list a reader believes, and where the
     // stopping happens is where it is known.
-    kest_diags_looked(checker->program->diags, choice->case_count);
-    for (uint32_t i = 0; i < choice->case_count; i++) {
+    uint32_t looked = 0;
+    for (uint32_t i = 0; i < choice->case_count &&
+                         kest_diags_step(checker->program->diags, &looked);
+         i++) {
         kest_diags_note(checker->program->diags, choice->declared_in,
                         choice->cases[i].span, "this one it has");
     }
@@ -1736,6 +1750,7 @@ static KestType *check_construction(Checker *checker, KestExpr *expr,
 
     // A shape holding one of those is built where it is declared: every field
     // is named by position, so building one anywhere else is naming them all.
+    kest_diags_slots(checker->program->diags, type->member_count);
     for (uint32_t i = 0; i < type->member_count; i++) {
         if (type->members[i].own && !reaches_own(checker, type)) {
             report(checker, expr->call.callee->span, "K0365",
@@ -1947,6 +1962,7 @@ static bool is_builtin(Checker *checker, KestExpr *expr, KestSpan name,
     }
 
     KestType *first = asked_quietly(checker, expr->call.args[0], NULL);
+    kest_diags_looked(checker->program->diags, count);
     for (uint32_t i = 0; i < count; i++) {
         const KestType *type = all[i]->type;
         // What it takes first is what says which of the two was meant. How
@@ -2904,9 +2920,11 @@ static bool takes_these(Checker *checker, KestExpr *expr, const KestType *type,
             fits = kest_type_equal(given[i], wanted);
         }
         if (!fits) {
+            kest_diags_work(checker->program->diags, i / 4);
             return false;
         }
     }
+    kest_diags_work(checker->program->diags, expr->call.arg_count / 4);
     return true;
 }
 
@@ -2939,10 +2957,14 @@ static KestType *check_overloaded(Checker *checker, KestExpr *expr,
     bool fitted[16] = {false};
     for (uint32_t again = 0; again < 2 && by_family == 0; again++) {
         bool worked = again == 1;
+        // Each is asked about every argument, which is more than looking.
+        bool going = kest_diags_work(diags, count);
+        uint32_t looked = 0;
         for (uint32_t pass = 0; pass < 2; pass++) {
             chosen = NULL;
             matches = 0;
-            for (uint32_t c = 0; c < count; c++) {
+            for (uint32_t c = 0;
+                 going && c < count && kest_diags_step(diags, &looked); c++) {
                 const KestType *type = candidates[c]->type;
                 if (type->param_count != expr->call.arg_count) {
                     continue;
@@ -3848,7 +3870,10 @@ static const char *imported_taking(Checker *checker, KestSpan name,
         !kest_diags_guesses(program->diags, program->global_count)) {
         return NULL;
     }
-    for (uint32_t i = 0; i < program->global_count; i++) {
+    uint32_t looked = 0;
+    for (uint32_t i = 0;
+         i < program->global_count && kest_diags_step(program->diags, &looked);
+         i++) {
         const KestSymbol *one = &program->globals[i];
         const char *dot = strrchr(one->name, '.');
         if (dot != NULL && one->type != NULL && one->type->tag == KEST_T_FN &&
@@ -3901,7 +3926,10 @@ static KestSymbol **methods_taking(Checker *checker, const KestType *object,
         // The ones that take this first, kept in place: none is written past
         // the one being read.
         uint32_t kept = 0;
-        for (uint32_t i = 0; i < there; i++) {
+        uint32_t looked = 0;
+        for (uint32_t i = 0;
+             i < there && kest_diags_step(checker->program->diags, &looked);
+             i++) {
             const KestType *takes = found[i]->type;
             if (takes != NULL && takes->tag == KEST_T_FN &&
                 takes->param_count == arguments &&
@@ -4673,9 +4701,19 @@ static const char *nearest_under(Checker *checker, const char *module,
     uint32_t limit = length == 3 ? 1 : (uint32_t)length / 3;
     const char *best = NULL;
     uint32_t nearest_so_far = limit + 1;
+    // Under the module the word means rather than under the word: a name lives
+    // under the whole of its module.
+    const char *under =
+        kest_module_for(checker->program, module, module_length);
+    size_t under_length = under == NULL ? module_length : strlen(under);
+    if (under == NULL) {
+        under = module;
+    }
 
+    uint32_t looked = 0;
     for (uint32_t i = 0;
-         i < checker->program->global_count + checker->program->type_count;
+         i < checker->program->global_count + checker->program->type_count &&
+         kest_diags_step(checker->program->diags, &looked);
          i++) {
         // The two lists in one walk, because what somebody meant may be
         // either: `shape.Point` is a type and `shape.zero` is not.
@@ -4684,14 +4722,6 @@ static const char *nearest_under(Checker *checker, const char *module,
                 ? checker->program->globals[i].name
                 : checker->program->types[i - checker->program->global_count]
                       ->name;
-        // Under the module the word means rather than under the word: a name
-        // lives under the whole of its module.
-        const char *under =
-            kest_module_for(checker->program, module, module_length);
-        size_t under_length = under == NULL ? module_length : strlen(under);
-        if (under == NULL) {
-            under = module;
-        }
         if (whole == NULL || !kest_under_module(whole, under, under_length)) {
             continue;
         }
@@ -5637,7 +5667,9 @@ static KestType *check_match(Checker *checker, KestExpr *expr,
 
         // Which combinations this arm answers: each `else` position widens it
         // to every case there, so one arm may cover many.
-        uint32_t covered[MAX_COMBINATIONS];
+        // Those of the positions before this one, and after them those with
+        // this one, which take their place.
+        uint32_t covered[2 * MAX_COMBINATIONS];
         uint32_t covered_count = 0;
         if (countable && !blanket) {
             covered[covered_count++] = 0;
@@ -5666,9 +5698,7 @@ static KestType *check_match(Checker *checker, KestExpr *expr,
                         continue;
                     }
                     for (uint32_t k = 0; k < was; k++) {
-                        if (covered_count < MAX_COMBINATIONS) {
-                            covered[covered_count++] = covered[k] + c * stride;
-                        }
+                        covered[covered_count++] = covered[k] + c * stride;
                     }
                 }
                 // The first `was` entries were the prefixes, now replaced.
@@ -6158,6 +6188,10 @@ static KestType *check_expr(Checker *checker, KestExpr *expr,
         return error_type(checker);
     }
     KestType *type = check_expr_kind(checker, expr, expected);
+    // What a function takes is gone over wherever a value of its type goes.
+    if (type != NULL && type->tag == KEST_T_FN) {
+        kest_diags_looked(checker->program->diags, type->param_count);
+    }
     kest_say_unsaid(checker->program, type);
 
     // A value standing where an optional is wanted becomes one. It is the
@@ -7672,7 +7706,8 @@ bool kest_check_bodies(KestProgram *program, KestUnits *units) {
                                      instance->type);
             // Asked for again: a body that calls another generic may have
             // moved the list this one is in.
-            program->instances[i].whole = ok;
+            instance = &program->instances[i];
+            instance->whole = ok;
             checker.asking.length = 0;
             checker.asking_source = NULL;
             kest_unbind_types(program);
@@ -7832,34 +7867,18 @@ bool kest_check_bodies(KestProgram *program, KestUnits *units) {
     // file somebody asked about, because the rest were reached from it and a
     // library module is read for whoever imports it.
     const KestUnitInfo *named = units->count > 0 ? &units->items[0] : NULL;
-    for (uint32_t i = 0; a_program && named != NULL && i < named->import_count;
-         i++) {
-        if (named->import_reached[i]) {
+    // The imports are kept in the order they are written.
+    uint32_t at = 0;
+    for (uint32_t d = 0; a_program && named != NULL && d < named->unit.count;
+         d++) {
+        const KestDecl *decl = named->unit.items[d];
+        if (decl->kind != KEST_DECL_IMPORT || named->import_reached[at++]) {
             continue;
         }
-        // Where it is written, which is the line to take out.
-        KestSpan where = {0, 0};
-        for (uint32_t d = 0; d < named->unit.count; d++) {
-            const KestDecl *decl = named->unit.items[d];
-            if (decl->kind != KEST_DECL_IMPORT) {
-                continue;
-            }
-            const char *wrote = kest_span_text(&named->source, decl->name);
-            size_t length = decl->name.length;
-            const char *last = wrote;
-            for (size_t at = 0; at < length; at++) {
-                if (wrote[at] == '.') {
-                    last = wrote + at + 1;
-                }
-            }
-            size_t tail = length - (size_t)(last - wrote);
-            if (kest_word_same(named->imports[i], last, tail)) {
-                where = decl->name;
-            }
-        }
-        kest_diags_in(program->diags, &named->source);
-        kest_diags_add(program->diags, KEST_SEVERITY_WARNING, "K0511", where,
-                       "nothing in this file writes `%s`", named->imports[i]);
+        kest_diags_in(program->diags, named->source);
+        kest_diags_add(program->diags, KEST_SEVERITY_WARNING, "K0511",
+                       decl->name, "nothing in this file writes `%s`",
+                       named->imports[at - 1]);
         kest_diags_suggest(program->diags,
                            "take the import out: a module named here is read "
                            "and compiled whether anything comes through it or "

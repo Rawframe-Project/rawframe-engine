@@ -334,7 +334,7 @@ static KEST_IN_ONE_MODE bool emit_it(KestBuild *build) {
             carried = KEST_ARENA_ARRAY(build->arena, KestFile, room);
             for (uint32_t i = 0; carried != NULL && i < build->units.count;
                  i++) {
-                const KestSource *source = &build->units.items[i].source;
+                const KestSource *source = build->units.items[i].source;
                 carried[carried_count++] =
                     (KestFile){source->path, source->text, source->length};
             }
@@ -346,7 +346,7 @@ static KEST_IN_ONE_MODE bool emit_it(KestBuild *build) {
         }
         build->c_wrote = build->c_writer->done(
             both.c, kest_build_name(build, KEST_MAIN),
-            build->units.count > 0 ? build->units.items[0].source.path : NULL,
+            build->units.count > 0 ? build->units.items[0].source->path : NULL,
             carried, carried_count, build->units.library);
         if (build->c_wrote == NULL) {
             kest_diags_starve(&build->diags);
@@ -573,21 +573,21 @@ const char *kest_build_read(const KestBuild *build, uint32_t at) {
     if (build == NULL || at >= build->units.count) {
         return NULL;
     }
-    return build->units.items[at].source.path;
+    return build->units.items[at].source->path;
 }
 
 size_t kest_build_read_bytes(const KestBuild *build, uint32_t at) {
     if (build == NULL || at >= build->units.count) {
         return 0;
     }
-    return build->units.items[at].source.length;
+    return build->units.items[at].source->length;
 }
 
 uint64_t kest_build_read_mark(const KestBuild *build, uint32_t at) {
     if (build == NULL || at >= build->units.count) {
         return 0;
     }
-    return build->units.items[at].source.mark;
+    return build->units.items[at].source->mark;
 }
 
 uint64_t kest_build_mark(const KestBuild *build) {
@@ -600,7 +600,7 @@ uint64_t kest_build_mark(const KestBuild *build) {
     // that it is the same everywhere.
     uint64_t mark = KEST_MARK_START;
     for (uint32_t at = 0; at < build->units.count; at++) {
-        mark = kest_mark_number(mark, build->units.items[at].source.mark, 8);
+        mark = kest_mark_number(mark, build->units.items[at].source->mark, 8);
     }
     return mark;
 }
@@ -618,7 +618,7 @@ size_t kest_build_source(const KestBuild *build) {
     }
     size_t bytes = 0;
     for (uint32_t at = 0; at < build->units.count; at++) {
-        bytes += build->units.items[at].source.length;
+        bytes += build->units.items[at].source->length;
     }
     return bytes;
 }

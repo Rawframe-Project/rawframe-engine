@@ -568,6 +568,8 @@ typedef struct {
     // Whether any body opens a block of working memory, and whether the host
     // may hand over an array or a store it kept that could hold what one made.
     bool scratches;
+    // Where what a pass goes over is counted.
+    KestDiags *diags;
     bool host_keeps;
     // What the types hold that the bodies were asked about.
     KestInsides insides;
