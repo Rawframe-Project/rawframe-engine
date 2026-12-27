@@ -517,14 +517,7 @@ result::Status ShellParticipant::start(composition::ParticipantContext& context)
     // asked for it; a machine whose platform cannot be reached is
     // shown unread.
     if (seat_ != nullptr) {
-        if (const result::Status kSeated = seat_->seat(*tree_, root_); !kSeated.has_value()) {
-            emitter_.log(diagnostics::Severity::Info,
-                         kInaccessible,
-                         "assistive technology cannot read Studio",
-                         {diagnostics::field("reason", std::string{kSeated.error().description()})});
-        } else if (seat_->access() != nullptr) {
-            emitter_.log(diagnostics::Severity::Info, kAccessible, "assistive technology reads Studio", {});
-        }
+        static_cast<void>(seat_->seat(*tree_, root_));
     }
     // A press is acted on as the window's records come, so the keys
     // that follow it find the keyboard where it put it: a field
@@ -594,6 +587,15 @@ void ShellParticipant::runHostPhase(composition::HostPhase phase, const composit
     // edit of a field is typing into it, the field begun as a press begins
     // it, and given by Enter as typing's is.
     if (seat_ != nullptr) {
+        // Its program opens the seat once the window runs, or a client asks.
+        if (const auto kOutcome = seat_->takeOutcome(); kOutcome.has_value() && !kOutcome->read) {
+            emitter_.log(diagnostics::Severity::Info,
+                         kInaccessible,
+                         "assistive technology cannot read Studio",
+                         {diagnostics::field("reason", kOutcome->reason)});
+        } else if (kOutcome.has_value()) {
+            emitter_.log(diagnostics::Severity::Info, kAccessible, "assistive technology reads Studio", {});
+        }
         for (const ui::AccessRequest& kRequest : seat_->takeRequests()) {
             if (!tree_->contains(kRequest.node) || kRequest.kind == ui::AccessRequest::Kind::Focus) {
                 continue;

@@ -956,6 +956,7 @@ void WindowHost::followAccess(window::Windows& windows) {
     if (access_.access() == nullptr && covering_.covers()) {
         return;
     }
+    // Its answer is the seat's, which the UI's owner takes and says.
     if (accessAtStart_.has_value()) {
         static_cast<void>(access_.open(*std::exchange(accessAtStart_, std::nullopt)));
     }
