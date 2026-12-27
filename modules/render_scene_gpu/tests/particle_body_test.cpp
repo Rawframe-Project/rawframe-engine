@@ -34,6 +34,7 @@ struct Puff {
     /// How much of it the air has eaten, nought for none, and how large it is.
     float wear = 0;
     float size = 3;
+    float up = 0;
 };
 
 SceneFrame puffs(const std::vector<Puff>& these, float spark = 0) {
@@ -62,7 +63,7 @@ SceneFrame puffs(const std::vector<Puff>& these, float spark = 0) {
             made.particles.emitters.back().wear = particles::WearDraw{
                 .wear = {.from = kPuff.wear, .to = kPuff.wear, .after = 0, .scale = 1}, .across = 4};
         }
-        made.particles.records.push_back({.place = {0, 0, -kPuff.ahead},
+        made.particles.records.push_back({.place = {0, kPuff.up, -kPuff.ahead},
                                           .size = kPuff.size,
                                           .color = {kPuff.color[0], kPuff.color[1], kPuff.color[2], 1}});
     }
@@ -171,4 +172,54 @@ RAWFRAME_TEST(ARimHidesAsMuchOfTheSmokeBehindItAsOfTheSky) {
     }
     std::printf("%d pixels of rim, off by %.3f, at most %.3f\n", rim, off / std::max(rim, 1), most);
     RAWFRAME_EXPECT(rim > 100 && off / rim < 0.13);
+}
+
+RAWFRAME_TEST(NoCellShowsInTheSmokeThatItIsPutTogetherBy) {
+    const auto kDevice = opened();
+    if (kDevice == nullptr) {
+        return;
+    }
+    auto made = render_scene_gpu::SceneRenderer::create(*kDevice);
+    auto framer = render::Framer::create(*kDevice);
+    RAWFRAME_EXPECT(made.has_value() && framer.has_value());
+    if (!made.has_value() || !framer.has_value()) {
+        return;
+    }
+    const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
+        return render_scene::engineMesh(id);
+    };
+    // A red puff before a blue one, so thick that within a cell of its rim it hides
+    // nothing and all, in a picture of which a cell has some five rows; and the same
+    // two rows higher: the one picture is the other, moved.
+    constexpr std::uint32_t kRows = 1024;
+    constexpr std::uint32_t kMoved = 2;
+    constexpr float kRow = 2.0F / static_cast<float>(kRows);
+    const auto kSeen = [&](std::uint32_t rows) {
+        const float kUp = kRow * static_cast<float>(rows);
+        return drawn(**framer,
+                     **made,
+                     puffs({{.color = {0.1F, 0.1F, 1}, .ahead = 9, .thickness = 40, .size = 12, .up = 9 * kUp},
+                            {.color = {1, 0.1F, 0.1F}, .ahead = 5, .thickness = 400, .size = 4, .up = 5 * kUp}}),
+                     kMeshes,
+                     {},
+                     kRows);
+    };
+    static_cast<void>(
+        litWith(**framer, **made, puffs({{}}), kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn));
+    const auto kStill = kSeen(0);
+    const auto kHigher = kSeen(kMoved);
+    RAWFRAME_EXPECT(kStill.has_value() && kHigher.has_value());
+    if (!kStill.has_value() || !kHigher.has_value()) {
+        return;
+    }
+    int most = 0;
+    for (std::size_t row = 256; row < 768; ++row) {
+        for (std::size_t each = (row * kRows + 256) * 4; each < (row * kRows + 768) * 4; each += 4) {
+            const int kRed = std::to_integer<int>((*kStill)[each]);
+            const int kMovedRed = std::to_integer<int>((*kHigher)[each - (std::size_t{kMoved} * kRows * 4)]);
+            most = std::max(most, std::abs(kRed - kMovedRed));
+        }
+    }
+    std::printf("moved by two rows, a pixel changes by at most %d\n", most);
+    RAWFRAME_EXPECT(most <= 10);
 }

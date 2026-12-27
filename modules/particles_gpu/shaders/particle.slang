@@ -925,18 +925,25 @@ float thickAt(float3 placed, uint channel)
 // and what is left holds its color.
 static const float kUnseen = 8.0;
 
-// How much is seen of a place `ahead` of the eye, where `placed` is seen, past what
-// of a body lies before it: by a line between each of the body's four places and
-// the next. It is the mean of what is seen in the four cells about it, and not what
-// is seen past their mean: beside a thick puff's rim half is seen, and not nothing.
-float seenBy(float3 placed, uint channel, float ahead)
+// How much the thickness down to each of a body's four places counts before a place
+// `ahead` of the eye, seen at `within` the view: by a line between each of them and
+// the next.
+float4 countsBefore(float2 within, uint channel, float ahead)
 {
-    const float2 within = withinView(placed);
     const float2 ends = wayEnds.SampleLevel(billowsSampler, squareAt(within, channel, kEndsCells), 0.0).xy;
     const float down = clamp((ahead + ends.x) / max(ends.x + ends.y, 1e-3), 0.0, 1.0) * 4.0;
     const float4 taken = clamp(float4(down, down - 1.0, down - 2.0, down - 3.0), 0.0, 1.0);
-    // What each place's thickness counts, for the pieces between them.
-    const float4 counts = taken - float4(taken.yzw, 0.0);
+    return taken - float4(taken.yzw, 0.0);
+}
+
+// How much is seen of a place `ahead` of the eye, where `placed` is seen, past what
+// of a body lies before it. It is the mean of what is seen in the four cells about
+// it, and not what is seen past their mean: beside a thick puff's rim half is seen,
+// and not nothing.
+float seenBy(float3 placed, uint channel, float ahead)
+{
+    const float2 within = withinView(placed);
+    const float4 counts = countsBefore(within, channel, ahead);
     const float2 cell = squareAt(within, channel, kThickCells) * kThickBodies * kThickCells - 0.5;
     const int2 from = int2(cell);
     const float2 between = cell - float2(from);
@@ -948,6 +955,17 @@ float seenBy(float3 placed, uint channel, float ahead)
     }
     const float2 columns = lerp(seen.xz, seen.yw, between.x);
     return lerp(columns.x, columns.y, between.y);
+}
+
+// The same for a body's own particle, which shares a pixel with the others by it:
+// there only how much more is seen of one than of the next tells, and not how much.
+// Past the mean thickness of the four cells that runs evenly from cell to cell. The
+// mean of what is seen leaps next to a cell that hides it, and draws the cell's edge.
+float seenAmong(float3 placed, uint channel, float ahead)
+{
+    const float2 within = withinView(placed);
+    const float4 steps = thicknessMap.SampleLevel(billowsSampler, squareAt(within, channel, kThickCells), 0.0);
+    return exp(-min(dot(min(steps, float4(kThickest)), countsBefore(within, channel, ahead)), kUnseen));
 }
 
 // What of a particle that is no part of a lit body is seen past the smoke before
@@ -1285,7 +1303,7 @@ Weighed weigh(Corner corner)
     made.thick = -log(1.0 - min(shown.a, 0.9999));
     // A quarter of what lies before that place is its own, which `shownOf` has
     // counted: taken twice, a thick one would weigh less than a rim before it.
-    const float seen = min(seenBy(corner.placed, uint(corner.gone.z), ahead) * exp(0.25 * made.thick), 1.0);
+    const float seen = min(seenAmong(corner.placed, uint(corner.gone.z), ahead) * exp(0.25 * made.thick), 1.0);
     made.light = shown * seen;
     return made;
 }
