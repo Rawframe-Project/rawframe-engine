@@ -685,6 +685,10 @@ void ShellParticipant::layOutAnew() {
         if (!documentChosen()) {
             showView();
         }
+    } else if (gameOpen() && !documentChosen()) {
+        // A game with no scene still has its viewport.
+        clear(viewRows_);
+        showViewport();
     }
 }
 

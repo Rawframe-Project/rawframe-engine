@@ -793,7 +793,7 @@ private:
     void showPlan();
     void showBlockoutSolid(std::size_t at);
     void dropSolid(std::size_t at, std::array<float, 2> moved);
-    void dropKey(std::size_t at, float moved);
+    void dropKey(const std::string& path, const document::Value& pressed, float moved);
     /// A terrain's layers as rows, its brush, and its map.
     void showTerrain();
     void showBrush();

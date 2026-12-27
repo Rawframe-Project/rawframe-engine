@@ -475,7 +475,7 @@ void ShellParticipant::pressOn(ui::Node node, bool moving) {
             moveTo(static_cast<std::size_t>(kScene - sceneRows_.begin()));
         } else if (pointerPress_) {
             // Opened as it is let go, so a drag places it instead.
-            browser_.opening = static_cast<std::size_t>(kScene - sceneRows_.begin());
+            browser_.opening = browser_.held;
         } else {
             showScene(static_cast<std::size_t>(kScene - sceneRows_.begin()));
         }
@@ -485,7 +485,10 @@ void ShellParticipant::pressOn(ui::Node node, bool moving) {
         // Held, it may be dragged onto another.
         if (pointerPress_) {
             const auto kPlace = static_cast<std::size_t>(kEntity - entityRows_.begin());
-            held_.row = EditorsHeld::Row{.place = kPlace, .identity = entities_[kPlace]};
+            held_.row = EditorsHeld::Row{.place = kPlace, .identity = entities_[kPlace], .value = {}};
+            if (kPlace < held_.data.size()) {
+                held_.row->value = held_.data[kPlace];
+            }
         }
         if (moving && chosen(Listed::Ui)) {
             moveNodeInto(entities_[static_cast<std::size_t>(kEntity - entityRows_.begin())]);

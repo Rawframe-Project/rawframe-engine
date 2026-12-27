@@ -38,8 +38,8 @@ void ShellParticipant::dropEntity() {
     // A clip's items have no parents: a mark dragged along its timeline
     // moves its key, event, or marker in time.
     if (held_.timelineScale > 0) {
-        if (std::exchange(held_.planPressed, false)) {
-            dropKey(held, (*kPointer)[0] - pressedAt_[0]);
+        if (std::exchange(held_.planPressed, false) && kPressed->value.has_value()) {
+            dropKey(kPressed->identity, *kPressed->value, (*kPointer)[0] - pressedAt_[0]);
         }
         return;
     }

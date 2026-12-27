@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -72,10 +73,10 @@ constexpr float kApartWidth = 1200;
 constexpr float kApartHeight = 400;
 
 /// Studio on a copy of Runners, its Assets in a window of their own or under the
-/// scene.
+/// scene, after `prepare` has changed the copy.
 class Studio {
 public:
-    explicit Studio(bool assetsApart) {
+    explicit Studio(bool assetsApart, void (*prepare)(const std::filesystem::path& game) = nullptr) {
         std::error_code error;
         std::filesystem::remove_all(directory_, error);
         std::filesystem::create_directories(directory_, error);
@@ -83,6 +84,9 @@ public:
                               directory_ / "runners",
                               std::filesystem::copy_options::recursive,
                               error);
+        if (prepare != nullptr) {
+            prepare(game());
+        }
         std::ofstream{directory_ / "studio.preferences", std::ios::binary}
             << (assetsApart
                     ? R"({"kind":"rawframe.studio.preferences","formatVersion":1,"apartPanels":[{"name":"Assets"}]})"
@@ -236,10 +240,13 @@ public:
         }
         return std::nullopt;
     }
-    /// The scene as Studio wrote it.
-    [[nodiscard]] std::string scene() const {
-        std::ifstream file{directory_ / "runners" / "level.scene", std::ios::binary};
-        return {std::istreambuf_iterator<char>{file}, {}};
+    /// The copy's folder, and a file of it as Studio wrote it.
+    [[nodiscard]] std::filesystem::path game() const {
+        return directory_ / "runners";
+    }
+    [[nodiscard]] std::string written(std::string_view file) const {
+        std::ifstream stream{game() / file, std::ios::binary};
+        return {std::istreambuf_iterator<char>{stream}, {}};
     }
 
 private:
@@ -266,6 +273,19 @@ private:
     std::optional<std::uint64_t> apart_;
 };
 
+/// The runner's clip with its keys at `times`.
+void writeClip(const std::filesystem::path& game, std::initializer_list<const char*> times) {
+    std::string keys;
+    for (const char* const kTime : times) {
+        keys +=
+            std::string{keys.empty() ? "" : ","} + R"({"time":)" + kTime + R"(,"value":[5],"interpolation":"step"})";
+    }
+    std::ofstream{game / "runner" / "air.rfanim", std::ios::binary}
+        << R"({"formatVersion":1,"kind":"animation.clip","duration":1,"loop":"loop","tracks":[{"component":)"
+        << R"("1e7c5a934f284b6d8a01c3d9e2f4b7a5","field":"frame","channel":"discrete","keys":[)" << keys
+        << R"(]}],"events":[],"syncMarkers":[]})";
+}
+
 } // namespace
 
 RAWFRAME_TEST(ThePanelsWindowGivesTheViewportItsInputBackHoweverItCloses) {
@@ -282,6 +302,19 @@ RAWFRAME_TEST(ThePanelsWindowGivesTheViewportItsInputBackHoweverItCloses) {
     studio.tell(Kind::Closed);
     studio.run(4);
     RAWFRAME_EXPECT(!studio.apart().has_value() && studio.viewportTakesInput());
+}
+
+RAWFRAME_TEST(AGameWithNoSceneKeepsItsViewportThroughAnotherLayout) {
+    Studio studio{false, [](const std::filesystem::path& game) {
+                      for (const char* const kScene : {"level.scene", "hall.scene", "platform.scene"}) {
+                          std::filesystem::remove(game / kScene);
+                          std::filesystem::remove(game / (std::string{kScene} + ".rfmeta"));
+                      }
+                  }};
+    RAWFRAME_EXPECT(studio.viewportTakesInput());
+    studio.chord("Ctrl+Alt+R");
+    studio.run(4);
+    RAWFRAME_EXPECT(studio.viewportTakesInput());
 }
 
 RAWFRAME_TEST(AMenuOpenInAPanelsWindowClosesWithIt) {
@@ -323,8 +356,41 @@ RAWFRAME_TEST(ARowHeldThroughAnUndoIsTheEntityThatWasPressed) {
     studio.release();
     // What follows the ground now is the slope that was pressed, not what
     // stands in its place.
-    const std::string kScene = studio.scene();
+    const std::string kScene = studio.written("level.scene");
     const std::size_t kAttached = kScene.find("\"rawframe.physics2d.attach\": {");
     RAWFRAME_EXPECT(kAttached != std::string::npos &&
                     kScene.rfind("\"name\": \"", kAttached) == kScene.find("\"name\": \"west slope\""));
+}
+
+RAWFRAME_TEST(AKeyHeldWhileItsClipChangesIsNotAnotherOne) {
+    Studio studio{false, [](const std::filesystem::path& game) {
+                      writeClip(game, {"0", "0.5"});
+                  }};
+    const auto kCard = studio.middleOf("air.rfanim");
+    RAWFRAME_EXPECT(kCard.has_value());
+    studio.press(kCard.value_or(Point{}));
+    studio.release();
+    const auto kFirst = studio.middleOf("track 1 discrete at 0");
+    const auto kKey = studio.middleOf("track 1 discrete at 0.5");
+    RAWFRAME_EXPECT(kFirst.has_value() && kKey.has_value());
+    if (!kFirst.has_value() || !kKey.has_value()) {
+        return;
+    }
+    // Carried a tenth of a second back, with another key put before it from
+    // outside meanwhile: neither moves.
+    const Point kTo{(*kKey)[0] - (((*kKey)[0] - (*kFirst)[0]) / 5), (*kKey)[1]};
+    studio.press(*kKey);
+    writeClip(studio.game(), {"0", "0.25", "0.5"});
+    const std::string kOutside = studio.written("runner/air.rfanim");
+    studio.moveTo(kTo);
+    studio.release();
+    RAWFRAME_EXPECT(studio.written("runner/air.rfanim") == kOutside);
+    // Pressed again, it is the one that moves.
+    const auto kNow = studio.middleOf("track 1 discrete at 0.5");
+    RAWFRAME_EXPECT(kNow.has_value());
+    studio.press(kNow.value_or(Point{}));
+    studio.moveTo(kTo);
+    studio.release();
+    RAWFRAME_EXPECT(studio.middleOf("track 1 discrete at 0.4").has_value() &&
+                    studio.middleOf("track 1 discrete at 0.25").has_value());
 }
