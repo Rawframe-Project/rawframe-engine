@@ -723,6 +723,23 @@ RAWFRAME_TEST(WhatBurstWhileNobodySawTheViewIsOver) {
     ++rig.emitters[kGun].emitter.bursts;
     kUpdate(kEighth);
     RAWFRAME_EXPECT(rig.frame.emitters.size() == 2 && rig.of(0).size() == 16);
+
+    // An engine at twenty meters a second, whose steam hangs for eight seconds
+    // where it was born: a minute on, it trails the last eight of its way.
+    Rig line;
+    ParticleEmitter steam = fountain();
+    steam.rate = 8;
+    steam.lifetime = 8;
+    steam.speed = 0;
+    const std::size_t kEngine = line.place(steam, -5);
+    static_cast<void>(line.update(0));
+    line.emitters[kEngine].position[0] = 1200;
+    line.particles.rested();
+    static_cast<void>(line.update(60));
+    RAWFRAME_EXPECT(line.of(0).size() >= 64 && line.of(0).size() <= 65);
+    RAWFRAME_EXPECT(std::ranges::all_of(line.of(0), [](const ParticleRecord& record) {
+        return near(record.place[0], 1200 - (160 * record.through), 1.0F);
+    }));
 }
 
 RAWFRAME_TEST(AnEmitterSeenAgainIsWhatItCameToBe) {

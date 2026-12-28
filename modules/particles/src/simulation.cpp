@@ -262,8 +262,8 @@ std::vector<Particles::Simulation::Kept> Particles::Simulation::keep(Frame& fram
             }
             jumped = std::hypot(velocity[0], velocity[1], velocity[2]) > limits.maximumInheritedSpeed;
         }
-        if (rested_ && kKnown != emitters_.end() && !kKnown->second.left.has_value()) {
-            stand(kKnown->first, kInstance, jumped || kStill, limits, elapsed);
+        if (rested_ && kKnown != emitters_.end()) {
+            kKnown->second.bursts = base::Steps{kEmitter.bursts};
         }
         const float kInherit = std::clamp(kEmitter.inherit, 0.0F, 1.0F);
         held = held || (jumped && kInherit > 0);
@@ -840,6 +840,7 @@ void Particles::Simulation::prepare(Frame& frame, std::vector<Kept>& kept, const
             const double kRate = each.drains ? 0 : each.flow.rate;
             each.births = each.burst + (kRate > 0 ? static_cast<std::uint32_t>(std::ceil(kRate * elapsed)) + 1 : 0);
         }
+        goLast(emitter.position, kInstance.position, elapsed, limits);
         // The stages before its last whose particles all died.
         for (std::size_t at = 0; at + 1 < emitter.stages.size();) {
             if (mvfxInstance_IsFinished(context_, emitter.stages[at].instance)) {
@@ -1064,9 +1065,7 @@ void Particles::Simulation::update(Frame& frame,
     if (kept.empty()) {
         return;
     }
-    // Past twice the longest life every particle is one born since, so a
-    // longer frame shows what this much of it does.
-    const auto kMost = static_cast<std::int64_t>((2 * double{limits.maximumParticleLifetime} + 1) * kTicksPerSecond);
+    const auto kMost = static_cast<std::int64_t>(mostSeconds(limits) * kTicksPerSecond);
     const std::int64_t kTicks = std::min(kFrame, kMost);
     const bool kBursting = std::ranges::any_of(kept, [](const Kept& each) {
         return each.burst > 0;

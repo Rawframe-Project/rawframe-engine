@@ -80,12 +80,6 @@ bool sound(const VfxInstance& instance) noexcept {
                                             });
 }
 
-/// The seconds a frame is played for at the most: past twice the longest life
-/// every particle is one born since.
-double mostSeconds(const Limits& limits) noexcept {
-    return (2 * double{limits.maximumParticleLifetime}) + 1;
-}
-
 } // namespace
 
 Particles::Playback::Playback(Documents documents) noexcept : documents_(std::move(documents)) {
@@ -470,14 +464,7 @@ std::vector<Particles::Playback::Kept> Particles::Playback::keep(Frame& frame,
                                        each.position[1] - player.position[1],
                                        each.position[2] - player.position[2]);
         each.jumped = elapsed > 0 && kWay / elapsed > limits.maximumInheritedSpeed;
-        // Of a frame longer than it is played for, it goes the end of the way.
-        const double kPlayed = mostSeconds(limits);
-        if (elapsed > kPlayed) {
-            for (std::size_t axis = 0; axis < 3; ++axis) {
-                player.position.at(axis) =
-                    std::lerp(each.position.at(axis), player.position.at(axis), kPlayed / elapsed);
-            }
-        }
+        goLast(player.position, each.position, elapsed, limits);
         made.push_back(each);
     }
     for (auto each = players_.begin(); each != players_.end();) {

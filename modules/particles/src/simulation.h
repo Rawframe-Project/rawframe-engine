@@ -48,7 +48,7 @@ public:
                 double clock,
                 double elapsed);
 
-    /// The next frame's emitters come back from out of the view, all of them.
+    /// What the next frame's emitters burst since the last is over.
     void rested() noexcept {
         rested_ = true;
     }
