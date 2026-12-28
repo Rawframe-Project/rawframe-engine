@@ -149,9 +149,15 @@ public:
             frames_->timePasses(true);
             static std::map<std::string, std::vector<double>> kept;
             static std::uint64_t counted = 0;
-            const std::uint64_t kDone = frames_->pace().done;
-            if (kDone != counted) {
-                counted = kDone;
+            static std::uint64_t pictures = 0;
+            // A picture's times are told until the next one's: no two are alike to the nanosecond.
+            std::uint64_t told = 0;
+            for (const render::PassTime& kEach : frames_->passTimes()) {
+                told = (told * 31) + kEach.nanoseconds;
+            }
+            if (told != counted) {
+                counted = told;
+                ++pictures;
                 std::map<std::string, double> now;
                 double all = 0;
                 for (const render::PassTime& kEach : frames_->passTimes()) {
@@ -164,7 +170,7 @@ public:
                 if (!now.empty()) {
                     kept["ALL"].push_back(all);
                 }
-                if (kDone % 100 == 0) {
+                if (pictures % 100 == 0) {
                     if (std::FILE* into = std::fopen(kInto, "w"); into != nullptr) {
                         for (const auto& [kName, kTimes] : kept) {
                             std::vector<double> last(kTimes.end() - std::min<std::ptrdiff_t>(300, std::ssize(kTimes)),
