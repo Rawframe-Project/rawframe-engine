@@ -107,6 +107,8 @@ typedef struct {
     // it, so the line to point at is theirs.
     KestSpan asking;
     const KestSource *asking_source;
+    // And which copy it is, counted from one, or nought.
+    uint32_t copy;
     // Set while a block's body is checked, where `return` would leave a
     // function that is not the one the block is written in.
     bool in_a_block;
@@ -266,6 +268,28 @@ static void too_many(Checker *checker, KestSpan where) {
            KEST_MOST_COPIES);
     suggest(checker, "a generic that asks for more than one bigger copy of "
                      "itself asks for copies without end");
+}
+
+// Whether a copy that is not there was refused for one of the two counts of
+// copies, said once each. Where it was not, there was no memory for it.
+static bool one_too_many(Checker *checker, KestSpan where) {
+    KestProgram *program = checker->program;
+    if (!program->again_full) {
+        if (program->copies_full) {
+            too_many(checker, where);
+        }
+        return program->copies_full;
+    }
+    if (!program->said.again) {
+        program->said.again = true;
+        report(checker, where, "K0378",
+               "this would be one more than the %u copies of itself a generic "
+               "may ask for from within its own copies",
+               KEST_MOST_AGAIN);
+        suggest(checker, "a generic that asks for more than one bigger copy "
+                         "of itself asks for copies without end");
+    }
+    return true;
 }
 
 // An optional is the one type in the language whose refusal has an answer that
@@ -2966,7 +2990,10 @@ static KestType *check_overloaded(Checker *checker, KestExpr *expr,
             for (uint32_t c = 0;
                  going && c < count && kest_diags_step(diags, &looked); c++) {
                 const KestType *type = candidates[c]->type;
-                if (type->param_count != expr->call.arg_count) {
+                // A generic settles what its names stand for from the one
+                // call, so it is never among several to choose from.
+                if (type->param_count != expr->call.arg_count ||
+                    candidates[c]->decl->type_param_count > 0) {
                     continue;
                 }
                 if (takes_these(checker, expr, type, given, pass == 1,
@@ -3088,8 +3115,13 @@ static KestType *check_overloaded(Checker *checker, KestExpr *expr,
             }
             const char *shape = comma_list(checker, taking, takes);
             if (shape != NULL) {
+                bool generic = one->decl->type_param_count > 0;
                 kest_diags_note(diags, one->source, one->span,
-                                "this one takes (%s)", shape);
+                                generic ? "this one takes (%s), and a call by "
+                                          "name chooses no generic among "
+                                          "several"
+                                        : "this one takes (%s)",
+                                shape);
             }
         }
         for (uint32_t i = 0; i < expr->call.arg_count; i++) {
@@ -3259,11 +3291,11 @@ static KestType *copy_for_shape(Checker *checker, const KestType *callee,
     if (too_deep(checker, where, bindings, generics)) {
         return error_type(checker);
     }
-    KestInstance *instance = kest_instance_of(
-        program, callee->decl, callee->unit, names, bindings, generics);
+    KestInstance *instance =
+        kest_instance_of(program, callee->decl, callee->unit, names, bindings,
+                         generics, checker->copy);
     if (instance == NULL) {
-        if (program->copies_full) {
-            too_many(checker, where);
+        if (one_too_many(checker, where)) {
             return error_type(checker);
         }
         checker->out_of_memory = true;
@@ -3645,11 +3677,11 @@ static KestType *called_as_copy(Checker *checker, KestExpr *expr,
     if (too_deep(checker, expr->span, bindings, generics)) {
         return error_type(checker);
     }
-    KestInstance *instance = kest_instance_of(
-        program, callee->decl, callee->unit, names, bindings, generics);
+    KestInstance *instance =
+        kest_instance_of(program, callee->decl, callee->unit, names, bindings,
+                         generics, checker->copy);
     if (instance == NULL) {
-        if (program->copies_full) {
-            too_many(checker, expr->span);
+        if (one_too_many(checker, expr->span)) {
             return error_type(checker);
         }
         checker->out_of_memory = true;
@@ -7643,6 +7675,7 @@ bool kest_retype_instance(KestProgram *program, KestInstance *instance) {
     bool was_quiet = kest_diags_mute(program->diags, true);
     kest_bind_types(program, instance->names, instance->bindings,
                     instance->count);
+    checker.copy = (uint32_t)(instance - program->instances) + 1u;
     bool ok = check_function(program, &checker, instance->decl, instance->type);
     kest_unbind_types(program);
     kest_diags_mute(program->diags, was_quiet);
@@ -7700,6 +7733,7 @@ bool kest_check_bodies(KestProgram *program, KestUnits *units) {
             // this, however many bodies down that is.
             checker.asking = instance->site;
             checker.asking_source = instance->site_source;
+            checker.copy = i + 1u;
             bool ok = check_function(program, &checker, instance->decl,
                                      instance->type);
             // Asked for again: a body that calls another generic may have
@@ -7708,6 +7742,7 @@ bool kest_check_bodies(KestProgram *program, KestUnits *units) {
             instance->whole = ok;
             checker.asking.length = 0;
             checker.asking_source = NULL;
+            checker.copy = 0;
             kest_unbind_types(program);
             // What is wrong at one place is said once, however many copies of
             // the body there are.

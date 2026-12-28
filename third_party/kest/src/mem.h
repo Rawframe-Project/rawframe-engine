@@ -286,6 +286,21 @@ KestSized kest_sized_read(void *into, size_t least, size_t known,
 bool kest_sized_out(void *into, size_t least, size_t known);
 bool kest_sized_give(void *into, size_t least, const void *full, size_t known);
 
+// How many places a list that is full gets next: `first` at the beginning, and
+// then twice as many, up to the `most` its count can say. Nought where it has
+// that many already, which its caller refuses as it does no memory: doubled in
+// the count's own type, the room goes round to nought and the list is written
+// past its end.
+static inline uint32_t kest_more(uint32_t room, uint32_t first, uint32_t most) {
+    if (room >= most) {
+        return 0;
+    }
+    if (room == 0) {
+        return first < most ? first : most;
+    }
+    return room > most / 2 ? most : room * 2;
+}
+
 #define KEST_ARENA_ARRAY(arena, type, count)                                   \
     ((type *)kest_arena_alloc((arena), kest_room(sizeof(type), (count), 0),    \
                               _Alignof(type)))

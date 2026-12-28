@@ -10,8 +10,10 @@
 
 static void *grow(KestArena *arena, void *items, uint32_t count,
                   uint32_t *capacity, size_t size) {
-    uint32_t grown = *capacity == 0 ? 8 : *capacity * 2;
-    void *moved = kest_arena_alloc(arena, kest_room(size, grown, 0), 16);
+    uint32_t grown = kest_more(*capacity, 8, UINT32_MAX);
+    void *moved = grown == 0
+                      ? NULL
+                      : kest_arena_alloc(arena, kest_room(size, grown, 0), 16);
     if (moved == NULL) {
         return NULL;
     }
@@ -6501,11 +6503,27 @@ static bool use_room(KestProgram *program) {
     return true;
 }
 
+// The first copy of this function that a copy asked for by `asker` comes from,
+// counted from one, or nought where it comes from none.
+static uint32_t comes_from(const KestProgram *program, const KestDecl *decl,
+                           uint32_t asker) {
+    for (uint32_t up = 0; asker != 0 && up < KEST_MOST_ASKERS; up++) {
+        const KestInstance *above = &program->instances[asker - 1u];
+        if (above->decl == decl) {
+            return above->first;
+        }
+        asker = above->asker;
+    }
+    return 0;
+}
+
 // One copy per set of types. Asking twice for the same set gives the one that
 // is already there, so a call in a loop compiles one body.
 KestInstance *kest_instance_of(KestProgram *program, const KestDecl *decl,
                                const KestUnitInfo *unit, const char **names,
-                               KestType **bindings, uint32_t count) {
+                               KestType **bindings, uint32_t count,
+                               uint32_t asker) {
+    program->again_full = false;
     if (!use_room(program)) {
         return NULL;
     }
@@ -6515,6 +6533,11 @@ KestInstance *kest_instance_of(KestProgram *program, const KestDecl *decl,
     }
     if (program->instance_count + program->struct_copies >= KEST_MOST_COPIES) {
         program->copies_full = true;
+        return NULL;
+    }
+    uint32_t first = comes_from(program, decl, asker);
+    if (first != 0 && program->instances[first - 1u].again >= KEST_MOST_AGAIN) {
+        program->again_full = true;
         return NULL;
     }
     if (program->instance_count == program->instance_capacity) {
@@ -6548,6 +6571,11 @@ KestInstance *kest_instance_of(KestProgram *program, const KestDecl *decl,
     for (uint32_t i = 0; i < count; i++) {
         made->names[i] = names[i];
         made->bindings[i] = bindings[i];
+    }
+    made->asker = asker;
+    made->first = first != 0 ? first : program->instance_count;
+    if (first != 0) {
+        program->instances[first - 1u].again++;
     }
     // Put in where the lookup above looked, now that the copy holds the types
     // it was given: the slot is found again rather than kept, because the

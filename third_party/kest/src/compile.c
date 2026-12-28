@@ -20,6 +20,11 @@
 _Static_assert(MAX_EXTERNS <= (uint32_t)UINT16_MAX + 1,
                "an extern is named in an instruction in two bytes");
 
+// How many functions a program has and how many types its values are laid out
+// as, for the same reason: an instruction names either in two bytes.
+#define MOST_FUNCTIONS 65536
+#define MOST_LAYOUTS 65536
+
 #define MAX_LOCALS 256
 #define MAX_LOOPS 16
 #define MAX_BREAKS 32
@@ -3103,7 +3108,7 @@ static uint32_t copy_for_known(Compiler *compiler, uint32_t index,
         }
     }
     if (compiler->copy_count == MOST_KNOWN_COPIES ||
-        compiler->module->count > UINT16_MAX) {
+        compiler->module->count >= MOST_FUNCTIONS) {
         return index;
     }
     // Called what the function is called and then which copy of it, after the
@@ -7421,6 +7426,15 @@ bool kest_compile(KestProgram *program, const KestUnits *units,
         chunk->no_host = instance->type->no_host;
         chunk->deterministic = instance->type->deterministic;
     }
+    if (module->count > MOST_FUNCTIONS) {
+        const KestChunk *past = module->functions[MOST_FUNCTIONS];
+        kest_diags_in(program->diags, past->source);
+        refuse_limit(&compiler, past->declared,
+                     "a program has at most %d functions, counting each copy "
+                     "of a generic",
+                     MOST_FUNCTIONS);
+        return true;
+    }
 
     // Every constant is worked out here, where it is declared, rather than at
     // each use of it. Three things come of that: a constant read five times is
@@ -7677,5 +7691,17 @@ bool kest_compile(KestProgram *program, const KestUnits *units,
         }
     }
 
-    return !compiler.out_of_memory && !ir->out_of_memory;
+    if (compiler.out_of_memory || ir->out_of_memory) {
+        return false;
+    }
+    // Said here and not where one is asked for, which is while a body is
+    // written: no body of a program that is refused is run.
+    if (module->layout_count > MOST_LAYOUTS) {
+        KestSpan nowhere = {0, 0};
+        kest_diags_in(program->diags, NULL);
+        refuse_limit(&compiler, nowhere,
+                     "a program holds values of at most %d types",
+                     MOST_LAYOUTS);
+    }
+    return true;
 }
