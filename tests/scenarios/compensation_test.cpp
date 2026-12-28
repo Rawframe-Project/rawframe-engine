@@ -19,7 +19,6 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
-#include <tuple>
 #include <vector>
 
 using namespace rawframe;
@@ -252,6 +251,8 @@ struct Play {
     int crowd = 0;
     /// The target is attached to another that goes as it does, below it.
     bool attached = false;
+    /// It lets go in mid-play, and the crowd stands from then on.
+    bool letsGo = false;
     /// Ticks further ahead than it is asked that it names its commands once.
     std::uint64_t ahead = 0;
 };
@@ -380,7 +381,10 @@ Played play(const Play& about) {
             *server.get(kTarget, *kSchema->key<world::Jumps>()) = jumps;
         }
         for (const world::EntityHandle kEach : crowd) {
-            server.get(kEach, *kSchema->key<Pose2D>())->x += 1;
+            server.get(kEach, *kSchema->key<Pose2D>())->x += about.letsGo && step >= 90 ? 0 : 1;
+        }
+        if (about.letsGo && step == 90) {
+            RAWFRAME_EXPECT(server.remove(kTarget, *kSchema->key<physics2d::Attach2D>()).has_value());
         }
         RAWFRAME_EXPECT(schedule.runTick(server, tick, *world::TickRate::of(60)).has_value());
         client->pump();
@@ -430,21 +434,29 @@ RAWFRAME_TEST(AShotCastBackToWhatThePlayerSawHits) {
 
 RAWFRAME_TEST(AShotHitsWhatIsShownFurtherBehindThanTheOthers) {
     // Among so many that its states come some ten ticks apart, the target is
-    // shown that much further behind, and hit there; also where its pose is left
-    // to the client, which has it by that of what it is attached to, and with one
+    // shown that much further behind, and hit there. Also where its pose is left
+    // to the client, which has it by that of what it is attached to, and after it
+    // let go of that, while it comes back to the others' moment; and with one
     // datagram in twenty lost.
-    for (const auto& [kAttached, kLoss, kCrowd] : {std::tuple{false, 0U, 20}, {true, 0U, 20}, {false, 50'000U, 12}}) {
-        const Played kPlayed =
-            play({.lossPerMillion = kLoss, .latencyMilliseconds = 10, .crowd = kCrowd, .attached = kAttached});
+    for (const Play& each : {Play{.crowd = 20},
+                             Play{.crowd = 20, .attached = true},
+                             Play{.crowd = 20, .attached = true, .letsGo = true},
+                             Play{.lossPerMillion = 50'000, .crowd = 12}}) {
+        Play about = each;
+        about.latencyMilliseconds = 10;
+        const Played kPlayed = play(about);
         std::printf(
-            "in a crowd, attached %d, %u lost of a million: %d shots, %d to the centimeter, at most %.1f back\n",
-            kAttached ? 1 : 0,
-            kLoss,
+            "in a crowd of %d, attached %d, lets go %d, %u lost of a million: %d shots, %d to the centimeter, at most "
+            "%.1f ticks back\n",
+            about.crowd,
+            about.attached ? 1 : 0,
+            about.letsGo ? 1 : 0,
+            about.lossPerMillion,
             kPlayed.shots.shots,
             kPlayed.shots.exact,
             kPlayed.shots.back);
         RAWFRAME_EXPECT(kPlayed.shots.shots > 120 && kPlayed.shots.exact == kPlayed.shots.shots);
-        RAWFRAME_EXPECT(kPlayed.shots.back > 13 && (kPlayed.workedOut > 0) == kAttached);
+        RAWFRAME_EXPECT(kPlayed.shots.back > 13 && (kPlayed.workedOut > 0) == about.attached);
     }
     // Yet no further than the six ticks others are shown behind and 250 ms, also
     // for one that answers for few states, or says so.

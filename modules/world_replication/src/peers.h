@@ -117,6 +117,8 @@ struct Mapping {
     /// the first tick from which on every one sent names it.
     world::EntityHandle carrier;
     std::uint64_t carrierSince = 0;
+    /// Whether it is among its connection's `Peer::riders`.
+    bool rides = false;
     /// By replication table index.
     std::vector<Replica> replicas;
     /// The entity's states shown between two that had to wait, for a game whose
@@ -232,6 +234,8 @@ struct SentState {
     /// By mapping ID, which an entity that left interest and came back
     /// does not share with its earlier mapping.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> records;
+    /// Those whose poses a client worked out by one of its records that waited.
+    std::vector<std::uint32_t> riders;
 };
 
 /// An entity a connection was sent from one tick until another, before its
@@ -389,6 +393,9 @@ struct Peer {
     /// reach or out of it.
     Nearness nearness;
     std::map<std::uint32_t, world::EntityHandle> byNetEntity;
+    /// Those that hang on another by the last attachment sent, and may be some
+    /// that do no more.
+    std::vector<world::EntityHandle> riders;
     /// Declarations sent and not yet acknowledged, oldest first: a client
     /// acknowledges each whole and in turn, on the ordered control stream.
     std::deque<MappingRun> unacknowledged;

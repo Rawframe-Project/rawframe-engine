@@ -1,6 +1,5 @@
 #include "rawframe/world_replication/server.h"
 
-#include "hanging.h"
 #include "rawframe/base/secret.h"
 #include "rawframe/schema/stable_id.h"
 #include "rawframe/world/jumps.h"
@@ -145,6 +144,11 @@ void ReplicationServer::State::lose(Peer& peer, SentState& sent) const {
             kMapping->late.lost(sent.tick, true);
         }
     }
+    for (const std::uint32_t id : sent.riders) {
+        if (Mapping* const kRider = mappingOf(peer, id); kRider != nullptr) {
+            kRider->late.lost(sent.tick, true);
+        }
+    }
 }
 
 std::optional<std::span<const std::byte>> behindOwn(std::span<const std::byte> ticket,
@@ -238,6 +242,12 @@ void ReplicationServer::State::onStateAck(Peer& peer, const network::SessionEven
                 peer.joinHeardAt = pumpTick;
             }
             kReplica->acknowledgedAt = std::max(kReplica->acknowledgedAt.value_or(0), sent->tick);
+        }
+        for (const std::uint32_t id :
+             sent->lost ? std::span<const std::uint32_t>{sent->riders} : std::span<const std::uint32_t>{}) {
+            if (Mapping* const kRider = mappingOf(peer, id); kRider != nullptr) {
+                kRider->late.lost(sent->tick, false);
+            }
         }
     }
     // What is too far behind the newest one heard for any acknowledgement to
@@ -950,18 +960,8 @@ std::optional<StatesSeen> ReplicationServer::lateStatesSeen(const Perception& se
     const auto kFound = std::ranges::find_if(state.peers, [&](const auto& each) {
         return each.second.viewer == seen.viewer;
     });
-    const Mapping* shown = kFound != state.peers.end() ? kFound->second.mapped.find(entity) : nullptr;
-    // What hangs on another is shown where that one is, at its moment.
-    for (std::size_t link = 0; link < kMostLinks && shown != nullptr; ++link) {
-        const Mapping* const kCarrier = shown->carrier.isNull() || shown->carrierSince > seen.baseTick
-                                            ? nullptr
-                                            : kFound->second.mapped.find(shown->carrier);
-        if (kCarrier == nullptr) {
-            break;
-        }
-        shown = kCarrier;
-    }
-    if (shown == nullptr || shown->late.empty()) {
+    const Mapping* const kMapping = kFound != state.peers.end() ? kFound->second.mapped.find(entity) : nullptr;
+    if (kMapping == nullptr || kMapping->late.empty()) {
         return std::nullopt;
     }
     const std::uint32_t kBehind = state.settings.perceptionBehind;
@@ -969,8 +969,8 @@ std::optional<StatesSeen> ReplicationServer::lateStatesSeen(const Perception& se
     // As far back as the longest link is made up for, and not further.
     const double kLeast =
         std::max(static_cast<double>(state.pumpTick) - kBehind - state.mostLagOf(kFound->second), 0.0);
-    const double kAt = std::max(shown->late.momentOf(kSeen, kBehind), std::min(kLeast, kSeen));
-    if (const auto kWay = shown->late.wayAt(kAt, kBehind); kWay.has_value()) {
+    const double kAt = std::max(kMapping->late.momentOf(kSeen, kBehind), std::min(kLeast, kSeen));
+    if (const auto kWay = kMapping->late.wayAt(kAt, kBehind); kWay.has_value()) {
         // Nor to where it stood longer ago than that, waiting for a state: which
         // of them never came is the client's own word.
         const auto kTicks = static_cast<double>(kWay->to - kWay->from);
@@ -1027,7 +1027,7 @@ std::size_t ReplicationServer::heldBytes() const noexcept {
         bytes += sizeof(Peer) + kNodeOverhead + capacityBytes(peer.retired) + capacityBytes(peer.lastCommand) +
                  (peer.byNetEntity.size() * (sizeof(std::pair<std::uint32_t, world::EntityHandle>) + kNodeOverhead));
         bytes += peer.mapped.capacity() * sizeof(Mappings::Entry) + capacityBytes(peer.unsettled) +
-                 peer.nearness.due.heldBytes() + capacityBytes(peer.nearness.undone);
+                 capacityBytes(peer.riders) + peer.nearness.due.heldBytes() + capacityBytes(peer.nearness.undone);
         for (const auto& [entity, mapping] : peer.mapped) {
             bytes += capacityBytes(mapping.replicas) + mapping.late.heldBytes();
             for (const Replica& replica : mapping.replicas) {
@@ -1038,7 +1038,7 @@ std::size_t ReplicationServer::heldBytes() const noexcept {
             bytes += sizeof(Waiting) + kNodeOverhead + capacityBytes(waiting.command);
         }
         for (const SentState& sent : peer.sent) {
-            bytes += sizeof(SentState) + capacityBytes(sent.records);
+            bytes += sizeof(SentState) + capacityBytes(sent.records) + capacityBytes(sent.riders);
         }
     }
     return bytes;

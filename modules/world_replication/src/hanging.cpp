@@ -101,7 +101,7 @@ ReplicationServer::State::hangs(const Peer& peer, world::EntityHandle entity, co
     return std::nullopt;
 }
 
-void ReplicationServer::State::noteCarrier(const Peer& peer,
+void ReplicationServer::State::noteCarrier(Peer& peer,
                                            Mapping& mapping,
                                            const KeptValues::Value& value,
                                            world::TickIndex tick) const {
@@ -116,7 +116,44 @@ void ReplicationServer::State::noteCarrier(const Peer& peer,
     if (mapping.carrier != carrier) {
         mapping.carrier = carrier;
         mapping.carrierSince = tick.value;
+        if (!mapping.rides && !carrier.isNull()) {
+            mapping.rides = true;
+            peer.riders.push_back(value.entity);
+        }
     }
+}
+
+void ReplicationServer::State::tellRiders(Peer& peer,
+                                          std::size_t pose,
+                                          world::EntityHandle carrier,
+                                          std::uint64_t tick,
+                                          std::uint64_t waited,
+                                          std::uint64_t after) {
+    if (peer.riders.empty() || std::ranges::find(fastened, pose, &Fastened::pose) == fastened.end()) {
+        return;
+    }
+    std::erase_if(peer.riders, [&](world::EntityHandle rider) {
+        Mapping* const kRider = peer.mapped.find(rider);
+        if (kRider == nullptr || kRider->carrier.isNull()) {
+            if (kRider != nullptr) {
+                kRider->rides = false;
+            }
+            return true;
+        }
+        // Up to the first whose pose is sent: by that one it is worked out.
+        const Mapping* at = kRider;
+        for (std::size_t link = 0; link < kMostLinks && at != nullptr && !at->carrier.isNull() &&
+                                   pose < at->replicas.size() && at->replicas[pose].says == Says::Hangs;
+             ++link) {
+            if (at->carrier == carrier) {
+                kRider->late.tell(tick, waited, settings.perceptionBehind, after);
+                ridersInDatagram.push_back(kRider->id.value);
+                break;
+            }
+            at = peer.mapped.find(at->carrier);
+        }
+        return false;
+    });
 }
 
 result::Status Hangers::prepare(std::span<const Fastening> rules, std::span<const ComponentCodec> table) {

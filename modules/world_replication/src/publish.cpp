@@ -625,6 +625,9 @@ std::size_t ReplicationServer::State::retireLeaving(Peer& peer, world::TickIndex
             peer.retired.push_back(Sent{
                 .entity = entity, .from = *kMapping->firstSent, .until = kMapping->retiringSince.value_or(tick.value)});
         }
+        if (kMapping->rides) {
+            std::erase(peer.riders, entity);
+        }
         peer.byNetEntity.erase(id);
         retiredNow.push_back(entity);
     }
@@ -872,6 +875,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
     const std::size_t kAllowed = allowed(peer);
     const std::uint64_t kWait = waitOf(peer);
     inDatagram.clear();
+    ridersInDatagram.clear();
     std::uint64_t flushed = 0;
     // Whether the client's player is mapped and acknowledged; how many of its
     // values the client does not hold; and how many of those are in the
@@ -910,7 +914,8 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
                     peer.sent.push_back(SentState{.sequence = peer.stateSequence,
                                                   .tick = tick.value,
                                                   .bytes = writer.written().size(),
-                                                  .records = std::move(inDatagram)});
+                                                  .records = std::move(inDatagram),
+                                                  .riders = std::move(ridersInDatagram)});
                 }
             }
         }
@@ -919,6 +924,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         playerWritten = 0;
         recordWriter = network::Writer{records};
         inDatagram.clear();
+        ridersInDatagram.clear();
     };
 
     // What needs sending: not known to be held, and not sent so recently
@@ -1032,6 +1038,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
             }
             const bool kPoseHangs = kHangs.has_value() && kHangs->pose == value.component;
             if (kPoseHangs && kHangs->left) {
+                replica.waitsSince.reset();
                 ++statistics.recordsHeld;
                 continue;
             }
@@ -1373,6 +1380,7 @@ void ReplicationServer::State::publishTo(Peer& peer, world::TickIndex tick) {
         replica.waitsSince.reset();
         if (settings.perception && candidate.waited > 0) {
             candidate.mapping->late.tell(tick.value, candidate.waited, settings.perceptionBehind, kSentBefore);
+            tellRiders(peer, value.component, value.entity, tick.value, candidate.waited, kSentBefore);
         }
         candidate.mapping->firstSent = candidate.mapping->firstSent.value_or(tick.value);
         inDatagram.emplace_back(candidate.mapping->id.value, static_cast<std::uint32_t>(value.component));

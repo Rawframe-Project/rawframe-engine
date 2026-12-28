@@ -218,6 +218,7 @@ struct ReplicationServer::State {
     std::vector<std::uint64_t> heldMark;
     std::uint64_t markNow = 0;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> inDatagram;
+    std::vector<std::uint32_t> ridersInDatagram;
     struct Candidate {
         std::uint64_t priority = 0;
         /// Its place in `kept`.
@@ -423,7 +424,16 @@ struct ReplicationServer::State {
     [[nodiscard]] std::optional<Hanging> hangs(const Peer& peer, world::EntityHandle entity, const Mapping& held);
     /// A value goes out: where it is an attachment, the carrier it names to the
     /// client is noted, and since when.
-    void noteCarrier(const Peer& peer, Mapping& mapping, const KeptValues::Value& value, world::TickIndex tick) const;
+    void noteCarrier(Peer& peer, Mapping& mapping, const KeptValues::Value& value, world::TickIndex tick) const;
+    /// The pose of `carrier` that goes in the state of `tick` waited: so did
+    /// that of all a client works out by it, each of which keeps its own account
+    /// of that, as there. So neither has to follow who hangs on what.
+    void tellRiders(Peer& peer,
+                    std::size_t pose,
+                    world::EntityHandle carrier,
+                    std::uint64_t tick,
+                    std::uint64_t waited,
+                    std::uint64_t after);
     /// Whether the entity's pose is the one its attachment gives, in the bytes
     /// a client is sent. Asked once a publish, whoever asks.
     [[nodiscard]] bool fits(world::EntityHandle entity, std::size_t kind);
