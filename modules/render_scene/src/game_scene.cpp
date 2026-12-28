@@ -557,7 +557,7 @@ loadGameScene(const world_kest::GameFiles& game, const kest::Program& program, c
         made = SceneMesh{.id = kMesh.id, .mesh = nullptr, .bounded = nullptr, .ground = kMesh.ground, .cut = nullptr};
         if (kMesh.mesh != nullptr && !kMesh.mesh->positions.empty()) {
             Bounded kept = bounded(kMesh.mesh);
-            kept.shared->readable = true;
+            kept.shared->readable = game.meshesReadable() && helpers.executor != nullptr;
             made.bounded = std::make_shared<const Bounded>(std::move(kept));
         }
         if (made.ground != nullptr) {

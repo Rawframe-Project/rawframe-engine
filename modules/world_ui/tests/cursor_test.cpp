@@ -97,6 +97,9 @@ public:
     bool held() const noexcept override {
         return true;
     }
+    bool followed() const noexcept override {
+        return false;
+    }
     result::Status admit(std::span<const content::AdmittedRepresentation> /*representations*/) override {
         return {};
     }

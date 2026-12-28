@@ -661,7 +661,7 @@ public:
         }
     }
     void needs(std::uint64_t id) override {
-        if (scene_ != nullptr && scene_->mesh(id) == nullptr) {
+        if (scene_ != nullptr && scene_->lacks(id)) {
             askedMeshes_.ask(id);
         }
     }

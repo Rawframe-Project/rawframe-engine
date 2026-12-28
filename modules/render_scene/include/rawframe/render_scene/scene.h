@@ -1398,6 +1398,8 @@ public:
     /// The mesh a Model names by `id`: the game's or the engine's; none for
     /// another, and for one let go of.
     [[nodiscard]] std::shared_ptr<const mesh::Mesh> mesh(std::uint64_t id) const;
+    /// Whether it was let go of and may be read again: not one that could not be.
+    [[nodiscard]] bool lacks(std::uint64_t id) const;
     /// How much there is of it, let go of or not; none for another.
     [[nodiscard]] std::optional<mesh::Extent> extent(std::uint64_t id) const;
     /// Of all of them.

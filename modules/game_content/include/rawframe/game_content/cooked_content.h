@@ -83,6 +83,13 @@ public:
     [[nodiscard]] bool held() const noexcept override {
         return held_;
     }
+    [[nodiscard]] bool followed() const noexcept override {
+        return followed_;
+    }
+    /// Said before anything is read, by who will `refresh`.
+    void follow() noexcept {
+        followed_ = true;
+    }
     [[nodiscard]] result::Status admit(std::span<const content::AdmittedRepresentation> representations) override;
 
     /// Reads a cook's output's manifest again: true when it changed and was
@@ -118,6 +125,7 @@ private:
 #endif
     /// Whether there is content at all to admit into catalogs.
     bool held_ = false;
+    bool followed_ = false;
     std::string manifestText_;
     /// Each source's manifest entries, by source index.
     std::vector<std::vector<content::ManifestEntry>> manifests_;

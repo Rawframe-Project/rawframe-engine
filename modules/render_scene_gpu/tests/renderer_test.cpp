@@ -1381,7 +1381,9 @@ RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
     const auto kLargestMesh = kLarger(2500000);
     // Those let go of are read again only where it is said.
     std::set<std::uint64_t> gone;
+    std::set<std::uint64_t> asked;
     const render_scene_gpu::MeshSource kMeshes = {[&](std::uint64_t id) {
+                                                      asked.insert(id);
                                                       return gone.contains(id) ? nullptr
                                                              : id == kLargest  ? kLargestMesh
                                                              : id == kWhole    ? kWholeMesh
@@ -1447,4 +1449,28 @@ RAWFRAME_TEST(TheMeshLongestNotDrawnGoesForAnothersRoom) {
     RAWFRAME_EXPECT(kDraws({2, 3}) == 0 && kDraws({1}) == 1 && !renderer.settled());
     gone = {};
     RAWFRAME_EXPECT(kDraws({1}) == 0 && renderer.settled());
+    // One that is only near is asked for where it has a place, and no more of
+    // them than there are places: whoever gives them may have to read them.
+    const auto kNear = [&](render_scene_gpu::SceneRenderer& by, std::initializer_list<std::uint64_t> meshes) {
+        SceneFrame frame = looking();
+        for (const std::uint64_t kMesh : meshes) {
+            frame.draws.push_back(box(4, 1, {1, 1, 1, 1}, kMesh));
+            frame.named.push_back({.mesh = kMesh, .why = render_scene::NamedFor::View, .size = 1});
+        }
+        for (std::uint64_t mesh = 10; mesh < 20; ++mesh) {
+            gone.insert(mesh);
+            frame.named.push_back({.mesh = mesh, .why = render_scene::NamedFor::World, .size = 1});
+        }
+        asked.clear();
+        RAWFRAME_EXPECT(drawn(**framer, by, frame, kMeshes).has_value());
+        return std::ranges::count_if(asked, [](std::uint64_t mesh) {
+            return mesh >= 10;
+        });
+    };
+    RAWFRAME_EXPECT(kNear(renderer, {1, 2}) == 0 && renderer.settled());
+    const auto kFresh = render_scene_gpu::SceneRenderer::create(*kDevice, {.maximumMeshes = 2, .meshesAhead = 0});
+    RAWFRAME_EXPECT(kFresh.has_value());
+    if (kFresh.has_value()) {
+        RAWFRAME_EXPECT(kNear(**kFresh, {1}) <= 1 && kNear(**kFresh, {1}) == 1);
+    }
 }

@@ -81,6 +81,7 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content,
         content::AdmittedRepresentation{
             .type = kMeshType, .representation = *content::RepresentationId::parse(terrain::kGroundRepresentation)}};
     RAWFRAME_TRY(content->admit(kAdmitted));
+    meshesReadable_ = !content->followed();
     std::vector<content::ResourceRef> references;
     references.reserve(resources.size());
     for (const base::Bits128 kMesh : resources) {
@@ -120,6 +121,9 @@ result::Status GameFiles::readMeshes(game_content::GameContent* content,
 }
 
 void GameFiles::letMeshesGo() noexcept {
+    if (!meshesReadable_) {
+        return;
+    }
     for (physics3d::BodyMesh& each : meshes_) {
         each.mesh.reset();
     }

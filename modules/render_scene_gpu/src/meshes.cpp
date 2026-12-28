@@ -229,18 +229,24 @@ void MeshStore::settle(render::UploadShare& share, RendererStatistics& statistic
             }
             continue;
         }
+        // Neither a mesh there is no place for nor one that is no mesh is asked
+        // for: a source may have to read it again.
+        if (std::ranges::none_of(given_, [&kEach](const MeshSource* each) {
+                return *each && each->extent(kEach.id).has_value();
+            })) {
+            continue;
+        }
+        if (lacking.size() >= most_) {
+            past_.insert(kEach.id);
+            continue;
+        }
         std::shared_ptr<const mesh::Mesh> source;
         for (auto given = given_.begin(); given != given_.end() && source == nullptr; ++given) {
             source = **given ? (**given)(kEach.id) : nullptr;
         }
-        if (!sound(source)) {
-            continue;
-        }
-        if (lacking.size() < most_) {
+        if (sound(source)) {
             order.emplace_back(false, lacking.size());
             lacking.emplace_back(kEach.id, std::move(source));
-        } else {
-            past_.insert(kEach.id);
         }
     }
     given_.clear();
@@ -344,6 +350,7 @@ void DeviceMeshes::begin(render::UploadShare* share) noexcept {
     uploads_.clear();
     joined_.clear();
     past_.clear();
+    awaited_ = 0;
     writesBare_ = false;
     share_ = share;
 }
@@ -384,6 +391,8 @@ const HeldMesh* DeviceMeshes::choose(std::uint64_t id, const MeshSource& given, 
     }
     const auto kFound = store_->held_.find(id);
     HeldMesh* mesh = kFound != store_->held_.end() ? &kFound->second : nullptr;
+    // Asked for even where there is an extent: `given` notes what it gave, by which
+    // a frame is told apart from the one its mesh comes in.
     if (mesh == nullptr && !sound(given ? given(id) : nullptr) && !given.extent(id).has_value()) {
         return nullptr;
     }
@@ -404,8 +413,17 @@ std::size_t DeviceMeshes::prepare(std::uint64_t id, const MeshSource& given) {
     const auto kFound = store_->held_.find(id);
     HeldMesh* mesh = kFound != store_->held_.end() ? &kFound->second : nullptr;
     if (mesh == nullptr) {
-        std::shared_ptr<const mesh::Mesh> source = given ? given(id) : nullptr;
-        if (!sound(source) || store_->places() == 0 || (mesh = store_->made(id, std::move(source))) == nullptr) {
+        // Asked for only where it has a place: a source may have to read it again,
+        // and would hold it for nothing.
+        if (store_->places() <= awaited_ || !couldHold(id, given)) {
+            return 0;
+        }
+        std::shared_ptr<const mesh::Mesh> source = given(id);
+        if (!sound(source)) {
+            ++awaited_;
+            return 0;
+        }
+        if ((mesh = store_->made(id, std::move(source))) == nullptr) {
             return 0;
         }
     }

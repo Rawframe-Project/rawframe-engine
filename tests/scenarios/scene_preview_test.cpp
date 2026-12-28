@@ -52,6 +52,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -207,9 +208,9 @@ RAWFRAME_TEST(AnEditorsWorldIsDrawnFromWherePreviewLooks) {
     const auto kCooked =
         cook::cookSources(cook::CookRequest{.sources = kPlaza, .output = kBase / "content", .importers = kImporters});
     RAWFRAME_EXPECT(kCooked.has_value() && kCooked->failures.empty());
-    const auto kConfiguration = composition::Configuration::parse(
-        "kest.game = " + (kPlaza / "plaza.game").generic_string() +
-        "\ncontent.root = " + (kBase / "content").generic_string() + "\nworld.edited = true\n");
+    const std::string kText = "kest.game = " + (kPlaza / "plaza.game").generic_string() +
+                              "\ncontent.root = " + (kBase / "content").generic_string() + "\nworld.edited = true\n";
+    const auto kConfiguration = composition::Configuration::parse(kText);
     RAWFRAME_EXPECT(kConfiguration.has_value());
     if (!kPlan.has_value() || !kConfiguration.has_value()) {
         return;
@@ -291,7 +292,70 @@ RAWFRAME_TEST(AnEditorsWorldIsDrawnFromWherePreviewLooks) {
     clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
     iterate(composition, iteration++, clock.now());
     RAWFRAME_EXPECT(frames->queued() != nullptr);
+
+    // A mesh of the game's is let go of once a device has it, and read again
+    // when one needs it. One that cannot be read is no mesh from then on:
+    // nothing waits for it.
+    const auto kOfTheGame = [&] {
+        for (const render_scene::SceneDraw& kDraw : frames->queued()->draws) {
+            frames->sent(kDraw.mesh);
+            if (frames->mesh(kDraw.mesh) == nullptr) {
+                return kDraw.mesh;
+            }
+        }
+        return std::uint64_t{0};
+    };
+    const std::uint64_t kMesh = kOfTheGame();
+    RAWFRAME_EXPECT(kMesh != 0 && frames->extent(kMesh).has_value());
+    const auto kUntil = [&](auto&& done) {
+        frames->needs(kMesh);
+        while (!done()) {
+            clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
+            iterate(composition, iteration++, clock.now());
+            std::this_thread::yield();
+        }
+    };
+    if (kMesh != 0) {
+        kUntil([&] {
+            return frames->mesh(kMesh) != nullptr;
+        });
+        frames->sent(kMesh);
+        const std::size_t kKnown = frames->extents().size();
+        std::filesystem::remove_all(kBase / "content" / "objects");
+        kUntil([&] {
+            return !frames->extent(kMesh).has_value();
+        });
+        RAWFRAME_EXPECT(frames->mesh(kMesh) == nullptr && frames->extents().size() + 1 == kKnown);
+    }
     composition.stop();
+    frames = nullptr;
+
+    // Where the content is followed as it changes, the revision that is drawn may
+    // be gone when it is needed again: it stays.
+    std::filesystem::remove_all(kBase / "content");
+    RAWFRAME_EXPECT(
+        cook::cookSources(cook::CookRequest{.sources = kPlaza, .output = kBase / "content", .importers = kImporters})
+            .has_value());
+    const auto kFollowing = composition::Configuration::parse(kText + "content.reload_every = 1\n");
+    RAWFRAME_EXPECT(kFollowing.has_value());
+    composition::Composition following{*kPlan,
+                                       composition::HostServices{.clock = &clock,
+                                                                 .scope = &root,
+                                                                 .cpu = &test::cpuExecutor(),
+                                                                 .blockingIo = &test::blockingIoExecutor(),
+                                                                 .configuration = &*kFollowing,
+                                                                 .lent = kLending}};
+    RAWFRAME_EXPECT(following.start().has_value() && frames != nullptr);
+    if (frames != nullptr) {
+        for (int tries = 0; tries < 30 && frames->queued() == nullptr; ++tries) {
+            clock.advance(execution::MonotonicDuration::fromMilliseconds(17));
+            iterate(following, iteration++, clock.now());
+        }
+        RAWFRAME_EXPECT(frames->queued() != nullptr && frames->mesh(kMesh) != nullptr);
+        frames->sent(kMesh);
+        RAWFRAME_EXPECT(frames->mesh(kMesh) != nullptr);
+    }
+    following.stop();
     frames = nullptr;
     std::filesystem::remove_all(kBase);
 }

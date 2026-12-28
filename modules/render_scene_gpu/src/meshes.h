@@ -336,6 +336,8 @@ private:
     bool writesBare_ = false;
     render::UploadShare* share_ = nullptr;
     std::set<std::uint64_t> past_;
+    /// Those `prepare` waits for in this frame, each with a place kept for it.
+    std::size_t awaited_ = 0;
 };
 
 } // namespace rawframe::render_scene_gpu

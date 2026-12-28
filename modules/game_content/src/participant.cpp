@@ -150,6 +150,13 @@ public:
         return {};
     }
 
+    /// Before any family reads: they keep what they could not read again.
+    void follow() noexcept {
+        if (reloadEvery_ != 0) {
+            content_->follow();
+        }
+    }
+
     result::Status start(composition::ParticipantContext& context) noexcept override {
         emitter_ = context.emitter();
         if (const auto& kId = content_->compositionId()) {
@@ -200,6 +207,7 @@ private:
 result::Result<composition::ParticipantOwner> makeContent(composition::ParticipantContext& context) noexcept {
     auto participant = std::make_unique<ContentParticipant>();
     RAWFRAME_TRY(participant->load(context));
+    participant->follow();
     return composition::ParticipantOwner{participant.release()};
 }
 

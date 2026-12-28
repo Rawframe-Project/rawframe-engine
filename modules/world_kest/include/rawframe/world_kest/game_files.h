@@ -375,8 +375,14 @@ public:
     [[nodiscard]] const std::vector<content::PinnedResourceRef>& meshResources() const noexcept {
         return meshResources_;
     }
+    /// Whether they can be read again as they were: not from content that is
+    /// followed as it changes, where a newer revision may have taken the place.
+    [[nodiscard]] bool meshesReadable() const noexcept {
+        return meshesReadable_;
+    }
     /// Lets go of the triangles of those that are no ground, once what draws
-    /// them has them; what is solid of them stays.
+    /// them has them; what is solid of them stays, and so do all that are not
+    /// `meshesReadable`.
     void letMeshesGo() noexcept;
     /// Reads again those let go of, for a scene opened anew.
     [[nodiscard]] result::Status readMeshesAgain(content::ContentStore& store, const execution::Helpers& helpers);
@@ -522,6 +528,7 @@ private:
     std::vector<GameModProgram> modPrograms_;
     /// The digest of each mesh's cooked bytes, in the same order.
     std::vector<content::PinnedResourceRef> meshResources_;
+    bool meshesReadable_ = false;
     /// The digest of each tilemap's cooked bytes, where they were read.
     std::vector<base::Sha256Digest> tilemapDigests_;
     /// Each animator's graph, in the order of its lines.
