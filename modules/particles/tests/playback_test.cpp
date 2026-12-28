@@ -1120,6 +1120,13 @@ RAWFRAME_TEST(ABodyThatCastsNoShadowAsksNothingOfTheSun) {
     }
     RAWFRAME_EXPECT(rig.frame.shadows.size() == kMostBodyShadows && rig.frame.bodiesUncovered == 0);
     RAWFRAME_EXPECT(sunned == kMostBodyShadows && skied == kMostBodyShadows + 1);
+    // The eye goes to the other end and looks away from them all, and no time goes
+    // by: the one that casts now does so in that very frame.
+    rig.viewer.eye[2] = -110;
+    rig.viewer.sees = [](const Vector&, float) {
+        return false;
+    };
+    RAWFRAME_EXPECT(rig.update(0).shadows.size() == kMostBodyShadows);
 }
 
 RAWFRAME_TEST(APausedWorldIsShadedForTheEyeItIsSeenBy) {
