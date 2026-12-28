@@ -10,12 +10,14 @@
 # its output is committed.
 #
 # With a share of clouds, that much of the sky, about, has fair-weather ones
-# over a plane, lit by the sun from its side.
+# over a plane, lit by the sun from its side; the seed, a whole number, lays them.
 #
-# usage: tools/make_sky.py <out.hdr> [width] [turbidity] [x,y,z to the sun] [clouds]
+# usage: tools/make_sky.py <out.hdr> [width] [turbidity] [x,y,z to the sun] [clouds] [seed]
 
 import math
 import sys
+
+from lattice_noise import lattice
 
 # The sun as plaza's default light has it (toward the sun, normalized), its
 # illuminance over the sky's luminance, and the ground's albedo (the
@@ -61,38 +63,32 @@ def sky_model(turbidity, sun_theta):
     return at
 
 
-def lattice(x, y):
-    told = (x * 374761393 + y * 668265263) & 0xFFFFFFFF
-    told = ((told ^ (told >> 13)) * 1274126177) & 0xFFFFFFFF
-    return ((told ^ (told >> 16)) & 0xFFFF) / 65535
-
-
-def billows(x, y):
+def billows(x, y, seed):
     # Six octaves of smooth noise, about a half in the middle.
     total, size, height = 0.0, 1.0, 0.5
     for _ in range(6):
         column, row = math.floor(x * size), math.floor(y * size)
         u, v = x * size - column, y * size - row
         u, v = u * u * (3 - 2 * u), v * v * (3 - 2 * v)
-        upper = lattice(column, row) * (1 - u) + lattice(column + 1, row) * u
-        lower = lattice(column, row + 1) * (1 - u) + lattice(column + 1, row + 1) * u
+        upper = lattice(column, row, seed=seed) * (1 - u) + lattice(column + 1, row, seed=seed) * u
+        lower = lattice(column, row + 1, seed=seed) * (1 - u) + lattice(column + 1, row + 1, seed=seed) * u
         total += height * (upper * (1 - v) + lower * v)
         size, height = size * 2.03, height * 0.5
     return total
 
 
-def clouded(light, toward, to_sun, share):
+def clouded(light, toward, to_sun, share, seed):
     """The sky's light in a direction with the clouds before it, the sky's
     average one."""
     over = 1.6 / (toward[1] + 0.12)
     x, y = toward[0] * over, toward[2] * over
     floor = 0.72 - 0.5 * share
-    here = max(billows(x, y) - floor, 0.0)
+    here = max(billows(x, y, seed) - floor, 0.0)
     if here <= 0.0:
         return light
     cover = 1 - math.exp(-here * 22)
     # What stands between it and the sun, a step toward it over the plane.
-    shaded = max(billows(x + to_sun[0] * 0.22, y + to_sun[2] * 0.22) - floor, 0.0)
+    shaded = max(billows(x + to_sun[0] * 0.22, y + to_sun[2] * 0.22, seed) - floor, 0.0)
     bright = 0.75 + 2.6 * math.exp(-shaded * 9) * (0.45 + 0.55 * math.exp(-here * 5))
     # The air before the far ones.
     cover *= min(1.0, toward[1] * 7)
@@ -134,12 +130,13 @@ def scanline(texels):
 
 def main():
     if len(sys.argv) < 2:
-        sys.exit("usage: tools/make_sky.py <out.hdr> [width] [turbidity] [x,y,z] [clouds]")
+        sys.exit("usage: tools/make_sky.py <out.hdr> [width] [turbidity] [x,y,z] [clouds] [seed]")
     width = int(sys.argv[2]) if len(sys.argv) > 2 else 512
     turbidity = float(sys.argv[3]) if len(sys.argv) > 3 else 2.5
     height = width // 2
     asked = tuple(float(axis) for axis in sys.argv[4].split(",")) if len(sys.argv) > 4 else TO_SUN
     clouds = float(sys.argv[5]) if len(sys.argv) > 5 else 0.0
+    seed = int(sys.argv[6]) if len(sys.argv) > 6 else 0
     length = math.sqrt(sum(axis * axis for axis in asked))
     to_sun = tuple(axis / length for axis in asked)
     sky = sky_model(turbidity, math.acos(to_sun[1]))
@@ -175,7 +172,7 @@ def main():
             made = []
             for light, toward in texels:
                 light = ground if light is None else tuple(channel * scale for channel in light)
-                made.append(rgbe(clouded(light, toward, to_sun, clouds) if clouds and toward[1] > 0 else light))
+                made.append(rgbe(clouded(light, toward, to_sun, clouds, seed) if clouds and toward[1] > 0 else light))
             file.write(scanline(made))
 
 

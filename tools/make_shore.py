@@ -16,24 +16,9 @@ import sys
 import zlib
 from pathlib import Path
 
+from lattice_noise import lattice, noise
+
 SIDE = 256
-
-
-def lattice(x, y, period, seed):
-    # A repeatable hash of a lattice point, wrapped so the picture tiles.
-    x, y = x % period, y % period
-    n = (x * 374761393 + y * 668265263 + seed * 2246822519) & 0xFFFFFFFF
-    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
-    return ((n ^ (n >> 16)) & 0xFFFF) / 65535.0
-
-
-def noise(u, v, period, seed):
-    x, y = math.floor(u), math.floor(v)
-    fx, fy = u - x, v - y
-    sx, sy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
-    top = lattice(x, y, period, seed) * (1 - sx) + lattice(x + 1, y, period, seed) * sx
-    bottom = lattice(x, y + 1, period, seed) * (1 - sx) + lattice(x + 1, y + 1, period, seed) * sx
-    return top * (1 - sy) + bottom * sy
 
 
 def fractal(u, v, period, octaves, seed):
