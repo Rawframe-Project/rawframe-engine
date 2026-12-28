@@ -26,6 +26,9 @@
 #include "rawframe/world_audio/headphones.h"
 #include "rawframe/world_audio/sound_loader.h"
 #include "rawframe/world_audio/world_audio.h"
+#include "rawframe/world_kest/client_statics.h"
+#include "rawframe/world_kest/game_files.h"
+#include "rawframe/world_kest/shown_riders.h"
 
 #include <algorithm>
 #include <chrono>

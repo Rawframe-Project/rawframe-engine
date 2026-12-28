@@ -17,7 +17,6 @@
 #include "rawframe/tilemap/tilemap.h"
 #include "rawframe/view/view.h"
 #include "rawframe/world/world.h"
-#include "rawframe/world_kest/game_files.h"
 
 #include <array>
 #include <cstddef>
@@ -27,6 +26,10 @@
 #include <span>
 #include <utility>
 #include <vector>
+
+namespace rawframe::world_kest {
+class GameFiles;
+} // namespace rawframe::world_kest
 
 namespace rawframe::render_canvas {
 

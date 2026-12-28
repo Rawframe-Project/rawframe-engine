@@ -9,7 +9,6 @@
 #include "rawframe/base/bits128.h"
 #include "rawframe/document/json.h"
 #include "rawframe/result/result.h"
-#include "rawframe/world_kest/game_files.h"
 
 #include <filesystem>
 #include <optional>
@@ -17,6 +16,11 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+namespace rawframe::world_kest {
+class GameFiles;
+struct GameDescription;
+} // namespace rawframe::world_kest
 
 namespace rawframe::authoring_session {
 
