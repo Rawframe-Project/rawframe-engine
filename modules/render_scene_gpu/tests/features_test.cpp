@@ -439,7 +439,7 @@ RAWFRAME_TEST(AFrostedGlassBlursWhatLiesBehindIt) {
     RAWFRAME_EXPECT(kFrostedApart * 2 < kClearApart);
 }
 
-RAWFRAME_TEST(AGlassLetsTheSunThroughFromBehindIt) {
+RAWFRAME_TEST(AFrostedGlassGlowsOfALightBehindItAndAClearOneDoesNot) {
     const auto kDevice = opened();
     if (kDevice == nullptr) {
         return;
@@ -453,11 +453,9 @@ RAWFRAME_TEST(AGlassLetsTheSunThroughFromBehindIt) {
     const render_scene_gpu::MeshSource kMeshes = [](std::uint64_t id) {
         return render_scene::engineMesh(id);
     };
-    // A glass ball alone, in the dark but for the sun straight behind it:
-    // its light passes through the glass toward the eye, brightest
-    // where the way to the eye and the way to the sun meet, the ball's
-    // middle, and dark toward its edge; with no sun, the ball shows only
-    // the dark behind it.
+    // A frosted glass ball alone, in the dark but for the sun straight behind
+    // it: its light passes through the glass toward the eye. With no sun, the ball
+    // shows only the dark behind it.
     SceneFrame frame = looking();
     frame.shadows.count = 0;
     frame.lights.sky = {0, 0, 0};
@@ -468,10 +466,12 @@ RAWFRAME_TEST(AGlassLetsTheSunThroughFromBehindIt) {
     frame.draws = {ball};
     frame.materials = {render_scene::noMaterial(), render_scene::noMaterial()};
     seenThrough(frame);
-    auto glass = std::make_shared<material::ProgramMaterial>(
-        *programOf(kGlassGraphScene, kGlassGraphShadow, material::Shading::Lit));
-    glass->transmits = true;
-    frame.programs = {nullptr, glass};
+    const auto kOf = [&frame](std::span<const std::uint8_t> scene, std::span<const std::uint8_t> shadow) {
+        auto glass = std::make_shared<material::ProgramMaterial>(*programOf(scene, shadow, material::Shading::Lit));
+        glass->transmits = true;
+        frame.programs = {nullptr, glass};
+    };
+    kOf(kFrostedGraphScene, kFrostedGraphShadow);
     frame.lights.sun = {0, 0, 0};
     const auto kDark =
         drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
@@ -482,48 +482,42 @@ RAWFRAME_TEST(AGlassLetsTheSunThroughFromBehindIt) {
     if (!kDark.has_value() || !kLit.has_value()) {
         return;
     }
-    // The brightest pixel about the middle: a lobe this smooth is narrower
-    // than a pixel.
-    std::array<int, 3> kThrough{};
-    for (std::uint32_t y = 30; y < 35; ++y) {
-        for (std::uint32_t x = 30; x < 35; ++x) {
-            const std::array<int, 3> kAt = at(*kLit, x, y);
-            if (kAt[0] + kAt[1] + kAt[2] > kThrough[0] + kThrough[1] + kThrough[2]) {
-                kThrough = kAt;
-            }
-        }
-    }
+    const std::array<int, 3> kThrough = at(*kLit, 32, 32);
     const std::array<int, 3> kUnlit = at(*kDark, 32, 32);
-    const std::array<int, 3> kEdge = at(*kLit, 32, 26);
-    std::printf("the ball's middle: no sun %d %d %d, sun behind %d %d %d; toward its edge %d %d %d\n",
+    std::printf("the ball's middle: no sun %d %d %d, sun behind %d %d %d\n",
                 kUnlit[0],
                 kUnlit[1],
                 kUnlit[2],
                 kThrough[0],
                 kThrough[1],
-                kThrough[2],
-                kEdge[0],
-                kEdge[1],
-                kEdge[2]);
+                kThrough[2]);
     RAWFRAME_EXPECT(kUnlit[0] + kUnlit[1] + kUnlit[2] < 30);
     RAWFRAME_EXPECT(kThrough[0] > 100 && kThrough[1] > 100 && kThrough[2] > 100);
-    RAWFRAME_EXPECT(kEdge[0] + kEdge[1] + kEdge[2] + 150 < kThrough[0] + kThrough[1] + kThrough[2]);
     // So does the light of a lamp as strong there, though a model shows its bulb
-    // and it has no mirror image of its own.
-    frame.lights.sun = {0, 0, 0};
-    frame.lights3d = {{.position = {0, 0, -8}, .range = 100, .intensity = {2500000, 2500000, 2500000}, .shine = 0}};
-    frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, 1, 0, 0}, .indices = {0}};
-    const auto kLamp =
-        drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
-    RAWFRAME_EXPECT(kLamp.has_value());
-    if (kLamp.has_value()) {
+    // and it has no mirror image of its own. Through clear glass one sees what is
+    // behind it as it is drawn, and neither light is.
+    const render_scene::SceneLight kBehind{
+        .position = {0, 0, -8}, .range = 100, .intensity = {2500000, 2500000, 2500000}, .shine = 0};
+    const auto kMost = [&](bool lamp) {
+        frame.lights.sun = lamp ? std::array<float, 3>{} : std::array<float, 3>{100000, 100000, 100000};
+        frame.lights3d = lamp ? std::vector{kBehind} : std::vector<render_scene::SceneLight>{};
+        frame.clusters = {.tilesX = 1, .tilesY = 1, .slices = 1, .ranges = {0, lamp ? 1U : 0U, 0, 0}, .indices = {0}};
+        const auto kSeen =
+            drawnWith(**framer, **made, frame, kMeshes, &render_scene_gpu::RendererStatistics::programModelsDrawn);
+        RAWFRAME_EXPECT(kSeen.has_value());
         int most = 0;
-        for (std::uint32_t pixel = 0; pixel < 25; ++pixel) {
-            most = std::max(most, at(*kLamp, 30 + (pixel % 5), 30 + (pixel / 5))[0]);
+        for (std::uint32_t pixel = 0; kSeen.has_value() && pixel < 25; ++pixel) {
+            most = std::max(most, at(*kSeen, 30 + (pixel % 5), 30 + (pixel / 5))[0]);
         }
-        std::printf("a lamp behind it %d\n", most);
-        RAWFRAME_EXPECT(most > 100);
-    }
+        return most;
+    };
+    const int kFrosted = kMost(true);
+    kOf(kGlassGraphScene, kGlassGraphShadow);
+    const int kClearSun = kMost(false);
+    const int kClearLamp = kMost(true);
+    std::printf(
+        "a lamp behind frosted glass %d; behind clear the sun %d, the lamp %d\n", kFrosted, kClearSun, kClearLamp);
+    RAWFRAME_EXPECT(kFrosted > 100 && kClearSun < 10 && kClearLamp < 10);
 }
 
 RAWFRAME_TEST(ACoatReflectsTheProbesThatHoldIt) {
