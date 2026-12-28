@@ -38,7 +38,9 @@
 // to its value from its completion handler; a pass that resolves
 // timestamps first closes every lane's batch that writes them, and its
 // command buffer waits for each lane's settled event at the value of the
-// last such batch. Included by the driver's Objective-C files only.
+// last such batch. Where no pass resolved them, the late samples could land in
+// a query that the next frame has written again, so its timed passes wait for
+// the settled event as well. Included by the driver's Objective-C files only.
 
 #ifndef MAUL_RHI_SRC_METAL_LANES_H
 #define MAUL_RHI_SRC_METAL_LANES_H
@@ -106,6 +108,12 @@ typedef struct mrhiMetalLanes
     id<MTLSharedEvent> settled[mrhiMetalLaneCount];
     uint64_t stamped[mrhiMetalLaneCount];
     bool stamping[mrhiMetalLaneCount];
+    // By lane, the value of its last batch that writes timestamps no resolve
+    // has waited for (0 for none), the same up to the frame recording, and
+    // the open batch that waited for those, its index plus one.
+    uint64_t unsettled[mrhiMetalLaneCount];
+    uint64_t unsettledBefore[mrhiMetalLaneCount];
+    uint32_t settledIn[mrhiMetalLaneCount];
     // What the running frames used of the device's own objects.
     mrhiMetalUses uses;
     // The command buffers a frame commits at most, and its batches.
@@ -179,7 +187,8 @@ id<MTLCommandBuffer> mrhiMetalBeginLanes(mrhiMetalLanes* lanes, const mrhiDriver
 // Before a pass records: returns its lane's command buffer, in a new
 // batch where its lane has not yet waited for something the pass follows
 // that Metal does not order itself, waiting first for the timestamps the
-// frame wrote so far to be settled where the pass resolves some.
+// frame wrote so far to be settled where the pass resolves some, and for
+// those of the frames before that none resolved where it writes some.
 id<MTLCommandBuffer> mrhiMetalEnterPass(mrhiMetalLanes* lanes, const mrhiDriverPass* pass,
                                         bool resolvesTimestamps);
 

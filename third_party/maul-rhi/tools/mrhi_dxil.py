@@ -16,19 +16,27 @@
 # does not size anything with is defined as a read of b1 of space 5, where the
 # driver writes the pipeline's values; a fixed one keeps its default. DXC
 # compiles each entry for SHADER_MODEL, 6.1 for one reading the view index, 6.2
-# with 16-bit types for a module declaring Float16, to DIR/NAME.dxil without
-# reflection or debug data, and with the float math as the source writes it
-# (DXC_FLAGS). Loads a loop would read too late are copied first
-# (tools/spirv_loads.py), and a function of the shader's named like one of
-# HLSL's, which DXC would call in its place, gets another name, as does any
-# name that hides one its HLSL needs (tools/shader_names.py). HLSL that reads a
-# loop's variable after its continue block has stepped it is refused
-# (stale_reads). spirv-cross and dxc must be on the path, each the one this
-# release pins (tools/shader_tools.py), or the script refuses to run.
+# with 16-bit types for a module declaring Float16, to DIR/NAME.dxil, or
+# DIR/NAME.free.dxil for free math, without reflection or debug data, and with
+# the float math as the source writes it (DXC_FLAGS). Loads a loop would read
+# too late are copied first (tools/spirv_loads.py), and a function of the
+# shader's named like one of HLSL's, which DXC would call in its place, gets
+# another name, as does any name that hides one its HLSL needs
+# (tools/shader_names.py). HLSL that reads a loop's variable after its continue
+# block has stepped it is refused (stale_reads). spirv-cross and dxc must be on
+# the path, each the one this release pins (tools/shader_tools.py), or the
+# script refuses to run.
 #
-# A container whose math is free ("math": "free" in the reflection) gets the
-# same DXIL as one whose math is exact: without -Gis DXC also says of every
-# operation that it meets no NaN and no infinity, which free math does not.
+# Where the reflection says "d3d12_math": "free", the entries are compiled
+# without -Gis (FREE_DXC_FLAGS); "math", which is Metal's, changes nothing
+# here. DXC then regroups and folds, drops `v != v` and `v == v` as tests for a
+# NaN, and marks each operation fast, by which a driver may fuse a product and
+# a sum. Operations SPIR-V marks NoContraction stay exact, with all that feeds
+# them, and so do positions marked invariant. The marks stand on the operations
+# alone and no header says which kind the DXIL is, so the files have other
+# names, and the writer takes only the kind its reflection asks for. A run
+# removes the other math's file of each entry, which an earlier shader may have
+# made.
 #
 # usage: mrhi_dxil.py SPIRV REFLECTION DIR
 
@@ -42,12 +50,14 @@ import sys
 import tempfile
 
 SHADER_MODEL = "6_0"
-# What every DXC compile of the family's DXIL passes. -Gis keeps the float
-# math strict: without it DXC marks each float operation fast, then
-# reassociates and folds it (c - (c - a) becomes a), so D3D12 computes
-# something other than the source and the other APIs. The shader stamp
-# records these flags and refuses DXIL made without -Gis.
+# What every DXC compile of the family's DXIL passes, for exact float math
+# and for free. -Gis keeps the float math strict: without it DXC marks each
+# float operation fast, then reassociates and folds it (c - (c - a) becomes a),
+# so D3D12 computes something other than the source and the other APIs. The
+# shader stamp records these flags and refuses DXIL of exact math made without
+# -Gis.
 DXC_FLAGS = ("-Gis", "-Qstrip_reflect", "-Qstrip_debug")
+FREE_DXC_FLAGS = ("-Qstrip_reflect", "-Qstrip_debug")
 STAGES = {"vertex": ("vert", "vs"), "fragment": ("frag", "ps"), "compute": ("comp", "cs")}
 OP_VARIABLE = 59
 STORAGE_PUSH_CONSTANT = 9
@@ -187,6 +197,17 @@ def stale_reads(source):
     return found
 
 
+def remove_other_math(writer, folder, entries, free):
+    """Removes each entry's DXIL of the other math from the folder: it may be
+    of the shader as it was before, and a cook that goes back to that math
+    without making its DXIL again would take it."""
+    for entry in entries:
+        if os.path.basename(entry["name"]) == entry["name"]:
+            path = os.path.join(folder, entry["name"] + writer.dxil_suffix(not free))
+            if os.path.exists(path):
+                os.remove(path)
+
+
 def run(command, what):
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
@@ -210,7 +231,8 @@ def main():
         with open(reflection_path, encoding="utf-8") as f:
             reflection = json.load(f)
         entries = reflection["entries"]
-        writer.free_math(reflection)
+        free = writer.free_math(reflection, writer.D3D12_MATH)
+        flags = FREE_DXC_FLAGS if free else DXC_FLAGS
         placed = place_heaps(writer, place_root(writer, code))
         placed, _ = spirv_loads.copy_late_loads(placed, metal=False)
         float16 = writer.CAPABILITY_FLOAT16 in writer.capabilities(code)
@@ -220,6 +242,7 @@ def main():
         print(f"mrhi_dxil: {error}", file=sys.stderr)
         return 1
     os.makedirs(folder, exist_ok=True)
+    remove_other_math(writer, folder, entries, free)
     with tempfile.TemporaryDirectory() as work:
         try:
             for entry in entries:
@@ -247,10 +270,10 @@ def main():
                                        "after its loop stepped it; read it inside the loop's body")
                 with open(hlsl, "w", encoding="utf-8", newline="\n") as f:
                     f.write(declaration + source)
-                run(["dxc", "-T", f"{profile}_{model}", "-E", "main", *DXC_FLAGS,
+                run(["dxc", "-T", f"{profile}_{model}", "-E", "main", *flags,
                      *(["-enable-16bit-types"] if float16 else []), *defines,
                      "-Fo",
-                     os.path.join(folder, entry["name"] + ".dxil"), hlsl],
+                     os.path.join(folder, entry["name"] + writer.dxil_suffix(free)), hlsl],
                     f"dxc on {entry['name']}")
         except RuntimeError as error:
             print(f"mrhi_dxil: {error}", file=sys.stderr)

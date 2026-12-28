@@ -111,12 +111,18 @@ def refuse_unpinned(program, names):
                  "pins:\n  " + "\n  ".join(wrong))
 
 
-def pin_lines(dxc_flags):
+def flag_line(flags, free=False):
+    """The stamp's line of the flags a DXC compile passes, for a container of
+    exact float math or of free."""
+    return f"dxc flags {'of free math ' if free else ''}{' '.join(flags)}"
+
+
+def pin_lines(dxc_flags, free_flags):
     """The lines naming the tools a cook runs through this release's
-    scripts, and the flags its DXC compiles pass, as this repository's
-    stamps write them."""
+    scripts, and the flags its DXC compiles pass for exact float math and
+    for free, as this repository's stamps write them."""
     return [f"tool {PINNED['spirv-cross']}", *(f"tool {line}" for line in DXC_RELEASE),
-            "tool dxc flags " + " ".join(dxc_flags)]
+            f"tool {flag_line(dxc_flags)}", f"tool {flag_line(free_flags, True)}"]
 
 
 def main():

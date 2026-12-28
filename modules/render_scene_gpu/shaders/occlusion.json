@@ -1,6 +1,7 @@
 {
   "root_block_bytes": 0,
   "math": "free",
+  "d3d12_math": "free",
   "entries": [
     {"name": "vs", "stage": "vertex"},
     {"name": "occlude", "stage": "fragment",

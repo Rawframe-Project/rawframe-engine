@@ -26,9 +26,10 @@
 # other tools without a conflict. The container format has no place for
 # them, and DXIL compiled without -Gis cannot be told apart by its bytes.
 # DXC without -Gis marks every float operation fast and folds the math, so
-# D3D12 would compute other than the source and the other APIs; this
-# refuses to cook, a game's material too, when Maul RHI's mrhi_dxil.py
-# passes no -Gis. `--check`, which the check runs and which needs no tool,
+# D3D12 computes other than the source and the other APIs. An interface
+# asks for that with "d3d12_math": "free"; for all others this refuses to
+# cook, a game's material too, when Maul RHI's mrhi_dxil.py passes no
+# -Gis. `--check`, which the check runs and which needs no tool,
 # refuses a stamp without -Gis or with other flags than the vendored
 # mrhi_dxil.py passes, and a container that is missing, unstamped, not the
 # bytes stamped, of another cook than this tree's, or built from sources
@@ -543,7 +544,7 @@ def signature(dxil, which):
 RASTERIZED = ("SV_IsFrontFace", "SV_PrimitiveID", "SV_SampleIndex")
 
 
-def checkDrawnWith(dxil, name):
+def checkDrawnWith(dxil, name, free):
     # D3D12 refuses a pipeline whose pixel shader's inputs are not the
     # first of its vertex shader's outputs, element for element, where
     # Vulkan, Metal, and WebGPU draw it; those it leaves off the end it
@@ -551,9 +552,10 @@ def checkDrawnWith(dxil, name):
     # The values the rasterizer makes (the face drawn) are no vertex
     # shader's to give, and are left out of the comparison.
     vertex, fragments = DRAWN_WITH[name]
-    outputs = signature(os.path.join(dxil, f"{vertex}.dxil"), "Output")
+    suffix = ".free.dxil" if free else ".dxil"
+    outputs = signature(os.path.join(dxil, f"{vertex}{suffix}"), "Output")
     for fragment in fragments:
-        inputs = [row for row in signature(os.path.join(dxil, f"{fragment}.dxil"), "Input")
+        inputs = [row for row in signature(os.path.join(dxil, f"{fragment}{suffix}"), "Input")
                   if row[0] not in RASTERIZED]
         if inputs != outputs[: len(inputs)]:
             sys.exit(f"{name}: {fragment} reads {inputs}, where {vertex} gives {outputs}: D3D12 refuses the pair")
@@ -918,7 +920,8 @@ def build(work, shaders, name, material=None):
     with open(linked, "rb") as file:
         data = file.read()
     with open(reflection, encoding="utf-8") as file:
-        bindings = json.load(file).get("bindings", [])
+        told = json.load(file)
+    bindings = told.get("bindings", [])
     words = [word for word, in struct.iter_unpack("<I", data)]
     wrong = blockProblems(blockSizes(words), bindings) + stageProblems(stagesReading(words), bindings)
     if wrong:
@@ -930,7 +933,7 @@ def build(work, shaders, name, material=None):
     dxil = os.path.join(work, f"{name}_dxil")
     run(sys.executable, "-B", DXIL, linked, reflection, dxil)
     if name in DRAWN_WITH:
-        checkDrawnWith(dxil, name)
+        checkDrawnWith(dxil, name, told.get("d3d12_math") == "free")
     made = {}
     # Every container carries WGSL, which Maul RHI's writer asks of one
     # using no heap, beside what its own driver reads.
