@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       preset:
-        description: "The tree"
+        description: "The tree; clang-debug has no compiler cache and starts from nothing"
         type: choice
         options: [clang-development, clang-debug, clang-sanitize, clang-thread, gcc-debug]
         default: clang-development
