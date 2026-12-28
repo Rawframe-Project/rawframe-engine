@@ -4,7 +4,8 @@
 // The macOS backend. AppKit owns the loop: mwinRun calls
 // init, then runs the application, whose run loop calls the program's
 // frames from a display link of the main screen (a timer at 60 Hz before
-// macOS 14, or without a screen); the frame that stops the program stops
+// macOS 14, without a screen, or while the link is silent, as it is while
+// the display sleeps); the frame that stops the program stops
 // the application, and mwinRun calls quit and returns. AppKit delivers
 // the platform's events to the windows' views and delegates between
 // frames, which post them at once. Every entry point that touches
@@ -18,14 +19,19 @@
 #include <string.h>
 #include <time.h>
 
-// What the display link or the timer calls: a frame of the program, or
-// its end.
+// How long the display link may be silent before the timer calls the
+// frames, in seconds; a link at any refresh rate ticks far sooner.
+#define LINK_SILENCE 0.25
+
+// What the display link (tick) and the timer (step) call: a frame of the
+// program, or its end.
 @interface MwinMacStepper : NSObject
 {
   @public
     mwinContext* context;
 }
 - (void)step:(id)sender;
+- (void)tick:(id)sender;
 @end
 
 // Where the platform block's parts lie, laid out with checked
@@ -77,16 +83,21 @@ static void Pump(mwinContext* context)
 #endif
 }
 
+static void StopFrames(mwinMacPlatform* platform)
+{
+    [platform->link invalidate];
+    [platform->link release];
+    platform->link = nil;
+    [platform->timer invalidate];
+    [platform->timer release];
+    platform->timer = nil;
+}
+
 // Stops the frames and the application, whose run then returns once it
 // takes the event posted to wake it.
 static void StopApplication(mwinMacPlatform* platform)
 {
-    if (platform->driver != nil)
-    {
-        [platform->driver invalidate];
-        [platform->driver release];
-        platform->driver = nil;
-    }
+    StopFrames(platform);
     [NSApp stop:nil];
     NSEvent* wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
                                        location:NSZeroPoint
@@ -112,11 +123,24 @@ static void StopApplication(mwinMacPlatform* platform)
         }
     }
 }
+
+// The timer is put off after the frame, so that a long one does not find
+// it due. The frame may have stopped the program, and the timer with it.
+- (void)tick:(id)sender
+{
+    [self step:sender];
+    @autoreleasepool
+    {
+        mwinMacPlatformOf(context)->timer.fireDate =
+            [NSDate dateWithTimeIntervalSinceNow:LINK_SILENCE];
+    }
+}
 @end
 
-// Starts what calls the frames: the main screen's display link on
-// macOS 14, else a timer, both on the main run loop in its common modes
-// so that frames go on while a window is resized.
+// Starts what calls the frames: a timer and, on macOS 14, the main
+// screen's display link, both on the main run loop in its common modes so
+// that frames go on while a window is resized. Each tick of the link puts
+// the timer off, so the timer calls frames only while the link is silent.
 static void StartFrames(mwinMacPlatform* platform)
 {
     NSScreen* screen = [NSScreen mainScreen];
@@ -125,10 +149,9 @@ static void StartFrames(mwinMacPlatform* platform)
         if (screen != nil)
         {
             CADisplayLink* link = [screen displayLinkWithTarget:platform->stepper
-                                                       selector:@selector(step:)];
+                                                       selector:@selector(tick:)];
             [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
-            platform->driver = [link retain];
-            return;
+            platform->link = [link retain];
         }
     }
     NSTimer* timer = [NSTimer timerWithTimeInterval:1.0 / 60.0
@@ -137,7 +160,7 @@ static void StartFrames(mwinMacPlatform* platform)
                                            userInfo:nil
                                             repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
-    platform->driver = [timer retain];
+    platform->timer = [timer retain];
 }
 
 static void Stop(mwinContext* context)
@@ -145,11 +168,7 @@ static void Stop(mwinContext* context)
     mwinMacPlatform* platform = mwinMacPlatformOf(context);
     @autoreleasepool
     {
-        if (platform->driver != nil)
-        {
-            [platform->driver invalidate];
-            [platform->driver release];
-        }
+        StopFrames(platform);
         if (platform->screensObserver != nil)
         {
             [[NSNotificationCenter defaultCenter] removeObserver:platform->screensObserver];
