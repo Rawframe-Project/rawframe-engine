@@ -307,9 +307,8 @@ struct Hearing {
 
     /// Has the log tell once of a mix past full scale for ten milliseconds of a
     /// second, once of one that is no numbers, and once of a sound that was lost
-    /// for want of a voice. A limiter lets a millisecond
-    /// or so through each time it takes hold, which adds up over a session and
-    /// not in a second.
+    /// for want of a voice. A sample now and then is not told, which adds up over a
+    /// session and not in a second.
     void weighMix() noexcept {
         const audio::PastFullScale kPast = mixer->pastFullScale();
         if (!pastFullSaid && kPast.frames - pastBefore >= mixer->rate() / 100) {
@@ -537,12 +536,14 @@ struct Hearing {
     /// fade out, and all is moved on, so what ends lets its voice go. The
     /// seconds since the last frame.
     double unheard(const composition::HostFrame& frame) noexcept {
+        const double kSeconds = static_cast<double>((frame.now - *last).nanoseconds) / 1e9;
+        last = frame.now;
+        // Before what fades from now on: these seconds are not its own.
+        snapshots->update(static_cast<float>(kSeconds), *mixer);
         if (attendance.heed({}).leaves) {
             leave();
         }
-        const double kSeconds = static_cast<double>((frame.now - *last).nanoseconds) / 1e9;
-        last = frame.now;
-        snapshots->update(static_cast<float>(kSeconds), *mixer);
+        snapshots->update(0, *mixer);
         sounds->update(static_cast<float>(kSeconds));
         if (music != nullptr) {
             music->update(static_cast<float>(kSeconds));
