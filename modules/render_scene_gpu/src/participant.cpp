@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -142,6 +144,44 @@ public:
             }
         }
         sayLacking();
+        if (static const char* const kInto = std::getenv("RF_PASS_TIMES");
+            kInto != nullptr) { // MEASURING, never committed
+            frames_->timePasses(true);
+            static std::map<std::string, std::vector<double>> kept;
+            static std::uint64_t counted = 0;
+            const std::uint64_t kDone = frames_->pace().done;
+            if (kDone != counted) {
+                counted = kDone;
+                std::map<std::string, double> now;
+                double all = 0;
+                for (const render::PassTime& kEach : frames_->passTimes()) {
+                    now[std::string{kEach.pass}] += static_cast<double>(kEach.nanoseconds) / 1e6;
+                    all += static_cast<double>(kEach.nanoseconds) / 1e6;
+                }
+                for (const auto& [kName, kTime] : now) {
+                    kept[kName].push_back(kTime);
+                }
+                if (!now.empty()) {
+                    kept["ALL"].push_back(all);
+                }
+                if (kDone % 100 == 0) {
+                    if (std::FILE* into = std::fopen(kInto, "w"); into != nullptr) {
+                        for (const auto& [kName, kTimes] : kept) {
+                            std::vector<double> last(kTimes.end() - std::min<std::ptrdiff_t>(300, std::ssize(kTimes)),
+                                                     kTimes.end());
+                            std::ranges::sort(last);
+                            std::fprintf(into,
+                                         "%-24s median %.3f  p99 %.3f  n %zu\n",
+                                         kName.c_str(),
+                                         last[last.size() / 2],
+                                         last[last.size() * 99 / 100],
+                                         last.size());
+                        }
+                        std::fclose(into);
+                    }
+                }
+            }
+        }
         // Joined once the device is ready and there is something to draw,
         // drawing from the next frame planned.
         if (renderer_ == nullptr) {
