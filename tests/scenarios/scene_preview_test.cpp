@@ -1,6 +1,7 @@
 // An editor's World drawn where it is kept: the plaza loaded edited, lent as
 // a client's with no player, and its scene queued from where the preview
-// looks, as Studio's own viewport draws it.
+// looks, as Studio's own viewport draws it. And how a player's camera cuts
+// where they jump.
 
 #include "rawframe/composition/composition.h"
 #include "rawframe/composition/configuration.h"
@@ -35,6 +36,7 @@
 #include "rawframe/view/players.h"
 #include "rawframe/view/preview.h"
 #include "rawframe/view/view.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world_animation/registrar.h"
 #include "rawframe/world_kest/registrar.h"
 #include "rawframe/world_replication/client_worlds.h"
@@ -104,6 +106,9 @@ struct Unknown final : diagnostics::Sink {
     std::string told;
 };
 
+/// How many of the clients below are shown.
+std::size_t shownPlayers = 2;
+
 /// Two clients that play side by side, each lent the process's World with the
 /// player the test says it has now: a replicating client's World is there from
 /// its start to its end, and it is the player that comes and goes with the
@@ -125,7 +130,7 @@ struct Playing final : composition::Participant, world_replication::ClientWorlds
         return 0;
     }
     [[nodiscard]] std::size_t localPlayers() const noexcept override {
-        return owned.size();
+        return shownPlayers;
     }
 
     world_runtime::Simulation* simulation = nullptr;
@@ -164,6 +169,17 @@ const std::array<composition::RegistrarEntry, 8> kPlayed = {
     composition::RegistrarEntry{"render_scene", &render_scene::registerParticipants, render_scene::kScopes},
     composition::RegistrarEntry{"render_canvas", &render_canvas::registerParticipants, render_canvas::kScopes},
 };
+
+void registerPlayingReader(composition::ParticipantRegistrar& registrar) noexcept {
+    registerPlaying(registrar);
+    registerReader(registrar);
+}
+
+const std::array<composition::RegistrarEntry, 8> kPlayedAndRead = [] {
+    auto made = kPlayed;
+    made[4] = composition::RegistrarEntry{"test", &registerPlayingReader, world_runtime::kScopes};
+    return made;
+}();
 
 void iterate(composition::Composition& composition, std::uint64_t iteration, execution::MonotonicInstant now) {
     for (std::size_t phase = 0; phase < composition::kHostPhaseCount; ++phase) {
@@ -488,5 +504,91 @@ RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
     composition.stop();
     playing = nullptr;
     RAWFRAME_EXPECT(!views.perspective(0).has_value() && !views.orthographic(0).has_value());
+    std::filesystem::remove_all(kBase);
+}
+
+RAWFRAME_TEST(AJumpThatIsCountedCutsThePictureHoweverNear) {
+    const std::filesystem::path kBase = test::scratchDirectory("jumps_cut");
+    std::filesystem::remove_all(kBase);
+    std::filesystem::create_directories(kBase);
+    std::ofstream{kBase / "jumps.kest", std::ios::binary}
+        << "module jumps\n\nimport rawframe.model\n\nfn look(views: [model.Camera], shapes: [model.Model]) {\n}\n";
+    std::ofstream{kBase / "jumps.game", std::ios::binary}
+        << "program jumps.kest\nphysics3d\n"
+           "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b11 jumps.view rawframe.model.Camera\n"
+           "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b12 jumps.shape rawframe.model.Model\n"
+           "replicate rawframe.physics3d.pose rawframe.world.jumps\n"
+           "presentation jumps.view on rawframe.physics3d.pose\n";
+    std::vector<composition::Problem> problems;
+    const auto kPlan = composition::compose(
+        composition::CompositionRequest{.registrars = kPlayedAndRead,
+                                        .shutdownBudget = execution::MonotonicDuration::fromSeconds(4)},
+        problems);
+    const auto kConfiguration =
+        composition::Configuration::parse("kest.game = " + (kBase / "jumps.game").generic_string() + "\n");
+    RAWFRAME_EXPECT(kPlan.has_value() && kConfiguration.has_value());
+    if (!kPlan.has_value() || !kConfiguration.has_value()) {
+        return;
+    }
+    shownPlayers = 1;
+    execution::ManualClock clock;
+    execution::CancellationScope root{clock};
+    composition::Composition composition{*kPlan,
+                                         composition::HostServices{.clock = &clock,
+                                                                   .scope = &root,
+                                                                   .cpu = &test::cpuExecutor(),
+                                                                   .blockingIo = &test::blockingIoExecutor(),
+                                                                   .configuration = &*kConfiguration}};
+    const result::Status kStarted = composition.start();
+    RAWFRAME_EXPECT(kStarted.has_value() && playing != nullptr && frames != nullptr);
+    if (kStarted.has_value() && playing != nullptr && frames != nullptr) {
+        world::World& world = *playing->simulation->world();
+        const auto kPose = *world.registry().key<physics3d::Pose3D>();
+        const auto kCount = *world.registry().key<world::Jumps>();
+        const auto kView =
+            *world.registry().find(schema::ComponentTypeId::fromText("9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b11"));
+        const world::EntityHandle kPlayer = *world.create();
+        RAWFRAME_EXPECT(world.insert(kPlayer, kPose, physics3d::Pose3D{.qw = 1}).has_value());
+        playing->owned = {kPlayer, {}};
+        std::uint64_t iteration = 0;
+        // Whether the picture before is blended into the next one.
+        const auto kBlends = [&] {
+            clock.advance(execution::MonotonicDuration{1'000'000'000 / 144});
+            iterate(composition, iteration++, clock.now());
+            frames->taken();
+            const render_scene::SceneFrame* const kFrame = frames->queued();
+            return kFrame != nullptr && kFrame->temporal.history;
+        };
+        // The presentation's own camera has no lens yet, and sees nothing.
+        kBlends();
+        render_scene::Camera lens{.fovY = 1, .near = 0.1F, .exposure = 15};
+        RAWFRAME_EXPECT(world.insertErased(kPlayer, kView, &lens).has_value());
+        for (int drawn = 0; drawn < 8; ++drawn) {
+            kBlends();
+        }
+        // Three meters in one frame: a correction is none, a counted jump is one,
+        // and the first brings the count itself.
+        world.get(kPlayer, kPose)->x += 3;
+        RAWFRAME_EXPECT(kBlends());
+        world.get(kPlayer, kPose)->x += 3;
+        RAWFRAME_EXPECT(world.insert(kPlayer, kCount, world::Jumps{.count = 1}).has_value());
+        RAWFRAME_EXPECT(!kBlends());
+        RAWFRAME_EXPECT(kBlends());
+        // A camera fixed in the World does not go with its player: to go over
+        // to it is no jump, though the player has jumped before.
+        lens.anchor = render_scene::kCameraFixed;
+        RAWFRAME_EXPECT(world.insertErased(kPlayer, kView, &lens).has_value());
+        RAWFRAME_EXPECT(kBlends());
+        ++world.get(kPlayer, kCount)->count;
+        RAWFRAME_EXPECT(kBlends());
+        // Nor is the way back to the player one, for a jump it made meanwhile.
+        lens.anchor = 0;
+        RAWFRAME_EXPECT(world.insertErased(kPlayer, kView, &lens).has_value());
+        RAWFRAME_EXPECT(kBlends());
+    }
+    composition.stop();
+    playing = nullptr;
+    frames = nullptr;
+    shownPlayers = 2;
     std::filesystem::remove_all(kBase);
 }

@@ -170,6 +170,8 @@ struct Scene::State {
         std::vector<AirRow> moved;
         std::optional<std::array<double, 3>> eye;
         Matrix viewProjection{};
+        /// The count of jumps of the entity the camera was on.
+        std::optional<std::uint32_t> jumps;
         bool metered = false;
         /// The seconds since the frame before it.
         float elapsed = 0;

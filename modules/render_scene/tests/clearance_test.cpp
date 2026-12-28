@@ -85,6 +85,14 @@ RAWFRAME_TEST(ACameraComesInAtOnceAndGoesOutOverTime) {
         last = kNow;
     }
     RAWFRAME_EXPECT(near(last, 4 - (1.25 * std::exp(-3.0))));
+    // Nor is it of what held the eye before its entity jumped, however near.
+    room.sides = {wall(3)};
+    static_cast<void>(kKeep(clearing, 0, 1.515));
+    clearing.counted(0);
+    room.sides.clear();
+    clearing.counted(1);
+    RAWFRAME_EXPECT(near(kKeep(clearing, 0, 1.516)[2], 4));
+    clearing.counted(1);
     // A place far off is another picture: nothing is left of the wall there.
     RAWFRAME_EXPECT(near(kKeep(clearing, 100, 1.52)[2], 104));
     // Under a ceiling lower than it would start, it starts below that.

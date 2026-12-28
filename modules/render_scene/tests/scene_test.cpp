@@ -694,6 +694,7 @@ RAWFRAME_TEST(TheTemporalInputsFollowTheEyeAndTheModels) {
                     near(kAfter.metering.elapsed, 0.04F));
     // A cut: the eye jumps, and nothing before is reused.
     SceneCamera away = kCamera;
+    away.jumps = 0;
     away.eye = {2050, 0, 0};
     RAWFRAME_EXPECT(!rig.frame(away).temporal.history);
     // One more there goes on from it. Were it and the cut itself never drawn, the
@@ -705,6 +706,13 @@ RAWFRAME_TEST(TheTemporalInputsFollowTheEyeAndTheModels) {
     rig.scene->beginAnew();
     const SceneFrame& kAnew = rig.frame(away);
     RAWFRAME_EXPECT(!kAnew.temporal.history && kAnew.metering.snap);
+    RAWFRAME_EXPECT(rig.frame(away).temporal.history);
+    // A cut of three meters is one by the count of its entity's jumps.
+    away.eye = {2053, 0, 0};
+    away.jumps = 1;
+    const SceneFrame& kNear = rig.frame(away);
+    RAWFRAME_EXPECT(!kNear.temporal.history && kNear.metering.snap);
+    away.eye = {2056, 0, 0};
     RAWFRAME_EXPECT(rig.frame(away).temporal.history);
     // Eight jitters, each within the pixel, then again.
     for (std::uint64_t frame = 0; frame < 8; ++frame) {
