@@ -56,7 +56,7 @@ The server then moves whoever rides, and each client shows them in their seat by
 Getting into or out of something that moves, the player goes between the two moments within 150 ms; nothing is heard to change its pitch for it. Where it stands, there is no difference. One who gets in or out somewhere else, by a portal or a camera's cut, would be seen flying there: say `world.jumped(player)` in the same tick, and they are there at once.
 
 - **What rides has no body.** The server leaves one with a `Body3D` to the physics. A client knows of the body only if `rawframe.physics3d.body` is on the `replicate` line too, and else shows it in the seat.
-- **A shot from a moving seat starts ahead of the camera.** The server casts from where the shooter is now, and the camera is where the train was shown: at 18 m/s a meter or two apart. See [Shooting what you saw](#shooting-what-you-saw).
+- **A shot from a moving seat starts ahead of the camera.** The server casts from where the shooter is now, and the camera is where the train was shown: at 18 m/s a meter or two apart. `poseAt` makes up for it: see [Shooting what you saw](#shooting-what-you-saw).
 
 ## What hangs on something else
 
@@ -69,7 +69,16 @@ The parts of a train, the lamps on a coach, the hat on a head: attach them with 
 
 ## Shooting what you saw
 
-With `input <component> perceived`, each command records the moment its player saw, and `castRayAt` in `rawframe.physics2d` or `rawframe.physics3d` casts back to it: a shot hits what the shooter saw, only among what the shooter's client had been sent. It is not so yet for a shooter who rides in something fast: the others are taken back to the moment seen, and the shooter's own seat is not ([#1228](https://github.com/Rawframe-Project/rawframe-engine/issues/1228)). An opponent that respawned or went through a portal is hit where the shooter still saw it, if the game says its jumps as above. A server makes up for at most 250 ms of a player's lag so (`replication.compensated_lag_ms`).
+With `input <component> perceived`, each command records the moment its player saw, and `castRayAt` in `rawframe.physics2d` or `rawframe.physics3d` casts back to it: a shot hits what the shooter saw, only among what the shooter's client had been sent. An opponent that respawned or went through a portal is hit where the shooter still saw it, if the game says its jumps as above. A server makes up for at most 250 ms of a player's lag so (`replication.compensated_lag_ms`).
+
+**Who shoots from a vehicle** is ahead of what they saw by as far as it went meanwhile. `poseAt` of the same module says where they were shown: in their seat, in the vehicle where that was then. Put the eye there, and turn the aim by that pose too if the player aims in the seat's axes. On foot it gives the pose back as it is, so one line serves both:
+
+```
+let eye = physics3d.poseAt(entities[i], poses[i], seen[i])
+let hit = physics3d.castRayAt(eye.x, eye.y + 1.6, eye.z, aim.x, aim.y, aim.z, seen[i])
+```
+
+A vehicle without a `Body3D`, as a train that a script leads, is known so only from when somebody rides in it.
 
 ## Sending less
 

@@ -49,6 +49,9 @@ struct Moment {
     std::uint16_t fraction = 0;
     std::uint32_t ticks = 1;
     const RewindGate* gate = nullptr;
+    /// The player who saw it, whom their own client shows ahead of the states
+    /// it was sent; none where no player did.
+    world::EntityHandle viewer{};
 };
 
 /// The poses a moment lies between in a history: the tick of the earlier, the
@@ -96,5 +99,55 @@ private:
     std::optional<std::uint32_t> count_;
     std::vector<std::uint64_t> at_;
 };
+
+/// An entity's poses after each of the last steps.
+template <typename Pose> struct PosesKept {
+    /// By tick modulo the history's length.
+    std::vector<Pose> poses;
+    /// The first tick of the unbroken trail.
+    std::optional<std::uint64_t> since;
+    JumpsKept jumps;
+
+    /// It is at `pose` after the step of `tick`, its count of jumps `count`.
+    void tell(std::uint64_t tick, const Pose& pose, std::uint32_t count, std::uint32_t historyTicks) {
+        poses.resize(historyTicks);
+        poses[tick % historyTicks] = pose;
+        since = since.value_or(tick);
+        jumps.tell(tick, count, historyTicks);
+    }
+};
+
+/// Where a moment takes an entity back to; without a pose it is taken for where
+/// it is, `discontinuous` if that is for want of a trail back to then.
+template <typename Pose> struct PoseThen {
+    std::optional<Pose> pose;
+    bool discontinuous = false;
+};
+
+/// Where `entity`, of `kept` poses, was at `moment`, which is `between` two of
+/// them: on the way from the one to the other as a client blends two states
+/// (`blended`), and at the earlier if it jumped meanwhile. The moment's gate may
+/// hold it to a later tick, or keep it where it is.
+template <typename Pose>
+[[nodiscard]] PoseThen<Pose> poseThen(const PosesKept<Pose>& kept,
+                                      world::EntityHandle entity,
+                                      const Moment& moment,
+                                      const Between& between,
+                                      std::uint64_t lastTick) noexcept {
+    const std::optional<std::uint64_t> kSince =
+        moment.gate == nullptr ? std::optional<std::uint64_t>{0} : moment.gate->since(entity);
+    if (!kSince.has_value() || *kSince >= lastTick) {
+        return {};
+    }
+    const std::uint64_t kTick = std::max(between.from, *kSince);
+    if (!kept.since.has_value() || *kept.since > kTick) {
+        return {.discontinuous = true};
+    }
+    const Pose& from = kept.poses[kTick % kept.poses.size()];
+    if (between.along == 0 || kTick != between.from || kept.jumps.within(between.from, between.ticks)) {
+        return {.pose = from};
+    }
+    return {.pose = blended(from, kept.poses[(kTick + between.ticks) % kept.poses.size()], between.along)};
+}
 
 } // namespace rawframe::physics

@@ -4,9 +4,11 @@
 // and 3D but for how a pose is taken on, which `placed` of each says.
 
 #include "rawframe/physics/attached.h"
+#include "rawframe/physics/rewind.h"
 #include "rawframe/result/result.h"
 #include "rawframe/schema/registry.h"
 #include "rawframe/world/entity.h"
+#include "rawframe/world/jumps.h"
 #include "rawframe/world/query.h"
 #include "rawframe/world/schedule.h"
 #include "rawframe/world/world.h"
@@ -15,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -36,7 +39,9 @@ public:
     Attachments(const Attachments&) = delete;
     Attachments& operator=(const Attachments&) = delete;
 
-    [[nodiscard]] result::Status resolve(const schema::SchemaRegistry& registry) {
+    /// `historyTicks` poses of what carries a rider are kept, for poseAt.
+    [[nodiscard]] result::Status resolve(const schema::SchemaRegistry& registry, std::uint32_t historyTicks) {
+        historyTicks_ = historyTicks;
         RAWFRAME_TRY_ASSIGN(query_, (world::Query<world::Read<Attach>, world::Change<Pose>>::resolve(registry)));
         RAWFRAME_TRY_ASSIGN(attach_, registry.find(Attach::kComponentTypeId));
         RAWFRAME_TRY_ASSIGN(pose_, registry.find(Pose::kComponentTypeId));
@@ -44,6 +49,11 @@ public:
         reads_ = query_->reads();
         reads_.push_back(pose_);
         reads_.push_back(body_);
+        // Only a game that says its jumps has the component.
+        if (const auto kJumps = registry.find(world::Jumps::kComponentTypeId); kJumps.has_value()) {
+            jumps_ = *kJumps;
+            reads_.push_back(*jumps_);
+        }
         writes_ = query_->writes();
         return {};
     }
@@ -105,7 +115,57 @@ public:
         }
     }
 
+    /// Where `entity`, which is at `now`, was shown to `moment`'s viewer; `bodies`
+    /// gives the kept poses of one with a body, or nothing.
+    template <typename Bodies>
+    [[nodiscard]] Pose
+    poseAt(world::EntityHandle entity, const Pose& now, const Moment& moment, Bodies bodies) const noexcept {
+        // Up to what carries them all, through no more seats than there are.
+        const auto kSeatOf = [this](world::EntityHandle each) {
+            const auto kFound = std::ranges::lower_bound(seats_, each, {}, &Seat::entity);
+            return kFound != seats_.end() && kFound->entity == each ? &*kFound : nullptr;
+        };
+        std::vector<const Attach*> seats;
+        world::EntityHandle carrier = entity;
+        for (const Seat* seat = kSeatOf(entity); seat != nullptr; seat = kSeatOf(carrier)) {
+            if (seats.size() == seats_.size()) {
+                return now;
+            }
+            seats.push_back(&seat->attach);
+            carrier = seat->attach.parent;
+        }
+        const PosesKept<Pose>* kept = bodies(carrier);
+        if (const auto kCarrier = carriers_.find(carrier); kept == nullptr && kCarrier != carriers_.end()) {
+            kept = &kCarrier->second;
+        }
+        if (kept == nullptr || kept->poses.empty()) {
+            return now;
+        }
+        PoseThen<Pose> then;
+        if (carrier != moment.viewer) {
+            then = poseThen(*kept, carrier, moment, between(moment, lastTick_, historyTicks_), lastTick_);
+        }
+        // What is not taken back is where it is: after the step that is further
+        // on than the last pose kept.
+        if (!then.pose.has_value() && (seats.empty() || !then.discontinuous)) {
+            return now;
+        }
+        // One kept for less long than that is at the first there is. Its rotation
+        // made unit, and then down again, each in the one above.
+        Pose at = placed(then.pose.value_or(kept->poses[kept->since.value_or(lastTick_) % historyTicks_]), Attach{});
+        for (; !seats.empty(); seats.pop_back()) {
+            at = placed(at, *seats.back());
+        }
+        return at;
+    }
+
 private:
+    /// Who is seated in what as the last tick ended.
+    struct Seat {
+        world::EntityHandle entity;
+        Attach attach;
+    };
+
     struct Row {
         world::EntityHandle entity;
         const Attach* attach = nullptr;
@@ -149,7 +209,7 @@ private:
         explicit Settle(Attachments& owner) noexcept : owner_(&owner) {
         }
         result::Status run(world::SystemContext& context) noexcept override {
-            owner_->settle(context.world);
+            owner_->settle(context.world, context.tick.value);
             return {};
         }
 
@@ -201,17 +261,23 @@ private:
     /// nowhere; who got another seat is in it. Whoever hangs on one of them goes
     /// along. Nobody else is touched: what ran after the step may have moved
     /// them.
-    void settle(world::World& world) {
+    void settle(world::World& world, std::uint64_t tick) {
         if (!stepped_) {
             return;
         }
         gather(world);
-        if (std::ranges::equal(rows_, followed_, [&](const Row& row, const Followed& each) {
+        if (!std::ranges::equal(rows_, followed_, [&](const Row& row, const Followed& each) {
                 return row.entity == each.entity && same(*row.attach, each.attach) &&
                        (!each.wrote.has_value() || poseOf(world, row.parent()) != nullptr);
             })) {
-            return;
+            reseat(world);
         }
+        if (historyTicks_ != 0) {
+            keep(world, tick);
+        }
+    }
+
+    void reseat(world::World& world) {
         std::set<world::EntityHandle> moved;
         for (const Followed& each : followed_) {
             const Pose* const kPose = each.wrote.has_value() ? poseOf(world, each.entity) : nullptr;
@@ -235,10 +301,45 @@ private:
         }
     }
 
+    /// Keeps who is seated in what, and where what carries them is, but for the
+    /// bodies, whose poses the physics keeps. It takes no more room than those may.
+    void keep(const world::World& world, std::uint64_t tick) {
+        lastTick_ = tick;
+        seats_.clear();
+        for (const Row& row : rows_) {
+            if (row.parent() != row.entity && !row.parent().isNull() && world.getErased(row.entity, body_) == nullptr) {
+                seats_.push_back(Seat{.entity = row.entity, .attach = *row.attach});
+            }
+        }
+        std::ranges::sort(seats_, {}, &Seat::entity);
+        std::set<world::EntityHandle> carrying;
+        for (const Seat& seat : seats_) {
+            const world::EntityHandle kCarrier = seat.attach.parent;
+            if (!std::ranges::binary_search(seats_, kCarrier, {}, &Seat::entity) &&
+                world.getErased(kCarrier, body_) == nullptr && poseOf(world, kCarrier) != nullptr) {
+                carrying.insert(kCarrier);
+            }
+        }
+        std::erase_if(carriers_, [&carrying](const auto& each) {
+            return !carrying.contains(each.first);
+        });
+        const std::size_t kMost = kMaximumCompensationHistoryBytes / (sizeof(Pose) * historyTicks_);
+        for (const world::EntityHandle kCarrier : carrying) {
+            if (carriers_.size() >= kMost && !carriers_.contains(kCarrier)) {
+                continue;
+            }
+            const auto* const kJumps =
+                jumps_ ? static_cast<const world::Jumps*>(world.getErased(kCarrier, *jumps_)) : nullptr;
+            carriers_[kCarrier].tell(
+                tick, *poseOf(world, kCarrier), kJumps != nullptr ? kJumps->count : 0, historyTicks_);
+        }
+    }
+
     std::optional<world::Query<world::Read<Attach>, world::Change<Pose>>> query_;
     schema::ComponentRuntimeId attach_{};
     schema::ComponentRuntimeId pose_{};
     schema::ComponentRuntimeId body_{};
+    std::optional<schema::ComponentRuntimeId> jumps_;
     std::vector<schema::ComponentRuntimeId> reads_;
     std::vector<schema::ComponentRuntimeId> writes_;
     // All of these are of one tick alone, so a World taken up from a checkpoint,
@@ -249,6 +350,13 @@ private:
     bool stepped_ = false;
     /// The attachments refused last step, so each is counted once.
     std::set<world::EntityHandle> refused_;
+    std::uint32_t historyTicks_ = 0;
+    // These reach back, for poseAt alone. No checkpoint holds them, as it holds
+    // no body's poses of before: a World taken up from one takes nobody further
+    // back than to it.
+    std::uint64_t lastTick_ = 0;
+    std::vector<Seat> seats_;
+    std::map<world::EntityHandle, PosesKept<Pose>> carriers_;
     Begin begin_{*this};
     Settle settle_{*this};
 };

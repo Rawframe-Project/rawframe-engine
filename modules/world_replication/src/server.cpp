@@ -893,6 +893,13 @@ ReplicationServer::sentSince(std::uint32_t viewer, world::EntityHandle entity, s
     return std::nullopt;
 }
 
+world::EntityHandle ReplicationServer::playerOf(std::uint32_t viewer) const noexcept {
+    const auto kFound = std::ranges::find_if(state_->peers, [viewer](const auto& each) {
+        return each.second.viewer == viewer;
+    });
+    return kFound != state_->peers.end() ? kFound->second.player : world::EntityHandle{};
+}
+
 StatesSeen ReplicationServer::statesSeen(const Perception& seen) const noexcept {
     const auto kFound = std::ranges::find_if(state_->peers, [&](const auto& each) {
         return each.second.viewer == seen.viewer;

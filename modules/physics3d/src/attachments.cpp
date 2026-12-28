@@ -1,4 +1,4 @@
-// Where what is attached is, from its parent.
+// Where what is attached is, from its parent; and what lies between two poses.
 
 #include "rawframe/physics3d/components.h"
 
@@ -50,6 +50,20 @@ Pose3D placed(const Pose3D& parent, const Attach3D& attach) noexcept {
                   .qy = static_cast<float>(kRotation.y),
                   .qz = static_cast<float>(kRotation.z),
                   .qw = static_cast<float>(kRotation.w)};
+}
+
+Pose3D blended(const Pose3D& from, const Pose3D& to, double along) noexcept {
+    // Field by field, made unit when shown.
+    const auto kBlend = [along](float one, float other) {
+        return static_cast<float>(one + ((static_cast<double>(other) - one) * along));
+    };
+    return Pose3D{.x = from.x + ((to.x - from.x) * along),
+                  .y = from.y + ((to.y - from.y) * along),
+                  .z = from.z + ((to.z - from.z) * along),
+                  .qx = kBlend(from.qx, to.qx),
+                  .qy = kBlend(from.qy, to.qy),
+                  .qz = kBlend(from.qz, to.qz),
+                  .qw = kBlend(from.qw, to.qw)};
 }
 
 } // namespace rawframe::physics3d

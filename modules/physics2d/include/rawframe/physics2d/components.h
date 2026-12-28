@@ -315,6 +315,9 @@ struct Attach2D {
 
 /// Where what is attached by `attach` is, its parent at `parent`.
 [[nodiscard]] Pose2D placed(const Pose2D& parent, const Attach2D& attach) noexcept;
+/// What a client shows `along` of the way from one state to the next
+/// (world_replication's interpolation), its rotation not made unit.
+[[nodiscard]] Pose2D blended(const Pose2D& from, const Pose2D& to, double along) noexcept;
 
 /// Which of the physics settings' tilemaps a body of Shape::Tiles is made
 /// of, by the identity the game's `tilemap` line gives it. Changing
