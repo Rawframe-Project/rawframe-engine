@@ -56,6 +56,8 @@ cmake --build out/clang-development
 
 `-DRAWFRAME_WINDOWS_VULKAN=ON` has a Windows build draw through Vulkan, in a tree of its own: it runs on the machine's real cards what Linux and Android draw with. A build has one driver, so a program cannot be asked for the other. The workflow `windows-programs` builds such programs with its input `vulkan`.
 
+Clang's native trees on Linux read the standard library's headers from a file parsed once, below `~/.cache/rawframe/precompiled` and shared by every tree that compiles alike, which takes a third off the work of building the modules. A source includes what it uses all the same: GCC's trees and the web build read each source as it is, and refuse one that does not. `-DRAWFRAME_PRECOMPILE=OFF` turns it off. Which headers are in it stands in `cmake/precompiled.h`; a change there compiles everything again, and no header of ours goes in. Where a package brings other system headers, the next build configures the tree again and makes a new file.
+
 `RAWFRAME_BUILD_TESTS=OFF` leaves the tests out. Every module is listed in the root `CMakeLists.txt` and in `tools/modules.txt`; nothing is discovered from the directory tree.
 
 ## Running tests

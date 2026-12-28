@@ -184,12 +184,112 @@ function(rawframe_gnu_options target scope)
     target_compile_options(${target} ${scope} ${ARGN})
 endfunction()
 
+# The standard library's headers, parsed once in place of once for each source,
+# which is a third of the work of building the modules. The parsed file lies
+# outside the tree and is named by what goes into it, so every tree of a machine
+# that compiles alike reads the same one, and ccache gives one tree what another
+# compiled. Clang alone: GCC's trees read each source as it is, and fail where
+# one does not include what it uses.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+    set(rawframe_precompile_default ON)
+else()
+    set(rawframe_precompile_default OFF)
+endif()
+option(RAWFRAME_PRECOMPILE "Read the standard library's headers from a file parsed once" ${rawframe_precompile_default})
+set(RAWFRAME_PRECOMPILED "")
+if(RAWFRAME_PRECOMPILE)
+    # ccache keeps nothing that reads a parsed file unless told that the macros
+    # of one may go unlooked at: they are in the files its name is made from.
+    if(CMAKE_CXX_COMPILER_LAUNCHER STREQUAL "ccache")
+        set(CMAKE_CXX_COMPILER_LAUNCHER ccache sloppiness=pch_defines,time_macros)
+    endif()
+    # What the parsed file must agree on with each source that reads it.
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" rawframe_config)
+    separate_arguments(rawframe_precompile_flags UNIX_COMMAND "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${rawframe_config}}")
+    get_target_property(rawframe_policy_flags rawframe_policy INTERFACE_COMPILE_OPTIONS)
+    list(APPEND rawframe_precompile_flags -std=c++23 ${rawframe_policy_flags})
+    if("$ENV{RAWFRAME_LINE_TABLES}" AND rawframe_config MATCHES "^(DEBUG|RELWITHDEBINFO)$")
+        list(APPEND rawframe_precompile_flags -g1)
+    endif()
+    # Each file it is made of, to the byte. Clang does not look whether a system
+    # header is still the one it parsed, so a tree configures itself again where
+    # one has changed, and then reads another parsed file.
+    execute_process(
+        COMMAND "${CMAKE_CXX_COMPILER}" ${rawframe_precompile_flags} -M -x c++-header
+                "${PROJECT_SOURCE_DIR}/cmake/precompiled.h"
+        OUTPUT_VARIABLE rawframe_precompile_read COMMAND_ERROR_IS_FATAL ANY)
+    string(REGEX REPLACE "^[^:]*:" "" rawframe_precompile_read "${rawframe_precompile_read}")
+    string(REPLACE "\\\n" " " rawframe_precompile_read "${rawframe_precompile_read}")
+    separate_arguments(rawframe_precompile_read UNIX_COMMAND "${rawframe_precompile_read}")
+    # Their folders too, and the two above each: a package gives a header the
+    # time it was packed, which is often before the last configure, but the
+    # folder it is put in the time it is put there. A newer library beside the
+    # one that was read shows two above.
+    set(rawframe_precompile_text "")
+    set(rawframe_precompile_folders "")
+    foreach(each IN LISTS rawframe_precompile_read)
+        file(SHA256 "${each}" digest)
+        cmake_path(NORMAL_PATH each OUTPUT_VARIABLE folder)
+        cmake_path(IS_PREFIX PROJECT_SOURCE_DIR "${folder}" ours)
+        if(NOT ours)
+            foreach(above RANGE 2)
+                cmake_path(GET folder PARENT_PATH folder)
+                list(APPEND rawframe_precompile_folders "${folder}")
+            endforeach()
+        endif()
+        # Ours lies in another folder in each tree, and is copied beside it.
+        string(REPLACE "${PROJECT_SOURCE_DIR}/" "" each "${each}")
+        string(APPEND rawframe_precompile_text "${each} ${digest}\n")
+    endforeach()
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --version OUTPUT_VARIABLE rawframe_precompile_compiler)
+    list(REMOVE_DUPLICATES rawframe_precompile_folders)
+    set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                 ${rawframe_precompile_read} ${rawframe_precompile_folders})
+    string(SHA256 rawframe_precompile_key
+           "${rawframe_precompile_compiler}${rawframe_precompile_flags}${rawframe_precompile_text}")
+    string(SUBSTRING "${rawframe_precompile_key}" 0 16 rawframe_precompile_key)
+    # Beside what third_party/quic.cmake keeps for every tree.
+    if(DEFINED ENV{RAWFRAME_DEPENDENCY_CACHE})
+        set(rawframe_precompile_directory "$ENV{RAWFRAME_DEPENDENCY_CACHE}")
+    elseif(DEFINED ENV{XDG_CACHE_HOME})
+        set(rawframe_precompile_directory "$ENV{XDG_CACHE_HOME}/rawframe")
+    else()
+        set(rawframe_precompile_directory "$ENV{HOME}/.cache/rawframe")
+    endif()
+    string(APPEND rawframe_precompile_directory "/precompiled/${rawframe_precompile_key}")
+    set(RAWFRAME_PRECOMPILED "${rawframe_precompile_directory}/standard.pch")
+    if(NOT EXISTS "${RAWFRAME_PRECOMPILED}")
+        message(STATUS "Parsing the standard library's headers into ${RAWFRAME_PRECOMPILED}")
+        file(MAKE_DIRECTORY "${rawframe_precompile_directory}")
+        file(COPY_FILE "${PROJECT_SOURCE_DIR}/cmake/precompiled.h" "${rawframe_precompile_directory}/standard.h"
+             ONLY_IF_DIFFERENT)
+        # Written beside its place and moved there, for another tree may be
+        # configured at the same time. Its own time stays out of it, so that it
+        # is the same file wherever it is made.
+        string(RANDOM LENGTH 8 rawframe_precompile_beside)
+        execute_process(
+            COMMAND "${CMAKE_CXX_COMPILER}" ${rawframe_precompile_flags} -Xclang -fno-pch-timestamp
+                    -fpch-instantiate-templates -x c++-header standard.h -o "standard.${rawframe_precompile_beside}"
+            WORKING_DIRECTORY "${rawframe_precompile_directory}" COMMAND_ERROR_IS_FATAL ANY)
+        file(RENAME "${rawframe_precompile_directory}/standard.${rawframe_precompile_beside}" "${RAWFRAME_PRECOMPILED}")
+    endif()
+endif()
+function(rawframe_precompile target)
+    if(RAWFRAME_PRECOMPILED)
+        target_compile_options(${target} PRIVATE
+            "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-Xclang -include-pch -Xclang ${RAWFRAME_PRECOMPILED}>")
+    endif()
+endfunction()
+
 # Declares one module. Checks its dependencies against tools/modules.txt so a
 # boundary cannot be crossed by editing a CMakeLists.txt alone.
 #
+# AS_IT_IS where a source has options of its own that the parsed standard
+# library (rawframe_precompile) does not agree with.
+#
 #   rawframe_module(NAME base SOURCES src/a.cpp DEPS other)
 function(rawframe_module)
-    cmake_parse_arguments(arg "" "NAME" "SOURCES;DEPS" ${ARGN})
+    cmake_parse_arguments(arg "AS_IT_IS" "NAME" "SOURCES;DEPS" ${ARGN})
     if(NOT RAWFRAME_KNOWN_MODULE_${arg_NAME})
         message(FATAL_ERROR "module '${arg_NAME}' is not listed in tools/modules.txt")
     endif()
@@ -207,6 +307,9 @@ function(rawframe_module)
     foreach(dep IN LISTS arg_DEPS)
         target_link_libraries(${target} PUBLIC rawframe::${dep})
     endforeach()
+    if(NOT arg_AS_IT_IS)
+        rawframe_precompile(${target})
+    endif()
 endfunction()
 
 # Gives a Windows program UTF-8 as its code page: its arguments, its
@@ -250,6 +353,7 @@ function(rawframe_host)
     foreach(dep IN LISTS arg_DEPS)
         target_link_libraries(${target} PRIVATE rawframe::${dep})
     endforeach()
+    rawframe_precompile(${target})
     set_property(GLOBAL APPEND PROPERTY RAWFRAME_PROGRAMS ${target})
 endfunction()
 
@@ -265,6 +369,7 @@ function(rawframe_module_tests)
     add_executable(${target} ${arg_SOURCES})
     rawframe_windows_program(${target})
     target_link_libraries(${target} PRIVATE rawframe::${arg_NAME} rawframe::test)
+    rawframe_precompile(${target})
     add_test(NAME ${arg_NAME} COMMAND ${target})
     # A thread build's suppressions are every test's (tools/thread.tsan,
     # the root CMakeLists.txt).
@@ -557,7 +662,9 @@ function(rawframe_write_importer_graph target graph)
         string(REPLACE ";" "," compiled "${compiled}")
         string(APPEND told "target ${each} ${folders} ${links}\nsources ${each}${compiled}\n")
         if(NOT type STREQUAL "INTERFACE_LIBRARY" AND NOT type STREQUAL "UTILITY")
-            string(APPEND options "options ${each} $<JOIN:$<TARGET_PROPERTY:${each},COMPILE_OPTIONS>, > "
+            # Where the parsed standard library lies says nothing of what is
+            # made with it, and is another folder on each machine.
+            string(APPEND options "options ${each} $<JOIN:$<FILTER:$<TARGET_PROPERTY:${each},COMPILE_OPTIONS>,EXCLUDE,-include-pch>, > "
                                   "$<JOIN:$<TARGET_PROPERTY:${each},COMPILE_DEFINITIONS>, >\n")
         endif()
     endwhile()
