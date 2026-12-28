@@ -307,14 +307,17 @@ RAWFRAME_TEST(EveryAdapterIsTriedBeforeTheDeviceFails) {
     if (!named.has_value() || !(*named)->adapter().has_value()) {
         return;
     }
-    // A rasterizer on the CPU is tried only where there is no GPU.
+    // A rasterizer on the CPU is tried only where there is no GPU. A machine may
+    // list it twice under one name, as GitHub's for Windows do.
     std::string rasterizer;
     if (auto drawn = render::Device::request({.adapters = render::Adapters::Software});
         drawn.has_value() && openToTheEnd(**drawn).value_or(false)) {
         rasterizer = (*drawn)->adapter()->name;
     }
     std::vector<std::string> tried = (*named)->adapter()->found;
-    if (tried.size() > 1) {
+    if (std::ranges::any_of(tried, [&rasterizer](const std::string& name) {
+            return name != rasterizer;
+        })) {
         std::erase(tried, rasterizer);
     }
     const auto kRefused = (*device)->refusedAdapters();
