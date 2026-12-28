@@ -153,7 +153,8 @@ struct MixerSettings {
 struct MixerStatistics {
     /// Plays refused because every voice was in use.
     std::uint64_t voicesExhausted = 0;
-    /// Commands refused because the queue to the mix thread was full.
+    /// Commands that found the queue to the mix thread full: a play is refused, and
+    /// any other waits until it has room.
     std::uint64_t queueFull = 0;
     /// Plays and stops asked for a frame the mixer had already rendered,
     /// which began at once.
@@ -169,7 +170,8 @@ public:
     Mixer& operator=(const Mixer&) = delete;
     ~Mixer();
 
-    // The owner's thread.
+    // The owner's thread. What is set while the queue to the mix thread is full waits,
+    // the last asked for of each kind, and nothing of it is lost.
 
     /// Starts a clip. Refuses (`ResourceExhausted`) when every voice is in
     /// use or the command queue is full, and a bus the layout lacks.
@@ -224,12 +226,12 @@ public:
     /// one step is reached across that block, a bypass too. Bypassed, a delay
     /// or a reverb lets go the sound it holds, and a dynamics effect goes on
     /// measuring. Refuses (`BadParameter`) what the effect lacks or `rangeOf`
-    /// does not admit, a notch's gain, and a limiter's or gate's ratio; a full
-    /// queue as `play` does.
+    /// does not admit, a notch's gain, and a limiter's or gate's ratio.
     [[nodiscard]] result::Status setEffectParameter(
         std::size_t bus, std::size_t effect, EffectParameter parameter, float value, std::size_t band = 0);
     /// Takes what the mix thread handed back: finished playbacks are
-    /// released and their voices reusable.
+    /// released and their voices reusable. And hands it what waits for the queue to
+    /// have room, as every other call that sends something does.
     void collect();
     [[nodiscard]] PlaybackState state(Playback playback) const noexcept;
     [[nodiscard]] BusMeter meter(std::size_t bus) const noexcept;

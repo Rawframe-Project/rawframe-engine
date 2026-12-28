@@ -120,6 +120,9 @@ struct Shared {
     execution::SteadyClock clock;
     /// The mixer the device's thread renders, or none.
     std::atomic<Mixer*> mixer{nullptr};
+    /// Held by who renders it: a device found again may ask for a block while the
+    /// owner renders what a lost one did not.
+    std::atomic_flag held;
     std::atomic<std::uint64_t> callbacks{0};
     std::atomic<std::uint64_t> frames{0};
     std::atomic<std::int64_t> largestCallbackFrames{0};
@@ -138,9 +141,13 @@ void render(const maudStreamBlock* block, void* user) {
     if (kMixer == nullptr || block->output == nullptr) {
         return;
     }
+    if (shared.held.test_and_set(std::memory_order_acquire)) {
+        return;
+    }
     const execution::MonotonicInstant kBegan = shared.clock.now();
     kMixer->render(std::span{block->output, static_cast<std::size_t>(block->frameCount) * kChannels});
     const execution::MonotonicInstant kEnded = shared.clock.now();
+    shared.held.clear(std::memory_order_release);
     raise(shared.longestCallbackNanoseconds, (kEnded - kBegan).nanoseconds);
 }
 
@@ -469,6 +476,15 @@ OutputState Output::state() const noexcept {
         return OutputState::Lost;
     }
     return OutputState::Rendering;
+}
+
+bool Output::renderLost(Mixer& mixer, std::span<float> into) noexcept {
+    if (state() != OutputState::Lost || state_->shared.held.test_and_set(std::memory_order_acquire)) {
+        return false;
+    }
+    mixer.render(into);
+    state_->shared.held.clear(std::memory_order_release);
+    return true;
 }
 
 OutputStatistics Output::statistics() const noexcept {

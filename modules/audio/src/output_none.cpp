@@ -48,6 +48,10 @@ OutputState Output::state() const noexcept {
     return OutputState::Stopped;
 }
 
+bool Output::renderLost(Mixer&, std::span<float>) noexcept {
+    return false;
+}
+
 OutputStatistics Output::statistics() const noexcept {
     return {};
 }

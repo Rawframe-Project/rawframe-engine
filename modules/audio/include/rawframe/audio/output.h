@@ -62,7 +62,7 @@ enum class OutputState : std::uint8_t {
     Stopped,
     Rendering,
     /// The device stopped by itself (unplugged, taken away): output is
-    /// suspended and the mixer is not rendered. Sounds keep their state.
+    /// suspended, and only `renderLost` renders the mixer.
     Lost,
 };
 
@@ -102,6 +102,10 @@ public:
     void stop() noexcept;
 
     [[nodiscard]] OutputState state() const noexcept;
+    /// While the device is lost, renders `mixer` into `into` in its stead, from
+    /// the owner's thread, so that its sounds go on and end unheard. False, with
+    /// nothing rendered, while a device does it.
+    bool renderLost(Mixer& mixer, std::span<float> into) noexcept;
     /// Read from any thread; each value on its own.
     [[nodiscard]] OutputStatistics statistics() const noexcept;
 
