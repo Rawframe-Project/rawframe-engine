@@ -15,13 +15,20 @@
 #include "rawframe/cook/scene.h"
 #include "rawframe/cook/text.h"
 #include "rawframe/cook/texture.h"
+#include "rawframe/diagnostics/record.h"
+#include "rawframe/diagnostics/router.h"
+#include "rawframe/diagnostics/sink.h"
 #include "rawframe/execution/cancellation.h"
 #include "rawframe/execution/time.h"
 #include "rawframe/game_content/registrar.h"
+#include "rawframe/physics3d/components.h"
 #include "rawframe/physics3d/registrar.h"
 #include "rawframe/render_canvas/registrar.h"
+#include "rawframe/render_scene/components.h"
 #include "rawframe/render_scene/frames.h"
 #include "rawframe/render_scene/registrar.h"
+#include "rawframe/render_scene/scene.h"
+#include "rawframe/schema/registry.h"
 #include "rawframe/test/executors.h"
 #include "rawframe/test/scratch.h"
 #include "rawframe/test/test.h"
@@ -45,6 +52,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rawframe;
@@ -81,6 +89,18 @@ const std::array<composition::RegistrarEntry, 8> kRegistrars = {
     composition::RegistrarEntry{"world_animation", &world_animation::registerParticipants, world_animation::kScopes},
     composition::RegistrarEntry{"render_scene", &render_scene::registerParticipants, render_scene::kScopes},
     composition::RegistrarEntry{"test", &registerReader, world_runtime::kScopes},
+};
+
+/// The pictures a World named that its game does not declare.
+struct Unknown final : diagnostics::Sink {
+    void accept(const diagnostics::Record& record) noexcept override {
+        for (const diagnostics::Field& kField : record.fields) {
+            if (record.identity.code == "picture_unknown" && kField.key.text == "texture") {
+                told += std::string{kField.value.text} + " ";
+            }
+        }
+    }
+    std::string told;
 };
 
 /// Two clients that play side by side, each lent the process's World with the
@@ -283,11 +303,15 @@ RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
     std::filesystem::create_directories(kBase);
     std::ofstream{kBase / "views.kest", std::ios::binary}
         << "module views\n\nimport rawframe.canvas\nimport rawframe.model\n\n"
-           "fn dress(looks: [canvas.Sprite], shapes: [model.Model]) {\n}\n";
+           "fn dress(looks: [canvas.Sprite], shapes: [model.Model], glasses: [model.Mirror], "
+           "rooms: [model.ReflectionProbe]) {\n}\n";
     std::ofstream{kBase / "views.game", std::ios::binary}
         << "program views.kest\n"
+           "physics3d\n"
            "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b01 views.look rawframe.canvas.Sprite\n"
            "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b02 views.shape rawframe.model.Model\n"
+           "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b03 views.glass rawframe.model.Mirror\n"
+           "component 9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b04 views.room rawframe.model.ReflectionProbe\n"
            "layout 2 0 0 0.5 1 0.5 0 0.5 1\n";
     view::PlayerViews views;
     views.window({.width = 1280, .height = 720});
@@ -310,11 +334,15 @@ RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
     }
     execution::ManualClock clock;
     execution::CancellationScope root{clock};
+    Unknown unknown;
+    std::array<diagnostics::Sink*, 1> sinks{&unknown};
+    diagnostics::Router router{diagnostics::RouterSettings{.minimumSeverity = diagnostics::Severity::Warning}, sinks};
     composition::Composition composition{*kPlan,
                                          composition::HostServices{.clock = &clock,
                                                                    .scope = &root,
                                                                    .cpu = &test::cpuExecutor(),
                                                                    .blockingIo = &test::blockingIoExecutor(),
+                                                                   .emitter = router.emitter(),
                                                                    .configuration = &*kConfiguration,
                                                                    .lent = kLending}};
     const result::Status kStarted = composition.start();
@@ -350,6 +378,28 @@ RAWFRAME_TEST(APlayerThatIsInNoWorldHasNoView) {
     RAWFRAME_EXPECT((kViews() == Seen{}));
     playing->owned[0] = *world.create();
     RAWFRAME_EXPECT((kViews() == Seen{true, false, true, false}));
+    // A room high over what the first one looks at is not in its view, so its
+    // picture is not asked for, until a pool below shows it.
+    constexpr auto kShape = schema::ComponentTypeId::fromText("9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b02");
+    constexpr auto kGlass = schema::ComponentTypeId::fromText("9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b03");
+    constexpr auto kRoom = schema::ComponentTypeId::fromText("9d3e61b2-7a4c-4f05-b8e1-2c6a0f9d4b04");
+    const auto kPlace = [&world](world::EntityHandle entity, double y, double z) {
+        RAWFRAME_EXPECT(
+            world.insert(entity, *world.registry().key<physics3d::Pose3D>(), {.y = y, .z = z, .qw = 1}).has_value());
+        return entity;
+    };
+    const auto kGive = [&world](world::EntityHandle entity, schema::ComponentTypeId id, auto value) {
+        RAWFRAME_EXPECT(world.insertErased(entity, *world.registry().find(id), &value).has_value());
+    };
+    kPlace(playing->owned[0], 0, 0);
+    kGive(kPlace(*world.create(), 10, -10),
+          kRoom,
+          render_scene::ReflectionProbe{.halfX = 1, .halfY = 1, .halfZ = 1, .intensity = 1, .environment = 0x600F});
+    RAWFRAME_EXPECT((kViews() == Seen{true, false, true, false}) && unknown.told.empty());
+    const world::EntityHandle kPool = kPlace(*world.create(), 0, 0);
+    kGive(kPool, kShape, render_scene::Model{.mesh = render_scene::kGrid, .scaleX = 40, .scaleZ = 40});
+    kGive(kPool, kGlass, render_scene::Mirror{.resolution = 0.5F});
+    RAWFRAME_EXPECT((kViews() == Seen{true, false, true, false}) && unknown.told == "000000000000600f ");
     // Nor does one outlive the game that showed it.
     composition.stop();
     playing = nullptr;

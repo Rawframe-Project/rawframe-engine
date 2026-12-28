@@ -214,6 +214,10 @@ void ScenePictures::askAll(const SceneFrame& frame) noexcept {
         ask(kDecal.texture);
         ask(kDecal.normal);
     }
+    // A mirror shows rooms that its view does not.
+    if (frame.mirror.has_value() && frame.mirror->frame != nullptr) {
+        askAll(*frame.mirror->frame);
+    }
 }
 
 void ScenePictures::update(std::uint64_t tick) noexcept {

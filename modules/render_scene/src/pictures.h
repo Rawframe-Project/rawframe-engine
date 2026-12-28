@@ -56,7 +56,7 @@ public:
     /// game does not declare, or that cannot be asked for, is none, and is
     /// said so once.
     void ask(std::uint64_t id, bool awaited = true) noexcept;
-    /// Every picture `frame` names.
+    /// Every picture `frame` names, and those its mirror shows.
     void askAll(const SceneFrame& frame) noexcept;
     /// A texture asked for that is still being read, if one is.
     [[nodiscard]] std::optional<std::uint64_t> reading() const noexcept;
