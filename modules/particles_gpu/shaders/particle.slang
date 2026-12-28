@@ -81,7 +81,8 @@ struct View
 // the seconds of a particle's past its streak shows (nought for none), the
 // fewest seconds one lives, and its flipbook's columns and rows; and one
 // where light falls on it, and the share of its life after which the air eats
-// more of a particle, and its body's channel of the thicknesses, and nought
+// more of a particle, or for a surface that it eats nothing of how thick a puff of
+// the smoke about it is, and its body's channel of the thicknesses, and nought
 // for a haze, or one and the share of its light that a surface lets through;
 // and what the air eats: how much at birth, how much more by death, what
 // makes meters cubes of the billows' noise (nought where it eats none), and
@@ -830,7 +831,8 @@ Corner vs(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
             float4(1.25 * float3(signedByte(body, 0u), signedByte(body, 1u), signedByte(body, 2u)), share);
         corner.gone.z = emitter.lit.z;
         // The body's shade counts its puffs as opaque particles are thick.
-        const float thicker = emitter.wear.w > 0.0 ? emitter.wear.w / kColored : 1.0;
+        const float puffs = emitter.lit.w > 0.0 && emitter.wear.w == 0.0 ? emitter.lit.y : emitter.wear.w;
+        const float thicker = puffs > 0.0 ? puffs / kColored : 1.0;
         const float reach = share > 0.0 ? 0.5 * kSpreads * size / share : 0.5 * size;
         // How much of the picture's height it takes.
         const float tall =
@@ -1130,12 +1132,17 @@ float3 facing(Corner corner, float3 way, float open, float shut)
     return mean * (straight + kFromAll * shut);
 }
 
+// What of the sun's light a body keeps from a leaf or a stone in it, or past it, each
+// free path: six tenths over one opaque particle, as its shadow on the ground has it.
+static const float kShadesDeeper = 0.9163 / kColored;
+
 // The light a white particle gives back toward the eye, in physical units: the
 // sun's through its body, by how thick that is here; and the sky's and the
 // ground's from all around, or that of the rooms it is in. `bent` is the normal
 // its material's texture gives, in the particle's own axes (right, up, and
 // toward the eye); a ball's where it has none. A `surface` is no steam: `beyond`
-// of the light on its one side comes out of the other, as of a thin leaf.
+// of the light on its one side comes out of the other, as of a thin leaf, and of its
+// effect's steam it takes the shade alone.
 float3 lightOn(Corner corner, float3 bent, float thick, bool surface, float beyond)
 {
     const float away = max(length(corner.placed), 1e-6);
@@ -1166,8 +1173,10 @@ float3 lightOn(Corner corner, float3 bent, float thick, bool surface, float beyo
     // eye's way before the particle, so by any three ways the same share nearer.
     const float before = kSeenOn * corner.soft * sqrt(max(1.0 - dot(corner.shape, corner.shape), 0.0));
     const float3 face = corner.sunward * (1.0 - before / away);
-    const float given = surface ? (max(faced, 0.0) * (1.0 - beyond) + max(-faced, 0.0) * beyond) / 3.14159265
-                                : sunThrough(thick, sunDeep(face, corner.sunken, corner.gone.z), -dot(toEye, toSun), faced);
+    const float deep = sunDeep(face, corner.sunken, corner.gone.z);
+    const float given = surface ? (max(faced, 0.0) * (1.0 - beyond) + max(-faced, 0.0) * beyond) / 3.14159265 *
+                                      exp(-kShadesDeeper * deep)
+                                : sunThrough(thick, deep, -dot(toEye, toSun), faced);
     const float3 sun = view.light.sun.rgb * (given * corner.lit.x);
     // In a body what lies behind it, as the eye sees it, shines on through: the
     // rest is what falls on its face.

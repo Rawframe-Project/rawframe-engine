@@ -998,6 +998,39 @@ RAWFRAME_TEST(ThinSteamShinesAgainstTheSunAndThickWithIt) {
     const int kWithin = kInside(16, false, 3);
     const int kStone = kInside(16, false, 0, true);
     const int kStoneWithin = kInside(16, false, 3, true);
+    // A stone with smoke of its effect between it and the sun, or past it: each
+    // opaque particle on the way takes six tenths.
+    const auto kStoneIn = [&](std::uint32_t puffs, float toward, bool inView = true) {
+        SceneFrame given = seen(render_scene::sceneBlobOf(material::blobOf(white)), 0, 3);
+        given.shadows.count = 0;
+        given.lights.toSun = kBack;
+        given.lights.sun = {30000, 30000, 30000};
+        given.lights.sky = {0, 0, 0};
+        given.lights.ground = {0, 0, 0};
+        given.particles.emitters[0].lit = true;
+        given.particles.emitters.push_back(given.particles.emitters[0]);
+        given.particles.emitters[0].surface = true;
+        given.particles.emitters[1].first = 1;
+        given.particles.emitters[1].count = puffs;
+        particles::ParticleRecord record = given.particles.records[0];
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            record.place.at(axis) += toward * kBack.at(axis);
+        }
+        given.particles.records.resize(1 + puffs, record);
+        if (!inView) {
+            given.particles.unseen = {given.particles.emitters[1]};
+            given.particles.emitters.pop_back();
+        }
+        const auto kPixels =
+            litWith(**framer, **made, given, kMeshes, &render_scene_gpu::RendererStatistics::emittersDrawn);
+        return kPixels.has_value() ? lightAt(*kPixels, 32, 32)[0] : -1;
+    };
+    const float kInTheOpen = kStoneIn(1, -30);
+    const float kBehindOne = kStoneIn(1, 10) / kInTheOpen;
+    const float kBehindTwo = kStoneIn(2, 10) / kInTheOpen;
+    const float kUnderUnseen = kStoneIn(1, 10, false) / kInTheOpen;
+    RAWFRAME_EXPECT(std::abs(kUnderUnseen - kBehindOne) < 0.01F);
+    RAWFRAME_EXPECT(kInTheOpen > 0.1F && std::abs(kBehindOne - 0.4F) < 0.08F && std::abs(kBehindTwo - 0.16F) < 0.05F);
     // A fifth as opaque is a fifth as deep, as it is a fifth as thick.
     const auto kFaint = [&](float opacity, float thickness) {
         material::Material faint = white;

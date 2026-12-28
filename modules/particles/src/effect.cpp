@@ -367,6 +367,8 @@ std::uint64_t cellsOf(const vfx::Vfx& effect, const Seen& seen, Shading shading)
     // is drawn into, in cells cleared and summed: as measured.
     constexpr double kAParticle = 350;
     constexpr double kACell = 0.6;
+    // And one that only reads the sky's.
+    constexpr double kAReader = 100;
     // The cells of a cover's side no body reaches (Maul VFX's border).
     constexpr std::int32_t kFree = 7;
     const std::array<CoverSize, kCoverCount> kSizes = coversOf(effect);
@@ -378,7 +380,9 @@ std::uint64_t cellsOf(const vfx::Vfx& effect, const Seen& seen, Shading shading)
         each += kACell * (side - kFree) * (side - kFree);
     }
     for (std::size_t at = 0; at < effect.emitters.size(); ++at) {
-        cells += (seen.lit >> at & 1U) != 0 ? each * effect.emitters[at].capacity : 0;
+        const bool kClear = (seen.clear >> at & 1U) != 0;
+        const double kEach = kClear ? kAReader : (seen.lit >> at & 1U) != 0 ? each : 0;
+        cells += kEach * effect.emitters[at].capacity;
     }
     return static_cast<std::uint64_t>(cells);
 }
@@ -418,7 +422,9 @@ mvfxResult createEffect(
         emitters.push_back(emitterOf(effect.emitters[at], wearsApart(effect, at), seen.sorted, held));
     }
     for (std::size_t at = 0; at < emitters.size(); ++at) {
-        if ((seen.lit >> at & 1U) != 0) {
+        if ((seen.clear >> at & 1U) != 0) {
+            emitters[at].cover = {.covers = 1U << kSkysCover, .opacity = 0};
+        } else if ((seen.lit >> at & 1U) != 0) {
             emitters[at].cover = {.covers = (1U << kCoverCount) - 1, .opacity = kCovers};
         }
     }

@@ -13,7 +13,8 @@ namespace rawframe::particles_gpu {
 /// streak shows, the fewest seconds one lives, and its flipbook's columns
 /// and rows; one where light falls on it, and up to one more by how much of its large
 /// ones is drawn at half the side, and the share of its life after
-/// which the air eats more of it, and its body's channel, and nought for a
+/// which the air eats more of it, or for a surface that it eats nothing of how thick
+/// a puff of the smoke about it is, and its body's channel, and nought for a
 /// haze, or one and the share of its light that a surface lets through; and
 /// what the air eats: at birth, by how much more at death, cubes of the
 /// billows' noise a meter (nought where it eats none), and how thick a
