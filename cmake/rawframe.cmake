@@ -199,7 +199,7 @@ option(RAWFRAME_PRECOMPILE "Read the standard library's headers from a file pars
 set(RAWFRAME_PRECOMPILED "")
 if(RAWFRAME_PRECOMPILE)
     # ccache keeps nothing that reads a parsed file unless told that the macros
-    # of one may go unlooked at: they are in the text its name is made from.
+    # of one may go unlooked at: they are in the files its name is made from.
     if(CMAKE_CXX_COMPILER_LAUNCHER STREQUAL "ccache")
         set(CMAKE_CXX_COMPILER_LAUNCHER ccache sloppiness=pch_defines,time_macros)
     endif()
@@ -211,11 +211,24 @@ if(RAWFRAME_PRECOMPILE)
     if("$ENV{RAWFRAME_LINE_TABLES}" AND rawframe_config MATCHES "^(DEBUG|RELWITHDEBINFO)$")
         list(APPEND rawframe_precompile_flags -g1)
     endif()
-    # Every line it is made of, macros included.
+    # Each file it is made of, to the byte. Clang does not look whether a system
+    # header is still the one it parsed, so a tree configures itself again where
+    # one has changed, and then reads another parsed file.
     execute_process(
-        COMMAND "${CMAKE_CXX_COMPILER}" ${rawframe_precompile_flags} -E -P -dD -x c++-header
+        COMMAND "${CMAKE_CXX_COMPILER}" ${rawframe_precompile_flags} -M -x c++-header
                 "${PROJECT_SOURCE_DIR}/cmake/precompiled.h"
-        OUTPUT_VARIABLE rawframe_precompile_text COMMAND_ERROR_IS_FATAL ANY)
+        OUTPUT_VARIABLE rawframe_precompile_read COMMAND_ERROR_IS_FATAL ANY)
+    string(REGEX REPLACE "^[^:]*:" "" rawframe_precompile_read "${rawframe_precompile_read}")
+    string(REPLACE "\\\n" " " rawframe_precompile_read "${rawframe_precompile_read}")
+    separate_arguments(rawframe_precompile_read UNIX_COMMAND "${rawframe_precompile_read}")
+    set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rawframe_precompile_read})
+    set(rawframe_precompile_text "")
+    foreach(each IN LISTS rawframe_precompile_read)
+        file(SHA256 "${each}" digest)
+        # Ours lies in another folder in each tree, and is copied beside it.
+        string(REPLACE "${PROJECT_SOURCE_DIR}/" "" each "${each}")
+        string(APPEND rawframe_precompile_text "${each} ${digest}\n")
+    endforeach()
     execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --version OUTPUT_VARIABLE rawframe_precompile_compiler)
     string(SHA256 rawframe_precompile_key
            "${rawframe_precompile_compiler}${rawframe_precompile_flags}${rawframe_precompile_text}")
@@ -256,9 +269,12 @@ endfunction()
 # Declares one module. Checks its dependencies against tools/modules.txt so a
 # boundary cannot be crossed by editing a CMakeLists.txt alone.
 #
+# AS_IT_IS where a source has options of its own that the parsed standard
+# library (rawframe_precompile) does not agree with.
+#
 #   rawframe_module(NAME base SOURCES src/a.cpp DEPS other)
 function(rawframe_module)
-    cmake_parse_arguments(arg "" "NAME" "SOURCES;DEPS" ${ARGN})
+    cmake_parse_arguments(arg "AS_IT_IS" "NAME" "SOURCES;DEPS" ${ARGN})
     if(NOT RAWFRAME_KNOWN_MODULE_${arg_NAME})
         message(FATAL_ERROR "module '${arg_NAME}' is not listed in tools/modules.txt")
     endif()
@@ -276,7 +292,9 @@ function(rawframe_module)
     foreach(dep IN LISTS arg_DEPS)
         target_link_libraries(${target} PUBLIC rawframe::${dep})
     endforeach()
-    rawframe_precompile(${target})
+    if(NOT arg_AS_IT_IS)
+        rawframe_precompile(${target})
+    endif()
 endfunction()
 
 # Gives a Windows program UTF-8 as its code page: its arguments, its
