@@ -41,6 +41,12 @@ void stopProgram(mwinContext* /*context*/, mwinResult /*status*/, void* user) {
     }
 }
 
+/// 0xRRGGBB as Maul Window's own, whose 0 is the platform's: black, and on the
+/// web the page behind.
+std::uint32_t opaque(std::uint32_t background) noexcept {
+    return background != 0 ? (background << 8U) | 0xFFU : 0;
+}
+
 mwinLimits toMaul(const Limits& limits, mwinLimits defaults) noexcept {
     defaults.windows = limits.windows;
     defaults.requestsPerWindow = limits.requestsPerWindow;
@@ -191,6 +197,7 @@ result::Result<WindowId> Windows::create(const WindowSettings& settings) {
     def.size = {.width = settings.size.width, .height = settings.size.height};
     def.mode = toMaul(settings.mode);
     def.visible = settings.visible;
+    def.background = opaque(settings.background);
     def.style = static_cast<mwinWindowStyle>(mwin_styleDecorated | (settings.resizable ? mwin_styleResizable : 0));
     if (settings.owner.valid()) {
         def.owner = toMaul(settings.owner);
@@ -441,6 +448,13 @@ result::Result<RequestId> Windows::requestIcon(WindowId window, std::span<const 
     const mwinResult kStatus = mwinWindow_RequestIcon(
         platform_->context, toMaul(window), made.data(), static_cast<std::uint32_t>(made.size()), &request);
     return requested(kStatus, request, "an icon request");
+}
+
+result::Result<RequestId> Windows::requestBackground(WindowId window, std::uint32_t background) {
+    mwinRequestId request{};
+    const mwinResult kStatus =
+        mwinWindow_RequestBackground(platform_->context, toMaul(window), opaque(background), &request);
+    return requested(kStatus, request, "a background request");
 }
 
 result::Result<RequestId> Windows::requestClipboardWrite(WindowId window, std::string_view text) {

@@ -45,7 +45,7 @@ export function maulWindowImports(exports) {{
     }};
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
-    // As Emscripten's: the text at a pointer, up to a NUL or the most
+    // What Emscripten's gives, in code of our own: the text at a pointer, up to a NUL or the most
     // bytes given, or all of those with `ignoreNul`.
     const UTF8ToString = (pointer, most, ignoreNul) => {{
         refresh();
@@ -60,7 +60,7 @@ export function maulWindowImports(exports) {{
         return decoder.decode(HEAPU8.subarray(pointer, end));
     }};
     const lengthBytesUTF8 = text => encoder.encode(text).length;
-    // As Emscripten's: at most `capacity` bytes with the NUL, never part
+    // What Emscripten's gives, in code of our own: at most `capacity` bytes with the NUL, never part
     // of a character; returns the bytes written before the NUL.
     const stringToUTF8 = (text, pointer, capacity) => {{
         refresh();

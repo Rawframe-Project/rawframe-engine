@@ -1,7 +1,13 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2014 The Chromium Authors
 //
 // Android's pointers as the contract's records (android_motion.h).
+//
+// Theirs: the steps from a pen's tilt and orientation to its tilts toward
+// x and y, from Chromium's ui/events/android/motion_event_android.cc.
+// Ours: all the rest, the values' repair before those steps included.
+// Their license is in LICENSES/BSD-3-Clause-chromium.txt.
 
 #include "android_motion.h"
 
@@ -132,7 +138,7 @@ static void PostPen(mwinContext* context, uint32_t slot, const mwinAndroidPointe
                     const mwinAndroidMotion* motion, const mwinAndroidPointer* pointer,
                     mwinEventKind type, mwinPenButton button)
 {
-    // As Chromium turns Android's tilt and orientation into tilts toward
+    // Chromium's steps from Android's tilt and orientation to tilts toward
     // x and y.
     float across = sinf(pointer->tilt);
     // Lying flat, the cosine's rounding may fall below 0, past 90 degrees.

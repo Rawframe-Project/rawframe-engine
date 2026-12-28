@@ -579,6 +579,22 @@ RAWFRAME_TEST(a_dialog_that_gives_no_paths_says_why) {
     RAWFRAME_EXPECT(kMany.size() == 1 && kMany[0].paths.empty() && kMany[0].failure == Failure::TooMany);
 }
 
+RAWFRAME_TEST(a_window_background_is_a_color) {
+    for (const auto& [kValue, kTaken] :
+         {std::pair{"#a9a2a3", true}, std::pair{"a9a2a3", false}, std::pair{"#a9a2a3ff", false}}) {
+        auto configuration = composition::Configuration::parse(
+            std::string{"host.maximum_iterations = 1\nwindow.background = "} + kValue + "\n");
+        RAWFRAME_EXPECT(configuration.has_value());
+        if (!configuration.has_value()) {
+            return;
+        }
+        window_host::WindowHost player{
+            host::HostRequest{.role = composition::TargetRole::Client, .configuration = &*configuration}, {}};
+        Counted counted{player};
+        RAWFRAME_EXPECT(window::testing::run(counted, window::RunSettings{}).has_value() == kTaken);
+    }
+}
+
 // A shipping build refuses `host.drawing_ms`.
 #if !RAWFRAME_SHIPPING
 RAWFRAME_TEST(slow_iterations_one_a_frame) {

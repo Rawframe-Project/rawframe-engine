@@ -75,9 +75,10 @@ struct mwinMacPlatform
     // UTF-8: limits' textBytesPerWindow of each.
     uint16_t* imeUnits;
     char* imeBytes;
-    // What calls the program's frames: a display link, or a timer before
-    // macOS 14, and the object they call.
-    id driver;
+    // What calls the program's frames: a display link from macOS 14 on, a
+    // timer while there is none or it is silent, and the object they call.
+    id link;
+    NSTimer* timer;
     id stepper;
     id screensObserver;
     // The current keyboard input source (a TISInputSourceRef, held), what

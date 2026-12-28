@@ -50,6 +50,8 @@ if (adapter === null) {
 const setup = await (await fetch('play.json', { cache: 'no-store' })).json();
 // The game's title from the start, while the rest is still fetched.
 document.title = setup.title ?? document.title;
+// And the color of its loading, until the window has it.
+document.body.style.background = setup.background ?? '';
 const pinned = await fetch('fingerprint', { cache: 'no-store' });
 const transport = new PageTransport({ certificateHashes: pinned.ok ? [(await pinned.text()).trim()] : [] });
 const client = await WebClient.load(await WebAssembly.compileStreaming(fetch('client.wasm')),
@@ -80,6 +82,9 @@ window.rawframeGpuErrors = async () => {
 };
 window.rawframeSound = () => ({ frames: sound.frames, peak: sound.peak, state: sound.context.state });
 const watch = () => {
+    if (document.querySelector('canvas') !== null) {
+        document.body.style.background = '';
+    }
     const code = client.ended();
     if (code === null) {
         requestAnimationFrame(watch);

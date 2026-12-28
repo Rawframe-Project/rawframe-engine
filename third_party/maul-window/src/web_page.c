@@ -93,6 +93,54 @@ EM_JS(void, mwinWebAttach, (mwinContext* context, mwinWebLifecycle lifecycle), {
     // canvas's new pixels, whichever the browser reports first, and at
     // each pump for a browser that reports none.
     state.ratio = devicePixelRatio;
+    // What no style sizes of a canvas's box follows its drawing buffer, and
+    // the buffer the box, without end. So the canvas's natural size and
+    // proportions stay those of the buffer the page gave it: by a rule that
+    // sizes nothing itself, of no specificity and in a layer before the
+    // page's own, whose sizes all win. A browser without
+    // contain-intrinsic-size gets a width that they beat too.
+    state.hold = entry => {
+        const [width, height] = entry.given;
+        const rule = body => ':where(' + entry.name + ') { aspect-ratio: auto ' + width + ' / ' +
+                             height + '; ' + body + ' }';
+        const natural = rule('contain: size; contain-intrinsic-size: ' + width + 'px ' + height +
+                             'px;');
+        const known = '(contain-intrinsic-size: 1px 1px)';
+        const text = '@layer maul-window { @supports ' + known + ' { ' + natural +
+                     ' } @supports not ' + known + ' { ' + rule('width: ' + width + 'px;') +
+                     ' } }';
+        const style = document.createElement('style');
+        document.head.prepend(style);
+        entry.release = () => style.remove();
+        try {
+            style.sheet.insertRule(text);
+        } catch (error) {
+            // The page's policy allows no style element, or the browser knows
+            // no layers. One with no sheets of a script's own is left without
+            // the rule.
+            style.remove();
+            if (!document.adoptedStyleSheets) {
+                return;
+            }
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(text);
+            document.adoptedStyleSheets = [sheet, ...document.adoptedStyleSheets];
+            entry.release = () => {
+                document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
+            };
+        }
+    };
+    // Gives a canvas back to the page: its style, and where the box would
+    // follow the buffer now, or cannot be seen, the buffer's size.
+    state.giveBack = entry => {
+        const canvas = entry.canvas;
+        canvas.style.cssText = entry.style;
+        const [width, height] = [canvas.clientWidth, canvas.clientHeight];
+        entry.release();
+        if (width === 0 || canvas.clientWidth !== width || canvas.clientHeight !== height) {
+            [canvas.width, canvas.height] = entry.given;
+        }
+    };
     // A canvas's drawing buffer in the pixels of its CSS box; the
     // browser's count of them where it agrees with the ratio (headless
     // Chrome's does not when it emulates one).
@@ -105,8 +153,7 @@ EM_JS(void, mwinWebAttach, (mwinContext* context, mwinWebLifecycle lifecycle), {
         entry.width = width;
         entry.height = height;
         if (pixelWidth > 0 && pixelHeight > 0) {
-            entry.canvas.width = pixelWidth;
-            entry.canvas.height = pixelHeight;
+            entry.pixels = [pixelWidth, pixelHeight];
             push(1, slot, 0, width, height, pixelWidth, pixelHeight);
         }
         entry.place();
@@ -149,7 +196,7 @@ EM_JS(void, mwinWebAttach, (mwinContext* context, mwinWebLifecycle lifecycle), {
         if (entry.made) {
             entry.canvas.remove();
         } else {
-            entry.canvas.style.cssText = entry.style;
+            state.giveBack(entry);
         }
         state.canvases[slot] = null;
     };
@@ -196,8 +243,9 @@ EM_JS(int, mwinWebOpenCanvas, (const mwinContext* context, uint32_t slot, const 
     if (!(canvas instanceof HTMLCanvasElement)) {
         return -1;
     }
-    const entry = {canvas, made, style: canvas.style.cssText, fullscreen: false, lost: false,
-                   listeners: []};
+    const entry = {canvas, made, style: canvas.style.cssText,
+                   background: canvas.style.backgroundColor, fullscreen: false, lost: false,
+                   given: [canvas.width, canvas.height], listeners: []};
     if (!canvas.id) {
         canvas.id = 'mwin-' + context + '-' + slot;
     }
@@ -207,6 +255,7 @@ EM_JS(int, mwinWebOpenCanvas, (const mwinContext* context, uint32_t slot, const 
         return -1;
     }
     const name = '#' + CSS.escape(canvas.id);
+    entry.name = name;
     const suffix = '-accessibility';
     if (lengthBytesUTF8(name + suffix) + 1 > capacity) {
         return -1;
@@ -222,6 +271,12 @@ EM_JS(int, mwinWebOpenCanvas, (const mwinContext* context, uint32_t slot, const 
         canvas.tabIndex = 0;
     }
     canvas.style.touchAction = 'none';
+    if (!made) {
+        state.hold(entry);
+    }
+    // Before it is hidden, which leaves it no box.
+    entry.width = canvas.clientWidth || width;
+    entry.height = canvas.clientHeight || height;
     if (!visible) {
         canvas.style.display = 'none';
     }
@@ -261,8 +316,6 @@ EM_JS(int, mwinWebOpenCanvas, (const mwinContext* context, uint32_t slot, const 
             target.removeEventListener('focusout', entry.focusOut);
         }
     });
-    entry.width = canvas.clientWidth || width;
-    entry.height = canvas.clientHeight || height;
     canvas.width = Math.max(1, Math.round(entry.width * devicePixelRatio));
     canvas.height = Math.max(1, Math.round(entry.height * devicePixelRatio));
     HEAPF32.set([entry.width, entry.height, canvas.width, canvas.height], box >> 2);
@@ -303,6 +356,22 @@ EM_JS(void, mwinWebSetSize, (const mwinContext* context, uint32_t slot, float wi
     canvas.style.height = height + 'px';
 });
 
+// A new size empties the drawing buffer, so the canvas keeps its picture
+// until the program is about to draw the next.
+EM_JS(void, mwinWebFitCanvas, (const mwinContext* context, uint32_t slot), {
+    const state = Module.mwinWeb.get(context);
+    const entry = state.canvases[slot];
+    if (!entry || !entry.pixels) {
+        return;
+    }
+    const [width, height] = entry.pixels;
+    entry.pixels = null;
+    if (entry.canvas.width !== width || entry.canvas.height !== height) {
+        entry.canvas.width = width;
+        entry.canvas.height = height;
+    }
+});
+
 EM_JS(void, mwinWebSetVisible, (const mwinContext* context, uint32_t slot, bool visible), {
     const entry = Module.mwinWeb.get(context).canvases[slot];
     entry.canvas.style.display = visible ? 'block' : 'none';
@@ -311,6 +380,13 @@ EM_JS(void, mwinWebSetVisible, (const mwinContext* context, uint32_t slot, bool 
 
 EM_JS(void, mwinWebSetOpacity, (const mwinContext* context, uint32_t slot, float opacity), {
     Module.mwinWeb.get(context).canvases[slot].canvas.style.opacity = opacity;
+});
+
+// Unsigned: a color of 0x80000000 and more comes as a negative number.
+EM_JS(void, mwinWebSetBackground, (const mwinContext* context, uint32_t slot, uint32_t color), {
+    const entry = Module.mwinWeb.get(context).canvases[slot];
+    entry.canvas.style.backgroundColor =
+        color === 0 ? entry.background : '#' + (color >>> 0).toString(16).padStart(8, '0');
 });
 
 // The focus within the window stays where it is: in the text field, or

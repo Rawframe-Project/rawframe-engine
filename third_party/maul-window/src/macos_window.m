@@ -319,6 +319,14 @@ static void Establish(mwinMacPlatform* platform, uint32_t slot)
     PostMove(platform, slot);
 }
 
+static void SetBackground(NSWindow* window, uint32_t color)
+{
+    window.backgroundColor = [NSColor colorWithSRGBRed:(CGFloat)(color >> 24) / 255.0
+                                                 green:(CGFloat)((color >> 16) & 0xFFu) / 255.0
+                                                  blue:(CGFloat)((color >> 8) & 0xFFu) / 255.0
+                                                 alpha:1.0];
+}
+
 void mwinMacCreateWindow(mwinContext* context, uint32_t slot)
 {
     mwinMacPlatform* platform = mwinMacPlatformOf(context);
@@ -342,7 +350,7 @@ void mwinMacCreateWindow(mwinContext* context, uint32_t slot)
         // Before the first picture, as on the other platforms, where AppKit
         // would show the system's window color. The window's rather than the
         // layer's: a program that makes the window see-through clears it.
-        made.backgroundColor = NSColor.blackColor;
+        SetBackground(made, core->def.background);
         made.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
         if (core->def.kind == mwin_windowNormal)
         {
@@ -522,6 +530,9 @@ static int CarryOut(mwinContext* context, uint32_t slot, const mwinRequest* requ
                                 request->value.aspect.height);
     case mwin_requestOpacity:
         return mwinMacSetOpacity(platform, slot, request->value.opacity);
+    case mwin_requestBackground:
+        SetBackground(window->window, request->value.background);
+        return mwin_outcomeDone;
     case mwin_requestAccessibilityRoot:
         return mwinMacSetAccessibilityRoot(platform, slot, (id)request->value.root);
     case mwin_requestHitRegions:

@@ -221,6 +221,7 @@ extern "C"
         mwin_requestPrimaryRead = 28,
         mwin_requestTextInputCaret = 29,
         mwin_requestDeviceMotion = 30,
+        mwin_requestBackground = 31,
     };
 
     // How a request ended.

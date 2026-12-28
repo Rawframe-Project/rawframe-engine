@@ -222,6 +222,12 @@ void mwinSubmitRequest(mwinContext* context, uint32_t slot, int32_t request,
     context->backend->submit(context, slot, (uint32_t)request);
 }
 
+// Whether a background is a color nothing shows through, or 0 for none.
+MWIN_NODISCARD static bool IsBackground(uint32_t color)
+{
+    return color == 0 || (color & 0xFFu) == 0xFFu;
+}
+
 // A def's status: mwin_errorCapacity for a title past the titleBytes
 // limit, mwin_errorLimit for a canvas selector past its named bound,
 // mwin_errorInvalid for anything else wrong.
@@ -230,7 +236,7 @@ static mwinResult CheckDef(const mwinContext* context, const mwinWindowDef* def)
     bool popup = def->kind != mwin_windowNormal;
     bool valid = def->cookie == WINDOW_DEF_COOKIE && IsPositive(def->size) &&
                  (uint32_t)def->mode <= mwin_modeMaximized && def->style <= ALL_STYLES &&
-                 (uint32_t)def->kind <= mwin_windowTooltip &&
+                 (uint32_t)def->kind <= mwin_windowTooltip && IsBackground(def->background) &&
                  (!popup || (def->owner.index1 != 0 && def->mode == mwin_modeWindowed &&
                              isfinite(def->position.x) && isfinite(def->position.y)));
     if (!valid)
@@ -651,6 +657,29 @@ mwinResult mwinWindow_RequestOpacity(mwinContext* context, mwinWindowId window, 
     if (status == mwin_success)
     {
         context->windows[slot].requests[request].value.opacity = opacity;
+        mwinSubmitRequest(context, slot, request, requestOut);
+    }
+    return status;
+}
+
+mwinResult mwinWindow_RequestBackground(mwinContext* context, mwinWindowId window,
+                                        uint32_t background, mwinRequestId* requestOut)
+{
+    mwinClearOut(requestOut, sizeof *requestOut);
+    if (mwinIsBusy(context))
+    {
+        return mwinBusy(context);
+    }
+    if (!IsBackground(background))
+    {
+        return mwinMisuse(context);
+    }
+    uint32_t slot = 0;
+    int32_t request = 0;
+    mwinResult status = mwinBeginRequest(context, window, mwin_requestBackground, &slot, &request);
+    if (status == mwin_success)
+    {
+        context->windows[slot].requests[request].value.background = background;
         mwinSubmitRequest(context, slot, request, requestOut);
     }
     return status;

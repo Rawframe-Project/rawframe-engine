@@ -22,10 +22,10 @@ extern "C"
 #define MWIN_VERSION_MAJOR 0
 // x-release-please-end
 // x-release-please-start-minor
-#define MWIN_VERSION_MINOR 17
+#define MWIN_VERSION_MINOR 18
 // x-release-please-end
 // x-release-please-start-patch
-#define MWIN_VERSION_PATCH 4
+#define MWIN_VERSION_PATCH 1
 // x-release-please-end
 
 // The binary interface a program is built for: the whole version before

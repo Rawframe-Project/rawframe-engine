@@ -1,8 +1,10 @@
 #include "rawframe/window_host/window_host.h"
 
 #include "icon.h"
+#include "rawframe/base/hex64.h"
 #include "rawframe/base/platform.h"
 #include "rawframe/input_kest/sources.h"
+#include "rawframe/window/errors.h"
 
 #include <algorithm>
 #include <chrono>
@@ -571,6 +573,25 @@ result::Status WindowHost::start(window::Windows& windows) {
         if (settings_.preview != nullptr) {
             settings_.preview->showEdited(kEdited);
         }
+        // What it shows until the loading is drawn, as an export gives it: the
+        // ground of that.
+        if (const auto kColor = kConfiguration->text("window.background")) {
+            const auto kRead = kColor->size() == 7 && kColor->front() == '#'
+                                   ? base::parseHex64(std::string(10, '0') + std::string{kColor->substr(1)})
+                                   : std::nullopt;
+            if (!kRead.has_value()) {
+                return std::unexpected<result::Error>{
+                    result::fail(result::ErrorClass::InvalidArgument,
+                                 window::kWindowDomain,
+                                 code(window::WindowError::Invalid),
+                                 "a window's background is # and six lowercase hexadecimal digits, #rrggbb")
+                        .error()
+                        .withContext("key", "window.background")
+                        .withContext("value", *kColor)};
+            }
+            made.background = static_cast<std::uint32_t>(*kRead);
+            loadingColor_ = made.background != 0;
+        }
         // A game's own name over its window, as an export gives it.
         if (const auto kTitle = kConfiguration->text("window.title")) {
             made.title = std::string{*kTitle};
@@ -683,6 +704,12 @@ window::FrameOutcome WindowHost::frame(window::Windows& windows) {
             }
         }
     }
+    // The game's own pictures may be dark where its loading is light.
+    if (loadingColor_ && loadingSeen_ && !covering_.covers()) {
+        loadingColor_ = false;
+        static_cast<void>(windows.requestBackground(window_, 0));
+    }
+    loadingSeen_ = loadingSeen_ || covering_.covers();
     // Where the pointer is once the game is no longer covered.
     if (!covering_.covers() && pointerCovered_.has_value()) {
         injected_.push_front(*std::exchange(pointerCovered_, std::nullopt));

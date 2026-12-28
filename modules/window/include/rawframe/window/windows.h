@@ -58,6 +58,11 @@ struct WindowSettings {
     Mode mode = Mode::Windowed;
     bool visible = true;
     bool resizable = true;
+    /// What it shows where it holds no picture, 0xRRGGBB in sRGB, until
+    /// `requestBackground`: black unless the program knows what its first will
+    /// be. Wayland shows no window before that, and on Android the activity's
+    /// theme decides.
+    std::uint32_t background = 0;
     /// The window it belongs to, or none: an owned window stays above its
     /// owner and is destroyed with it, as an editor's panels apart are.
     WindowId owner{};
@@ -255,6 +260,10 @@ public:
     /// nearest; none for the platform's own. The web and Wayland
     /// compositors without toplevel icons answer Unsupported.
     [[nodiscard]] result::Result<RequestId> requestIcon(WindowId window, std::span<const IconImage> images);
+    /// What the window shows where it holds no picture, as
+    /// `WindowSettings::background`, which this takes the place of. Android and
+    /// Wayland answer Unsupported.
+    [[nodiscard]] result::Result<RequestId> requestBackground(WindowId window, std::uint32_t background);
     /// What a file dialog completed Done with.
     [[nodiscard]] result::Result<DialogFiles> dialogFiles(RequestId request) const;
     /// Puts UTF-8 `text` on the clipboard, and asks for the clipboard's

@@ -702,7 +702,7 @@ if(MAUL_WINDOW_BUILD_TESTS)
         # Objective-C, to make the NSEvents AppKit would deliver and call
         # the view as an input method would.
         foreach(name macos_input macos_ime macos_pen macos_drop macos_dialog macos_system
-                     macos_owned macos_chrome macos_access macos_occlusion)
+                     macos_owned macos_chrome macos_access macos_occlusion macos_frames)
             add_executable(test_${name} test/test_${name}.m)
             target_link_libraries(test_${name} PRIVATE maul-window "-framework AppKit"
                                   "-framework Carbon" "-framework UniformTypeIdentifiers")
@@ -715,7 +715,8 @@ if(MAUL_WINDOW_BUILD_TESTS)
         endforeach()
         target_link_libraries(test_macos_occlusion PRIVATE "-framework IOKit")
         set(MWIN_MACOS_TESTS macos macos_input macos_ime macos_pen macos_services macos_drop
-            macos_dialog macos_system macos_owned macos_chrome macos_access macos_occlusion)
+            macos_dialog macos_system macos_owned macos_chrome macos_access macos_occlusion
+            macos_frames)
         if(MAUL_WINDOW_GAMEPAD)
             list(APPEND MWIN_MACOS_TESTS macos_gamepad)
         endif()
