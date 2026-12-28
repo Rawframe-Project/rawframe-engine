@@ -325,6 +325,22 @@ static void Ask(maudPulse* pulse, pa_operation* operation)
     }
 }
 
+// Notes that a sink or source came or went, so that PipeWire's server
+// is asked its defaults again once the devices stay unchanged.
+static void DevicesChanged(maudPulse* pulse)
+{
+    maudPulseCheck* check = &pulse->check;
+    if (!pulse->onPipewire)
+    {
+        return;
+    }
+    check->changedAt = maudPulseNow();
+    if (check->firstChangeAt == 0)
+    {
+        check->firstChangeAt = check->changedAt;
+    }
+}
+
 static void OnSubscription(pa_context* context, pa_subscription_event_type_t event, uint32_t index,
                            void* user)
 {
@@ -356,6 +372,10 @@ static void OnSubscription(pa_context* context, pa_subscription_event_type_t eve
     else
     {
         Ask(pulse, pulse->api.contextGetSourceInfoByIndex(context, index, OnSourceChanged, pulse));
+    }
+    if (type == PA_SUBSCRIPTION_EVENT_NEW || type == PA_SUBSCRIPTION_EVENT_REMOVE)
+    {
+        DevicesChanged(pulse);
     }
 }
 
@@ -410,8 +430,92 @@ MAUD_NODISCARD static bool Connect(maudPulse* pulse)
            0;
 }
 
+// The check's connection answered, or failed: the pump drops it.
+static void OnCheckServer(pa_context* context, const pa_server_info* info, void* user)
+{
+    (void)context;
+    maudPulse* pulse = user;
+    if (info != nullptr)
+    {
+        ApplyServer(pulse, info);
+    }
+    pulse->check.answered = true;
+}
+
+static void OnCheckState(pa_context* context, void* user)
+{
+    maudPulse* pulse = user;
+    pa_context_state_t state = pulse->api.contextGetState(context);
+    if (state == PA_CONTEXT_READY)
+    {
+        Ask(pulse, pulse->api.contextGetServerInfo(context, OnCheckServer, pulse));
+    }
+    else if (state == PA_CONTEXT_FAILED || state == PA_CONTEXT_TERMINATED)
+    {
+        pulse->check.answered = true;
+    }
+}
+
+static void DropCheck(maudPulse* pulse)
+{
+    maudPulseCheck* check = &pulse->check;
+    if (check->context != nullptr)
+    {
+        pulse->api.contextSetStateCallback(check->context, nullptr, nullptr);
+        pulse->api.contextDisconnect(check->context);
+        pulse->api.contextUnref(check->context);
+        check->context = nullptr;
+    }
+    check->answered = false;
+}
+
+// Connects the check: a new client of PipeWire's server, whose defaults
+// that server reads anew for it.
+static void StartCheck(maudPulse* pulse)
+{
+    maudPulseCheck* check = &pulse->check;
+    check->changedAt = 0;
+    check->firstChangeAt = 0;
+    check->answered = false;
+    check->context = pulse->api.contextNew(pulse->api.mainloopGetApi(pulse->loop), "Maul Audio");
+    if (check->context == nullptr)
+    {
+        return;
+    }
+    pulse->api.contextSetStateCallback(check->context, OnCheckState, pulse);
+    if (pulse->api.contextConnect(check->context, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0)
+    {
+        DropCheck(pulse);
+    }
+}
+
+// Asks the defaults again once the devices changed and then stayed
+// unchanged long enough (or changed on for too long), and drops the
+// check's connection once it has answered.
+static void FollowDefaults(maudPulse* pulse)
+{
+    maudPulseCheck* check = &pulse->check;
+    if (check->context != nullptr)
+    {
+        if (check->answered)
+        {
+            DropCheck(pulse);
+        }
+        return;
+    }
+    int64_t now = maudPulseNow();
+    if (check->changedAt != 0 && (now >= check->changedAt + MAUD_PULSE_QUIET_NS ||
+                                  now >= check->firstChangeAt + MAUD_PULSE_STALE_NS))
+    {
+        StartCheck(pulse);
+    }
+}
+
 static void DropContext(maudPulse* pulse)
 {
+    DropCheck(pulse);
+    pulse->check.changedAt = 0;
+    pulse->check.firstChangeAt = 0;
     maudPulseServer* server = &pulse->server;
     if (server->context != nullptr)
     {
@@ -478,8 +582,34 @@ MAUD_NODISCARD static bool WaitForListing(maudPulse* pulse, int64_t deadline)
     return !server->lost;
 }
 
+// Runs the loop until the check has answered, the server went or the
+// deadline passed. A PulseAudio client of PipeWire's server binds the
+// default metadata as it connects, and one that goes before the session
+// manager answered that binding froze the metadata for every client
+// before PipeWire 1.6.9; once the check's connection is ready, it has
+// been answered.
+static void SettleCheck(maudPulse* pulse, int64_t deadline)
+{
+    maudPulseCheck* check = &pulse->check;
+    while (check->context != nullptr && !check->answered && !pulse->server.lost)
+    {
+        int64_t remaining = deadline - maudPulseNow();
+        if (remaining <= 0 ||
+            pulse->api.mainloopPrepare(pulse->loop, (int)(remaining / 1000) + 1) < 0 ||
+            pulse->api.mainloopPoll(pulse->loop) < 0 ||
+            pulse->api.mainloopDispatch(pulse->loop) < 0)
+        {
+            return;
+        }
+    }
+}
+
 static void Release(maudContext* context, maudPulse* pulse)
 {
+    if (pulse->loop != nullptr)
+    {
+        SettleCheck(pulse, maudPulseNow() + MAUD_PULSE_DEADLINE_NS);
+    }
     DropContext(pulse);
     if (pulse->loop != nullptr)
     {
@@ -591,6 +721,7 @@ static void Pump(maudContext* context)
     // the platform, one started meanwhile too.
     if (listed)
     {
+        FollowDefaults(pulse);
         maudPulseResumeStreams(context);
     }
     else

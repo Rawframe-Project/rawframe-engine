@@ -127,13 +127,37 @@ static void Apply(maudPipewire* pipewire, uint32_t cardId)
     }
 }
 
+// Whether the card already holds this route, form included: a route's
+// param comes again on every change of its volume.
+MAUD_NODISCARD static bool HasRoute(const maudPipewireCard* card, const maudPipewireRoute* route)
+{
+    for (uint32_t i = 0; i < card->routeCount; ++i)
+    {
+        const maudPipewireRoute* held = &card->routes[i];
+        if (held->device == route->device && held->direction == route->direction &&
+            held->form == route->form)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void maudPipewireTakeRoute(maudPipewireCard* card, uint32_t id, const struct spa_pod* param)
 {
     maudPipewireRoute route;
-    if (id == SPA_PARAM_Route && maudPipewireReadRoute(param, &route) &&
-        maudPipewireStoreRoute(card, &route))
+    if (id != SPA_PARAM_Route || !maudPipewireReadRoute(param, &route))
+    {
+        return;
+    }
+    bool held = HasRoute(card, &route);
+    if (maudPipewireStoreRoute(card, &route))
     {
         Apply(card->owner, card->globalId);
+        if (!held)
+        {
+            maudPipewireDevicesChanged(card->owner);
+        }
     }
 }
 
@@ -183,14 +207,16 @@ static void Forget(maudPipewire* pipewire, maudPipewireCard* card)
     *card = (maudPipewireCard){0};
 }
 
-void maudPipewireRemoveCard(maudPipewire* pipewire, uint32_t globalId)
+bool maudPipewireRemoveCard(maudPipewire* pipewire, uint32_t globalId)
 {
     maudPipewireCard* card = (maudPipewireCard*)CardOf(pipewire, globalId);
-    if (card != nullptr)
+    if (card == nullptr)
     {
-        Forget(pipewire, card);
-        Apply(pipewire, globalId);
+        return false;
     }
+    Forget(pipewire, card);
+    Apply(pipewire, globalId);
+    return true;
 }
 
 void maudPipewireDropCards(maudPipewire* pipewire)

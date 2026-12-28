@@ -68,6 +68,11 @@ static size_t EntryBytes(uint32_t capacity)
     return (size_t)capacity * sizeof(Entry);
 }
 
+static size_t Walks(const maudSpatializer* s)
+{
+    return (size_t)s->capacity * s->walksEach;
+}
+
 static void Free(maudAllocator* allocator, void* memory, size_t bytes, size_t alignment)
 {
     if (memory != nullptr)
@@ -86,8 +91,8 @@ static void Release(maudSpatializer* s)
     Free(&allocator, s->materials, (size_t)s->materialCapacity * sizeof(maudAcousticMaterial),
          alignof(maudAcousticMaterial));
     Free(&allocator, s->hits, ROUND * sizeof(maudRayHit), alignof(maudRayHit));
-    Free(&allocator, s->walkers, FreeBytes(s->capacity), alignof(uint32_t));
-    Free(&allocator, s->walked, (size_t)s->capacity * sizeof(float), alignof(float));
+    Free(&allocator, s->walks, Walks(s) * sizeof(maudWalk), alignof(maudWalk));
+    Free(&allocator, s->walkers, Walks(s) * sizeof(uint32_t), alignof(uint32_t));
     maudDestroyReflections(s->reflections);
     maudDestroyProbeSets(s->probeSets);
     maudDestroyPathing(s->pathing);
@@ -154,8 +159,8 @@ MAUD_NODISCARD static bool Allocate(maudSpatializer* s, const maudSpatializerDef
         maudAllocate(&def->allocator, (size_t)s->materialCapacity * sizeof(maudAcousticMaterial),
                      alignof(maudAcousticMaterial));
     s->hits = maudAllocate(&def->allocator, ROUND * sizeof(maudRayHit), alignof(maudRayHit));
-    s->walkers = maudAllocate(&def->allocator, FreeBytes(s->capacity), alignof(uint32_t));
-    s->walked = maudAllocate(&def->allocator, (size_t)s->capacity * sizeof(float), alignof(float));
+    s->walks = maudAllocate(&def->allocator, Walks(s) * sizeof(maudWalk), alignof(maudWalk));
+    s->walkers = maudAllocate(&def->allocator, Walks(s) * sizeof(uint32_t), alignof(uint32_t));
     if (def->reverbRays > 0)
     {
         s->histograms =
@@ -167,8 +172,8 @@ MAUD_NODISCARD static bool Allocate(maudSpatializer* s, const maudSpatializerDef
     s->free = maudAllocate(&def->allocator, FreeBytes(s->capacity), alignof(uint32_t));
     bool all = s->slots != nullptr && s->free != nullptr && s->points != nullptr &&
                s->rays != nullptr && s->occluded != nullptr && s->offsets != nullptr &&
-               s->materials != nullptr && s->hits != nullptr && s->walkers != nullptr &&
-               s->walked != nullptr && (def->reverbRays == 0 || s->histograms != nullptr);
+               s->materials != nullptr && s->hits != nullptr && s->walks != nullptr &&
+               s->walkers != nullptr && (def->reverbRays == 0 || s->histograms != nullptr);
     if (all && def->reflectionOrder > 0)
     {
         uint32_t batches = maudReverbBatches(def->reverbRays);
@@ -240,6 +245,8 @@ static MAUD_NOINLINE maudResult CreateSpatializer(const maudSpatializerDef* def,
         .rayContext = def->rayContext,
         .maxSurfaces = def->maxSurfaces,
         .materialCapacity = def->materialCapacity,
+        .walksEach = def->maxOcclusionSamples < MAUD_TRANSMISSION_WALKS ? def->maxOcclusionSamples
+                                                                        : MAUD_TRANSMISSION_WALKS,
         .enqueueTask = def->enqueueTask,
         .finishTask = def->finishTask,
         .userTaskContext = def->userTaskContext,
@@ -487,11 +494,36 @@ static uint32_t RaysOf(const maudSpatializer* s, const Slot* slot)
                : 0;
 }
 
+// Lists the walks of an occluded source that asks for transmission: to
+// the source itself, or to hidden points of a volumetric one, so that
+// what is hidden passes by what hides it. A buried source has no point
+// to walk to but its centre.
+static void ListWalks(maudSpatializer* s, uint32_t index, const uint8_t* occluded)
+{
+    const Slot* slot = &s->slots[index];
+    uint32_t points[MAUD_TRANSMISSION_WALKS] = {MAUD_WALK_CENTRE};
+    uint32_t count = 0;
+    if (slot->occlusion == maud_occlusionVolumetric)
+    {
+        count = maudHiddenPoints(slot->samples, occluded, s->walksEach, points);
+    }
+    count = count > 0 ? count : 1;
+    for (uint32_t k = 0; k < count; ++k)
+    {
+        s->walkers[s->walkCount] = s->walkCount;
+        s->walks[s->walkCount++] =
+            (maudWalk){.source = index, .point = points[k], .transmission = {1.0f, 1.0f, 1.0f}};
+    }
+}
+
 // The occlusion of every source: rounds of whole sources' rays, in slot
-// order, each queried and then reduced into the buffer's entries.
+// order, each queried and then reduced into the buffer's entries. An
+// occluded source's transmission is listed to walk where it asks and the
+// host answers closest hits, otherwise 0.
 static void Occlude(maudSpatializer* s, const maudPose* listener, Entry* entries)
 {
     uint32_t next = 0;
+    s->walkCount = 0;
     while (next < s->capacity)
     {
         uint32_t first = next;
@@ -517,18 +549,33 @@ static void Occlude(maudSpatializer* s, const maudPose* listener, Entry* entries
         for (uint32_t i = first; i < next; ++i)
         {
             const Slot* slot = &s->slots[i];
-            if (RaysOf(s, slot) > 0)
+            if (RaysOf(s, slot) == 0)
             {
-                entries[i].result.occlusion =
-                    maudOcclusionOf(slot->occlusion, slot->samples, s->occluded + s->offsets[i]);
+                continue;
+            }
+            maudDirectResult* r = &entries[i].result;
+            const uint8_t* occluded = s->occluded + s->offsets[i];
+            r->occlusion = maudOcclusionOf(slot->occlusion, slot->samples, occluded);
+            if (r->occlusion == 0.0f)
+            {
+                continue;
+            }
+            if (slot->transmission && s->closestHit != nullptr)
+            {
+                ListWalks(s, i, occluded);
+                continue;
+            }
+            for (int b = 0; b < MAUD_BANDS; ++b)
+            {
+                r->transmission[b] = 0.0f;
             }
         }
     }
 }
 
-// One surface of every walking source's path, in rounds of ROUND
-// sources; the walkers still going stay listed in order.
-static void Cross(maudSpatializer* s, const maudPose* listener, Entry* entries, uint32_t* walking)
+// One surface of every walk still going, in rounds of ROUND walks; those
+// that go on stay listed in order.
+static void Cross(maudSpatializer* s, const maudPose* listener, uint32_t* walking)
 {
     uint32_t kept = 0;
     for (uint32_t first = 0; first < *walking; first += ROUND)
@@ -536,8 +583,11 @@ static void Cross(maudSpatializer* s, const maudPose* listener, Entry* entries, 
         uint32_t count = *walking - first < ROUND ? *walking - first : ROUND;
         for (uint32_t k = 0; k < count; ++k)
         {
-            uint32_t i = s->walkers[first + k];
-            s->rays[k] = maudPathRay(listener, &s->slots[i].pose, s->walked[i]);
+            const maudWalk* walk = &s->walks[s->walkers[first + k]];
+            const Slot* slot = &s->slots[walk->source];
+            bool centre = walk->point == MAUD_WALK_CENTRE;
+            s->rays[k] = maudPathRay(listener, &slot->pose, centre ? 0.0f : slot->radius,
+                                     s->points[centre ? 0 : walk->point], walk->from);
         }
         s->roundRays = count;
         s->closest = true;
@@ -545,11 +595,11 @@ static void Cross(maudSpatializer* s, const maudPose* listener, Entry* entries, 
         for (uint32_t k = 0; k < count; ++k)
         {
             uint32_t i = s->walkers[first + k];
-            maudDirectResult* r = &entries[i].result;
+            maudWalk* walk = &s->walks[i];
             if (maudCrossSurface(&s->hits[k], &s->rays[k], s->materials, s->materialCount,
-                                 r->transmission, &s->walked[i]))
+                                 walk->transmission, &walk->from))
             {
-                r->surfaceCount += 1;
+                walk->surfaces += 1;
                 s->walkers[kept++] = i;
             }
         }
@@ -557,33 +607,18 @@ static void Cross(maudSpatializer* s, const maudPose* listener, Entry* entries, 
     *walking = kept;
 }
 
-// The transmission of every occluded source: walked surface by surface
-// where the source asks and the host answers closest hits, otherwise 0.
+// The transmission of every source with walks: each walked surface by
+// surface, then a source's taken together.
 static void Transmit(maudSpatializer* s, const maudPose* listener, Entry* entries)
 {
-    uint32_t walking = 0;
-    for (uint32_t i = 0; i < s->capacity; ++i)
-    {
-        const Slot* slot = &s->slots[i];
-        maudDirectResult* r = &entries[i].result;
-        if (!slot->live || r->occlusion == 0.0f)
-        {
-            continue;
-        }
-        if (slot->transmission && s->closestHit != nullptr)
-        {
-            s->walkers[walking++] = i;
-            s->walked[i] = 0.0f;
-            continue;
-        }
-        for (int b = 0; b < MAUD_BANDS; ++b)
-        {
-            r->transmission[b] = 0.0f;
-        }
-    }
+    uint32_t walking = s->walkCount;
     for (uint32_t surface = 0; surface < s->maxSurfaces && walking > 0; ++surface)
     {
-        Cross(s, listener, entries, &walking);
+        Cross(s, listener, &walking);
+    }
+    for (uint32_t i = 0; i < s->walkCount;)
+    {
+        i += maudTakeWalks(&s->walks[i], s->walkCount - i, &entries[s->walks[i].source].result);
     }
 }
 

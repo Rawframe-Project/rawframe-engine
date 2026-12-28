@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2012 The WebRTC project authors. All Rights Reserved.
 //
 // The voice activity detector's analysis, after WebRTC's classic VAD:
 // six band levels from band-pass filters after a high-pass, each against
@@ -8,6 +9,14 @@
 // their floors passes the global threshold, or one band's above 250 Hz
 // passes the local one (rumble lives below, and voice never only there);
 // the decision turns on after an onset and stays on for a hangover.
+//
+// Altered from WebRTC's vad_core.c and vad_filterbank.c.
+// Theirs: the six bands' edges, their weights, and the decision by a global
+// and a local threshold.
+// Ours: the filters, the noise floors in place of their speech and noise
+// models, the thresholds, the onset.
+// Their license is in LICENSES/BSD-3-Clause-webrtc.txt,
+// their patent grant in LICENSES/PATENTS-webrtc.txt.
 
 #include "vad_core.h"
 

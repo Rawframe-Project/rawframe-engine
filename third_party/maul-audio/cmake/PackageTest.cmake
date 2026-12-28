@@ -2,7 +2,7 @@
 # BINARY_DIR/package-test/prefix, then builds samples/minimal against it
 # with nothing else on its search path and runs it, as a consumer of the
 # package would; on Linux and macOS also through pkg-config, statically
-# when the library is static. Run by CTest as the test "package"; the
+# when the library is static. The package must hold every license text. Run by CTest as the test "package"; the
 # build must be complete.
 #
 #   cmake -DBINARY_DIR=... -DSOURCE_DIR=... -DGENERATOR=... -DC_COMPILER=...
@@ -25,6 +25,16 @@ if(CONFIG)
     set(config_args --config ${CONFIG})
 endif()
 run(${CMAKE_COMMAND} --install ${BINARY_DIR} --prefix ${prefix} ${config_args})
+
+# The package carries every license text the repository has.
+file(GLOB texts ${SOURCE_DIR}/LICENSE ${SOURCE_DIR}/LICENSES/*.txt)
+foreach(text IN LISTS texts)
+    get_filename_component(name ${text} NAME)
+    file(GLOB_RECURSE installed ${prefix}/*/licenses/maul-audio/${name})
+    if(NOT installed)
+        message(FATAL_ERROR "the package has no ${name}")
+    endif()
+endforeach()
 
 set(compiler_args "")
 if(NOT GENERATOR MATCHES "Visual Studio")

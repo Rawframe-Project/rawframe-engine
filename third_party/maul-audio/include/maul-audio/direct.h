@@ -38,7 +38,11 @@ extern "C"
         // MAUD_ABI_VERSION of the headers the program was built with; the
         // cookie and this stay the first two fields in every version.
         uint32_t version;
-        // The rate the effect runs at, 32,000 to 384,000 Hz.
+        // The rate the effect runs at, 8,000 to 384,000 Hz. Each band
+        // ends at 0.45 of the rate; below 25,142 Hz, where the high band
+        // would be narrower than half an octave, the middle band ends
+        // there and the high band's air absorption, transmission and
+        // directivity are ignored.
         uint32_t sampleRate;
         // Air absorption per band: the amplitude falls as
         // exp(-airAbsorption[band] * distance in metres).

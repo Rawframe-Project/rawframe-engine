@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2017-2023 Valve Corporation. (Steam Audio)
 //
 // The three-band equalizer (band_eq.h). The filters are the bilinear
 // transforms of the analog prototypes (shelves of slope 1, a bell with
@@ -11,6 +12,13 @@
 // lower; with a high band narrower than HIGH_SPAN octaves, the middle
 // one ends there and the high shelf, held at 0 dB, sits where it costs
 // nothing.
+//
+// Altered from Steam Audio's eq_effect.cpp and iir.cpp.
+// Theirs: the three bands' edges, and a low shelf, a bell with the middle
+// band's centre and Q, and a high shelf at them.
+// Changed: C, state-variable filters, two bands at a low rate. The solve
+// against the bands' means and the ramps are ours.
+// Their license is in LICENSES/Apache-2.0-steam-audio.txt.
 
 #include "band_eq.h"
 

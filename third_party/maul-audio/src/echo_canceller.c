@@ -1,20 +1,22 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (C) 2003-2008 Jean-Marc Valin (SpeexDSP)
 //
-// The echo canceller (maul-audio/voice.h), as measured against Speex's
-// on the AEC Challenge's synthetic clips. Frames are gathered into
-// blocks; each block's
-// capture goes through a DC notch (Speex's, two poles at radius 0.982
-// at 16 kHz) and both signals through a pre-emphasis (0.6 at 16 kHz,
-// which measured best between 0.4 and 0.9), the linear stage
-// (echo_filter.h) takes the echo out, the output and the echo estimate
-// are de-emphasized, and the suppressor (echo_suppressor.h) takes the
-// noise and the echo left down. The notch's and the pre-emphasis'
-// coefficients keep their responses in hertz at any rate. Blocks are
-// the smallest power of two lasting 8 ms or more: 128 frames at 16 kHz,
-// 512 at 48 kHz (measured, shorter blocks at 48 kHz cost the
-// suppressor's frequency resolution more than the filter gained). The
-// output lags the input by two blocks.
+// The echo canceller (maul-audio/voice.h), whose design follows Speex's.
+// Frames are gathered into blocks; each block's capture goes through a DC notch (Speex's, two poles
+// at radius 0.982 at 16 kHz) and both signals through a pre-emphasis (0.6 at 16 kHz, which measured
+// best between 0.4 and 0.9), the linear stage (echo_filter.h) takes the echo out, the output and
+// the echo estimate are de-emphasized, and the suppressor (echo_suppressor.h) takes the noise and
+// the echo left down. The notch's and the pre-emphasis' coefficients keep their responses in hertz
+// at any rate. Blocks are the smallest power of two lasting 8 ms or more: 128 frames at 16 kHz, 512
+// at 48 kHz (measured, shorter blocks at 48 kHz cost the suppressor's frequency resolution more
+// than the filter gained). The output lags the input by two blocks.
+//
+// Altered from SpeexDSP's mdf.c.
+// Theirs: the DC notch, and the pre-emphasis before the filter and its undoing
+// after it.
+// Ours: coefficients that hold at any rate, the blocks, the stages' order.
+// Their license is in LICENSES/BSD-3-Clause-speexdsp.txt.
 
 #include "allocator.h"
 #include "echo_filter.h"

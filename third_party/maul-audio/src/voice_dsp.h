@@ -1,7 +1,13 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND LicenseRef-Cephes
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 1984, 1987, 1989 by Stephen L. Moshier (Cephes)
 //
 // Small pieces of the voice processors: biquad filters and levels.
+//
+// Altered from the Cephes Math Library's expf.c.
+// Theirs: the polynomial of maudVoiceExp, and ln 2 in two parts.
+// Ours: everything else.
+// Their license is in LICENSES/LicenseRef-Cephes.txt.
 
 #ifndef MAUL_AUDIO_SRC_VOICE_DSP_H
 #define MAUL_AUDIO_SRC_VOICE_DSP_H

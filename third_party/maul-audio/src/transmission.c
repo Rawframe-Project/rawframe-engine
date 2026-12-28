@@ -11,11 +11,13 @@
 
 #define PAST 1e-3f
 
-maudRay maudPathRay(const maudPose* listener, const maudPose* source, float minDistance)
+maudRay maudPathRay(const maudPose* listener, const maudPose* source, float radius,
+                    maudVector3 point, float minDistance)
 {
-    double d[3] = {(double)source->position.x - (double)listener->position.x,
-                   (double)source->position.y - (double)listener->position.y,
-                   (double)source->position.z - (double)listener->position.z};
+    double r = (double)radius;
+    double d[3] = {(double)source->position.x + r * (double)point.x - (double)listener->position.x,
+                   (double)source->position.y + r * (double)point.y - (double)listener->position.y,
+                   (double)source->position.z + r * (double)point.z - (double)listener->position.z};
     double length = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     maudRay ray = {listener->position, {0.0f, 0.0f, -1.0f}, minDistance, (float)length};
     if (length > 0.0)
@@ -41,4 +43,28 @@ bool maudCrossSurface(const maudRayHit* hit, const maudRay* ray,
     }
     *nextMin = hit->distance + PAST;
     return true;
+}
+
+uint32_t maudTakeWalks(const maudWalk* walks, uint32_t count, maudDirectResult* result)
+{
+    double sum[MAUD_BANDS] = {0.0};
+    uint32_t taken = 0;
+    result->surfaceCount = 0;
+    for (; taken < count && walks[taken].source == walks[0].source; ++taken)
+    {
+        const maudWalk* walk = &walks[taken];
+        for (int b = 0; b < MAUD_BANDS; ++b)
+        {
+            sum[b] += (double)walk->transmission[b];
+        }
+        if (walk->surfaces > result->surfaceCount)
+        {
+            result->surfaceCount = walk->surfaces;
+        }
+    }
+    for (int b = 0; b < MAUD_BANDS; ++b)
+    {
+        result->transmission[b] = (float)(sum[b] / (double)taken);
+    }
+    return taken;
 }

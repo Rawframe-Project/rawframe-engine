@@ -53,7 +53,8 @@ static pa_channel_position_t PositionOf(maudSpeaker speaker)
 
 // What a playback stream's latency leaves out: PipeWire's server takes
 // a frame as read about the stream's target length before the graph
-// plays it, and reports no more than the graph's delay after that.
+// plays it, and reports no more than the graph's delay after that. At
+// the rate the render loaded: the control thread writes the format's.
 static int64_t ReadAhead(const maudPulseStream* entry)
 {
     const pa_buffer_attr* attr =
@@ -65,7 +66,7 @@ static int64_t ReadAhead(const maudPulseStream* entry)
     const maudStreamCore* core = entry->core;
     uint64_t stride = (uint64_t)core->period.channelCount * sizeof(float);
     uint64_t frames = attr->tlength / stride;
-    return (int64_t)(frames * 1000000000 / core->format.sampleRate);
+    return (int64_t)(frames * 1000000000 / core->period.sampleRate);
 }
 
 // Moves frames between the device's buffer and the adapter: into out

@@ -1,10 +1,18 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright 2017-2023 Valve Corporation. (Steam Audio)
 //
 // The refinement and diffraction (path_refine.h). Every visibility test
 // is one ray, so the refinement asks the host one ray at a time; the
 // diffraction term follows Steam Audio's half-plane, in pairs of doubles
 // for its complex values.
+//
+// Altered from Steam Audio's deviation.cpp.
+// Theirs: the diffraction coefficient and its terms (Transition, Term,
+// Coefficient), with the edge's distance.
+// Changed: C, binary64, the limit where a cotangent has its pole, the gain
+// relative to no turn, a table by degree. The refinement is ours.
+// Their license is in LICENSES/Apache-2.0-steam-audio.txt.
 
 #include "path_refine.h"
 

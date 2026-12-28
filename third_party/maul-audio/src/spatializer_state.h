@@ -11,6 +11,7 @@
 #include "probe_sets.h"
 #include "reflections.h"
 #include "reverb_estimate.h"
+#include "transmission.h"
 
 #include "maul-audio/spatializer.h"
 
@@ -70,9 +71,12 @@ struct maudSpatializer
     // Whether the round's rays go to the closest-hit query.
     bool closest;
     maudRayHit* hits;
-    // The sources walking a transmission path, and how far each got.
+    // A step's transmission walks, a source's side by side, how many a
+    // source may make, and the indices of those still walking.
+    maudWalk* walks;
     uint32_t* walkers;
-    float* walked;
+    uint32_t walksEach;
+    uint32_t walkCount;
     maudEnqueueTaskFunction* enqueueTask;
     maudFinishTaskFunction* finishTask;
     void* userTaskContext;

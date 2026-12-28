@@ -43,7 +43,8 @@ static void OnStateChanged(void* data, enum pw_stream_state old, enum pw_stream_
 // The latency of this cycle's buffer, from the graph's report: the
 // delay to the device, filters included, plus the frames queued ahead
 // of the buffer and held in the resampler; for capture, the delay plus
-// the buffer's own length, back to its first frame. Real-time safe.
+// the buffer's own length, back to its first frame, at the rate the
+// render loaded. Real-time safe.
 static int64_t LatencyOf(const maudPipewireStream* entry, const struct pw_time* time,
                          uint32_t frames, bool output)
 {
@@ -51,12 +52,12 @@ static int64_t LatencyOf(const maudPipewireStream* entry, const struct pw_time* 
     int64_t delay = time->delay * 1000000000 * (int64_t)time->rate.num / (int64_t)time->rate.denom;
     uint64_t stride = (uint64_t)core->period.channelCount * sizeof(float);
     uint64_t extra = output ? time->queued / stride + time->buffered : frames;
-    return delay + (int64_t)(extra * 1000000000 / core->format.sampleRate);
+    return delay + (int64_t)(extra * 1000000000 / core->period.sampleRate);
 }
 
 // Counts a skipped cycle: the graph's ticks between two cycles are the
 // first one's length, so a gap past one and a half of the frames it
-// moved (at the stream's rate) is an xrun. A change of quantum shows in
+// moved (at the rate the render loaded) is an xrun. A change of quantum shows in
 // the frames, not the gap, and is not counted.
 static void CheckTicks(maudPipewireStream* entry, const struct pw_time* time, uint32_t frames)
 {
@@ -67,7 +68,7 @@ static void CheckTicks(maudPipewireStream* entry, const struct pw_time* time, ui
     if (entry->lastFrames != 0 && time->ticks > entry->lastTicks)
     {
         uint64_t gap = (time->ticks - entry->lastTicks) * time->rate.num *
-                       entry->core->format.sampleRate / time->rate.denom;
+                       entry->core->period.sampleRate / time->rate.denom;
         if (2 * gap > 3 * (uint64_t)entry->lastFrames)
         {
             maudCountXrun(entry->core);
