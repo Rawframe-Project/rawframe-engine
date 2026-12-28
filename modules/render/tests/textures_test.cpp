@@ -442,20 +442,22 @@ RAWFRAME_TEST(ThoseWhoDrawInAFrameShareItsUploads) {
     budget.needs(5000);
     RAWFRAME_EXPECT(budget.unnamed(9500) == 3000 && budget.unnamed(6000) == 0);
     // What a frame must write is counted before the shares, and what can be
-    // left out only up to half of the frame.
+    // left out only up to half of the frame: of three who ask, the one with
+    // little gets it, and the others the same, whoever comes first.
     budget.begin(kTotal);
     budget.needs(3000);
-    RAWFRAME_EXPECT(budget.needsLeft() == 5000);
-    budget.needs(5000);
-    RAWFRAME_EXPECT(budget.needsLeft() == 0);
+    budget.asks(9000);
+    budget.asks(1000);
+    budget.asks(3000);
+    RAWFRAME_EXPECT(budget.eachMayWrite() == 2000);
     RAWFRAME_EXPECT(budget.share(&first).left() == kTotal - 8000 - (kTotal / 8));
-    // Nor past what the shares taken before it was said leave of the frame,
-    // with an eighth for what nobody names.
+    // Where all fits there is no end to a part, and only what is asked for
+    // is taken from the shares.
     budget.begin(kTotal);
-    budget.share(&first).take(12000);
-    RAWFRAME_EXPECT(budget.needsLeft() == 2000);
-    budget.needs(1500);
-    RAWFRAME_EXPECT(budget.needsLeft() == 500);
+    budget.asks(1000);
+    budget.asks(3000);
+    RAWFRAME_EXPECT(budget.share(&first).left() == kTotal - 4000 - (kTotal / 8));
+    RAWFRAME_EXPECT(budget.eachMayWrite() > kTotal);
     // Past everything there is nothing left, and no more is taken from it.
     budget.needs(kTotal);
     RAWFRAME_EXPECT(budget.share(&first).left() == 0);

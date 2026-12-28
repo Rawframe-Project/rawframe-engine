@@ -1,6 +1,8 @@
 #include "rawframe/render/uploads.h"
 
 #include <algorithm>
+#include <limits>
+#include <utility>
 
 namespace rawframe::render {
 
@@ -50,6 +52,8 @@ void UploadBudget::begin(std::uint64_t total) noexcept {
     total_ = total;
     taken_ = 0;
     needed_ = 0;
+    asked_.clear();
+    settled_ = false;
     // A drawer that did not draw is forgotten.
     std::erase_if(drawers_, [](const auto& each) {
         return !each.second.asked;
@@ -67,6 +71,7 @@ std::uint64_t UploadBudget::open() const noexcept {
 }
 
 UploadShare UploadBudget::share(const void* drawer, std::uint64_t most) {
+    settle();
     Drawer& own = drawers_[drawer];
     own.asked = true;
     const auto kWaiting = static_cast<std::uint64_t>(std::ranges::count_if(drawers_, [](const auto& each) {
@@ -79,10 +84,34 @@ void UploadBudget::needs(std::uint64_t bytes) noexcept {
     needed_ += bytes;
 }
 
-std::uint64_t UploadBudget::needsLeft() const noexcept {
-    // Within the frame too, beside what its shares took.
-    const std::uint64_t kUsed = taken_ + needed_ + (total_ / 8);
-    return std::min((total_ / 2) - std::min(total_ / 2, needed_), total_ - std::min(total_, kUsed));
+void UploadBudget::asks(std::uint64_t bytes) {
+    asked_.push_back(bytes);
+}
+
+std::uint64_t UploadBudget::eachMayWrite() noexcept {
+    settle();
+    return each_;
+}
+
+void UploadBudget::settle() noexcept {
+    if (std::exchange(settled_, true)) {
+        return;
+    }
+    each_ = std::numeric_limits<std::uint64_t>::max();
+    std::uint64_t room = std::min((total_ / 2) - std::min(total_ / 2, needed_), open());
+    // Who asks for the least first: what it leaves of an even part is the
+    // others'.
+    std::ranges::sort(asked_);
+    for (std::size_t at = 0; at < asked_.size(); ++at) {
+        const std::uint64_t kLeft = asked_.size() - at;
+        if (asked_[at] > room / kLeft) {
+            each_ = room / kLeft;
+            needed_ += each_ * kLeft;
+            return;
+        }
+        room -= asked_[at];
+        needed_ += asked_[at];
+    }
 }
 
 std::uint64_t UploadBudget::unnamed(std::uint64_t written) const noexcept {
