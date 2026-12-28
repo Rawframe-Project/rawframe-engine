@@ -236,14 +236,14 @@ MRHI_NODISCARD static bool TakeClearViews(mrhiD3d12Recorder* recorder,
                                           D3D12_GPU_DESCRIPTOR_HANDLE* gpuOut)
 {
     mrhiD3d12Ring* clears = &recorder->clears;
-    mrhiD3d12GpuRing* views = &recorder->views;
-    if (clears->taken == clears->capacity || views->taken == views->capacity)
+    uint32_t at = 0;
+    if (clears->taken == clears->capacity || !mrhiD3d12TakeViews(recorder->views, 1, &at))
     {
         return false;
     }
     cpuOut->ptr = clears->start.ptr + (SIZE_T)clears->step * clears->taken++;
-    visibleOut->ptr = views->cpu.ptr + (SIZE_T)views->step * views->taken;
-    gpuOut->ptr = views->gpu.ptr + (UINT64)views->step * views->taken++;
+    *visibleOut = mrhiD3d12CpuPlace(&recorder->views->places, at);
+    *gpuOut = mrhiD3d12GpuPlace(&recorder->views->places, at);
     return true;
 }
 
@@ -271,7 +271,7 @@ static void CopyBytes(const mrhiD3d12Recorder* recorder, ID3D12Resource* source,
 // Clears a buffer's range with ClearUnorderedAccessViewUint, many times
 // faster than copies, on the lists that take it: every lane but
 // the copy lane, which no pass that clears runs on. A clear
-// past the slot's views, or of more words than one view holds, copies
+// past the views there are, or of more words than one view holds, copies
 // bytes instead. Either way it ends in the copy destination state the
 // frame's plan gives it, so the frame's next use of the buffer waits
 // for it.
@@ -404,8 +404,12 @@ static void ClearStorageMip(mrhiD3d12Recorder* recorder, ID3D12Resource* resourc
     D3D12_CPU_DESCRIPTOR_HANDLE cpu;
     D3D12_CPU_DESCRIPTOR_HANDLE visible;
     D3D12_GPU_DESCRIPTOR_HANDLE gpu;
-    bool taken = TakeClearViews(recorder, &cpu, &visible, &gpu);
-    MRHI_ASSERT(taken);
+    if (!TakeClearViews(recorder, &cpu, &visible, &gpu))
+    {
+        // There is one for each mip, so only a wait for it can have failed.
+        mrhiD3d12RunOut(recorder, mrhi_diagnosticSubmitDescriptors);
+        return;
+    }
     D3D12_UNORDERED_ACCESS_VIEW_DESC desc = {.Format = mrhiD3d12Format(def->format)};
     if (def->kind == mrhi_texture3d)
     {
@@ -487,7 +491,7 @@ static void ClearMip(mrhiD3d12Recorder* recorder, const mrhiCommand* command,
 // destination state the frame's plan gives it, by the usage it was made
 // with: a render target and a depth texture through views of each mip,
 // on the direct list that alone clears them; a storage texture through
-// views of each mip while the slot's views last; any other by copies,
+// views of each mip while the views last; any other by copies,
 // which take no usage. Set bits go to a target as to any other, since a
 // target's view takes them as a color.
 static void ClearTexture(mrhiD3d12Recorder* recorder, const mrhiCommand* command)
@@ -503,7 +507,7 @@ static void ClearTexture(mrhiD3d12Recorder* recorder, const mrhiCommand* command
     }
     else if (command->b == mrhiClearZeros && (def->usage & mrhi_textureStorage) != 0 &&
              recorder->clears.capacity - recorder->clears.taken >= def->mipLevels &&
-             recorder->views.capacity - recorder->views.taken >= def->mipLevels)
+             mrhiD3d12ViewsLeft(recorder->views, def->mipLevels))
     {
         state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     }

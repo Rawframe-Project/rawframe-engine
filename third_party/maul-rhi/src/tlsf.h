@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-3-Clause
 // Copyright (c) 2026 Sirac Ozmen
+// Copyright (c) 2006-2016, Matt Conte (TLSF)
 //
 // A two-level segregated fit allocator over offsets (TLSF: Masmano,
 // Ripoll, Crespo and Real, ECRTS 2004; docs/internals/memory.md), for GPU
@@ -7,7 +8,9 @@
 // of the pool's blocks, in lists by size class found with two bit
 // scans, so allocating and freeing take constant time and freed
 // neighbours merge. It touches no memory but its bookkeeping, whose
-// ranges come from a node store the caller sizes once.
+// ranges come from a node store the caller sizes once. Altered from Matt
+// Conte's TLSF; tlsf.c says what is theirs, and their license is in
+// LICENSES/BSD-3-Clause-tlsf.txt.
 
 #ifndef MAUL_RHI_SRC_TLSF_H
 #define MAUL_RHI_SRC_TLSF_H

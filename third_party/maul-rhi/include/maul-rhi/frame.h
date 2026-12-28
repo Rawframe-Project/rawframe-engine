@@ -102,7 +102,10 @@ extern "C"
     MRHI_NODISCARD MRHI_API mrhiResult mrhiDevice_DropFrame(mrhiDevice* device);
 
     /// Submits the open frame to the GPU, compiling it first if it is not, and
-    /// closes it. Its token is answered by one mrhi_deviceFrameDone record.
+    /// closes it. Its token is answered by one mrhi_deviceFrameDone record. The
+    /// call does not wait for the GPU, but on Direct3D 12 where the frames
+    /// still running leave too few descriptors for this one's tables: it then
+    /// waits until enough of them have finished.
     ///
     /// @param device    The device.
     /// @param tokenOut  Receives the frame's token; the null id on any failure.

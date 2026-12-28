@@ -2,12 +2,11 @@
 // Copyright (c) 2026 Sirac Ozmen
 //
 // Heaps on D3D12 (d3d12_heap.h). A heap is only its slot: its regions
-// lie at the slot's place in every frame slot's shader-visible heaps,
-// each region as large as the device's heap limits, so a heap made
-// again over a retired one's slot takes its regions once no frame reads
-// them. An entry is written into every slot's region, which no running
-// frame reads at that index, so frames submitted after it read it
-// whichever slot they take. A sampled texture is its view's shader
+// lie at the slot's place in the device's shader-visible heaps, each
+// region as large as the device's heap limits, so a heap made again over
+// a retired one's slot takes its regions once no frame reads them. An
+// entry is written in place, as no running frame reads it at that index.
+// A sampled texture is its view's shader
 // resource view and a storage texture its unordered access view; a
 // storage buffer is a raw unordered access view when shaders may write
 // it, else a raw shader resource view. Emptying an entry writes
@@ -64,21 +63,18 @@ void mrhiD3d12WriteHeapEntry(const mrhiD3d12Frames* frames, uint64_t heap, uint3
 {
     MRHI_ASSERT(heap != 0 && index < frames->heapEntries);
     uint64_t place = (heap - 1) * frames->heapEntries + index;
-    for (uint32_t i = 0; i < frames->slotCount; ++i)
+    D3D12_CPU_DESCRIPTOR_HANDLE at =
+        At(frames->visible.views.places.heap, frames->objects->viewStep, place);
+    if (entry->kind == mrhi_heapStorageBuffer)
     {
-        D3D12_CPU_DESCRIPTOR_HANDLE at =
-            At(frames->slots[i].viewHeap, frames->objects->viewStep, place);
-        if (entry->kind == mrhi_heapStorageBuffer)
-        {
-            WriteBuffer(frames, entry, at);
-            continue;
-        }
-        ID3D12Device_CopyDescriptorsSimple(
-            frames->device, 1, at,
-            mrhiD3d12ViewDescriptor(frames->objects, entry->handle,
-                                    entry->kind == mrhi_heapStorageTexture),
-            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        WriteBuffer(frames, entry, at);
+        return;
     }
+    ID3D12Device_CopyDescriptorsSimple(
+        frames->device, 1, at,
+        mrhiD3d12ViewDescriptor(frames->objects, entry->handle,
+                                entry->kind == mrhi_heapStorageTexture),
+        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 }
 
 void mrhiD3d12WriteHeapSampler(const mrhiD3d12Frames* frames, uint64_t heap, uint32_t index,
@@ -86,12 +82,7 @@ void mrhiD3d12WriteHeapSampler(const mrhiD3d12Frames* frames, uint64_t heap, uin
 {
     MRHI_ASSERT(heap != 0 && index < frames->heapSamplers);
     uint64_t place = (heap - 1) * frames->heapSamplers + index;
-    for (uint32_t i = 0; i < frames->slotCount; ++i)
-    {
-        ID3D12Device_CopyDescriptorsSimple(
-            frames->device, 1,
-            At(frames->slots[i].samplerHeap, frames->objects->samplerStep, place),
-            mrhiD3d12SamplerDescriptor(frames->objects, sampler),
-            D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
-    }
+    ID3D12Device_CopyDescriptorsSimple(
+        frames->device, 1, At(frames->visible.samplers.heap, frames->objects->samplerStep, place),
+        mrhiD3d12SamplerDescriptor(frames->objects, sampler), D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
 }

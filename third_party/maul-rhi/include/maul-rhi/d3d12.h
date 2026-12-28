@@ -24,7 +24,10 @@ extern "C"
 
     /// Reads a D3D12 device's native objects, borrowed for the device's life
     /// with no reference added: what an upscaler's context is made from (the
-    /// FidelityFX SDK's backend, XeSS's xessD3D12CreateContext).
+    /// FidelityFX SDK's backend, XeSS's xessD3D12CreateContext). A program that
+    /// has the queue wait for a fence of its own signals that fence from
+    /// another thread or before its next mrhiDevice_SubmitFrame, which may wait
+    /// for the frames before it.
     ///
     /// @param device     The device.
     /// @param deviceOut  Receives the ID3D12Device*; NULL on any failure.

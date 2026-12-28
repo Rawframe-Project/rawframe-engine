@@ -1,5 +1,14 @@
-Maul RHI contains altered code from TLSF by Matt Conte (https://github.com/mattconte/tlsf), Copyright (c) 2006-2016
-Matt Conte, BSD 3-Clause.
+The head of the source files of TLSF, https://github.com/mattconte/tlsf
+
+Two Level Segregated Fit memory allocator, version 3.2.
+Written by Matt Conte
+	https://github.com/mattconte/tlsf
+
+Based on the original documentation by Miguel Masmano:
+	http://www.gii.upv.es/tlsf/main/docs
+
+This implementation was written to the specification
+of the document, therefore no GPL restrictions apply.
 
 Copyright (c) 2006-2016, Matt Conte
 All rights reserved.

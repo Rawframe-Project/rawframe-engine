@@ -202,17 +202,18 @@ typedef struct Batch
 } Batch;
 
 // Sets the kernel's view of a buffer the pass reads records from, made
-// once a frame: false, failing the frame, past the slot's views. A view
+// once a frame: false, failing the frame, past the views there are. A view
 // and not the buffer's address, by which the debug layer's GPU-based
 // validation takes a transient for another that lay at the same place
 // before it.
 MRHI_NODISCARD static bool View(mrhiD3d12Recorder* recorder, mrhiD3d12Object* buffer)
 {
-    mrhiD3d12GpuRing* views = &recorder->views;
     if (buffer->records.ptr == 0)
     {
-        if (views->taken == views->capacity)
+        uint32_t at = 0;
+        if (!mrhiD3d12TakeViews(recorder->views, 1, &at))
         {
+            recorder->placesFull = true;
             mrhiD3d12RunOut(recorder, mrhi_diagnosticSubmitDescriptors);
             return false;
         }
@@ -225,10 +226,8 @@ MRHI_NODISCARD static bool View(mrhiD3d12Recorder* recorder, mrhiD3d12Object* bu
             .Buffer = {.NumElements = (UINT)(desc.Width / sizeof(uint32_t)),
                        .Flags = D3D12_BUFFER_SRV_FLAG_RAW},
         };
-        const D3D12_CPU_DESCRIPTOR_HANDLE cpu = {.ptr = views->cpu.ptr +
-                                                        (SIZE_T)views->step * views->taken};
-        buffer->records.ptr = views->gpu.ptr + (UINT64)views->step * views->taken;
-        ++views->taken;
+        const D3D12_CPU_DESCRIPTOR_HANDLE cpu = mrhiD3d12CpuPlace(&recorder->views->places, at);
+        buffer->records = mrhiD3d12GpuPlace(&recorder->views->places, at);
         ID3D12Device_CreateShaderResourceView(recorder->device, buffer->resource, &view, cpu);
     }
     ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(recorder->list, 1, buffer->records);
