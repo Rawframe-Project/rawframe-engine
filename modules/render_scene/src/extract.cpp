@@ -25,7 +25,7 @@ void Scene::State::posePalette(const world_animation::AnimationQueries* poses, M
         return;
     }
     const auto kMesh = meshes.find(instance.model.mesh);
-    if (kMesh == meshes.end() || kMesh->second.mesh->joints.empty()) {
+    if (kMesh == meshes.end() || kMesh->second.mesh == nullptr || kMesh->second.mesh->joints.empty()) {
         return;
     }
     const world_animation::ShownPose kShown = poses->shown(instance.entity);

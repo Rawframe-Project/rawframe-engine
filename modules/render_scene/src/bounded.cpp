@@ -120,6 +120,23 @@ Bounded bounded(std::shared_ptr<const mesh::Mesh> made) {
                    .runs = std::move(runs)};
 }
 
+Bounded around(std::span<const Bounded> packs) {
+    Bounded made{.low = packs.front().low, .high = packs.front().high};
+    for (const Bounded& kPack : packs) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            made.low[axis] = std::min(made.low[axis], kPack.low[axis]);
+            made.high[axis] = std::max(made.high[axis], kPack.high[axis]);
+        }
+    }
+    float across = 0;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        made.center[axis] = (made.low[axis] + made.high[axis]) / 2;
+        across += (made.high[axis] - made.low[axis]) * (made.high[axis] - made.low[axis]);
+    }
+    made.radius = std::sqrt(across) / 2;
+    return made;
+}
+
 Chunked packed(const terrain::Chunk& chunk, mesh::Shape& pack, std::uint64_t mesh) {
     const Round kRound = roundOf(chunk.mesh.positions);
     const auto kFirstVertex = static_cast<std::uint32_t>(pack.positions.size());

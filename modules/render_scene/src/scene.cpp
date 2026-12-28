@@ -1289,7 +1289,7 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     }
     // A game's mesh of an engine mesh's identity is the game's.
     for (const SceneMesh& kMesh : settings.meshes) {
-        if (kMesh.mesh != nullptr && !kMesh.mesh->positions.empty()) {
+        if (kMesh.ground == nullptr && kMesh.mesh != nullptr && !kMesh.mesh->positions.empty()) {
             state->meshes.insert_or_assign(kMesh.id, bounded(kMesh.mesh));
         }
     }
@@ -1297,7 +1297,12 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
     // an identity none of those has.
     std::uint64_t free = kFirstChunk;
     for (const SceneMesh& kMesh : settings.meshes) {
-        if (kMesh.ground == nullptr || !state->meshes.contains(kMesh.id)) {
+        if (kMesh.ground != nullptr) {
+            state->meshes.insert_or_assign(kMesh.id, Bounded{});
+        }
+    }
+    for (const SceneMesh& kMesh : settings.meshes) {
+        if (kMesh.ground == nullptr) {
             continue;
         }
         std::shared_ptr<const GroundCut> cut = kMesh.cut;
@@ -1316,6 +1321,7 @@ result::Result<std::unique_ptr<Scene>> Scene::create(const schema::SchemaRegistr
         for (Chunked& chunk : chunks) {
             chunk.mesh = ids.at(chunk.mesh);
         }
+        state->meshes.at(kMesh.id) = around(cut->packs);
         state->meshes.at(kMesh.id).chunks = std::move(chunks);
         const auto kHold = [&state](const std::shared_ptr<const texture::Texture>& picture) {
             const std::uint64_t kId = kFirstGroundTexture + state->groundTextures.size();
@@ -1462,7 +1468,9 @@ std::vector<std::shared_ptr<const mesh::Mesh>> Scene::meshes() const {
     std::vector<std::shared_ptr<const mesh::Mesh>> made;
     made.reserve(state_->meshes.size());
     for (const auto& [id, held] : state_->meshes) {
-        made.push_back(held.mesh);
+        if (held.mesh != nullptr) {
+            made.push_back(held.mesh);
+        }
     }
     return made;
 }
