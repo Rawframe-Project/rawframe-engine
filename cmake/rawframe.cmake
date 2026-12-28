@@ -221,15 +221,30 @@ if(RAWFRAME_PRECOMPILE)
     string(REGEX REPLACE "^[^:]*:" "" rawframe_precompile_read "${rawframe_precompile_read}")
     string(REPLACE "\\\n" " " rawframe_precompile_read "${rawframe_precompile_read}")
     separate_arguments(rawframe_precompile_read UNIX_COMMAND "${rawframe_precompile_read}")
-    set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rawframe_precompile_read})
+    # Their folders too, and the two above each: a package gives a header the
+    # time it was packed, which is often before the last configure, but the
+    # folder it is put in the time it is put there. A newer library beside the
+    # one that was read shows two above.
     set(rawframe_precompile_text "")
+    set(rawframe_precompile_folders "")
     foreach(each IN LISTS rawframe_precompile_read)
         file(SHA256 "${each}" digest)
+        cmake_path(NORMAL_PATH each OUTPUT_VARIABLE folder)
+        cmake_path(IS_PREFIX PROJECT_SOURCE_DIR "${folder}" ours)
+        if(NOT ours)
+            foreach(above RANGE 2)
+                cmake_path(GET folder PARENT_PATH folder)
+                list(APPEND rawframe_precompile_folders "${folder}")
+            endforeach()
+        endif()
         # Ours lies in another folder in each tree, and is copied beside it.
         string(REPLACE "${PROJECT_SOURCE_DIR}/" "" each "${each}")
         string(APPEND rawframe_precompile_text "${each} ${digest}\n")
     endforeach()
     execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --version OUTPUT_VARIABLE rawframe_precompile_compiler)
+    list(REMOVE_DUPLICATES rawframe_precompile_folders)
+    set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                 ${rawframe_precompile_read} ${rawframe_precompile_folders})
     string(SHA256 rawframe_precompile_key
            "${rawframe_precompile_compiler}${rawframe_precompile_flags}${rawframe_precompile_text}")
     string(SUBSTRING "${rawframe_precompile_key}" 0 16 rawframe_precompile_key)
