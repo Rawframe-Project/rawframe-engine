@@ -6,8 +6,10 @@
 #include "tables.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <maul-rhi/encoder.h>
 #include <span>
 #include <vector>
@@ -350,12 +352,11 @@ std::uint64_t ProbeAtlas::blockBytes() const noexcept {
 namespace {
 
 /// A room of the air's before it is laid down: the box it is, relative to the
-/// eye, and how far from that.
+/// eye.
 struct RoomGiven {
     render::AirRoom room;
     std::array<float, 4> ball{};
     std::array<std::array<float, 3>, 3> axes{};
-    float away = 0;
 };
 
 float along(const std::array<float, 3>& axis, const std::array<float, 3>& way) noexcept {
@@ -373,6 +374,30 @@ bool holds(const RoomGiven& outer, const RoomGiven& inner) noexcept {
         }
         if (reaches > outer.room.extent[axis]) {
             return false;
+        }
+    }
+    return true;
+}
+
+/// Whether two rooms may share some air: false for those that only touch. Two that
+/// lie askew may be told to and do not, which costs a way through both a little.
+bool share(const RoomGiven& one, const RoomGiven& other) noexcept {
+    constexpr float kTouch = 0.001F;
+    const std::array<float, 3> kApart = {
+        other.ball[0] - one.ball[0], other.ball[1] - one.ball[1], other.ball[2] - one.ball[2]};
+    if (std::sqrt(along(kApart, kApart)) >= std::sqrt(one.ball[3]) + std::sqrt(other.ball[3])) {
+        return false;
+    }
+    for (const RoomGiven* sides : {&one, &other}) {
+        for (const std::array<float, 3>& axis : sides->axes) {
+            float reaches = 0;
+            for (std::size_t side = 0; side < 3; ++side) {
+                reaches += (std::abs(along(axis, one.axes[side])) * one.room.extent[side]) +
+                           (std::abs(along(axis, other.axes[side])) * other.room.extent[side]);
+            }
+            if (std::abs(along(axis, kApart)) > reaches - kTouch) {
+                return false;
+            }
         }
     }
     return true;
@@ -409,11 +434,74 @@ float airOwn(const render::AirBlock& air, std::span<const RoomGiven> given, std:
     return kEndless;
 }
 
+/// The rooms of a frame's air by number, a bit for each.
+using RoomBits = std::uint32_t;
+static_assert(render::kMostAirRooms <= 32);
+
+/// Calls `each` with the number of every room in `rooms`, the first one first.
+template <typename Each> void forEachRoom(RoomBits rooms, const Each& each) {
+    for (; rooms != 0; rooms &= rooms - 1) {
+        each(static_cast<std::size_t>(std::countr_zero(rooms)));
+    }
+}
+
+/// Which rooms reach into one another, and which lie whole in which.
+struct RoomTangle {
+    /// Of each room, those before it that share its air, and all that hold it.
+    std::array<RoomBits, render::kMostAirRooms> shares{};
+    std::array<RoomBits, render::kMostAirRooms> heldBy{};
+
+    explicit RoomTangle(std::span<const RoomGiven> given) noexcept {
+        for (std::size_t at = 0; at < given.size(); ++at) {
+            for (std::size_t before = 0; before < at; ++before) {
+                if (!share(given[before], given[at])) {
+                    continue;
+                }
+                shares[at] |= 1U << before;
+                heldBy[at] |= holds(given[before], given[at]) ? 1U << before : 0U;
+                heldBy[before] |= holds(given[at], given[before]) ? 1U << at : 0U;
+            }
+        }
+    }
+
+    /// Those of `rooms` that take air from room `at`: the ones before it that reach
+    /// into it, but for one that lies whole in another of them.
+    [[nodiscard]] RoomBits takers(std::size_t at, RoomBits rooms) const noexcept {
+        const RoomBits kReach = shares[at] & rooms;
+        RoomBits taken = kReach;
+        forEachRoom(kReach, [&](std::size_t each) {
+            taken &= (heldBy[each] & kReach) != 0 ? ~(1U << each) : ~0U;
+        });
+        return taken;
+    }
+    /// Those of `rooms` that share air with another of them.
+    [[nodiscard]] RoomBits tangled(RoomBits rooms) const noexcept {
+        RoomBits all = 0;
+        forEachRoom(rooms, [&](std::size_t each) {
+            const RoomBits kShared = shares[each] & rooms;
+            all |= kShared != 0 ? kShared | (1U << each) : 0U;
+        });
+        return all;
+    }
+    /// How often at the most a way through the air of `rooms` asks where it goes into
+    /// one: for each once, once for each that takes air from it, and of those that
+    /// share air among them up to once more for each two.
+    [[nodiscard]] std::size_t asks(RoomBits rooms) const noexcept {
+        std::size_t all = 0;
+        forEachRoom(rooms, [&](std::size_t each) {
+            const RoomBits kTakers = takers(each, rooms);
+            const auto kTangled = static_cast<std::size_t>(std::popcount(tangled(kTakers)));
+            all += 1 + static_cast<std::size_t>(std::popcount(kTakers)) + (kTangled * kTangled);
+        });
+        return all;
+    }
+};
+
 } // namespace
 
-void ProbeAtlas::giveRooms(render::AirBlock& air, const render_scene::SceneFrame& frame) const {
+std::size_t ProbeAtlas::giveRooms(render::AirBlock& air, const render_scene::SceneFrame& frame) const {
     if (air.around[3] < 0.5F) {
-        return;
+        return 0;
     }
     std::vector<RoomGiven> given;
     for (std::size_t at = 0; at < frame.probes.size() && given.size() < air.rooms.size(); ++at) {
@@ -431,23 +519,49 @@ void ProbeAtlas::giveRooms(render::AirBlock& air, const render_scene::SceneFrame
                              ((kProbe.light[0] * kProbe.irradiance[0][channel] * kEven) + kThrough[channel]),
                          0.0F);
         }
-        if (!given.empty()) {
-            const render::AirRoom& kBefore = given.back().room;
-            room.eye[3] = kBefore.eye[3] + (room.light == kBefore.light ? 0.0F : 1.0F);
-        }
         given.push_back({.room = room,
                          .ball = {kProbe.place[0],
                                   kProbe.place[1],
                                   kProbe.place[2],
                                   (kProbe.extent[0] * kProbe.extent[0]) + (kProbe.extent[1] * kProbe.extent[1]) +
                                       (kProbe.extent[2] * kProbe.extent[2])},
-                         .axes = render_scene::axesOf(frame.probes[at]),
-                         .away = render_scene::awayFrom(frame.probes[at])});
+                         .axes = render_scene::axesOf(frame.probes[at])});
     }
-    // Within a row the nearest first, so each a way goes through meets the
-    // one before it.
-    std::ranges::stable_sort(given, {}, [](const RoomGiven& each) {
-        return std::pair{each.room.eye[3], each.away};
+    const RoomTangle kTangle{given};
+    const std::vector<RoomGiven> kAll = std::exchange(given, {});
+    RoomBits rooms = 0;
+    for (std::size_t at = 0; at < kAll.size(); ++at) {
+        // One that lies whole in one before it has no air of its own.
+        rooms |= (kTangle.heldBy[at] & ((1U << at) - 1)) == 0 ? 1U << at : 0U;
+    }
+    // How much is lost without a room: one that holds the eye has the air all round
+    // it, and of the others the smallest has the least of what is seen.
+    const auto kWorth = [&kAll](std::size_t at) {
+        const render::AirRoom& kRoom = kAll[at].room;
+        const bool kHoldsEye = std::abs(kRoom.eye[0]) <= kRoom.extent[0] && std::abs(kRoom.eye[1]) <= kRoom.extent[1] &&
+                               std::abs(kRoom.eye[2]) <= kRoom.extent[2];
+        return std::pair{kHoldsEye, kRoom.extent[0] * kRoom.extent[1] * kRoom.extent[2]};
+    };
+    std::size_t leftOut = 0;
+    for (; kTangle.asks(rooms) > render::kMostAirAsked; ++leftOut) {
+        auto least = static_cast<std::size_t>(std::countr_zero(rooms));
+        forEachRoom(rooms, [&](std::size_t each) {
+            least = kWorth(each) < kWorth(least) ? each : least;
+        });
+        rooms &= ~(1U << least);
+    }
+    forEachRoom(rooms, [&](std::size_t each) {
+        given.push_back(kAll[each]);
+        const RoomBits kTakers = kTangle.takers(each, rooms);
+        // By their places in the table. The last bit, which no room before another
+        // can have, says that some share air among them.
+        RoomBits bits = kTangle.tangled(kTakers) != 0 ? 1U << 31U : 0U;
+        forEachRoom(kTakers, [&](std::size_t taker) {
+            bits |= 1U << static_cast<std::uint32_t>(std::popcount(rooms & ((1U << taker) - 1)));
+        });
+        // Whole numbers a float holds.
+        given.back().room.eye[3] = static_cast<float>(bits & 0xFFFFU);
+        given.back().room.light[3] = static_cast<float>(bits >> 16U);
     });
     float sum = 0;
     for (std::size_t at = 0; at < given.size(); ++at) {
@@ -457,11 +571,7 @@ void ProbeAtlas::giveRooms(render::AirBlock& air, const render_scene::SceneFrame
         air.balls[at] = given[at].ball;
     }
     air.eye[1] = static_cast<float>(given.size());
-    // The first that holds the eye: a way that ends in it need look no further.
-    const auto kHolds = std::ranges::find_if(given, [](const RoomGiven& each) {
-        return each.away <= 0;
-    });
-    air.eye[2] = kHolds != given.end() ? static_cast<float>(kHolds - given.begin() + 1) : 0.0F;
+    return leftOut;
 }
 
 void ProbeAtlas::giveRooms(particles_gpu::LightBlock& light, const render_scene::SceneFrame& frame) const {

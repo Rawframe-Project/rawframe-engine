@@ -898,17 +898,64 @@ RAWFRAME_TEST(TheAirOfARoomHasTheRoomsLight) {
     RAWFRAME_EXPECT(frames >= kMost / 2 && frames < 1000);
     const std::array<float, 3> kOpen = kSeen({});
     const float kWhole = kOpen[0] / (1 - kPasses(100));
-    // Six coaches in a green tunnel round the eye, each of a light of its own:
-    // one stretch more than a way holds, so the farthest coach goes.
+    // Six coaches in a green tunnel round the eye, each of a light of its own.
     std::vector<render_scene::SceneProbe> train;
     float coached = 0;
     for (int at = 0; at < 6; ++at) {
         const float kMiddle = 20 + (static_cast<float>(at) * 10);
         train.push_back(kRoom(kMiddle, 3, kOther));
         train.back().intensity += static_cast<float>(at);
-        coached += at < 5 ? kPasses(kMiddle - 3) - kPasses(kMiddle + 3) : 0;
+        coached += kPasses(kMiddle - 3) - kPasses(kMiddle + 3);
     }
     train.push_back(kRoom(50, 55));
+    // A bore of nine rooms in a row, and the open air past it.
+    std::vector<render_scene::SceneProbe> bore;
+    for (int at = 0; at < 9; ++at) {
+        bore.push_back(kRoom(4 + (static_cast<float>(at) * 10), 5));
+        bore.back().intensity += static_cast<float>(at);
+    }
+    // And another room some way on.
+    std::vector<render_scene::SceneProbe> beyond = bore;
+    beyond.push_back(kRoom(97, 2, kOther));
+    // As many rooms as a view has, one after another in the open air.
+    std::vector<render_scene::SceneProbe> apart;
+    float shut = 0;
+    for (int at = 0; at < 32; ++at) {
+        const float kMiddle = 3 + (static_cast<float>(at) * 3);
+        apart.push_back(kRoom(kMiddle, 1));
+        apart.back().half = {5, 5, 1};
+        apart.back().intensity += static_cast<float>(at);
+        shut += kPasses(kMiddle - 1) - kPasses(kMiddle + 1);
+    }
+    // Six coaches in a bore of twelve rooms that each reach a little into the next,
+    // the eye in the first of them, the smallest there.
+    std::vector<render_scene::SceneProbe> ride;
+    float ridden = 1 - kPasses(3.9F);
+    ride.push_back(kRoom(0, 3.9F, kOther));
+    for (int at = 1; at < 6; ++at) {
+        const float kMiddle = static_cast<float>(at) * 9;
+        ride.push_back(kRoom(kMiddle, 4, kOther));
+        ride.back().intensity += static_cast<float>(at);
+        ridden += kPasses(kMiddle - 4) - kPasses(kMiddle + 4);
+    }
+    for (int at = 0; at < 12; ++at) {
+        ride.push_back(kRoom(4 + (static_cast<float>(at) * 9), 5));
+        ride.back().intensity += static_cast<float>(at);
+    }
+    // A hall that sixteen small rooms stand in, and one in a room, both of so
+    // nearly the light of the hall round them that a pixel passes the first over.
+    std::vector<render_scene::SceneProbe> hall;
+    float small = 0;
+    for (int at = 0; at < 16; ++at) {
+        const float kMiddle = 5 + (static_cast<float>(at) * 6);
+        hall.push_back(kRoom(kMiddle, 1.5F, kOther));
+        hall.back().intensity += static_cast<float>(at);
+        small += kPasses(kMiddle - 1.5F) - kPasses(kMiddle + 1.5F);
+    }
+    hall.push_back(kRoom(50, 60));
+    std::vector<render_scene::SceneProbe> within = {kRoom(50, 20), kRoom(50, 5), kRoom(50, 60)};
+    within[0].intensity *= 1.0007F;
+    within[1].intensity *= 1.0014F;
     // The eye in a room and the wall in another, two that lie in one
     // another, one past the wall, and two that share a part with open air
     // before and behind.
@@ -917,24 +964,39 @@ RAWFRAME_TEST(TheAirOfARoomHasTheRoomsLight) {
         float green;
         float blue = 0;
     };
-    const std::vector<Case> kCases = {{{kRoom(0, 40), kRoom(100, 30)}, 1 - kPasses(40) + kPasses(70) - kPasses(100)},
-                                      {{kRoom(50, 60), kRoom(50, 60)}, 1 - kPasses(100)},
-                                      {{kRoom(200, 40)}, 0},
-                                      // Turned a quarter, its short side lies along the way.
-                                      {{{.position = {0, 0, -50},
-                                         .turn = {0, 0.70710678F, 0, 0.70710678F},
-                                         .half = {20, 60, 60},
-                                         .environment = kPicture,
-                                         .intensity = kLight}},
-                                       kPasses(30) - kPasses(70)},
-                                      {{kRoom(40, 20), kRoom(60, 20)}, kPasses(20) - kPasses(80)},
-                                      // A closet in a hall, and one the hall goes before.
-                                      {{kRoom(50, 10, kOther), kRoom(50, 30)},
-                                       kPasses(20) - kPasses(40) + kPasses(60) - kPasses(80),
-                                       kPasses(40) - kPasses(60)},
-                                      {{kRoom(50, 30), kRoom(50, 10, kOther)}, kPasses(20) - kPasses(80)},
-                                      {many, kPasses(30) - kPasses(70)},
-                                      {train, 1 - kPasses(100) - coached, coached}};
+    const std::vector<Case> kCases = {
+        {{kRoom(0, 40), kRoom(100, 30)}, 1 - kPasses(40) + kPasses(70) - kPasses(100)},
+        {{kRoom(50, 60), kRoom(50, 60)}, 1 - kPasses(100)},
+        {{kRoom(200, 40)}, 0},
+        // Turned a quarter, its short side lies along the way.
+        {{{.position = {0, 0, -50},
+           .turn = {0, 0.70710678F, 0, 0.70710678F},
+           .half = {20, 60, 60},
+           .environment = kPicture,
+           .intensity = kLight}},
+         kPasses(30) - kPasses(70)},
+        {{kRoom(40, 20), kRoom(60, 20)}, kPasses(20) - kPasses(80)},
+        // A closet in a hall, and one the hall goes before.
+        {{kRoom(50, 10, kOther), kRoom(50, 30)},
+         kPasses(20) - kPasses(40) + kPasses(60) - kPasses(80),
+         kPasses(40) - kPasses(60)},
+        {{kRoom(50, 30), kRoom(50, 10, kOther)}, kPasses(20) - kPasses(80)},
+        {many, kPasses(30) - kPasses(70)},
+        {train, 1 - kPasses(100) - coached, coached},
+        {bore, 1 - kPasses(89)},
+        {beyond, 1 - kPasses(89), kPasses(95) - kPasses(99)},
+        {apart, shut},
+        {ride, 1 - kPasses(100) - ridden, ridden},
+        {hall, 1 - kPasses(100) - small, small},
+        {within, 1 - kPasses(100)},
+        // Three that all reach into one another, and one in
+        // one in one.
+        {{kRoom(30, 20), kRoom(40, 20, kOther), kRoom(50, 20)},
+         kPasses(10) - kPasses(50) + kPasses(60) - kPasses(70),
+         kPasses(50) - kPasses(60)},
+        {{kRoom(50, 5), kRoom(50, 20, kOther), kRoom(50, 40)},
+         kPasses(10) - kPasses(30) + kPasses(45) - kPasses(55) + kPasses(70) - kPasses(90),
+         kPasses(30) - kPasses(45) + kPasses(55) - kPasses(70)}};
     RAWFRAME_EXPECT(kOpen[0] > 0.1F && kOpen[0] < 0.9F && kOpen[1] < 0.004F);
     for (const Case& kCase : kCases) {
         const std::array<float, 3> kPixel = kSeen(kCase.rooms);
@@ -942,6 +1004,14 @@ RAWFRAME_TEST(TheAirOfARoomHasTheRoomsLight) {
         RAWFRAME_EXPECT(std::abs(kPixel[0] - kRed) < 0.01F && std::abs(kPixel[1] - (kWhole * kCase.green)) < 0.01F &&
                         std::abs(kPixel[2] - (kWhole * kCase.blue)) < 0.01F);
     }
+    // Each into all before it: past what a way may ask the smallest are left out.
+    std::vector<render_scene::SceneProbe> tangled;
+    for (int at = 0; at < 32; ++at) {
+        tangled.push_back(kRoom(40 + static_cast<float>(at), 30));
+    }
+    const std::uint64_t kBefore = (*made)->statistics().airRoomsLeftOut;
+    static_cast<void>(kSeen(tangled));
+    RAWFRAME_EXPECT(kBefore == 0 && (*made)->statistics().airRoomsLeftOut >= 27);
     // A closet of next to no air in the hall the eye is in, which a picture opened
     // six stops for the dark shows all the same.
     frame.air = render_scene::airOf(render_scene::Fog{.visibility = 20000}, 0);

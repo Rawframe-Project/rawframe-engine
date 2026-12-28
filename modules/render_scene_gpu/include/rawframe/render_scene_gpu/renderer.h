@@ -203,6 +203,9 @@ struct RendererStatistics {
     std::uint64_t decalsDrawn = 0;
     /// Reflection probes drawn, summed over the frames.
     std::uint64_t probesDrawn = 0;
+    /// The rooms whose air had the light around them, a frame each: too many of the
+    /// frame's reach into one another (`render::kMostAirAsked`).
+    std::uint64_t airRoomsLeftOut = 0;
     /// The rooms lit by the places of a light volume, a frame each.
     std::uint64_t roomsLitByPlace = 0;
     /// Frames whose models' passes were multisampled.
