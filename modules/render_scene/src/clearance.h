@@ -9,6 +9,7 @@
 #include "rawframe/render_scene/components.h"
 
 #include <array>
+#include <cstdint>
 #include <optional>
 
 namespace rawframe::render_scene {
@@ -28,6 +29,14 @@ public:
                                              const std::array<double, 3>& eye,
                                              const physics3d::StaticGeometrySource& among,
                                              execution::MonotonicInstant now) noexcept;
+    /// The camera's entity has jumped so often (world::Jumps), none for a camera
+    /// that does not go with it: another count than the last is a cut, however near.
+    void counted(std::optional<std::uint32_t> jumps) noexcept {
+        if (jumps.has_value() && jumps_.has_value() && *jumps != *jumps_) {
+            forget();
+        }
+        jumps_ = jumps;
+    }
     /// Nothing holds this view's eye.
     void forget() noexcept {
         *this = {};
@@ -38,6 +47,7 @@ private:
     execution::MonotonicInstant asked_;
     /// How far before the wanted eye the last one was, in meters.
     double pulled_ = 0;
+    std::optional<std::uint32_t> jumps_;
 };
 
 } // namespace rawframe::render_scene

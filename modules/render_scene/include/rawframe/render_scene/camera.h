@@ -61,6 +61,11 @@ struct SceneCamera {
     /// The camera's post processes, in the game's order.
     std::vector<PostProcess> postProcesses;
     float elapsed = 0;
+    /// How often the entity it is on was put somewhere instead of going there
+    /// (world::Jumps): another count than the frame before's is a cut. None for
+    /// a camera that does not go with its entity: to go over to such a one or
+    /// back is no jump.
+    std::optional<std::uint32_t> jumps;
     /// The eye's own turn in the World's axes, a unit quaternion (x, y, z,
     /// w), rolled as a head is: a headset's eye, or a camera that leans, for
     /// which `yaw` and `pitch` say no more than where it looks; none for the

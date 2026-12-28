@@ -1,6 +1,7 @@
 #include "cameras.h"
 
 #include "rawframe/physics3d/components.h"
+#include "rawframe/world/jumps.h"
 
 namespace rawframe::render_scene {
 
@@ -66,6 +67,15 @@ bool GameCameras::read(world::World& world, world::EntityHandle entity, SceneCam
         camera.pitch = kPlace->pitch;
         camera.orientation = kPlace->orientation;
     }
+    // A fixed camera stays where it is when its entity jumps.
+    const bool kFixed = view.anchor == kCameraFixed;
+    const auto kCount = world.registry().key<world::Jumps>();
+    camera.jumps.reset();
+    if (!kFixed) {
+        // An entity gets its count with its first jump.
+        const world::Jumps* const kJumps = kCount ? world.get(entity, *kCount) : nullptr;
+        camera.jumps = kJumps != nullptr ? kJumps->count : 0;
+    }
     return kPlaced != nullptr;
 }
 
@@ -100,6 +110,7 @@ void GameCameras::clear(world::World& world,
         clearing.forget();
         return;
     }
+    clearing.counted(camera.jumps);
     camera.eye = clearing.keep(*asked, *kStands, camera.eye, *among, now);
 }
 

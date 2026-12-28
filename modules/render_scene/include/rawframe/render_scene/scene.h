@@ -1163,8 +1163,8 @@ enum class AntiAliasing : std::uint8_t {
 /// The samples a pixel multisampling may take: two or four, four unless a profile says otherwise.
 inline constexpr std::uint32_t kDefaultMultisamples = 4;
 
-/// An eye moving farther than this in a frame cuts: the picture before is
-/// not reused.
+/// An eye moving farther than this in a frame cuts, as one of another count of
+/// jumps does (`SceneCamera::jumps`): the picture before is not reused.
 inline constexpr double kCutDistance = 10;
 
 /// A cover the game's description names, by its identity.
