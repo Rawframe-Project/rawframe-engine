@@ -194,13 +194,12 @@ public:
     /// The meters of air its highs fade over, as `PlayParameters`'s
     /// `airDistance`, moving there across the next block; negative or not
     /// finite changes nothing. A voice once given air keeps its filter,
-    /// flat at nought, so its highs never jump. A mixer below 32 kHz,
-    /// whose highest band is above its range, has no air.
+    /// flat at nought, so its highs never jump. A mixer below 25,142 Hz,
+    /// which holds too little of the highest band, has no air.
     void setAirDistance(Playback playback, float meters);
     /// What hides it, as `PlayParameters`'s `occlusion`, moving there across
     /// the next block; values outside nought to one or not finite change
-    /// nothing. Its filter is the air's, and is kept as the air's is; a
-    /// mixer below 32 kHz has no occlusion.
+    /// nothing. Its filter is the air's, and is kept as the air's is.
     void setOcclusion(Playback playback, Occlusion occlusion);
     /// Where it is heard from, as `PlayParameters`'s `place`; a place not
     /// finite changes nothing. The two ears' responses move there over
