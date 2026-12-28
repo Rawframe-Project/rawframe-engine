@@ -234,6 +234,12 @@ if(RAWFRAME_PRECOMPILE)
         if(NOT ours)
             foreach(above RANGE 2)
                 cmake_path(GET folder PARENT_PATH folder)
+                # The root says nothing of a header, and Ninja 1.11 takes it
+                # for a file that is never there, and configures for ever.
+                cmake_path(HAS_RELATIVE_PART folder below)
+                if(NOT below)
+                    break()
+                endif()
                 list(APPEND rawframe_precompile_folders "${folder}")
             endforeach()
         endif()
