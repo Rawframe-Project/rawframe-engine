@@ -271,3 +271,68 @@ RAWFRAME_TEST(AChosenDeviceIsPlayedOnWhileItIsThereAndReturnedTo) {
     RAWFRAME_EXPECT(output->statistics().moves >= 4);
     output->stop();
 }
+
+RAWFRAME_TEST(AChosenDeviceThatBeginsToRefuseIsLeftForTheDefault) {
+    const auto kOpened = [](execution::MonotonicDuration patience) {
+        auto output = *Output::open({.backend = OutputBackend::Null, .periodFrames = 128, .patience = patience});
+        RAWFRAME_EXPECT(output->plug("headphones", "Headphones").has_value());
+        RAWFRAME_EXPECT(output->choose("headphones").has_value());
+        output->follow();
+        return output;
+    };
+    auto mixer = *Mixer::create(layout(), {.rate = 48'000});
+    std::vector<float> unheard(512);
+    {
+        // It may be the audio service that restarts: the sound waits, unheard, and
+        // goes on there.
+        auto patient = kOpened({std::int64_t{3'600} * 1'000'000'000});
+        RAWFRAME_EXPECT(patient->start(*mixer).has_value() && patient->occupy("headphones", true).has_value());
+        RAWFRAME_EXPECT(!patient->follow() && patient->state() == OutputState::Lost);
+        RAWFRAME_EXPECT(patient->renderLost(*mixer, unheard) && patient->occupy("headphones", false).has_value());
+        RAWFRAME_EXPECT(!patient->follow() && patient->state() == OutputState::Rendering &&
+                        patient->device() == "headphones");
+    }
+    auto output = kOpened({});
+    RAWFRAME_EXPECT(output->start(*mixer).has_value() && output->device() == "headphones");
+    // With the default refusing too there is nowhere to go, and no move.
+    const std::vector<OutputDevice> kDevices = *output->devices();
+    const std::string kSpeakers = kDevices[kDevices[0].key == "headphones" ? 1 : 0].key;
+    RAWFRAME_EXPECT(output->occupy(kSpeakers, true).has_value() && output->occupy("headphones", true).has_value());
+    const std::uint64_t kMoves = output->statistics().moves;
+    RAWFRAME_EXPECT(!output->follow() && output->state() == OutputState::Lost && output->statistics().moves == kMoves);
+    RAWFRAME_EXPECT(output->occupy(kSpeakers, false).has_value() && output->follow());
+    RAWFRAME_EXPECT(output->state() == OutputState::Rendering && output->device() == kSpeakers);
+    // Free again, it has the sound back.
+    RAWFRAME_EXPECT(!output->follow() && output->occupy("headphones", false).has_value() && output->follow());
+    RAWFRAME_EXPECT(output->state() == OutputState::Rendering && output->device() == "headphones");
+    const std::uint64_t kBefore = mixer->clock();
+    RAWFRAME_EXPECT(await([&] {
+        return mixer->clock() > kBefore + 512;
+    }));
+    // Not once the player has chosen another meanwhile.
+    RAWFRAME_EXPECT(output->occupy("headphones", true).has_value() && output->follow());
+    RAWFRAME_EXPECT(output->choose("").has_value() && output->occupy("headphones", false).has_value());
+    RAWFRAME_EXPECT(!output->follow() && output->device() == kSpeakers && output->state() == OutputState::Rendering);
+}
+
+RAWFRAME_TEST(ADeviceSetToAnotherRateMeanwhileGetsTheSoundBackAtTheMixers) {
+    // Opened on the chosen device, the stream follows that device's own rate.
+    const std::string kSpeakers = (*Output::open({.backend = OutputBackend::Null}))->device();
+    auto output =
+        *Output::open({.backend = OutputBackend::Null, .periodFrames = 128, .device = kSpeakers, .patience = {}});
+    auto mixer = *Mixer::create(layout(), {.rate = output->rate()});
+    RAWFRAME_EXPECT(output->plug("headphones", "Headphones").has_value() &&
+                    output->makeDefault("headphones").has_value());
+    output->follow();
+    RAWFRAME_EXPECT(output->start(*mixer).has_value() && output->device() == kSpeakers);
+    RAWFRAME_EXPECT(output->occupy(kSpeakers, true).has_value() && output->follow() &&
+                    output->device() == "headphones");
+    RAWFRAME_EXPECT(output->retune(kSpeakers, output->rate() * 2).has_value() &&
+                    output->occupy(kSpeakers, false).has_value());
+    RAWFRAME_EXPECT(output->follow() && output->device() == kSpeakers && output->state() == OutputState::Rendering);
+    const std::uint64_t kBefore = output->statistics().callbacks;
+    RAWFRAME_EXPECT(await([&] {
+        return output->statistics().callbacks > kBefore + 2;
+    }));
+    RAWFRAME_EXPECT(output->statistics().callbackRate == output->rate());
+}

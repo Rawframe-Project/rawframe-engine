@@ -125,17 +125,30 @@ struct Shared {
     std::atomic_flag held;
     std::atomic<std::uint64_t> callbacks{0};
     std::atomic<std::uint64_t> frames{0};
+    std::atomic<std::uint32_t> callbackRate{0};
     std::atomic<std::int64_t> largestCallbackFrames{0};
     std::atomic<std::int64_t> longestCallbackNanoseconds{0};
     std::atomic<std::uint64_t> moves{0};
 };
 
+/// What one stream's callback reads: whether the sound is on it. One left on a
+/// device that refuses it is silent, should the device take it again.
+struct Feed {
+    Shared* shared = nullptr;
+    std::atomic<bool> heard{true};
+};
+
 // The device's thread: renders the mixer into the block it asks for. The
 // block arrives silent, so a missing mixer leaves silence.
 void render(const maudStreamBlock* block, void* user) {
-    auto& shared = *static_cast<Shared*>(user);
+    const Feed& feed = *static_cast<const Feed*>(user);
+    if (!feed.heard.load(std::memory_order_acquire)) {
+        return;
+    }
+    Shared& shared = *feed.shared;
     shared.callbacks.fetch_add(1, std::memory_order_relaxed);
     shared.frames.fetch_add(block->frameCount, std::memory_order_relaxed);
+    shared.callbackRate.store(block->sampleRate, std::memory_order_relaxed);
     raise(shared.largestCallbackFrames, block->frameCount);
     Mixer* const kMixer = shared.mixer.load(std::memory_order_acquire);
     if (kMixer == nullptr || block->output == nullptr) {
@@ -156,6 +169,14 @@ void render(const maudStreamBlock* block, void* user) {
 struct Output::State {
     maudContext* context = nullptr;
     maudStreamId stream{};
+    /// What the stream's callback reads, and that of one just made.
+    std::unique_ptr<Feed> feed;
+    std::unique_ptr<Feed> madeFeed;
+    /// The stream left on the chosen device, which refused it for long: the library
+    /// tries it again there, and the sound goes back to it once it runs.
+    maudStreamId waiting{};
+    maudDeviceId waitsOn{};
+    std::unique_ptr<Feed> waitingFeed;
     maudBackendKind backend = maud_backendOffline;
     std::uint32_t rate = 0;
     std::uint32_t period = 0;
@@ -169,9 +190,12 @@ struct Output::State {
     /// A chosen device that refused to make a stream (held by another
     /// program, or its format refused) while the default made one: passed
     /// over for the default until the devices or the default change, or it
-    /// is chosen again. A stream the platform suspends on it (the audio
+    /// is chosen again. A stream the platform suspends on it a while (the audio
     /// service restarting) is no refusal: the library resumes it.
     maudDeviceId refused{};
+    /// Since when it refuses the sound that plays on it, and how long it may.
+    std::optional<execution::MonotonicInstant> refusing;
+    execution::MonotonicDuration patience;
     Shared shared;
     /// The context is used by one thread at a time: the owner's, and the
     /// null device's thread while it renders.
@@ -186,6 +210,7 @@ struct Output::State {
     State& operator=(const State&) = delete;
     ~State() {
         stopPacing();
+        waitNoMore();
         if (stream.index1 != 0) {
             static_cast<void>(maudDestroyStream(context, stream));
         }
@@ -220,7 +245,9 @@ struct Output::State {
         }
     }
 
-    [[nodiscard]] maudStreamDef streamDef(maudDeviceId device) noexcept {
+    [[nodiscard]] maudStreamDef streamDef(maudDeviceId device) {
+        madeFeed = std::make_unique<Feed>();
+        madeFeed->shared = &shared;
         maudStreamDef def = maudDefaultStreamDef();
         def.direction = maud_directionOutput;
         // The offline backend is pulled by the null device's thread; a
@@ -230,14 +257,14 @@ struct Output::State {
         def.periodFrames = periodAsked;
         def.device = device;
         def.callback = &render;
-        def.user = &shared;
+        def.user = madeFeed.get();
         return def;
     }
 
     /// Makes a stream on `device` at the rate the mixer renders at: the
     /// platform converts where it can; the null device runs at any rate
     /// without conversion, which a device may also do.
-    [[nodiscard]] bool make(maudDeviceId device, maudStreamId& into) noexcept {
+    [[nodiscard]] bool make(maudDeviceId device, maudStreamId& into) {
         maudStreamDef def = streamDef(device);
         def.sampleRate = rate;
         constexpr std::array<maudRatePolicy, 2> kPolicies{maud_ratePlatformConverted, maud_rateRequired};
@@ -258,13 +285,39 @@ struct Output::State {
                status.suspension != maud_suspendDeviceLost;
     }
 
-    /// Lets the stream go for `made`, started if the output renders.
+    /// Whether the sound may be on `on` as it is: its device is there, and it still
+    /// asks for the rate the mixer renders at, which one that follows its device's own
+    /// may not. The lock is held.
+    [[nodiscard]] bool fits(maudStreamId on) const noexcept {
+        maudStreamStatus status{};
+        maudStreamFormat format{};
+        return maudStream_GetStatus(context, on, &status) == maud_success &&
+               status.suspension != maud_suspendDeviceLost &&
+               maudStream_GetFormat(context, on, &format) == maud_success && format.sampleRate == rate;
+    }
+
+    /// Lets the stream left on a device that refused it go.
+    void waitNoMore() noexcept {
+        if (waiting.index1 != 0) {
+            static_cast<void>(maudDestroyStream(context, waiting));
+        }
+        waiting = {};
+        waitsOn = {};
+        waitingFeed.reset();
+    }
+
+    /// Lets the stream go for `made`, the one made last, started if the output
+    /// renders.
     void take(maudDeviceId device, maudStreamId made) noexcept {
+        if (device.index1 != 0) {
+            waitNoMore();
+        }
         if (stream.index1 != 0) {
             // Returns once the device's thread has left its last callback.
             static_cast<void>(maudDestroyStream(context, stream));
         }
         stream = made;
+        feed = std::move(madeFeed);
         shared.moves.fetch_add(1, std::memory_order_relaxed);
         openedOn = device;
         lost = rendering && maudStream_Start(context, stream) != maud_success;
@@ -275,7 +328,7 @@ struct Output::State {
     /// the default. True when the sound moved to a stream made; false when
     /// it did not, either kept where it plays or, with no stream made, lost
     /// until a device takes one. The lock is held.
-    bool reopen(maudDeviceId device) noexcept {
+    bool reopen(maudDeviceId device) {
         // Another device, the default too, is tried beside a stream that
         // plays on, which goes only once the new one is made, so a move
         // leaves no gap. A chosen device that refuses beside the default
@@ -321,20 +374,77 @@ struct Output::State {
         return false;
     }
 
+    /// Leaves a chosen device that has refused the sound on it for as long as it may
+    /// for the default, where that takes it; true when it moved. Its stream stays
+    /// there, silent, for the sound to come back to. The lock is held.
+    bool leaveRefusing() {
+        maudStreamStatus status{};
+        if (stream.index1 == 0 || openedOn.index1 == 0 ||
+            maudStream_GetStatus(context, stream, &status) != maud_success ||
+            status.suspension != maud_suspendPlatform) {
+            refusing.reset();
+            return false;
+        }
+        const execution::MonotonicInstant kNow = shared.clock.now();
+        if (!refusing.has_value()) {
+            refusing = kNow;
+        }
+        if ((kNow - *refusing).nanoseconds < patience.nanoseconds) {
+            return false;
+        }
+        refusing.reset();
+        maudStreamId made{};
+        if (!make(maudDeviceId{}, made)) {
+            return false;
+        }
+        refused = openedOn;
+        feed->heard.store(false, std::memory_order_release);
+        const maudStreamId kLeft = std::exchange(stream, maudStreamId{});
+        std::unique_ptr<Feed> leftFeed = std::move(feed);
+        take(maudDeviceId{}, made);
+        waiting = kLeft;
+        waitsOn = refused;
+        waitingFeed = std::move(leftFeed);
+        return true;
+    }
+
+    /// Goes back to the chosen device once it takes the sound again that it refused;
+    /// true when it moved. The lock is held.
+    bool comeBack() {
+        if (waiting.index1 == 0 || !rendering) {
+            return false;
+        }
+        maudStreamStatus status{};
+        const bool kThere = maudStream_GetStatus(context, waiting, &status) == maud_success && status.started;
+        if (kThere && status.suspension != maud_suspendNone && status.suspension != maud_suspendDeviceLost) {
+            return false;
+        }
+        if (!kThere || !fits(waiting)) {
+            // Not as it was left: the device takes a stream made for it anew, or none.
+            waitNoMore();
+            refused = {};
+            return place();
+        }
+        // Returns once the default's thread has left its last callback, so only one
+        // renders the mixer.
+        static_cast<void>(maudDestroyStream(context, stream));
+        stream = std::exchange(waiting, maudStreamId{});
+        feed = std::move(waitingFeed);
+        feed->heard.store(true, std::memory_order_release);
+        openedOn = std::exchange(waitsOn, maudDeviceId{});
+        refused = {};
+        shared.moves.fetch_add(1, std::memory_order_relaxed);
+        lost = false;
+        return true;
+    }
+
     /// Puts the stream on the device it should be on; true when it moved.
     /// The lock is held.
-    bool place() noexcept {
+    bool place() {
         const std::optional<maudDeviceId> kChosen = withKey(context, chosen);
         const maudDeviceId kWanted = kChosen.has_value() && !same(*kChosen, refused) ? *kChosen : maudDeviceId{};
-        bool stays = stream.index1 != 0 && !lost && same(kWanted, openedOn);
-        if (stays) {
-            maudStreamStatus status{};
-            maudStreamFormat format{};
-            stays = maudStream_GetStatus(context, stream, &status) == maud_success &&
-                    status.suspension != maud_suspendDeviceLost &&
-                    maudStream_GetFormat(context, stream, &format) == maud_success && format.sampleRate == rate;
-        }
-        return !stays && reopen(kWanted);
+        const bool kStays = stream.index1 != 0 && !lost && same(kWanted, openedOn) && fits(stream);
+        return !kStays && reopen(kWanted);
     }
 };
 
@@ -372,6 +482,7 @@ result::Result<std::unique_ptr<Output>> Output::open(const OutputSettings& setti
     state->backend = maudContext_GetBackend(state->context);
     state->chosen = settings.device;
     state->periodAsked = settings.periodFrames;
+    state->patience = settings.patience;
     // The chosen device when it is here, or else the default, followed.
     const maudDeviceId kOn = withKey(state->context, state->chosen).value_or(maudDeviceId{});
     maudDeviceId fallback{};
@@ -401,6 +512,7 @@ result::Result<std::unique_ptr<Output>> Output::open(const OutputSettings& setti
                                                   .withContext("backend", std::string{nameOf(state->backend)})};
     }
     state->openedOn = streamDef.device;
+    state->feed = std::move(state->madeFeed);
     maudStreamFormat format{};
     if (const maudResult kRead = maudStream_GetFormat(state->context, state->stream, &format); kRead != maud_success) {
         return noDevice("the output device's format could not be read", kRead);
@@ -443,6 +555,9 @@ result::Status Output::start(Mixer& mixer) {
             static_cast<void>(state_->place());
         }
         started = maudStream_Start(state_->context, state_->stream);
+        if (state_->waiting.index1 != 0) {
+            static_cast<void>(maudStream_Start(state_->context, state_->waiting));
+        }
         // Asked for all the same: one that comes takes it up (`take`).
         state_->rendering = true;
         state_->lost = started != maud_success;
@@ -462,6 +577,9 @@ void Output::stop() noexcept {
         // Returns once the device's thread has left its last callback.
         const std::lock_guard kHeld{state_->lock};
         static_cast<void>(maudStream_Stop(state_->context, state_->stream));
+        if (state_->waiting.index1 != 0) {
+            static_cast<void>(maudStream_Stop(state_->context, state_->waiting));
+        }
         state_->rendering = false;
         state_->lost = false;
     }
@@ -474,12 +592,14 @@ OutputState Output::state() const noexcept {
     }
     // A device that went away, or a default that left no device, suspends
     // the stream: output is lost, and the mixer is not rendered. So is a
-    // stream that could not be made again on the device it moved to.
+    // stream that could not be made again on the device it moved to, and one that
+    // its device refuses for now.
     const std::lock_guard kHeld{state_->lock};
     maudStreamStatus status{};
     if (state_->stream.index1 == 0 || state_->lost ||
         (maudStream_GetStatus(state_->context, state_->stream, &status) == maud_success &&
-         (status.suspension == maud_suspendDeviceLost || status.suspension == maud_suspendNoDevice))) {
+         (status.suspension == maud_suspendDeviceLost || status.suspension == maud_suspendNoDevice ||
+          status.suspension == maud_suspendPlatform))) {
         return OutputState::Lost;
     }
     return OutputState::Rendering;
@@ -500,6 +620,7 @@ OutputStatistics Output::statistics() const noexcept {
         .frames = state_->shared.frames.load(std::memory_order_relaxed),
         .largestCallbackFrames = static_cast<std::uint32_t>(
             std::min<std::int64_t>(state_->shared.largestCallbackFrames.load(std::memory_order_relaxed), UINT32_MAX)),
+        .callbackRate = state_->shared.callbackRate.load(std::memory_order_relaxed),
         .longestCallbackNanoseconds = state_->shared.longestCallbackNanoseconds.load(std::memory_order_relaxed),
         .moves = state_->shared.moves.load(std::memory_order_relaxed),
     };
@@ -525,6 +646,9 @@ result::Status Output::choose(std::string_view key) {
         return refuse(result::ErrorClass::InvalidArgument, AudioError::BadSettings, "the device key is too long");
     }
     const std::lock_guard kHeld{state_->lock};
+    if (state_->chosen != key) {
+        state_->waitNoMore();
+    }
     // Chosen again, a device that refused is tried again.
     state_->chosen = std::string{key};
     state_->refused = maudDeviceId{};
@@ -587,7 +711,10 @@ bool Output::follow() {
     if (look) {
         moved = state_->place() || moved;
     }
-    return moved;
+    if (state_->comeBack()) {
+        return true;
+    }
+    return state_->leaveRefusing() || moved;
 }
 
 namespace {
@@ -645,6 +772,22 @@ result::Status Output::makeDefault(std::string_view key) {
     if (const maudResult kSet = maudOfflineDevice_SetDefault(state_->context, *kDevice, maud_roleGeneral);
         kSet != maud_success) {
         return noDevice("the null device could not be made the default", kSet);
+    }
+    return {};
+}
+
+result::Status Output::retune(std::string_view key, std::uint32_t rate) {
+    if (!state_->offline()) {
+        return scriptedOnly();
+    }
+    const std::lock_guard kHeld{state_->lock};
+    const std::optional<maudDeviceId> kDevice = withKey(state_->context, key);
+    if (!kDevice.has_value()) {
+        return noDevice("no null device has that key", maud_errorStale);
+    }
+    if (const maudResult kSet = maudOfflineDevice_SetFormat(state_->context, *kDevice, maud_layoutStereo, rate);
+        kSet != maud_success) {
+        return noDevice("the null device could not be set to that rate", kSet);
     }
     return {};
 }
