@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -193,11 +194,10 @@ inline network::Compatibility compatibility() {
     return made;
 }
 
-/// A transport that digests what is sent through it.
-class Digested final : public network::Provider {
+/// A transport that hands everything on to the one beneath it.
+class Through : public network::Provider {
 public:
-    Digested(std::unique_ptr<network::Provider> beneath, std::uint64_t& digest) noexcept
-        : beneath_(std::move(beneath)), digest_(&digest) {
+    explicit Through(std::unique_ptr<network::Provider> beneath) noexcept : beneath_(std::move(beneath)) {
     }
 
     result::Status listen(const network::Endpoint& endpoint) override {
@@ -211,14 +211,12 @@ public:
     }
     result::Status
     send(network::ConnectionId connection, network::StreamId stream, std::span<const std::byte> bytes) override {
-        take(bytes);
         return beneath_->send(connection, stream, bytes);
     }
     std::size_t pendingBytes(network::ConnectionId connection, network::StreamId stream) const noexcept override {
         return beneath_->pendingBytes(connection, stream);
     }
     result::Status sendDatagram(network::ConnectionId connection, std::span<const std::byte> bytes) override {
-        take(bytes);
         return beneath_->sendDatagram(connection, bytes);
     }
     void close(network::ConnectionId connection) noexcept override {
@@ -232,6 +230,27 @@ public:
     }
 
 private:
+    std::unique_ptr<network::Provider> beneath_;
+};
+
+/// A transport that digests what is sent through it.
+class Digested final : public Through {
+public:
+    Digested(std::unique_ptr<network::Provider> beneath, std::uint64_t& digest) noexcept
+        : Through(std::move(beneath)), digest_(&digest) {
+    }
+
+    result::Status
+    send(network::ConnectionId connection, network::StreamId stream, std::span<const std::byte> bytes) override {
+        take(bytes);
+        return Through::send(connection, stream, bytes);
+    }
+    result::Status sendDatagram(network::ConnectionId connection, std::span<const std::byte> bytes) override {
+        take(bytes);
+        return Through::sendDatagram(connection, bytes);
+    }
+
+private:
     /// FNV-1a over the length and the bytes.
     void take(std::span<const std::byte> bytes) noexcept {
         *digest_ = (*digest_ ^ bytes.size()) * 1099511628211U;
@@ -240,7 +259,6 @@ private:
         }
     }
 
-    std::unique_ptr<network::Provider> beneath_;
     std::uint64_t* digest_;
 };
 
@@ -256,6 +274,8 @@ struct Options {
     std::size_t maximumMapped = world_replication::kMappedByDefault;
     /// Where everything the server sends is digested; it outlives the scenario.
     std::uint64_t* digest = nullptr;
+    /// Puts a transport of the case's own between the server and the network.
+    std::function<std::unique_ptr<network::Provider>(std::unique_ptr<network::Provider>)> between;
     bool predicting = false;
     /// The player has a Haste too, which a predicting client predicts by.
     bool hasty = false;
@@ -264,6 +284,8 @@ struct Options {
     const world_replication::StreamedUnits* units = nullptr;
     /// How far entities reach from their positions, outliving the scenario.
     const world_replication::InterestReach* reach = nullptr;
+    /// What aims at another hangs on it, `range` along x from it.
+    bool hanging = false;
     bool interpolating = false;
     /// Positions shown between their last two ticks where interpolation
     /// does not show them.
@@ -324,6 +346,29 @@ inline world_replication::ReplicationTable tableFor(const Options& options) {
     return table;
 }
 
+inline std::vector<world_replication::Fastening> fasteningsFor(const Options& options) {
+    if (!options.hanging) {
+        return {};
+    }
+    return {{.attachment = Aim::kComponentTypeId,
+             .pose = Position::kComponentTypeId,
+             .carrierOf =
+                 [](const std::byte* attachment) noexcept {
+                     Aim aim;
+                     std::memcpy(&aim, attachment, sizeof aim);
+                     return aim.target;
+                 },
+             .place =
+                 [](const std::byte* carrier, const std::byte* attachment, std::byte* pose) noexcept {
+                     Aim aim;
+                     Position at;
+                     std::memcpy(&aim, attachment, sizeof aim);
+                     std::memcpy(&at, carrier, sizeof at);
+                     at.x += aim.range;
+                     std::memcpy(pose, &at, sizeof at);
+                 }}};
+}
+
 /// What a player that steers is made of, all of it predicted.
 inline std::vector<schema::ComponentTypeId> playerOf(const Options& options) {
     std::vector<schema::ComponentTypeId> made = {Position::kComponentTypeId, Steer::kComponentTypeId};
@@ -362,6 +407,9 @@ struct Scenario {
         if (options.digest != nullptr) {
             serverTransport = std::make_unique<Digested>(std::move(serverTransport), *options.digest);
         }
+        if (options.between) {
+            serverTransport = options.between(std::move(serverTransport));
+        }
         serverSessions = *network::Sessions::server(*serverTransport,
                                                     clock,
                                                     {.profile = sessionsFor(options),
@@ -390,6 +438,7 @@ struct Scenario {
                  world_replication::PlaceSettings{.position = Position::kComponentTypeId,
                                                   .axes = {{.offset = 0, .kind = world_replication::WireKind::F32},
                                                            {.offset = 4, .kind = world_replication::WireKind::F32}}},
+             .fastenings = fasteningsFor(options),
              .ownTicket = options.ownTicket,
              .ownStateBytesPerPublish = std::size_t{1} << 20U,
              .mappingBytesPerPublish = options.mappingBytesPerPublish,
@@ -423,7 +472,8 @@ struct Scenario {
                                            : std::nullopt,
              .messages = options.messages,
              .messageDeliveries = options.messageDeliveries,
-             .commandDeliveries = options.commandDeliveries});
+             .commandDeliveries = options.commandDeliveries,
+             .fastenings = fasteningsFor(options)});
         RAWFRAME_EXPECT(client
                             ->connect({"server"},
                                       network::Hello{.compatibility = compatibility(),

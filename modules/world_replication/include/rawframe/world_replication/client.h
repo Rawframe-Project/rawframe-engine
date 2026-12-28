@@ -13,6 +13,7 @@
 #include "rawframe/result/result.h"
 #include "rawframe/world/world.h"
 #include "rawframe/world_replication/codec.h"
+#include "rawframe/world_replication/fastening.h"
 #include "rawframe/world_replication/interpolation.h"
 #include "rawframe/world_replication/joining.h"
 #include "rawframe/world_replication/messages.h"
@@ -56,6 +57,8 @@ struct ClientReplicationSettings {
     /// among them; one past the end is guaranteed.
     std::vector<Delivery> messageDeliveries;
     std::vector<Delivery> commandDeliveries;
+    /// The kinds of attachment among what replicates, as the server has them.
+    std::vector<Fastening> fastenings;
 };
 
 struct ClientReplicationStatistics {
@@ -63,6 +66,8 @@ struct ClientReplicationStatistics {
     std::uint64_t recordsApplied = 0;
     /// Older than what was already applied for that entity and component.
     std::uint64_t recordsStale = 0;
+    /// Poses of what hangs on another, worked out in place of being sent.
+    std::uint64_t posesWorkedOut = 0;
     /// Naming an entity with no live mapping: never buffered.
     std::uint64_t recordsUnmapped = 0;
     /// Refused whole: wrong epoch or malformed.

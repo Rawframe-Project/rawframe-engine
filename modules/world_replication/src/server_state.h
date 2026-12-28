@@ -228,6 +228,7 @@ struct ReplicationServer::State {
         /// What its record takes.
         std::size_t bytes = 0;
         Mapping* mapping = nullptr;
+        Says says = Says::Value;
         /// How many from this one on go in one datagram or not at all, for the
         /// first of them.
         std::size_t together = 1;
@@ -257,6 +258,19 @@ struct ReplicationServer::State {
     std::uint64_t joinTurns = 0;
     /// The connections in the order they are published to.
     std::vector<Peer*> turns;
+    /// The kinds of attachment by their components' places in the table; and of
+    /// each slot and kind, what `fits` found in which publish.
+    struct Fastened {
+        std::size_t attachment = 0;
+        std::size_t pose = 0;
+        Fastening rule;
+    };
+    std::vector<Fastened> fastened;
+    struct Fit {
+        std::uint64_t publish = 0;
+        bool fits = false;
+    };
+    std::vector<Fit> fit;
     /// Where the entity's place is among the replicated components, and a value
     /// of it.
     std::optional<std::size_t> placeAt;
@@ -394,6 +408,21 @@ struct ReplicationServer::State {
     void keepChecksum(Peer& peer, world::TickIndex tick);
 
     void publishTo(Peer& peer, world::TickIndex tick);
+    /// The pose, by its place in the table, that is just what the entity's
+    /// attachment gives and what the connection can work out; and whether it is
+    /// left to it: once it was heard to hold an attachment to the same carrier,
+    /// and to know that the pose hangs.
+    struct Hanging {
+        std::size_t pose = 0;
+        bool left = false;
+    };
+    [[nodiscard]] std::optional<Hanging> hangs(const Peer& peer, world::EntityHandle entity, const Mapping& held);
+    /// A value goes out: where it is an attachment, the carrier it names to the
+    /// client is noted, and since when.
+    void noteCarrier(const Peer& peer, Mapping& mapping, const KeptValues::Value& value, world::TickIndex tick) const;
+    /// Whether the entity's pose is the one its attachment gives, in the bytes
+    /// a client is sent. Asked once a publish, whoever asks.
+    [[nodiscard]] bool fits(world::EntityHandle entity, std::size_t kind);
     /// How far the entity stands from the player, squared: less than nought for
     /// one that stands nowhere, and beyond all for one whose place is no number.
     [[nodiscard]] double apartOf(world::EntityHandle entity, world::EntityHandle player);

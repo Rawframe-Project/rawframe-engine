@@ -101,6 +101,12 @@ void Interpolation::sample(std::uint32_t net,
     // States arrive in tick order but for loss and reordering; one older
     // than the newest kept was already passed over.
     if (!states.empty() && states.back().tick >= tick) {
+        // What the server says takes the place of what was worked out for its
+        // tick, or earlier in the same turn.
+        if (states.back().tick == tick) {
+            states.back().value = kept(value);
+            moving_.try_emplace({net, component}, &states);
+        }
         return;
     }
     // The component comes with an entity's first jump, unless it had it from

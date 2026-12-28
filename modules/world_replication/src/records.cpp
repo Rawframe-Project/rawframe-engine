@@ -119,19 +119,19 @@ result::Result<StateHeader> decodeStateHeader(network::Reader& reader) {
 
 result::Status encodeStateRecordHead(network::Writer& writer, const StateRecordHead& head, std::size_t componentCount) {
     RAWFRAME_TRY(writer.varint(head.entity.value));
-    return writer.varint(head.component + (head.gone ? componentCount : 0));
+    return writer.varint(head.component + (componentCount * static_cast<std::size_t>(head.says)));
 }
 
 result::Result<StateRecordHead> decodeStateRecordHead(network::Reader& reader, std::size_t componentCount) {
     StateRecordHead head;
     RAWFRAME_TRY_ASSIGN(head.entity, readEntity(reader));
     RAWFRAME_TRY_ASSIGN(head.component, reader.varint());
-    // Past the table, its components once more: those that are gone.
-    if (head.component >= componentCount && head.component < 2 * std::uint64_t{componentCount}) {
-        head.component -= componentCount;
-        head.gone = true;
-    }
-    if (head.component >= componentCount) {
+    // Past the table, its components once more: those that are gone; and once
+    // more: those that hang.
+    if (componentCount != 0 && head.component < 3 * std::uint64_t{componentCount}) {
+        head.says = static_cast<Says>(head.component / componentCount);
+        head.component %= componentCount;
+    } else {
         return result::fail(result::ErrorClass::InvalidArgument,
                             kReplicationDomain,
                             code(ReplicationError::UnknownComponent),

@@ -567,6 +567,52 @@ RAWFRAME_TEST(WhoJoinsIsSentTheNearestFirstAndAsFastAsTheyAnswer) {
     const auto kShares = both.server->connectionTraffic();
     RAWFRAME_EXPECT(kShares.size() == 2 && kShares[0].stateBytes > 25'000 && kShares[1].stateBytes > 25'000);
 
+    // One who takes what is new and says it never came has it at that rate for
+    // thirty seconds and out of the budget from then on.
+    Scenario liar{{.latency = MonotonicDuration::fromMilliseconds(30)},
+                  {.joinBytesPerTick = 66'000, .mappingsPerPublish = 5'000}};
+    std::vector<world::EntityHandle> known;
+    for (int index = 0; index < 150; ++index) {
+        known.push_back(*liar.serverWorld.create());
+        RAWFRAME_EXPECT(liar.serverWorld.insert(known.back(), kPosition, Position{0, 0}).has_value());
+    }
+    std::uint64_t firstOfPublish = 1;
+    const auto kLie = [&](int ticks) {
+        const std::uint64_t kBefore = liar.server->statistics().stateBytes;
+        for (int step = 0; step < ticks; ++step) {
+            for (const world::EntityHandle kEach : known) {
+                liar.serverWorld.get(kEach, kPosition)->x += 1;
+            }
+            // The first datagram of each publish is of what moves.
+            std::array<std::byte, 32> bytes{};
+            network::Writer writer{bytes};
+            RAWFRAME_EXPECT(world_replication::encodeStateAck(writer, {.latest = firstOfPublish}).has_value());
+            static_cast<void>(liar.clientSessions->sendDatagram(network::ConnectionId{1},
+                                                                {.lane = network::DatagramLane::Input,
+                                                                 .laneEpoch = liar.client->accept()->inputEpoch,
+                                                                 .sequence = 100'000 + liar.tick.value,
+                                                                 .payloadType = world_replication::kStateAckPayload,
+                                                                 .payload = writer.written()}));
+            firstOfPublish = liar.server->statistics().stateDatagrams + 1;
+            liar.clock.advance(liar.stepLength);
+            liar.server->pump(liar.serverWorld, liar.tick);
+            RAWFRAME_EXPECT(liar.schedule->runTick(liar.serverWorld, liar.tick, *world::TickRate::of(60)).has_value());
+        }
+        return liar.server->statistics().stateBytes - kBefore;
+    };
+    while (liar.mirrored() < 151 && liar.tick.value < 120) {
+        liar.step(Steer{0, 0});
+    }
+    fill(liar);
+    const std::uint64_t kSentBefore = liar.server->statistics().recordsSent;
+    while (liar.server->statistics().recordsSent < kSentBefore + 200 && liar.tick.value < 240) {
+        liar.step(Steer{0, 0});
+    }
+    const std::uint64_t kJoining = kLie(300);
+    static_cast<void>(kLie(2'000));
+    const std::uint64_t kEnded = kLie(300);
+    RAWFRAME_EXPECT(kJoining > 600'000 && kEnded < 350'000);
+
     // One who is not sent it all within ten seconds is told of, once.
     Scenario slow{{}, {.stateBytesPerPublish = 128}};
     fill(slow);
