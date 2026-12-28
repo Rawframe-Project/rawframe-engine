@@ -39,22 +39,24 @@ public:
     result::Status load(composition::ParticipantContext& context) {
         const composition::Configuration& settings = context.configuration();
         RAWFRAME_TRY_ASSIGN(const bool kWanted, settings.truth("render.loading_screen", true));
+        if (context.has(view::kCovering.name)) {
+            RAWFRAME_TRY_ASSIGN(covering_, context.capability(view::kCovering));
+        }
+        if (context.has(render::kFrames.name)) {
+            RAWFRAME_TRY_ASSIGN(frames_, context.capability(render::kFrames));
+        }
         // Where a device draws a game. A run that keeps its pictures keeps the
         // game's alone.
         const bool kDrawsGame =
             settings.text("render.device").has_value() &&
             (settings.text("kest.game").has_value() || settings.text("kest.game_resource").has_value());
-        if (!kWanted || !kDrawsGame || !context.has(render::kFrames.name) ||
-            settings.path("render.capture").has_value() || settings.path("render.film").has_value()) {
+        if (!kWanted || !kDrawsGame || frames_ == nullptr || settings.path("render.capture").has_value() ||
+            settings.path("render.film").has_value()) {
             return {};
         }
         emitter_ = context.emitter();
-        RAWFRAME_TRY_ASSIGN(frames_, context.capability(render::kFrames));
         if (context.has(view::kPreviewCamera.name)) {
             RAWFRAME_TRY_ASSIGN(preview_, context.capability(view::kPreviewCamera));
-        }
-        if (context.has(view::kCovering.name)) {
-            RAWFRAME_TRY_ASSIGN(covering_, context.capability(view::kCovering));
         }
         if (context.has(world_kest::kLoadingPlace.name)) {
             RAWFRAME_TRY_ASSIGN(place_, context.capability(world_kest::kLoadingPlace));
@@ -75,6 +77,11 @@ public:
 
     void runHostPhase(composition::HostPhase /*phase*/, const composition::HostFrame& frame) noexcept override {
         if (!screen_.has_value()) {
+            // It covers nothing, which counts from where it would have ended: the
+            // window has the loading's color until the game's first picture.
+            if (covering_ != nullptr && !covering_->told() && frames_ != nullptr && frames_->loading().over()) {
+                tell(false);
+            }
             return;
         }
         // Not on a headset's panel, nor over what an editor looks at: the game
