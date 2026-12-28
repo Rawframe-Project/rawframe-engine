@@ -144,8 +144,10 @@ struct Slot {
     PlaybackState state = PlaybackState::Finished;
     bool used = false;
     /// The frame a stop asked for is still to come on, nought for none:
-    /// an earlier stop, or one at once, may still replace it.
+    /// an earlier stop, or one at once, may still replace it. And how long that
+    /// stop fades, in frames.
     std::uint64_t stopAt = 0;
+    float fadeFrames = 0;
 };
 
 /// The mix thread's view of one voice.
@@ -445,13 +447,22 @@ struct Mixer::State {
             if (!binaurals.empty()) {
                 static_cast<void>(maudBinaural_Reset(binaurals[command.voice]));
             }
+            if (command.keepsTime && command.at != 0 && command.at < rendered) {
+                // Late, it comes in where it would be, from within its wave.
+                const std::uint32_t kRate = command.stream != nullptr ? command.stream->rate() : command.clip->rate;
+                voice.position += static_cast<double>(rendered - command.at) * voice.pitch *
+                                  static_cast<double>(kRate) / static_cast<double>(settings.rate);
+                voice.risen = 0;
+            }
             break;
         }
         case Command::Kind::Stop: {
             Voice& voice = voices[command.voice];
-            if (voice.active && voice.generation == command.generation && !voice.stopping) {
+            if (voice.active && voice.generation == command.generation) {
                 const float kStep = 1.0F / std::max(command.value, 1.0F);
-                if (command.at <= rendered) {
+                if (voice.stopping) {
+                    voice.fadeStep = command.at <= rendered ? std::max(voice.fadeStep, kStep) : voice.fadeStep;
+                } else if (command.at <= rendered) {
                     voice.stopping = true;
                     voice.fadeStep = kStep;
                     voice.stopAt = 0;
@@ -953,6 +964,7 @@ result::Result<Playback> Mixer::play(std::shared_ptr<const Clip> clip, const Pla
                         .loopEnd = parameters.loopEnd,
                         .startFrame = parameters.startFrame,
                         .rises = parameters.rises,
+                        .keepsTime = parameters.keepsTime,
                         .at = state.scheduled(parameters.at)};
     if (!state.send(kPlay)) {
         return result::fail(result::ErrorClass::ResourceExhausted,
@@ -1028,13 +1040,14 @@ void Mixer::stop(Playback playback, float fade, std::uint64_t at) {
     if (slot == nullptr || slot->state == PlaybackState::Finished) {
         return;
     }
-    // Stopping already: only a stop no later than one still to come counts.
-    const bool kSooner = at == 0 || at <= slot->stopAt;
-    if (slot->state == PlaybackState::Stopping && (slot->stopAt == 0 || !kSooner)) {
-        return;
-    }
     const float kFrames =
         fade < 0 ? 1 : std::max(fade, state.settings.shortestFade) * static_cast<float>(state.settings.rate);
+    // Stopping already: only a stop no later than one still to come counts, and of
+    // one that fades already a shorter fade.
+    const bool kSooner = slot->stopAt == 0 ? at == 0 && kFrames < slot->fadeFrames : at == 0 || at <= slot->stopAt;
+    if (slot->state == PlaybackState::Stopping && !kSooner) {
+        return;
+    }
     if (state.send(Command{.kind = Command::Kind::Stop,
                            .voice = playback.voice,
                            .generation = playback.generation,
@@ -1042,6 +1055,7 @@ void Mixer::stop(Playback playback, float fade, std::uint64_t at) {
                            .at = state.scheduled(at)})) {
         slot->state = PlaybackState::Stopping;
         slot->stopAt = at > state.clock.load(std::memory_order_acquire) ? at : 0;
+        slot->fadeFrames = kFrames;
     }
 }
 
@@ -1229,6 +1243,10 @@ BusMeter Mixer::meter(std::size_t bus) const noexcept {
                     .peakRight = kMeter[1].load(std::memory_order_relaxed),
                     .rmsLeft = kMeter[2].load(std::memory_order_relaxed),
                     .rmsRight = kMeter[3].load(std::memory_order_relaxed)};
+}
+
+std::size_t Mixer::voices() const noexcept {
+    return state_->slots.size();
 }
 
 const MixerStatistics& Mixer::statistics() const noexcept {

@@ -497,6 +497,8 @@ RAWFRAME_TEST(NoStemStepsWhereItsClipGoesRound) {
     const std::uint64_t kRound = kEnd();
     player.run(kRound - 24'000);
     RAWFRAME_EXPECT(player.music->setLevel("pads", -80, 1) && player.music->setLevel("drums", -80, 1));
+    // A long frame that is over as they are asked for takes nothing of their second.
+    player.music->update(0.9F);
     player.run(kRound + 48'000);
     std::printf("the steepest step as the stems go: %.5f; half way %.4f of %.4f\n",
                 static_cast<double>(player.steepest(kRound - 24'000, kRound + 28'800)),
