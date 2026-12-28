@@ -278,6 +278,7 @@ public:
                                   .lightShadows = lightShadows_,
                                   .antiAliasing = antiAliasing_,
                                   .multisamples = multisamples_};
+        settings_.helpers = {.executor = context.cpuExecutor(), .owner = context.owner(), .scope = &context.scope()};
         // The local players' views share what one draws of particles: they
         // are simulated and uploaded in the same frame.
         settings_.limits.particles.maximumParticles /= static_cast<std::uint32_t>(localPlayers_.size() + 1);

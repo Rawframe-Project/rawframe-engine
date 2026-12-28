@@ -1267,6 +1267,9 @@ struct SceneSettings {
     AntiAliasing antiAliasing = AntiAliasing::Taa;
     /// With multisampling, the samples a pixel takes: two or four.
     std::uint32_t multisamples = kDefaultMultisamples;
+    /// Who may do a part of the choosing beside the rest of it: the frames are
+    /// the same without.
+    execution::Helpers helpers;
 };
 
 /// A line a scene draws over the World: from one point to another,

@@ -1,7 +1,7 @@
 #pragma once
 
-// The engine's workers for a step of a Maul library: its task hooks, over an
-// executor.
+// The engine's workers for what a frame or a tick waits for: the task hooks of
+// a Maul library's step, and one piece of work beside another, over an executor.
 
 #include "rawframe/base/threads.h"
 #include "rawframe/execution/share.h"
@@ -9,8 +9,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 
-namespace rawframe::physics {
+namespace rawframe::execution {
 
 /// The most workers one step takes beside the thread that runs it. More make it
 /// slower: the solver's stages are short, and each waits for the one before.
@@ -19,12 +20,12 @@ namespace rawframe::physics {
 inline constexpr std::size_t kMostStepWorkers = 4;
 
 /// Runs the ranges that a step of Maul hands out, on `helpers` and the thread
-/// that steps. A step gives the same bits however many help, which is the
-/// libraries' promise.
+/// that steps; or one piece of work `beside` what that thread does. A step gives the same bits however many help, which
+/// is the libraries' promise.
 ///
 /// The stepping thread is never kept: it takes the ranges that no worker has
 /// begun itself, and waits for those alone that one is in, which are at their
-/// end. It runs no other work meanwhile, as `execution::JobScope` would: a job
+/// end. It runs no other work meanwhile, as `JobScope` would: a job
 /// of another owner may take longer than the step. A worker that comes when the
 /// ranges are done leaves at once, and until it has come no other is asked in
 /// its place.
@@ -34,7 +35,7 @@ public:
 
     /// A step with fewer than `leastAwake` bodies awake asks for nobody: waking
     /// workers would take longer than they save.
-    StepWorkers(const execution::Helpers& helpers, std::size_t leastAwake) noexcept;
+    explicit StepWorkers(const Helpers& helpers, std::size_t leastAwake = 0) noexcept;
     StepWorkers(const StepWorkers&) = delete;
     StepWorkers& operator=(const StepWorkers&) = delete;
     /// Waits for the workers asked for, so that their owner can be retired.
@@ -52,11 +53,20 @@ public:
     static void* enqueue(Range* run, std::int32_t count, std::int32_t least, void* context, void* workers) noexcept;
     static void finish(void* task, void* workers) noexcept;
 
+    /// Has one worker begin `work` while the calling thread does something else;
+    /// `work` writes nothing that reads. `finishBeside` returns once it is done,
+    /// and does it itself where no worker came for it.
+    void beside(std::function<void()> work);
+    void finishBeside() noexcept;
+
 private:
+    /// Opens `count` items for whoever comes, `grain` in a turn, and asks for
+    /// `most` workers.
+    void open(Range* run, std::int32_t count, std::int32_t grain, std::size_t most, void* context) noexcept;
     void takeTurns() noexcept;
     void help() noexcept;
 
-    execution::Helpers helpers_;
+    Helpers helpers_;
     std::size_t leastAwake_;
     /// Workers a step may ask for: none for a small one.
     std::size_t most_ = 0;
@@ -64,6 +74,7 @@ private:
     void* context_ = nullptr;
     std::int32_t count_ = 0;
     std::int32_t grain_ = 1;
+    std::function<void()> beside_;
     /// The next item nobody has.
     std::atomic<std::int32_t> next_{0};
 
@@ -75,4 +86,4 @@ private:
     std::size_t inside_ = 0;
 };
 
-} // namespace rawframe::physics
+} // namespace rawframe::execution
