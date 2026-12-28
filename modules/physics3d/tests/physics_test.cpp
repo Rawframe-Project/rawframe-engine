@@ -1170,6 +1170,9 @@ RAWFRAME_TEST(WhoIsLetOutOrChangesSeatsIsThereInThatTick) {
     const world::EntityHandle kHere = attached(scene, {.parent = kTrain, .z = 3});
     const world::EntityHandle kOther = attached(scene, {.parent = kTrain, .z = 4});
     const world::EntityHandle kStays = attached(scene, {.parent = kTrain, .z = 5});
+    // Whose car is taken away with them still in it.
+    const world::EntityHandle kCar = scene.body(kCrate, {.z = 50, .qw = 1}, {.x = 6});
+    const world::EntityHandle kCarless = attached(scene, {.parent = kCar, .y = 1});
     // A lamp in the hand of the first.
     const world::EntityHandle kLamp = attached(scene, {.parent = kOff, .y = 1});
     scene.run(60);
@@ -1177,10 +1180,12 @@ RAWFRAME_TEST(WhoIsLetOutOrChangesSeatsIsThereInThatTick) {
     Once leaves{[&](world::SystemContext& context) {
         scene.pose(kOff) = {.x = 100, .qw = 1};
         scene.pose(kNamed) = {.x = 200, .qw = 1};
+        scene.pose(kCarless) = {.x = 300, .qw = 1};
         RAWFRAME_EXPECT(context.commands.remove(kOff, kAttach).has_value() &&
                         context.commands.insert(kNamed, kAttach, Attach3D{.parent = kNamed}).has_value() &&
                         context.commands.remove(kHere, kAttach).has_value() &&
-                        context.commands.insert(kOther, kAttach, Attach3D{.parent = kTrain, .z = -4}).has_value());
+                        context.commands.insert(kOther, kAttach, Attach3D{.parent = kTrain, .z = -4}).has_value() &&
+                        context.commands.destroy(kCar).has_value());
     }};
     constexpr std::array<std::string_view, 1> kBefore = {kStepSystem};
     std::vector<world::SystemDeclaration> systems;
@@ -1189,14 +1194,16 @@ RAWFRAME_TEST(WhoIsLetOutOrChangesSeatsIsThereInThatTick) {
     scene.schedule.emplace(*world::Schedule::compile(systems, *scene.schema));
     scene.run(1);
     const double kAt = scene.pose(kTrain).x;
-    RAWFRAME_EXPECT(scene.pose(kOff).x == 100 && scene.pose(kNamed).x == 200 && scene.pose(kLamp).x == 100);
+    RAWFRAME_EXPECT(scene.pose(kOff).x == 100 && scene.pose(kNamed).x == 200 && scene.pose(kLamp).x == 100 &&
+                    scene.pose(kCarless).x == 300);
     RAWFRAME_EXPECT(scene.pose(kHere).x == kAt && scene.pose(kHere).z == 3);
     RAWFRAME_EXPECT(scene.pose(kOther).x == kAt && scene.pose(kOther).z == -4);
     RAWFRAME_EXPECT(scene.pose(kStays).x == kAt && scene.pose(kStays).z == 5);
     // And there they stay, but for who still rides.
     scene.run(1);
     RAWFRAME_EXPECT(scene.pose(kTrain).x > kAt && scene.pose(kOther).x == scene.pose(kTrain).x);
-    RAWFRAME_EXPECT(scene.pose(kOff).x == 100 && scene.pose(kNamed).x == 200 && scene.pose(kHere).x == kAt);
+    RAWFRAME_EXPECT(scene.pose(kOff).x == 100 && scene.pose(kNamed).x == 200 && scene.pose(kHere).x == kAt &&
+                    scene.pose(kCarless).x == 300);
 }
 
 RAWFRAME_TEST(AnAttachmentThatCannotFollowStaysWhereItIs) {

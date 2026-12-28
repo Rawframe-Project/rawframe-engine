@@ -26,7 +26,7 @@ One system per World, `rawframe.physics2d.step` or `rawframe.physics3d.step`, st
 5. Contacts are written from the step's contact and overlap streams, and every body's pose and velocity are written back where the step changed them, so replication lets those of a body at rest sleep.
 6. Attached entities are put at their parent's pose and offset, parents before children.
 
-A rider is let out, or given another seat, by a command, which holds only after the tick's barrier. So the tick is settled after it, before anything is replicated (`physics::Attachments`): one who was let out is where gameplay put them in that tick, or where the step left them if it put them nowhere, one with another seat is in it, and what hangs on either goes along. Nobody else is touched.
+A rider is let out, or given another seat, by a command, which holds only after the tick's barrier. So the tick is settled after it, before anything is replicated (`physics::Attachments`): one who was let out, or whose vehicle is gone, is where gameplay put them in that tick, or where the step left them if it put them nowhere, one with another seat is in it, and what hangs on either goes along. Nobody else is touched.
 
 The 2D step takes ticks of one microsecond to ten seconds, the lengths Maul2D steps; at any other tick rate it fails before it changes anything. A kinematic target too far to reach within Maul2D's speed limit in one tick is cleared and not carried out, and the statistics count only the targets carried out.
 

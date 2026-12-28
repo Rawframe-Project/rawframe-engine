@@ -98,6 +98,9 @@ public:
         for (Followed& each : followed_) {
             if (each.wrote.has_value()) {
                 each.given = *poseOf(world, each.entity);
+                if (same(each.given, *each.wrote)) {
+                    each.wrote.reset();
+                }
             }
         }
     }
@@ -120,7 +123,7 @@ private:
     };
 
     /// One the step went by the seat of: the pose gameplay had written for it
-    /// in that tick, if any, and what the step then gave it.
+    /// in that tick, where the step gave it another, and that.
     struct Followed {
         world::EntityHandle entity;
         Attach attach;
@@ -193,17 +196,19 @@ private:
         std::ranges::sort(began_, {}, &Began::entity);
     }
 
-    /// Who was let out since the step is where gameplay put them, and stays
-    /// where the step left them if it put them nowhere; who got another seat
-    /// is in it. Whoever hangs on one of them goes along. Nobody else is
-    /// touched: what ran after the step may have moved them.
+    /// Who was let out since the step, or whose vehicle is gone, is where
+    /// gameplay put them, and stays where the step left them if it put them
+    /// nowhere; who got another seat is in it. Whoever hangs on one of them goes
+    /// along. Nobody else is touched: what ran after the step may have moved
+    /// them.
     void settle(world::World& world) {
         if (!stepped_) {
             return;
         }
         gather(world);
-        if (std::ranges::equal(rows_, followed_, [](const Row& row, const Followed& each) {
-                return row.entity == each.entity && same(*row.attach, each.attach);
+        if (std::ranges::equal(rows_, followed_, [&](const Row& row, const Followed& each) {
+                return row.entity == each.entity && same(*row.attach, each.attach) &&
+                       (!each.wrote.has_value() || poseOf(world, row.parent()) != nullptr);
             })) {
             return;
         }
@@ -212,8 +217,8 @@ private:
             const Pose* const kPose = each.wrote.has_value() ? poseOf(world, each.entity) : nullptr;
             const auto* const kAttach =
                 static_cast<const Attach*>(std::as_const(world).getErased(each.entity, attach_));
-            if (kPose != nullptr && (kAttach == nullptr || kAttach->parent == each.entity) &&
-                same(*kPose, each.given)) {
+            if (kPose != nullptr && same(*kPose, each.given) &&
+                (kAttach == nullptr || kAttach->parent == each.entity || poseOf(world, kAttach->parent) == nullptr)) {
                 *static_cast<Pose*>(world.writeErased(each.entity, pose_)) = *each.wrote;
                 moved.insert(each.entity);
             }
